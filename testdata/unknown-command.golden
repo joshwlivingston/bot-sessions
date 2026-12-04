@@ -6,6 +6,8 @@ commands:
   init     adopt the current Git repository
   check    check that AGENTS.md matches the shared rules
   doctor   report the tools each command needs and how to fix them
+  prune    close the sessions of closed issues and remove their worktrees
+  sessions show each session that start opened, its issue's state and its process
   start    open a plan or execute session for each issue
   status   show which open issues are executing, ready or blocked
   sync     update the shared rules in AGENTS.md
