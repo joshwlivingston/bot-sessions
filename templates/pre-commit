@@ -3,4 +3,18 @@ if ! command -v bot-sessions >/dev/null 2>&1; then
   echo "warning: bot-sessions is not installed; skipping bot-sessions check" >&2
   exit 0
 fi
-exec bot-sessions check
+output=$(bot-sessions check 2>&1)
+status=$?
+# An older bot-sessions has no check command; it must not block commits.
+if [ "$status" -eq 2 ]; then
+  case "$output" in
+    'unknown command "check"'*)
+      echo "warning: this bot-sessions has no check command; skipping bot-sessions check" >&2
+      exit 0
+      ;;
+  esac
+fi
+if [ -n "$output" ]; then
+  printf '%s\n' "$output" >&2
+fi
+exit "$status"

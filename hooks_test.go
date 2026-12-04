@@ -10,8 +10,8 @@ import (
 )
 
 // commitEnv is an environment whose PATH holds git, the sh that runs hooks
-// and, when fakeExit is set, a fake bot-sessions that exits with it.
-func commitEnv(t *testing.T, fakeExit string) []string {
+// and, when binDir is set, the bot-sessions in binDir.
+func commitEnv(t *testing.T, binDir string) []string {
 	t.Helper()
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
@@ -22,29 +22,47 @@ func commitEnv(t *testing.T, fakeExit string) []string {
 		t.Fatal(err)
 	}
 	dirs := []string{filepath.Dir(gitPath), filepath.Dir(shPath)}
-	if fakeExit != "" {
-		bin := t.TempDir()
-		src := filepath.Join(t.TempDir(), "main.go")
-		writeFile(t, src, `package main
+	if binDir != "" {
+		dirs = append([]string{binDir}, dirs...)
+	}
+	return append(os.Environ(), "PATH="+strings.Join(dirs, string(os.PathListSeparator)))
+}
+
+// buildBotSessions builds pkg as bot-sessions in a new directory and returns
+// that directory.
+func buildBotSessions(t *testing.T, pkg string) string {
+	t.Helper()
+	bin := t.TempDir()
+	build := exec.Command("go", "build", "-o", filepath.Join(bin, "bot-sessions"+exeSuffix()), pkg)
+	build.Dir = filepath.Dir(testdataDir)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	return bin
+}
+
+func exeSuffix() string {
+	if os.PathSeparator == '\\' {
+		return ".exe"
+	}
+	return ""
+}
+
+// fakeBotSessions is a bot-sessions whose every command prints a failure
+// and exits with exitCode.
+func fakeBotSessions(t *testing.T, exitCode string) string {
+	t.Helper()
+	src := filepath.Join(t.TempDir(), "main.go")
+	writeFile(t, src, `package main
 
 import "os"
 
 func main() {
 	os.Stderr.WriteString("fake check failed\n")
-	os.Exit(`+fakeExit+`)
+	os.Exit(`+exitCode+`)
 }
 `)
-		name := "bot-sessions"
-		if filepath.Ext(gitPath) == ".exe" {
-			name += ".exe"
-		}
-		build := exec.Command("go", "build", "-o", filepath.Join(bin, name), src)
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("go build: %v\n%s", err, out)
-		}
-		dirs = append([]string{bin}, dirs...)
-	}
-	return append(os.Environ(), "PATH="+strings.Join(dirs, string(os.PathListSeparator)))
+	return buildBotSessions(t, src)
 }
 
 func tryCommit(t *testing.T, dir string, env []string) (string, error) {
@@ -70,15 +88,31 @@ func TestHookAllowsCommitWithoutBinary(t *testing.T) {
 	}
 }
 
-func TestHookRunsCheck(t *testing.T) {
+func TestHookAllowsCommitWithoutCheckCommand(t *testing.T) {
 	dir := newRepo(t)
 	runInitOK(t)
-	out, err := tryCommit(t, dir, commitEnv(t, "1"))
-	if err == nil {
-		t.Fatalf("commit succeeded; want the hook to refuse it\n%s", out)
+	out, err := tryCommit(t, dir, commitEnv(t, buildBotSessions(t, ".")))
+	if err != nil {
+		t.Fatalf("commit failed: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "fake check failed") {
+	if !strings.Contains(out, "warning: this bot-sessions has no check command; skipping bot-sessions check") {
 		t.Errorf("commit output = %q", out)
+	}
+}
+
+func TestHookRunsCheck(t *testing.T) {
+	for _, exitCode := range []string{"1", "2"} {
+		t.Run("exit "+exitCode, func(t *testing.T) {
+			dir := newRepo(t)
+			runInitOK(t)
+			out, err := tryCommit(t, dir, commitEnv(t, fakeBotSessions(t, exitCode)))
+			if err == nil {
+				t.Fatalf("commit succeeded; want the hook to refuse it\n%s", out)
+			}
+			if !strings.Contains(out, "fake check failed") {
+				t.Errorf("commit output = %q", out)
+			}
+		})
 	}
 }
 
