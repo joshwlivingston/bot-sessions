@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,12 +12,14 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -32,6 +35,8 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("bot-sessions status", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	md := flags.Bool("md", false, "print the view as Markdown")
+	watch := flags.Bool("watch", false, "keep the view open and refresh it")
+	interval := flags.Duration("interval", 30*time.Second, "time between refreshes with -watch")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -39,7 +44,25 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions status: unexpected argument %q\n", flags.Arg(0))
 		return 2
 	}
-	items, err := status()
+	intervalSet := false
+	flags.Visit(func(f *flag.Flag) { intervalSet = intervalSet || f.Name == "interval" })
+	switch {
+	case *watch && *md:
+		fmt.Fprintln(stderr, "bot-sessions status: -watch can't be used with -md")
+		return 2
+	case intervalSet && !*watch:
+		fmt.Fprintln(stderr, "bot-sessions status: -interval needs -watch")
+		return 2
+	case *interval <= 0:
+		fmt.Fprintf(stderr, "bot-sessions status: -interval must be more than 0, got %v\n", *interval)
+		return 2
+	}
+	if *watch {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return watchStatus(ctx, stdout, stderr, *interval)
+	}
+	items, err := status(context.Background())
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
@@ -52,9 +75,110 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// clearScreen moves the cursor home and clears the terminal.
+const clearScreen = "\x1b[H\x1b[2J"
+
+// now lets tests fix the clock.
+var now = time.Now
+
+// sleep waits for d and reports false if ctx ends first. Tests replace it.
+var sleep = func(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// watchStatus redraws the view every interval until ctx ends. After a failed
+// refresh, the last view stays on screen with the error under it.
+func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration) int {
+	start := now()
+	items, err := refresh(ctx, stdout, "")
+	// Ctrl+C also stops gh and git, and the error they leave means only that
+	// the watch is ending.
+	if ctx.Err() != nil {
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
+		return 1
+	}
+	// The interval runs from the start of each refresh, because a fetch
+	// takes seconds and the header promises the interval.
+	wait := func() bool { return sleep(ctx, interval-now().Sub(start)) }
+	updated := now()
+	// draw shows the last view, with note under it when note is set.
+	draw := func(note string) {
+		// One write per frame keeps the screen from flickering.
+		var frame bytes.Buffer
+		fmt.Fprintf(&frame, "%sUpdated %s. Refreshes every %v. Press Ctrl+C to stop.\n\n", clearScreen, updated.Format("15:04:05"), interval)
+		writeStatus(&frame, items)
+		if note != "" {
+			fmt.Fprintf(&frame, "\n%s\n", note)
+		}
+		stdout.Write(frame.Bytes())
+	}
+	draw("")
+	for wait() {
+		start = now()
+		next, err := refresh(ctx, stdout, "\n")
+		if ctx.Err() != nil {
+			return 0
+		}
+		if err != nil {
+			draw(fmt.Sprintf("Refresh at %s failed: %v", start.Format("15:04:05"), err))
+			continue
+		}
+		items, updated = next, now()
+		draw("")
+	}
+	return 0
+}
+
+const spinner = `|/-\`
+
+// spinEvery is how often the spinner turns. Tests slow it down.
+var spinEvery = 200 * time.Millisecond
+
+// refresh runs status and shows a spinner on w, after prefix, until it ends.
+// A fetch can take longer than the interval, and the screen would otherwise
+// sit unchanged while it runs. refresh gives up on status when ctx ends,
+// because git and gh can take seconds to stop and Ctrl+C would otherwise
+// wait for them.
+func refresh(ctx context.Context, w io.Writer, prefix string) ([]*item, error) {
+	type result struct {
+		items []*item
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		items, err := status(ctx)
+		done <- result{items, err}
+	}()
+	fmt.Fprintf(w, "%sRefreshing %c", prefix, spinner[0])
+	// \x1b[K erases the spinner's line.
+	defer fmt.Fprint(w, "\r\x1b[K")
+	tick := time.NewTicker(spinEvery)
+	defer tick.Stop()
+	for i := 1; ; i++ {
+		select {
+		case r := <-done:
+			return r.items, r.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-tick.C:
+			fmt.Fprintf(w, "\rRefreshing %c", spinner[i%len(spinner)])
+		}
+	}
+}
+
 // status reads the repository's open issues and pull requests from GitHub
 // and its plan files from disk.
-func status() ([]*item, error) {
+func status(ctx context.Context) ([]*item, error) {
 	worktrees, err := worktreePaths()
 	if err != nil {
 		return nil, err
@@ -67,7 +191,7 @@ func status() ([]*item, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	repo, err := loadRepo()
+	repo, err := loadRepo(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -175,13 +299,13 @@ const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
 }`
 
 // fetchRepo runs one page of repoQuery. Tests replace it.
-var fetchRepo = func(cursor string) ([]byte, error) {
+var fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
 	// gh fills in {owner} and {repo} from the current repository.
 	args := []string{"api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query=" + repoQuery}
 	if cursor != "" {
 		args = append(args, "-f", "cursor="+cursor)
 	}
-	cmd := exec.Command("gh", args...)
+	cmd := exec.CommandContext(ctx, "gh", args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -194,11 +318,11 @@ var fetchRepo = func(cursor string) ([]byte, error) {
 	return out, nil
 }
 
-func loadRepo() (repoData, error) {
+func loadRepo(ctx context.Context) (repoData, error) {
 	var repo repoData
 	cursor := ""
 	for {
-		out, err := fetchRepo(cursor)
+		out, err := fetchRepo(ctx, cursor)
 		if err != nil {
 			return repoData{}, err
 		}

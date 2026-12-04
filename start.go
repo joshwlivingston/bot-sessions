@@ -109,12 +109,18 @@ func start(issues []int, mode string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	sessions, err := plannedSessions(root, cfg, issues, mode)
+	// Plan files live in the main worktree, so every worktree shares them.
+	worktrees, err := worktreePaths()
+	if err != nil {
+		return err
+	}
+	planRoot := filepath.FromSlash(worktrees[0])
+	sessions, err := plannedSessions(root, planRoot, cfg, issues, mode)
 	if err != nil {
 		return err
 	}
 
-	if err := ensurePlanFolder(root, planFolder(cfg.PlanFile), stdout); err != nil {
+	if err := ensurePlanFolder(planRoot, planFolder(cfg.PlanFile), stdout); err != nil {
 		return err
 	}
 	var argvs [][]string
@@ -163,16 +169,17 @@ func tmuxCommands(sessions []session, target string, create bool) [][]string {
 	return argvs
 }
 
-// plannedSessions picks each issue's mode: execute when its plan file exists,
-// plan when it is missing, and mode for every issue when mode is set.
-func plannedSessions(root string, cfg Config, issues []int, mode string) ([]session, error) {
+// plannedSessions picks each issue's mode: execute when its plan file exists
+// in planRoot, the main worktree, plan when it is missing, and mode for every
+// issue when mode is set. Each session opens in root.
+func plannedSessions(root, planRoot string, cfg Config, issues []int, mode string) ([]session, error) {
 	repo := filepath.Base(root)
 	var sessions []session
 	for _, n := range issues {
 		num := strconv.Itoa(n)
 		m := mode
 		if m == "" {
-			planFile := filepath.Join(root, filepath.FromSlash(strings.ReplaceAll(cfg.PlanFile, "{n}", num)))
+			planFile := filepath.Join(planRoot, filepath.FromSlash(strings.ReplaceAll(cfg.PlanFile, "{n}", num)))
 			_, err := os.Stat(planFile)
 			switch {
 			case err == nil:
