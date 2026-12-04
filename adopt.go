@@ -59,6 +59,9 @@ func adopt() ([]string, error) {
 
 func repoRoot() (string, error) {
 	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", errors.New("git is not installed or not on PATH")
+	}
 	if err != nil {
 		return "", errors.New("not inside a Git repository")
 	}

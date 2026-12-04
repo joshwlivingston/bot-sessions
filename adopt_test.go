@@ -97,6 +97,18 @@ func TestInitRejectsArguments(t *testing.T) {
 	}
 }
 
+func TestInitWithoutGit(t *testing.T) {
+	newRepo(t)
+	t.Setenv("PATH", t.TempDir())
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"init"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if got, want := stderr.String(), "bot-sessions init: git is not installed or not on PATH\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+}
+
 func TestInitOutsideRepository(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
