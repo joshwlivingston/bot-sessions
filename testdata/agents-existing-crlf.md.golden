@@ -113,7 +113,7 @@ The agent writes issues and pull requests. The maintainer pushes and merges.
 - The maintainer runs `git push` and `gh pr merge`. Hand over the exact command. Ask what it printed. Push only when the maintainer asks.
 - A handed-over command works from any folder and branch.
     - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.claude\worktrees\x push -u origin feat/csv-export`.
-    - A gh command names the repository with `--repo` and the PR or issue number, e.g. `gh pr merge 12 --repo owner/app --squash`.
+    - A gh command names the repository with `--repo`, and the PR or issue number when the command acts on one, e.g. `gh pr merge 12 --repo owner/app --squash`.
 
 ## Issues, plans, PRs and commits
 
