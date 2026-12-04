@@ -93,6 +93,22 @@ func TestCheckPlanFileChanged(t *testing.T) {
 	assertGolden(t, "check-plan-file-changed", stderr)
 }
 
+func TestCheckPlanFileChangedAndRuleEdited(t *testing.T) {
+	dir := newRepo(t)
+	runInitOK(t)
+	writeFile(t, filepath.Join(dir, configFile), `{"planFile": "docs/plans/{n}.md"}`)
+	editAgents(t, dir, "- Report only what you changed.", "- Report everything.")
+	code, _, stderr := runCheckCode(t)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
+	last := lines[len(lines)-1]
+	if len(lines) != 5 || !strings.Contains(last, `found "- Report everything."`) {
+		t.Errorf("stderr = %q, want four plan path problems and the edited rule", stderr)
+	}
+}
+
 func TestCheckPlanPathInProjectSection(t *testing.T) {
 	dir := newRepo(t)
 	runInitOK(t)

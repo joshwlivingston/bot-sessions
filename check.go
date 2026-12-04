@@ -71,33 +71,30 @@ func check() ([]string, error) {
 
 	var problems []string
 	wantPath := strings.ReplaceAll(cfg.PlanFile, "{n}", "N")
-	// blockPlanFile is a planFile the block's wrong plan paths were rendered
-	// with. A block that matches the rules rendered with it differs only in
-	// the plan path, which the plan path problems already name.
 	blockPlanFiles := map[string]bool{}
 	for _, p := range planPaths(text) {
+		if p.offset >= span.Start && p.offset < span.End {
+			blockPlanFiles[strings.TrimSuffix(p.path, "N.md")+"{n}.md"] = true
+		}
 		if p.path == wantPath {
 			continue
 		}
 		problems = append(problems, fmt.Sprintf("%s:%d: the plan file path %q differs from planFile %q in %s",
 			agentsFile, p.line, p.path, cfg.PlanFile, configFile))
-		if p.offset >= span.Start && p.offset < span.End {
-			blockPlanFiles[strings.TrimSuffix(p.path, "N.md")+"{n}.md"] = true
+	}
+	// A block rendered with one other planFile is compared with the rules
+	// rendered with that planFile. The plan path problems already name its
+	// plan paths, and the rules problem names any other edit.
+	renderedWith := cfg.PlanFile
+	if len(blockPlanFiles) == 1 {
+		for f := range blockPlanFiles {
+			renderedWith = f
 		}
 	}
-	if want := rulesBody(cfg.PlanFile); span.Body != want && !matchesAny(span.Body, blockPlanFiles) {
+	if want := rulesBody(renderedWith); span.Body != want {
 		problems = append(problems, rulesProblem(text, span, want))
 	}
 	return problems, nil
-}
-
-func matchesAny(body string, planFiles map[string]bool) bool {
-	for f := range planFiles {
-		if body == rulesBody(f) {
-			return true
-		}
-	}
-	return false
 }
 
 type planPath struct {
