@@ -497,9 +497,10 @@ func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
 	}
 	setWatchClock(t, 1)
 	out := runStatusOK(t, "-watch", "-interval", "10s")
-	want := clearScreen + "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
-		"Ready now\n  #1  Issue 1  unplanned\n" +
-		"\nRefresh at 15:04:15 failed: gh api graphql: exit status 1: rate limited\n"
+	frame := clearScreen + "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
+		"Ready now\n  #1  Issue 1  unplanned\n"
+	want := frame + "\nRefreshing since 15:04:15.\n" +
+		frame + "\nRefresh at 15:04:15 failed: gh api graphql: exit status 1: rate limited\n"
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
@@ -526,7 +527,8 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	want := clearScreen + "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\n" +
-		"Ready now\n  #1  Issue 1  unplanned\n"
+		"Ready now\n  #1  Issue 1  unplanned\n" +
+		"\nRefreshing since 15:04:35.\n"
 	if got := stdout.String(); got != want {
 		t.Errorf("output = %q, want %q", got, want)
 	}

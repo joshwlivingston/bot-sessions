@@ -110,26 +110,34 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	// The interval runs from the start of each refresh, because a fetch
 	// takes seconds and the header promises the interval.
 	wait := func() bool { return sleep(ctx, interval-now().Sub(start)) }
-	draw := func() {
+	updated := now()
+	// draw shows the last view, with note under it when note is set.
+	draw := func(note string) {
 		// One write per frame keeps the screen from flickering.
 		var frame bytes.Buffer
-		fmt.Fprintf(&frame, "%sUpdated %s. Refreshes every %v. Press Ctrl+C to stop.\n\n", clearScreen, now().Format("15:04:05"), interval)
+		fmt.Fprintf(&frame, "%sUpdated %s. Refreshes every %v. Press Ctrl+C to stop.\n\n", clearScreen, updated.Format("15:04:05"), interval)
 		writeStatus(&frame, items)
+		if note != "" {
+			fmt.Fprintf(&frame, "\n%s\n", note)
+		}
 		stdout.Write(frame.Bytes())
 	}
-	draw()
+	draw("")
 	for wait() {
 		start = now()
+		// A fetch can take longer than the interval, and the screen would
+		// otherwise sit unchanged while it runs.
+		fmt.Fprintf(stdout, "\nRefreshing since %s.\n", start.Format("15:04:05"))
 		next, err := refresh(ctx)
 		if ctx.Err() != nil {
 			return 0
 		}
 		if err != nil {
-			fmt.Fprintf(stdout, "\nRefresh at %s failed: %v\n", now().Format("15:04:05"), err)
+			draw(fmt.Sprintf("Refresh at %s failed: %v", start.Format("15:04:05"), err))
 			continue
 		}
-		items = next
-		draw()
+		items, updated = next, now()
+		draw("")
 	}
 	return 0
 }
