@@ -79,6 +79,7 @@ func TestProcessAliveRejectsLaterProcess(t *testing.T) {
 	if err := waitDead(pid, before); (err == nil) != isWindows() {
 		t.Errorf("waitDead for a later process = %v, want nil only on Windows", err)
 	}
+	killWait = oldWait
 	if err := killTree(pid, before); err != nil || processAlive(pid, time.Time{}) != isWindows() {
 		t.Errorf("after killTree for a later process: err = %v, running = %v, want running only on Windows", err, processAlive(pid, time.Time{}))
 	}
