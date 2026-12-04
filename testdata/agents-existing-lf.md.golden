@@ -87,7 +87,7 @@ N is the issue's number on GitHub.
     - A finding is only a suggestion. Fix real bugs, missing behavior tests and misleading user-facing output. Decline the rest with a one-line reason, especially fixes that:
         - test implementation details, such as internal flags or mocked helpers,
         - duplicate the formatter, the linter or an upstream library,
-        - add cases for inputs no user would write,
+        - add cases for inputs that users never write,
         - harden one function for the third time.
     - If unsure, ask the maintainer. Don't add code.
 4. Open a PR against `main` that closes the issue.
@@ -121,7 +121,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 |---|---|---|---|---|
 | Answers | What and why | How | What was built | What this unit changes |
 | Written | Before the work | After the issue, before code | After the work | During the work |
-| Lives in | GitHub issue | `plans/N.md`, not on GitHub | GitHub PR | Git history |
+| Lives in | GitHub issue | `plans/N.md`, kept off GitHub | GitHub PR | Git history |
 | Contains | Problem; desired outcome; acceptance criteria, except for small changes; open questions | Branch; files and functions; approach; steps; verification | What changed; deviations from the issue, never from the plan; `Closes #N` | One-line conventional subject; body only if the reason isn't obvious; `Fixes #N` on its own line |
 | Excludes | Approach or steps | The issue's problem | The issue's problem, linked instead; the plan's steps | Prose for the PR |
 
@@ -180,7 +180,7 @@ When choosing the next issue, check every place GitHub records dependencies, and
 - Read every open issue's body and comments, beyond the titles. Look for "Depends on", issues named in questions or criteria, and work another issue would redo.
 - List open pull requests with `gh pr list --state open --limit 1000 --json number,title,closingIssuesReferences --jq '.[] | "#\(.number) \(.title) closes \(.closingIssuesReferences|map("#\(.number)")|join(" "))"'`. Read each body (`gh pr view <n>`) for issues it names without closing. An issue an open PR closes is already in progress.
 
-Skip an issue with an open blocker, an open dependency, or an open PR that closes it. Check the parent's blockers too. When recommending an issue, name each dependency found, or say there are none.
+Skip an issue with an open blocker, an open dependency, or an open PR that closes it. Check the parent's blockers too. When recommending an issue, name each dependency found, or say that the issue is free of dependencies.
 
 Before presenting an issue, incidental ones included:
 
@@ -190,7 +190,7 @@ Before presenting an issue, incidental ones included:
 Before starting:
 
 1. `git status` shows a clean tree on `main`.
-2. `gh issue list --search "<keywords>"` finds no existing issue.
+2. A search with `gh issue list --search "<keywords>"` comes back empty.
 3. roborev reviews this repository. If it doesn't, stop and tell the maintainer. Other reviews can't replace it.
 
 Before opening a PR:
@@ -200,7 +200,7 @@ Before opening a PR:
 3. Review acceptance criteria. Reread the issue. Check the branch against each criterion, or against the stated outcome if the issue lacks criteria.
     - Map each criterion to its code and its evidence. Behavior needs a passing test. Docs and config need a concrete check, such as the doc diff or a clean run. Count evidence and ignore intent.
     - Finish an unmet criterion now, or list it as a deviation with the reason.
-    - A functional change that serves no criterion is scope creep. Move it to its own issue. Required formatting, generated files and fixes to earlier commits are exempt.
+    - A functional change outside every criterion is scope creep. Move it to its own issue. Required formatting, generated files and fixes to earlier commits are exempt.
     - Report the mapping to the maintainer before drafting the PR. Don't put it in the PR body.
 
 ## Tests
