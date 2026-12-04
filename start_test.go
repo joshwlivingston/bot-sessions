@@ -215,6 +215,57 @@ func TestStartStopsAtFailedCommand(t *testing.T) {
 	}
 }
 
+func TestStartCreatesPlanFolder(t *testing.T) {
+	tests := []struct {
+		name, gitignore, want, wantOutput string
+	}{
+		{"no .gitignore", "", "/plans/\n", ", added /plans/ to .gitignore"},
+		{"CRLF without a final newline", "dist/\r\n*.log", "dist/\r\n*.log\r\n/plans/\r\n", ", added /plans/ to .gitignore"},
+		{"already ignored", "plans/\n", "plans/\n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			runInitOK(t)
+			if tt.gitignore != "" {
+				writeFile(t, filepath.Join(dir, ".gitignore"), tt.gitignore)
+			}
+			fakeStart(t, "windows")
+			code, stdout, stderr := runStartCode("14")
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			root, err := repoRoot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "created " + filepath.Join(filepath.FromSlash(root), "plans") + tt.wantOutput + "\n"; !strings.HasPrefix(stdout, want) {
+				t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+			}
+			if got := readFile(t, filepath.Join(dir, ".gitignore")); got != tt.want {
+				t.Errorf(".gitignore = %q, want %q", got, tt.want)
+			}
+			if info, err := os.Stat(filepath.Join(dir, "plans")); err != nil || !info.IsDir() {
+				t.Errorf("plans is not a folder: %v", err)
+			}
+			git(t, dir, "check-ignore", "-q", "plans/")
+		})
+	}
+}
+
+func TestPlanFolder(t *testing.T) {
+	for planFile, want := range map[string]string{
+		"plans/{n}.md":            "plans",
+		"docs/plans/issue-{n}.md": "docs/plans",
+		"plans/{n}/plan.md":       "plans",
+		"{n}/plan.md":             "",
+	} {
+		if got := planFolder(planFile); got != want {
+			t.Errorf("planFolder(%q) = %q, want %q", planFile, got, want)
+		}
+	}
+}
+
 func TestStartTmux(t *testing.T) {
 	tests := []struct {
 		name, golden string

@@ -119,6 +119,9 @@ func start(issues []int, mode string, stdout io.Writer) error {
 			return fmt.Errorf("%s is not installed or not on PATH", t)
 		}
 	}
+	if err := ensurePlanFolder(root, planFolder(cfg.PlanFile), stdout); err != nil {
+		return err
+	}
 	var argvs [][]string
 	detached := false
 	switch {
@@ -216,4 +219,64 @@ func wtCommands(sessions []session) [][]string {
 		argvs = append(argvs, argv)
 	}
 	return argvs
+}
+
+// planFolder is the part of planFile before the first segment that contains
+// {n}. It is empty when the first segment contains {n}.
+func planFolder(planFile string) string {
+	segments := strings.Split(planFile, "/")
+	for i, s := range segments {
+		if strings.Contains(s, "{n}") {
+			return strings.Join(segments[:i], "/")
+		}
+	}
+	return ""
+}
+
+// ensurePlanFolder creates a missing plan folder and gitignores it, because
+// plan files stay out of Git.
+func ensurePlanFolder(root, folder string, stdout io.Writer) error {
+	if folder == "" {
+		return nil
+	}
+	abs := filepath.Join(root, filepath.FromSlash(folder))
+	if _, err := os.Stat(abs); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return err
+	}
+	msg := "created " + abs
+	err := exec.Command("git", "-C", root, "check-ignore", "-q", folder+"/").Run()
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		entry := "/" + folder + "/"
+		if err := appendGitignore(filepath.Join(root, ".gitignore"), entry); err != nil {
+			return err
+		}
+		msg += ", added " + entry + " to .gitignore"
+	case err != nil:
+		return fmt.Errorf("git check-ignore %s/: %v", folder, err)
+	}
+	fmt.Fprintln(stdout, msg)
+	return nil
+}
+
+// appendGitignore adds entry as the last line and matches the file's line
+// endings.
+func appendGitignore(path, entry string) error {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	text := string(data)
+	nl := "\n"
+	if strings.Contains(text, "\r\n") {
+		nl = "\r\n"
+	}
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += nl
+	}
+	return os.WriteFile(path, []byte(text+entry+nl), 0o644)
 }
