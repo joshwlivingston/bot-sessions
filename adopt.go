@@ -161,7 +161,9 @@ func createFile(path string, data []byte, perm fs.FileMode) error {
 
 // replaceFile writes data to a temporary file beside path and renames it over
 // path, so a failed write leaves the old text in place. It keeps the file's
-// mode, and it rewrites a symlink's target instead of replacing the link.
+// permission bits, and it rewrites a symlink's target instead of replacing the
+// link. The new file belongs to whoever runs the command, breaks any hard
+// links and loses extended attributes.
 func replaceFile(path string, data []byte) (err error) {
 	// EvalSymlinks reads every parent folder, which fails under a folder the
 	// user can't list, so only a link is resolved.
