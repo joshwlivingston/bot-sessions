@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -60,6 +61,10 @@ func TestDoctorOutsideRepository(t *testing.T) {
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
 	t.Chdir(dir)
 	fakeStart(t, "linux")
+	// fakeStart writes a hook into .git/hooks, which must not exist here.
+	if err := os.RemoveAll(".git"); err != nil {
+		t.Fatal(err)
+	}
 	runTool = fakeVersions
 	code, stdout, stderr := runDoctorCode(t)
 	if code != 0 || stderr != "" {
