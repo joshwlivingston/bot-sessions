@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -180,4 +181,85 @@ func TestInitOutsideRepository(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil {
 		t.Errorf("config written outside a repository")
 	}
+}
+
+func assertNoTempFiles(t *testing.T, dir string) {
+	t.Helper()
+	tmps, err := filepath.Glob(filepath.Join(dir, "*.tmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tmps) > 0 {
+		t.Errorf("temporary files left behind: %v", tmps)
+	}
+}
+
+func TestReplaceFileKeepsMode(t *testing.T) {
+	dir := newRepo(t)
+	path := filepath.Join(dir, agentsFile)
+	writeFile(t, path, syncBefore+buildRulesBlock("old rules\n", "v0.0.1")+syncAfter)
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runSyncCmd(t); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+	}
+	if got := readFile(t, path); !strings.Contains(got, rulesBlock(version, defaultConfig.PlanFile)) {
+		t.Errorf("AGENTS.md lacks the new rules block:\n%s", got)
+	}
+	assertNoTempFiles(t, dir)
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("mode = %o, want 600", got)
+	}
+}
+
+func TestReplaceFileFailedRename(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(target, "inside"), "kept\n")
+	err := replaceFile(target, []byte("new\n"))
+	if err == nil {
+		t.Fatal("replaceFile over a non-empty directory succeeded")
+	}
+	if !strings.Contains(err.Error(), "target") {
+		t.Errorf("error = %v, want one naming the target", err)
+	}
+	if got := readFile(t, filepath.Join(target, "inside")); got != "kept\n" {
+		t.Errorf("directory contents = %q, want %q", got, "kept\n")
+	}
+	assertNoTempFiles(t, dir)
+}
+
+func TestReplaceFileKeepsSymlink(t *testing.T) {
+	dir := newRepo(t)
+	real := filepath.Join(dir, "rules.md")
+	writeFile(t, real, syncBefore+buildRulesBlock("old rules\n", "v0.0.1")+syncAfter)
+	link := filepath.Join(dir, agentsFile)
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	if code, _, errOut := runSyncCmd(t); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+	}
+	info, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("AGENTS.md is no longer a symlink")
+	}
+	if got := readFile(t, real); !strings.Contains(got, rulesBlock(version, defaultConfig.PlanFile)) {
+		t.Errorf("symlink target lacks the new rules block:\n%s", got)
+	}
+	assertNoTempFiles(t, dir)
 }
