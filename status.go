@@ -27,6 +27,7 @@ func init() {
 	commands = append(commands, command{
 		name:    "status",
 		summary: "show which open issues are executing, ready or blocked",
+		tools:   []string{"git", "gh"},
 		run:     runStatus,
 	})
 }
@@ -56,6 +57,9 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	case *interval <= 0:
 		fmt.Fprintf(stderr, "bot-sessions status: -interval must be more than 0, got %v\n", *interval)
 		return 2
+	}
+	if !preflight("status", stderr) {
+		return 1
 	}
 	if *watch {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
