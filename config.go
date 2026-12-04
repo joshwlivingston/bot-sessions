@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -44,8 +45,22 @@ func loadConfig(root string) (Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("%s: %v", configFile, err)
 	}
-	if !strings.Contains(cfg.PlanFile, "{n}") {
-		return Config{}, fmt.Errorf("%s: planFile %q does not contain {n}", configFile, cfg.PlanFile)
+	if err := checkPlanFile(cfg.PlanFile); err != nil {
+		return Config{}, fmt.Errorf("%s: %v", configFile, err)
 	}
 	return cfg, nil
+}
+
+// checkPlanFile requires a folder because the shared rules tell agents to
+// gitignore the folder that holds the plan files.
+func checkPlanFile(planFile string) error {
+	switch {
+	case !strings.Contains(planFile, "{n}"):
+		return fmt.Errorf("planFile %q does not contain {n}", planFile)
+	case strings.Contains(planFile, `\`):
+		return fmt.Errorf("planFile %q contains a backslash; separate folders with /", planFile)
+	case path.Dir(planFile) == ".":
+		return fmt.Errorf("planFile %q names no folder; put plan files in a folder such as plans/", planFile)
+	}
+	return nil
 }
