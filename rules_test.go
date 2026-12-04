@@ -10,7 +10,8 @@ func TestRulesBlockSnapshot(t *testing.T) {
 }
 
 func TestRulesBlockIgnoresCRLF(t *testing.T) {
-	crlf := strings.ReplaceAll(embeddedRules, "\n", "\r\n")
+	lf := strings.ReplaceAll(embeddedRules, "\r\n", "\n")
+	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
 	if got, want := buildRulesBlock(crlf, "v1.2.3"), rulesBlock("v1.2.3"); got != want {
 		t.Errorf("CRLF rules gave a different block:\n%q\nwant\n%q", got[:80], want[:80])
 	}
