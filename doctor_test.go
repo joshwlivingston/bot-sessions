@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -53,3 +55,17 @@ func TestDoctorProblems(t *testing.T) {
 	assertGolden(t, "doctor-problems", stdout)
 }
 
+func TestDoctorOutsideRepository(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	t.Chdir(dir)
+	fakeStart(t, "linux")
+	runTool = fakeVersions
+	code, stdout, stderr := runDoctorCode(t)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
+	}
+	if want := "roborev (used by start): roborev 1.0, outside a Git repository\n"; !strings.Contains(stdout, want) {
+		t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+	}
+}
