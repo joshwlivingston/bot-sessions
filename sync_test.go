@@ -266,25 +266,34 @@ func TestSyncStoredVersionWithoutEdits(t *testing.T) {
 }
 
 func TestSyncPlanFileChangeKeepsEdits(t *testing.T) {
-	dir := newRepo(t)
-	runInitOK(t)
-	withStoredRules(t, storedVer, embeddedRules)
-	editAgents(t, dir, "version="+version, "version="+storedVer)
-	editAgents(t, dir, editedLine, localEdit)
-	writeFile(t, filepath.Join(dir, configFile), `{"planFile": "docs/plans/{n}.md"}`)
+	tests := []struct{ oldPlanFile, newPlanFile, oldPath, newPath string }{
+		{"plans/{n}.md", "docs/plans/{n}.md", "plans/N.md", "docs/plans/N.md"},
+		{"plans/{n}/plan.md", "docs/{n}-plan.md", "plans/N/plan.md", "docs/N-plan.md"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.oldPlanFile, func(t *testing.T) {
+			dir := newRepo(t)
+			runInitOK(t)
+			withStoredRules(t, storedVer, embeddedRules)
+			ours := strings.Replace(renderRules(embeddedRules, tt.oldPlanFile), editedLine, localEdit, 1)
+			writeFile(t, filepath.Join(dir, agentsFile), syncBefore+buildRulesBlock(ours, storedVer)+syncAfter)
+			writeFile(t, filepath.Join(dir, configFile), `{"planFile": "`+tt.newPlanFile+`"}`)
 
-	if code, _, errOut := runSyncCmd(t); code != 0 {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
-	}
-	got := readFile(t, filepath.Join(dir, agentsFile))
-	if !strings.Contains(got, "save the plan as `docs/plans/N.md`.") || strings.Contains(got, "`plans/N.md`") {
-		t.Errorf("AGENTS.md lacks the new plan paths or keeps an old one")
-	}
-	if !strings.Contains(got, "\n"+localEdit+"\n") {
-		t.Errorf("AGENTS.md lost the local edit %q", localEdit)
-	}
-	if code, _, errOut := runCheckCode(t); code != 0 {
-		t.Errorf("check after sync: exit code = %d, stderr:\n%s", code, errOut)
+			if code, _, errOut := runSyncCmd(t); code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+			}
+			got := readFile(t, filepath.Join(dir, agentsFile))
+			want := strings.Replace(rulesBlock(version, tt.newPlanFile), editedLine, localEdit, 1)
+			if got != syncBefore+want+syncAfter {
+				t.Errorf("AGENTS.md = %q, want %q", got, syncBefore+want+syncAfter)
+			}
+			if strings.Contains(got, "`"+tt.oldPath+"`") || !strings.Contains(got, "`"+tt.newPath+"`") {
+				t.Errorf("AGENTS.md keeps %q or lacks %q", tt.oldPath, tt.newPath)
+			}
+			if code, _, errOut := runCheckCode(t); code != 0 {
+				t.Errorf("check after sync: exit code = %d, stderr:\n%s", code, errOut)
+			}
+		})
 	}
 }
 

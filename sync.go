@@ -89,7 +89,7 @@ func syncRules(root string) (msg string, problems []string, err error) {
 	body := rulesBody(cfg.PlanFile)
 	conflicts := 0
 	if stored, ok := storedRules(span.Version); ok {
-		base := normalizeRules(renderRules(stored, blockPlanFile(text, span, cfg.PlanFile))) + "\n"
+		base := normalizeRules(renderRules(stored, blockPlanFile(stored, span.Body, cfg.PlanFile))) + "\n"
 		if span.Body != base {
 			body, conflicts, err = mergeRules(span.Body, base, body, span.Version)
 			if err != nil {
@@ -128,22 +128,22 @@ func syncRules(root string) (msg string, problems []string, err error) {
 	return msg, problems, nil
 }
 
-// blockPlanFile is the planFile the block was rendered with: the one plan
-// file path its rules name, or fallback when they name none or several.
-// Rendering the base with it makes a changed planFile a shared change, which
-// the merge applies.
-func blockPlanFile(text string, span rulesSpan, fallback string) string {
-	found := map[string]bool{}
-	for _, p := range planPaths(text) {
-		if p.offset >= span.Start && p.offset < span.End {
-			found[strings.TrimSuffix(p.path, "N.md")+"{n}.md"] = true
+// blockPlanFile is the plan file path the block was rendered with, read from
+// the first block line that matches a line of stored around its {planFile}.
+// It is fallback when no line matches. Rendering the base with it makes a
+// changed planFile a shared change, which the merge applies.
+func blockPlanFile(stored, body, fallback string) string {
+	blockLines := strings.Split(body, "\n")
+	for _, line := range strings.Split(normalizeRules(stored), "\n") {
+		before, after, ok := strings.Cut(line, "{planFile}")
+		if !ok || before == "" || strings.Contains(before+after, "{plan") {
+			continue
 		}
-	}
-	if len(found) != 1 {
-		return fallback
-	}
-	for f := range found {
-		return f
+		for _, b := range blockLines {
+			if len(b) > len(before)+len(after) && strings.HasPrefix(b, before) && strings.HasSuffix(b, after) {
+				return b[len(before) : len(b)-len(after)]
+			}
+		}
 	}
 	return fallback
 }
