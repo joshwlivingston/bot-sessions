@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -55,10 +56,13 @@ func TestSessionsRoundTrip(t *testing.T) {
 }
 
 func TestSessionsMissingFile(t *testing.T) {
-	setSessionsDir(t)
+	dir := setSessionsDir(t)
 	got, err := loadSessions()
 	if err != nil || len(got) != 0 {
 		t.Errorf("records = %+v, err = %v, want none", got, err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("loadSessions created %s: %v", dir, err)
 	}
 }
 
@@ -100,14 +104,41 @@ func TestSessionsConcurrentWriters(t *testing.T) {
 
 func TestSessionsLockTimeout(t *testing.T) {
 	dir := setSessionsDir(t)
-	old := lockTimeout
+	oldTimeout := lockTimeout
 	lockTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { lockTimeout = old })
+	t.Cleanup(func() { lockTimeout = oldTimeout })
 	addRecord(t, sessionRecord{Issue: 1})
-	writeFile(t, filepath.Join(dir, sessionsLock), "")
+	lock := filepath.Join(dir, sessionsLock)
+	writeFile(t, lock, strconv.Itoa(os.Getpid()))
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
 	_, err := loadSessions()
 	want := filepath.Join(dir, sessionsLock) + " is still locked after 50ms; if no bot-sessions command is running, delete it"
 	if err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
+func TestSessionsTakesOverLockOfDeadProcess(t *testing.T) {
+	dir := setSessionsDir(t)
+	addRecord(t, sessionRecord{Issue: 1})
+	dead := helperCommand("exit")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(dir, sessionsLock)
+	writeFile(t, lock, strconv.Itoa(dead.Process.Pid))
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadSessions()
+	if err != nil || len(got) != 1 || got[0].Issue != 1 {
+		t.Errorf("records = %+v, err = %v, want issue 1", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, sessionsLock)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("lock file left behind: %v", err)
 	}
 }

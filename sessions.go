@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -77,34 +78,80 @@ func updateSessions(change func([]sessionRecord) ([]sessionRecord, error)) error
 }
 
 // loadSessions returns the records. A missing file means there are none.
+// It takes the lock too, because Windows refuses to rename a file over one
+// that another process has open.
 func loadSessions() ([]sessionRecord, error) {
-	var records []sessionRecord
-	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
-		records = r
-		return r, nil
-	})
-	return records, err
+	dir, err := sessionsDir()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	unlock, err := lockSessions(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return readSessions(dir)
 }
 
 // lockSessions takes the lock by creating the lock file, which fails while
-// another process holds it.
+// another process holds it. The file holds the holder's PID, so a lock left
+// by a process that died is taken over.
 func lockSessions(dir string) (func(), error) {
 	path := filepath.Join(dir, sessionsLock)
 	deadline := time.Now().Add(lockTimeout)
 	for {
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if err == nil {
-			f.Close()
+			_, err = fmt.Fprint(f, os.Getpid())
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				os.Remove(path)
+				return nil, err
+			}
 			return func() { os.Remove(path) }, nil
 		}
-		if !errors.Is(err, fs.ErrExist) {
+		// Windows denies access to a lock file whose holder is still deleting it.
+		busy := errors.Is(err, fs.ErrPermission)
+		if !busy && !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
+		if !busy && stale(path) {
+			os.Remove(path)
+			continue
+		}
 		if time.Now().After(deadline) {
+			if busy {
+				return nil, err
+			}
 			return nil, fmt.Errorf("%s is still locked after %s; if no bot-sessions command is running, delete it", path, lockTimeout)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// staleLockAge is the age after which lockSessions checks the lock's holder.
+// Reading a younger lock could keep its holder from deleting it, because
+// Windows refuses to delete a file that another process has open.
+const staleLockAge = 2 * time.Second
+
+// stale reports whether the lock file is old and names a process that has
+// ended.
+func stale(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || time.Since(info.ModTime()) < staleLockAge {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(string(data))
+	return err == nil && !processAlive(pid, time.Time{})
 }
 
 func readSessions(dir string) ([]sessionRecord, error) {
@@ -144,6 +191,9 @@ func writeSessions(dir string, records []sessionRecord) (err error) {
 		}
 	}()
 	if _, err = f.Write(append(data, '\n')); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
 		return err
 	}
 	if err = f.Close(); err != nil {
