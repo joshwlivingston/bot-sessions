@@ -2,3 +2,4 @@ usage: bot-sessions <command>
 
 commands:
   init     adopt the current Git repository
+  sync     update the shared rules in AGENTS.md
