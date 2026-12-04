@@ -231,7 +231,7 @@ func TestReplaceFileFailedRename(t *testing.T) {
 	if err == nil {
 		t.Fatal("replaceFile over a non-empty directory succeeded")
 	}
-	if !strings.Contains(err.Error(), "target") {
+	if !strings.Contains(err.Error(), target) {
 		t.Errorf("error = %v, want one naming the target", err)
 	}
 	if got := readFile(t, filepath.Join(target, "inside")); got != "kept\n" {
