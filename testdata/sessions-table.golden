@@ -1,0 +1,6 @@
+ISSUE  MODE     ISSUE STATE  PROCESS   WORKTREE
+#12    execute  closed       ended     .claude/worktrees/issue-12
+#14    plan     open         running   .claude/worktrees/issue-14
+#16    plan     open         starting  .claude/worktrees/issue-16
+#18    execute  unknown      ended     .claude/worktrees/issue-18
+#20    plan     open         running   <elsewhere>
