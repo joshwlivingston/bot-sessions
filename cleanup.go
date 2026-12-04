@@ -87,7 +87,7 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 				return false, err
 			}
 		}
-		if err := killTree(rec.WrapperPID, rec.Started); err != nil {
+		if err := endSession(rec); err != nil {
 			return false, err
 		}
 	}
@@ -115,6 +115,21 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		}
 		return kept, nil
 	})
+}
+
+// endSession ends a session's Claude Code and its wrapper, which closes the
+// tab. Windows Terminal keeps a tab open when its program fails, so on
+// Windows only Claude Code's tree is ended: the wrapper then sees the claim
+// and exits with status 0. tmux closes a window however its program ends, so
+// elsewhere the wrapper's process group is ended.
+func endSession(rec sessionRecord) error {
+	if goos == "windows" && rec.ClaudePID > 0 {
+		if err := killTree(rec.ClaudePID, rec.Started); err != nil {
+			return err
+		}
+		return waitDead(rec.WrapperPID, rec.Started)
+	}
+	return killTree(rec.WrapperPID, rec.Started)
 }
 
 // startGrace is how long a record may wait for its wrapper to start.

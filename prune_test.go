@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -86,6 +87,54 @@ func TestPrune(t *testing.T) {
 	}
 	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].Issue != 14 {
 		t.Errorf("records = %+v, %v, want only issue 14", records, err)
+	}
+}
+
+// A terminal closes a tab on its own only when the tab's program exits with
+// status 0.
+func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, runtime.GOOS)
+	t.Setenv("TMUX", "")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	wrapper := helperCommand("main", "session", "-issue", "14", "-mode", "plan", "--", os.Args[0], "sleep")
+	wrapper.Dir = wt
+	wrapper.SysProcAttr = groupAttr()
+	if err := wrapper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { wrapper.Process.Kill() })
+	exited := make(chan error, 1)
+	go func() { exited <- wrapper.Wait() }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		records, err := loadSessions()
+		if err == nil && len(records) == 1 && records[0].WrapperPID == wrapper.Process.Pid && records[0].ClaudePID != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the wrapper never recorded itself: %+v, %v", records, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	setIssueStates(t, map[int]string{14: "CLOSED"})
+
+	if code, _, stderr := runPruneCode(t); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	select {
+	case err := <-exited:
+		if runtime.GOOS == "windows" && err != nil {
+			t.Errorf("the wrapper exited with %v, want status 0", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wrapper still runs")
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("worktree still exists: %v", err)
 	}
 }
 

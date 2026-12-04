@@ -24,6 +24,14 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Println(child.Process.Pid)
 		time.Sleep(time.Minute)
+	case "main":
+		// The test binary runs as bot-sessions, and as a Claude Code that
+		// sleeps when its first argument is sleep.
+		if len(os.Args) > 1 && os.Args[1] == "sleep" {
+			time.Sleep(time.Minute)
+			os.Exit(0)
+		}
+		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 	case "claude-copy", "claude-closing":
 		os.Exit(fakeClaude(os.Getenv("BOT_SESSIONS_HELPER"), os.Args[1:]))
 	case "lock":
