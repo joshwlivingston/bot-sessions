@@ -44,29 +44,47 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		}
 		return records, nil
 	})
-	if err != nil || !claimed {
+	if err != nil {
 		return false, err
 	}
+	if !claimed {
+		fmt.Fprintf(stdout, "left %s to the process that is closing it\n", rec.Worktree)
+		return false, nil
+	}
+	_, statErr := os.Stat(rec.Worktree)
+	exists := statErr == nil
+	approved := false
+	// proceed asks about unsaved work once, and reports whether to go on.
+	proceed := func() (bool, error) {
+		work, err := unsavedWork(rec.Worktree)
+		if err != nil || work == "" || approved {
+			return err == nil, err
+		}
+		if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", rec.Worktree, work)) {
+			fmt.Fprintf(stdout, "kept %s\n", rec.Worktree)
+			return false, release(rec.Worktree)
+		}
+		approved = true
+		return true, nil
+	}
 	if kill && rec.WrapperPID > 0 {
+		// Asking first leaves the session running when the answer is no.
+		if exists {
+			if ok, err := proceed(); !ok {
+				return false, err
+			}
+		}
 		if err := killTree(rec.WrapperPID, rec.Started); err != nil {
 			return false, err
 		}
 	}
-	if _, err := os.Stat(rec.Worktree); err == nil {
-		work, err := unsavedWork(rec.Worktree)
-		if err != nil {
+	if exists {
+		// Claude Code may have changed files until it ended.
+		if ok, err := proceed(); !ok {
 			return false, err
 		}
-		force := false
-		if work != "" {
-			if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", rec.Worktree, work)) {
-				fmt.Fprintf(stdout, "kept %s\n", rec.Worktree)
-				return false, release(rec.Worktree)
-			}
-			force = true
-		}
 		args := []string{"-C", root, "worktree", "remove"}
-		if force {
+		if approved {
 			args = append(args, "--force")
 		}
 		if out, err := exec.Command("git", append(args, rec.Worktree)...).CombinedOutput(); err != nil {

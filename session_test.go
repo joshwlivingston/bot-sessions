@@ -107,7 +107,7 @@ func TestSessionRecordsAndCleansUp(t *testing.T) {
 func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 	wt := startedSession(t)
 	code, stdout, stderr := runSessionCode(t, wt, "claude-closing")
-	if code != 0 || stdout != "" || stderr != "" {
+	if code != 0 || stdout != "left "+wt+" to the process that is closing it\n" || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	if _, err := os.Stat(wt); err != nil {

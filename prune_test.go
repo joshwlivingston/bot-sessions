@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -97,6 +98,8 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	wt := worktreeOf(t, 14)
 	commitAll(t, wt, "local work")
 	writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
+	wrapper, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, wrapper, time.Now())
 	setIssueStates(t, map[int]string{14: "CLOSED"})
 	question := "closing the plan session for #14: the issue is closed\n" + wt + " has uncommitted changes and 1 unpushed commit. Remove it anyway? [y/N] "
 
@@ -107,6 +110,9 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(wt, "notes.txt")); err != nil {
 		t.Errorf("no: the work is gone: %v", err)
+	}
+	if !processAlive(wrapper, time.Time{}) {
+		t.Error("no: the session was ended")
 	}
 	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
 		t.Errorf("no: records = %+v, %v, want one record that isn't closing", records, err)
@@ -120,8 +126,44 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("yes: worktree still exists: %v", err)
 	}
+	if processAlive(wrapper, time.Time{}) {
+		t.Error("yes: the session still runs")
+	}
 	if records, err := loadSessions(); err != nil || len(records) != 0 {
 		t.Errorf("yes: records = %+v, %v, want none", records, err)
+	}
+}
+
+func TestParseIssueStatesKeepsKnownIssues(t *testing.T) {
+	// gh prints this, and exits with status 1, when one number names no issue.
+	out := `{"data":{"repository":{"i35":{"state":"OPEN"},"i36":{"state":"CLOSED"},"i99999":null}},"errors":[{"type":"NOT_FOUND","path":["repository","i99999"],"message":"Could not resolve to an Issue with the number of 99999."}]}`
+	got, err := parseIssueStates([]byte(out), []int{35, 36, 99999})
+	if want := map[int]string{35: "OPEN", 36: "CLOSED"}; err != nil || !maps.Equal(got, want) {
+		t.Errorf("states = %v, %v, want %v", got, err, want)
+	}
+	if _, err := parseIssueStates([]byte(`{"errors":[{"message":"Bad credentials"}]}`), []int{35}); err == nil {
+		t.Error("parseIssueStates accepted output without a repository")
+	}
+}
+
+func TestPruneContinuesAfterFailure(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("12", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	// A file where git expects the worktree's .git file makes the removal fail.
+	broken := worktreeOf(t, 12)
+	if err := os.Remove(filepath.Join(broken, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	setIssueStates(t, map[int]string{12: "CLOSED", 14: "CLOSED"})
+	code, _, stderr := runPruneCode(t)
+	if code != 1 || !strings.Contains(stderr, broken) {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and an error naming %s", code, stderr, broken)
+	}
+	if _, err := os.Stat(worktreeOf(t, 14)); !os.IsNotExist(err) {
+		t.Errorf("the second worktree stays after the first failed: %v", err)
 	}
 }
 

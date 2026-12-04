@@ -53,6 +53,7 @@ func prune(stdout io.Writer) error {
 	}
 	confirm := newConfirm(stdin, stdout)
 	pruned := false
+	var errs []error
 	for _, r := range records {
 		reason := ""
 		switch {
@@ -66,13 +67,13 @@ func prune(stdout io.Writer) error {
 		pruned = true
 		fmt.Fprintf(stdout, "closing the %s session for #%d: %s\n", r.Mode, r.Issue, reason)
 		if _, err := closeSession(root, r, true, confirm, stdout); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
 	if !pruned {
 		fmt.Fprintln(stdout, "nothing to prune")
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // issueStates returns OPEN or CLOSED for each recorded issue that GitHub
@@ -106,9 +107,19 @@ var fetchIssueStates = func(numbers []int) (map[int]string, error) {
 	if errors.Is(err, exec.ErrNotFound) {
 		return nil, errors.New("gh is not installed or not on PATH")
 	}
+	// A number that names no issue fails the command, but gh still prints
+	// the states of the others.
+	states, perr := parseIssueStates(out, numbers)
+	if perr == nil {
+		return states, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
 	}
+	return nil, perr
+}
+
+func parseIssueStates(out []byte, numbers []int) (map[int]string, error) {
 	var resp struct {
 		Data struct {
 			Repository map[string]*struct {
@@ -118,6 +129,9 @@ var fetchIssueStates = func(numbers []int) (map[int]string, error) {
 	}
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return nil, fmt.Errorf("reading the gh api graphql output: %v", err)
+	}
+	if resp.Data.Repository == nil {
+		return nil, errors.New("the gh api graphql output names no repository")
 	}
 	states := map[int]string{}
 	for _, n := range numbers {
