@@ -99,7 +99,7 @@ func TestInitWritesCustomPlanFile(t *testing.T) {
 	writeFile(t, filepath.Join(dir, configFile), `{"planFile": "docs/plans/{n}.md"}`)
 	runInitOK(t)
 	got := readFile(t, filepath.Join(dir, agentsFile))
-	if !strings.Contains(got, "save the plan as `docs/plans/N.md`.") || !strings.Contains(got, "`docs/plans/` is gitignored") {
+	if !strings.Contains(got, "save the plan as `docs/plans/N.md` in the main worktree") || !strings.Contains(got, "`docs/plans/` is gitignored") {
 		t.Errorf("AGENTS.md lacks the custom plan path")
 	}
 	if strings.Contains(got, "`plans/N.md`") {
