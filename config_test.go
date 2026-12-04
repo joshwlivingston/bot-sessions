@@ -31,6 +31,15 @@ func TestLoadConfigRejectsPlanFileWithoutNumber(t *testing.T) {
 	}
 }
 
+func TestLoadConfigRejectsExecutePromptWithoutNumber(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, configFile), `{"executePrompt": "go"}`)
+	_, err := loadConfig(dir)
+	if err == nil || err.Error() != `.bot-sessions.json: executePrompt "go" does not contain {n}` {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestCheckPlanFile(t *testing.T) {
 	tests := []struct {
 		planFile string

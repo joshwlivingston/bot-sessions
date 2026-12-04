@@ -48,6 +48,10 @@ func loadConfig(root string) (Config, error) {
 	if err := checkPlanFile(cfg.PlanFile); err != nil {
 		return Config{}, fmt.Errorf("%s: %v", configFile, err)
 	}
+	// bot-sessions status reads the issue number back out of the prompt.
+	if !strings.Contains(cfg.ExecutePrompt, "{n}") {
+		return Config{}, fmt.Errorf("%s: executePrompt %q does not contain {n}", configFile, cfg.ExecutePrompt)
+	}
 	return cfg, nil
 }
 
