@@ -64,7 +64,7 @@ var tools = []tool{
 		name:        "claude",
 		versionArgs: []string{"--version"},
 		fix: map[string]string{
-			"windows": "irm https://claude.ai/install.ps1 | iex",
+			"windows": `powershell -ExecutionPolicy ByPass -c "irm https://claude.ai/install.ps1 | iex"`,
 			"darwin":  claudeInstall,
 			"linux":   claudeInstall,
 		},
