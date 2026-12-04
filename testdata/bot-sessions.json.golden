@@ -1,0 +1,5 @@
+{
+  "planPrompt": "plan {n}",
+  "executePrompt": "execute {n}",
+  "planFile": "plans/{n}.md"
+}

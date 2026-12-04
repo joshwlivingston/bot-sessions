@@ -1,2 +1,5 @@
 unknown command "x"
 usage: bot-sessions <command>
+
+commands:
+  init     adopt the current Git repository

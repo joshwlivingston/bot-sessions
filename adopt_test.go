@@ -1,0 +1,100 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+// newRepo creates an empty Git repository and makes it the working directory.
+func newRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	t.Chdir(dir)
+	return dir
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+func runInitOK(t *testing.T) string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"init"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	return stdout.String()
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestInitWritesConfig(t *testing.T) {
+	dir := newRepo(t)
+	out := runInitOK(t)
+	assertGolden(t, "bot-sessions.json", readFile(t, filepath.Join(dir, configFile)))
+	if want := "created .bot-sessions.json\n"; !bytes.Contains([]byte(out), []byte(want)) {
+		t.Errorf("output = %q, want it to contain %q", out, want)
+	}
+}
+
+func TestInitKeepsExistingConfig(t *testing.T) {
+	dir := newRepo(t)
+	custom := "{\n  \"planPrompt\": \"/plan {n}\"\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, configFile), []byte(custom), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runInitOK(t)
+	if got := readFile(t, filepath.Join(dir, configFile)); got != custom {
+		t.Errorf("config = %q, want %q", got, custom)
+	}
+}
+
+func TestInitFromSubfolderWritesAtRoot(t *testing.T) {
+	dir := newRepo(t)
+	sub := filepath.Join(dir, "a", "b")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	runInitOK(t)
+	if _, err := os.Stat(filepath.Join(dir, configFile)); err != nil {
+		t.Errorf("config at root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sub, configFile)); err == nil {
+		t.Errorf("config written in subfolder")
+	}
+}
+
+func TestInitOutsideRepository(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"init"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if got, want := stderr.String(), "bot-sessions init: not inside a Git repository\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil {
+		t.Errorf("config written outside a repository")
+	}
+}
