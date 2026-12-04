@@ -101,6 +101,32 @@ $ bot-sessions check
 AGENTS.md:10: the rules block (version v0.2.0) differs from the bot-sessions v0.2.0 rules: found "- Be brief. Put the point first. Cut filler, hedging and preamble.", want "- Be concise. Put the point first. Cut filler, hedging and preamble."; run bot-sessions sync
 ```
 
+### doctor
+
+bot-sessions runs tools it doesn't install: Git, the GitHub CLI (`gh`), roborev, Claude Code, and Windows Terminal (`wt`) on Windows or `tmux` elsewhere. Each command checks the tools it uses before it changes anything, and prints a line with the fix for each problem.
+
+`doctor` lists each tool with its version and the commands that use it. It also shows whether `gh` is signed in and whether roborev reviews the repository.
+
+```console
+$ bot-sessions doctor
+git (used by add-ci, check, init, start, sync): git version 2.49.0
+gh (used by start): gh version 2.86.0 (2026-01-21), signed in
+roborev (used by start): roborev v0.69.0, reviews this repository
+claude (used by start): 2.1.332 (Claude Code)
+tmux (used by start): tmux 3.5a
+```
+
+`doctor` exits with status 1 when a tool is missing or not set up. The line names the command that fixes it on your operating system:
+
+```console
+$ bot-sessions doctor
+git (used by add-ci, check, init, start, sync): git version 2.49.0
+gh (used by start): gh version 2.86.0 (2026-01-21); gh is signed out; run: gh auth login
+roborev (used by start): roborev v0.69.0; roborev does not review this repository; run: roborev init
+claude (used by start): claude is not installed; install it with: curl -fsSL https://claude.ai/install.sh | bash
+tmux (used by start): tmux 3.5a
+```
+
 ## License
 
 bot-sessions uses the [MIT License](LICENSE).

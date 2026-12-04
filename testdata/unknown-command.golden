@@ -5,5 +5,6 @@ commands:
   add-ci   add a GitHub Actions workflow that runs bot-sessions check
   init     adopt the current Git repository
   check    check that AGENTS.md matches the shared rules
+  doctor   report the tools each command needs and how to fix them
   start    open a plan or execute session for each issue
   sync     update the shared rules in AGENTS.md
