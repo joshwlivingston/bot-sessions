@@ -213,7 +213,8 @@ func planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
 }
 
 // checkOutside refuses to close a plan session that start runs inside,
-// because ending the session would end start too.
+// because ending the session would end start too. It compares only the
+// working directory.
 func checkOutside(plans []sessionRecord) error {
 	wd, err := os.Getwd()
 	if err != nil {
@@ -237,11 +238,32 @@ func within(dir, path string) bool {
 }
 
 // closePlanSessions closes the plan sessions that execute sessions replace.
+// It asks about every worktree with unsaved work before it closes any, so a
+// no leaves every plan session running.
 func closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) error {
 	confirm := newConfirm(stdin, stdout)
+	approved := map[string]bool{}
+	for _, r := range plans {
+		if _, err := os.Stat(r.Worktree); err != nil {
+			continue
+		}
+		work, err := unsavedWork(r.Worktree)
+		if err != nil {
+			return err
+		}
+		if work == "" {
+			continue
+		}
+		if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", r.Worktree, work)) {
+			return fmt.Errorf("%s stays, so the execute session for #%d can't start there", r.Worktree, r.Issue)
+		}
+		approved[r.Worktree] = true
+	}
 	for _, r := range plans {
 		fmt.Fprintf(stdout, "closing the plan session for #%d\n", r.Issue)
-		if _, err := closeSession(root, r, true, confirm, stdout); err != nil {
+		// Claude Code may add work until it ends, which closeSession asks about.
+		answer := func(q string) bool { return approved[r.Worktree] || confirm(q) }
+		if _, err := closeSession(root, r, true, answer, stdout); err != nil {
 			return err
 		}
 		if _, err := os.Lstat(r.Worktree); !errors.Is(err, fs.ErrNotExist) {

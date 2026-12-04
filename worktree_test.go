@@ -161,6 +161,36 @@ func TestStartKeepsPlanSession(t *testing.T) {
 	}
 }
 
+func TestStartKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14", "16"); code != 0 {
+		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	var wrappers []int
+	for _, n := range []int{14, 16} {
+		pid, _ := startHelper(t, "sleep")
+		setWrapper(t, worktreeOf(t, n), pid, time.Now())
+		wrappers = append(wrappers, pid)
+		writeFile(t, filepath.Join(dir, "plans", strconv.Itoa(n)+".md"), "# Plan\n")
+	}
+	writeFile(t, filepath.Join(worktreeOf(t, 16), "notes.txt"), "draft\n")
+	setStdin(t, "n\n")
+
+	code, _, stderr := runStartCode("14", "16")
+	if want := "bot-sessions start: " + worktreeOf(t, 16) + " stays, so the execute session for #16 can't start there\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	for i, n := range []int{14, 16} {
+		if !processAlive(wrappers[i], time.Time{}) {
+			t.Errorf("the plan session for %d was ended", n)
+		}
+		if _, err := os.Stat(worktreeOf(t, n)); err != nil {
+			t.Errorf("the plan worktree for %d is gone: %v", n, err)
+		}
+	}
+}
+
 func TestStartWithoutOrigin(t *testing.T) {
 	dir := newRepo(t)
 	runInitOK(t)
