@@ -240,7 +240,11 @@ AGENTS.md:18: a local edit conflicts with the v0.2.0 rules; resolve the conflict
 
 Keep the text you want, and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines. Until you do, `check` fails and `sync` refuses to run.
 
-A block at an unreleased version, such as `dev`, gets the installed version's rules in place of its own, and local edits in it are lost.
+`sync` merges only when the installed version stores the rules of the block's version. Otherwise the block gets the installed version's rules in place of its own, and local edits in it are lost. This happens for these blocks:
+
+- A block at an unreleased version, such as `dev`.
+- A block from a release that predates stored rules.
+- A block from a newer release than the installed one.
 
 ## License
 
