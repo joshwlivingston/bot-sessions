@@ -17,7 +17,7 @@ Record guidance in this file, not in agent memory. Guidance for this repository 
 
 ## What a person reads
 
-This covers README files, docs, docstrings, comments, error messages, issues, pull requests, commits and plans. It doesn't cover an AGENTS.md.
+This covers README files, docs, docstrings, comments, error messages, issues, pull requests, commits, plans and AGENTS.md files.
 
 - Describe the current state. Don't describe who asked, in which session, or in what order.
 - Each sentence makes sense alone. Don't write "above", "below", "here", "the same" or "the former".
@@ -73,8 +73,6 @@ N is the issue's number on GitHub.
     - Read `plans/N.md` and #N. If the plan file is missing, say so and stop. Don't plan here.
     - Follow [Branch, commit, review, merge](#branch-commit-review-merge).
     - If the plan is wrong in a way that changes scope, ask the user. Don't re-plan.
-
-Changes to this file need no issue or PR. Commit them on their own branch. Handle reviews as usual. The merge replaces the PR. Squash-merge into `main` with the user's approval. The commits name no issue.
 
 ### Branch, commit, review, merge
 
