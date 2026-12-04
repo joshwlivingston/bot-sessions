@@ -5,7 +5,7 @@ new-tab
 --title
 001/12 (execute)
 -d
-<root>
+<worktrees>/issue-12
 --
 claude
 --remote-control=001/12 (execute)
@@ -20,7 +20,7 @@ new-tab
 --title
 001/14 (plan)
 -d
-<root>
+<worktrees>/issue-14
 --
 claude
 --remote-control=001/14 (plan)

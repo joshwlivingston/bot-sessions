@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func init() {
@@ -42,9 +43,12 @@ var (
 const startUsage = "usage: bot-sessions start [-mode plan|execute] N..."
 
 type session struct {
+	issue  int
+	mode   string
 	name   string
 	prompt string
-	dir    string
+	// dir is the session's worktree.
+	dir string
 }
 
 func runStart(args []string, stdout, stderr io.Writer) int {
@@ -97,11 +101,12 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 }
 
 func start(issues []int, mode string, stdout io.Writer) error {
-	root, err := repoRoot()
+	// Plan files are gitignored, so they live in the main worktree only.
+	worktrees, err := worktreePaths()
 	if err != nil {
 		return err
 	}
-	root = filepath.FromSlash(root)
+	root := filepath.FromSlash(worktrees[0])
 	cfg, err := loadConfig(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%s is missing; run bot-sessions init", configFile)
@@ -113,10 +118,32 @@ func start(issues []int, mode string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	records, err := loadSessions()
+	if err != nil {
+		return err
+	}
+	for _, s := range sessions {
+		if err := checkWorktreePath(s, records); err != nil {
+			return err
+		}
+	}
 
 	if err := ensurePlanFolder(root, planFolder(cfg.PlanFile), stdout); err != nil {
 		return err
 	}
+	if err := ensureIgnored(root, worktreesFolder, stdout); err != nil {
+		return err
+	}
+	base, err := freshBase(root)
+	if err != nil {
+		return err
+	}
+	for _, s := range sessions {
+		if err := addWorktree(root, s, base); err != nil {
+			return err
+		}
+	}
+
 	var argvs [][]string
 	detached := false
 	switch {
@@ -139,6 +166,60 @@ func start(issues []int, mode string, stdout io.Writer) error {
 	}
 	return nil
 }
+
+// worktreesFolder holds one worktree per session, relative to the main
+// worktree.
+const worktreesFolder = ".claude/worktrees"
+
+// checkWorktreePath refuses a session whose worktree path is taken, because
+// a worktree left over from an earlier session may be built on an old main.
+func checkWorktreePath(s session, records []sessionRecord) error {
+	for _, r := range records {
+		if samePath(r.Worktree, s.dir) {
+			return fmt.Errorf("issue %d already has a %s session in %s; end it or run bot-sessions prune", r.Issue, r.Mode, s.dir)
+		}
+	}
+	if _, err := os.Lstat(s.dir); !errors.Is(err, fs.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("%s exists, and bot-sessions didn't create it; move or remove it", s.dir)
+	}
+	return nil
+}
+
+func samePath(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) && (goos == "windows" || filepath.Clean(a) == filepath.Clean(b))
+}
+
+// freshBase fetches origin and returns the commit that new worktrees start
+// from: origin's default branch, or origin/main when origin/HEAD is unset.
+func freshBase(root string) (string, error) {
+	if out, err := exec.Command("git", "-C", root, "fetch", "-q", "origin").CombinedOutput(); err != nil {
+		return "", fmt.Errorf("git fetch origin: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	for _, ref := range []string{"refs/remotes/origin/HEAD", "refs/remotes/origin/main"} {
+		out, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "-q", ref+"^{commit}").Output()
+		if err == nil {
+			return strings.TrimSpace(string(out)), nil
+		}
+	}
+	return "", errors.New("origin has neither a default branch nor a main branch; run: git remote set-head origin --auto")
+}
+
+// addWorktree creates the session's worktree, detached at base, and records
+// the session.
+func addWorktree(root string, s session, base string) error {
+	if out, err := exec.Command("git", "-C", root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
+		return fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
+	}
+	return updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
+	})
+}
+
+// now is a variable so tests can fix the time.
+var now = time.Now
 
 // tmuxSession is the detached session that holds the windows when start runs
 // outside tmux.
@@ -188,9 +269,11 @@ func plannedSessions(root string, cfg Config, issues []int, mode string) ([]sess
 			prompt = cfg.ExecutePrompt
 		}
 		sessions = append(sessions, session{
+			issue:  n,
+			mode:   m,
 			name:   fmt.Sprintf("%s/%s (%s)", repo, num, m),
 			prompt: strings.ReplaceAll(prompt, "{n}", num),
-			dir:    root,
+			dir:    filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+num),
 		})
 	}
 	return sessions, nil
@@ -240,24 +323,44 @@ func ensurePlanFolder(root, folder string, stdout io.Writer) error {
 		return err
 	}
 	// The folder comes last, so a failed .gitignore step runs again next time.
-	msg := "created " + abs
-	err := exec.Command("git", "-C", root, "check-ignore", "-q", folder+"/").Run()
-	var exit *exec.ExitError
-	switch {
-	case errors.As(err, &exit) && exit.ExitCode() == 1:
-		entry := "/" + folder + "/"
-		if err := appendGitignore(filepath.Join(root, ".gitignore"), entry); err != nil {
-			return err
-		}
-		msg += ", added " + entry + " to .gitignore"
-	case err != nil:
-		return fmt.Errorf("git check-ignore %s/: %v", folder, err)
+	added, err := gitignore(root, folder)
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(abs, 0o755); err != nil {
 		return err
 	}
+	msg := "created " + abs
+	if added != "" {
+		msg += ", added " + added + " to .gitignore"
+	}
 	fmt.Fprintln(stdout, msg)
 	return nil
+}
+
+// ensureIgnored gitignores folder unless Git already ignores it.
+func ensureIgnored(root, folder string, stdout io.Writer) error {
+	added, err := gitignore(root, folder)
+	if added != "" {
+		fmt.Fprintf(stdout, "added %s to .gitignore\n", added)
+	}
+	return err
+}
+
+// gitignore adds folder to the root .gitignore unless Git already ignores
+// it, and returns the entry it added.
+func gitignore(root, folder string) (string, error) {
+	err := exec.Command("git", "-C", root, "check-ignore", "-q", folder+"/").Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return "", nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		entry := "/" + folder + "/"
+		return entry, appendGitignore(filepath.Join(root, ".gitignore"), entry)
+	default:
+		return "", fmt.Errorf("git check-ignore %s/: %v", folder, err)
+	}
 }
 
 // appendGitignore adds entry as the last line and matches the file's line

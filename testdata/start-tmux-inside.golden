@@ -3,7 +3,7 @@ new-window
 -n
 001/12 (execute)
 -c
-<root>
+<worktrees>/issue-12
 claude
 --remote-control=001/12 (execute)
 --name
@@ -15,7 +15,7 @@ new-window
 -n
 001/14 (plan)
 -c
-<root>
+<worktrees>/issue-14
 claude
 --remote-control=001/14 (plan)
 --name

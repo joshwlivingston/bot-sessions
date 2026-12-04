@@ -45,23 +45,47 @@ func formatArgvs(t *testing.T, argvs [][]string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	worktrees := filepath.Join(filepath.FromSlash(root), ".claude", "worktrees") + string(filepath.Separator)
 	var b strings.Builder
 	for i, argv := range argvs {
 		if i > 0 {
 			b.WriteString("\n")
 		}
 		for _, a := range argv {
+			a = strings.ReplaceAll(a, worktrees, "<worktrees>/")
 			b.WriteString(strings.ReplaceAll(a, filepath.FromSlash(root), "<root>") + "\n")
 		}
 	}
 	return b.String()
 }
 
-// newStartRepo is an adopted repository with a plan for issue 12 and none for 14.
+func commitAll(t *testing.T, dir, message string) {
+	t.Helper()
+	git(t, dir, "add", "-A")
+	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", message)
+}
+
+// addOrigin commits everything in dir and pushes it to a new bare
+// repository, which becomes origin with main as its default branch.
+func addOrigin(t *testing.T, dir string) string {
+	t.Helper()
+	origin := t.TempDir()
+	git(t, origin, "init", "-q", "--bare")
+	commitAll(t, dir, "init")
+	git(t, dir, "remote", "add", "origin", origin)
+	git(t, dir, "push", "-q", "origin", "HEAD:refs/heads/main")
+	git(t, dir, "remote", "set-head", "origin", "main")
+	return origin
+}
+
+// newStartRepo is an adopted repository with a plan for issue 12 and none
+// for 14, and an origin. It already ignores the plan and worktree folders.
 func newStartRepo(t *testing.T) string {
 	t.Helper()
 	dir := newRepo(t)
 	runInitOK(t)
+	writeFile(t, filepath.Join(dir, ".gitignore"), "/plans/\n/.claude/worktrees/\n")
+	addOrigin(t, dir)
 	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +134,7 @@ func TestStartModeOverrides(t *testing.T) {
 func TestStartCustomConfig(t *testing.T) {
 	dir := newRepo(t)
 	runInitOK(t)
+	addOrigin(t, dir)
 	writeFile(t, filepath.Join(dir, configFile), `{"planPrompt": "/plan issue {n}; then stop", "executePrompt": "/go {n}", "planFile": "docs/plans/issue-{n}.md"}`)
 	if err := os.MkdirAll(filepath.Join(dir, "docs", "plans"), 0o755); err != nil {
 		t.Fatal(err)
@@ -225,14 +250,15 @@ func TestStartCreatesPlanFolder(t *testing.T) {
 	tests := []struct {
 		name, gitignore, want, wantOutput string
 	}{
-		{"no .gitignore", "", "/plans/\n", ", added /plans/ to .gitignore"},
-		{"CRLF without a final newline", "dist/\r\n*.log", "dist/\r\n*.log\r\n/plans/\r\n", ", added /plans/ to .gitignore"},
-		{"already ignored", "plans/\n", "plans/\n", ""},
+		{"no .gitignore", "", "/plans/\n/.claude/worktrees/\n", ", added /plans/ to .gitignore"},
+		{"CRLF without a final newline", "dist/\r\n*.log", "dist/\r\n*.log\r\n/plans/\r\n/.claude/worktrees/\r\n", ", added /plans/ to .gitignore"},
+		{"already ignored", "plans/\n.claude/\n", "plans/\n.claude/\n", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
 			runInitOK(t)
+			addOrigin(t, dir)
 			if tt.gitignore != "" {
 				writeFile(t, filepath.Join(dir, ".gitignore"), tt.gitignore)
 			}
