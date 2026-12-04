@@ -73,7 +73,7 @@ N is the issue's number on GitHub.
     - The plan refers to #N. It never rewrites #N.
     - Change nothing in the repository. Don't create a worktree, branch or commit, and don't edit code or docs. In the repository, the plan file is the only file written.
     - A GitHub change, such as filing a new issue or editing another one, waits for approval of its exact text. See [Who does what](#who-does-what). Don't create a new label.
-    - After the maintainer approves, save the plan as `plans/N.md` in the main worktree, the first folder that `git worktree list` prints. A session in a linked worktree saves it there too. See [Implementation plans](#implementation-plans). `plans/` is gitignored.
+    - After the maintainer approves, save the plan as `plans/N.md` in the main worktree: the first folder that `git worktree list` prints, or in a bare repository the worktree on the default branch. A session in a linked worktree saves it there too. See [Implementation plans](#implementation-plans). `plans/` is gitignored.
     - Stop at the approved plan.
 3. The execute step is a new session, started with `execute N`.
     - Read `plans/N.md` in the main worktree and #N. If the plan file is missing, say so and stop. Don't plan in the execute session.
