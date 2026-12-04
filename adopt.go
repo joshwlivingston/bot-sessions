@@ -1,0 +1,158 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+func init() {
+	commands = append(commands, command{
+		name:    "init",
+		summary: "adopt the current Git repository",
+		run:     runInit,
+	})
+}
+
+func runInit(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		fmt.Fprintf(stderr, "bot-sessions init: unexpected argument %q\n", args[0])
+		return 2
+	}
+	changes, err := adopt()
+	for _, c := range changes {
+		fmt.Fprintln(stdout, c)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions init: %v\n", err)
+		return 1
+	}
+	if len(changes) == 0 {
+		fmt.Fprintln(stdout, "already adopted; nothing changed")
+	}
+	return 0
+}
+
+// adopt sets up the repository that holds the working directory and returns
+// one line per change.
+func adopt() ([]string, error) {
+	root, err := repoRoot()
+	if err != nil {
+		return nil, err
+	}
+	// Every write is decided before any is made, so a failed check leaves the
+	// repository as it was.
+	var writes []fileWrite
+	if _, err := os.Stat(filepath.Join(root, configFile)); errors.Is(err, fs.ErrNotExist) {
+		writes = append(writes, fileWrite{name: configFile, data: defaultConfig.marshal(), create: true})
+	} else if err != nil {
+		return nil, err
+	}
+	w, err := agentsWrite(root)
+	if err != nil {
+		return nil, err
+	}
+	if w != nil {
+		writes = append(writes, *w)
+	}
+
+	var changes []string
+	for _, w := range writes {
+		if err := w.apply(root); err != nil {
+			return changes, err
+		}
+		changes = append(changes, w.change())
+	}
+	return changes, nil
+}
+
+const agentsFile = "AGENTS.md"
+
+const projectSection = "## This project\n\nRules for this repository go here.\n"
+
+// agentsWrite returns nil when AGENTS.md already has a rules block. Updating
+// an existing block is the sync command's job.
+func agentsWrite(root string) (*fileWrite, error) {
+	old, err := os.ReadFile(filepath.Join(root, agentsFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		data := rulesBlock(version) + "\n" + projectSection
+		return &fileWrite{name: agentsFile, data: []byte(data), create: true}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, err = findRulesBlock(string(old))
+	if err == nil {
+		return nil, nil
+	}
+	if err != errNoRulesBlock {
+		return nil, fmt.Errorf("%s: %v", agentsFile, err)
+	}
+	block := rulesBlock(version) + "\n"
+	if strings.Contains(string(old), "\r\n") {
+		block = strings.ReplaceAll(block, "\n", "\r\n")
+	}
+	// A byte-order mark is only valid at the start of the file.
+	bom := []byte("\xEF\xBB\xBF")
+	rest, hasBOM := bytes.CutPrefix(old, bom)
+	var data []byte
+	if hasBOM {
+		data = append(data, bom...)
+	}
+	data = append(append(data, block...), rest...)
+	return &fileWrite{name: agentsFile, data: data, verb: "added shared rules to"}, nil
+}
+
+// fileWrite is one file at the repository root that init creates or rewrites.
+type fileWrite struct {
+	name   string
+	data   []byte
+	create bool
+	verb   string
+}
+
+func (w fileWrite) change() string {
+	if w.create {
+		return "created " + w.name
+	}
+	return w.verb + " " + w.name
+}
+
+func (w fileWrite) apply(root string) error {
+	path := filepath.Join(root, w.name)
+	if !w.create {
+		return os.WriteFile(path, w.data, 0o644)
+	}
+	return createFile(path, w.data, 0o644)
+}
+
+func repoRoot() (string, error) {
+	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", errors.New("git is not installed or not on PATH")
+	}
+	if err != nil {
+		return "", errors.New("not inside a Git repository")
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// createFile fails when path exists, so init never overwrites a file that
+// appeared after its checks.
+func createFile(path string, data []byte, perm fs.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}

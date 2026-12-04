@@ -1,0 +1,63 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRulesBlockSnapshot(t *testing.T) {
+	assertGolden(t, "rules-block", rulesBlock("v1.2.3"))
+}
+
+func TestRulesBlockIgnoresCRLF(t *testing.T) {
+	lf := strings.ReplaceAll(embeddedRules, "\r\n", "\n")
+	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
+	if got, want := buildRulesBlock(crlf, "v1.2.3"), rulesBlock("v1.2.3"); got != want {
+		t.Errorf("CRLF rules gave a different block:\n%q\nwant\n%q", got[:80], want[:80])
+	}
+}
+
+func TestFindRulesBlock(t *testing.T) {
+	text := "intro\n" + buildRulesBlock("rule one\n", "v0.1.0") + "outro\n"
+	span, err := findRulesBlock(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if span.Version != "v0.1.0" {
+		t.Errorf("Version = %q, want v0.1.0", span.Version)
+	}
+	if span.Body != "rule one\n" {
+		t.Errorf("Body = %q, want %q", span.Body, "rule one\n")
+	}
+	if got := text[:span.Start] + text[span.End:]; got != "intro\noutro\n" {
+		t.Errorf("text outside span = %q, want %q", got, "intro\noutro\n")
+	}
+}
+
+func TestFindRulesBlockCRLF(t *testing.T) {
+	text := strings.ReplaceAll("intro\n"+buildRulesBlock("rule one\n", "v0.1.0")+"outro\n", "\n", "\r\n")
+	span, err := findRulesBlock(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if span.Body != "rule one\n" {
+		t.Errorf("Body = %q, want %q", span.Body, "rule one\n")
+	}
+	if got := text[:span.Start] + text[span.End:]; got != "intro\r\noutro\r\n" {
+		t.Errorf("text outside span = %q", got)
+	}
+}
+
+func TestFindRulesBlockMissing(t *testing.T) {
+	_, err := findRulesBlock("# Notes\n")
+	if err != errNoRulesBlock {
+		t.Errorf("err = %v, want %v", err, errNoRulesBlock)
+	}
+}
+
+func TestFindRulesBlockMissingEnd(t *testing.T) {
+	_, err := findRulesBlock("<!-- bot-sessions:begin version=v1 -->\nrules\n")
+	if err == nil || err.Error() != "bot-sessions begin marker has no end marker" {
+		t.Errorf("err = %v", err)
+	}
+}
