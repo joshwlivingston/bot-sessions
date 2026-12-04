@@ -4,7 +4,7 @@ bot-sessions adds shared agent rules to a repository's `AGENTS.md` and keeps the
 
 ## Install
 
-Download a release from the [releases page](https://github.com/joshwlivingston/bot-sessions/releases). Replace `0.1.0` in the commands with the latest version.
+Find the latest version on the [releases page](https://github.com/joshwlivingston/bot-sessions/releases). Replace `0.1.0` in the commands with it.
 
 ### Linux and macOS
 
