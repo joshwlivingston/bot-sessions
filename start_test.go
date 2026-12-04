@@ -127,6 +127,7 @@ func TestStartRejectsArguments(t *testing.T) {
 		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is not an issue number\n"},
 		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is not an issue number\n"},
 		{"unknown mode", []string{"-mode", "unknown", "12"}, "bot-sessions start: -mode is \"unknown\"; use plan or execute\n"},
+		{"flag after a number", []string{"12", "-mode", "plan"}, "bot-sessions start: put -mode before the issue numbers\n" + usage},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -172,6 +173,46 @@ func TestStartMissingSetup(t *testing.T) {
 			t.Errorf("commands = %q, want none", *argvs)
 		}
 	})
+}
+
+func TestStartSkipsRepeatedIssues(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("12", "14", "12"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	var prompts []string
+	for _, argv := range *argvs {
+		prompts = append(prompts, argv[len(argv)-1])
+	}
+	if got, want := strings.Join(prompts, ", "), "execute 12, plan 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestStartStopsAtFailedCommand(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	startCommand = func(argv []string) error {
+		*argvs = append(*argvs, argv)
+		if len(*argvs) == 2 {
+			return errors.New("exit status 1")
+		}
+		return nil
+	}
+	code, stdout, stderr := runStartCode("12", "14", "16")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if want := "started " + filepath.Base(dir) + "/12 (execute): execute 12\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if want := "bot-sessions start: wt: exit status 1\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	if len(*argvs) != 2 {
+		t.Errorf("ran %d commands, want 2", len(*argvs))
+	}
 }
 
 func TestStartTmux(t *testing.T) {

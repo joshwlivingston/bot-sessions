@@ -69,13 +69,21 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	var issues []int
+	seen := map[int]bool{}
 	for _, a := range flags.Args() {
 		n, err := strconv.Atoi(a)
-		if err != nil || n < 1 {
+		switch {
+		case err != nil && strings.HasPrefix(a, "-"):
+			// The flag package stops at the first issue number.
+			fmt.Fprintf(stderr, "bot-sessions start: put %s before the issue numbers\n%s\n", a, startUsage)
+			return 2
+		case err != nil || n < 1:
 			fmt.Fprintf(stderr, "bot-sessions start: %q is not an issue number\n", a)
 			return 2
+		case !seen[n]:
+			seen[n] = true
+			issues = append(issues, n)
 		}
-		issues = append(issues, n)
 	}
 	if err := start(issues, *mode, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions start: %v\n", err)
