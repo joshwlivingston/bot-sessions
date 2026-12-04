@@ -32,11 +32,15 @@ func newConfirm(r io.Reader, w io.Writer) func(string) bool {
 // work. It returns false when the worktree stays. It leaves alone a session
 // that another running process is closing.
 func closeSession(root string, rec sessionRecord, kill bool, confirm func(string) bool, stdout io.Writer) (bool, error) {
-	claimed := false
+	found, claimed := false, false
 	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
 			r := &records[i]
-			if samePath(r.Worktree, rec.Worktree) && !r.closing() {
+			if !samePath(r.Worktree, rec.Worktree) {
+				continue
+			}
+			found = true
+			if !r.closing() {
 				r.ClosingPID, r.ClosingStarted = os.Getpid(), now()
 				rec = *r
 				claimed = true
@@ -44,10 +48,14 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		}
 		return records, nil
 	})
-	if err != nil {
+	switch {
+	case err != nil:
 		return false, err
-	}
-	if !claimed {
+	case !found:
+		// Cleanup touches only recorded sessions.
+		fmt.Fprintf(stdout, "%s has no session record; to remove it, run: git worktree remove %s\n", rec.Worktree, rec.Worktree)
+		return false, nil
+	case !claimed:
 		fmt.Fprintf(stdout, "left %s to the process that is closing it\n", rec.Worktree)
 		return false, nil
 	}

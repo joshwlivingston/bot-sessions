@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -19,6 +20,28 @@ func setCloser(t *testing.T, worktree string, pid int, claimed time.Time) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
+	wt := startedSession(t)
+	if err := updateSessions(func([]sessionRecord) ([]sessionRecord, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	root, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout strings.Builder
+	removed, err := closeSession(root, sessionRecord{Worktree: wt}, false, func(string) bool { return true }, &stdout)
+	if err != nil || removed {
+		t.Fatalf("closeSession = %v, %v, want false", removed, err)
+	}
+	if want := wt + " has no session record; to remove it, run: git worktree remove " + wt + "\n"; stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("the unrecorded worktree is gone: %v", err)
 	}
 }
 
