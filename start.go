@@ -136,20 +136,28 @@ func start(issues []int, mode string, stdout io.Writer) error {
 	if err := ensureIgnored(root, worktreesFolder, stdout); err != nil {
 		return err
 	}
-	base, err := freshBase(root)
-	if err != nil {
-		return err
-	}
-	for _, s := range sessions {
-		if err := addWorktree(root, s, base); err != nil {
-			return err
-		}
-	}
-
 	self, err := selfPath()
 	if err != nil {
 		return err
 	}
+	base, err := freshBase(root)
+	if err != nil {
+		return err
+	}
+	created, launched := 0, 0
+	defer func() {
+		// A worktree whose tab never opened would block the next start.
+		for _, s := range sessions[launched:created] {
+			closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, io.Discard)
+		}
+	}()
+	for _, s := range sessions {
+		if err := addWorktree(root, s, base); err != nil {
+			return err
+		}
+		created++
+	}
+
 	var argvs [][]string
 	detached := false
 	switch {
@@ -165,6 +173,7 @@ func start(issues []int, mode string, stdout io.Writer) error {
 		if err := startCommand(argv); err != nil {
 			return fmt.Errorf("%s: %v", argv[0], err)
 		}
+		launched++
 		fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].name, sessions[i].prompt)
 	}
 	if detached {
@@ -219,9 +228,14 @@ func addWorktree(root string, s session, base string) error {
 	if out, err := exec.Command("git", "-C", root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
 	}
-	return updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
 		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
 	})
+	if err != nil {
+		// An unrecorded worktree would block the next start.
+		exec.Command("git", "-C", root, "worktree", "remove", "--force", s.dir).Run()
+	}
+	return err
 }
 
 // now is a variable so tests can fix the time.
@@ -357,7 +371,7 @@ func ensurePlanFolder(root, folder string, stdout io.Writer) error {
 // ensureIgnored gitignores folder unless Git already ignores it.
 func ensureIgnored(root, folder string, stdout io.Writer) error {
 	added, err := gitignore(root, folder)
-	if added != "" {
+	if err == nil && added != "" {
 		fmt.Fprintf(stdout, "added %s to .gitignore\n", added)
 	}
 	return err

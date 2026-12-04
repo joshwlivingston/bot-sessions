@@ -245,6 +245,18 @@ func TestStartStopsAtFailedCommand(t *testing.T) {
 	if len(*argvs) != 2 {
 		t.Errorf("ran %d commands, want 2", len(*argvs))
 	}
+	for _, n := range []int{14, 16} {
+		if _, err := os.Stat(worktreeOf(t, n)); !os.IsNotExist(err) {
+			t.Errorf("worktree for %d stays after its tab failed to open: %v", n, err)
+		}
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].Issue != 12 {
+		t.Errorf("records = %+v, %v, want only issue 12", records, err)
+	}
+	startCommand = func(argv []string) error { return nil }
+	if code, _, stderr := runStartCode("14", "16"); code != 0 {
+		t.Errorf("retry: exit code = %d, stderr:\n%s", code, stderr)
+	}
 }
 
 func TestStartCreatesPlanFolder(t *testing.T) {
