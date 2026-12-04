@@ -79,18 +79,19 @@ Changes to this file need no issue or PR. Commit them on their own branch. Handl
 
 1. Branch from `main` as `<type>/<short-name>`, e.g. `feat/csv-export`. One branch per issue. Never commit or stash on `main`. The only commits on `main` are squash merges.
 2. Commit each logical unit as you go. Reference the issue.
-3. roborev reviews each commit. Handle each review when it finishes (`roborev show --job <id>`). Fix findings in a new commit. Then `roborev comment` and `roborev close`.
-    - After the first commit, start one background monitor. It polls `roborev list` every 15 seconds and prints a line for each finished review. Handle each one when it arrives. Run one monitor only. Restart it when it expires, until the PR is open.
+3. After the first commit, ask the user to push the branch. Then open a draft PR against `main` with `gh pr create --draft --title "..." --body-file <path>`. Its body is `Closes #N`. Its title and body need approval, as [Who does what](#who-does-what) requires.
+4. roborev reviews each commit. Handle each review when it finishes (`roborev show --job <id>`). Fix findings in a new commit. Then `roborev comment` and `roborev close`.
+    - After the first commit, start one background monitor. It polls `roborev list` every 15 seconds and prints a line for each finished review. Handle each one when it arrives. Run one monitor only. Restart it when it expires, until the PR is ready for review.
     - While a review is running or unhandled, send no closing message: no hand-over, no summary, no "waiting for your go-ahead". Say in one line what is running. Conclude once, after the last review is closed.
-    - Before drafting the PR, run `roborev list --open`. Resolve or close everything on the branch.
+    - Before writing the final PR body, run `roborev list --open`. Resolve or close everything on the branch.
     - A finding is not a mandate. Fix real bugs, missing behavior tests and misleading user-facing output. Decline the rest with a one-line reason, especially fixes that:
         - test implementation details, such as internal flags or mocked helpers,
         - duplicate the formatter, the linter or an upstream library,
         - add cases for inputs no user would write,
         - harden the same function a third time.
     - If unsure, ask the user. Don't add code.
-4. Open a PR against `main` that closes the issue.
-5. Review with roborev and by hand. Squash merge. The issue closes itself.
+5. Write the final PR body with `gh pr edit --body-file <path>`. Then run `gh pr ready`.
+6. Review with roborev and by hand. Squash merge. The issue closes itself.
 
 Types: `feat`, `fix`, `docs`, `refactor`, `perf`, `style`, `test`, `ci`, `chore`. Labels match types, except `fix` uses `bug`.
 
@@ -101,7 +102,7 @@ Before creating an issue or PR, show the exact title and body. Wait for approval
 The agent writes issues and pull requests. The user pushes and merges.
 
 - Without approval, the agent may run read-only commands: `gh issue list`, `gh issue view`, `gh pr list`, `gh pr view`, `gh run list`, `gh run view`, `gh repo view`, and `gh api --method GET`. A `gh api` call with `-f` or `-F` and no method is a POST.
-- With approval, the agent may run `gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close`, `gh pr create`, `gh pr edit` and `gh pr comment`.
+- With approval, the agent may run `gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close`, `gh pr create`, `gh pr edit`, `gh pr ready` and `gh pr comment`.
     - Keep the approved body in a file outside the repository.
     - Show a comment's exact text first. Show a revised comment's diff too.
     - Before closing an issue, name it and the reason.
@@ -149,7 +150,7 @@ No AI attribution anywhere. No "Generated with Claude Code" lines, links or emoj
 - No test, check or lint results. No file names. Describe behavior and functions. Report the checks you ran to the user until hosted CI reports them.
 - Measure deviations against the issue, never the plan. Each names the criterion, what differs and why. Without criteria, use the stated outcome. If there are none, leave the section out.
 - Don't list what the PR doesn't do, unless someone would obviously ask.
-- After approval: `gh pr create --title "..." --body-file <path>`.
+- After approval: `gh pr edit --body-file <path>`, then `gh pr ready`.
 
 ### Commits
 
@@ -192,7 +193,7 @@ Before starting:
 2. `gh issue list --search "<keywords>"` finds no existing issue.
 3. roborev reviews this repository. If it doesn't, stop and tell the user. No other review replaces it.
 
-Before opening a PR:
+Before marking a PR ready for review:
 
 1. Every check passes. Every changed document renders.
 2. `git log --oneline main..HEAD` shows clean, logical history.
@@ -200,7 +201,7 @@ Before opening a PR:
     - Map each criterion to its code and its evidence. Behavior needs a passing test. Docs and config need a concrete check, such as the doc diff or a clean run. Evidence, not intent.
     - Finish an unmet criterion now, or list it as a deviation with the reason.
     - A functional change that serves no criterion is scope creep. Move it to its own issue. Required formatting, generated files and fixes to earlier commits are exempt.
-    - Report the mapping to the user before drafting the PR. Don't put it in the PR body.
+    - Report the mapping to the user before writing the final PR body. Don't put it in the PR body.
 
 ## Tests
 
