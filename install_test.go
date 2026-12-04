@@ -93,9 +93,6 @@ func releaseArchive(t *testing.T) (string, []byte) {
 // installs into dir.
 func runInstall(t *testing.T, srv *httptest.Server, dir string) (string, string, error) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("install.ps1 is missing")
-	}
 	root := filepath.Dir(testdataDir)
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
@@ -120,6 +117,7 @@ func installedBinary(dir string) string {
 func TestInstall(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "bin")
 	stdout, stderr, err := runInstall(t, releaseServer(t, true), dir)
+	stdout = strings.ReplaceAll(stdout, "\r\n", "\n")
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, stderr)
 	}
