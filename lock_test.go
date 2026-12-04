@@ -42,6 +42,10 @@ func TestSessionsLockFreedWhenHolderDies(t *testing.T) {
 	if err := holder.Start(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		holder.Process.Kill()
+		holder.Wait()
+	})
 	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "locked\n" {
 		t.Fatalf("holder printed %q, %v", line, err)
 	}
