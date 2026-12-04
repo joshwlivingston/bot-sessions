@@ -11,6 +11,8 @@ fail() {
 	exit 1
 }
 
+command -v curl >/dev/null 2>&1 || fail "curl is missing; install curl and run this again"
+
 case "$(uname -s)" in
 Linux) os=linux ;;
 Darwin) os=darwin ;;
@@ -23,7 +25,7 @@ aarch64 | arm64) arch=arm64 ;;
 esac
 
 # GitHub redirects <releases>/latest to <releases>/tag/<tag>.
-url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest") || fail "no release found at $releases"
+url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest") || fail "could not reach $releases/latest"
 case "$url" in
 */tag/*) tag=${url##*/tag/} ;;
 *) fail "no release found at $releases" ;;
@@ -50,6 +52,7 @@ existing="$dir"
 while [ ! -e "$existing" ]; do existing=$(dirname "$existing"); done
 sudo=""
 if [ ! -w "$existing" ] && [ "$(id -u)" != 0 ]; then
+	command -v sudo >/dev/null 2>&1 || fail "$dir is not writable; set BOT_SESSIONS_INSTALL_DIR to a folder you can write to"
 	sudo=sudo
 	echo "$dir is not writable; installing with sudo"
 fi

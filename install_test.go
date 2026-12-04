@@ -156,3 +156,15 @@ func TestInstallWithoutRelease(t *testing.T) {
 		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
 	}
 }
+
+func TestInstallUnreachable(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	_, stderr, err := runInstall(t, srv, filepath.Join(t.TempDir(), "bin"))
+	if err == nil {
+		t.Fatal("install succeeded, want an error")
+	}
+	if want := "bot-sessions install: could not reach " + srv.URL + "/releases/latest"; !strings.Contains(stderr, want) {
+		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+	}
+}
