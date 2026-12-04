@@ -237,6 +237,9 @@ func projectSlug(dir string) string {
 // worktree's transcript folder after its path, so every worktree's folder
 // starts with the main worktree's slug.
 func executeSessions(worktrees []string, executePrompt string) (map[int]bool, error) {
+	if !strings.Contains(executePrompt, "{n}") {
+		return nil, fmt.Errorf("%s: executePrompt %q does not contain {n}", configFile, executePrompt)
+	}
 	pattern := strings.ReplaceAll(regexp.QuoteMeta(executePrompt), `\{n\}`, `(\d+)`)
 	promptRE, err := regexp.Compile("^" + pattern + "$")
 	if err != nil {

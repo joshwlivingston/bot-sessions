@@ -342,6 +342,26 @@ func TestStatusReadsEveryPage(t *testing.T) {
 	}
 }
 
+func TestStatusExecutePromptWithoutNumber(t *testing.T) {
+	dir := newRepo(t)
+	writeFile(t, filepath.Join(dir, configFile), `{"executePrompt": "go"}`)
+	setRepo(t, []ghIssue{issue(9)}, nil)
+	projects := t.TempDir()
+	setProjects(t, projects)
+	worktrees, err := worktreePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTranscript(t, projects, projectSlug(worktrees[0]), userMessage(worktrees[0], "go"))
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if got, want := stderr.String(), "bot-sessions status: .bot-sessions.json: executePrompt \"go\" does not contain {n}\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+}
+
 func TestStatusUnexpectedArgument(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"status", "x"}, &stdout, &stderr); code != 2 {
