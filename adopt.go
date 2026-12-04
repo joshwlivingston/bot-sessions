@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -194,7 +195,14 @@ func agentsWrite(root string) (*fileWrite, error) {
 	if strings.Contains(string(old), "\r\n") {
 		block = strings.ReplaceAll(block, "\n", "\r\n")
 	}
-	data := append([]byte(block), old...)
+	// A byte-order mark is only valid at the start of the file.
+	bom := []byte("\xEF\xBB\xBF")
+	rest, hasBOM := bytes.CutPrefix(old, bom)
+	var data []byte
+	if hasBOM {
+		data = append(data, bom...)
+	}
+	data = append(append(data, block...), rest...)
 	return &fileWrite{name: agentsFile, data: data, verb: "added shared rules to"}, nil
 }
 

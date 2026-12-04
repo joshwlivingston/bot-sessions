@@ -52,6 +52,16 @@ func TestInitAddsRulesToExistingCRLFAgents(t *testing.T) {
 	}
 }
 
+func TestInitKeepsBOMFirstInAgents(t *testing.T) {
+	dir := newRepo(t)
+	writeFile(t, filepath.Join(dir, agentsFile), "\xEF\xBB\xBF"+existingAgents)
+	runInitOK(t)
+	got := readFile(t, filepath.Join(dir, agentsFile))
+	if want := "\xEF\xBB\xBF" + rulesBlock(version) + "\n" + existingAgents; got != want {
+		t.Errorf("AGENTS.md = %q...", got[:20])
+	}
+}
+
 func TestInitKeepsAgentsWithMarkers(t *testing.T) {
 	dir := newRepo(t)
 	adopted := "notes\n" + buildRulesBlock("old rules\n", "v0.0.1") + "more notes\n"
