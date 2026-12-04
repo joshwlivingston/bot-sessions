@@ -9,7 +9,8 @@ import (
 
 const (
 	processQueryLimitedInformation = 0x1000
-	stillActive                    = 259
+	synchronize                    = 0x00100000
+	waitTimeout                    = 0x102
 )
 
 // processAlive reports whether pid runs. With a nonzero started, a process
@@ -19,13 +20,14 @@ func processAlive(pid int, started time.Time) bool {
 	if pid <= 0 {
 		return false
 	}
-	h, err := syscall.OpenProcess(processQueryLimitedInformation, false, uint32(pid))
+	h, err := syscall.OpenProcess(processQueryLimitedInformation|synchronize, false, uint32(pid))
 	if err != nil {
 		return false
 	}
 	defer syscall.CloseHandle(h)
-	var code uint32
-	if err := syscall.GetExitCodeProcess(h, &code); err != nil || code != stillActive {
+	// A process handle is signaled once the process ends. The exit code
+	// can't tell, because a process may exit with STILL_ACTIVE's value.
+	if ev, err := syscall.WaitForSingleObject(h, 0); err != nil || ev != waitTimeout {
 		return false
 	}
 	if !started.IsZero() {
@@ -39,7 +41,11 @@ func processAlive(pid int, started time.Time) bool {
 }
 
 // killTree ends pid and every process it started, and waits for pid to end.
-func killTree(pid int) error {
+// It leaves alone a process that processAlive rejects for started.
+func killTree(pid int, started time.Time) error {
+	if !processAlive(pid, started) {
+		return nil
+	}
 	out, err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).CombinedOutput()
 	if err != nil && processAlive(pid, time.Time{}) {
 		return &killError{pid, err, string(out)}

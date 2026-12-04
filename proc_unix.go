@@ -20,8 +20,12 @@ func processAlive(pid int, started time.Time) bool {
 
 // killTree ends pid's process group when pid leads one, which is the case
 // for the command that tmux runs in a window, and waits for pid to end.
-// SIGHUP is what closing the window sends.
-func killTree(pid int) error {
+// SIGHUP is what closing the window sends. It leaves alone a process that
+// processAlive rejects for started.
+func killTree(pid int, started time.Time) error {
+	if !processAlive(pid, started) {
+		return nil
+	}
 	target := pid
 	if pgid, err := syscall.Getpgid(pid); err == nil && pgid == pid {
 		target = -pid
