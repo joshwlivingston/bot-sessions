@@ -1,16 +1,14 @@
 # bot-sessions
 
-bot-sessions writes a block of shared agent rules into a repository's `AGENTS.md` and keeps that block up to date. The rules set up a workflow in which a coding agent files an issue, plans it and executes it in three separate sessions.
+bot-sessions adds shared agent rules to a repository's `AGENTS.md` and keeps them current. The rules have a coding agent handle each issue in three separate sessions: issue, plan and execute.
 
 ## Install
 
-Each release on the [releases page](https://github.com/joshwlivingston/bot-sessions/releases) has an archive for Linux, macOS and Windows, on `amd64` or `arm64`. An archive's name follows the pattern `bot-sessions_<version>_<os>_<arch>.tar.gz`, and the Windows archives end in `.zip`. The version in the name has no leading `v`.
-
-In each set of commands, replace `0.1.0` with the latest version from the releases page.
+Download a release from the [releases page](https://github.com/joshwlivingston/bot-sessions/releases). Replace `0.1.0` in the commands with the latest version.
 
 ### Linux and macOS
 
-Set `OS` to `linux` or `darwin` and `ARCH` to `amd64` or `arm64`. The commands download the archive, extract the binary and move it to `/usr/local/bin`:
+Set `OS` to `linux` or `darwin`. Set `ARCH` to `amd64` or `arm64`.
 
 ```sh
 VERSION=0.1.0
@@ -22,11 +20,11 @@ sudo mkdir -p /usr/local/bin
 sudo mv bot-sessions /usr/local/bin/
 ```
 
-On macOS, download the archive with the `curl` command. A browser download marks the file as quarantined, and macOS then blocks the unsigned binary.
+On macOS, download with `curl`. macOS blocks the binary if a browser downloaded it.
 
 ### Windows
 
-Set `$Arch` to `amd64` or `arm64`. The PowerShell commands download the zip, extract it into `%LOCALAPPDATA%\Programs\bot-sessions` and add that folder to your user `PATH`:
+Set `$Arch` to `amd64` or `arm64`. The commands install to `%LOCALAPPDATA%\Programs\bot-sessions` and add it to your user `PATH`.
 
 ```powershell
 $Version = "0.1.0"
@@ -41,7 +39,7 @@ if (($UserPath -split ";") -notcontains $Dir) {
 }
 ```
 
-Open a new terminal so that it reads the new `PATH`.
+Then open a new terminal.
 
 ### Check the install
 
@@ -56,7 +54,7 @@ Run each command at the root of a Git repository.
 
 ### init
 
-`init` adopts the repository. It creates `.bot-sessions.json`, the project's settings file, and an `AGENTS.md` that starts with the shared rules. If `AGENTS.md` exists, `init` adds the shared rules to the top of it.
+`init` creates `.bot-sessions.json`, the settings file, and an `AGENTS.md` with the shared rules. If `AGENTS.md` exists, `init` adds the rules to its top.
 
 ```console
 $ bot-sessions init
@@ -64,7 +62,7 @@ created .bot-sessions.json
 created AGENTS.md
 ```
 
-A second run leaves the repository as it is:
+A second run changes nothing:
 
 ```console
 $ bot-sessions init
@@ -73,14 +71,14 @@ already adopted; nothing changed
 
 ### sync
 
-`sync` replaces the shared rules in `AGENTS.md` with the rules built into the installed version. Run it after you install a new release:
+`sync` replaces the rules in `AGENTS.md` with the installed version's rules. Run it after an upgrade.
 
 ```console
 $ bot-sessions sync
 updated shared rules in AGENTS.md from v0.1.0 to v0.2.0
 ```
 
-When the rules already match the installed version, `sync` leaves `AGENTS.md` as it is:
+When the rules already match, `sync` changes nothing:
 
 ```console
 $ bot-sessions sync
@@ -89,14 +87,14 @@ shared rules already at v0.2.0; nothing changed
 
 ### check
 
-`check` compares `AGENTS.md` with the shared rules and exits with status 1 if they differ. You can run it in CI.
+`check` exits with status 1 when `AGENTS.md` differs from the shared rules. Use it in CI.
 
 ```console
 $ bot-sessions check
 AGENTS.md matches the bot-sessions v0.2.0 rules
 ```
 
-Each difference is printed as one line with its line number in `AGENTS.md`:
+`check` prints each difference with its line number:
 
 ```console
 $ bot-sessions check
@@ -105,4 +103,4 @@ AGENTS.md:10: the rules block (version v0.2.0) differs from the bot-sessions v0.
 
 ## License
 
-bot-sessions is released under the [MIT License](LICENSE).
+bot-sessions uses the [MIT License](LICENSE).
