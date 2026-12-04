@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func worktreeOf(t *testing.T, issue int) string {
@@ -77,6 +78,37 @@ func TestStartRefusesTakenWorktreePath(t *testing.T) {
 			t.Errorf("commands = %q, want none", *argvs)
 		}
 	})
+}
+
+func TestStartExecuteClosesPlanSession(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	planWrapper, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, planWrapper, time.Now())
+	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+
+	code, stdout, stderr := runStartCode("14")
+	if code != 0 {
+		t.Fatalf("execute: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (execute): execute 14\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if processAlive(planWrapper, time.Time{}) {
+		t.Error("the plan session still runs")
+	}
+	records, err := loadSessions()
+	if err != nil || len(records) != 1 || records[0].Mode != "execute" || records[0].WrapperPID != 0 {
+		t.Errorf("records = %+v, %v, want one new execute session", records, err)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("the execute worktree is missing: %v", err)
+	}
 }
 
 func TestStartWithoutOrigin(t *testing.T) {

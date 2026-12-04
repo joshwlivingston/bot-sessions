@@ -124,6 +124,13 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
+	if closed, err := closePlanSessions(root, sessions, records, stdout); err != nil {
+		return err
+	} else if closed {
+		if records, err = loadSessions(); err != nil {
+			return err
+		}
+	}
 	for _, s := range sessions {
 		if err := checkWorktreePath(s, records); err != nil {
 			return err
@@ -186,6 +193,25 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 		fmt.Fprintf(stdout, "to see the sessions, run: tmux attach -t %s\n", tmuxSession)
 	}
 	return nil
+}
+
+// closePlanSessions closes the recorded plan session of each issue that
+// starts in execute mode, because the plan is done once its file exists.
+func closePlanSessions(root string, sessions []session, records []sessionRecord, stdout io.Writer) (bool, error) {
+	closed := false
+	confirm := newConfirm(stdin, stdout)
+	for _, s := range sessions {
+		for _, r := range records {
+			if s.mode == "execute" && r.Issue == s.issue && r.Mode == "plan" {
+				fmt.Fprintf(stdout, "closing the plan session for #%d\n", r.Issue)
+				if _, err := closeSession(root, r, true, confirm, stdout); err != nil {
+					return closed, err
+				}
+				closed = true
+			}
+		}
+	}
+	return closed, nil
 }
 
 // worktreesFolder holds one worktree per session, relative to the main
