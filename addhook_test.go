@@ -259,6 +259,26 @@ func TestAddHookAcceptsTrackedHookWithExecBit(t *testing.T) {
 	}
 }
 
+func TestAddHookMarksUntrackedExistingHook(t *testing.T) {
+	for _, tc := range []struct{ hook, want string }{
+		{"#!/bin/sh\necho mine\n", "added bot-sessions check to githooks/pre-commit and marked it executable for Git\n"},
+		{"#!/bin/sh\n" + hookBlock, "githooks/pre-commit already runs bot-sessions check; marked it executable for Git\n"},
+	} {
+		dir := newTrackedHooksRepo(t)
+		if err := os.MkdirAll(filepath.Join(dir, "githooks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeHook(t, filepath.Join(dir, "githooks", "pre-commit"), tc.hook)
+		if got := runAddHookOK(t); got != tc.want {
+			t.Errorf("stdout = %q, want %q", got, tc.want)
+		}
+		git(t, dir, "add", "githooks/pre-commit")
+		if got := git(t, dir, "ls-files", "-s"); !strings.HasPrefix(got, "100755 ") {
+			t.Errorf("index = %q, want mode 100755", got)
+		}
+	}
+}
+
 func TestAddHookInLinkedWorktree(t *testing.T) {
 	dir := newRepo(t)
 	if out, err := gitCommit(t, dir, os.Getenv("PATH")); err != nil {

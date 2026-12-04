@@ -105,15 +105,30 @@ func installHook(root, path string) (string, error) {
 			return "", fmt.Errorf("%s is not executable, so Git skips it; run chmod +x %s, then run add-hook again", name, name)
 		}
 	}
-	skipped, err := trackedWithoutExecBit(root, path)
+	mode, err := indexMode(root, path)
 	if err != nil {
 		return "", err
 	}
-	if skipped {
+	if mode == "100644" {
 		return "", fmt.Errorf("%s is tracked without the executable bit, so Git skips it in other clones; run git update-index --chmod=+x %s, then run add-hook again", name, name)
+	}
+	// An untracked hook is marked on every run, so a marking that failed after
+	// the hook was written is retried.
+	markUntracked := func() (bool, error) {
+		if mode != "" {
+			return false, nil
+		}
+		return markExecutable(root, path)
 	}
 	text := string(data)
 	if strings.Contains(text, hookBegin) {
+		marked, err := markUntracked()
+		if err != nil {
+			return "", err
+		}
+		if marked {
+			return name + " already runs bot-sessions check; marked it executable for Git", nil
+		}
 		return name + " already runs bot-sessions check; nothing changed", nil
 	}
 	shebang, rest, found := strings.Cut(text, "\n")
@@ -131,6 +146,13 @@ func installHook(root, path string) (string, error) {
 	block := strings.ReplaceAll(hookBlock, "\n", eol)
 	if err := replaceFile(path, []byte(shebang+eol+block+rest)); err != nil {
 		return "", err
+	}
+	marked, err := markUntracked()
+	if err != nil {
+		return "", err
+	}
+	if marked {
+		return "added bot-sessions check to " + name + " and marked it executable for Git", nil
 	}
 	return "added bot-sessions check to " + name, nil
 }
@@ -173,18 +195,20 @@ func workTreePath(root, path string) (string, bool) {
 	return rel, true
 }
 
-// trackedWithoutExecBit reports whether the index records the path with mode
-// 100644. Git checks out such a hook without the executable bit in every clone.
-func trackedWithoutExecBit(root, path string) (bool, error) {
+// indexMode returns the mode Git's index records for the path, or "" when the
+// path is untracked or outside the work tree. Git checks out a hook with mode
+// 100644 without the executable bit in every clone.
+func indexMode(root, path string) (string, error) {
 	rel, ok := workTreePath(root, path)
 	if !ok {
-		return false, nil
+		return "", nil
 	}
 	out, err := exec.Command("git", "-C", root, "ls-files", "-s", "--", rel).Output()
 	if err != nil {
-		return false, fmt.Errorf("reading Git's index for %s: %v", rel, err)
+		return "", fmt.Errorf("reading Git's index for %s: %v", rel, err)
 	}
-	return strings.HasPrefix(string(out), "100644 "), nil
+	mode, _, _ := strings.Cut(string(out), " ")
+	return mode, nil
 }
 
 func isShellShebang(line string) bool {
