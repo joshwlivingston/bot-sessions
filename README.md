@@ -149,7 +149,9 @@ Each command works from any folder inside a Git repository and acts on the whole
 
 `add-hook` adds `bot-sessions check` to the repository's pre-commit hook, in the folder Git runs hooks from. A commit then fails when `check` fails. On a machine without bot-sessions, the hook prints a warning and lets the commit through.
 
-If a `sh` or `bash` pre-commit hook exists, `add-hook` adds the check to its top and keeps the hook's own commands. It refuses a hook in any other language. Add the check to that hook by hand. It also refuses a hook that isn't executable, because Git skips that hook.
+If a `sh` or `bash` pre-commit hook exists, `add-hook` adds the check to its top and keeps the hook's own commands. It refuses a hook in any other language. Add the check to that hook by hand. It also refuses a hook that isn't executable, because Git skips that hook. It refuses a hook that Git tracks without the executable bit too, because every other clone skips that hook.
+
+When `core.hooksPath` points to a folder the repository tracks, such as `.githooks`, `add-hook` records the hook in Git's index as executable, whether it creates the hook or finds one Git doesn't track yet. Commit it with `git add` and `git commit`. Every clone that sets `core.hooksPath` to the same folder then runs the hook, including when it was created on Windows.
 
 ### init
 

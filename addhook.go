@@ -81,6 +81,13 @@ func installHook(root, path string) (string, error) {
 		if err := createFile(path, []byte("#!/bin/sh\n"+hookBlock), 0o755); err != nil {
 			return "", err
 		}
+		marked, err := markExecutable(root, path)
+		if err != nil {
+			return "", err
+		}
+		if marked {
+			return "created " + name + " and marked it executable for Git", nil
+		}
 		return "created " + name, nil
 	}
 	if err != nil {
@@ -98,8 +105,30 @@ func installHook(root, path string) (string, error) {
 			return "", fmt.Errorf("%s is not executable, so Git skips it; run chmod +x %s, then run add-hook again", name, name)
 		}
 	}
+	mode, err := indexMode(root, path)
+	if err != nil {
+		return "", err
+	}
+	if mode == "100644" {
+		return "", fmt.Errorf("%s is tracked without the executable bit, so Git skips it in other clones; run git update-index --chmod=+x %s, then run add-hook again", name, name)
+	}
+	// An untracked hook is marked on every run, so a marking that failed after
+	// the hook was written is retried.
+	markUntracked := func() (bool, error) {
+		if mode != "" {
+			return false, nil
+		}
+		return markExecutable(root, path)
+	}
 	text := string(data)
 	if strings.Contains(text, hookBegin) {
+		marked, err := markUntracked()
+		if err != nil {
+			return "", err
+		}
+		if marked {
+			return name + " already runs bot-sessions check; marked it executable for Git", nil
+		}
 		return name + " already runs bot-sessions check; nothing changed", nil
 	}
 	shebang, rest, found := strings.Cut(text, "\n")
@@ -118,7 +147,68 @@ func installHook(root, path string) (string, error) {
 	if err := replaceFile(path, []byte(shebang+eol+block+rest)); err != nil {
 		return "", err
 	}
+	marked, err := markUntracked()
+	if err != nil {
+		return "", err
+	}
+	if marked {
+		return "added bot-sessions check to " + name + " and marked it executable for Git", nil
+	}
 	return "added bot-sessions check to " + name, nil
+}
+
+// markExecutable records the executable bit in the index for a hook in a
+// folder the repository tracks. Without it, a hook committed from Windows or
+// with core.fileMode=false gets mode 100644, and Git skips it in every clone.
+// The entry is intent-to-add, so the hook's content is staged only when the
+// owner runs git add.
+func markExecutable(root, path string) (bool, error) {
+	rel, ok := workTreePath(root, path)
+	if !ok {
+		return false, nil
+	}
+	err := exec.Command("git", "-C", root, "check-ignore", "-q", "--", rel).Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return false, nil
+	case !errors.As(err, &exit) || exit.ExitCode() != 1:
+		return false, fmt.Errorf("checking whether Git ignores %s: %v", rel, err)
+	}
+	if out, err := exec.Command("git", "-C", root, "add", "-N", "--chmod=+x", "--", rel).CombinedOutput(); err != nil {
+		return false, fmt.Errorf("marking %s executable for Git: %v: %s", rel, err, strings.TrimSpace(string(out)))
+	}
+	return true, nil
+}
+
+// workTreePath returns the path relative to root, in Git's form, when the
+// path sits in the work tree outside .git.
+func workTreePath(root, path string) (string, bool) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	rel = filepath.ToSlash(rel)
+	if strings.HasPrefix(rel, ".git/") {
+		return "", false
+	}
+	return rel, true
+}
+
+// indexMode returns the mode Git's index records for the path, or "" when the
+// path is untracked or outside the work tree. Git checks out a hook with mode
+// 100644 without the executable bit in every clone.
+func indexMode(root, path string) (string, error) {
+	rel, ok := workTreePath(root, path)
+	if !ok {
+		return "", nil
+	}
+	out, err := exec.Command("git", "-C", root, "ls-files", "-s", "--", rel).Output()
+	if err != nil {
+		return "", fmt.Errorf("reading Git's index for %s: %v", rel, err)
+	}
+	mode, _, _ := strings.Cut(string(out), " ")
+	return mode, nil
 }
 
 func isShellShebang(line string) bool {
