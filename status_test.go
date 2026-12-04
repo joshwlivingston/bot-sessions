@@ -81,6 +81,18 @@ func TestStatusExecuteSessions(t *testing.T) {
 		{"worktree", func(t *testing.T, p, root, wt string) {
 			writeTranscript(t, p, projectSlug(wt), userMessage(wt, "execute 9"))
 		}, "", "session"},
+		{"worktree outside the main folder", func(t *testing.T, p, root, wt string) {
+			git(t, root, "worktree", "add", "-q", filepath.Join(t.TempDir(), "outside"))
+			worktrees, err := worktreePaths()
+			if err != nil || len(worktrees) != 3 {
+				t.Fatalf("worktreePaths() = %v, %v", worktrees, err)
+			}
+			for _, w := range worktrees {
+				if strings.HasSuffix(w, "/outside") {
+					writeTranscript(t, p, projectSlug(w), userMessage(w, "execute 9"))
+				}
+			}
+		}, "", "session"},
 		{"custom execute prompt", func(t *testing.T, p, root, wt string) {
 			writeTranscript(t, p, projectSlug(root), userMessage(root, "go 9"))
 		}, `{"executePrompt": "go {n}"}`, "session"},

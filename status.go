@@ -233,9 +233,8 @@ func projectSlug(dir string) string {
 }
 
 // executeSessions finds the issues for which a Claude Code session started
-// in one of the worktrees with the execute prompt. Claude Code names each
-// worktree's transcript folder after its path, so every worktree's folder
-// starts with the main worktree's slug.
+// in one of the worktrees with the execute prompt. A transcript that fails
+// to read is skipped, because sessions only add to what GitHub shows.
 func executeSessions(worktrees []string, executePrompt string) (map[int]bool, error) {
 	if !strings.Contains(executePrompt, "{n}") {
 		return nil, fmt.Errorf("%s: executePrompt %q does not contain {n}", configFile, executePrompt)
@@ -256,20 +255,29 @@ func executeSessions(worktrees []string, executePrompt string) (map[int]bool, er
 	if err != nil {
 		return nil, err
 	}
-	slug := strings.ToLower(projectSlug(worktrees[0]))
+	// Claude Code names a transcript folder after the session's working
+	// directory. Drive letters can differ in case.
+	slugs := map[string]bool{}
+	for _, w := range worktrees {
+		slugs[strings.ToLower(projectSlug(w))] = true
+	}
 	sessions := map[int]bool{}
 	for _, d := range dirs {
-		if !d.IsDir() || !strings.HasPrefix(strings.ToLower(d.Name()), slug) {
+		if !d.IsDir() || !slugs[strings.ToLower(d.Name())] {
 			continue
 		}
-		files, err := filepath.Glob(filepath.Join(projects, d.Name(), "*.jsonl"))
+		folder := filepath.Join(projects, d.Name())
+		files, err := os.ReadDir(folder)
 		if err != nil {
-			return nil, err
+			continue
 		}
 		for _, f := range files {
-			prompt, cwd, err := firstPrompt(f)
+			if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
+				continue
+			}
+			prompt, cwd, err := firstPrompt(filepath.Join(folder, f.Name()))
 			if err != nil {
-				return nil, err
+				continue
 			}
 			m := promptRE.FindStringSubmatch(prompt)
 			if m == nil || !inWorktree(cwd, worktrees) {
