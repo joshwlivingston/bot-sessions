@@ -97,7 +97,7 @@ var sleep = func(ctx context.Context, d time.Duration) bool {
 // refresh, the last view stays on screen with the error under it.
 func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration) int {
 	start := now()
-	items, err := refresh(ctx)
+	items, err := refresh(ctx, stdout, "")
 	// Ctrl+C also stops gh and git, and the error they leave means only that
 	// the watch is ending.
 	if ctx.Err() != nil {
@@ -125,10 +125,7 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	draw("")
 	for wait() {
 		start = now()
-		// A fetch can take longer than the interval, and the screen would
-		// otherwise sit unchanged while it runs.
-		fmt.Fprintf(stdout, "\nRefreshing since %s.\n", start.Format("15:04:05"))
-		next, err := refresh(ctx)
+		next, err := refresh(ctx, stdout, "\n")
 		if ctx.Err() != nil {
 			return 0
 		}
@@ -142,10 +139,17 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	return 0
 }
 
-// refresh runs status and gives up on it when ctx ends. A refresh runs git
-// and gh, which can take seconds to stop, and Ctrl+C would otherwise wait
-// for them.
-func refresh(ctx context.Context) ([]*item, error) {
+const spinner = `|/-\`
+
+// spinEvery is how often the spinner turns. Tests slow it down.
+var spinEvery = 200 * time.Millisecond
+
+// refresh runs status and shows a spinner on w, after prefix, until it ends.
+// A fetch can take longer than the interval, and the screen would otherwise
+// sit unchanged while it runs. refresh gives up on status when ctx ends,
+// because git and gh can take seconds to stop and Ctrl+C would otherwise
+// wait for them.
+func refresh(ctx context.Context, w io.Writer, prefix string) ([]*item, error) {
 	type result struct {
 		items []*item
 		err   error
@@ -155,11 +159,20 @@ func refresh(ctx context.Context) ([]*item, error) {
 		items, err := status(ctx)
 		done <- result{items, err}
 	}()
-	select {
-	case r := <-done:
-		return r.items, r.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	fmt.Fprintf(w, "%sRefreshing %c", prefix, spinner[0])
+	// \x1b[K erases the spinner's line.
+	defer fmt.Fprint(w, "\r\x1b[K")
+	tick := time.NewTicker(spinEvery)
+	defer tick.Stop()
+	for i := 1; ; i++ {
+		select {
+		case r := <-done:
+			return r.items, r.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-tick.C:
+			fmt.Fprintf(w, "\rRefreshing %c", spinner[i%len(spinner)])
+		}
 	}
 }
 

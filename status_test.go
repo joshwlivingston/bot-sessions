@@ -422,10 +422,16 @@ func TestStatusUnexpectedArgument(t *testing.T) {
 	}
 }
 
-// setWatchClock fixes now at 15:04:05 and lets the watch loop refresh the
-// given number of times.
+// spun is the spinner's output during a refresh that ends before it turns.
+const spun = "Refreshing |\r\x1b[K"
+
+// setWatchClock fixes now at 15:04:05, keeps the spinner still and lets the
+// watch loop refresh the given number of times.
 func setWatchClock(t *testing.T, refreshes int) {
 	t.Helper()
+	oldSpin := spinEvery
+	spinEvery = time.Hour
+	t.Cleanup(func() { spinEvery = oldSpin })
 	oldNow, oldSleep := now, sleep
 	clock := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
 	now = func() time.Time { return clock }
@@ -499,7 +505,7 @@ func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
 	out := runStatusOK(t, "-watch", "-interval", "10s")
 	frame := clearScreen + "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
 		"Ready now\n  #1  Issue 1  unplanned\n"
-	want := frame + "\nRefreshing since 15:04:15.\n" +
+	want := spun + frame + "\n" + spun +
 		frame + "\nRefresh at 15:04:15 failed: gh api graphql: exit status 1: rate limited\n"
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
@@ -526,9 +532,9 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	want := clearScreen + "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\n" +
+	want := spun + clearScreen + "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\n" +
 		"Ready now\n  #1  Issue 1  unplanned\n" +
-		"\nRefreshing since 15:04:35.\n"
+		"\n" + spun
 	if got := stdout.String(); got != want {
 		t.Errorf("output = %q, want %q", got, want)
 	}
@@ -580,8 +586,24 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringFirstFetch(t *testing.T) {
 	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	if stdout.Len() != 0 || stderr.Len() != 0 {
-		t.Errorf("stdout = %q, stderr = %q, want both empty", stdout.String(), stderr.String())
+	if stdout.String() != spun || stderr.Len() != 0 {
+		t.Errorf("stdout = %q, stderr = %q, want %q and empty", stdout.String(), stderr.String(), spun)
+	}
+}
+
+func TestStatusWatchSpinnerTurnsDuringASlowRefresh(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t, issue(1)))
+	setWatchClock(t, 0)
+	spinEvery = time.Millisecond
+	inner := fetchRepo
+	fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
+		time.Sleep(50 * time.Millisecond)
+		return inner(ctx, cursor)
+	}
+	out := runStatusOK(t, "-watch")
+	if want := "Refreshing |\rRefreshing /\rRefreshing -\rRefreshing \\"; !strings.HasPrefix(out, want) {
+		t.Errorf("output = %q, want it to start with %q", out, want)
 	}
 }
 
@@ -601,8 +623,8 @@ func TestStatusWatchFirstFetchFails(t *testing.T) {
 	if got, want := stderr.String(), "bot-sessions status: gh is not installed or not on PATH\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want it empty", stdout.String())
+	if got := stdout.String(); got != spun {
+		t.Errorf("stdout = %q, want %q", got, spun)
 	}
 }
 
@@ -633,7 +655,7 @@ func TestStatusWatchFlagErrors(t *testing.T) {
 		newRepo(t)
 		setRepo(t, []ghIssue{issue(1)}, nil)
 		setWatchClock(t, 0)
-		if out := runStatusOK(t, "-watch"); !strings.HasPrefix(out, clearScreen+"Updated 15:04:05. Refreshes every 30s.") {
+		if out := runStatusOK(t, "-watch"); !strings.HasPrefix(out, spun+clearScreen+"Updated 15:04:05. Refreshes every 30s.") {
 			t.Errorf("output = %q", out)
 		}
 	})
