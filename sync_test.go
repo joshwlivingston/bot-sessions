@@ -20,6 +20,21 @@ func runSyncCmd(t *testing.T, args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
+func TestSyncWritesCustomPlanFile(t *testing.T) {
+	dir := newRepo(t)
+	runInitOK(t)
+	writeFile(t, filepath.Join(dir, configFile), `{"planFile": "docs/plans/{n}.md"}`)
+	if code, _, errOut := runSyncCmd(t); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+	}
+	if got := readFile(t, filepath.Join(dir, agentsFile)); !strings.Contains(got, "save the plan as `docs/plans/N.md`.") {
+		t.Errorf("AGENTS.md lacks the custom plan path")
+	}
+	if code, _, errOut := runCheckCode(t); code != 0 {
+		t.Errorf("check after sync: exit code = %d, stderr:\n%s", code, errOut)
+	}
+}
+
 func TestSyncReplacesRulesBlock(t *testing.T) {
 	dir := newRepo(t)
 	path := filepath.Join(dir, agentsFile)

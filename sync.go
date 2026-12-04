@@ -57,7 +57,13 @@ func syncRules(root string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s: %v", agentsFile, err)
 	}
-	block := rulesBlock(version, defaultConfig.PlanFile)
+	cfg, err := loadConfig(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		cfg = defaultConfig
+	} else if err != nil {
+		return "", err
+	}
+	block := rulesBlock(version, cfg.PlanFile)
 	if strings.Contains(text, "\r\n") {
 		block = strings.ReplaceAll(block, "\n", "\r\n")
 	}
