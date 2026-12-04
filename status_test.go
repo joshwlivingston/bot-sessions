@@ -307,6 +307,20 @@ func TestStatusMarkdown(t *testing.T) {
 	assertGolden(t, "status-waves.md", runStatusOK(t, "-md"))
 }
 
+func TestStatusMarkdownEscapesTitles(t *testing.T) {
+	newRepo(t)
+	is := issue(2)
+	is.Title = "Fix *glob* <details> in [docs] for `run_all`"
+	setRepo(t, []ghIssue{is, issue(3)}, nil)
+	out := runStatusOK(t, "-md")
+	if want := "- #2 Fix \\*glob\\* \\<details\\> in \\[docs\\] for `run_all` (unplanned)\n"; !strings.Contains(out, want) {
+		t.Errorf("output = %q, want it to contain %q", out, want)
+	}
+	if want := "- #3 Issue 3 (unplanned)\n"; !strings.Contains(out, want) {
+		t.Errorf("output = %q, want it to contain %q", out, want)
+	}
+}
+
 func TestStatusUnknownFlag(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"status", "-x"}, &stdout, &stderr); code != 2 {

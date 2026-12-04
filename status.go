@@ -703,6 +703,25 @@ func writeStatus(w io.Writer, items []*item) {
 	}
 }
 
+var markdownEscaper = strings.NewReplacer(
+	`\`, `\\`, `*`, `\*`, `_`, `\_`, `[`, `\[`, `]`, `\]`, `<`, `\<`, `>`, `\>`,
+)
+
+// escapeTitle keeps a title from turning into emphasis, a link or an HTML
+// tag. Code spans stay as they are, because GitHub shows them in titles as
+// code and a backslash inside one would show.
+func escapeTitle(title string) string {
+	parts := strings.Split(title, "`")
+	for i := range parts {
+		// An odd part sits between two backticks, unless it is the last part
+		// after an unpaired backtick.
+		if i%2 == 0 || i == len(parts)-1 {
+			parts[i] = markdownEscaper.Replace(parts[i])
+		}
+	}
+	return strings.Join(parts, "`")
+}
+
 // writeMarkdown prints each group as a heading over a list, with sub-issues
 // nested under their parent.
 func writeMarkdown(w io.Writer, items []*item) {
@@ -721,11 +740,12 @@ func writeMarkdown(w io.Writer, items []*item) {
 			if e.nested {
 				indent = "  "
 			}
+			title := escapeTitle(e.Title)
 			if e.heading {
-				fmt.Fprintf(w, "- #%d %s\n", e.Number, e.Title)
+				fmt.Fprintf(w, "- #%d %s\n", e.Number, title)
 				continue
 			}
-			fmt.Fprintf(w, "%s- #%d %s (%s)\n", indent, e.Number, e.Title, e.note())
+			fmt.Fprintf(w, "%s- #%d %s (%s)\n", indent, e.Number, title, e.note())
 		}
 	}
 }
