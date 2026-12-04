@@ -1,1 +1,1 @@
-AGENTS.md:10: the rules block (version v0.9.0) differs from the bot-sessions dev rules: found "- Be brief. Put the point first. Cut filler, hedging and preamble.", want "- Be concise. Put the point first. Cut filler, hedging and preamble."
+AGENTS.md:10: the rules block (version v0.9.0) differs from the bot-sessions dev rules: found "- Be brief. Put the point first. Cut filler, hedging and preamble.", want "- Be concise. Put the point first. Cut filler, hedging and preamble."; run bot-sessions sync

@@ -60,9 +60,9 @@ func TestCheckRulesDifferAtEnd(t *testing.T) {
 		linesBeforeMarker int
 		want              string
 	}{
-		{"extra blank line", last + endMarker, last + "\n" + endMarker, 1, `AGENTS.md:%d: the rules block (version dev) differs from the bot-sessions dev rules: found "", want the end of the block`},
-		{"missing last line", last + endMarker, endMarker, 0, `AGENTS.md:%d: the rules block (version dev) differs from the bot-sessions dev rules: found the end of the block, want "- Report only what you changed."`},
-		{"marker on the last line", last + endMarker, strings.TrimSuffix(last, "\n") + endMarker, 0, `AGENTS.md:%d: the rules block (version dev) differs from the bot-sessions dev rules: the end marker is not on its own line`},
+		{"extra blank line", last + endMarker, last + "\n" + endMarker, 1, `AGENTS.md:%d: the rules block (version dev) differs from the bot-sessions dev rules: found "", want the end of the block; run bot-sessions sync`},
+		{"missing last line", last + endMarker, endMarker, 0, `AGENTS.md:%d: the rules block (version dev) differs from the bot-sessions dev rules: found the end of the block, want "- Report only what you changed."; run bot-sessions sync`},
+		{"marker on the last line", last + endMarker, strings.TrimSuffix(last, "\n") + endMarker, 0, `AGENTS.md:%d: the rules block (version dev) differs from the bot-sessions dev rules: the end marker is not on its own line; run bot-sessions sync`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -73,14 +73,19 @@ func check() ([]string, error) {
 	wantPath := strings.ReplaceAll(cfg.PlanFile, "{n}", "N")
 	blockPlanFiles := map[string]bool{}
 	for _, p := range planPaths(text) {
-		if p.offset >= span.Start && p.offset < span.End {
+		inBlock := p.offset >= span.Start && p.offset < span.End
+		if inBlock {
 			blockPlanFiles[strings.TrimSuffix(p.path, "N.md")+"{n}.md"] = true
 		}
 		if p.path == wantPath {
 			continue
 		}
-		problems = append(problems, fmt.Sprintf("%s:%d: the plan file path %q differs from planFile %q in %s",
-			agentsFile, p.line, p.path, cfg.PlanFile, configFile))
+		problem := fmt.Sprintf("%s:%d: the plan file path %q differs from planFile %q in %s",
+			agentsFile, p.line, p.path, cfg.PlanFile, configFile)
+		if inBlock {
+			problem += "; run bot-sessions sync"
+		}
+		problems = append(problems, problem)
 	}
 	// A block rendered with one other planFile is compared with the rules
 	// rendered with that planFile. The plan path problems already name its
@@ -92,7 +97,7 @@ func check() ([]string, error) {
 		}
 	}
 	if want := rulesBody(renderedWith); span.Body != want {
-		problems = append(problems, rulesProblem(text, span, want))
+		problems = append(problems, rulesProblem(text, span, want)+"; run bot-sessions sync")
 	}
 	return problems, nil
 }
