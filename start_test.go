@@ -9,14 +9,20 @@ import (
 	"testing"
 )
 
-// fakeStart makes start record each command instead of running it.
+// fakeStart makes start record each command instead of running it. Every
+// tool is installed, gh is signed in, and roborev reviews the repository in
+// the working directory.
 func fakeStart(t *testing.T, system string) *[][]string {
 	t.Helper()
 	var argvs [][]string
-	oldGOOS, oldLookPath, oldStart, oldHas := goos, lookPath, startCommand, hasTmuxSession
-	t.Cleanup(func() { goos, lookPath, startCommand, hasTmuxSession = oldGOOS, oldLookPath, oldStart, oldHas })
+	oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas := goos, lookPath, runTool, startCommand, hasTmuxSession
+	t.Cleanup(func() {
+		goos, lookPath, runTool, startCommand, hasTmuxSession = oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas
+	})
+	writeRoborevHook(t, ".git/hooks")
 	goos = system
 	lookPath = func(file string) (string, error) { return file, nil }
+	runTool = func(name string, args ...string) (string, error) { return "", nil }
 	hasTmuxSession = func() bool { return false }
 	startCommand = func(argv []string) error {
 		argvs = append(argvs, argv)
@@ -166,7 +172,7 @@ func TestStartMissingSetup(t *testing.T) {
 			return file, nil
 		}
 		code, _, stderr := runStartCode("12")
-		if want := "bot-sessions start: wt is not installed or not on PATH\n"; code != 1 || stderr != want {
+		if want := "bot-sessions start: wt is not installed; install it with: winget install --id Microsoft.WindowsTerminal -e\n"; code != 1 || stderr != want {
 			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 		}
 		if len(*argvs) != 0 {

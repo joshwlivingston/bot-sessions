@@ -15,6 +15,7 @@ func init() {
 	commands = append(commands, command{
 		name:    "check",
 		summary: "check that AGENTS.md matches the shared rules",
+		tools:   []string{"git"},
 		run:     runCheck,
 	})
 }
@@ -23,6 +24,9 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions check: unexpected argument %q\n", args[0])
 		return 2
+	}
+	if !preflight("check", stderr) {
+		return 1
 	}
 	problems, err := check()
 	if err != nil {

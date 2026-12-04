@@ -16,6 +16,7 @@ func init() {
 	commands = append(commands, command{
 		name:    "init",
 		summary: "adopt the current Git repository",
+		tools:   []string{"git"},
 		run:     runInit,
 	})
 }
@@ -24,6 +25,9 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions init: unexpected argument %q\n", args[0])
 		return 2
+	}
+	if !preflight("init", stderr) {
+		return 1
 	}
 	changes, err := adopt()
 	for _, c := range changes {
