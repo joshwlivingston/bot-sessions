@@ -1,0 +1,63 @@
+#!/bin/sh
+# Installs the newest bot-sessions release on Linux or macOS.
+# Usage: curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh
+set -eu
+
+releases="${BOT_SESSIONS_RELEASES_URL:-https://github.com/joshwlivingston/bot-sessions/releases}"
+dir="${BOT_SESSIONS_INSTALL_DIR:-/usr/local/bin}"
+
+fail() {
+	echo "bot-sessions install: $*" >&2
+	exit 1
+}
+
+case "$(uname -s)" in
+Linux) os=linux ;;
+Darwin) os=darwin ;;
+*) fail "unsupported operating system: $(uname -s)" ;;
+esac
+case "$(uname -m)" in
+x86_64 | amd64) arch=amd64 ;;
+aarch64 | arm64) arch=arm64 ;;
+*) fail "unsupported architecture: $(uname -m)" ;;
+esac
+
+# GitHub redirects <releases>/latest to <releases>/tag/<tag>.
+url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest") || fail "no release found at $releases"
+case "$url" in
+*/tag/*) tag=${url##*/tag/} ;;
+*) fail "no release found at $releases" ;;
+esac
+archive="bot-sessions_${tag#v}_${os}_${arch}.tar.gz"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+echo "Downloading bot-sessions $tag for $os/$arch"
+curl -fsSL -o "$tmp/$archive" "$releases/download/$tag/$archive" || fail "could not download $releases/download/$tag/$archive"
+curl -fsSL -o "$tmp/checksums.txt" "$releases/download/$tag/checksums.txt" || fail "could not download $releases/download/$tag/checksums.txt"
+
+want=$(awk -v f="$archive" '$2 == f { print $1 }' "$tmp/checksums.txt")
+[ -n "$want" ] || fail "checksums.txt lacks $archive"
+if command -v sha256sum >/dev/null 2>&1; then
+	got=$(sha256sum "$tmp/$archive" | awk '{ print $1 }')
+else
+	got=$(shasum -a 256 "$tmp/$archive" | awk '{ print $1 }')
+fi
+[ "$got" = "$want" ] || fail "checksum mismatch for $archive: got $got, want $want"
+
+tar -xzf "$tmp/$archive" -C "$tmp" bot-sessions
+existing="$dir"
+while [ ! -e "$existing" ]; do existing=$(dirname "$existing"); done
+sudo=""
+if [ ! -w "$existing" ] && [ "$(id -u)" != 0 ]; then
+	sudo=sudo
+	echo "$dir is not writable; installing with sudo"
+fi
+$sudo mkdir -p "$dir"
+$sudo install -m 755 "$tmp/bot-sessions" "$dir/bot-sessions"
+echo "Installed bot-sessions $tag to $dir/bot-sessions"
+
+case ":$PATH:" in
+*":$dir:"*) ;;
+*) echo "$dir is not on PATH; add it to run bot-sessions" ;;
+esac
