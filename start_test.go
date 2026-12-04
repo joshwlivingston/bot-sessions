@@ -236,7 +236,7 @@ func TestStartStopsAtFailedCommand(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
-	if want := "started " + filepath.Base(dir) + "/12 (execute): execute 12\n"; stdout != want {
+	if want := "started " + filepath.Base(dir) + "/12 (execute): execute 12\nremoved " + worktreeOf(t, 14) + "\nremoved " + worktreeOf(t, 16) + "\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if want := "bot-sessions start: wt: exit status 1\n"; stderr != want {

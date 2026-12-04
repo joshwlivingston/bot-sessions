@@ -111,6 +111,56 @@ func TestStartExecuteClosesPlanSession(t *testing.T) {
 	}
 }
 
+func TestStartKeepsPlanSession(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		setup   func(t *testing.T, dir, wt string)
+		wantErr string
+	}{
+		{"fetch fails", []string{"14"}, func(t *testing.T, dir, wt string) {
+			git(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing"))
+		}, "bot-sessions start: git fetch origin: "},
+		{"no plan file", []string{"-mode", "execute", "14"}, func(t *testing.T, dir, wt string) {
+			if err := os.Remove(filepath.Join(dir, "plans", "14.md")); err != nil {
+				t.Fatal(err)
+			}
+		}, "bot-sessions start: issue 14 already has a plan session in "},
+		{"removal declined", []string{"14"}, func(t *testing.T, dir, wt string) {
+			writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
+			setStdin(t, "n\n")
+		}, "bot-sessions start: " + "<wt> stays, so the execute session for #14 can't start there\n"},
+		{"inside the plan worktree", []string{"14"}, func(t *testing.T, dir, wt string) {
+			t.Chdir(wt)
+		}, "bot-sessions start: run bot-sessions start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			fakeStart(t, "windows")
+			if code, _, stderr := runStartCode("14"); code != 0 {
+				t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
+			}
+			wt := worktreeOf(t, 14)
+			planWrapper, _ := startHelper(t, "sleep")
+			setWrapper(t, wt, planWrapper, time.Now())
+			writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+			tt.setup(t, dir, wt)
+
+			code, _, stderr := runStartCode(tt.args...)
+			if want := strings.ReplaceAll(tt.wantErr, "<wt>", wt); code != 1 || !strings.HasPrefix(stderr, want) {
+				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+			}
+			if !processAlive(planWrapper, time.Time{}) {
+				t.Error("the plan session was ended")
+			}
+			if _, err := os.Stat(wt); err != nil {
+				t.Errorf("the plan worktree is gone: %v", err)
+			}
+		})
+	}
+}
+
 func TestStartWithoutOrigin(t *testing.T) {
 	dir := newRepo(t)
 	runInitOK(t)

@@ -45,10 +45,12 @@ var (
 const startUsage = "usage: bot-sessions start [-mode plan|execute] N..."
 
 type session struct {
-	issue  int
-	mode   string
-	name   string
-	prompt string
+	issue int
+	mode  string
+	// planned is whether the issue's plan file exists.
+	planned bool
+	name    string
+	prompt  string
 	// dir is the session's worktree.
 	dir string
 }
@@ -124,17 +126,20 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	if closed, err := closePlanSessions(root, sessions, records, stdout); err != nil {
-		return err
-	} else if closed {
-		if records, err = loadSessions(); err != nil {
-			return err
-		}
-	}
+	// Every check runs before a plan session closes, so a failed start
+	// leaves it running.
+	var plans []sessionRecord
 	for _, s := range sessions {
+		if r, ok := planToReplace(s, records); ok {
+			plans = append(plans, r)
+			continue
+		}
 		if err := checkWorktreePath(s, records); err != nil {
 			return err
 		}
+	}
+	if err := checkOutside(plans); err != nil {
+		return err
 	}
 
 	if err := ensurePlanFolder(root, planFolder(cfg.PlanFile), stdout); err != nil {
@@ -151,16 +156,16 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
+	if err := closePlanSessions(root, plans, stdout); err != nil {
+		return err
+	}
 	created, launched := 0, 0
 	defer func() {
 		// A worktree whose tab never opened would block the next start.
 		for _, s := range sessions[launched:created] {
-			removed, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, io.Discard)
-			switch {
-			case cerr != nil:
+			// closeSession says why a worktree stays.
+			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, stdout); cerr != nil {
 				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
-			case !removed:
-				err = errors.Join(err, fmt.Errorf("%s stays; bot-sessions prune removes it %s after start", s.dir, startGrace))
 			}
 		}
 	}()
@@ -195,23 +200,55 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 	return nil
 }
 
-// closePlanSessions closes the recorded plan session of each issue that
-// starts in execute mode, because the plan is done once its file exists.
-func closePlanSessions(root string, sessions []session, records []sessionRecord, stdout io.Writer) (bool, error) {
-	closed := false
-	confirm := newConfirm(stdin, stdout)
-	for _, s := range sessions {
-		for _, r := range records {
-			if s.mode == "execute" && r.Issue == s.issue && r.Mode == "plan" {
-				fmt.Fprintf(stdout, "closing the plan session for #%d\n", r.Issue)
-				if _, err := closeSession(root, r, true, confirm, stdout); err != nil {
-					return closed, err
-				}
-				closed = true
-			}
+// planToReplace returns the recorded plan session that s replaces. An
+// execute session replaces the plan session once the plan file exists,
+// because the plan is done.
+func planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
+	for _, r := range records {
+		if s.mode == "execute" && s.planned && r.Issue == s.issue && r.Mode == "plan" && samePath(r.Worktree, s.dir) {
+			return r, true
 		}
 	}
-	return closed, nil
+	return sessionRecord{}, false
+}
+
+// checkOutside refuses to close a plan session that start runs inside,
+// because ending the session would end start too.
+func checkOutside(plans []sessionRecord) error {
+	wd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	for _, r := range plans {
+		if within(r.Worktree, wd) {
+			return fmt.Errorf("run bot-sessions start outside %s, because starting the execute session for #%d ends the plan session there", r.Worktree, r.Issue)
+		}
+	}
+	return nil
+}
+
+// within reports whether path is dir or inside it.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	if goos == "windows" {
+		rel, err = filepath.Rel(strings.ToLower(dir), strings.ToLower(path))
+	}
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// closePlanSessions closes the plan sessions that execute sessions replace.
+func closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) error {
+	confirm := newConfirm(stdin, stdout)
+	for _, r := range plans {
+		fmt.Fprintf(stdout, "closing the plan session for #%d\n", r.Issue)
+		if _, err := closeSession(root, r, true, confirm, stdout); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(r.Worktree); !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%s stays, so the execute session for #%d can't start there", r.Worktree, r.Issue)
+		}
+	}
+	return nil
 }
 
 // worktreesFolder holds one worktree per session, relative to the main
@@ -305,29 +342,31 @@ func plannedSessions(root string, cfg Config, issues []int, mode string) ([]sess
 	var sessions []session
 	for _, n := range issues {
 		num := strconv.Itoa(n)
+		planFile := filepath.Join(root, filepath.FromSlash(strings.ReplaceAll(cfg.PlanFile, "{n}", num)))
+		_, err := os.Stat(planFile)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		planned := err == nil
 		m := mode
-		if m == "" {
-			planFile := filepath.Join(root, filepath.FromSlash(strings.ReplaceAll(cfg.PlanFile, "{n}", num)))
-			_, err := os.Stat(planFile)
-			switch {
-			case err == nil:
-				m = "execute"
-			case errors.Is(err, fs.ErrNotExist):
-				m = "plan"
-			default:
-				return nil, err
-			}
+		switch {
+		case m != "":
+		case planned:
+			m = "execute"
+		default:
+			m = "plan"
 		}
 		prompt := cfg.PlanPrompt
 		if m == "execute" {
 			prompt = cfg.ExecutePrompt
 		}
 		sessions = append(sessions, session{
-			issue:  n,
-			mode:   m,
-			name:   fmt.Sprintf("%s/%s (%s)", repo, num, m),
-			prompt: strings.ReplaceAll(prompt, "{n}", num),
-			dir:    filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+num),
+			issue:   n,
+			mode:    m,
+			planned: planned,
+			name:    fmt.Sprintf("%s/%s (%s)", repo, num, m),
+			prompt:  strings.ReplaceAll(prompt, "{n}", num),
+			dir:     filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+num),
 		})
 	}
 	return sessions, nil
