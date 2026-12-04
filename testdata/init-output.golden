@@ -1,0 +1,4 @@
+created .bot-sessions.json
+created AGENTS.md
+created .githooks/pre-commit
+set core.hooksPath to .githooks

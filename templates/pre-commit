@@ -1,0 +1,6 @@
+#!/bin/sh
+if ! command -v bot-sessions >/dev/null 2>&1; then
+  echo "warning: bot-sessions is not installed; skipping bot-sessions check" >&2
+  exit 0
+fi
+exec bot-sessions check
