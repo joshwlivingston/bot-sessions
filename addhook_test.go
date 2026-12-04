@@ -212,6 +212,53 @@ func TestAddHookLeavesIndexForIgnoredHook(t *testing.T) {
 	}
 }
 
+// commitTrackedHook commits an existing hook with index mode 100644, the mode
+// a plain git add records with core.fileMode=false.
+func commitTrackedHook(t *testing.T, dir, text string) string {
+	t.Helper()
+	path := filepath.Join(dir, "githooks", "pre-commit")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeHook(t, path, text)
+	git(t, dir, "add", "githooks/pre-commit")
+	git(t, dir, "update-index", "--chmod=-x", "githooks/pre-commit")
+	if out, err := gitCommit(t, dir, os.Getenv("PATH")); err != nil {
+		t.Fatalf("commit failed: %v\n%s", err, out)
+	}
+	return path
+}
+
+func TestAddHookRefusesTrackedHookWithoutExecBit(t *testing.T) {
+	dir := newTrackedHooksRepo(t)
+	path := commitTrackedHook(t, dir, "#!/bin/sh\necho mine\n")
+	code, stdout, stderr := runAddHookCode(t)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if want := "bot-sessions add-hook: githooks/pre-commit is tracked without the executable bit, so Git skips it in other clones; run git update-index --chmod=+x githooks/pre-commit, then run add-hook again\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if got := readFile(t, path); got != "#!/bin/sh\necho mine\n" {
+		t.Errorf("hook = %q, want it unchanged", got)
+	}
+}
+
+func TestAddHookAcceptsTrackedHookWithExecBit(t *testing.T) {
+	dir := newTrackedHooksRepo(t)
+	path := commitTrackedHook(t, dir, "#!/bin/sh\necho mine\n")
+	git(t, dir, "update-index", "--chmod=+x", "githooks/pre-commit")
+	if got, want := runAddHookOK(t), "added bot-sessions check to githooks/pre-commit\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	if got, want := readFile(t, path), "#!/bin/sh\n"+hookBlock+"echo mine\n"; got != want {
+		t.Errorf("hook = %q, want %q", got, want)
+	}
+}
+
 func TestAddHookInLinkedWorktree(t *testing.T) {
 	dir := newRepo(t)
 	if out, err := gitCommit(t, dir, os.Getenv("PATH")); err != nil {

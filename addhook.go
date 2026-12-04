@@ -105,6 +105,13 @@ func installHook(root, path string) (string, error) {
 			return "", fmt.Errorf("%s is not executable, so Git skips it; run chmod +x %s, then run add-hook again", name, name)
 		}
 	}
+	skipped, err := trackedWithoutExecBit(root, path)
+	if err != nil {
+		return "", err
+	}
+	if skipped {
+		return "", fmt.Errorf("%s is tracked without the executable bit, so Git skips it in other clones; run git update-index --chmod=+x %s, then run add-hook again", name, name)
+	}
 	text := string(data)
 	if strings.Contains(text, hookBegin) {
 		return name + " already runs bot-sessions check; nothing changed", nil
@@ -134,15 +141,11 @@ func installHook(root, path string) (string, error) {
 // The entry is intent-to-add, so the hook's content is staged only when the
 // owner runs git add.
 func markExecutable(root, path string) (bool, error) {
-	rel, err := filepath.Rel(root, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	rel, ok := workTreePath(root, path)
+	if !ok {
 		return false, nil
 	}
-	rel = filepath.ToSlash(rel)
-	if strings.HasPrefix(rel, ".git/") {
-		return false, nil
-	}
-	err = exec.Command("git", "-C", root, "check-ignore", "-q", "--", rel).Run()
+	err := exec.Command("git", "-C", root, "check-ignore", "-q", "--", rel).Run()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
@@ -154,6 +157,34 @@ func markExecutable(root, path string) (bool, error) {
 		return false, fmt.Errorf("marking %s executable for Git: %v: %s", rel, err, strings.TrimSpace(string(out)))
 	}
 	return true, nil
+}
+
+// workTreePath returns the path relative to root, in Git's form, when the
+// path sits in the work tree outside .git.
+func workTreePath(root, path string) (string, bool) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	rel = filepath.ToSlash(rel)
+	if strings.HasPrefix(rel, ".git/") {
+		return "", false
+	}
+	return rel, true
+}
+
+// trackedWithoutExecBit reports whether the index records the path with mode
+// 100644. Git checks out such a hook without the executable bit in every clone.
+func trackedWithoutExecBit(root, path string) (bool, error) {
+	rel, ok := workTreePath(root, path)
+	if !ok {
+		return false, nil
+	}
+	out, err := exec.Command("git", "-C", root, "ls-files", "-s", "--", rel).Output()
+	if err != nil {
+		return false, fmt.Errorf("reading Git's index for %s: %v", rel, err)
+	}
+	return strings.HasPrefix(string(out), "100644 "), nil
 }
 
 func isShellShebang(line string) bool {
