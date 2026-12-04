@@ -298,6 +298,26 @@ func TestStatusCustomPlanFile(t *testing.T) {
 }
 
 func TestStatusWaves(t *testing.T) {
+	setWavesRepo(t)
+	assertGolden(t, "status-waves", runStatusOK(t))
+}
+
+func TestStatusMarkdown(t *testing.T) {
+	setWavesRepo(t)
+	assertGolden(t, "status-waves.md", runStatusOK(t, "-md"))
+}
+
+func TestStatusUnknownFlag(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"status", "-x"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	if got := stderr.String(); !strings.HasPrefix(got, "flag provided but not defined: -x\n") {
+		t.Errorf("stderr = %q", got)
+	}
+}
+
+func setWavesRepo(t *testing.T) {
 	newRepo(t)
 	setRepo(t, []ghIssue{
 		// A chain: #1, then #2, then #3.
@@ -325,7 +345,6 @@ func TestStatusWaves(t *testing.T) {
 		issue(22, blockedBy(ref(21, "OPEN"))),
 		issue(23, blockedBy(refIn("x/y", 3, "OPEN"))),
 	}, []ghPR{{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}}})
-	assertGolden(t, "status-waves", runStatusOK(t))
 }
 
 func TestStatusReadsEveryPage(t *testing.T) {

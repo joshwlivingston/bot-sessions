@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -28,8 +29,14 @@ func init() {
 }
 
 func runStatus(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 {
-		fmt.Fprintf(stderr, "bot-sessions status: unexpected argument %q\n", args[0])
+	flags := flag.NewFlagSet("bot-sessions status", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	md := flags.Bool("md", false, "print the view as Markdown")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() > 0 {
+		fmt.Fprintf(stderr, "bot-sessions status: unexpected argument %q\n", flags.Arg(0))
 		return 2
 	}
 	items, err := status()
@@ -37,7 +44,11 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
 	}
-	writeStatus(stdout, items)
+	if *md {
+		writeMarkdown(stdout, items)
+	} else {
+		writeStatus(stdout, items)
+	}
 	return 0
 }
 
@@ -688,6 +699,33 @@ func writeStatus(w io.Writer, items []*item) {
 				continue
 			}
 			fmt.Fprintf(w, "  %s  %s  %s\n", pad(e.number(), numWidth), pad(shorten(e.Title), titleWidth), e.note())
+		}
+	}
+}
+
+// writeMarkdown prints each group as a heading over a list, with sub-issues
+// nested under their parent.
+func writeMarkdown(w io.Writer, items []*item) {
+	first := true
+	for _, g := range groups(items) {
+		if len(g.entries) == 0 {
+			continue
+		}
+		if !first {
+			fmt.Fprintln(w)
+		}
+		first = false
+		fmt.Fprintf(w, "## %s\n\n", g.title)
+		for _, e := range g.entries {
+			indent := ""
+			if e.nested {
+				indent = "  "
+			}
+			if e.heading {
+				fmt.Fprintf(w, "- #%d %s\n", e.Number, e.Title)
+				continue
+			}
+			fmt.Fprintf(w, "%s- #%d %s (%s)\n", indent, e.Number, e.Title, e.note())
 		}
 	}
 }
