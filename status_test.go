@@ -15,9 +15,19 @@ import (
 	"time"
 )
 
+// fakeStatusTools makes every tool look installed and gh signed in.
+func fakeStatusTools(t *testing.T) {
+	t.Helper()
+	oldLookPath, oldRunTool := lookPath, runTool
+	t.Cleanup(func() { lookPath, runTool = oldLookPath, oldRunTool })
+	lookPath = func(file string) (string, error) { return file, nil }
+	runTool = func(name string, args ...string) (string, error) { return "", nil }
+}
+
 // setPages makes fetchRepo return one page per call, in order.
 func setPages(t *testing.T, pages ...[]byte) {
 	t.Helper()
+	fakeStatusTools(t)
 	old := fetchRepo
 	var cursors []string
 	fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
@@ -609,6 +619,7 @@ func TestStatusWatchSpinnerTurnsDuringASlowRefresh(t *testing.T) {
 
 func TestStatusWatchFirstFetchFails(t *testing.T) {
 	newRepo(t)
+	fakeStatusTools(t)
 	old := fetchRepo
 	fetchRepo = func(context.Context, string) ([]byte, error) {
 		return nil, errors.New("gh is not installed or not on PATH")
@@ -659,4 +670,42 @@ func TestStatusWatchFlagErrors(t *testing.T) {
 			t.Errorf("output = %q", out)
 		}
 	})
+}
+
+func TestStatusReportsMissingGh(t *testing.T) {
+	newRepo(t)
+	setPages(t)
+	oldGOOS := goos
+	t.Cleanup(func() { goos = oldGOOS })
+	goos = "linux"
+	lookPath = missingTool("gh")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	want := "bot-sessions status: gh is not installed; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
+	if got := stderr.String(); got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
+	}
+}
+
+func TestStatusReportsSignedOutGh(t *testing.T) {
+	newRepo(t)
+	setPages(t)
+	runTool = func(name string, args ...string) (string, error) {
+		return "", errors.New("exit status 1")
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if got, want := stderr.String(), "bot-sessions status: gh is signed out; run: gh auth login\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
+	}
 }

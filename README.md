@@ -250,8 +250,8 @@ bot-sessions runs tools it doesn't install: Git, the GitHub CLI (`gh`), roborev,
 
 ```console
 $ bot-sessions doctor
-git (used by add-ci, add-hook, check, end, init, prune, sessions, start, sync): git version 2.49.0
-gh (used by prune, sessions, start): gh version 2.86.0 (2026-01-21); gh is signed out; run: gh auth login
+git (used by add-ci, add-hook, check, end, init, prune, sessions, start, status, sync): git version 2.49.0
+gh (used by prune, sessions, start, status): gh version 2.86.0 (2026-01-21); gh is signed out; run: gh auth login
 roborev (used by start): roborev v0.69.0; roborev does not review this repository; run: roborev init
 claude (used by start): claude is not installed; install it with: curl -fsSL https://claude.ai/install.sh | bash
 tmux (used by start): tmux 3.5a
