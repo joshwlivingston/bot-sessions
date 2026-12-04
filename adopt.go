@@ -46,15 +46,91 @@ func adopt() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var changes []string
-	created, err := writeIfMissing(filepath.Join(root, configFile), defaultConfig.marshal(), 0o644)
+	// Every write is decided before any is made, so a failed check leaves the
+	// repository as it was.
+	var writes []fileWrite
+	if _, err := os.Stat(filepath.Join(root, configFile)); errors.Is(err, fs.ErrNotExist) {
+		writes = append(writes, fileWrite{name: configFile, data: defaultConfig.marshal(), create: true})
+	} else if err != nil {
+		return nil, err
+	}
+	w, err := agentsWrite(root)
 	if err != nil {
 		return nil, err
 	}
-	if created {
-		changes = append(changes, "created "+configFile)
+	if w != nil {
+		writes = append(writes, *w)
+	}
+
+	var changes []string
+	for _, w := range writes {
+		if err := w.apply(root); err != nil {
+			return changes, err
+		}
+		changes = append(changes, w.change())
 	}
 	return changes, nil
+}
+
+const agentsFile = "AGENTS.md"
+
+const projectSection = "## This project\n\nRules for this repository go here.\n"
+
+// agentsWrite returns nil when AGENTS.md already has a rules block. Updating
+// an existing block is the sync command's job.
+func agentsWrite(root string) (*fileWrite, error) {
+	old, err := os.ReadFile(filepath.Join(root, agentsFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		data := rulesBlock(version) + "\n" + projectSection
+		return &fileWrite{name: agentsFile, data: []byte(data), create: true}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, err = findRulesBlock(string(old))
+	if err == nil {
+		return nil, nil
+	}
+	if err != errNoRulesBlock {
+		return nil, fmt.Errorf("%s: %v", agentsFile, err)
+	}
+	block := rulesBlock(version) + "\n"
+	if strings.Contains(string(old), "\r\n") {
+		block = strings.ReplaceAll(block, "\n", "\r\n")
+	}
+	data := append([]byte(block), old...)
+	return &fileWrite{name: agentsFile, data: data, verb: "added shared rules to"}, nil
+}
+
+// fileWrite is one file that init creates or rewrites, relative to the root.
+type fileWrite struct {
+	name   string
+	data   []byte
+	perm   fs.FileMode
+	create bool
+	verb   string
+}
+
+func (w fileWrite) change() string {
+	if w.create {
+		return "created " + w.name
+	}
+	return w.verb + " " + w.name
+}
+
+func (w fileWrite) apply(root string) error {
+	path := filepath.Join(root, filepath.FromSlash(w.name))
+	perm := w.perm
+	if perm == 0 {
+		perm = 0o644
+	}
+	if !w.create {
+		return os.WriteFile(path, w.data, perm)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return createFile(path, w.data, perm)
 }
 
 func repoRoot() (string, error) {
@@ -68,17 +144,16 @@ func repoRoot() (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func writeIfMissing(path string, data []byte, perm fs.FileMode) (bool, error) {
+// createFile fails when path exists, so init never overwrites a file that
+// appeared after its checks.
+func createFile(path string, data []byte, perm fs.FileMode) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-	if errors.Is(err, fs.ErrExist) {
-		return false, nil
-	}
 	if err != nil {
-		return false, err
+		return err
 	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
-		return false, err
+		return err
 	}
-	return true, f.Close()
+	return f.Close()
 }
