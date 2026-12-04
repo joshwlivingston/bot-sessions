@@ -62,8 +62,8 @@ func TestCloseSessionClaim(t *testing.T) {
 			}
 			closer, claimed := os.Getpid(), time.Now()
 			if tt.closerEnded {
-				// The closer ends last, so no other process can reuse its PID
-				// before the claim is checked.
+				// The claim predates the closer, so on Windows a process that
+				// reuses its PID is newer than the claim and doesn't count.
 				dead := helperCommand("exit")
 				if err := dead.Run(); err != nil {
 					t.Fatal(err)
