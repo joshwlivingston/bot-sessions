@@ -217,8 +217,8 @@ type item struct {
 	// blockers are the open issues that must close first, written as #N in
 	// this repository and owner/repo#N elsewhere.
 	blockers []string
-	// parent is set when the issue has open sub-issues. The view shows a
-	// parent only as a heading over its sub-issues.
+	// parent is set when the issue has open sub-issues in this repository.
+	// The view shows a parent only as a heading over its sub-issues.
 	parent bool
 }
 
@@ -246,7 +246,7 @@ func classify(repo repoData, planned func(int) bool) []*item {
 		it := &item{ghIssue: is, pr: prs[is.Number]}
 		it.blockers = blockers(repo.name, open, &is)
 		for _, sub := range is.SubIssues.Nodes {
-			if sub.State == "OPEN" {
+			if sub.State == "OPEN" && sub.Repository.NameWithOwner == repo.name {
 				it.parent = true
 			}
 		}
@@ -295,7 +295,7 @@ func blockers(repoName string, open map[int]*ghIssue, is *ghIssue) []string {
 				add("#" + m[1])
 			}
 		}
-		if cur.Parent == nil {
+		if cur.Parent == nil || cur.Parent.Repository.NameWithOwner != repoName {
 			break
 		}
 		cur = open[cur.Parent.Number]

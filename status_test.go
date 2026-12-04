@@ -153,6 +153,24 @@ func TestStatusParentBlockerBlocksChild(t *testing.T) {
 	}
 }
 
+func TestStatusIgnoresParentsInOtherRepositories(t *testing.T) {
+	newRepo(t)
+	foreign := refIn("x/y", 1, "OPEN")
+	setRepo(t, []ghIssue{
+		issue(1, blockedBy(ref(4, "OPEN"))),
+		issue(2, func(is *ghIssue) { is.Parent = &foreign }),
+		issue(3, subIssues(refIn("x/y", 7, "OPEN"))),
+		issue(4),
+	}, nil)
+	out := runStatusOK(t)
+	if got, want := statusLine(t, out, 2), "#2 Issue 2 unplanned"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
+	}
+	if got, want := statusLine(t, out, 3), "#3 Issue 3 unplanned"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
+	}
+}
+
 func TestStatusBodyReferenceBlocks(t *testing.T) {
 	newRepo(t)
 	setRepo(t, []ghIssue{
