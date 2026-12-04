@@ -164,10 +164,9 @@ func ghStatus() (string, string) {
 // repository there is nothing to review, and the command reports that
 // itself.
 func roborevStatus() (string, string) {
-	// --path-format=absolute keeps the path right from a subfolder.
 	// --git-path follows core.hooksPath and finds the shared hooks from a
-	// worktree.
-	out, err := exec.Command("git", "rev-parse", "--path-format=absolute", "--git-path", "hooks").Output()
+	// worktree. Its path is relative to the working directory.
+	out, err := exec.Command("git", "rev-parse", "--git-path", "hooks").Output()
 	if err != nil {
 		return "outside a Git repository", ""
 	}
