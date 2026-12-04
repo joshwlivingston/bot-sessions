@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -29,7 +30,23 @@ func TestInstallReportsLockedBinary(t *testing.T) {
 	if err == nil {
 		t.Fatal("install succeeded, want an error")
 	}
-	if want := "bot-sessions install: could not replace " + bin + "; close any running bot-sessions and run this again"; !strings.Contains(stderr, want) {
-		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+	prefix := "bot-sessions install: could not replace " + bin + ": "
+	suffix := "; close any running bot-sessions and run this again\r\n"
+	if !strings.HasPrefix(stderr, prefix) || !strings.HasSuffix(stderr, suffix) {
+		t.Errorf("stderr = %q, want %q, the cause, then %q", stderr, prefix, suffix)
+	}
+}
+
+func TestInstallThroughIexFails(t *testing.T) {
+	srv := emptyReleaseServer(t)
+	script := filepath.Join(filepath.Dir(testdataDir), "install.ps1")
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "Get-Content -Raw '"+script+"' | iex")
+	cmd.Env = append(os.Environ(), "BOT_SESSIONS_RELEASES_URL="+srv.URL+"/releases", "BOT_SESSIONS_INSTALL_DIR="+t.TempDir())
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("install succeeded, want exit code 1\n%s", out)
+	}
+	if want := "bot-sessions install: no release found at " + srv.URL + "/releases"; !strings.Contains(string(out), want) {
+		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
 }

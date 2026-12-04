@@ -6,8 +6,6 @@
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
-    # Windows PowerShell 5.1 on older systems leaves TLS 1.2 off, and GitHub requires it.
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
     function Stop-Install($message) {
         throw "bot-sessions install: $message"
@@ -73,7 +71,7 @@
             try {
                 Copy-Item -Force (Join-Path $tmp 'out\bot-sessions.exe') $bin
             } catch {
-                Stop-Install "could not replace ${bin}; close any running bot-sessions and run this again"
+                Stop-Install "could not replace ${bin}: $($_.Exception.Message); close any running bot-sessions and run this again"
             }
             Write-Output "Installed bot-sessions $tag to $bin"
         } finally {
@@ -99,15 +97,27 @@
         }
     }
 
-    # PowerShell would print an error record wrapped to the console's width,
-    # so the message goes to stderr as one line instead.
+    $protocols = [Net.ServicePointManager]::SecurityProtocol
     try {
+        # Windows PowerShell 5.1 on older systems lists protocols without
+        # TLS 1.2, and GitHub requires it. The value 0 lets the system choose.
+        if ($protocols -ne 0) {
+            [Net.ServicePointManager]::SecurityProtocol = $protocols -bor [Net.SecurityProtocolType]::Tls12
+        }
         Install-BotSessions
     } catch {
         $message = $_.Exception.Message
         if (-not $message.StartsWith('bot-sessions install: ')) { $message = "bot-sessions install: $message" }
-        [Console]::Error.WriteLine($message)
-        # Under iex, exit would close the caller's PowerShell window.
-        if ($PSCommandPath) { exit 1 }
+        # Run as a file, the script prints one line instead of an error record
+        # wrapped to the console's width. Under iex, exit would close the
+        # caller's window, so the error is thrown and powershell -c exits with 1.
+        if ($PSCommandPath) {
+            [Console]::Error.WriteLine($message)
+            exit 1
+        }
+        throw $message
+    } finally {
+        # The setting is process-wide and would otherwise outlast the script under iex.
+        [Net.ServicePointManager]::SecurityProtocol = $protocols
     }
 }
