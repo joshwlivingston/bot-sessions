@@ -70,6 +70,15 @@ func TestProcessAliveRejectsLaterProcess(t *testing.T) {
 	if got, want := processAlive(pid, before), !isWindows(); got != want {
 		t.Errorf("processAlive for a process created after started = %v, want %v", got, want)
 	}
+	oldWait := killWait
+	killWait = 100 * time.Millisecond
+	t.Cleanup(func() { killWait = oldWait })
+	if err := waitDead(pid, time.Time{}); err == nil {
+		t.Error("waitDead = nil for a running process")
+	}
+	if err := waitDead(pid, before); (err == nil) != isWindows() {
+		t.Errorf("waitDead for a later process = %v, want nil only on Windows", err)
+	}
 	if err := killTree(pid, before); err != nil || processAlive(pid, time.Time{}) != isWindows() {
 		t.Errorf("after killTree for a later process: err = %v, running = %v, want running only on Windows", err, processAlive(pid, time.Time{}))
 	}
