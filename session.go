@@ -52,6 +52,10 @@ func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer
 		return err
 	}
 	root := filepath.FromSlash(worktrees[0])
+	// Windows refuses to remove a folder that a process works in.
+	if err := os.Chdir(root); err != nil {
+		return err
+	}
 
 	// Ctrl+C belongs to Claude Code. Notify, unlike Ignore, leaves the
 	// child's handling as it is.
@@ -74,26 +78,9 @@ func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer
 	if err := register(rec); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
 	}
-	// Windows refuses to remove a folder that a process works in.
-	if err := os.Chdir(root); err != nil {
-		return err
-	}
 	cmd.Wait()
-
-	records, err := loadSessions()
-	if err != nil {
-		return err
-	}
-	for _, r := range records {
-		if samePath(r.Worktree, worktree) {
-			if r.Closing {
-				return nil
-			}
-			_, err := closeSession(root, r, false, newConfirm(stdin, stdout), stdout)
-			return err
-		}
-	}
-	return nil
+	_, err = closeSession(root, rec, false, newConfirm(stdin, stdout), stdout)
+	return err
 }
 
 // register fills in the record that start wrote, or adds one when it is

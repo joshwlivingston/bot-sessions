@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // stdin is a variable so tests can answer the questions that cleanup asks.
@@ -28,20 +29,22 @@ func newConfirm(r io.Reader, w io.Writer) func(string) bool {
 // closeSession ends a recorded session and removes its worktree. With kill,
 // it first ends the session's wrapper and Claude Code, which closes the tab.
 // It asks before removing a worktree that holds uncommitted or unpushed
-// work. It returns false when the worktree stays.
+// work. It returns false when the worktree stays. It leaves alone a session
+// that another process is closing, which the wrapper is while it runs.
 func closeSession(root string, rec sessionRecord, kill bool, confirm func(string) bool, stdout io.Writer) (bool, error) {
-	found := false
+	claimed := false
 	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
-			if samePath(records[i].Worktree, rec.Worktree) {
-				records[i].Closing = true
-				rec = records[i]
-				found = true
+			r := &records[i]
+			if samePath(r.Worktree, rec.Worktree) && !(r.Closing && sessionRunning(*r)) {
+				r.Closing = true
+				rec = *r
+				claimed = true
 			}
 		}
 		return records, nil
 	})
-	if err != nil || !found {
+	if err != nil || !claimed {
 		return false, err
 	}
 	if kill && rec.WrapperPID > 0 {
@@ -81,6 +84,18 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		}
 		return kept, nil
 	})
+}
+
+// startGrace is how long a record may wait for its wrapper to start.
+const startGrace = 2 * time.Minute
+
+// sessionRunning reports whether the session's wrapper runs, or may still
+// be starting.
+func sessionRunning(r sessionRecord) bool {
+	if r.WrapperPID == 0 {
+		return time.Since(r.Started) < startGrace
+	}
+	return processAlive(r.WrapperPID, r.Started)
 }
 
 func setClosing(worktree string, closing bool) error {
