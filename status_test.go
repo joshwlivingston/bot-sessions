@@ -23,6 +23,89 @@ func setPages(t *testing.T, pages ...[]byte) {
 		return pages[len(cursors)-1], nil
 	}
 	t.Cleanup(func() { fetchRepo = old })
+	setProjects(t, t.TempDir())
+}
+
+func setProjects(t *testing.T, dir string) {
+	t.Helper()
+	old := claudeProjectsDir
+	claudeProjectsDir = func() string { return dir }
+	t.Cleanup(func() { claudeProjectsDir = old })
+}
+
+// writeTranscript writes a Claude Code transcript with one line per message.
+func writeTranscript(t *testing.T, projects, folder string, messages ...map[string]any) {
+	t.Helper()
+	var lines []string
+	for _, m := range messages {
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(b))
+	}
+	writeNested(t, filepath.Join(projects, folder, "session.jsonl"), strings.Join(lines, "\n")+"\n")
+}
+
+func userMessage(cwd string, content any) map[string]any {
+	return map[string]any{
+		"type":    "user",
+		"cwd":     filepath.FromSlash(cwd),
+		"message": map[string]any{"role": "user", "content": content},
+	}
+}
+
+func TestStatusExecuteSessions(t *testing.T) {
+	meta := userMessage("", "<command-name>/clear</command-name>")
+	meta["isMeta"] = true
+	tests := []struct {
+		name string
+		// write adds transcripts for the repository at root with the
+		// worktree at wt.
+		write  func(t *testing.T, projects, root, wt string)
+		config string
+		want   string
+	}{
+		{"execute prompt", func(t *testing.T, p, root, wt string) {
+			writeTranscript(t, p, projectSlug(root), userMessage(root, "execute 9"))
+		}, "", "session"},
+		{"plan prompt", func(t *testing.T, p, root, wt string) {
+			writeTranscript(t, p, projectSlug(root), userMessage(root, "plan 9"))
+		}, "", "unplanned"},
+		{"meta message first", func(t *testing.T, p, root, wt string) {
+			writeTranscript(t, p, projectSlug(root), meta, userMessage(root, []any{map[string]any{"type": "text", "text": "execute 9"}}))
+		}, "", "session"},
+		{"other repository", func(t *testing.T, p, root, wt string) {
+			writeTranscript(t, p, projectSlug(root)+"-other", userMessage(root+"-other", "execute 9"))
+		}, "", "unplanned"},
+		{"worktree", func(t *testing.T, p, root, wt string) {
+			writeTranscript(t, p, projectSlug(wt), userMessage(wt, "execute 9"))
+		}, "", "session"},
+		{"custom execute prompt", func(t *testing.T, p, root, wt string) {
+			writeTranscript(t, p, projectSlug(root), userMessage(root, "go 9"))
+		}, `{"executePrompt": "go {n}"}`, "session"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
+			git(t, dir, "worktree", "add", "-q", filepath.Join(dir, "wt"))
+			worktrees, err := worktreePaths()
+			if err != nil || len(worktrees) != 2 {
+				t.Fatalf("worktreePaths() = %v, %v", worktrees, err)
+			}
+			if tt.config != "" {
+				writeFile(t, filepath.Join(dir, configFile), tt.config)
+			}
+			setRepo(t, []ghIssue{issue(9)}, nil)
+			projects := t.TempDir()
+			setProjects(t, projects)
+			tt.write(t, projects, worktrees[0], worktrees[1])
+			if got, want := statusLine(t, runStatusOK(t), 9), "#9 Issue 9 "+tt.want; got != want {
+				t.Errorf("row = %q, want %q", got, want)
+			}
+		})
+	}
 }
 
 // setRepo makes fetchRepo return the issues and pull requests of repository o/r.

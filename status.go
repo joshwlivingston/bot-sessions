@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,7 +65,11 @@ func status() ([]*item, error) {
 		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(name)))
 		return err == nil
 	}
-	return classify(repo, planned), nil
+	sessions, err := executeSessions(worktrees, cfg.ExecutePrompt)
+	if err != nil {
+		return nil, err
+	}
+	return classify(repo, planned, sessions), nil
 }
 
 // worktreePaths lists the repository's worktrees, the main one first.
@@ -202,6 +208,141 @@ func loadRepo() (repoData, error) {
 	}
 }
 
+// claudeProjectsDir returns the folder where Claude Code keeps one folder of
+// session transcripts per working directory. Tests replace it.
+var claudeProjectsDir = func() string {
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return filepath.Join(dir, "projects")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "projects")
+}
+
+// projectSlug is the name Claude Code gives the transcript folder of a
+// working directory.
+func projectSlug(dir string) string {
+	return strings.Map(func(r rune) rune {
+		if r < utf8.RuneSelf && isAlnum(byte(r)) {
+			return r
+		}
+		return '-'
+	}, dir)
+}
+
+// executeSessions finds the issues for which a Claude Code session started
+// in one of the worktrees with the execute prompt. Claude Code names each
+// worktree's transcript folder after its path, so every worktree's folder
+// starts with the main worktree's slug.
+func executeSessions(worktrees []string, executePrompt string) (map[int]bool, error) {
+	pattern := strings.ReplaceAll(regexp.QuoteMeta(executePrompt), `\{n\}`, `(\d+)`)
+	promptRE, err := regexp.Compile("^" + pattern + "$")
+	if err != nil {
+		return nil, fmt.Errorf("executePrompt %q: %v", executePrompt, err)
+	}
+	projects := claudeProjectsDir()
+	if projects == "" {
+		return nil, nil
+	}
+	dirs, err := os.ReadDir(projects)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	slug := strings.ToLower(projectSlug(worktrees[0]))
+	sessions := map[int]bool{}
+	for _, d := range dirs {
+		if !d.IsDir() || !strings.HasPrefix(strings.ToLower(d.Name()), slug) {
+			continue
+		}
+		files, err := filepath.Glob(filepath.Join(projects, d.Name(), "*.jsonl"))
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			prompt, cwd, err := firstPrompt(f)
+			if err != nil {
+				return nil, err
+			}
+			m := promptRE.FindStringSubmatch(prompt)
+			if m == nil || !inWorktree(cwd, worktrees) {
+				continue
+			}
+			n, _ := strconv.Atoi(m[1])
+			sessions[n] = true
+		}
+	}
+	return sessions, nil
+}
+
+type transcriptLine struct {
+	Type    string `json:"type"`
+	IsMeta  bool   `json:"isMeta"`
+	Cwd     string `json:"cwd"`
+	Message struct {
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+}
+
+// firstPrompt reads a transcript up to its first user message that Claude
+// Code did not add itself.
+func firstPrompt(path string) (prompt, cwd string, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", "", err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 64<<20)
+	for sc.Scan() {
+		var line transcriptLine
+		if json.Unmarshal(sc.Bytes(), &line) != nil || line.Type != "user" || line.IsMeta {
+			continue
+		}
+		return strings.TrimSpace(contentText(line.Message.Content)), line.Cwd, nil
+	}
+	return "", "", sc.Err()
+}
+
+// contentText reads message content written as a string or as a list of
+// parts.
+func contentText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	json.Unmarshal(raw, &parts)
+	var texts []string
+	for _, p := range parts {
+		if p.Type == "text" {
+			texts = append(texts, p.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+func inWorktree(cwd string, worktrees []string) bool {
+	if cwd == "" {
+		return false
+	}
+	cwd = filepath.Clean(cwd)
+	for _, w := range worktrees {
+		w = filepath.Clean(w)
+		if cwd == w || runtime.GOOS == "windows" && strings.EqualFold(cwd, w) {
+			return true
+		}
+	}
+	return false
+}
+
 const (
 	stateExecuting = "executing"
 	stateBlocked   = "blocked"
@@ -214,6 +355,9 @@ type item struct {
 	ghIssue
 	state string
 	pr    int
+	// session is set when a Claude Code session started with the issue's
+	// execute prompt.
+	session bool
 	// blockers are the open issues that must close first, written as #N in
 	// this repository and owner/repo#N elsewhere.
 	blockers []string
@@ -227,7 +371,7 @@ type item struct {
 // bodyRefRE finds "Depends on #N" and "Builds on #N", plain or as a link.
 var bodyRefRE = regexp.MustCompile(`(?i)\b(?:depends|builds) on \[?#(\d+)\b`)
 
-func classify(repo repoData, planned func(int) bool) []*item {
+func classify(repo repoData, planned func(int) bool, sessions map[int]bool) []*item {
 	open := map[int]*ghIssue{}
 	for i := range repo.issues {
 		open[repo.issues[i].Number] = &repo.issues[i]
@@ -245,7 +389,7 @@ func classify(repo repoData, planned func(int) bool) []*item {
 
 	var items []*item
 	for _, is := range repo.issues {
-		it := &item{ghIssue: is, pr: prs[is.Number]}
+		it := &item{ghIssue: is, pr: prs[is.Number], session: sessions[is.Number]}
 		it.blockers = blockers(repo.name, open, &is)
 		if is.Parent != nil && is.Parent.Repository.NameWithOwner == repo.name {
 			it.parentNumber = is.Parent.Number
@@ -256,7 +400,7 @@ func classify(repo repoData, planned func(int) bool) []*item {
 			}
 		}
 		switch {
-		case it.pr != 0:
+		case it.pr != 0 || it.session:
 			it.state = stateExecuting
 		case len(it.blockers) > 0 || it.parent:
 			it.state = stateBlocked
@@ -477,6 +621,8 @@ func (e entry) note() string {
 		return ""
 	case e.pr != 0:
 		return fmt.Sprintf("PR #%d", e.pr)
+	case e.session:
+		return "session"
 	case e.waiting:
 		return "waits on " + strings.Join(e.blockers, ", ")
 	case e.state == stateBlocked:
