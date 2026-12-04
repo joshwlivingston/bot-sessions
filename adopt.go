@@ -76,7 +76,7 @@ func adopt() ([]string, error) {
 
 const agentsFile = "AGENTS.md"
 
-const projectSection = "## This project\n\nRules for this repository go here.\n"
+const projectSection = "## This project\n\nRules for this repository go in this section.\n"
 
 // agentsWrite returns nil when AGENTS.md already has a rules block. Updating
 // an existing block is the sync command's job.
@@ -129,7 +129,7 @@ func (w fileWrite) change() string {
 func (w fileWrite) apply(root string) error {
 	path := filepath.Join(root, w.name)
 	if !w.create {
-		return os.WriteFile(path, w.data, 0o644)
+		return replaceFile(path, w.data)
 	}
 	return createFile(path, w.data, 0o644)
 }
@@ -157,4 +157,50 @@ func createFile(path string, data []byte, perm fs.FileMode) error {
 		return err
 	}
 	return f.Close()
+}
+
+// replaceFile writes data to a temporary file beside path and renames it over
+// path, so a failed write leaves the old text in place. It keeps the file's
+// permission bits, and it rewrites a symlink's target instead of replacing the
+// link. The new file belongs to whoever runs the command, breaks any hard
+// links and loses extended attributes.
+func replaceFile(path string, data []byte) (err error) {
+	// EvalSymlinks reads every parent folder, which fails under a folder the
+	// user can't list, so only a link is resolved.
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		if path, err = filepath.EvalSymlinks(path); err != nil {
+			return err
+		}
+	}
+	info, err = os.Stat(path)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			f.Close()
+			os.Remove(f.Name())
+		}
+	}()
+	if _, err = f.Write(data); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = os.Chmod(f.Name(), info.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
