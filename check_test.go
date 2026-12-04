@@ -82,6 +82,34 @@ func TestCheckRulesDifferAtEnd(t *testing.T) {
 	}
 }
 
+func TestCheckPlanFileChanged(t *testing.T) {
+	dir := newRepo(t)
+	runInitOK(t)
+	writeFile(t, filepath.Join(dir, configFile), `{"planFile": "docs/plans/{n}.md"}`)
+	code, _, stderr := runCheckCode(t)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	assertGolden(t, "check-plan-file-changed", stderr)
+}
+
+func TestCheckPlanPathInProjectSection(t *testing.T) {
+	dir := newRepo(t)
+	runInitOK(t)
+	editAgents(t, dir, "Rules for this repository go here.\n",
+		"Read `docs/N.md` first. `DESIGN.md` and `plans/N.md` are fine.\n")
+	code, _, stderr := runCheckCode(t)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	text := readFile(t, filepath.Join(dir, agentsFile))
+	line := strings.Count(text[:strings.Index(text, "`docs/N.md`")], "\n") + 1
+	want := fmt.Sprintf("AGENTS.md:%d: the plan file path \"docs/N.md\" differs from planFile \"plans/{n}.md\" in .bot-sessions.json\n", line)
+	if stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
 func TestCheckIgnoresMarkerVersion(t *testing.T) {
 	dir := newRepo(t)
 	runInitOK(t)

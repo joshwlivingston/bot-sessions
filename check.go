@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -69,10 +70,66 @@ func check() ([]string, error) {
 	}
 
 	var problems []string
-	if want := rulesBody(cfg.PlanFile); span.Body != want {
+	wantPath := strings.ReplaceAll(cfg.PlanFile, "{n}", "N")
+	// blockPlanFile is a planFile the block's wrong plan paths were rendered
+	// with. A block that matches the rules rendered with it differs only in
+	// the plan path, which the plan path problems already name.
+	blockPlanFiles := map[string]bool{}
+	for _, p := range planPaths(text) {
+		if p.path == wantPath {
+			continue
+		}
+		problems = append(problems, fmt.Sprintf("%s:%d: the plan file path %q differs from planFile %q in %s",
+			agentsFile, p.line, p.path, cfg.PlanFile, configFile))
+		if p.offset >= span.Start && p.offset < span.End {
+			blockPlanFiles[strings.TrimSuffix(p.path, "N.md")+"{n}.md"] = true
+		}
+	}
+	if want := rulesBody(cfg.PlanFile); span.Body != want && !matchesAny(span.Body, blockPlanFiles) {
 		problems = append(problems, rulesProblem(text, span, want))
 	}
 	return problems, nil
+}
+
+func matchesAny(body string, planFiles map[string]bool) bool {
+	for f := range planFiles {
+		if body == rulesBody(f) {
+			return true
+		}
+	}
+	return false
+}
+
+type planPath struct {
+	path   string
+	line   int
+	offset int
+}
+
+var codeSpanRE = regexp.MustCompile("`([^`\n]+)`")
+
+// planPaths lists the code spans in AGENTS.md that name a plan file: a path
+// that ends in N.md, where N follows nothing or a character other than a
+// letter or digit. DESIGN.md is no plan file.
+func planPaths(text string) []planPath {
+	var paths []planPath
+	for _, m := range codeSpanRE.FindAllStringSubmatchIndex(text, -1) {
+		p := text[m[2]:m[3]]
+		rest, ok := strings.CutSuffix(p, "N.md")
+		if !ok || (rest != "" && isAlnum(rest[len(rest)-1])) {
+			continue
+		}
+		paths = append(paths, planPath{
+			path:   p,
+			line:   strings.Count(text[:m[0]], "\n") + 1,
+			offset: m[0],
+		})
+	}
+	return paths
+}
+
+func isAlnum(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
 }
 
 // rulesProblem names the first line of the block that differs from want.
