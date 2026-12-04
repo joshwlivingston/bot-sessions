@@ -108,7 +108,7 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, "notes.txt")); err != nil {
 		t.Errorf("no: the work is gone: %v", err)
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].Closing {
+	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
 		t.Errorf("no: records = %+v, %v, want one record that isn't closing", records, err)
 	}
 

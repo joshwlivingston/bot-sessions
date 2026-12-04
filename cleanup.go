@@ -30,14 +30,14 @@ func newConfirm(r io.Reader, w io.Writer) func(string) bool {
 // it first ends the session's wrapper and Claude Code, which closes the tab.
 // It asks before removing a worktree that holds uncommitted or unpushed
 // work. It returns false when the worktree stays. It leaves alone a session
-// that another process is closing, which the wrapper is while it runs.
+// that another running process is closing.
 func closeSession(root string, rec sessionRecord, kill bool, confirm func(string) bool, stdout io.Writer) (bool, error) {
 	claimed := false
 	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
 			r := &records[i]
-			if samePath(r.Worktree, rec.Worktree) && !(r.Closing && sessionRunning(*r)) {
-				r.Closing = true
+			if samePath(r.Worktree, rec.Worktree) && !r.closing() {
+				r.ClosingPID, r.ClosingStarted = os.Getpid(), now()
 				rec = *r
 				claimed = true
 			}
@@ -61,7 +61,7 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		if work != "" {
 			if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", rec.Worktree, work)) {
 				fmt.Fprintf(stdout, "kept %s\n", rec.Worktree)
-				return false, setClosing(rec.Worktree, false)
+				return false, release(rec.Worktree)
 			}
 			force = true
 		}
@@ -70,7 +70,7 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			args = append(args, "--force")
 		}
 		if out, err := exec.Command("git", append(args, rec.Worktree)...).CombinedOutput(); err != nil {
-			setClosing(rec.Worktree, false)
+			release(rec.Worktree)
 			return false, fmt.Errorf("git worktree remove %s: %v: %s", rec.Worktree, err, strings.TrimSpace(string(out)))
 		}
 		fmt.Fprintf(stdout, "removed %s\n", rec.Worktree)
@@ -98,11 +98,12 @@ func sessionRunning(r sessionRecord) bool {
 	return processAlive(r.WrapperPID, r.Started)
 }
 
-func setClosing(worktree string, closing bool) error {
+// release gives up the claim on a session that stays.
+func release(worktree string) error {
 	return updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
 			if samePath(records[i].Worktree, worktree) {
-				records[i].Closing = closing
+				records[i].ClosingPID, records[i].ClosingStarted = 0, time.Time{}
 			}
 		}
 		return records, nil

@@ -32,13 +32,14 @@ func addRecord(t *testing.T, rec sessionRecord) {
 func TestSessionsRoundTrip(t *testing.T) {
 	dir := setSessionsDir(t)
 	want := sessionRecord{
-		Issue:      12,
-		Mode:       "plan",
-		WrapperPID: 100,
-		ClaudePID:  101,
-		Worktree:   filepath.Join("repo", ".claude", "worktrees", "issue-12"),
-		Started:    time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
-		Closing:    true,
+		Issue:          12,
+		Mode:           "plan",
+		WrapperPID:     100,
+		ClaudePID:      101,
+		Worktree:       filepath.Join("repo", ".claude", "worktrees", "issue-12"),
+		Started:        time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		ClosingPID:     102,
+		ClosingStarted: time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC),
 	}
 	addRecord(t, want)
 	got, err := loadSessions()

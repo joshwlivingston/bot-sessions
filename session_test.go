@@ -25,7 +25,17 @@ func fakeClaude(mode string, args []string) int {
 		for _, r := range records {
 			if samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() {
 				if mode == "claude-closing" {
-					if err := setClosing(wd, true); err != nil {
+					// The test process stays alive, like a prune that is
+					// still cleaning up.
+					err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+						for i := range records {
+							if samePath(records[i].Worktree, wd) {
+								records[i].ClosingPID, records[i].ClosingStarted = os.Getppid(), time.Now()
+							}
+						}
+						return records, nil
+					})
+					if err != nil {
 						fmt.Fprintln(os.Stderr, err)
 						return 1
 					}
@@ -103,7 +113,7 @@ func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 	if _, err := os.Stat(wt); err != nil {
 		t.Errorf("worktree removed while another process closes the session: %v", err)
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || !records[0].Closing {
+	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != os.Getpid() {
 		t.Errorf("records = %+v, %v, want one closing record", records, err)
 	}
 }

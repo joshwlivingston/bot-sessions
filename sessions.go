@@ -22,9 +22,16 @@ type sessionRecord struct {
 	ClaudePID  int       `json:"claudePid"`
 	Worktree   string    `json:"worktree"`
 	Started    time.Time `json:"started"`
-	// Closing tells the wrapper that another process is cleaning up the
-	// session.
-	Closing bool `json:"closing,omitempty"`
+	// ClosingPID is the process that is cleaning up the session, and
+	// ClosingStarted is when it claimed the session. Another process leaves
+	// the session alone while that process runs.
+	ClosingPID     int       `json:"closingPid,omitempty"`
+	ClosingStarted time.Time `json:"closingStarted,omitzero"`
+}
+
+// closing reports whether a running process is cleaning up the session.
+func (r sessionRecord) closing() bool {
+	return r.ClosingPID != 0 && processAlive(r.ClosingPID, r.ClosingStarted)
 }
 
 // sessionsDir holds the records in the Git common directory, which every
