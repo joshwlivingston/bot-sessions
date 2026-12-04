@@ -23,6 +23,12 @@ func rulesBlock(version, planFile string) string {
 	return buildRulesBlock(renderRules(embeddedRules, planFile), version)
 }
 
+// rulesBody is the text rulesBlock puts between the markers, in the form
+// findRulesBlock reports it.
+func rulesBody(planFile string) string {
+	return normalizeRules(renderRules(embeddedRules, planFile)) + "\n"
+}
+
 // renderRules fills the {planFile} and {planDir} placeholders. planFile names
 // the issue number {n}, which the rules call N.
 func renderRules(rules, planFile string) string {
