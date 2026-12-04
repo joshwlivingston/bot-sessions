@@ -37,7 +37,7 @@ func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 	if err != nil || removed {
 		t.Fatalf("closeSession = %v, %v, want false", removed, err)
 	}
-	if want := wt + " has no session record; to remove it, run: git worktree remove " + wt + "\n"; stdout.String() != want {
+	if want := wt + " has no session record; to remove it, run: git worktree remove \"" + wt + "\"\n"; stdout.String() != want {
 		t.Errorf("stdout = %q, want %q", stdout.String(), want)
 	}
 	if _, err := os.Stat(wt); err != nil {

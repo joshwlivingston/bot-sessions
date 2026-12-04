@@ -52,8 +52,11 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 	case err != nil:
 		return false, err
 	case !found:
-		// Cleanup touches only recorded sessions.
-		fmt.Fprintf(stdout, "%s has no session record; to remove it, run: git worktree remove %s\n", rec.Worktree, rec.Worktree)
+		// Cleanup touches only recorded sessions. A missing folder means
+		// another process finished closing the session.
+		if _, err := os.Stat(rec.Worktree); err == nil {
+			fmt.Fprintf(stdout, "%s has no session record; to remove it, run: git worktree remove \"%s\"\n", rec.Worktree, rec.Worktree)
+		}
 		return false, nil
 	case !claimed:
 		fmt.Fprintf(stdout, "left %s to the process that is closing it\n", rec.Worktree)
