@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 )
 
@@ -16,16 +17,30 @@ const (
 	endMarker         = "<!-- bot-sessions:end -->"
 )
 
-// rulesBlock is the embedded shared rules between markers naming version.
-func rulesBlock(version string) string {
-	return buildRulesBlock(embeddedRules, version)
+// rulesBlock is the embedded shared rules, with planFile filled in, between
+// markers naming version.
+func rulesBlock(version, planFile string) string {
+	return buildRulesBlock(renderRules(embeddedRules, planFile), version)
 }
 
-// buildRulesBlock normalizes line endings so a Windows checkout of rules.md
-// embeds the same bytes as any other checkout.
+// renderRules fills the {planFile} and {planDir} placeholders. planFile names
+// the issue number {n}, which the rules call N.
+func renderRules(rules, planFile string) string {
+	file := strings.ReplaceAll(planFile, "{n}", "N")
+	return strings.NewReplacer(
+		"{planFile}", file,
+		"{planDir}", path.Dir(file)+"/",
+	).Replace(rules)
+}
+
 func buildRulesBlock(rules, version string) string {
-	body := strings.TrimRight(strings.ReplaceAll(rules, "\r\n", "\n"), "\n")
-	return beginMarkerPrefix + version + beginMarkerSuffix + "\n" + body + "\n" + endMarker + "\n"
+	return beginMarkerPrefix + version + beginMarkerSuffix + "\n" + normalizeRules(rules) + "\n" + endMarker + "\n"
+}
+
+// normalizeRules normalizes line endings so a Windows checkout of rules.md
+// embeds the same bytes as any other checkout.
+func normalizeRules(rules string) string {
+	return strings.TrimRight(strings.ReplaceAll(rules, "\r\n", "\n"), "\n")
 }
 
 // rulesSpan is a rules block found in a file. Start and End are byte offsets

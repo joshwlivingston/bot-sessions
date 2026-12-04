@@ -57,7 +57,7 @@ func TestInitKeepsBOMFirstInAgents(t *testing.T) {
 	writeFile(t, filepath.Join(dir, agentsFile), "\xEF\xBB\xBF"+existingAgents)
 	runInitOK(t)
 	got := readFile(t, filepath.Join(dir, agentsFile))
-	if want := "\xEF\xBB\xBF" + rulesBlock(version) + "\n" + existingAgents; got != want {
+	if want := "\xEF\xBB\xBF" + rulesBlock(version, defaultConfig.PlanFile) + "\n" + existingAgents; got != want {
 		t.Errorf("AGENTS.md = %q...", got[:20])
 	}
 }
@@ -91,5 +91,18 @@ func TestInitRejectsBrokenMarkersWithoutWriting(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil {
 		t.Errorf("config written despite the error")
+	}
+}
+
+func TestInitWritesCustomPlanFile(t *testing.T) {
+	dir := newRepo(t)
+	writeFile(t, filepath.Join(dir, configFile), `{"planFile": "docs/plans/{n}.md"}`)
+	runInitOK(t)
+	got := readFile(t, filepath.Join(dir, agentsFile))
+	if !strings.Contains(got, "save the plan as `docs/plans/N.md`.") || !strings.Contains(got, "`docs/plans/` is gitignored") {
+		t.Errorf("AGENTS.md lacks the custom plan path")
+	}
+	if strings.Contains(got, "`plans/N.md`") {
+		t.Errorf("AGENTS.md still names the default plan path")
 	}
 }
