@@ -364,6 +364,10 @@ type item struct {
 	// parent is set when the issue has open sub-issues in this repository.
 	// The view shows a parent only as a heading over its sub-issues.
 	parent bool
+	// subs are the issue's open sub-issues in this repository.
+	subs []int
+	// foreignSub is set when an open sub-issue is in another repository.
+	foreignSub bool
 	// parentNumber is the issue's parent in this repository, or 0.
 	parentNumber int
 }
@@ -395,10 +399,15 @@ func classify(repo repoData, planned func(int) bool, sessions map[int]bool) []*i
 			it.parentNumber = is.Parent.Number
 		}
 		for _, sub := range is.SubIssues.Nodes {
-			if sub.State == "OPEN" && sub.Repository.NameWithOwner == repo.name {
-				it.parent = true
+			switch {
+			case sub.State != "OPEN":
+			case sub.Repository.NameWithOwner == repo.name:
+				it.subs = append(it.subs, sub.Number)
+			default:
+				it.foreignSub = true
 			}
 		}
+		it.parent = len(it.subs) > 0
 		switch {
 		case it.pr != 0 || it.session:
 			it.state = stateExecuting
@@ -500,11 +509,12 @@ func waves(items []*item) map[int]int {
 		w := 0
 		switch {
 		case it.parent:
-			for _, sub := range it.SubIssues.Nodes {
-				if sub.State != "OPEN" {
-					continue
-				}
-				f := wave(sub.Number)
+			if it.foreignSub {
+				w = waiting
+				break
+			}
+			for _, sub := range it.subs {
+				f := wave(sub)
 				if f == waiting {
 					w = waiting
 					break

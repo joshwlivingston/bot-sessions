@@ -303,6 +303,10 @@ func TestStatusWaves(t *testing.T) {
 		issue(12, parentOf(10), blockedBy(ref(11, "OPEN"))),
 		// #14 waits for every sub-issue of #10.
 		issue(14, body("Depends on #10.")),
+		// #17 waits for #15, whose sub-issue x/y#1 is in another repository.
+		issue(15, subIssues(ref(16, "OPEN"), refIn("x/y", 1, "OPEN"))),
+		issue(16, parentOf(15)),
+		issue(17, body("Depends on #15.")),
 		// A cycle, an issue after it, and a blocker in another repository.
 		issue(20, blockedBy(ref(21, "OPEN"))),
 		issue(21, blockedBy(ref(20, "OPEN"))),
