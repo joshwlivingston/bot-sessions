@@ -7,12 +7,12 @@ import (
 	"time"
 )
 
-func setCloser(t *testing.T, worktree string, pid int) {
+func setCloser(t *testing.T, worktree string, pid int, claimed time.Time) {
 	t.Helper()
 	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
 			if samePath(records[i].Worktree, worktree) {
-				records[i].ClosingPID, records[i].ClosingStarted = pid, time.Now()
+				records[i].ClosingPID, records[i].ClosingStarted = pid, claimed
 			}
 		}
 		return records, nil
@@ -37,7 +37,7 @@ func TestCloseSessionClaim(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			closer := os.Getpid()
+			closer, claimed := os.Getpid(), time.Now()
 			if tt.closerEnded {
 				// The closer ends last, so no other process can reuse its PID
 				// before the claim is checked.
@@ -47,7 +47,7 @@ func TestCloseSessionClaim(t *testing.T) {
 				}
 				closer = dead.Process.Pid
 			}
-			setCloser(t, wt, closer)
+			setCloser(t, wt, closer, claimed)
 			removed, err := closeSession(root, sessionRecord{Worktree: wt}, false, func(string) bool { return false }, io.Discard)
 			if err != nil || removed != tt.wantRemoved {
 				t.Fatalf("closeSession = %v, %v, want %v", removed, err, tt.wantRemoved)
