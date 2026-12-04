@@ -110,7 +110,7 @@ $ bot-sessions add-hook
 created .git/hooks/pre-commit
 ```
 
-If a `sh` or `bash` pre-commit hook exists, `add-hook` adds the check to its top and keeps the hook's own commands. It refuses a hook in any other language. Add the check to that hook by hand.
+If a `sh` or `bash` pre-commit hook exists, `add-hook` adds the check to its top and keeps the hook's own commands. It refuses a hook in any other language. Add the check to that hook by hand. It also refuses a hook that isn't executable, because Git skips that hook.
 
 A second run changes nothing:
 

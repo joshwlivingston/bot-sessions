@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -80,6 +82,18 @@ func installHook(root, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Git skips a hook without the executable bit, so the check would never
+	// run. Making it executable would also start the hook's own commands, so
+	// that choice stays with the repository's owner.
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			return "", err
+		}
+		if info.Mode().Perm()&0o111 == 0 {
+			return "", fmt.Errorf("%s is not executable, so Git skips it; run chmod +x %s, then run add-hook again", name, name)
+		}
+	}
 	text := string(data)
 	if strings.Contains(text, hookBegin) {
 		return name + " already runs bot-sessions check; nothing changed", nil
@@ -108,13 +122,11 @@ func isShellShebang(line string) bool {
 	if !strings.HasPrefix(line, "#!") || len(fields) == 0 {
 		return false
 	}
-	switch fields[0] {
-	case "/bin/sh", "/bin/bash":
-		return true
-	case "/usr/bin/env":
-		return len(fields) > 1 && (fields[1] == "sh" || fields[1] == "bash")
+	shell := path.Base(fields[0])
+	if shell == "env" && len(fields) > 1 {
+		shell = fields[1]
 	}
-	return false
+	return shell == "sh" || shell == "bash" || shell == "dash"
 }
 
 // displayPath shows a path inside the repository relative to its root, the

@@ -30,6 +30,14 @@ func defaultHook(dir string) string {
 	return filepath.Join(dir, ".git", "hooks", "pre-commit")
 }
 
+// writeHook writes an executable hook, since Git skips any other.
+func writeHook(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAddHookCreatesHook(t *testing.T) {
 	dir := newRepo(t)
 	if got, want := runAddHookOK(t), "created .git/hooks/pre-commit\n"; got != want {
@@ -49,7 +57,7 @@ func TestAddHookCreatesHook(t *testing.T) {
 
 func TestAddHookInsertsIntoShellHook(t *testing.T) {
 	dir := newRepo(t)
-	writeFile(t, defaultHook(dir), "#!/usr/bin/env bash\necho mine\nexec echo last\n")
+	writeHook(t, defaultHook(dir), "#!/usr/bin/env bash\necho mine\nexec echo last\n")
 	if got, want := runAddHookOK(t), "added bot-sessions check to .git/hooks/pre-commit\n"; got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
@@ -58,7 +66,7 @@ func TestAddHookInsertsIntoShellHook(t *testing.T) {
 
 func TestAddHookKeepsCRLF(t *testing.T) {
 	dir := newRepo(t)
-	writeFile(t, defaultHook(dir), "#!/bin/sh\r\necho mine\r\n")
+	writeHook(t, defaultHook(dir), "#!/bin/sh\r\necho mine\r\n")
 	runAddHookOK(t)
 	got := readFile(t, defaultHook(dir))
 	if strings.Count(got, "\n") != strings.Count(got, "\r\n") {
@@ -71,7 +79,7 @@ func TestAddHookKeepsCRLF(t *testing.T) {
 
 func TestAddHookSecondRunChangesNothing(t *testing.T) {
 	dir := newRepo(t)
-	writeFile(t, defaultHook(dir), "#!/bin/sh\necho mine\n")
+	writeHook(t, defaultHook(dir), "#!/bin/sh\necho mine\n")
 	runAddHookOK(t)
 	before := readFile(t, defaultHook(dir))
 	if got, want := runAddHookOK(t), ".git/hooks/pre-commit already runs bot-sessions check; nothing changed\n"; got != want {
@@ -85,7 +93,7 @@ func TestAddHookSecondRunChangesNothing(t *testing.T) {
 func TestAddHookRefusesOtherScripts(t *testing.T) {
 	for _, hook := range []string{"#!/usr/bin/env python\nprint('mine')\n", "echo mine\n"} {
 		dir := newRepo(t)
-		writeFile(t, defaultHook(dir), hook)
+		writeHook(t, defaultHook(dir), hook)
 		code, stdout, stderr := runAddHookCode(t)
 		if code != 1 {
 			t.Fatalf("exit code = %d, want 1", code)
@@ -99,6 +107,40 @@ func TestAddHookRefusesOtherScripts(t *testing.T) {
 		if got := readFile(t, defaultHook(dir)); got != hook {
 			t.Errorf("hook = %q, want it unchanged", got)
 		}
+	}
+}
+
+func TestAddHookAcceptsShellPaths(t *testing.T) {
+	for _, shebang := range []string{"#!/usr/bin/bash", "#!/usr/local/bin/bash", "#!/bin/dash", "#!/usr/bin/env sh", "#!/bin/sh -e"} {
+		dir := newRepo(t)
+		writeHook(t, defaultHook(dir), shebang+"\necho mine\n")
+		runAddHookOK(t)
+		if got, want := readFile(t, defaultHook(dir)), shebang+"\n"+hookBlock+"echo mine\n"; got != want {
+			t.Errorf("hook = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestAddHookRefusesHookGitSkips(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Git for Windows runs hooks without the executable bit")
+	}
+	dir := newRepo(t)
+	if err := os.WriteFile(defaultHook(dir), []byte("#!/bin/sh\necho mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runAddHookCode(t)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if want := "bot-sessions add-hook: .git/hooks/pre-commit is not executable, so Git skips it; run chmod +x .git/hooks/pre-commit, then run add-hook again\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if got := readFile(t, defaultHook(dir)); got != "#!/bin/sh\necho mine\n" {
+		t.Errorf("hook = %q, want it unchanged", got)
 	}
 }
 
@@ -240,12 +282,7 @@ func TestHookAllowsPassingCheck(t *testing.T) {
 
 func addHookToExisting(t *testing.T, dir string) {
 	t.Helper()
-	writeFile(t, defaultHook(dir), "#!/bin/sh\necho mine\nexec echo last\n")
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(defaultHook(dir), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeHook(t, defaultHook(dir), "#!/bin/sh\necho mine\nexec echo last\n")
 	runAddHookOK(t)
 }
 
