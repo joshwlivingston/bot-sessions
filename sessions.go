@@ -1,0 +1,153 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// sessionRecord is a session that bot-sessions start opened.
+type sessionRecord struct {
+	Issue int    `json:"issue"`
+	Mode  string `json:"mode"`
+	// WrapperPID is the bot-sessions session process that runs Claude Code
+	// in the session's tab. It stays 0 until the wrapper starts.
+	WrapperPID int       `json:"wrapperPid"`
+	ClaudePID  int       `json:"claudePid"`
+	Worktree   string    `json:"worktree"`
+	Started    time.Time `json:"started"`
+	// Closing tells the wrapper that another process is cleaning up the
+	// session.
+	Closing bool `json:"closing,omitempty"`
+}
+
+// sessionsDir holds the records in the Git common directory, which every
+// worktree shares and Git never commits. Tests replace it.
+var sessionsDir = func() (string, error) {
+	out, err := exec.Command("git", "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", errors.New("git is not installed or not on PATH")
+	}
+	if err != nil {
+		return "", errors.New("not inside a Git repository")
+	}
+	return filepath.Join(filepath.FromSlash(strings.TrimSpace(string(out))), "bot-sessions"), nil
+}
+
+const (
+	sessionsFile = "sessions.json"
+	sessionsLock = "sessions.lock"
+)
+
+// lockTimeout is how long a process waits for another one to release the
+// lock. Every holder releases it within milliseconds.
+var lockTimeout = 10 * time.Second
+
+// updateSessions loads the records, passes them to change and saves what
+// change returns. The lock keeps start, the wrappers and prune from
+// overwriting each other's changes.
+func updateSessions(change func([]sessionRecord) ([]sessionRecord, error)) error {
+	dir, err := sessionsDir()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	unlock, err := lockSessions(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	records, err := readSessions(dir)
+	if err != nil {
+		return err
+	}
+	records, err = change(records)
+	if err != nil {
+		return err
+	}
+	return writeSessions(dir, records)
+}
+
+// loadSessions returns the records. A missing file means there are none.
+func loadSessions() ([]sessionRecord, error) {
+	var records []sessionRecord
+	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+		records = r
+		return r, nil
+	})
+	return records, err
+}
+
+// lockSessions takes the lock by creating the lock file, which fails while
+// another process holds it.
+func lockSessions(dir string) (func(), error) {
+	path := filepath.Join(dir, sessionsLock)
+	deadline := time.Now().Add(lockTimeout)
+	for {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err == nil {
+			f.Close()
+			return func() { os.Remove(path) }, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("%s is still locked after %s; if no bot-sessions command is running, delete it", path, lockTimeout)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func readSessions(dir string) ([]sessionRecord, error) {
+	path := filepath.Join(dir, sessionsFile)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var records []sessionRecord
+	if err := json.Unmarshal(data, &records); err != nil {
+		return nil, fmt.Errorf("%s: %v", path, err)
+	}
+	return records, nil
+}
+
+// writeSessions renames a temporary file into place, so a reader never sees
+// half a file.
+func writeSessions(dir string, records []sessionRecord) (err error) {
+	if records == nil {
+		records = []sessionRecord{}
+	}
+	data, err := json.MarshalIndent(records, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, sessionsFile+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			f.Close()
+			os.Remove(f.Name())
+		}
+	}()
+	if _, err = f.Write(append(data, '\n')); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, sessionsFile))
+}
