@@ -33,11 +33,11 @@ func killTree(pid int, started time.Time) error {
 	if err := syscall.Kill(target, syscall.SIGHUP); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return &killError{pid, err, ""}
 	}
-	if waitDead(pid) == nil {
+	if waitDead(pid, started) == nil {
 		return nil
 	}
 	if err := syscall.Kill(target, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return &killError{pid, err, ""}
 	}
-	return waitDead(pid)
+	return waitDead(pid, started)
 }

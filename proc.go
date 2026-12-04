@@ -23,9 +23,9 @@ func (e *killError) Error() string {
 // killWait is how long killTree waits for a process to end.
 var killWait = 5 * time.Second
 
-func waitDead(pid int) error {
+func waitDead(pid int, started time.Time) error {
 	deadline := time.Now().Add(killWait)
-	for processAlive(pid, time.Time{}) {
+	for processAlive(pid, started) {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("process %d is still running %s after it was told to end", pid, killWait)
 		}

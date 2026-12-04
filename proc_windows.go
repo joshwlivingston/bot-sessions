@@ -41,14 +41,16 @@ func processAlive(pid int, started time.Time) bool {
 }
 
 // killTree ends pid and every process it started, and waits for pid to end.
-// It leaves alone a process that processAlive rejects for started.
+// It leaves alone a process that processAlive rejects for started. taskkill
+// finds the process by PID, so a PID reused between the check and taskkill
+// would still be ended; the window is the few milliseconds between them.
 func killTree(pid int, started time.Time) error {
 	if !processAlive(pid, started) {
 		return nil
 	}
 	out, err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).CombinedOutput()
-	if err != nil && processAlive(pid, time.Time{}) {
+	if err != nil && processAlive(pid, started) {
 		return &killError{pid, err, string(out)}
 	}
-	return waitDead(pid)
+	return waitDead(pid, started)
 }

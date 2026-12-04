@@ -53,7 +53,7 @@ func TestKillTree(t *testing.T) {
 	if processAlive(parent, time.Time{}) {
 		t.Error("parent still runs")
 	}
-	if err := waitDead(child); err != nil {
+	if err := waitDead(child, time.Time{}); err != nil {
 		t.Errorf("child: %v", err)
 	}
 	if !processAlive(control, time.Time{}) {
