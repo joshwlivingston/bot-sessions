@@ -16,6 +16,8 @@ type command struct {
 	// tools are the programs the command runs. preflight checks them.
 	tools []string
 	run   func(args []string, stdout, stderr io.Writer) int
+	// hidden keeps the command out of the usage text.
+	hidden bool
 }
 
 var commands []command
@@ -50,6 +52,8 @@ func printUsage(w io.Writer) {
 	}
 	fmt.Fprintln(w, "\ncommands:")
 	for _, c := range commands {
-		fmt.Fprintf(w, "  %-8s %s\n", c.name, c.summary)
+		if !c.hidden {
+			fmt.Fprintf(w, "  %-8s %s\n", c.name, c.summary)
+		}
 	}
 }

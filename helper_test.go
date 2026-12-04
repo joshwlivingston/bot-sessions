@@ -24,6 +24,8 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Println(child.Process.Pid)
 		time.Sleep(time.Minute)
+	case "claude-copy", "claude-closing":
+		os.Exit(fakeClaude(os.Getenv("BOT_SESSIONS_HELPER"), os.Args[1:]))
 	case "lock":
 		if _, busy, err := tryLock(os.Args[1]); err != nil || busy {
 			fmt.Fprintln(os.Stderr, "lock:", busy, err)

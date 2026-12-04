@@ -1,0 +1,120 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+// stdin is a variable so tests can answer the questions that cleanup asks.
+var stdin io.Reader = os.Stdin
+
+// newConfirm asks questions on w and reads answers from r. Only y or yes
+// counts as yes. One reader serves every question, so input that arrives
+// early isn't lost.
+func newConfirm(r io.Reader, w io.Writer) func(string) bool {
+	lines := bufio.NewReader(r)
+	return func(question string) bool {
+		fmt.Fprintf(w, "%s [y/N] ", question)
+		line, _ := lines.ReadString('\n')
+		answer := strings.ToLower(strings.TrimSpace(line))
+		return answer == "y" || answer == "yes"
+	}
+}
+
+// closeSession ends a recorded session and removes its worktree. With kill,
+// it first ends the session's wrapper and Claude Code, which closes the tab.
+// It asks before removing a worktree that holds uncommitted or unpushed
+// work. It returns false when the worktree stays.
+func closeSession(root string, rec sessionRecord, kill bool, confirm func(string) bool, stdout io.Writer) (bool, error) {
+	found := false
+	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		for i := range records {
+			if samePath(records[i].Worktree, rec.Worktree) {
+				records[i].Closing = true
+				rec = records[i]
+				found = true
+			}
+		}
+		return records, nil
+	})
+	if err != nil || !found {
+		return false, err
+	}
+	if kill && rec.WrapperPID > 0 {
+		if err := killTree(rec.WrapperPID, rec.Started); err != nil {
+			return false, err
+		}
+	}
+	if _, err := os.Stat(rec.Worktree); err == nil {
+		work, err := unsavedWork(rec.Worktree)
+		if err != nil {
+			return false, err
+		}
+		force := false
+		if work != "" {
+			if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", rec.Worktree, work)) {
+				fmt.Fprintf(stdout, "kept %s\n", rec.Worktree)
+				return false, setClosing(rec.Worktree, false)
+			}
+			force = true
+		}
+		args := []string{"-C", root, "worktree", "remove"}
+		if force {
+			args = append(args, "--force")
+		}
+		if out, err := exec.Command("git", append(args, rec.Worktree)...).CombinedOutput(); err != nil {
+			setClosing(rec.Worktree, false)
+			return false, fmt.Errorf("git worktree remove %s: %v: %s", rec.Worktree, err, strings.TrimSpace(string(out)))
+		}
+		fmt.Fprintf(stdout, "removed %s\n", rec.Worktree)
+	}
+	return true, updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		kept := records[:0]
+		for _, r := range records {
+			if !samePath(r.Worktree, rec.Worktree) {
+				kept = append(kept, r)
+			}
+		}
+		return kept, nil
+	})
+}
+
+func setClosing(worktree string, closing bool) error {
+	return updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		for i := range records {
+			if samePath(records[i].Worktree, worktree) {
+				records[i].Closing = closing
+			}
+		}
+		return records, nil
+	})
+}
+
+// unsavedWork describes the uncommitted files and the commits that no
+// remote branch holds, or returns "" when there are none.
+func unsavedWork(worktree string) (string, error) {
+	status, err := exec.Command("git", "-C", worktree, "status", "--porcelain").Output()
+	if err != nil {
+		return "", fmt.Errorf("git status in %s: %v", worktree, err)
+	}
+	commits, err := exec.Command("git", "-C", worktree, "rev-list", "HEAD", "--not", "--remotes").Output()
+	if err != nil {
+		return "", fmt.Errorf("git rev-list in %s: %v", worktree, err)
+	}
+	var parts []string
+	if strings.TrimSpace(string(status)) != "" {
+		parts = append(parts, "uncommitted changes")
+	}
+	switch n := len(strings.Fields(string(commits))); n {
+	case 0:
+	case 1:
+		parts = append(parts, "1 unpushed commit")
+	default:
+		parts = append(parts, fmt.Sprintf("%d unpushed commits", n))
+	}
+	return strings.Join(parts, " and "), nil
+}

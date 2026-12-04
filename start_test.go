@@ -15,10 +15,11 @@ import (
 func fakeStart(t *testing.T, system string) *[][]string {
 	t.Helper()
 	var argvs [][]string
-	oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas := goos, lookPath, runTool, startCommand, hasTmuxSession
+	oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf := goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath
 	t.Cleanup(func() {
-		goos, lookPath, runTool, startCommand, hasTmuxSession = oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas
+		goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath = oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf
 	})
+	selfPath = func() (string, error) { return "bot-sessions", nil }
 	writeRoborevHook(t, ".git/hooks")
 	goos = system
 	lookPath = func(file string) (string, error) { return file, nil }

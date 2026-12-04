@@ -38,6 +38,8 @@ var (
 	hasTmuxSession = func() bool {
 		return exec.Command("tmux", "has-session", "-t", "="+tmuxSession).Run() == nil
 	}
+	// selfPath is the bot-sessions program that each tab runs.
+	selfPath = os.Executable
 )
 
 const startUsage = "usage: bot-sessions start [-mode plan|execute] N..."
@@ -144,16 +146,20 @@ func start(issues []int, mode string, stdout io.Writer) error {
 		}
 	}
 
+	self, err := selfPath()
+	if err != nil {
+		return err
+	}
 	var argvs [][]string
 	detached := false
 	switch {
 	case goos == "windows":
-		argvs = wtCommands(sessions)
+		argvs = wtCommands(self, sessions)
 	case os.Getenv("TMUX") != "":
-		argvs = tmuxCommands(sessions, "", false)
+		argvs = tmuxCommands(self, sessions, "", false)
 	default:
 		detached = true
-		argvs = tmuxCommands(sessions, "="+tmuxSession+":", !hasTmuxSession())
+		argvs = tmuxCommands(self, sessions, "="+tmuxSession+":", !hasTmuxSession())
 	}
 	for i, argv := range argvs {
 		if err := startCommand(argv); err != nil {
@@ -229,7 +235,7 @@ const tmuxSession = "bot-sessions"
 // current tmux session when target is empty. With create, the first window
 // creates the detached session tmuxSession instead, so it holds no extra
 // window with a shell.
-func tmuxCommands(sessions []session, target string, create bool) [][]string {
+func tmuxCommands(self string, sessions []session, target string, create bool) [][]string {
 	var argvs [][]string
 	for i, s := range sessions {
 		argv := []string{"tmux", "new-window"}
@@ -239,7 +245,7 @@ func tmuxCommands(sessions []session, target string, create bool) [][]string {
 		if create && i == 0 {
 			argv = []string{"tmux", "new-session", "-d", "-s", tmuxSession}
 		}
-		argvs = append(argvs, append(append(argv, "-n", s.name, "-c", s.dir), claudeArgs(s)...))
+		argvs = append(argvs, append(append(argv, "-n", s.name, "-c", s.dir), sessionArgs(self, s)...))
 	}
 	return argvs
 }
@@ -285,12 +291,22 @@ func claudeArgs(s session) []string {
 	return []string{"claude", "--remote-control=" + s.name, "--name", s.name, s.prompt}
 }
 
+// sessionArgs runs Claude Code through the session wrapper, which records
+// the session and cleans up after it.
+func sessionArgs(self string, s session) []string {
+	return append([]string{self, "session", "-issue", strconv.Itoa(s.issue), "-mode", s.mode, "--"}, claudeArgs(s)...)
+}
+
+// wtWindow names the Windows Terminal window that holds every tab, so a new
+// tab never opens a new window.
+const wtWindow = "bot-sessions"
+
 // wtCommands opens one Windows Terminal tab per session. wt splits its
 // command line into commands at each ;, so a literal ; is written \;.
-func wtCommands(sessions []session) [][]string {
+func wtCommands(self string, sessions []session) [][]string {
 	var argvs [][]string
 	for _, s := range sessions {
-		argv := append([]string{"wt", "-w", "0", "new-tab", "--title", s.name, "-d", s.dir, "--"}, claudeArgs(s)...)
+		argv := append([]string{"wt", "-w", wtWindow, "new-tab", "--title", s.name, "-d", s.dir, "--"}, sessionArgs(self, s)...)
 		for i, a := range argv {
 			argv[i] = strings.ReplaceAll(a, ";", `\;`)
 		}
