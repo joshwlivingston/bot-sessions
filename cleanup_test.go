@@ -23,33 +23,39 @@ func setCloser(t *testing.T, worktree string, pid int) {
 }
 
 func TestCloseSessionClaim(t *testing.T) {
-	dead := helperCommand("exit")
-	if err := dead.Run(); err != nil {
-		t.Fatal(err)
-	}
 	for _, tt := range []struct {
-		name    string
-		closer  int
-		removed bool
+		name        string
+		closerEnded bool
+		wantRemoved bool
 	}{
-		{"closer runs", os.Getpid(), false},
-		{"closer ended", dead.Process.Pid, true},
+		{"closer runs", false, false},
+		{"closer ended", true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			wt := startedSession(t)
-			setCloser(t, wt, tt.closer)
 			root, err := repoRoot()
 			if err != nil {
 				t.Fatal(err)
 			}
+			closer := os.Getpid()
+			if tt.closerEnded {
+				// The closer ends last, so no other process can reuse its PID
+				// before the claim is checked.
+				dead := helperCommand("exit")
+				if err := dead.Run(); err != nil {
+					t.Fatal(err)
+				}
+				closer = dead.Process.Pid
+			}
+			setCloser(t, wt, closer)
 			removed, err := closeSession(root, sessionRecord{Worktree: wt}, false, func(string) bool { return false }, io.Discard)
-			if err != nil || removed != tt.removed {
-				t.Fatalf("closeSession = %v, %v, want %v", removed, err, tt.removed)
+			if err != nil || removed != tt.wantRemoved {
+				t.Fatalf("closeSession = %v, %v, want %v", removed, err, tt.wantRemoved)
 			}
-			if _, err := os.Stat(wt); (err == nil) == tt.removed {
-				t.Errorf("worktree exists = %v, want %v", err == nil, !tt.removed)
+			if _, err := os.Stat(wt); (err == nil) == tt.wantRemoved {
+				t.Errorf("worktree exists = %v, want %v", err == nil, !tt.wantRemoved)
 			}
-			if records, err := loadSessions(); err != nil || (len(records) == 0) != tt.removed {
+			if records, err := loadSessions(); err != nil || (len(records) == 0) != tt.wantRemoved {
 				t.Errorf("records = %+v, %v", records, err)
 			}
 		})
