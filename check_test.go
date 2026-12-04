@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,36 @@ func TestCheckRulesDiffer(t *testing.T) {
 	assertGolden(t, "check-rules-differ", stderr)
 	if stdout != "" {
 		t.Errorf("stdout = %q, want empty", stdout)
+	}
+}
+
+func TestCheckRulesDifferAtEnd(t *testing.T) {
+	const last = "- Report only what you changed.\n"
+	tests := []struct {
+		name, old, new string
+		// linesBeforeMarker is how far above the end marker the reported line is.
+		linesBeforeMarker int
+		want              string
+	}{
+		{"extra blank line", last + endMarker, last + "\n" + endMarker, 1, `AGENTS.md:%d: the rules block (version dev) differs from the bot-sessions dev rules: found "", want the end of the block`},
+		{"missing last line", last + endMarker, endMarker, 0, `AGENTS.md:%d: the rules block (version dev) differs from the bot-sessions dev rules: found the end of the block, want "- Report only what you changed."`},
+		{"marker on the last line", last + endMarker, strings.TrimSuffix(last, "\n") + endMarker, 0, `AGENTS.md:%d: the rules block (version dev) differs from the bot-sessions dev rules: the end marker is not on its own line`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			runInitOK(t)
+			editAgents(t, dir, tt.old, tt.new)
+			text := readFile(t, filepath.Join(dir, agentsFile))
+			line := strings.Count(text[:strings.Index(text, endMarker)], "\n") + 1 - tt.linesBeforeMarker
+			code, _, stderr := runCheckCode(t)
+			if code != 1 {
+				t.Fatalf("exit code = %d, want 1", code)
+			}
+			if want := fmt.Sprintf(tt.want, line) + "\n"; stderr != want {
+				t.Errorf("stderr = %q, want %q", stderr, want)
+			}
+		})
 	}
 }
 

@@ -77,21 +77,37 @@ func check() ([]string, error) {
 
 // rulesProblem names the first line of the block that differs from want.
 func rulesProblem(text string, span rulesSpan, want string) string {
-	got := strings.Split(span.Body, "\n")
-	wantLines := strings.Split(want, "\n")
+	got := splitLines(span.Body)
+	wantLines := splitLines(want)
 	i := 0
 	for i < len(got) && i < len(wantLines) && got[i] == wantLines[i] {
 		i++
 	}
 	// The body starts on the line after the begin marker.
 	line := strings.Count(text[:span.Start], "\n") + 2 + i
-	return fmt.Sprintf("%s:%d: the rules block (version %s) differs from the bot-sessions %s rules: found %s, want %s",
-		agentsFile, line, span.Version, version, quoteLine(got, i), quoteLine(wantLines, i))
+	if i == len(got) && i == len(wantLines) {
+		// Every line matches, so the body lacks its last line break and the
+		// end marker shares the last rule's line.
+		return fmt.Sprintf("%s: the end marker is not on its own line", rulesPrefix(line-1, span))
+	}
+	return fmt.Sprintf("%s: found %s, want %s", rulesPrefix(line, span), quoteLine(got, i), quoteLine(wantLines, i))
+}
+
+func rulesPrefix(line int, span rulesSpan) string {
+	return fmt.Sprintf("%s:%d: the rules block (version %s) differs from the bot-sessions %s rules",
+		agentsFile, line, span.Version, version)
+}
+
+// splitLines drops the empty element that follows a final line break.
+func splitLines(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
 
 func quoteLine(lines []string, i int) string {
-	// A body that ends in a newline splits into a last empty element.
-	if i >= len(lines) || (i == len(lines)-1 && lines[i] == "") {
+	if i >= len(lines) {
 		return "the end of the block"
 	}
 	return fmt.Sprintf("%q", lines[i])
