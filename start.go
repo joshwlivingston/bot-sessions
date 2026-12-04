@@ -37,14 +37,21 @@ var (
 	hasTmuxSession = func() bool {
 		return exec.Command("tmux", "has-session", "-t", "="+tmuxSession).Run() == nil
 	}
+	// selfPath is the bot-sessions program that each tab runs.
+	selfPath = os.Executable
 )
 
 const startUsage = "usage: bot-sessions start [-mode plan|execute] N..."
 
 type session struct {
-	name   string
-	prompt string
-	dir    string
+	issue int
+	mode  string
+	// planned is whether the issue's plan file exists.
+	planned bool
+	name    string
+	prompt  string
+	// dir is the session's worktree.
+	dir string
 }
 
 func runStart(args []string, stdout, stderr io.Writer) int {
@@ -96,12 +103,13 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func start(issues []int, mode string, stdout io.Writer) error {
-	root, err := repoRoot()
+func start(issues []int, mode string, stdout io.Writer) (err error) {
+	// Plan files are gitignored, so they live in the main worktree only.
+	worktrees, err := worktreePaths()
 	if err != nil {
 		return err
 	}
-	root = filepath.FromSlash(root)
+	root := filepath.FromSlash(worktrees[0])
 	cfg, err := loadConfig(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%s is missing; run bot-sessions init", configFile)
@@ -109,41 +117,218 @@ func start(issues []int, mode string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// Plan files live in the main worktree, so every worktree shares them.
-	worktrees, err := worktreePaths()
+	sessions, err := plannedSessions(root, cfg, issues, mode)
 	if err != nil {
 		return err
 	}
-	planRoot := filepath.FromSlash(worktrees[0])
-	sessions, err := plannedSessions(root, planRoot, cfg, issues, mode)
+	records, err := loadSessions()
 	if err != nil {
+		return err
+	}
+	// Every check runs before a plan session closes, so a failed start
+	// leaves it running.
+	var plans []sessionRecord
+	for _, s := range sessions {
+		if r, ok := planToReplace(s, records); ok {
+			plans = append(plans, r)
+			continue
+		}
+		if err := checkWorktreePath(s, records); err != nil {
+			return err
+		}
+	}
+	if err := checkOutside(plans); err != nil {
 		return err
 	}
 
-	if err := ensurePlanFolder(planRoot, planFolder(cfg.PlanFile), stdout); err != nil {
+	if err := ensurePlanFolder(root, planFolder(cfg.PlanFile), stdout); err != nil {
 		return err
 	}
+	if err := ensureIgnored(root, worktreesFolder, stdout); err != nil {
+		return err
+	}
+	self, err := selfPath()
+	if err != nil {
+		return err
+	}
+	base, err := freshBase(root)
+	if err != nil {
+		return err
+	}
+	if err := closePlanSessions(root, plans, stdout); err != nil {
+		return err
+	}
+	created, launched := 0, 0
+	defer func() {
+		// A worktree whose tab never opened would block the next start.
+		for _, s := range sessions[launched:created] {
+			// closeSession says why a worktree stays.
+			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, stdout); cerr != nil {
+				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
+			}
+		}
+	}()
+	for _, s := range sessions {
+		if err := addWorktree(root, s, base); err != nil {
+			return err
+		}
+		created++
+	}
+
 	var argvs [][]string
 	detached := false
 	switch {
 	case goos == "windows":
-		argvs = wtCommands(sessions)
+		argvs = wtCommands(self, sessions)
 	case os.Getenv("TMUX") != "":
-		argvs = tmuxCommands(sessions, "", false)
+		argvs = tmuxCommands(self, sessions, "", false)
 	default:
 		detached = true
-		argvs = tmuxCommands(sessions, "="+tmuxSession+":", !hasTmuxSession())
+		argvs = tmuxCommands(self, sessions, "="+tmuxSession+":", !hasTmuxSession())
 	}
 	for i, argv := range argvs {
 		if err := startCommand(argv); err != nil {
 			return fmt.Errorf("%s: %v", argv[0], err)
 		}
+		launched++
 		fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].name, sessions[i].prompt)
 	}
 	if detached {
 		fmt.Fprintf(stdout, "to see the sessions, run: tmux attach -t %s\n", tmuxSession)
 	}
 	return nil
+}
+
+// planToReplace returns the recorded plan session that s replaces. An
+// execute session replaces the plan session once the plan file exists,
+// because the plan is done.
+func planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
+	for _, r := range records {
+		if s.mode == "execute" && s.planned && r.Issue == s.issue && r.Mode == "plan" && samePath(r.Worktree, s.dir) {
+			return r, true
+		}
+	}
+	return sessionRecord{}, false
+}
+
+// checkOutside refuses to close a plan session that start runs inside,
+// because ending the session would end start too. It compares only the
+// working directory.
+func checkOutside(plans []sessionRecord) error {
+	wd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	for _, r := range plans {
+		if within(r.Worktree, wd) {
+			return fmt.Errorf("run bot-sessions start outside %s, because starting the execute session for #%d ends the plan session there", r.Worktree, r.Issue)
+		}
+	}
+	return nil
+}
+
+// within reports whether path is dir or inside it.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	if goos == "windows" {
+		rel, err = filepath.Rel(strings.ToLower(dir), strings.ToLower(path))
+	}
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// closePlanSessions closes the plan sessions that execute sessions replace.
+// It asks about every worktree with unsaved work before it closes any, so a
+// no to those questions leaves every plan session running. Work added after
+// the questions is asked about one session at a time.
+func closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) error {
+	confirm := newConfirm(stdin, stdout)
+	approved := map[string]bool{}
+	for _, r := range plans {
+		if _, err := os.Stat(r.Worktree); err != nil {
+			continue
+		}
+		work, err := unsavedWork(r.Worktree)
+		if err != nil {
+			return err
+		}
+		if work == "" {
+			continue
+		}
+		if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", r.Worktree, work)) {
+			return fmt.Errorf("%s stays, so the execute session for #%d can't start there", r.Worktree, r.Issue)
+		}
+		approved[r.Worktree] = true
+	}
+	for _, r := range plans {
+		fmt.Fprintf(stdout, "closing the plan session for #%d\n", r.Issue)
+		// Claude Code may add work until it ends, which closeSession asks about.
+		answer := func(q string) bool { return approved[r.Worktree] || confirm(q) }
+		if _, err := closeSession(root, r, true, answer, stdout); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(r.Worktree); !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%s stays, so the execute session for #%d can't start there", r.Worktree, r.Issue)
+		}
+	}
+	return nil
+}
+
+// worktreesFolder holds one worktree per session, relative to the main
+// worktree.
+const worktreesFolder = ".claude/worktrees"
+
+// checkWorktreePath refuses a session whose worktree path is taken, because
+// a worktree left over from an earlier session may be built on an old main.
+func checkWorktreePath(s session, records []sessionRecord) error {
+	for _, r := range records {
+		if samePath(r.Worktree, s.dir) {
+			return fmt.Errorf("issue %d already has a %s session in %s; end it or run bot-sessions prune", r.Issue, r.Mode, s.dir)
+		}
+	}
+	if _, err := os.Lstat(s.dir); !errors.Is(err, fs.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("%s exists, and bot-sessions didn't create it; move or remove it", s.dir)
+	}
+	return nil
+}
+
+func samePath(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) && (goos == "windows" || filepath.Clean(a) == filepath.Clean(b))
+}
+
+// freshBase fetches origin and returns the commit that new worktrees start
+// from: origin's default branch, or origin/main when origin/HEAD is unset.
+func freshBase(root string) (string, error) {
+	if out, err := exec.Command("git", "-C", root, "fetch", "-q", "origin").CombinedOutput(); err != nil {
+		return "", fmt.Errorf("git fetch origin: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	for _, ref := range []string{"refs/remotes/origin/HEAD", "refs/remotes/origin/main"} {
+		out, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "-q", ref+"^{commit}").Output()
+		if err == nil {
+			return strings.TrimSpace(string(out)), nil
+		}
+	}
+	return "", errors.New("origin has neither a default branch nor a main branch; run: git remote set-head origin --auto")
+}
+
+// addWorktree creates the session's worktree, detached at base, and records
+// the session.
+func addWorktree(root string, s session, base string) error {
+	if out, err := exec.Command("git", "-C", root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
+		return fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
+	}
+	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
+	})
+	if err != nil {
+		// An unrecorded worktree would block the next start.
+		if out, rerr := exec.Command("git", "-C", root, "worktree", "remove", "--force", s.dir).CombinedOutput(); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("git worktree remove %s: %v: %s", s.dir, rerr, strings.TrimSpace(string(out))))
+		}
+	}
+	return err
 }
 
 // tmuxSession is the detached session that holds the windows when start runs
@@ -154,7 +339,7 @@ const tmuxSession = "bot-sessions"
 // current tmux session when target is empty. With create, the first window
 // creates the detached session tmuxSession instead, so it holds no extra
 // window with a shell.
-func tmuxCommands(sessions []session, target string, create bool) [][]string {
+func tmuxCommands(self string, sessions []session, target string, create bool) [][]string {
 	var argvs [][]string
 	for i, s := range sessions {
 		argv := []string{"tmux", "new-window"}
@@ -164,40 +349,44 @@ func tmuxCommands(sessions []session, target string, create bool) [][]string {
 		if create && i == 0 {
 			argv = []string{"tmux", "new-session", "-d", "-s", tmuxSession}
 		}
-		argvs = append(argvs, append(append(argv, "-n", s.name, "-c", s.dir), claudeArgs(s)...))
+		argvs = append(argvs, append(append(argv, "-n", s.name, "-c", s.dir), sessionArgs(self, s)...))
 	}
 	return argvs
 }
 
 // plannedSessions picks each issue's mode: execute when its plan file exists
-// in planRoot, the main worktree, plan when it is missing, and mode for every
-// issue when mode is set. Each session opens in root.
-func plannedSessions(root, planRoot string, cfg Config, issues []int, mode string) ([]session, error) {
+// in root, the main worktree, plan when it is missing, and mode for every
+// issue when mode is set. Each session opens in its own worktree under root.
+func plannedSessions(root string, cfg Config, issues []int, mode string) ([]session, error) {
 	repo := filepath.Base(root)
 	var sessions []session
 	for _, n := range issues {
 		num := strconv.Itoa(n)
+		planFile := filepath.Join(root, filepath.FromSlash(strings.ReplaceAll(cfg.PlanFile, "{n}", num)))
+		_, err := os.Stat(planFile)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		planned := err == nil
 		m := mode
-		if m == "" {
-			planFile := filepath.Join(planRoot, filepath.FromSlash(strings.ReplaceAll(cfg.PlanFile, "{n}", num)))
-			_, err := os.Stat(planFile)
-			switch {
-			case err == nil:
-				m = "execute"
-			case errors.Is(err, fs.ErrNotExist):
-				m = "plan"
-			default:
-				return nil, err
-			}
+		switch {
+		case m != "":
+		case planned:
+			m = "execute"
+		default:
+			m = "plan"
 		}
 		prompt := cfg.PlanPrompt
 		if m == "execute" {
 			prompt = cfg.ExecutePrompt
 		}
 		sessions = append(sessions, session{
-			name:   fmt.Sprintf("%s/%s (%s)", repo, num, m),
-			prompt: strings.ReplaceAll(prompt, "{n}", num),
-			dir:    root,
+			issue:   n,
+			mode:    m,
+			planned: planned,
+			name:    fmt.Sprintf("%s/%s (%s)", repo, num, m),
+			prompt:  strings.ReplaceAll(prompt, "{n}", num),
+			dir:     filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+num),
 		})
 	}
 	return sessions, nil
@@ -209,12 +398,22 @@ func claudeArgs(s session) []string {
 	return []string{"claude", "--remote-control=" + s.name, "--name", s.name, s.prompt}
 }
 
+// sessionArgs runs Claude Code through the session wrapper, which records
+// the session and cleans up after it.
+func sessionArgs(self string, s session) []string {
+	return append([]string{self, "session", "-issue", strconv.Itoa(s.issue), "-mode", s.mode, "--"}, claudeArgs(s)...)
+}
+
+// wtWindow names the Windows Terminal window that holds every tab, so a new
+// tab never opens a new window.
+const wtWindow = "bot-sessions"
+
 // wtCommands opens one Windows Terminal tab per session. wt splits its
 // command line into commands at each ;, so a literal ; is written \;.
-func wtCommands(sessions []session) [][]string {
+func wtCommands(self string, sessions []session) [][]string {
 	var argvs [][]string
 	for _, s := range sessions {
-		argv := append([]string{"wt", "-w", "0", "new-tab", "--title", s.name, "-d", s.dir, "--"}, claudeArgs(s)...)
+		argv := append([]string{"wt", "-w", wtWindow, "new-tab", "--title", s.name, "-d", s.dir, "--"}, sessionArgs(self, s)...)
 		for i, a := range argv {
 			argv[i] = strings.ReplaceAll(a, ";", `\;`)
 		}
@@ -247,24 +446,44 @@ func ensurePlanFolder(root, folder string, stdout io.Writer) error {
 		return err
 	}
 	// The folder comes last, so a failed .gitignore step runs again next time.
-	msg := "created " + abs
-	err := exec.Command("git", "-C", root, "check-ignore", "-q", folder+"/").Run()
-	var exit *exec.ExitError
-	switch {
-	case errors.As(err, &exit) && exit.ExitCode() == 1:
-		entry := "/" + folder + "/"
-		if err := appendGitignore(filepath.Join(root, ".gitignore"), entry); err != nil {
-			return err
-		}
-		msg += ", added " + entry + " to .gitignore"
-	case err != nil:
-		return fmt.Errorf("git check-ignore %s/: %v", folder, err)
+	added, err := gitignore(root, folder)
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(abs, 0o755); err != nil {
 		return err
 	}
+	msg := "created " + abs
+	if added != "" {
+		msg += ", added " + added + " to .gitignore"
+	}
 	fmt.Fprintln(stdout, msg)
 	return nil
+}
+
+// ensureIgnored gitignores folder unless Git already ignores it.
+func ensureIgnored(root, folder string, stdout io.Writer) error {
+	added, err := gitignore(root, folder)
+	if err == nil && added != "" {
+		fmt.Fprintf(stdout, "added %s to .gitignore\n", added)
+	}
+	return err
+}
+
+// gitignore adds folder to the root .gitignore unless Git already ignores
+// it, and returns the entry it added.
+func gitignore(root, folder string) (string, error) {
+	err := exec.Command("git", "-C", root, "check-ignore", "-q", folder+"/").Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return "", nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		entry := "/" + folder + "/"
+		return entry, appendGitignore(filepath.Join(root, ".gitignore"), entry)
+	default:
+		return "", fmt.Errorf("git check-ignore %s/: %v", folder, err)
+	}
 }
 
 // appendGitignore adds entry as the last line and matches the file's line

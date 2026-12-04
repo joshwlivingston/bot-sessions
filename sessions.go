@@ -1,0 +1,169 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// sessionRecord is a session that bot-sessions start opened.
+type sessionRecord struct {
+	Issue int    `json:"issue"`
+	Mode  string `json:"mode"`
+	// WrapperPID is the bot-sessions session process that runs Claude Code
+	// in the session's tab. It stays 0 until the wrapper starts.
+	WrapperPID int       `json:"wrapperPid"`
+	ClaudePID  int       `json:"claudePid"`
+	Worktree   string    `json:"worktree"`
+	Started    time.Time `json:"started"`
+	// ClosingPID is the process that is cleaning up the session, and
+	// ClosingStarted is when it claimed the session. Another process leaves
+	// the session alone while that process runs.
+	ClosingPID     int       `json:"closingPid,omitempty"`
+	ClosingStarted time.Time `json:"closingStarted,omitzero"`
+}
+
+// closing reports whether a running process is cleaning up the session.
+func (r sessionRecord) closing() bool {
+	return r.ClosingPID != 0 && processAlive(r.ClosingPID, r.ClosingStarted)
+}
+
+// sessionsDir holds the records in the Git common directory, which every
+// worktree shares and Git never commits. Tests replace it.
+var sessionsDir = func() (string, error) {
+	out, err := exec.Command("git", "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", errors.New("git is not installed or not on PATH")
+	}
+	if err != nil {
+		return "", errors.New("not inside a Git repository")
+	}
+	return filepath.Join(filepath.FromSlash(strings.TrimSpace(string(out))), "bot-sessions"), nil
+}
+
+const (
+	sessionsFile = "sessions.json"
+	sessionsLock = "sessions.lock"
+)
+
+// lockTimeout is how long a process waits for another one to release the
+// lock. Every holder releases it within milliseconds.
+var lockTimeout = 10 * time.Second
+
+// updateSessions loads the records, passes them to change and saves what
+// change returns. The lock keeps start, the wrappers and prune from
+// overwriting each other's changes.
+func updateSessions(change func([]sessionRecord) ([]sessionRecord, error)) error {
+	dir, err := sessionsDir()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	unlock, err := lockSessions(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	records, err := readSessions(dir)
+	if err != nil {
+		return err
+	}
+	records, err = change(records)
+	if err != nil {
+		return err
+	}
+	return writeSessions(dir, records)
+}
+
+// loadSessions returns the records. A missing file means there are none.
+// It takes the lock too, because Windows refuses to rename a file over one
+// that another process has open.
+func loadSessions() ([]sessionRecord, error) {
+	dir, err := sessionsDir()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	unlock, err := lockSessions(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return readSessions(dir)
+}
+
+// lockSessions waits for the lock file's lock. The file stays in place, and
+// the system frees the lock when its holder exits, so a crash never leaves
+// the records locked.
+func lockSessions(dir string) (func(), error) {
+	path := filepath.Join(dir, sessionsLock)
+	deadline := time.Now().Add(lockTimeout)
+	for {
+		unlock, busy, err := tryLock(path)
+		if !busy {
+			return unlock, err
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("%s is still locked after %s by another bot-sessions command", path, lockTimeout)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func readSessions(dir string) ([]sessionRecord, error) {
+	path := filepath.Join(dir, sessionsFile)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var records []sessionRecord
+	if err := json.Unmarshal(data, &records); err != nil {
+		return nil, fmt.Errorf("%s: %v", path, err)
+	}
+	return records, nil
+}
+
+// writeSessions renames a temporary file into place, so a reader never sees
+// half a file.
+func writeSessions(dir string, records []sessionRecord) (err error) {
+	if records == nil {
+		records = []sessionRecord{}
+	}
+	data, err := json.MarshalIndent(records, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, sessionsFile+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			f.Close()
+			os.Remove(f.Name())
+		}
+	}()
+	if _, err = f.Write(append(data, '\n')); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, sessionsFile))
+}

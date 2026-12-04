@@ -181,26 +181,11 @@ $ bot-sessions check
 AGENTS.md:10: the rules block has an unresolved conflict; resolve it and remove the conflict markers
 ```
 
-### doctor
-
-bot-sessions runs tools it doesn't install: Git, the GitHub CLI (`gh`), roborev, Claude Code, and Windows Terminal (`wt`) on Windows or `tmux` elsewhere. Each command checks the tools it uses before it changes anything, and prints a line with the fix for each problem.
-
-`doctor` lists each tool with its version and the commands that use it. It also shows whether `gh` is signed in and whether roborev reviews the repository. It exits with status 1 when a tool is missing or not set up, and names the command that fixes it on your operating system:
-
-```console
-$ bot-sessions doctor
-git (used by add-ci, add-hook, check, init, start, sync): git version 2.49.0
-gh (used by start): gh version 2.86.0 (2026-01-21); gh is signed out; run: gh auth login
-roborev (used by start): roborev v0.69.0; roborev does not review this repository; run: roborev init
-claude (used by start): claude is not installed; install it with: curl -fsSL https://claude.ai/install.sh | bash
-tmux (used by start): tmux 3.5a
-```
-
 ### start
 
 `start N...` opens one Claude Code session for each issue number. Each session runs the plan prompt when the issue's plan file is missing and the execute prompt when the file exists. `-mode plan` or `-mode execute` uses that mode for every issue.
 
-On Windows, each session opens in a new Windows Terminal tab. Elsewhere, each session opens in a tmux window. Outside tmux, the windows go in a detached tmux session named `bot-sessions`:
+On Windows, every session opens as a tab in one Windows Terminal window named `bot-sessions`. Elsewhere, each session opens in a tmux window. Outside tmux, the windows go in a detached tmux session named `bot-sessions`:
 
 ```console
 $ bot-sessions start 12 14
@@ -209,7 +194,68 @@ started myrepo/14 (plan): plan 14
 to see the sessions, run: tmux attach -t bot-sessions
 ```
 
-When the plan folder is missing, `start` creates it and adds it to `.gitignore`.
+- Each session runs in its own worktree, `.claude/worktrees/issue-N`. `start` runs `git fetch origin` and builds the worktree on origin's default branch.
+- `start` refuses a worktree path that already exists, so a session never opens on an old `main`.
+- When the plan folder is missing, `start` creates it and adds it to `.gitignore`.
+- When Claude Code exits, its tab closes and its worktree is removed. A worktree with uncommitted changes or unpushed commits stays unless you answer yes.
+- Once an issue has a plan file, starting its execute session closes its plan session.
+
+bot-sessions records each session it starts in `bot-sessions/sessions.json` inside the Git directory. Cleanup touches only recorded sessions.
+
+### sessions
+
+`sessions` lists each recorded session with its issue's state and whether its process runs.
+
+```console
+$ bot-sessions sessions
+ISSUE  MODE     ISSUE STATE  PROCESS  WORKTREE
+#12    execute  closed       running  .claude/worktrees/issue-12
+#14    plan     open         running  .claude/worktrees/issue-14
+```
+
+### prune
+
+`prune` closes the sessions of closed issues and the sessions whose process ended. It ends each session's processes, which closes its tab, and removes its worktree.
+
+```console
+$ bot-sessions prune
+closing the execute session for #12: the issue is closed
+removed /home/you/app/.claude/worktrees/issue-12
+```
+
+`prune` asks before it removes uncommitted changes or unpushed commits:
+
+```console
+$ bot-sessions prune
+closing the execute session for #12: the issue is closed
+/home/you/app/.claude/worktrees/issue-12 has uncommitted changes. Remove it anyway? [y/N] n
+kept /home/you/app/.claude/worktrees/issue-12
+```
+
+### end
+
+`end` closes the recorded sessions of the issues you name, with their tabs and worktrees. It asks first about uncommitted changes and unpushed commits, as `prune` does. Archiving a session in Claude leaves it running, so run `end` after you archive one.
+
+```console
+$ bot-sessions end 14
+closing the plan session for #14
+removed /home/you/app/.claude/worktrees/issue-14
+```
+
+### doctor
+
+bot-sessions runs tools it doesn't install: Git, the GitHub CLI (`gh`), roborev, Claude Code, and Windows Terminal (`wt`) on Windows or `tmux` elsewhere. Each command checks the tools it uses before it changes anything, and prints a line with the fix for each problem.
+
+`doctor` lists each tool with its version and the commands that use it. It also shows whether `gh` is signed in and whether roborev reviews the repository. It exits with status 1 when a tool is missing or not set up, and names the command that fixes it on your operating system:
+
+```console
+$ bot-sessions doctor
+git (used by add-ci, add-hook, check, end, init, prune, sessions, start, sync): git version 2.49.0
+gh (used by prune, sessions, start): gh version 2.86.0 (2026-01-21); gh is signed out; run: gh auth login
+roborev (used by start): roborev v0.69.0; roborev does not review this repository; run: roborev init
+claude (used by start): claude is not installed; install it with: curl -fsSL https://claude.ai/install.sh | bash
+tmux (used by start): tmux 3.5a
+```
 
 ### status
 

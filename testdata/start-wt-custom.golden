@@ -1,11 +1,18 @@
 wt
 -w
-0
+bot-sessions
 new-tab
 --title
 001/12 (execute)
 -d
-<root>
+<worktrees>/issue-12
+--
+bot-sessions
+session
+-issue
+12
+-mode
+execute
 --
 claude
 --remote-control=001/12 (execute)
@@ -15,12 +22,19 @@ claude
 
 wt
 -w
-0
+bot-sessions
 new-tab
 --title
 001/14 (plan)
 -d
-<root>
+<worktrees>/issue-14
+--
+bot-sessions
+session
+-issue
+14
+-mode
+plan
 --
 claude
 --remote-control=001/14 (plan)

@@ -3,7 +3,14 @@ new-window
 -n
 001/12 (execute)
 -c
-<root>
+<worktrees>/issue-12
+bot-sessions
+session
+-issue
+12
+-mode
+execute
+--
 claude
 --remote-control=001/12 (execute)
 --name
@@ -15,7 +22,14 @@ new-window
 -n
 001/14 (plan)
 -c
-<root>
+<worktrees>/issue-14
+bot-sessions
+session
+-issue
+14
+-mode
+plan
+--
 claude
 --remote-control=001/14 (plan)
 --name

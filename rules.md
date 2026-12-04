@@ -77,7 +77,7 @@ N is the issue's number on GitHub.
 
 ### Branch, commit, review, merge
 
-1. Branch from `main` as `<type>/<short-name>`, e.g. `feat/csv-export`. Each issue gets one branch. Never commit or stash on `main`. The only commits on `main` are squash merges.
+1. Branch from `origin/main` as `<type>/<short-name>`, e.g. `feat/csv-export`. Each issue gets one branch. Never commit or stash on `main`. The only commits on `main` are squash merges.
 2. Commit each logical unit as you go. Reference the issue.
 3. After the first commit, ask the maintainer to push the branch. Then open a draft PR against `main` with `gh pr create --draft --title "..." --body-file <path>`. Its body is `Closes #N`. Its title and body need approval, as [Who does what](#who-does-what) requires.
 4. roborev reviews each commit. Handle each review when it finishes (`roborev show --job <id>`). Fix findings in a new commit. Then run `roborev comment` and `roborev close`.
@@ -193,7 +193,7 @@ Before presenting an issue, incidental ones included:
 
 Before starting:
 
-1. `git status` shows a clean tree on `main`.
+1. `git status` shows a clean tree on `main`, or a clean worktree detached at `origin/main`.
 2. A search with `gh issue list --search "<keywords>"` shows that the work lacks an issue.
 3. roborev reviews this repository. If it doesn't, stop and tell the maintainer. Other reviews can't replace it.
 

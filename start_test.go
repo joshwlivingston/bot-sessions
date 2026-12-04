@@ -17,10 +17,11 @@ import (
 func fakeStart(t *testing.T, system string) *[][]string {
 	t.Helper()
 	var argvs [][]string
-	oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas := goos, lookPath, runTool, startCommand, hasTmuxSession
+	oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf := goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath
 	t.Cleanup(func() {
-		goos, lookPath, runTool, startCommand, hasTmuxSession = oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas
+		goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath = oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf
 	})
+	selfPath = func() (string, error) { return "bot-sessions", nil }
 	writeRoborevHook(t, ".git/hooks")
 	goos = system
 	lookPath = func(file string) (string, error) { return file, nil }
@@ -47,23 +48,47 @@ func formatArgvs(t *testing.T, argvs [][]string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	worktrees := filepath.Join(filepath.FromSlash(root), ".claude", "worktrees") + string(filepath.Separator)
 	var b strings.Builder
 	for i, argv := range argvs {
 		if i > 0 {
 			b.WriteString("\n")
 		}
 		for _, a := range argv {
+			a = strings.ReplaceAll(a, worktrees, "<worktrees>/")
 			b.WriteString(strings.ReplaceAll(a, filepath.FromSlash(root), "<root>") + "\n")
 		}
 	}
 	return b.String()
 }
 
-// newStartRepo is an adopted repository with a plan for issue 12 and none for 14.
+func commitAll(t *testing.T, dir, message string) {
+	t.Helper()
+	git(t, dir, "add", "-A")
+	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", message)
+}
+
+// addOrigin commits everything in dir and pushes it to a new bare
+// repository, which becomes origin with main as its default branch.
+func addOrigin(t *testing.T, dir string) string {
+	t.Helper()
+	origin := t.TempDir()
+	git(t, origin, "init", "-q", "--bare")
+	commitAll(t, dir, "init")
+	git(t, dir, "remote", "add", "origin", origin)
+	git(t, dir, "push", "-q", "origin", "HEAD:refs/heads/main")
+	git(t, dir, "remote", "set-head", "origin", "main")
+	return origin
+}
+
+// newStartRepo is an adopted repository with a plan for issue 12 and none
+// for 14, and an origin. It already ignores the plan and worktree folders.
 func newStartRepo(t *testing.T) string {
 	t.Helper()
 	dir := newRepo(t)
 	runInitOK(t)
+	writeFile(t, filepath.Join(dir, ".gitignore"), "/plans/\n/.claude/worktrees/\n")
+	addOrigin(t, dir)
 	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -112,6 +137,7 @@ func TestStartModeOverrides(t *testing.T) {
 func TestStartCustomConfig(t *testing.T) {
 	dir := newRepo(t)
 	runInitOK(t)
+	addOrigin(t, dir)
 	writeFile(t, filepath.Join(dir, configFile), `{"planPrompt": "/plan issue {n}; then stop", "executePrompt": "/go {n}", "planFile": "docs/plans/issue-{n}.md"}`)
 	if err := os.MkdirAll(filepath.Join(dir, "docs", "plans"), 0o755); err != nil {
 		t.Fatal(err)
@@ -212,7 +238,7 @@ func TestStartStopsAtFailedCommand(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
-	if want := "started " + filepath.Base(dir) + "/12 (execute): execute 12\n"; stdout != want {
+	if want := "started " + filepath.Base(dir) + "/12 (execute): execute 12\nremoved " + worktreeOf(t, 14) + "\nremoved " + worktreeOf(t, 16) + "\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if want := "bot-sessions start: wt: exit status 1\n"; stderr != want {
@@ -221,20 +247,33 @@ func TestStartStopsAtFailedCommand(t *testing.T) {
 	if len(*argvs) != 2 {
 		t.Errorf("ran %d commands, want 2", len(*argvs))
 	}
+	for _, n := range []int{14, 16} {
+		if _, err := os.Stat(worktreeOf(t, n)); !os.IsNotExist(err) {
+			t.Errorf("worktree for %d stays after its tab failed to open: %v", n, err)
+		}
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].Issue != 12 {
+		t.Errorf("records = %+v, %v, want only issue 12", records, err)
+	}
+	startCommand = func(argv []string) error { return nil }
+	if code, _, stderr := runStartCode("14", "16"); code != 0 {
+		t.Errorf("retry: exit code = %d, stderr:\n%s", code, stderr)
+	}
 }
 
 func TestStartCreatesPlanFolder(t *testing.T) {
 	tests := []struct {
 		name, gitignore, want, wantOutput string
 	}{
-		{"no .gitignore", "", "/plans/\n", ", added /plans/ to .gitignore"},
-		{"CRLF without a final newline", "dist/\r\n*.log", "dist/\r\n*.log\r\n/plans/\r\n", ", added /plans/ to .gitignore"},
-		{"already ignored", "plans/\n", "plans/\n", ""},
+		{"no .gitignore", "", "/plans/\n/.claude/worktrees/\n", ", added /plans/ to .gitignore"},
+		{"CRLF without a final newline", "dist/\r\n*.log", "dist/\r\n*.log\r\n/plans/\r\n/.claude/worktrees/\r\n", ", added /plans/ to .gitignore"},
+		{"already ignored", "plans/\n.claude/\n", "plans/\n.claude/\n", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
 			runInitOK(t)
+			addOrigin(t, dir)
 			if tt.gitignore != "" {
 				writeFile(t, filepath.Join(dir, ".gitignore"), tt.gitignore)
 			}
@@ -268,8 +307,7 @@ func newStartWorktree(t *testing.T) (string, string, *[][]string) {
 	t.Helper()
 	dir := newRepo(t)
 	runInitOK(t)
-	git(t, dir, "add", configFile)
-	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x")
+	addOrigin(t, dir)
 	wt := filepath.Join(dir, "wt")
 	git(t, dir, "worktree", "add", "-q", wt)
 	worktrees, err := worktreePaths()
@@ -292,15 +330,20 @@ func TestStartFromWorktreeExecutesMainPlan(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	repo := filepath.Base(wt)
-	want := "started " + repo + "/12 (execute): execute 12\nstarted " + repo + "/14 (plan): plan 14\n"
-	if stdout != want {
-		t.Errorf("stdout = %q, want %q", stdout, want)
+	repo := filepath.Base(mainWT)
+	if want := "started " + repo + "/12 (execute): execute 12\nstarted " + repo + "/14 (plan): plan 14\n"; !strings.HasSuffix(stdout, want) {
+		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
 	}
-	for _, argv := range *argvs {
-		if i := slices.Index(argv, "-d"); i < 0 || argv[i+1] != wt {
-			t.Errorf("argv = %q, want -d %s", argv, wt)
+	// Sessions open in their own worktrees under the main worktree, wherever
+	// start runs.
+	for i, n := range []string{"12", "14"} {
+		want := filepath.Join(mainWT, ".claude", "worktrees", "issue-"+n)
+		if j := slices.Index((*argvs)[i], "-d"); j < 0 || (*argvs)[i][j+1] != want {
+			t.Errorf("argv = %q, want -d %s", (*argvs)[i], want)
 		}
+	}
+	if wt == mainWT {
+		t.Fatal("start ran in the main worktree")
 	}
 }
 
