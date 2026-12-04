@@ -164,6 +164,10 @@ func ghStatus() (string, string) {
 // repository there is nothing to review, and the command reports that
 // itself.
 func roborevStatus() (string, string) {
+	// The git line already gives the fix.
+	if _, err := lookPath("git"); err != nil {
+		return "repository not checked because git is not installed", ""
+	}
 	// --git-path follows core.hooksPath and finds the shared hooks from a
 	// worktree. Its path is relative to the working directory.
 	out, err := exec.Command("git", "rev-parse", "--git-path", "hooks").Output()

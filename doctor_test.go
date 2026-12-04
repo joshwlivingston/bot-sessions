@@ -39,7 +39,7 @@ func TestDoctorAllTools(t *testing.T) {
 func TestDoctorProblems(t *testing.T) {
 	newRepo(t)
 	fakeStart(t, "darwin")
-	lookPath = missingTool("claude")
+	lookPath = missingTool("claude", "git")
 	runTool = func(name string, args ...string) (string, error) {
 		if name == "gh" && args[0] == "auth" {
 			return "", errors.New("exit status 1")
@@ -52,3 +52,4 @@ func TestDoctorProblems(t *testing.T) {
 	}
 	assertGolden(t, "doctor-problems", stdout)
 }
+

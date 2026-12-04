@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -15,9 +16,9 @@ func writeRoborevHook(t *testing.T, hooks string) {
 	writeFile(t, filepath.Join(hooks, "post-commit"), "#!/bin/sh\nroborev post-commit\n")
 }
 
-func missingTool(name string) func(string) (string, error) {
+func missingTool(names ...string) func(string) (string, error) {
 	return func(file string) (string, error) {
-		if file == name {
+		if slices.Contains(names, file) {
 			return "", errors.New("not found")
 		}
 		return file, nil
