@@ -1,6 +1,7 @@
 usage: bot-sessions <command>
 
 commands:
+  add-ci   add a GitHub Actions workflow that runs bot-sessions check
   init     adopt the current Git repository
   check    check that AGENTS.md matches the shared rules
   start    open a plan or execute session for each issue
