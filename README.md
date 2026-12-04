@@ -18,6 +18,7 @@ OS=linux
 ARCH=amd64
 curl -LO "https://github.com/joshwlivingston/bot-sessions/releases/download/v${VERSION}/bot-sessions_${VERSION}_${OS}_${ARCH}.tar.gz"
 tar -xzf "bot-sessions_${VERSION}_${OS}_${ARCH}.tar.gz" bot-sessions
+sudo mkdir -p /usr/local/bin
 sudo mv bot-sessions /usr/local/bin/
 ```
 
@@ -35,7 +36,9 @@ $Dir = "$env:LOCALAPPDATA\Programs\bot-sessions"
 Invoke-WebRequest "https://github.com/joshwlivingston/bot-sessions/releases/download/v$Version/$Zip" -OutFile $Zip
 Expand-Archive $Zip -DestinationPath $Dir -Force
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-[Environment]::SetEnvironmentVariable("Path", "$UserPath;$Dir", "User")
+if (($UserPath -split ";") -notcontains $Dir) {
+    [Environment]::SetEnvironmentVariable("Path", "$UserPath;$Dir", "User")
+}
 ```
 
 Open a new terminal so that it reads the new `PATH`.
