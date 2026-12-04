@@ -1,0 +1,174 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// fakeStart makes start record each command instead of running it.
+func fakeStart(t *testing.T, system string) *[][]string {
+	t.Helper()
+	var argvs [][]string
+	oldGOOS, oldLookPath, oldStart := goos, lookPath, startCommand
+	t.Cleanup(func() { goos, lookPath, startCommand = oldGOOS, oldLookPath, oldStart })
+	goos = system
+	lookPath = func(file string) (string, error) { return file, nil }
+	startCommand = func(argv []string) error {
+		argvs = append(argvs, argv)
+		return nil
+	}
+	return &argvs
+}
+
+func runStartCode(args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := run(append([]string{"start"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+// formatArgvs shows one argument per line and a blank line between commands.
+// The repository root becomes <root> so snapshots match on every machine.
+func formatArgvs(t *testing.T, argvs [][]string) string {
+	t.Helper()
+	root, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for i, argv := range argvs {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		for _, a := range argv {
+			b.WriteString(strings.ReplaceAll(a, filepath.FromSlash(root), "<root>") + "\n")
+		}
+	}
+	return b.String()
+}
+
+// newStartRepo is an adopted repository with a plan for issue 12 and none for 14.
+func newStartRepo(t *testing.T) string {
+	t.Helper()
+	dir := newRepo(t)
+	runInitOK(t)
+	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "plans", "12.md"), "# Plan\n")
+	return dir
+}
+
+func TestStartWindowsTerminal(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	code, stdout, stderr := runStartCode("12", "14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	assertGolden(t, "start-wt", formatArgvs(t, *argvs))
+	repo := filepath.Base(dir)
+	want := "started " + repo + "/12 (execute): execute 12\nstarted " + repo + "/14 (plan): plan 14\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestStartModeOverrides(t *testing.T) {
+	for _, mode := range []string{"plan", "execute"} {
+		t.Run(mode, func(t *testing.T) {
+			newStartRepo(t)
+			argvs := fakeStart(t, "windows")
+			if code, _, stderr := runStartCode("-mode", mode, "12", "14"); code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			for _, argv := range *argvs {
+				if !strings.HasPrefix(argv[len(argv)-1], mode+" ") {
+					t.Errorf("prompt = %q, want %s N", argv[len(argv)-1], mode)
+				}
+				if !strings.HasSuffix(argv[5], " ("+mode+")") {
+					t.Errorf("title = %q, want mode %s", argv[5], mode)
+				}
+			}
+			if len(*argvs) != 2 {
+				t.Errorf("started %d sessions, want 2", len(*argvs))
+			}
+		})
+	}
+}
+
+func TestStartCustomConfig(t *testing.T) {
+	dir := newRepo(t)
+	runInitOK(t)
+	writeFile(t, filepath.Join(dir, configFile), `{"planPrompt": "/plan issue {n}; then stop", "executePrompt": "/go {n}", "planFile": "docs/plans/issue-{n}.md"}`)
+	if err := os.MkdirAll(filepath.Join(dir, "docs", "plans"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "docs", "plans", "issue-12.md"), "# Plan\n")
+	argvs := fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("12", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	assertGolden(t, "start-wt-custom", formatArgvs(t, *argvs))
+}
+
+func TestStartRejectsArguments(t *testing.T) {
+	const usage = "usage: bot-sessions start [-mode plan|execute] N...\n"
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no numbers", nil, "bot-sessions start: name at least one issue number\n" + usage},
+		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is not an issue number\n"},
+		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is not an issue number\n"},
+		{"unknown mode", []string{"-mode", "unknown", "12"}, "bot-sessions start: -mode is \"unknown\"; use plan or execute\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			newStartRepo(t)
+			argvs := fakeStart(t, "windows")
+			code, stdout, stderr := runStartCode(tt.args...)
+			if code != 2 {
+				t.Fatalf("exit code = %d, want 2", code)
+			}
+			if stderr != tt.want {
+				t.Errorf("stderr = %q, want %q", stderr, tt.want)
+			}
+			if stdout != "" || len(*argvs) != 0 {
+				t.Errorf("stdout = %q, commands = %q, want neither", stdout, *argvs)
+			}
+		})
+	}
+}
+
+func TestStartMissingSetup(t *testing.T) {
+	t.Run("no config", func(t *testing.T) {
+		newRepo(t)
+		fakeStart(t, "windows")
+		code, _, stderr := runStartCode("12")
+		if want := "bot-sessions start: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want {
+			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+		}
+	})
+	t.Run("no wt", func(t *testing.T) {
+		newStartRepo(t)
+		argvs := fakeStart(t, "windows")
+		lookPath = func(file string) (string, error) {
+			if file == "wt" {
+				return "", errors.New("not found")
+			}
+			return file, nil
+		}
+		code, _, stderr := runStartCode("12")
+		if want := "bot-sessions start: wt is not installed or not on PATH\n"; code != 1 || stderr != want {
+			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+		}
+		if len(*argvs) != 0 {
+			t.Errorf("commands = %q, want none", *argvs)
+		}
+	})
+}
