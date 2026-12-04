@@ -479,6 +479,33 @@ func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
 	}
 }
 
+func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t, issue(1)))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	inner := fetchRepo
+	calls := 0
+	fetchRepo = func(cursor string) ([]byte, error) {
+		calls++
+		if calls == 2 {
+			cancel()
+			return nil, errors.New("gh api graphql: exit status 1: interrupted")
+		}
+		return inner(cursor)
+	}
+	setWatchClock(t, 1)
+	var stdout, stderr bytes.Buffer
+	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	want := clearScreen + "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\n" +
+		"Ready now\n  #1  Issue 1  unplanned\n"
+	if got := stdout.String(); got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
 func TestStatusWatchFirstFetchFails(t *testing.T) {
 	newRepo(t)
 	old := fetchRepo

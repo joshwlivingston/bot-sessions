@@ -111,6 +111,11 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	draw()
 	for sleep(ctx, interval) {
 		next, err := status()
+		// Ctrl+C also reaches gh, which then fails. That failure means the
+		// watch is ending, so it stays off the screen.
+		if ctx.Err() != nil {
+			return 0
+		}
 		if err != nil {
 			fmt.Fprintf(stdout, "\nRefresh at %s failed: %v\n", now().Format("15:04:05"), err)
 			continue
