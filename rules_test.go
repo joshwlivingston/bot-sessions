@@ -3,7 +3,21 @@ package main
 import (
 	"strings"
 	"testing"
+	"testing/fstest"
 )
+
+func TestStoredRules(t *testing.T) {
+	old := rulesHistory
+	t.Cleanup(func() { rulesHistory = old })
+	rulesHistory = fstest.MapFS{"v1.0.0.md": {Data: []byte("rule one\n")}}
+
+	if got, ok := storedRules("v1.0.0"); !ok || got != "rule one\n" {
+		t.Errorf("storedRules(v1.0.0) = %q, %v; want %q, true", got, ok, "rule one\n")
+	}
+	if got, ok := storedRules("v2.0.0"); ok || got != "" {
+		t.Errorf("storedRules(v2.0.0) = %q, %v; want \"\", false", got, ok)
+	}
+}
 
 func TestRulesBlockSnapshot(t *testing.T) {
 	assertGolden(t, "rules-block", rulesBlock("v1.2.3", defaultConfig.PlanFile))

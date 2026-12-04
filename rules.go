@@ -1,15 +1,39 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 	"strings"
 )
 
 //go:embed rules.md
 var embeddedRules string
+
+//go:embed rules
+var rulesFolder embed.FS
+
+// rulesHistory holds rules.md as each release shipped it, named <version>.md.
+// Tests replace it.
+var rulesHistory = func() fs.FS {
+	sub, err := fs.Sub(rulesFolder, "rules")
+	if err != nil {
+		panic(err)
+	}
+	return sub
+}()
+
+// storedRules returns the shared rules that version shipped with, before
+// rendering.
+func storedRules(version string) (string, bool) {
+	data, err := fs.ReadFile(rulesHistory, version+".md")
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
+}
 
 const (
 	beginMarkerPrefix = "<!-- bot-sessions:begin version="
