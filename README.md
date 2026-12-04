@@ -149,6 +149,16 @@ closing the execute session for #12: the issue is closed
 kept /home/you/app/.claude/worktrees/issue-12
 ```
 
+### end
+
+`end` closes the recorded sessions of the issues you name, with their tabs and worktrees. It asks first about uncommitted changes and unpushed commits, as `prune` does. Archiving a session in Claude leaves it running, so run `end` after you archive one.
+
+```console
+$ bot-sessions end 14
+closing the plan session for #14
+removed /home/you/app/.claude/worktrees/issue-14
+```
+
 ### doctor
 
 bot-sessions runs tools it doesn't install: Git, the GitHub CLI (`gh`), roborev, Claude Code, and Windows Terminal (`wt`) on Windows or `tmux` elsewhere. Each command checks the tools it uses before it changes anything, and prints a line with the fix for each problem.
@@ -157,7 +167,7 @@ bot-sessions runs tools it doesn't install: Git, the GitHub CLI (`gh`), roborev,
 
 ```console
 $ bot-sessions doctor
-git (used by add-ci, check, init, prune, sessions, start, sync): git version 2.49.0
+git (used by add-ci, check, end, init, prune, sessions, start, sync): git version 2.49.0
 gh (used by prune, sessions, start): gh version 2.86.0 (2026-01-21), signed in
 roborev (used by start): roborev v0.69.0, reviews this repository
 claude (used by start): 2.1.332 (Claude Code)
@@ -168,7 +178,7 @@ tmux (used by start): tmux 3.5a
 
 ```console
 $ bot-sessions doctor
-git (used by add-ci, check, init, prune, sessions, start, sync): git version 2.49.0
+git (used by add-ci, check, end, init, prune, sessions, start, sync): git version 2.49.0
 gh (used by prune, sessions, start): gh version 2.86.0 (2026-01-21); gh is signed out; run: gh auth login
 roborev (used by start): roborev v0.69.0; roborev does not review this repository; run: roborev init
 claude (used by start): claude is not installed; install it with: curl -fsSL https://claude.ai/install.sh | bash
