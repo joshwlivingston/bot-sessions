@@ -26,3 +26,21 @@ func TestRunUnknownCommand(t *testing.T) {
 		t.Errorf("stdout = %q, want empty", stdout.String())
 	}
 }
+
+func TestRunVersion(t *testing.T) {
+	old := version
+	version = "v1.2.3"
+	t.Cleanup(func() { version = old })
+	for _, flag := range []string{"--version", "-version"} {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{flag}, &stdout, &stderr); code != 0 {
+			t.Fatalf("%s: exit code = %d, want 0", flag, code)
+		}
+		if got := stdout.String(); got != "v1.2.3\n" {
+			t.Errorf("%s: stdout = %q, want %q", flag, got, "v1.2.3\n")
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%s: stderr = %q, want empty", flag, stderr.String())
+		}
+	}
+}

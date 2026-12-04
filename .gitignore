@@ -1,3 +1,4 @@
 # roborev snapshots
 /.roborev/
 plans/
+/dist/
