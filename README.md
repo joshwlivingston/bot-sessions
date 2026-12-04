@@ -50,15 +50,7 @@ To check the install, run `bot-sessions --version`. It prints the version, such 
 ## Start using bot-sessions in a repository
 
 1. Run [`doctor`](#doctor) to find missing tools before you start.
-2. Run [`init`](#init). In a repository without an `AGENTS.md`, `init` creates one with the shared rules:
-
-    ```console
-    $ bot-sessions init
-    created .bot-sessions.json
-    created AGENTS.md
-    ```
-
-    In a repository that already has an `AGENTS.md`, `init` adds the shared rules to the file's top. The repository's own text stays below them:
+2. Run [`init`](#init). It adds the shared rules to the top of `AGENTS.md` and keeps the file's own text below them. Without an `AGENTS.md`, `init` creates one, and its last line reads `created AGENTS.md`.
 
     ```console
     $ bot-sessions init
@@ -68,7 +60,7 @@ To check the install, run `bot-sessions --version`. It prints the version, such 
 
 3. Commit `.bot-sessions.json` and `AGENTS.md`.
 
-Write rules that apply only to your repository outside the rules block, which starts at the `<!-- bot-sessions:begin` comment and ends at the `<!-- bot-sessions:end -->` comment. [`sync`](#sync) replaces everything inside the block.
+Keep your repository's own rules outside the `bot-sessions:begin` and `bot-sessions:end` comments. [`sync`](#sync) replaces everything between them.
 
 ## Run the issue, plan and execute sessions
 
@@ -147,7 +139,7 @@ created .github/workflows/bot-sessions.yml
 
 ## Commands
 
-Each command works from any folder inside a Git repository and acts on the whole repository.
+Each command works from any folder inside a Git repository and acts on the whole repository. `add-ci`, `add-hook`, `init` and `sync` change nothing when their work is already done.
 
 ### add-ci
 
@@ -158,13 +150,6 @@ Each command works from any folder inside a Git repository and acts on the whole
 `add-hook` adds `bot-sessions check` to the repository's pre-commit hook, in the folder Git runs hooks from. A commit then fails when `AGENTS.md` differs from the shared rules. On a machine without bot-sessions, the hook prints a warning and lets the commit through.
 
 If a `sh` or `bash` pre-commit hook exists, `add-hook` adds the check to its top and keeps the hook's own commands. It refuses a hook in any other language. Add the check to that hook by hand. It also refuses a hook that isn't executable, because Git skips that hook.
-
-A second run changes nothing:
-
-```console
-$ bot-sessions add-hook
-.git/hooks/pre-commit already runs bot-sessions check; nothing changed
-```
 
 ### init
 
@@ -180,23 +165,9 @@ $ bot-sessions add-hook
 }
 ```
 
-A second run changes nothing:
-
-```console
-$ bot-sessions init
-already adopted; nothing changed
-```
-
 ### check
 
-`check` exits with status 1 when `AGENTS.md` differs from the shared rules.
-
-```console
-$ bot-sessions check
-AGENTS.md matches the bot-sessions v0.2.0 rules
-```
-
-`check` prints each difference with its line number:
+`check` exits with status 1 when `AGENTS.md` differs from the shared rules, and prints each difference with its line number:
 
 ```console
 $ bot-sessions check
@@ -207,18 +178,7 @@ AGENTS.md:10: the rules block (version v0.2.0) differs from the bot-sessions v0.
 
 bot-sessions runs tools it doesn't install: Git, the GitHub CLI (`gh`), roborev, Claude Code, and Windows Terminal (`wt`) on Windows or `tmux` elsewhere. Each command checks the tools it uses before it changes anything, and prints a line with the fix for each problem.
 
-`doctor` lists each tool with its version and the commands that use it. It also shows whether `gh` is signed in and whether roborev reviews the repository.
-
-```console
-$ bot-sessions doctor
-git (used by add-ci, add-hook, check, init, start, sync): git version 2.49.0
-gh (used by start): gh version 2.86.0 (2026-01-21), signed in
-roborev (used by start): roborev v0.69.0, reviews this repository
-claude (used by start): 2.1.332 (Claude Code)
-tmux (used by start): tmux 3.5a
-```
-
-`doctor` exits with status 1 when a tool is missing or not set up. The line names the command that fixes it on your operating system:
+`doctor` lists each tool with its version and the commands that use it. It also shows whether `gh` is signed in and whether roborev reviews the repository. It exits with status 1 when a tool is missing or not set up, and names the command that fixes it on your operating system:
 
 ```console
 $ bot-sessions doctor
@@ -263,12 +223,7 @@ An issue is executing when it has an open pull request or an execute session in 
 
 ### sync
 
-`sync` replaces the rules in `AGENTS.md` with the installed version's rules. When the rules already match, `sync` changes nothing:
-
-```console
-$ bot-sessions sync
-shared rules already at v0.2.0; nothing changed
-```
+`sync` replaces the rules in `AGENTS.md` with the installed version's rules.
 
 ## License
 
