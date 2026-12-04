@@ -6,14 +6,21 @@ import (
 )
 
 func TestRulesBlockSnapshot(t *testing.T) {
-	assertGolden(t, "rules-block", rulesBlock("v1.2.3"))
+	assertGolden(t, "rules-block", rulesBlock("v1.2.3", defaultConfig.PlanFile))
 }
 
 func TestRulesBlockIgnoresCRLF(t *testing.T) {
 	lf := strings.ReplaceAll(embeddedRules, "\r\n", "\n")
 	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
-	if got, want := buildRulesBlock(crlf, "v1.2.3"), rulesBlock("v1.2.3"); got != want {
+	if got, want := buildRulesBlock(crlf, "v1.2.3"), buildRulesBlock(lf, "v1.2.3"); got != want {
 		t.Errorf("CRLF rules gave a different block:\n%q\nwant\n%q", got[:80], want[:80])
+	}
+}
+
+func TestRenderRules(t *testing.T) {
+	got := renderRules("save `{planFile}`; `{planDir}` is gitignored; {owner}/{repo}", "docs/plans/{n}.md")
+	if want := "save `docs/plans/N.md`; `docs/plans/` is gitignored; {owner}/{repo}"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

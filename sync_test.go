@@ -20,6 +20,21 @@ func runSyncCmd(t *testing.T, args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
+func TestSyncWritesCustomPlanFile(t *testing.T) {
+	dir := newRepo(t)
+	runInitOK(t)
+	writeFile(t, filepath.Join(dir, configFile), `{"planFile": "docs/plans/{n}.md"}`)
+	if code, _, errOut := runSyncCmd(t); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+	}
+	if got := readFile(t, filepath.Join(dir, agentsFile)); !strings.Contains(got, "save the plan as `docs/plans/N.md`.") {
+		t.Errorf("AGENTS.md lacks the custom plan path")
+	}
+	if code, _, errOut := runCheckCode(t); code != 0 {
+		t.Errorf("check after sync: exit code = %d, stderr:\n%s", code, errOut)
+	}
+}
+
 func TestSyncReplacesRulesBlock(t *testing.T) {
 	dir := newRepo(t)
 	path := filepath.Join(dir, agentsFile)
@@ -34,7 +49,7 @@ func TestSyncReplacesRulesBlock(t *testing.T) {
 	}
 	got := readFile(t, path)
 	assertGolden(t, "sync-replaced.md", got)
-	before, rest, ok := strings.Cut(got, rulesBlock(version))
+	before, rest, ok := strings.Cut(got, rulesBlock(version, defaultConfig.PlanFile))
 	if !ok {
 		t.Fatalf("AGENTS.md lacks the embedded rules block:\n%s", got)
 	}
@@ -54,7 +69,7 @@ func TestSyncKeepsCRLFAndBOM(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 	}
 	got := readFile(t, path)
-	if want := bom + crlf(syncBefore+rulesBlock(version)+syncAfter); got != want {
+	if want := bom + crlf(syncBefore+rulesBlock(version, defaultConfig.PlanFile)+syncAfter); got != want {
 		t.Errorf("AGENTS.md = %q, want %q", got, want)
 	}
 	if strings.Count(got, "\n") != strings.Count(got, "\r\n") {

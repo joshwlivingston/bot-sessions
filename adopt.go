@@ -49,12 +49,14 @@ func adopt() ([]string, error) {
 	// Every write is decided before any is made, so a failed check leaves the
 	// repository as it was.
 	var writes []fileWrite
-	if _, err := os.Stat(filepath.Join(root, configFile)); errors.Is(err, fs.ErrNotExist) {
-		writes = append(writes, fileWrite{name: configFile, data: defaultConfig.marshal(), create: true})
+	cfg, err := loadConfig(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		cfg = defaultConfig
+		writes = append(writes, fileWrite{name: configFile, data: cfg.marshal(), create: true})
 	} else if err != nil {
 		return nil, err
 	}
-	w, err := agentsWrite(root)
+	w, err := agentsWrite(root, cfg.PlanFile)
 	if err != nil {
 		return nil, err
 	}
@@ -78,10 +80,10 @@ const projectSection = "## This project\n\nRules for this repository go here.\n"
 
 // agentsWrite returns nil when AGENTS.md already has a rules block. Updating
 // an existing block is the sync command's job.
-func agentsWrite(root string) (*fileWrite, error) {
+func agentsWrite(root, planFile string) (*fileWrite, error) {
 	old, err := os.ReadFile(filepath.Join(root, agentsFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		data := rulesBlock(version) + "\n" + projectSection
+		data := rulesBlock(version, planFile) + "\n" + projectSection
 		return &fileWrite{name: agentsFile, data: []byte(data), create: true}, nil
 	}
 	if err != nil {
@@ -94,7 +96,7 @@ func agentsWrite(root string) (*fileWrite, error) {
 	if err != errNoRulesBlock {
 		return nil, fmt.Errorf("%s: %v", agentsFile, err)
 	}
-	block := rulesBlock(version) + "\n"
+	block := rulesBlock(version, planFile) + "\n"
 	if strings.Contains(string(old), "\r\n") {
 		block = strings.ReplaceAll(block, "\n", "\r\n")
 	}

@@ -1,6 +1,13 @@
 package main
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+)
 
 const configFile = ".bot-sessions.json"
 
@@ -24,4 +31,36 @@ func (c Config) marshal() []byte {
 		panic(err)
 	}
 	return append(b, '\n')
+}
+
+// loadConfig reads the convention file at the repository root. A field the
+// file leaves out keeps its default. A missing file gives an error that
+// matches fs.ErrNotExist.
+func loadConfig(root string) (Config, error) {
+	data, err := os.ReadFile(filepath.Join(root, configFile))
+	if err != nil {
+		return Config{}, err
+	}
+	cfg := defaultConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return Config{}, fmt.Errorf("%s: %v", configFile, err)
+	}
+	if err := checkPlanFile(cfg.PlanFile); err != nil {
+		return Config{}, fmt.Errorf("%s: %v", configFile, err)
+	}
+	return cfg, nil
+}
+
+// checkPlanFile requires a folder because the shared rules tell agents to
+// gitignore the folder that holds the plan files.
+func checkPlanFile(planFile string) error {
+	switch {
+	case !strings.Contains(planFile, "{n}"):
+		return fmt.Errorf("planFile %q does not contain {n}", planFile)
+	case strings.Contains(planFile, `\`):
+		return fmt.Errorf("planFile %q contains a backslash; separate folders with /", planFile)
+	case path.Dir(planFile) == ".":
+		return fmt.Errorf("planFile %q names no folder; put plan files in a folder such as plans/", planFile)
+	}
+	return nil
 }

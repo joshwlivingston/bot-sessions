@@ -66,10 +66,10 @@ N is the issue's number on GitHub.
     - The plan refers to #N. It never rewrites #N.
     - Change nothing in the repository: no worktree, branch, commit, code or doc edit. In the repository, the plan file is the only file written.
     - A GitHub change, such as filing a new issue or editing another one, waits for approval of its exact text. See [Who does what](#who-does-what). Create no new label.
-    - After the user approves, save the plan as `plans/N.md`. See [Implementation plans](#implementation-plans). `plans/` is gitignored.
+    - After the user approves, save the plan as `{planFile}`. See [Implementation plans](#implementation-plans). `{planDir}` is gitignored.
     - Stop at the approved plan.
 3. Execute. A new session, started with `execute N`.
-    - Read `plans/N.md` and #N. If the plan file is missing, say so and stop. Don't plan here.
+    - Read `{planFile}` and #N. If the plan file is missing, say so and stop. Don't plan here.
     - Follow [Branch, commit, review, merge](#branch-commit-review-merge).
     - If the plan is wrong in a way that changes scope, ask the user. Don't re-plan.
 
@@ -120,7 +120,7 @@ No AI attribution anywhere. No "Generated with Claude Code" lines, links or emoj
 |---|---|---|---|---|
 | Answers | What and why | How | What was built | What this unit changes |
 | Written | Before the work | After the issue, before code | After the work | During the work |
-| Lives in | GitHub issue | `plans/N.md`, not on GitHub | GitHub PR | Git history |
+| Lives in | GitHub issue | `{planFile}`, not on GitHub | GitHub PR | Git history |
 | Contains | Problem; desired outcome; acceptance criteria, except for small changes; open questions | Branch; files and functions; approach; steps; verification | What changed; deviations from the issue, never from the plan; `Closes #N` | One-line conventional subject; body only if the reason isn't obvious; `Fixes #N` on its own line |
 | Excludes | Approach or steps | The issue's problem | The issue's problem, linked instead; the plan's steps | Prose for the PR |
 
@@ -133,7 +133,7 @@ No AI attribution anywhere. No "Generated with Claude Code" lines, links or emoj
 ### Implementation plans
 
 - Written after the issue, in its own session. Reference the issue number. Don't restate the issue.
-- Saved as `plans/N.md`. The executing session looks only there.
+- Saved as `{planFile}`. The executing session looks only there.
 - Steps are ordered. One logical unit per step, so one commit per step. Each step says how it's verified.
 - The last step is the PR that closes #N.
 
