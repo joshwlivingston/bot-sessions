@@ -14,6 +14,7 @@ func init() {
 	commands = append(commands, command{
 		name:    "sync",
 		summary: "update the shared rules in AGENTS.md",
+		tools:   []string{"git"},
 		run:     runSync,
 	})
 }
@@ -22,6 +23,9 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions sync: unexpected argument %q\n", args[0])
 		return 2
+	}
+	if !preflight("sync", stderr) {
+		return 1
 	}
 	root, err := repoRoot()
 	if err != nil {

@@ -19,6 +19,7 @@ func init() {
 	commands = append(commands, command{
 		name:    "add-ci",
 		summary: "add a GitHub Actions workflow that runs bot-sessions check",
+		tools:   []string{"git"},
 		run:     runAddCI,
 	})
 }
@@ -27,6 +28,9 @@ func runAddCI(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions add-ci: unexpected argument %q\n", args[0])
 		return 2
+	}
+	if !preflight("add-ci", stderr) {
+		return 1
 	}
 	root, err := repoRoot()
 	if err != nil {

@@ -156,14 +156,20 @@ func TestInitRejectsArguments(t *testing.T) {
 }
 
 func TestInitWithoutGit(t *testing.T) {
-	newRepo(t)
+	dir := newRepo(t)
 	t.Setenv("PATH", t.TempDir())
+	oldGOOS := goos
+	t.Cleanup(func() { goos = oldGOOS })
+	goos = "darwin"
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"init"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
-	if got, want := stderr.String(), "bot-sessions init: git is not installed or not on PATH\n"; got != want {
+	if got, want := stderr.String(), "bot-sessions init: git is not installed; install it with: brew install git\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil {
+		t.Errorf("config written without git")
 	}
 }
 

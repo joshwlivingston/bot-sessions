@@ -19,6 +19,7 @@ func init() {
 	commands = append(commands, command{
 		name:    "start",
 		summary: "open a plan or execute session for each issue",
+		tools:   []string{"git", "gh", "roborev", "claude", "wt", "tmux"},
 		run:     runStart,
 	})
 }
@@ -26,7 +27,6 @@ func init() {
 // These are variables so tests can run start without opening terminals.
 var (
 	goos         = runtime.GOOS
-	lookPath     = exec.LookPath
 	startCommand = func(argv []string) error {
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Stdout = os.Stdout
@@ -86,6 +86,9 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 			issues = append(issues, n)
 		}
 	}
+	if !preflight("start", stderr) {
+		return 1
+	}
 	if err := start(issues, *mode, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions start: %v\n", err)
 		return 1
@@ -111,15 +114,6 @@ func start(issues []int, mode string, stdout io.Writer) error {
 		return err
 	}
 
-	tool := "tmux"
-	if goos == "windows" {
-		tool = "wt"
-	}
-	for _, t := range []string{"claude", tool} {
-		if _, err := lookPath(t); err != nil {
-			return fmt.Errorf("%s is not installed or not on PATH", t)
-		}
-	}
 	if err := ensurePlanFolder(root, planFolder(cfg.PlanFile), stdout); err != nil {
 		return err
 	}
