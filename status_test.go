@@ -202,6 +202,33 @@ func TestStatusCustomPlanFile(t *testing.T) {
 	}
 }
 
+func TestStatusWaves(t *testing.T) {
+	newRepo(t)
+	setRepo(t, []ghIssue{
+		// A chain: #1, then #2, then #3.
+		issue(1),
+		issue(2, blockedBy(ref(1, "OPEN"))),
+		issue(3, blockedBy(ref(2, "OPEN"))),
+		// #4 starts in the same wave as #2.
+		issue(4, blockedBy(ref(1, "OPEN"))),
+		// #5 waits only on executing #6.
+		issue(5, blockedBy(ref(6, "OPEN"))),
+		issue(6),
+		// The parent's blocker #1 blocks both sub-issues.
+		issue(10, blockedBy(ref(1, "OPEN")), subIssues(ref(11, "OPEN"), ref(12, "OPEN"), ref(13, "CLOSED"))),
+		issue(11, parentOf(10)),
+		issue(12, parentOf(10), blockedBy(ref(11, "OPEN"))),
+		// #14 waits for every sub-issue of #10.
+		issue(14, body("Depends on #10.")),
+		// A cycle, an issue after it, and a blocker in another repository.
+		issue(20, blockedBy(ref(21, "OPEN"))),
+		issue(21, blockedBy(ref(20, "OPEN"))),
+		issue(22, blockedBy(ref(21, "OPEN"))),
+		issue(23, blockedBy(refIn("x/y", 3, "OPEN"))),
+	}, []ghPR{{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}}})
+	assertGolden(t, "status-waves", runStatusOK(t))
+}
+
 func TestStatusReadsEveryPage(t *testing.T) {
 	newRepo(t)
 	page := func(n int, next bool) []byte {

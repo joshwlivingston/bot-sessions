@@ -220,6 +220,8 @@ type item struct {
 	// parent is set when the issue has open sub-issues in this repository.
 	// The view shows a parent only as a heading over its sub-issues.
 	parent bool
+	// parentNumber is the issue's parent in this repository, or 0.
+	parentNumber int
 }
 
 // bodyRefRE finds "Depends on #N" and "Builds on #N", plain or as a link.
@@ -245,6 +247,9 @@ func classify(repo repoData, planned func(int) bool) []*item {
 	for _, is := range repo.issues {
 		it := &item{ghIssue: is, pr: prs[is.Number]}
 		it.blockers = blockers(repo.name, open, &is)
+		if is.Parent != nil && is.Parent.Repository.NameWithOwner == repo.name {
+			it.parentNumber = is.Parent.Number
+		}
 		for _, sub := range is.SubIssues.Nodes {
 			if sub.State == "OPEN" && sub.Repository.NameWithOwner == repo.name {
 				it.parent = true
@@ -319,40 +324,165 @@ func blockerLess(a, b string) bool {
 	return a < b
 }
 
+// waiting marks an issue that waits on a cycle or on an open issue in another
+// repository, so it fits in no wave.
+const waiting = -1
+
+// waves puts each issue in the wave in which it can start. Executing issues
+// are wave 0, issues that can start now are wave 1, and a blocked issue comes
+// one wave after its last blocker, at the earliest in wave 2. A parent
+// finishes with its last open sub-issue.
+func waves(items []*item) map[int]int {
+	byNum := map[int]*item{}
+	for _, it := range items {
+		byNum[it.Number] = it
+	}
+	memo := map[int]int{}
+	visiting := map[int]bool{}
+	var wave func(n int) int
+	wave = func(n int) int {
+		it, ok := byNum[n]
+		if !ok {
+			// The issue is closed.
+			return 0
+		}
+		if w, ok := memo[n]; ok {
+			return w
+		}
+		if visiting[n] {
+			return waiting
+		}
+		visiting[n] = true
+		w := 0
+		switch {
+		case it.parent:
+			for _, sub := range it.SubIssues.Nodes {
+				if sub.State != "OPEN" {
+					continue
+				}
+				f := wave(sub.Number)
+				if f == waiting {
+					w = waiting
+					break
+				}
+				w = max(w, f)
+			}
+		case it.state == stateExecuting:
+			w = 0
+		case it.state == stateBlocked:
+			w = 2
+			for _, b := range it.blockers {
+				num, local := localNumber(b)
+				f := waiting
+				if local {
+					f = wave(num)
+				}
+				if f == waiting {
+					w = waiting
+					break
+				}
+				w = max(w, f+1)
+			}
+		default:
+			w = 1
+		}
+		visiting[n] = false
+		memo[n] = w
+		return w
+	}
+	result := map[int]int{}
+	for _, it := range items {
+		result[it.Number] = wave(it.Number)
+	}
+	return result
+}
+
+// localNumber parses a blocker written as #N.
+func localNumber(blocker string) (int, bool) {
+	n, err := strconv.Atoi(strings.TrimPrefix(blocker, "#"))
+	return n, err == nil && strings.HasPrefix(blocker, "#")
+}
+
+// entry is one line of a group: an issue, or a parent heading over the
+// sub-issues that follow it.
+type entry struct {
+	*item
+	heading bool
+	nested  bool
+	waiting bool
+}
+
 type group struct {
-	title string
-	items []*item
+	title   string
+	entries []entry
 }
 
 func groups(items []*item) []group {
-	gs := []group{{title: "Executing"}, {title: "Ready now"}, {title: "Blocked"}}
+	ws := waves(items)
+	byWave := map[int][]*item{}
+	last := 1
 	for _, it := range items {
 		if it.parent {
 			continue
 		}
-		switch it.state {
-		case stateExecuting:
-			gs[0].items = append(gs[0].items, it)
-		case stateBlocked:
-			gs[2].items = append(gs[2].items, it)
-		default:
-			gs[1].items = append(gs[1].items, it)
-		}
+		w := ws[it.Number]
+		byWave[w] = append(byWave[w], it)
+		last = max(last, w)
 	}
-	for _, g := range gs {
-		sort.Slice(g.items, func(i, j int) bool { return g.items[i].Number < g.items[j].Number })
+	byNum := map[int]*item{}
+	for _, it := range items {
+		byNum[it.Number] = it
 	}
+	gs := []group{
+		{title: "Executing", entries: arrange(byWave[0], byNum, false)},
+		{title: "Ready now", entries: arrange(byWave[1], byNum, false)},
+	}
+	for w := 2; w <= last; w++ {
+		gs = append(gs, group{title: fmt.Sprintf("After wave %d", w-1), entries: arrange(byWave[w], byNum, false)})
+	}
+	gs = append(gs, group{title: "Waiting", entries: arrange(byWave[waiting], byNum, true)})
 	return gs
 }
 
-func (it *item) note() string {
-	switch {
-	case it.pr != 0:
-		return fmt.Sprintf("PR #%d", it.pr)
-	case it.state == stateBlocked:
-		return "blocked by " + strings.Join(it.blockers, ", ")
+// arrange lists the issues without an open parent first, then each parent
+// heading with its sub-issues, all by number.
+func arrange(rows []*item, byNum map[int]*item, wait bool) []entry {
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Number < rows[j].Number })
+	var entries []entry
+	under := map[int][]*item{}
+	var parents []int
+	for _, r := range rows {
+		if p := byNum[r.parentNumber]; p != nil && p.parent {
+			if under[p.Number] == nil {
+				parents = append(parents, p.Number)
+			}
+			under[p.Number] = append(under[p.Number], r)
+			continue
+		}
+		entries = append(entries, entry{item: r, waiting: wait})
 	}
-	return it.state
+	sort.Ints(parents)
+	for _, p := range parents {
+		entries = append(entries, entry{item: byNum[p], heading: true})
+		for _, r := range under[p] {
+			entries = append(entries, entry{item: r, nested: true, waiting: wait})
+		}
+	}
+	return entries
+}
+
+func (e entry) note() string {
+	switch {
+	case e.heading:
+		return ""
+	case e.pr != 0:
+		return fmt.Sprintf("PR #%d", e.pr)
+	case e.waiting:
+		return "waits on " + strings.Join(e.blockers, ", ")
+	case e.state == stateBlocked:
+		return "blocked by " + strings.Join(e.blockers, ", ")
+	}
+	return e.state
 }
 
 const titleMax = 50
@@ -365,24 +495,37 @@ func shorten(s string) string {
 	return string(r[:titleMax-1]) + "…"
 }
 
+func (e entry) number() string {
+	if e.nested {
+		return "  #" + strconv.Itoa(e.Number)
+	}
+	return "#" + strconv.Itoa(e.Number)
+}
+
 func writeStatus(w io.Writer, items []*item) {
 	gs := groups(items)
 	// text/tabwriter would align each group on its own, because the group
 	// headings end its column blocks.
 	numWidth, titleWidth := 0, 0
 	for _, g := range gs {
-		for _, it := range g.items {
-			numWidth = max(numWidth, len(strconv.Itoa(it.Number))+1)
-			titleWidth = max(titleWidth, utf8.RuneCountInString(shorten(it.Title)))
+		for _, e := range g.entries {
+			numWidth = max(numWidth, len(e.number()))
+			if !e.heading {
+				titleWidth = max(titleWidth, utf8.RuneCountInString(shorten(e.Title)))
+			}
 		}
 	}
 	for _, g := range gs {
-		if len(g.items) == 0 {
+		if len(g.entries) == 0 {
 			continue
 		}
 		fmt.Fprintln(w, g.title)
-		for _, it := range g.items {
-			fmt.Fprintf(w, "  %s  %s  %s\n", pad("#"+strconv.Itoa(it.Number), numWidth), pad(shorten(it.Title), titleWidth), it.note())
+		for _, e := range g.entries {
+			if e.heading {
+				fmt.Fprintf(w, "  %s  %s\n", pad(e.number(), numWidth), e.Title)
+				continue
+			}
+			fmt.Fprintf(w, "  %s  %s  %s\n", pad(e.number(), numWidth), pad(shorten(e.Title), titleWidth), e.note())
 		}
 	}
 }
