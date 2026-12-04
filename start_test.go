@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -256,6 +258,69 @@ func TestStartCreatesPlanFolder(t *testing.T) {
 			}
 			git(t, dir, "check-ignore", "-q", "plans/")
 		})
+	}
+}
+
+// newStartWorktree is an adopted repository with a linked worktree at wt, the
+// working directory. It returns the main and linked worktrees and the
+// commands that start records, as fakeStart does.
+func newStartWorktree(t *testing.T) (string, string, *[][]string) {
+	t.Helper()
+	dir := newRepo(t)
+	runInitOK(t)
+	git(t, dir, "add", configFile)
+	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x")
+	wt := filepath.Join(dir, "wt")
+	git(t, dir, "worktree", "add", "-q", wt)
+	worktrees, err := worktreePaths()
+	if err != nil || len(worktrees) != 2 {
+		t.Fatalf("worktreePaths() = %v, %v", worktrees, err)
+	}
+	// fakeStart writes the hook under .git, which is a file in a linked worktree.
+	argvs := fakeStart(t, "windows")
+	t.Chdir(wt)
+	return filepath.FromSlash(worktrees[0]), filepath.FromSlash(worktrees[1]), argvs
+}
+
+func TestStartFromWorktreeExecutesMainPlan(t *testing.T) {
+	mainWT, wt, argvs := newStartWorktree(t)
+	if err := os.MkdirAll(filepath.Join(mainWT, "plans"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(mainWT, "plans", "12.md"), "# Plan\n")
+	code, stdout, stderr := runStartCode("12", "14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	repo := filepath.Base(wt)
+	want := "started " + repo + "/12 (execute): execute 12\nstarted " + repo + "/14 (plan): plan 14\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	for _, argv := range *argvs {
+		if i := slices.Index(argv, "-d"); i < 0 || argv[i+1] != wt {
+			t.Errorf("argv = %q, want -d %s", argv, wt)
+		}
+	}
+}
+
+func TestStartFromWorktreeCreatesPlanFolderInMain(t *testing.T) {
+	mainWT, wt, _ := newStartWorktree(t)
+	code, stdout, stderr := runStartCode("14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "created " + filepath.Join(mainWT, "plans") + ", added /plans/ to .gitignore\n"; !strings.HasPrefix(stdout, want) {
+		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	}
+	if info, err := os.Stat(filepath.Join(mainWT, "plans")); err != nil || !info.IsDir() {
+		t.Errorf("plans is not a folder in the main worktree: %v", err)
+	}
+	git(t, mainWT, "check-ignore", "-q", "plans/")
+	for _, name := range []string{"plans", ".gitignore"} {
+		if _, err := os.Stat(filepath.Join(wt, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s in the linked worktree: err = %v, want it missing", name, err)
+		}
 	}
 }
 
