@@ -1,0 +1,28 @@
+tmux
+new-session
+-d
+-s
+bot-sessions
+-n
+001/12 (execute)
+-c
+<root>
+claude
+--remote-control=001/12 (execute)
+--name
+001/12 (execute)
+execute 12
+
+tmux
+new-window
+-t
+=bot-sessions:
+-n
+001/14 (plan)
+-c
+<root>
+claude
+--remote-control=001/14 (plan)
+--name
+001/14 (plan)
+plan 14

@@ -13,10 +13,11 @@ import (
 func fakeStart(t *testing.T, system string) *[][]string {
 	t.Helper()
 	var argvs [][]string
-	oldGOOS, oldLookPath, oldStart := goos, lookPath, startCommand
-	t.Cleanup(func() { goos, lookPath, startCommand = oldGOOS, oldLookPath, oldStart })
+	oldGOOS, oldLookPath, oldStart, oldHas := goos, lookPath, startCommand, hasTmuxSession
+	t.Cleanup(func() { goos, lookPath, startCommand, hasTmuxSession = oldGOOS, oldLookPath, oldStart, oldHas })
 	goos = system
 	lookPath = func(file string) (string, error) { return file, nil }
+	hasTmuxSession = func() bool { return false }
 	startCommand = func(argv []string) error {
 		argvs = append(argvs, argv)
 		return nil
@@ -171,4 +172,38 @@ func TestStartMissingSetup(t *testing.T) {
 			t.Errorf("commands = %q, want none", *argvs)
 		}
 	})
+}
+
+func TestStartTmux(t *testing.T) {
+	tests := []struct {
+		name, golden string
+		tmux         string
+		haveSession  bool
+		attach       bool
+	}{
+		{"inside tmux", "start-tmux-inside", "/tmp/tmux-1000/default,1,0", false, false},
+		{"outside tmux without a session", "start-tmux-new-session", "", false, true},
+		{"outside tmux with a session", "start-tmux-existing-session", "", true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			t.Setenv("TMUX", tt.tmux)
+			argvs := fakeStart(t, "linux")
+			hasTmuxSession = func() bool { return tt.haveSession }
+			code, stdout, stderr := runStartCode("12", "14")
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			assertGolden(t, tt.golden, formatArgvs(t, *argvs))
+			repo := filepath.Base(dir)
+			want := "started " + repo + "/12 (execute): execute 12\nstarted " + repo + "/14 (plan): plan 14\n"
+			if tt.attach {
+				want += "to see the sessions, run: tmux attach -t bot-sessions\n"
+			}
+			if stdout != want {
+				t.Errorf("stdout = %q, want %q", stdout, want)
+			}
+		})
+	}
 }

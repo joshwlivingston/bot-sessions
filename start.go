@@ -32,6 +32,10 @@ var (
 		cmd.Stderr = os.Stderr
 		return cmd.Run()
 	}
+	// hasTmuxSession hides tmux's error, which only says no server is running.
+	hasTmuxSession = func() bool {
+		return exec.Command("tmux", "has-session", "-t", "="+tmuxSession).Run() == nil
+	}
 )
 
 const startUsage = "usage: bot-sessions start [-mode plan|execute] N..."
@@ -98,18 +102,25 @@ func start(issues []int, mode string, stdout io.Writer) error {
 		return err
 	}
 
-	var tool string
-	var argvs [][]string
-	switch goos {
-	case "windows":
-		tool, argvs = "wt", wtCommands(sessions)
-	default:
-		return fmt.Errorf("starting sessions on %s is not supported", goos)
+	tool := "tmux"
+	if goos == "windows" {
+		tool = "wt"
 	}
 	for _, t := range []string{"claude", tool} {
 		if _, err := lookPath(t); err != nil {
 			return fmt.Errorf("%s is not installed or not on PATH", t)
 		}
+	}
+	var argvs [][]string
+	detached := false
+	switch {
+	case goos == "windows":
+		argvs = wtCommands(sessions)
+	case os.Getenv("TMUX") != "":
+		argvs = tmuxCommands(sessions, "", false)
+	default:
+		detached = true
+		argvs = tmuxCommands(sessions, "="+tmuxSession+":", !hasTmuxSession())
 	}
 	for i, argv := range argvs {
 		if err := startCommand(argv); err != nil {
@@ -117,7 +128,33 @@ func start(issues []int, mode string, stdout io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].name, sessions[i].prompt)
 	}
+	if detached {
+		fmt.Fprintf(stdout, "to see the sessions, run: tmux attach -t %s\n", tmuxSession)
+	}
 	return nil
+}
+
+// tmuxSession is the detached session that holds the windows when start runs
+// outside tmux.
+const tmuxSession = "bot-sessions"
+
+// tmuxCommands opens one tmux window per session in target, or in the
+// current tmux session when target is empty. With create, the first window
+// creates the detached session tmuxSession instead, so it holds no extra
+// window with a shell.
+func tmuxCommands(sessions []session, target string, create bool) [][]string {
+	var argvs [][]string
+	for i, s := range sessions {
+		argv := []string{"tmux", "new-window"}
+		if target != "" {
+			argv = append(argv, "-t", target)
+		}
+		if create && i == 0 {
+			argv = []string{"tmux", "new-session", "-d", "-s", tmuxSession}
+		}
+		argvs = append(argvs, append(append(argv, "-n", s.name, "-c", s.dir), claudeArgs(s)...))
+	}
+	return argvs
 }
 
 // plannedSessions picks each issue's mode: execute when its plan file exists,
