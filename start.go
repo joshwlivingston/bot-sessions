@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -222,9 +223,10 @@ func wtCommands(sessions []session) [][]string {
 }
 
 // planFolder is the part of planFile before the first segment that contains
-// {n}. It is empty when the first segment contains {n}.
+// {n}. It is empty when the first segment contains {n}. Cleaning the path
+// keeps ./ out of the .gitignore entry, where Git would not match it.
 func planFolder(planFile string) string {
-	segments := strings.Split(planFile, "/")
+	segments := strings.Split(path.Clean(planFile), "/")
 	for i, s := range segments {
 		if strings.Contains(s, "{n}") {
 			return strings.Join(segments[:i], "/")
@@ -243,9 +245,7 @@ func ensurePlanFolder(root, folder string, stdout io.Writer) error {
 	if _, err := os.Stat(abs); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := os.MkdirAll(abs, 0o755); err != nil {
-		return err
-	}
+	// The folder comes last, so a failed .gitignore step runs again next time.
 	msg := "created " + abs
 	err := exec.Command("git", "-C", root, "check-ignore", "-q", folder+"/").Run()
 	var exit *exec.ExitError
@@ -258,6 +258,9 @@ func ensurePlanFolder(root, folder string, stdout io.Writer) error {
 		msg += ", added " + entry + " to .gitignore"
 	case err != nil:
 		return fmt.Errorf("git check-ignore %s/: %v", folder, err)
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return err
 	}
 	fmt.Fprintln(stdout, msg)
 	return nil

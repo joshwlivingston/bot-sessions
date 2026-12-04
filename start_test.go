@@ -253,9 +253,28 @@ func TestStartCreatesPlanFolder(t *testing.T) {
 	}
 }
 
+func TestStartLeavesPlanFolderMissingWhenGitignoreFails(t *testing.T) {
+	dir := newRepo(t)
+	runInitOK(t)
+	if err := os.Mkdir(filepath.Join(dir, ".gitignore"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	argvs := fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 1 || stderr == "" {
+		t.Fatalf("exit code = %d, stderr = %q, want 1 and an error", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plans")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("plans exists after a failed .gitignore step: %v", err)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+}
+
 func TestPlanFolder(t *testing.T) {
 	for planFile, want := range map[string]string{
 		"plans/{n}.md":            "plans",
+		"./plans/{n}.md":          "plans",
 		"docs/plans/issue-{n}.md": "docs/plans",
 		"plans/{n}/plan.md":       "plans",
 		"{n}/plan.md":             "",
