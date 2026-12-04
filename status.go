@@ -62,7 +62,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		defer stop()
 		return watchStatus(ctx, stdout, stderr, *interval)
 	}
-	items, err := status()
+	items, err := status(context.Background())
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
@@ -97,7 +97,12 @@ var sleep = func(ctx context.Context, d time.Duration) bool {
 // refresh, the last view stays on screen with the error under it.
 func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration) int {
 	start := now()
-	items, err := status()
+	items, err := refresh(ctx)
+	// Ctrl+C also stops gh and git, and the error they leave means only that
+	// the watch is ending.
+	if ctx.Err() != nil {
+		return 0
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
@@ -115,9 +120,7 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	draw()
 	for wait() {
 		start = now()
-		next, err := status()
-		// Ctrl+C also reaches gh, which then fails. That failure means the
-		// watch is ending, so it stays off the screen.
+		next, err := refresh(ctx)
 		if ctx.Err() != nil {
 			return 0
 		}
@@ -131,9 +134,30 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	return 0
 }
 
+// refresh runs status and gives up on it when ctx ends. A refresh runs git
+// and gh, which can take seconds to stop, and Ctrl+C would otherwise wait
+// for them.
+func refresh(ctx context.Context) ([]*item, error) {
+	type result struct {
+		items []*item
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		items, err := status(ctx)
+		done <- result{items, err}
+	}()
+	select {
+	case r := <-done:
+		return r.items, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // status reads the repository's open issues and pull requests from GitHub
 // and its plan files from disk.
-func status() ([]*item, error) {
+func status(ctx context.Context) ([]*item, error) {
 	worktrees, err := worktreePaths()
 	if err != nil {
 		return nil, err
@@ -146,7 +170,7 @@ func status() ([]*item, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	repo, err := loadRepo()
+	repo, err := loadRepo(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -254,13 +278,13 @@ const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
 }`
 
 // fetchRepo runs one page of repoQuery. Tests replace it.
-var fetchRepo = func(cursor string) ([]byte, error) {
+var fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
 	// gh fills in {owner} and {repo} from the current repository.
 	args := []string{"api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query=" + repoQuery}
 	if cursor != "" {
 		args = append(args, "-f", "cursor="+cursor)
 	}
-	cmd := exec.Command("gh", args...)
+	cmd := exec.CommandContext(ctx, "gh", args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -273,11 +297,11 @@ var fetchRepo = func(cursor string) ([]byte, error) {
 	return out, nil
 }
 
-func loadRepo() (repoData, error) {
+func loadRepo(ctx context.Context) (repoData, error) {
 	var repo repoData
 	cursor := ""
 	for {
-		out, err := fetchRepo(cursor)
+		out, err := fetchRepo(ctx, cursor)
 		if err != nil {
 			return repoData{}, err
 		}
