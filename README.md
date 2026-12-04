@@ -39,7 +39,7 @@ The shared rules split each issue into three Claude Code sessions. Each session 
 3. Run `bot-sessions start N`, where N is the issue's number. A plan session opens.
 4. In the plan session, approve the plan. The agent saves it as `plans/N.md`.
 5. Run `bot-sessions start N` again. An execute session opens. The agent commits on a branch and asks you to push it, then opens a draft pull request.
-6. Push the branch and merge the pull request.
+6. Push the remaining commits and merge the pull request.
 
 ## More commands
 
