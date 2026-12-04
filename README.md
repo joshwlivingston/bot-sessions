@@ -60,7 +60,7 @@ To check the install, run `bot-sessions --version`. It prints the version, such 
 
 3. Commit `.bot-sessions.json` and `AGENTS.md`.
 
-Keep your repository's own rules outside the `bot-sessions:begin` and `bot-sessions:end` comments. [`sync`](#sync) replaces everything between them.
+Keep your repository's own rules outside the `bot-sessions:begin` and `bot-sessions:end` comments. You can also edit the shared rules between them, and [`sync`](#sync) keeps your edits.
 
 ## Run the issue, plan and execute sessions
 
@@ -86,7 +86,7 @@ The shared rules split each issue into three Claude Code sessions. Each session 
 
 ## Check a repository on every commit and in CI
 
-[`check`](#check) fails when `AGENTS.md` differs from the shared rules of the installed version.
+[`check`](#check) fails when `AGENTS.md` names a plan file path other than `planFile`, or when its rules block holds an unresolved conflict.
 
 ### On every commit
 
@@ -147,7 +147,7 @@ Each command works from any folder inside a Git repository and acts on the whole
 
 ### add-hook
 
-`add-hook` adds `bot-sessions check` to the repository's pre-commit hook, in the folder Git runs hooks from. A commit then fails when `AGENTS.md` differs from the shared rules. On a machine without bot-sessions, the hook prints a warning and lets the commit through.
+`add-hook` adds `bot-sessions check` to the repository's pre-commit hook, in the folder Git runs hooks from. A commit then fails when `check` fails. On a machine without bot-sessions, the hook prints a warning and lets the commit through.
 
 If a `sh` or `bash` pre-commit hook exists, `add-hook` adds the check to its top and keeps the hook's own commands. It refuses a hook in any other language. Add the check to that hook by hand. It also refuses a hook that isn't executable, because Git skips that hook.
 
@@ -167,11 +167,16 @@ If a `sh` or `bash` pre-commit hook exists, `add-hook` adds the check to its top
 
 ### check
 
-`check` exits with status 1 when `AGENTS.md` differs from the shared rules, and prints each difference with its line number:
+`check` exits with status 1 when `AGENTS.md` has a problem, and prints each problem with its line number. It reports two kinds of problem:
+
+- A plan file path in `AGENTS.md` differs from `planFile` in `.bot-sessions.json`.
+- The rules block has a conflict that `sync` left unresolved.
+
+Local edits to the rules pass `check`.
 
 ```console
 $ bot-sessions check
-AGENTS.md:10: the rules block (version v0.2.0) differs from the bot-sessions v0.2.0 rules: found "- Be brief. Put the point first. Cut filler, hedging and preamble.", want "- Be concise. Put the point first. Cut filler, hedging and preamble."; run bot-sessions sync
+AGENTS.md:10: the rules block has an unresolved conflict; resolve it and remove the conflict markers
 ```
 
 ### doctor
@@ -223,7 +228,23 @@ An issue is executing when it has an open pull request or an execute session in 
 
 ### sync
 
-`sync` replaces the rules in `AGENTS.md` with the installed version's rules.
+`sync` applies the changes that the installed version made to the shared rules in `AGENTS.md`. Your edits to other lines of the rules stay.
+
+When you edited a line that the new version also changed, `sync` writes both versions between conflict markers and exits with status 1:
+
+```console
+$ bot-sessions sync
+updated shared rules in AGENTS.md from v0.1.0 to v0.2.0
+AGENTS.md:18: a local edit conflicts with the v0.2.0 rules; resolve the conflict markers
+```
+
+Keep the text you want, and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines. Until you do, `check` fails and `sync` refuses to run.
+
+`sync` merges only when the installed version stores the block version's rules. Otherwise the block gets the installed version's rules in place of its own, and local edits in it are lost. This happens for these blocks:
+
+- A block at an unreleased version, such as `dev`.
+- A block from a release that predates stored rules.
+- A block from a newer release than the installed one.
 
 ## License
 
