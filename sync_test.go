@@ -1,0 +1,143 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const (
+	syncBefore = "notes\n"
+	syncAfter  = "more notes\n"
+)
+
+func runSyncCmd(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := run(append([]string{"sync"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestSyncReplacesRulesBlock(t *testing.T) {
+	dir := newRepo(t)
+	path := filepath.Join(dir, agentsFile)
+	writeFile(t, path, syncBefore+buildRulesBlock("old rules\n", "v0.0.1")+syncAfter)
+
+	code, out, errOut := runSyncCmd(t)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+	}
+	if want := "updated shared rules in AGENTS.md from v0.0.1 to " + version + "\n"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+	got := readFile(t, path)
+	assertGolden(t, "sync-replaced.md", got)
+	before, rest, ok := strings.Cut(got, rulesBlock(version))
+	if !ok {
+		t.Fatalf("AGENTS.md lacks the embedded rules block:\n%s", got)
+	}
+	if before != syncBefore || rest != syncAfter {
+		t.Errorf("text outside the block = %q, %q; want %q, %q", before, rest, syncBefore, syncAfter)
+	}
+}
+
+func TestSyncKeepsCRLFAndBOM(t *testing.T) {
+	dir := newRepo(t)
+	path := filepath.Join(dir, agentsFile)
+	bom := "\xEF\xBB\xBF"
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	writeFile(t, path, bom+crlf(syncBefore+buildRulesBlock("old rules\n", "v0.0.1")+syncAfter))
+
+	if code, _, errOut := runSyncCmd(t); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+	}
+	got := readFile(t, path)
+	if want := bom + crlf(syncBefore+rulesBlock(version)+syncAfter); got != want {
+		t.Errorf("AGENTS.md = %q, want %q", got, want)
+	}
+	if strings.Count(got, "\n") != strings.Count(got, "\r\n") {
+		t.Errorf("AGENTS.md has a bare LF")
+	}
+}
+
+func TestSyncTwiceChangesNothing(t *testing.T) {
+	dir := newRepo(t)
+	path := filepath.Join(dir, agentsFile)
+	writeFile(t, path, syncBefore+buildRulesBlock("old rules\n", "v0.0.1")+syncAfter)
+	if code, _, errOut := runSyncCmd(t); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+	}
+	data := readFile(t, path)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, _ := runSyncCmd(t)
+	if code != 0 {
+		t.Fatalf("exit code = %d", code)
+	}
+	if want := "shared rules already at " + version + "; nothing changed\n"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if readFile(t, path) != data || !after.ModTime().Equal(info.ModTime()) {
+		t.Errorf("AGENTS.md changed on the second run")
+	}
+}
+
+func TestSyncFailures(t *testing.T) {
+	tests := []struct {
+		name    string
+		agents  *string
+		wantErr string
+	}{
+		{"missing", nil, "bot-sessions sync: AGENTS.md not found; run bot-sessions init first\n"},
+		{"no markers", ptr("# Rules\n"), "bot-sessions sync: AGENTS.md has no bot-sessions rules block; run bot-sessions init first\n"},
+		{"no end marker", ptr(beginMarkerPrefix + "v1" + beginMarkerSuffix + "\nrules\n"), "bot-sessions sync: AGENTS.md: bot-sessions begin marker has no end marker\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			path := filepath.Join(dir, agentsFile)
+			if tt.agents != nil {
+				writeFile(t, path, *tt.agents)
+			}
+			code, out, errOut := runSyncCmd(t)
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			if out != "" {
+				t.Errorf("stdout = %q, want empty", out)
+			}
+			if errOut != tt.wantErr {
+				t.Errorf("stderr = %q, want %q", errOut, tt.wantErr)
+			}
+			if tt.agents == nil {
+				if _, err := os.Stat(path); err == nil {
+					t.Errorf("AGENTS.md created")
+				}
+			} else if got := readFile(t, path); got != *tt.agents {
+				t.Errorf("AGENTS.md = %q, want %q", got, *tt.agents)
+			}
+		})
+	}
+}
+
+func TestSyncRejectsArguments(t *testing.T) {
+	newRepo(t)
+	code, _, errOut := runSyncCmd(t, "extra")
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	if want := "bot-sessions sync: unexpected argument \"extra\"\n"; errOut != want {
+		t.Errorf("stderr = %q, want %q", errOut, want)
+	}
+}
+
+func ptr(s string) *string { return &s }
