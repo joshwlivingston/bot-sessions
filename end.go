@@ -27,13 +27,17 @@ func runEnd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	var issues []int
+	seen := map[int]bool{}
 	for _, a := range args {
 		n, err := strconv.Atoi(a)
 		if err != nil || n < 1 {
 			fmt.Fprintf(stderr, "bot-sessions end: %q is not an issue number\n", a)
 			return 2
 		}
-		issues = append(issues, n)
+		if !seen[n] {
+			seen[n] = true
+			issues = append(issues, n)
+		}
 	}
 	if !preflight("end", stderr) {
 		return 1
