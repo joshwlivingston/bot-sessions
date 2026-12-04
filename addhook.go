@@ -23,6 +23,7 @@ func init() {
 	commands = append(commands, command{
 		name:    "add-hook",
 		summary: "add bot-sessions check to the repository's pre-commit hook",
+		tools:   []string{"git"},
 		run:     runAddHook,
 	})
 }
@@ -31,6 +32,9 @@ func runAddHook(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions add-hook: unexpected argument %q\n", args[0])
 		return 2
+	}
+	if !preflight("add-hook", stderr) {
+		return 1
 	}
 	root, err := repoRoot()
 	if err != nil {

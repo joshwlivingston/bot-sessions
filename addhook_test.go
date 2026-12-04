@@ -185,6 +185,23 @@ func TestAddHookRejectsArguments(t *testing.T) {
 	}
 }
 
+func TestAddHookReportsMissingGit(t *testing.T) {
+	dir := newRepo(t)
+	saved := lookPath
+	t.Cleanup(func() { lookPath = saved })
+	lookPath = missingTool("git")
+	code, stdout, stderr := runAddHookCode(t)
+	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions add-hook: git is not installed; install it with: ") {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and the missing git line", code, stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if _, err := os.Stat(defaultHook(dir)); err == nil {
+		t.Errorf("hook created without git")
+	}
+}
+
 func TestAddHookOutsideRepository(t *testing.T) {
 	t.Chdir(t.TempDir())
 	code, stdout, stderr := runAddHookCode(t)
