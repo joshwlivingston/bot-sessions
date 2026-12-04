@@ -102,7 +102,7 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func start(issues []int, mode string, stdout io.Writer) error {
+func start(issues []int, mode string, stdout io.Writer) (err error) {
 	// Plan files are gitignored, so they live in the main worktree only.
 	worktrees, err := worktreePaths()
 	if err != nil {
@@ -148,7 +148,9 @@ func start(issues []int, mode string, stdout io.Writer) error {
 	defer func() {
 		// A worktree whose tab never opened would block the next start.
 		for _, s := range sessions[launched:created] {
-			closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, io.Discard)
+			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, io.Discard); cerr != nil {
+				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
+			}
 		}
 	}()
 	for _, s := range sessions {
@@ -233,7 +235,9 @@ func addWorktree(root string, s session, base string) error {
 	})
 	if err != nil {
 		// An unrecorded worktree would block the next start.
-		exec.Command("git", "-C", root, "worktree", "remove", "--force", s.dir).Run()
+		if out, rerr := exec.Command("git", "-C", root, "worktree", "remove", "--force", s.dir).CombinedOutput(); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("git worktree remove %s: %v: %s", s.dir, rerr, strings.TrimSpace(string(out))))
+		}
 	}
 	return err
 }
