@@ -138,6 +138,41 @@ func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
 	}
 }
 
+func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	wrapper, _ := startHelper(t, "sleep")
+	dead := helperCommand("exit")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		records[0].WrapperPID, records[0].ClaudePID, records[0].Started = wrapper, dead.Process.Pid, time.Now()
+		return records, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldWait := killWait
+	killWait = 500 * time.Millisecond
+	t.Cleanup(func() { killWait = oldWait })
+	setIssueStates(t, map[int]string{14: "CLOSED"})
+
+	if code, _, stderr := runPruneCode(t); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if processAlive(wrapper, time.Time{}) {
+		t.Error("the wrapper still runs")
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("worktree still exists: %v", err)
+	}
+}
+
 func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	newStartRepo(t)
 	fakeStart(t, "windows")

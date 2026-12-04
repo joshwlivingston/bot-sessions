@@ -127,7 +127,10 @@ func endSession(rec sessionRecord) error {
 		if err := killTree(rec.ClaudePID, rec.Started); err != nil {
 			return err
 		}
-		return waitDead(rec.WrapperPID, rec.Started)
+		// A wrapper that stays, for example to show an error, is ended too.
+		if waitDead(rec.WrapperPID, rec.Started) == nil {
+			return nil
+		}
 	}
 	return killTree(rec.WrapperPID, rec.Started)
 }
