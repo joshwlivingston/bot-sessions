@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -455,6 +456,30 @@ func TestStatusWatchRefreshes(t *testing.T) {
 	setPages(t, repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN")))), repoPage(t, issue(2)))
 	setWatchClock(t, 1)
 	assertGolden(t, "status-watch", runStatusOK(t, "-watch"))
+}
+
+func TestStatusWatchIntervalIncludesFetchTime(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t, issue(1)), repoPage(t, issue(1)))
+	oldNow, oldSleep := now, sleep
+	t.Cleanup(func() { now, sleep = oldNow, oldSleep })
+	clock := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
+	now = func() time.Time { return clock }
+	inner := fetchRepo
+	fetchRepo = func(cursor string) ([]byte, error) {
+		clock = clock.Add(3 * time.Second)
+		return inner(cursor)
+	}
+	var waits []time.Duration
+	sleep = func(ctx context.Context, d time.Duration) bool {
+		waits = append(waits, d)
+		clock = clock.Add(d)
+		return len(waits) < 2
+	}
+	runStatusOK(t, "-watch")
+	if got, want := fmt.Sprint(waits), "[27s 27s]"; got != want {
+		t.Errorf("waits = %s, want %s", got, want)
+	}
 }
 
 func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {

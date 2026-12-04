@@ -96,11 +96,15 @@ var sleep = func(ctx context.Context, d time.Duration) bool {
 // watchStatus redraws the view every interval until ctx ends. After a failed
 // refresh, the last view stays on screen with the error under it.
 func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration) int {
+	start := now()
 	items, err := status()
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
 	}
+	// The interval runs from the start of each refresh, because a fetch
+	// takes seconds and the header promises the interval.
+	wait := func() bool { return sleep(ctx, interval-now().Sub(start)) }
 	draw := func() {
 		// One write per frame keeps the screen from flickering.
 		var frame bytes.Buffer
@@ -109,7 +113,8 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 		stdout.Write(frame.Bytes())
 	}
 	draw()
-	for sleep(ctx, interval) {
+	for wait() {
+		start = now()
 		next, err := status()
 		// Ctrl+C also reaches gh, which then fails. That failure means the
 		// watch is ending, so it stays off the screen.
