@@ -68,10 +68,10 @@ N is the issue's number on GitHub.
     - The plan refers to #N. It never rewrites #N.
     - Change nothing in the repository. Don't create a worktree, branch or commit, and don't edit code or docs. In the repository, the plan file is the only file written.
     - A GitHub change, such as filing a new issue or editing another one, waits for approval of its exact text. See [Who does what](#who-does-what). Don't create a new label.
-    - After the maintainer approves, save the plan as `{planFile}`. See [Implementation plans](#implementation-plans). `{planDir}` is gitignored.
+    - After the maintainer approves, save the plan as `{planFile}` in the main worktree, the first path that `git worktree list` prints. See [Implementation plans](#implementation-plans). `{planDir}` is gitignored.
     - Stop at the approved plan.
 3. The execute step is a new session, started with `execute N`.
-    - Read `{planFile}` and #N. If the plan file is missing, say so and stop. Don't plan in the execute session.
+    - Read `{planFile}` in the main worktree and #N. If the plan file is missing, say so and stop. Don't plan in the execute session.
     - Follow [Branch, commit, review, merge](#branch-commit-review-merge).
     - If the plan is wrong in a way that changes scope, ask the maintainer. Don't re-plan.
 
@@ -190,7 +190,7 @@ Before presenting an issue, incidental ones included:
 
 Before starting:
 
-1. `git status` shows a clean tree on `main`.
+1. `git status` shows a clean tree on `main`, or a clean worktree detached at `origin/main`.
 2. A search with `gh issue list --search "<keywords>"` shows that the work lacks an issue.
 3. roborev reviews this repository. If it doesn't, stop and tell the maintainer. Other reviews can't replace it.
 

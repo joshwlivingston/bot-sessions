@@ -27,7 +27,7 @@ func TestSyncWritesCustomPlanFile(t *testing.T) {
 	if code, _, errOut := runSyncCmd(t); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 	}
-	if got := readFile(t, filepath.Join(dir, agentsFile)); !strings.Contains(got, "save the plan as `docs/plans/N.md`.") {
+	if got := readFile(t, filepath.Join(dir, agentsFile)); !strings.Contains(got, "save the plan as `docs/plans/N.md` in the main worktree") {
 		t.Errorf("AGENTS.md lacks the custom plan path")
 	}
 	if code, _, errOut := runCheckCode(t); code != 0 {
