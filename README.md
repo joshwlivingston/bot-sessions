@@ -115,7 +115,7 @@ started app/14 (plan): plan 14
 - `start` refuses a worktree path that already exists, so a session never opens on an old `main`.
 - On Windows, every session opens as a tab in one Windows Terminal window named `bot-sessions`. Elsewhere, each session opens as a tmux window. Outside tmux, run `tmux attach -t bot-sessions` to see them.
 - When Claude Code exits, its tab closes and its worktree is removed. A worktree with uncommitted changes or unpushed commits stays unless you answer yes.
-- Starting an issue's execute session closes its plan session.
+- Once an issue has a plan file, starting its execute session closes its plan session.
 
 bot-sessions records each session it starts in `bot-sessions/sessions.json` inside the Git directory. Cleanup touches only recorded sessions.
 
