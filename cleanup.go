@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -54,7 +56,7 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 	case !found:
 		// Cleanup touches only recorded sessions. A missing folder means
 		// another process finished closing the session.
-		if _, err := os.Stat(rec.Worktree); err == nil {
+		if _, err := os.Stat(rec.Worktree); !errors.Is(err, fs.ErrNotExist) {
 			fmt.Fprintf(stdout, "%s has no session record; to remove it, run: git worktree remove \"%s\"\n", rec.Worktree, rec.Worktree)
 		}
 		return false, nil

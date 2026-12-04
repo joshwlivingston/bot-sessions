@@ -43,6 +43,13 @@ func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 	if _, err := os.Stat(wt); err != nil {
 		t.Errorf("the unrecorded worktree is gone: %v", err)
 	}
+
+	git(t, root, "worktree", "remove", wt)
+	stdout.Reset()
+	removed, err = closeSession(root, sessionRecord{Worktree: wt}, false, func(string) bool { return true }, &stdout)
+	if err != nil || removed || stdout.String() != "" {
+		t.Errorf("after the folder is gone: closeSession = %v, %v, stdout = %q, want false and no output", removed, err, stdout.String())
+	}
 }
 
 func TestCloseSessionClaim(t *testing.T) {
