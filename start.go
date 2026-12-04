@@ -153,7 +153,7 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 			case cerr != nil:
 				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
 			case !removed:
-				err = errors.Join(err, fmt.Errorf("%s stays; remove it with bot-sessions prune", s.dir))
+				err = errors.Join(err, fmt.Errorf("%s stays; bot-sessions prune removes it %s after start", s.dir, startGrace))
 			}
 		}
 	}()
