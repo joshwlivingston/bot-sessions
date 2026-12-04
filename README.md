@@ -49,8 +49,6 @@ To check the install, run `bot-sessions --version`. It prints the version, such 
 
 ## Start using bot-sessions in a repository
 
-Run each command at the root of a Git repository.
-
 1. Run [`doctor`](#doctor) to find missing tools before you start.
 2. Run [`init`](#init). In a repository without an `AGENTS.md`, `init` creates one with the shared rules:
 
@@ -170,7 +168,7 @@ $ bot-sessions add-hook
 
 ### init
 
-`init` creates `.bot-sessions.json`, the settings file, and an `AGENTS.md` with the shared rules. If `AGENTS.md` exists, `init` adds the rules to its top.
+`init` creates `.bot-sessions.json`, the settings file, and adds the shared rules to `AGENTS.md`. [Start using bot-sessions in a repository](#start-using-bot-sessions-in-a-repository) shows its output with and without an existing `AGENTS.md`.
 
 `.bot-sessions.json` holds the prompts that `start` sends and the plan file's path:
 
