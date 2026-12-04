@@ -101,6 +101,57 @@ $ bot-sessions check
 AGENTS.md:10: the rules block (version v0.2.0) differs from the bot-sessions v0.2.0 rules: found "- Be brief. Put the point first. Cut filler, hedging and preamble.", want "- Be concise. Put the point first. Cut filler, hedging and preamble."; run bot-sessions sync
 ```
 
+### add-hook
+
+`add-hook` adds `bot-sessions check` to the repository's pre-commit hook, in the folder Git runs hooks from. A commit then fails when `AGENTS.md` differs from the shared rules. On a machine without bot-sessions, the hook prints a warning and lets the commit through.
+
+```console
+$ bot-sessions add-hook
+created .git/hooks/pre-commit
+```
+
+If a `sh` or `bash` pre-commit hook exists, `add-hook` adds the check to its top and keeps the hook's own commands. It refuses a hook in any other language. Add the check to that hook by hand.
+
+A second run changes nothing:
+
+```console
+$ bot-sessions add-hook
+.git/hooks/pre-commit already runs bot-sessions check; nothing changed
+```
+
+### Hook managers
+
+A repository that uses a hook manager runs the check from the manager's configuration instead of `add-hook`. Each setup runs the same command as the hook.
+
+With [husky](https://typicode.github.io/husky/), add this line to `.husky/pre-commit`:
+
+```sh
+if command -v bot-sessions >/dev/null 2>&1; then bot-sessions check || exit 1; else echo "bot-sessions is not installed; skipping bot-sessions check" >&2; fi
+```
+
+With [pre-commit](https://pre-commit.com/), add a local hook to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: bot-sessions
+        name: bot-sessions check
+        language: system
+        entry: sh -c 'if command -v bot-sessions >/dev/null 2>&1; then bot-sessions check || exit 1; else echo "bot-sessions is not installed; skipping bot-sessions check" >&2; fi'
+        pass_filenames: false
+        always_run: true
+```
+
+With [lefthook](https://lefthook.dev/), add a command to `lefthook.yml`:
+
+```yaml
+pre-commit:
+  commands:
+    bot-sessions:
+      run: if command -v bot-sessions >/dev/null 2>&1; then bot-sessions check || exit 1; else echo "bot-sessions is not installed; skipping bot-sessions check" >&2; fi
+```
+
 ## License
 
 bot-sessions uses the [MIT License](LICENSE).
