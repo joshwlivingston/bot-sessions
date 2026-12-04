@@ -147,19 +147,22 @@ func TestInstallRejectsChecksumMismatch(t *testing.T) {
 }
 
 func TestInstallWithoutRelease(t *testing.T) {
-	srv := emptyReleaseServer(t)
-	_, stderr, err := runInstall(t, srv, filepath.Join(t.TempDir(), "bin"))
-	if err == nil {
-		t.Fatal("install succeeded, want an error")
-	}
-	if want := "bot-sessions install: no release found at " + srv.URL + "/releases"; !strings.Contains(stderr, want) {
-		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+	notFound := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(notFound.Close)
+	for _, srv := range []*httptest.Server{emptyReleaseServer(t), notFound} {
+		_, stderr, err := runInstall(t, srv, filepath.Join(t.TempDir(), "bin"))
+		if err == nil {
+			t.Fatal("install succeeded, want an error")
+		}
+		if want := "bot-sessions install: no release found at " + srv.URL + "/releases\n"; strings.ReplaceAll(stderr, "\r\n", "\n") != want {
+			t.Errorf("stderr = %q, want %q", stderr, want)
+		}
 	}
 }
 
 func TestInstallUnreachable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
-	t.Cleanup(srv.Close)
+	srv.Close()
 	_, stderr, err := runInstall(t, srv, filepath.Join(t.TempDir(), "bin"))
 	if err == nil {
 		t.Fatal("install succeeded, want an error")
