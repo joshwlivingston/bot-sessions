@@ -68,7 +68,7 @@ N is the issue's number on GitHub.
     - The plan refers to #N. It never rewrites #N.
     - Change nothing in the repository. Don't create a worktree, branch or commit, and don't edit code or docs. In the repository, the plan file is the only file written.
     - A GitHub change, such as filing a new issue or editing another one, waits for approval of its exact text. See [Who does what](#who-does-what). Don't create a new label.
-    - After the maintainer approves, save the plan as `{planFile}` in the main worktree, the first path that `git worktree list` prints. See [Implementation plans](#implementation-plans). `{planDir}` is gitignored.
+    - After the maintainer approves, save the plan as `{planFile}` in the main worktree, the first folder that `git worktree list` prints. A session in a linked worktree saves it there too. See [Implementation plans](#implementation-plans). `{planDir}` is gitignored.
     - Stop at the approved plan.
 3. The execute step is a new session, started with `execute N`.
     - Read `{planFile}` in the main worktree and #N. If the plan file is missing, say so and stop. Don't plan in the execute session.
@@ -110,6 +110,9 @@ The agent writes issues and pull requests. The maintainer pushes and merges.
     - If the token can't write, hand over the exact command.
 - Setting a blocker or a parent, moving an issue to the top level, and reopening an issue each need approval, as a close does. Name both issues first.
 - The maintainer runs `git push` and `gh pr merge`. Hand over the exact command. Ask what it printed. Push only when the maintainer asks.
+- A handed-over command works from any folder and branch.
+    - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.claude\worktrees\x push -u origin feat/csv-export`.
+    - A gh command names the repository with `--repo`, and the PR or issue number when the command acts on one, e.g. `gh pr merge 12 --repo owner/app --squash`.
 
 ## Issues, plans, PRs and commits
 
@@ -134,7 +137,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 ### Implementation plans
 
 - Write the plan after the issue, in its own session. Reference the issue number. Don't restate the issue.
-- Save the plan as `{planFile}`. The executing session looks only there.
+- Save the plan as `{planFile}` in the main worktree. The executing session looks only there.
 - Order the steps. Each step is one logical unit and gets one commit. Each step says how it's verified.
 - The last step writes the final title and body of the PR that closes #N and marks it ready for review.
 

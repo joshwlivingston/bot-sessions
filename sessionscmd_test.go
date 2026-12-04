@@ -42,7 +42,7 @@ func TestSessionsCommand(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	assertGolden(t, "sessions-table", strings.ReplaceAll(stdout, elsewhere, "<elsewhere>"))
+	assertGolden(t, "sessions-table", strings.ReplaceAll(stdout, filepath.ToSlash(elsewhere), "<elsewhere>"))
 }
 
 func TestSessionsCommandWithoutGitHub(t *testing.T) {

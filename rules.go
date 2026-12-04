@@ -1,15 +1,39 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 	"strings"
 )
 
 //go:embed rules.md
 var embeddedRules string
+
+//go:embed rules
+var rulesFolder embed.FS
+
+// rulesHistory holds rules.md as each release shipped it, named <version>.md.
+// Tests replace it.
+var rulesHistory = func() fs.FS {
+	sub, err := fs.Sub(rulesFolder, "rules")
+	if err != nil {
+		panic(err)
+	}
+	return sub
+}()
+
+// storedRules returns the shared rules that version shipped with, before
+// rendering.
+func storedRules(version string) (string, bool) {
+	data, err := fs.ReadFile(rulesHistory, version+".md")
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
+}
 
 const (
 	beginMarkerPrefix = "<!-- bot-sessions:begin version="
@@ -59,6 +83,22 @@ type rulesSpan struct {
 }
 
 var errNoRulesBlock = errors.New("no bot-sessions rules block")
+
+const conflictMarker = "<<<<<<<"
+
+// conflictLines returns the line number in text of each line in the block
+// that starts a merge conflict.
+func conflictLines(text string, span rulesSpan) []int {
+	var lines []int
+	// The body starts on the line after the begin marker.
+	first := strings.Count(text[:span.Start], "\n") + 2
+	for i, line := range strings.Split(span.Body, "\n") {
+		if strings.HasPrefix(line, conflictMarker) {
+			lines = append(lines, first+i)
+		}
+	}
+	return lines
+}
 
 func findRulesBlock(text string) (rulesSpan, error) {
 	start := strings.Index(text, beginMarkerPrefix)

@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"time"
 )
 
 func init() {
@@ -332,9 +331,6 @@ func addWorktree(root string, s session, base string) error {
 	return err
 }
 
-// now is a variable so tests can fix the time.
-var now = time.Now
-
 // tmuxSession is the detached session that holds the windows when start runs
 // outside tmux.
 const tmuxSession = "bot-sessions"
@@ -358,8 +354,9 @@ func tmuxCommands(self string, sessions []session, target string, create bool) [
 	return argvs
 }
 
-// plannedSessions picks each issue's mode: execute when its plan file exists,
-// plan when it is missing, and mode for every issue when mode is set.
+// plannedSessions picks each issue's mode: execute when its plan file exists
+// in root, the main worktree, plan when it is missing, and mode for every
+// issue when mode is set. Each session opens in its own worktree under root.
 func plannedSessions(root string, cfg Config, issues []int, mode string) ([]session, error) {
 	repo := filepath.Base(root)
 	var sessions []session

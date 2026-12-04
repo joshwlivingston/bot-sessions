@@ -87,11 +87,3 @@ func processState(r sessionRecord) string {
 		return "ended"
 	}
 }
-
-// displayPath shows a worktree inside the main worktree relative to it.
-func displayPath(root, path string) string {
-	if rel, err := filepath.Rel(root, path); err == nil && within(root, path) {
-		return filepath.ToSlash(rel)
-	}
-	return path
-}

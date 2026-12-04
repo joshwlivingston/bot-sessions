@@ -18,6 +18,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Check the stored rules
+        run: |
+          stored="rules/${GITHUB_REF_NAME}.md"
+          if ! cmp -s rules.md "$stored"; then
+            echo "::error::$stored is missing or differs from rules.md. Copy rules.md to $stored, commit it and tag again."
+            exit 1
+          fi
       - uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"
