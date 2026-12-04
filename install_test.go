@@ -160,6 +160,20 @@ func TestInstallWithoutRelease(t *testing.T) {
 	}
 }
 
+func TestInstallReportsHTTPError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+	_, stderr, err := runInstall(t, srv, filepath.Join(t.TempDir(), "bin"))
+	if err == nil {
+		t.Fatal("install succeeded, want an error")
+	}
+	if want := "bot-sessions install: " + srv.URL + "/releases/latest returned HTTP 503\n"; strings.ReplaceAll(stderr, "\r\n", "\n") != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
 func TestInstallUnreachable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()

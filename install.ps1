@@ -32,7 +32,11 @@
         try {
             $response = Invoke-WebRequest -UseBasicParsing -Uri "$releases/latest"
         } catch {
-            if ($_.Exception.Response) { Stop-Install "no release found at $releases" }
+            if ($_.Exception.Response) {
+                $code = [int]$_.Exception.Response.StatusCode
+                if ($code -eq 404) { Stop-Install "no release found at $releases" }
+                Stop-Install "$releases/latest returned HTTP $code"
+            }
             Stop-Install "could not reach $releases/latest: $($_.Exception.Message)"
         }
         if ($response.BaseResponse.ResponseUri) {

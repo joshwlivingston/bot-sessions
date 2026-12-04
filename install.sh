@@ -24,9 +24,15 @@ aarch64 | arm64) arch=arm64 ;;
 *) fail "unsupported architecture: $(uname -m)" ;;
 esac
 
-# GitHub redirects <releases>/latest to <releases>/tag/<tag>. Without -f, an
-# HTTP error leaves the URL without /tag/ and reports a missing release.
-url=$(curl -sSL -o /dev/null -w '%{url_effective}' "$releases/latest") || fail "could not reach $releases/latest"
+# GitHub redirects <releases>/latest to <releases>/tag/<tag>. Without -f, curl
+# succeeds on an HTTP error and prints its status code.
+out=$(curl -sSL -o /dev/null -w '%{http_code} %{url_effective}' "$releases/latest") || fail "could not reach $releases/latest"
+code=${out%% *}
+url=${out#* }
+case "$code" in
+2?? | 404) ;;
+*) fail "$releases/latest returned HTTP $code" ;;
+esac
 case "$url" in
 */tag/*) tag=${url##*/tag/} ;;
 *) fail "no release found at $releases" ;;
