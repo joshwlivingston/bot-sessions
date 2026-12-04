@@ -1,6 +1,6 @@
 # bot-sessions
 
-bot-sessions runs each GitHub issue through three Claude Code sessions: one files the issue, one plans it, and one builds it.
+bot-sessions adds shared agent rules to `AGENTS.md` and runs each GitHub issue through separate Claude Code sessions: issue, plan and execute.
 
 ## 1. Install
 
@@ -30,6 +30,8 @@ git add .bot-sessions.json AGENTS.md
 git commit -m "chore: add bot-sessions"
 ```
 
+Keep your own rules outside the `bot-sessions:begin` and `bot-sessions:end` comments in `AGENTS.md`.
+
 ## 3. Work an issue
 
 | You do | What happens |
@@ -38,7 +40,7 @@ git commit -m "chore: add bot-sessions"
 | `bot-sessions status` | Lists the issues that can start. |
 | `bot-sessions start N` | A plan session opens for issue N. Approve the plan. |
 | `bot-sessions start N` | An execute session opens. Push the branch when the agent asks. |
-| Merge the pull request | The issue closes. |
+| Push the remaining commits and merge the pull request | The issue closes. |
 
 Each session starts fresh and reads only the issue, the plan and Git. See [Issue, plan, execute](rules.md#issue-plan-execute).
 
