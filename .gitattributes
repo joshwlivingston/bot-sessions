@@ -1,0 +1,2 @@
+# Snapshots compare exact bytes, and some hold CRLF on purpose.
+testdata/*.golden -text
