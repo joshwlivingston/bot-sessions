@@ -112,7 +112,7 @@ func TestCheckPlanFileChangedAndRuleEdited(t *testing.T) {
 func TestCheckPlanPathInProjectSection(t *testing.T) {
 	dir := newRepo(t)
 	runInitOK(t)
-	editAgents(t, dir, "Rules for this repository go here.\n",
+	editAgents(t, dir, "Rules for this repository go in this section.\n",
 		"Read `docs/N.md` first. `DESIGN.md` and `plans/N.md` are fine.\n")
 	code, _, stderr := runCheckCode(t)
 	if code != 1 {

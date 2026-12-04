@@ -76,7 +76,7 @@ func adopt() ([]string, error) {
 
 const agentsFile = "AGENTS.md"
 
-const projectSection = "## This project\n\nRules for this repository go here.\n"
+const projectSection = "## This project\n\nRules for this repository go in this section.\n"
 
 // agentsWrite returns nil when AGENTS.md already has a rules block. Updating
 // an existing block is the sync command's job.
