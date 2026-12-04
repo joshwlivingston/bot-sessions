@@ -84,6 +84,22 @@ type rulesSpan struct {
 
 var errNoRulesBlock = errors.New("no bot-sessions rules block")
 
+const conflictMarker = "<<<<<<<"
+
+// conflictLines returns the line number in text of each line in the block
+// that starts a merge conflict.
+func conflictLines(text string, span rulesSpan) []int {
+	var lines []int
+	// The body starts on the line after the begin marker.
+	first := strings.Count(text[:span.Start], "\n") + 2
+	for i, line := range strings.Split(span.Body, "\n") {
+		if strings.HasPrefix(line, conflictMarker) {
+			lines = append(lines, first+i)
+		}
+	}
+	return lines
+}
+
 func findRulesBlock(text string) (rulesSpan, error) {
 	start := strings.Index(text, beginMarkerPrefix)
 	if start < 0 {

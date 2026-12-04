@@ -86,7 +86,7 @@ The shared rules split each issue into three Claude Code sessions. Each session 
 
 ## Check a repository on every commit and in CI
 
-[`check`](#check) fails when `AGENTS.md` differs from the shared rules of the installed version.
+[`check`](#check) fails when `AGENTS.md` names a plan file path other than `planFile`, or when its rules block holds an unresolved conflict.
 
 ### On every commit
 
@@ -147,7 +147,7 @@ Each command works from any folder inside a Git repository and acts on the whole
 
 ### add-hook
 
-`add-hook` adds `bot-sessions check` to the repository's pre-commit hook, in the folder Git runs hooks from. A commit then fails when `AGENTS.md` differs from the shared rules. On a machine without bot-sessions, the hook prints a warning and lets the commit through.
+`add-hook` adds `bot-sessions check` to the repository's pre-commit hook, in the folder Git runs hooks from. A commit then fails when `check` fails. On a machine without bot-sessions, the hook prints a warning and lets the commit through.
 
 If a `sh` or `bash` pre-commit hook exists, `add-hook` adds the check to its top and keeps the hook's own commands. It refuses a hook in any other language. Add the check to that hook by hand. It also refuses a hook that isn't executable, because Git skips that hook.
 
@@ -167,11 +167,16 @@ If a `sh` or `bash` pre-commit hook exists, `add-hook` adds the check to its top
 
 ### check
 
-`check` exits with status 1 when `AGENTS.md` differs from the shared rules, and prints each difference with its line number:
+`check` exits with status 1 when `AGENTS.md` has a problem, and prints each problem with its line number. It reports two kinds of problem:
+
+- A plan file path in `AGENTS.md` differs from `planFile` in `.bot-sessions.json`.
+- The rules block has a conflict that `sync` left unresolved.
+
+Local edits to the rules pass `check`.
 
 ```console
 $ bot-sessions check
-AGENTS.md:10: the rules block (version v0.2.0) differs from the bot-sessions v0.2.0 rules: found "- Be brief. Put the point first. Cut filler, hedging and preamble.", want "- Be concise. Put the point first. Cut filler, hedging and preamble."; run bot-sessions sync
+AGENTS.md:10: the rules block has an unresolved conflict; resolve it and remove the conflict markers
 ```
 
 ### doctor

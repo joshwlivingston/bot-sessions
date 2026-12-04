@@ -37,48 +37,31 @@ func TestCheckAfterInit(t *testing.T) {
 	assertGolden(t, "check-ok", stdout)
 }
 
-func TestCheckRulesDiffer(t *testing.T) {
+func TestCheckPassesWithLocalEdits(t *testing.T) {
 	dir := newRepo(t)
 	runInitOK(t)
-	editAgents(t, dir, "version=dev", "version=v0.9.0")
 	editAgents(t, dir, "- Be concise.", "- Be brief.")
+	code, stdout, stderr := runCheckCode(t)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	assertGolden(t, "check-ok", stdout)
+}
+
+func TestCheckConflictMarkers(t *testing.T) {
+	dir := newRepo(t)
+	runInitOK(t)
+	editAgents(t, dir, "- Be concise. Put the point first. Cut filler, hedging and preamble.\n",
+		"<<<<<<< AGENTS.md\n- Be brief.\n=======\n- Be concise.\n>>>>>>> v0.3.0\n")
+	editAgents(t, dir, "- Report only what you changed.\n",
+		"<<<<<<< AGENTS.md\n- Report everything.\n=======\n- Report only what you changed.\n>>>>>>> v0.3.0\n")
 	code, stdout, stderr := runCheckCode(t)
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
-	assertGolden(t, "check-rules-differ", stderr)
+	assertGolden(t, "check-conflicts", stderr)
 	if stdout != "" {
 		t.Errorf("stdout = %q, want empty", stdout)
-	}
-}
-
-func TestCheckRulesDifferAtEnd(t *testing.T) {
-	const last = "- Report only what you changed.\n"
-	tests := []struct {
-		name, old, new string
-		// linesBeforeMarker is how far above the end marker the reported line is.
-		linesBeforeMarker int
-		want              string
-	}{
-		{"extra blank line", last + endMarker, last + "\n" + endMarker, 1, `AGENTS.md:%d: the rules block (version dev) differs from the bot-sessions dev rules: found "", want the end of the block; run bot-sessions sync`},
-		{"missing last line", last + endMarker, endMarker, 0, `AGENTS.md:%d: the rules block (version dev) differs from the bot-sessions dev rules: found the end of the block, want "- Report only what you changed."; run bot-sessions sync`},
-		{"marker on the last line", last + endMarker, strings.TrimSuffix(last, "\n") + endMarker, 0, `AGENTS.md:%d: the rules block (version dev) differs from the bot-sessions dev rules: the end marker is not on its own line; run bot-sessions sync`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := newRepo(t)
-			runInitOK(t)
-			editAgents(t, dir, tt.old, tt.new)
-			text := readFile(t, filepath.Join(dir, agentsFile))
-			line := strings.Count(text[:strings.Index(text, endMarker)], "\n") + 1 - tt.linesBeforeMarker
-			code, _, stderr := runCheckCode(t)
-			if code != 1 {
-				t.Fatalf("exit code = %d, want 1", code)
-			}
-			if want := fmt.Sprintf(tt.want, line) + "\n"; stderr != want {
-				t.Errorf("stderr = %q, want %q", stderr, want)
-			}
-		})
 	}
 }
 
@@ -102,11 +85,7 @@ func TestCheckPlanFileChangedAndRuleEdited(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
-	lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
-	last := lines[len(lines)-1]
-	if len(lines) != 5 || !strings.Contains(last, `found "- Report everything."`) {
-		t.Errorf("stderr = %q, want four plan path problems and the edited rule", stderr)
-	}
+	assertGolden(t, "check-plan-file-changed", stderr)
 }
 
 func TestCheckPlanPathInProjectSection(t *testing.T) {
