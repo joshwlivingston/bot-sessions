@@ -83,6 +83,20 @@ func TestInitFromSubfolderWritesAtRoot(t *testing.T) {
 	}
 }
 
+func TestInitRejectsArguments(t *testing.T) {
+	dir := newRepo(t)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"init", "extra"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	if got, want := stderr.String(), "bot-sessions init: unexpected argument \"extra\"\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil {
+		t.Errorf("config written despite the error")
+	}
+}
+
 func TestInitOutsideRepository(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
