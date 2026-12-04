@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -96,62 +95,22 @@ func loadSessions() ([]sessionRecord, error) {
 	return readSessions(dir)
 }
 
-// lockSessions takes the lock by creating the lock file, which fails while
-// another process holds it. The file holds the holder's PID, so a lock left
-// by a process that died is taken over.
+// lockSessions waits for the lock file's lock. The file stays in place, and
+// the system frees the lock when its holder exits, so a crash never leaves
+// the records locked.
 func lockSessions(dir string) (func(), error) {
 	path := filepath.Join(dir, sessionsLock)
 	deadline := time.Now().Add(lockTimeout)
 	for {
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-		if err == nil {
-			_, err = fmt.Fprint(f, os.Getpid())
-			if cerr := f.Close(); err == nil {
-				err = cerr
-			}
-			if err != nil {
-				os.Remove(path)
-				return nil, err
-			}
-			return func() { os.Remove(path) }, nil
-		}
-		// Windows denies access to a lock file whose holder is still deleting it.
-		busy := errors.Is(err, fs.ErrPermission)
-		if !busy && !errors.Is(err, fs.ErrExist) {
-			return nil, err
-		}
-		if !busy && stale(path) {
-			os.Remove(path)
-			continue
+		unlock, busy, err := tryLock(path)
+		if !busy {
+			return unlock, err
 		}
 		if time.Now().After(deadline) {
-			if busy {
-				return nil, err
-			}
-			return nil, fmt.Errorf("%s is still locked after %s; if no bot-sessions command is running, delete it", path, lockTimeout)
+			return nil, fmt.Errorf("%s is still locked after %s by another bot-sessions command", path, lockTimeout)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-}
-
-// staleLockAge is the age after which lockSessions checks the lock's holder.
-// Reading a younger lock could keep its holder from deleting it, because
-// Windows refuses to delete a file that another process has open.
-const staleLockAge = 2 * time.Second
-
-// stale reports whether the lock file is old and names a process that has
-// ended.
-func stale(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil || time.Since(info.ModTime()) < staleLockAge {
-		return false
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	pid, err := strconv.Atoi(string(data))
-	return err == nil && !processAlive(pid, time.Time{})
 }
 
 func readSessions(dir string) ([]sessionRecord, error) {

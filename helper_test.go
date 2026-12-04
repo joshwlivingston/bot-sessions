@@ -24,6 +24,13 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Println(child.Process.Pid)
 		time.Sleep(time.Minute)
+	case "lock":
+		if _, busy, err := tryLock(os.Args[1]); err != nil || busy {
+			fmt.Fprintln(os.Stderr, "lock:", busy, err)
+			os.Exit(1)
+		}
+		fmt.Println("locked")
+		time.Sleep(time.Minute)
 	}
 	os.Exit(0)
 }
