@@ -4,3 +4,4 @@ ISSUE  MODE     ISSUE STATE  PROCESS   WORKTREE
 #16    plan     open         starting  .claude/worktrees/issue-16
 #18    execute  unknown      ended     .claude/worktrees/issue-18
 #20    plan     open         running   <elsewhere>
+#22    plan     closed       closing   .claude/worktrees/issue-22

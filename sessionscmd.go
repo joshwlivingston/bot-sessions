@@ -27,14 +27,14 @@ func runSessions(args []string, stdout, stderr io.Writer) int {
 	if !preflight("sessions", stderr) {
 		return 1
 	}
-	if err := showSessions(stdout); err != nil {
+	if err := showSessions(stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions sessions: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func showSessions(stdout io.Writer) error {
+func showSessions(stdout, stderr io.Writer) error {
 	worktrees, err := worktreePaths()
 	if err != nil {
 		return err
@@ -43,9 +43,10 @@ func showSessions(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// The records are local, so the table prints without GitHub.
 	states, err := issueStates(records)
 	if err != nil {
-		return err
+		fmt.Fprintf(stderr, "bot-sessions sessions: issue states are unknown: %v\n", err)
 	}
 	writeSessionsTable(stdout, filepath.FromSlash(worktrees[0]), records, states)
 	return nil
@@ -76,6 +77,8 @@ func writeSessionsTable(w io.Writer, root string, records []sessionRecord, state
 
 func processState(r sessionRecord) string {
 	switch {
+	case r.closing():
+		return "closing"
 	case r.WrapperPID == 0 && time.Since(r.Started) < startGrace:
 		return "starting"
 	case sessionRunning(r):
