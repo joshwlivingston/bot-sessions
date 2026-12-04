@@ -109,7 +109,7 @@ bot-sessions runs tools it doesn't install: Git, the GitHub CLI (`gh`), roborev,
 
 ```console
 $ bot-sessions doctor
-git (used by add-ci, check, init, start, sync): git version 2.49.0
+git (used by add-ci, add-hook, check, init, start, sync): git version 2.49.0
 gh (used by start): gh version 2.86.0 (2026-01-21), signed in
 roborev (used by start): roborev v0.69.0, reviews this repository
 claude (used by start): 2.1.332 (Claude Code)
@@ -120,11 +120,62 @@ tmux (used by start): tmux 3.5a
 
 ```console
 $ bot-sessions doctor
-git (used by add-ci, check, init, start, sync): git version 2.49.0
+git (used by add-ci, add-hook, check, init, start, sync): git version 2.49.0
 gh (used by start): gh version 2.86.0 (2026-01-21); gh is signed out; run: gh auth login
 roborev (used by start): roborev v0.69.0; roborev does not review this repository; run: roborev init
 claude (used by start): claude is not installed; install it with: curl -fsSL https://claude.ai/install.sh | bash
 tmux (used by start): tmux 3.5a
+```
+
+### add-hook
+
+`add-hook` adds `bot-sessions check` to the repository's pre-commit hook, in the folder Git runs hooks from. A commit then fails when `AGENTS.md` differs from the shared rules. On a machine without bot-sessions, the hook prints a warning and lets the commit through.
+
+```console
+$ bot-sessions add-hook
+created .git/hooks/pre-commit
+```
+
+If a `sh` or `bash` pre-commit hook exists, `add-hook` adds the check to its top and keeps the hook's own commands. It refuses a hook in any other language. Add the check to that hook by hand. It also refuses a hook that isn't executable, because Git skips that hook.
+
+A second run changes nothing:
+
+```console
+$ bot-sessions add-hook
+.git/hooks/pre-commit already runs bot-sessions check; nothing changed
+```
+
+### Hook managers
+
+A repository that uses a hook manager runs the check from the manager's configuration instead of `add-hook`. Each setup runs the same command as the hook.
+
+With [husky](https://typicode.github.io/husky/), add this line to `.husky/pre-commit`:
+
+```sh
+if command -v bot-sessions >/dev/null 2>&1; then bot-sessions check || exit 1; else echo "bot-sessions is not installed; skipping bot-sessions check" >&2; fi
+```
+
+With [pre-commit](https://pre-commit.com/), add a local hook to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: bot-sessions
+        name: bot-sessions check
+        language: system
+        entry: sh -c 'if command -v bot-sessions >/dev/null 2>&1; then bot-sessions check || exit 1; else echo "bot-sessions is not installed; skipping bot-sessions check" >&2; fi'
+        pass_filenames: false
+        always_run: true
+```
+
+With [lefthook](https://lefthook.dev/), add a command to `lefthook.yml`:
+
+```yaml
+pre-commit:
+  commands:
+    bot-sessions:
+      run: if command -v bot-sessions >/dev/null 2>&1; then bot-sessions check || exit 1; else echo "bot-sessions is not installed; skipping bot-sessions check" >&2; fi
 ```
 
 ## License

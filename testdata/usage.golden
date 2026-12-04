@@ -2,6 +2,7 @@ usage: bot-sessions <command>
 
 commands:
   add-ci   add a GitHub Actions workflow that runs bot-sessions check
+  add-hook add bot-sessions check to the repository's pre-commit hook
   init     adopt the current Git repository
   check    check that AGENTS.md matches the shared rules
   doctor   report the tools each command needs and how to fix them

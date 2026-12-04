@@ -2,3 +2,5 @@
 /.roborev/
 plans/
 /dist/
+/bot-sessions
+/bot-sessions.exe
