@@ -1,5 +1,5 @@
-git (used by add-ci, check, init, start, sync): git 1.0
-gh (used by start): gh 1.0, signed in
+git (used by add-ci, check, init, prune, start, sync): git 1.0
+gh (used by prune, start): gh 1.0, signed in
 roborev (used by start): roborev 1.0, reviews this repository
 claude (used by start): claude 1.0
 tmux (used by start): tmux 1.0

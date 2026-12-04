@@ -1,5 +1,5 @@
-git (used by add-ci, check, init, start, sync): git is not installed; install it with: brew install git
-gh (used by start): gh 1.0; gh is signed out; run: gh auth login
+git (used by add-ci, check, init, prune, start, sync): git is not installed; install it with: brew install git
+gh (used by prune, start): gh 1.0; gh is signed out; run: gh auth login
 roborev (used by start): roborev 1.0, repository not checked because git is not installed
 claude (used by start): claude is not installed; install it with: curl -fsSL https://claude.ai/install.sh | bash
 tmux (used by start): tmux 1.0
