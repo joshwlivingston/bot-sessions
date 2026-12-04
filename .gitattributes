@@ -1,4 +1,2 @@
 # Snapshots compare exact bytes, and some hold CRLF on purpose.
 testdata/*.golden -text
-# sh rejects CRLF line endings in the embedded hook.
-templates/pre-commit text eol=lf

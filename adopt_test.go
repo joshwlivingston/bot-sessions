@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,6 +57,28 @@ func TestInitWritesConfig(t *testing.T) {
 	}
 }
 
+func TestInitOutputSnapshot(t *testing.T) {
+	newRepo(t)
+	assertGolden(t, "init-output", runInitOK(t))
+}
+
+func TestInitLeavesHooksAlone(t *testing.T) {
+	dir := newRepo(t)
+	git(t, dir, "config", "core.hooksPath", ".husky/_")
+	hook := filepath.Join(dir, ".git", "hooks", "pre-commit")
+	writeFile(t, hook, "#!/bin/sh\necho mine\n")
+	runInitOK(t)
+	if got := strings.TrimSpace(git(t, dir, "config", "core.hooksPath")); got != ".husky/_" {
+		t.Errorf("core.hooksPath = %q, want .husky/_", got)
+	}
+	if got := readFile(t, hook); got != "#!/bin/sh\necho mine\n" {
+		t.Errorf("pre-commit hook changed: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".githooks")); err == nil {
+		t.Errorf(".githooks created")
+	}
+}
+
 func TestInitKeepsExistingConfig(t *testing.T) {
 	dir := newRepo(t)
 	custom := "{\n  \"planPrompt\": \"/plan {n}\"\n}\n"
@@ -88,7 +111,7 @@ func TestInitTwiceChangesNothing(t *testing.T) {
 	dir := newRepo(t)
 	writeFile(t, filepath.Join(dir, agentsFile), existingAgents)
 	runInitOK(t)
-	files := []string{configFile, agentsFile, ".githooks/pre-commit", ".git/config"}
+	files := []string{configFile, agentsFile}
 	type state struct {
 		data    string
 		modTime time.Time
