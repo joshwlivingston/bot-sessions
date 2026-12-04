@@ -189,7 +189,7 @@ Before presenting an issue, incidental ones included:
 Before starting:
 
 1. `git status` shows a clean tree on `main`.
-2. A search with `gh issue list --search "<keywords>"` comes back empty.
+2. A search with `gh issue list --search "<keywords>"` shows that the work lacks an issue.
 3. roborev reviews this repository. If it doesn't, stop and tell the maintainer. Other reviews can't replace it.
 
 Before opening a PR:
