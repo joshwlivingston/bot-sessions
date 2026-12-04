@@ -236,14 +236,9 @@ func projectSlug(dir string) string {
 // in one of the worktrees with the execute prompt. A transcript that fails
 // to read is skipped, because sessions only add to what GitHub shows.
 func executeSessions(worktrees []string, executePrompt string) (map[int]bool, error) {
-	if !strings.Contains(executePrompt, "{n}") {
-		return nil, fmt.Errorf("%s: executePrompt %q does not contain {n}", configFile, executePrompt)
-	}
+	// loadConfig requires {n} in executePrompt.
 	pattern := strings.ReplaceAll(regexp.QuoteMeta(executePrompt), `\{n\}`, `(\d+)`)
-	promptRE, err := regexp.Compile("^" + pattern + "$")
-	if err != nil {
-		return nil, fmt.Errorf("executePrompt %q: %v", executePrompt, err)
-	}
+	promptRE := regexp.MustCompile("^" + pattern + "$")
 	projects := claudeProjectsDir()
 	if projects == "" {
 		return nil, nil
