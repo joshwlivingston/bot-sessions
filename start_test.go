@@ -320,6 +320,72 @@ func newStartWorktree(t *testing.T) (string, string, *[][]string) {
 	return filepath.FromSlash(worktrees[0]), filepath.FromSlash(worktrees[1]), argvs
 }
 
+// newBareLayout is a bare clone of an adopted repository, with a worktree on
+// main and a second worktree on another branch, the working directory. It
+// returns both worktrees as Git prints them and the commands that start
+// records, as fakeStart does.
+func newBareLayout(t *testing.T) (string, string, *[][]string) {
+	t.Helper()
+	src := newRepo(t)
+	runInitOK(t)
+	origin := addOrigin(t, src)
+	argvs := fakeStart(t, "windows")
+	bare := filepath.Join(t.TempDir(), "repo.git")
+	git(t, src, "clone", "-q", "--bare", origin, bare)
+	git(t, bare, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	writeRoborevHook(t, filepath.Join(bare, "hooks"))
+	mainWT := filepath.Join(filepath.Dir(bare), "main")
+	other := filepath.Join(filepath.Dir(bare), "other")
+	git(t, bare, "worktree", "add", "-q", mainWT, "main")
+	git(t, bare, "worktree", "add", "-q", "-b", "feature", other)
+	t.Chdir(other)
+	return strings.TrimSpace(git(t, mainWT, "rev-parse", "--show-toplevel")),
+		strings.TrimSpace(git(t, other, "rev-parse", "--show-toplevel")), argvs
+}
+
+func TestWorktreePathsBareRepository(t *testing.T) {
+	mainWT, other, _ := newBareLayout(t)
+	got, err := worktreePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{mainWT, other}; !slices.Equal(got, want) {
+		t.Errorf("worktreePaths() = %q, want %q", got, want)
+	}
+}
+
+func TestWorktreePathsBareRepositoryWithoutDefaultBranch(t *testing.T) {
+	mainWT, other, _ := newBareLayout(t)
+	git(t, other, "worktree", "remove", mainWT)
+	got, err := worktreePaths()
+	if want := "bare repository: check out main in a worktree to hold the plan files"; err == nil || err.Error() != want {
+		t.Errorf("worktreePaths() = %q, %v, want error %q", got, err, want)
+	}
+}
+
+func TestStartBareRepositoryCreatesPlanFolder(t *testing.T) {
+	mainWT, other, argvs := newBareLayout(t)
+	code, stdout, stderr := runStartCode("14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	mainWT, other = filepath.FromSlash(mainWT), filepath.FromSlash(other)
+	if want := "created " + filepath.Join(mainWT, "plans") + ", added /plans/ to .gitignore\n"; !strings.HasPrefix(stdout, want) {
+		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	}
+	git(t, mainWT, "check-ignore", "-q", "plans/")
+	if _, err := os.Stat(filepath.Join(other, "plans")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("plans in the other worktree: err = %v, want it missing", err)
+	}
+	want := filepath.Join(mainWT, ".claude", "worktrees", "issue-14")
+	if len(*argvs) != 1 {
+		t.Fatalf("commands = %q, want one", *argvs)
+	}
+	if j := slices.Index((*argvs)[0], "-d"); j < 0 || (*argvs)[0][j+1] != want {
+		t.Errorf("argv = %q, want -d %s", (*argvs)[0], want)
+	}
+}
+
 func TestStartFromWorktreeExecutesMainPlan(t *testing.T) {
 	mainWT, wt, argvs := newStartWorktree(t)
 	if err := os.MkdirAll(filepath.Join(mainWT, "plans"), 0o755); err != nil {

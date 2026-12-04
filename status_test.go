@@ -302,6 +302,19 @@ func TestStatusCustomPlanFile(t *testing.T) {
 	}
 }
 
+func TestStatusBareRepository(t *testing.T) {
+	mainWT, _, _ := newBareLayout(t)
+	writeNested(t, filepath.Join(mainWT, "plans", "2.md"), "plan\n")
+	setRepo(t, []ghIssue{issue(2), issue(3)}, nil)
+	out := runStatusOK(t)
+	if got, want := statusLine(t, out, 2), "#2 Issue 2 planned"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
+	}
+	if got, want := statusLine(t, out, 3), "#3 Issue 3 unplanned"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
+	}
+}
+
 func TestStatusWaves(t *testing.T) {
 	setWavesRepo(t)
 	assertGolden(t, "status-waves", runStatusOK(t))
