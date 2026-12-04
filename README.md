@@ -136,6 +136,8 @@ $ bot-sessions add-hook
 created .git/hooks/pre-commit
 ```
 
+When `core.hooksPath` points to a folder the repository tracks, such as `.githooks`, `add-hook` records the new hook in Git's index as executable. Commit it with `git add` and `git commit`. Every clone then runs the hook, including when it was created on Windows.
+
 If a `sh` or `bash` pre-commit hook exists, `add-hook` adds the check to its top and keeps the hook's own commands. It refuses a hook in any other language. Add the check to that hook by hand. It also refuses a hook that isn't executable, because Git skips that hook.
 
 A second run changes nothing:

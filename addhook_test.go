@@ -147,7 +147,7 @@ func TestAddHookRefusesHookGitSkips(t *testing.T) {
 func TestAddHookUsesHooksPath(t *testing.T) {
 	dir := newRepo(t)
 	git(t, dir, "config", "core.hooksPath", "githooks")
-	if got, want := runAddHookOK(t), "created githooks/pre-commit\n"; got != want {
+	if got, want := runAddHookOK(t), "created githooks/pre-commit and marked it executable for Git\n"; got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "githooks", "pre-commit")); err != nil {
@@ -158,6 +158,57 @@ func TestAddHookUsesHooksPath(t *testing.T) {
 	}
 	if got := strings.TrimSpace(git(t, dir, "config", "core.hooksPath")); got != "githooks" {
 		t.Errorf("core.hooksPath = %q, want githooks", got)
+	}
+}
+
+// newTrackedHooksRepo reproduces Windows on any OS: Git ignores file modes,
+// and hooks live in a folder the repository tracks.
+func newTrackedHooksRepo(t *testing.T) string {
+	t.Helper()
+	dir := newRepo(t)
+	git(t, dir, "config", "core.fileMode", "false")
+	git(t, dir, "config", "core.hooksPath", "githooks")
+	return dir
+}
+
+func TestAddHookMarksTrackedHookExecutable(t *testing.T) {
+	dir := newTrackedHooksRepo(t)
+	if got, want := runAddHookOK(t), "created githooks/pre-commit and marked it executable for Git\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	git(t, dir, "add", "githooks/pre-commit")
+	if got := git(t, dir, "ls-files", "-s"); !strings.HasPrefix(got, "100755 ") {
+		t.Errorf("index = %q, want mode 100755", got)
+	}
+	if got, want := runAddHookOK(t), "githooks/pre-commit already runs bot-sessions check; nothing changed\n"; got != want {
+		t.Errorf("second run stdout = %q, want %q", got, want)
+	}
+	if got := git(t, dir, "ls-files", "-s"); !strings.HasPrefix(got, "100755 ") {
+		t.Errorf("index after second run = %q, want mode 100755", got)
+	}
+}
+
+func TestAddHookLeavesIndexForUntrackedHook(t *testing.T) {
+	dir := newRepo(t)
+	git(t, dir, "config", "core.fileMode", "false")
+	if got, want := runAddHookOK(t), "created .git/hooks/pre-commit\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	if got := git(t, dir, "ls-files", "-s"); got != "" {
+		t.Errorf("index = %q, want empty", got)
+	}
+}
+
+func TestAddHookLeavesIndexForIgnoredHook(t *testing.T) {
+	dir := newTrackedHooksRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("githooks/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := runAddHookOK(t), "created githooks/pre-commit\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	if got := git(t, dir, "ls-files", "-s"); got != "" {
+		t.Errorf("index = %q, want empty", got)
 	}
 }
 

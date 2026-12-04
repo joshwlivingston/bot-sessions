@@ -81,6 +81,13 @@ func installHook(root, path string) (string, error) {
 		if err := createFile(path, []byte("#!/bin/sh\n"+hookBlock), 0o755); err != nil {
 			return "", err
 		}
+		marked, err := markExecutable(root, path)
+		if err != nil {
+			return "", err
+		}
+		if marked {
+			return "created " + name + " and marked it executable for Git", nil
+		}
 		return "created " + name, nil
 	}
 	if err != nil {
@@ -119,6 +126,34 @@ func installHook(root, path string) (string, error) {
 		return "", err
 	}
 	return "added bot-sessions check to " + name, nil
+}
+
+// markExecutable records the executable bit in the index for a hook in a
+// folder the repository tracks. Without it, a hook committed from Windows or
+// with core.fileMode=false gets mode 100644, and Git skips it in every clone.
+// The entry is intent-to-add, so the hook's content is staged only when the
+// owner runs git add.
+func markExecutable(root, path string) (bool, error) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false, nil
+	}
+	rel = filepath.ToSlash(rel)
+	if strings.HasPrefix(rel, ".git/") {
+		return false, nil
+	}
+	err = exec.Command("git", "-C", root, "check-ignore", "-q", "--", rel).Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return false, nil
+	case !errors.As(err, &exit) || exit.ExitCode() != 1:
+		return false, fmt.Errorf("checking whether Git ignores %s: %v", rel, err)
+	}
+	if out, err := exec.Command("git", "-C", root, "add", "-N", "--chmod=+x", "--", rel).CombinedOutput(); err != nil {
+		return false, fmt.Errorf("marking %s executable for Git: %v: %s", rel, err, strings.TrimSpace(string(out)))
+	}
+	return true, nil
 }
 
 func isShellShebang(line string) bool {
