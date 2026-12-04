@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // setPages makes fetchRepo return one page per call, in order.
@@ -415,4 +418,115 @@ func TestStatusUnexpectedArgument(t *testing.T) {
 	if got, want := stderr.String(), "bot-sessions status: unexpected argument \"x\"\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
+}
+
+// setWatchClock fixes now at 15:04:05 and lets the watch loop refresh the
+// given number of times.
+func setWatchClock(t *testing.T, refreshes int) {
+	t.Helper()
+	oldNow, oldSleep := now, sleep
+	clock := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
+	now = func() time.Time { return clock }
+	sleep = func(ctx context.Context, d time.Duration) bool {
+		if refreshes == 0 {
+			return false
+		}
+		refreshes--
+		clock = clock.Add(d)
+		return true
+	}
+	t.Cleanup(func() { now, sleep = oldNow, oldSleep })
+}
+
+func repoPage(t *testing.T, issues ...ghIssue) []byte {
+	t.Helper()
+	var resp repoResponse
+	resp.Data.Repository.NameWithOwner = "o/r"
+	resp.Data.Repository.Issues.Nodes = issues
+	b, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestStatusWatchRefreshes(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN")))), repoPage(t, issue(2)))
+	setWatchClock(t, 1)
+	assertGolden(t, "status-watch", runStatusOK(t, "-watch"))
+}
+
+func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t, issue(1)))
+	inner := fetchRepo
+	calls := 0
+	fetchRepo = func(cursor string) ([]byte, error) {
+		calls++
+		if calls == 2 {
+			return nil, errors.New("gh api graphql: exit status 1: rate limited")
+		}
+		return inner(cursor)
+	}
+	setWatchClock(t, 1)
+	out := runStatusOK(t, "-watch", "-interval", "10s")
+	want := clearScreen + "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
+		"Ready now\n  #1  Issue 1  unplanned\n" +
+		"\nRefresh at 15:04:15 failed: gh api graphql: exit status 1: rate limited\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+func TestStatusWatchFirstFetchFails(t *testing.T) {
+	newRepo(t)
+	old := fetchRepo
+	fetchRepo = func(string) ([]byte, error) { return nil, errors.New("gh is not installed or not on PATH") }
+	t.Cleanup(func() { fetchRepo = old })
+	setProjects(t, t.TempDir())
+	setWatchClock(t, 0)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"status", "-watch"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if got, want := stderr.String(), "bot-sessions status: gh is not installed or not on PATH\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want it empty", stdout.String())
+	}
+}
+
+func TestStatusWatchFlagErrors(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-watch", "-md"}, "bot-sessions status: -watch can't be used with -md\n"},
+		{[]string{"-interval", "10s"}, "bot-sessions status: -interval needs -watch\n"},
+		{[]string{"-watch", "-interval", "0"}, "bot-sessions status: -interval must be more than 0, got 0s\n"},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			newRepo(t)
+			setRepo(t, []ghIssue{issue(1)}, nil)
+			setWatchClock(t, 0)
+			var stdout, stderr bytes.Buffer
+			if code := run(append([]string{"status"}, tt.args...), &stdout, &stderr); code != 2 {
+				t.Fatalf("exit code = %d, want 2", code)
+			}
+			if got := stderr.String(); got != tt.want {
+				t.Errorf("stderr = %q, want %q", got, tt.want)
+			}
+		})
+	}
+	t.Run("-watch", func(t *testing.T) {
+		newRepo(t)
+		setRepo(t, []ghIssue{issue(1)}, nil)
+		setWatchClock(t, 0)
+		if out := runStatusOK(t, "-watch"); !strings.HasPrefix(out, clearScreen+"Updated 15:04:05. Refreshes every 30s.") {
+			t.Errorf("output = %q", out)
+		}
+	})
 }

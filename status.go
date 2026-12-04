@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,12 +12,14 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -32,12 +35,32 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("bot-sessions status", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	md := flags.Bool("md", false, "print the view as Markdown")
+	watch := flags.Bool("watch", false, "keep the view open and refresh it")
+	interval := flags.Duration("interval", 30*time.Second, "time between refreshes with -watch")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	if flags.NArg() > 0 {
 		fmt.Fprintf(stderr, "bot-sessions status: unexpected argument %q\n", flags.Arg(0))
 		return 2
+	}
+	intervalSet := false
+	flags.Visit(func(f *flag.Flag) { intervalSet = intervalSet || f.Name == "interval" })
+	switch {
+	case *watch && *md:
+		fmt.Fprintln(stderr, "bot-sessions status: -watch can't be used with -md")
+		return 2
+	case intervalSet && !*watch:
+		fmt.Fprintln(stderr, "bot-sessions status: -interval needs -watch")
+		return 2
+	case *interval <= 0:
+		fmt.Fprintf(stderr, "bot-sessions status: -interval must be more than 0, got %v\n", *interval)
+		return 2
+	}
+	if *watch {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return watchStatus(ctx, stdout, stderr, *interval)
 	}
 	items, err := status()
 	if err != nil {
@@ -48,6 +71,52 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		writeMarkdown(stdout, items)
 	} else {
 		writeStatus(stdout, items)
+	}
+	return 0
+}
+
+// clearScreen moves the cursor home and clears the terminal.
+const clearScreen = "\x1b[H\x1b[2J"
+
+// now lets tests fix the clock.
+var now = time.Now
+
+// sleep waits for d and reports false if ctx ends first. Tests replace it.
+var sleep = func(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// watchStatus redraws the view every interval until ctx ends. After a failed
+// refresh, the last view stays on screen with the error under it.
+func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration) int {
+	items, err := status()
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
+		return 1
+	}
+	draw := func() {
+		// One write per frame keeps the screen from flickering.
+		var frame bytes.Buffer
+		fmt.Fprintf(&frame, "%sUpdated %s. Refreshes every %v. Press Ctrl+C to stop.\n\n", clearScreen, now().Format("15:04:05"), interval)
+		writeStatus(&frame, items)
+		stdout.Write(frame.Bytes())
+	}
+	draw()
+	for sleep(ctx, interval) {
+		next, err := status()
+		if err != nil {
+			fmt.Fprintf(stdout, "\nRefresh at %s failed: %v\n", now().Format("15:04:05"), err)
+			continue
+		}
+		items = next
+		draw()
 	}
 	return 0
 }
