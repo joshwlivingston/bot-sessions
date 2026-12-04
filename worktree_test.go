@@ -191,6 +191,39 @@ func TestStartKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
 	}
 }
 
+func TestStartAsksOnceBeforeClosingPlanSessions(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14", "16"); code != 0 {
+		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	var wrappers []int
+	for _, n := range []int{14, 16} {
+		pid, _ := startHelper(t, "sleep")
+		setWrapper(t, worktreeOf(t, n), pid, time.Now())
+		wrappers = append(wrappers, pid)
+		writeFile(t, filepath.Join(dir, "plans", strconv.Itoa(n)+".md"), "# Plan\n")
+	}
+	writeFile(t, filepath.Join(worktreeOf(t, 16), "notes.txt"), "draft\n")
+	setStdin(t, "y\n")
+
+	code, stdout, stderr := runStartCode("14", "16")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if n := strings.Count(stdout, "Remove it anyway?"); n != 1 {
+		t.Errorf("asked %d times, want once; stdout:\n%s", n, stdout)
+	}
+	for i, n := range []int{14, 16} {
+		if processAlive(wrappers[i], time.Time{}) {
+			t.Errorf("the plan session for %d still runs", n)
+		}
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 2 || records[0].Mode != "execute" || records[1].Mode != "execute" {
+		t.Errorf("records = %+v, %v, want two execute sessions", records, err)
+	}
+}
+
 func TestStartWithoutOrigin(t *testing.T) {
 	dir := newRepo(t)
 	runInitOK(t)

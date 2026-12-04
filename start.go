@@ -239,7 +239,8 @@ func within(dir, path string) bool {
 
 // closePlanSessions closes the plan sessions that execute sessions replace.
 // It asks about every worktree with unsaved work before it closes any, so a
-// no leaves every plan session running.
+// no to those questions leaves every plan session running. Work added after
+// the questions is asked about one session at a time.
 func closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) error {
 	confirm := newConfirm(stdin, stdout)
 	approved := map[string]bool{}
