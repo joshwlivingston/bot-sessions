@@ -147,7 +147,7 @@ created .github/workflows/bot-sessions.yml
 
 ## Commands
 
-Each command runs at the root of a Git repository.
+Each command works from any folder inside a Git repository and acts on the whole repository.
 
 ### add-ci
 
