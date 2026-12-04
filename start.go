@@ -148,8 +148,12 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 	defer func() {
 		// A worktree whose tab never opened would block the next start.
 		for _, s := range sessions[launched:created] {
-			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, io.Discard); cerr != nil {
+			removed, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, io.Discard)
+			switch {
+			case cerr != nil:
 				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
+			case !removed:
+				err = errors.Join(err, fmt.Errorf("%s stays; remove it with bot-sessions prune", s.dir))
 			}
 		}
 	}()
