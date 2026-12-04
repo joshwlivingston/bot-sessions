@@ -98,7 +98,7 @@ func TestAddHookRefusesOtherScripts(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("exit code = %d, want 1", code)
 		}
-		if want := "bot-sessions add-hook: .git/hooks/pre-commit is not a sh script; add the bot-sessions check to it by hand (see README)\n"; stderr != want {
+		if want := "bot-sessions add-hook: .git/hooks/pre-commit is not a sh script; add this line to it by hand:\nif command -v bot-sessions >/dev/null 2>&1; then bot-sessions check || exit 1; else echo \"bot-sessions is not installed; skipping bot-sessions check\" >&2; fi\n"; stderr != want {
 			t.Errorf("stderr = %q, want %q", stderr, want)
 		}
 		if stdout != "" {
