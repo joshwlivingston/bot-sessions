@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // newRepo creates an empty Git repository and makes it the working directory.
@@ -80,6 +81,39 @@ func TestInitFromSubfolderWritesAtRoot(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(sub, configFile)); err == nil {
 		t.Errorf("config written in subfolder")
+	}
+}
+
+func TestInitTwiceChangesNothing(t *testing.T) {
+	dir := newRepo(t)
+	writeFile(t, filepath.Join(dir, agentsFile), existingAgents)
+	runInitOK(t)
+	files := []string{configFile, agentsFile, ".githooks/pre-commit", ".git/config"}
+	type state struct {
+		data    string
+		modTime time.Time
+	}
+	before := map[string]state{}
+	for _, f := range files {
+		path := filepath.Join(dir, f)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[f] = state{readFile(t, path), info.ModTime()}
+	}
+	if got := runInitOK(t); got != "already adopted; nothing changed\n" {
+		t.Errorf("second run output = %q", got)
+	}
+	for _, f := range files {
+		path := filepath.Join(dir, f)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after := (state{readFile(t, path), info.ModTime()}); after != before[f] {
+			t.Errorf("%s changed on the second run", f)
+		}
 	}
 }
 
