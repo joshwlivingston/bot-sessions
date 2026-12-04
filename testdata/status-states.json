@@ -1,0 +1,49 @@
+{
+  "data": {
+    "repository": {
+      "nameWithOwner": "o/r",
+      "issues": {
+        "pageInfo": {"hasNextPage": false, "endCursor": "Y3Vyc29yOjI="},
+        "nodes": [
+          {
+            "number": 2,
+            "title": "Show what is planned, executing and ready next in a repository",
+            "body": "",
+            "parent": null,
+            "blockedBy": {"nodes": []},
+            "subIssues": {"nodes": []}
+          },
+          {
+            "number": 3,
+            "title": "Open sessions",
+            "body": "",
+            "parent": null,
+            "blockedBy": {"nodes": [{"number": 4, "state": "OPEN", "repository": {"nameWithOwner": "o/r"}}]},
+            "subIssues": {"nodes": []}
+          },
+          {
+            "number": 4,
+            "title": "Read the convention file",
+            "body": "",
+            "parent": null,
+            "blockedBy": {"nodes": [{"number": 1, "state": "CLOSED", "repository": {"nameWithOwner": "o/r"}}]},
+            "subIssues": {"nodes": []}
+          },
+          {
+            "number": 5,
+            "title": "Release binaries",
+            "body": "",
+            "parent": null,
+            "blockedBy": {"nodes": []},
+            "subIssues": {"nodes": []}
+          }
+        ]
+      },
+      "pullRequests": {
+        "nodes": [
+          {"number": 6, "closingIssuesReferences": {"nodes": [{"number": 2, "state": "OPEN", "repository": {"nameWithOwner": "o/r"}}]}}
+        ]
+      }
+    }
+  }
+}

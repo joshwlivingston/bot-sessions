@@ -13,7 +13,9 @@ var version = "dev"
 type command struct {
 	name    string
 	summary string
-	run     func(args []string, stdout, stderr io.Writer) int
+	// tools are the programs the command runs. preflight checks them.
+	tools []string
+	run   func(args []string, stdout, stderr io.Writer) int
 }
 
 var commands []command

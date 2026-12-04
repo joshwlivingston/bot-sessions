@@ -16,6 +16,7 @@ func init() {
 	commands = append(commands, command{
 		name:    "init",
 		summary: "adopt the current Git repository",
+		tools:   []string{"git"},
 		run:     runInit,
 	})
 }
@@ -24,6 +25,9 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions init: unexpected argument %q\n", args[0])
 		return 2
+	}
+	if !preflight("init", stderr) {
+		return 1
 	}
 	changes, err := adopt()
 	for _, c := range changes {
@@ -76,7 +80,7 @@ func adopt() ([]string, error) {
 
 const agentsFile = "AGENTS.md"
 
-const projectSection = "## This project\n\nRules for this repository go here.\n"
+const projectSection = "## This project\n\nRules for this repository go in this section.\n"
 
 // agentsWrite returns nil when AGENTS.md already has a rules block. Updating
 // an existing block is the sync command's job.

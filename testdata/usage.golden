@@ -5,5 +5,7 @@ commands:
   add-hook add bot-sessions check to the repository's pre-commit hook
   init     adopt the current Git repository
   check    check that AGENTS.md matches the shared rules
+  doctor   report the tools each command needs and how to fix them
   start    open a plan or execute session for each issue
+  status   show which open issues are executing, ready or blocked
   sync     update the shared rules in AGENTS.md

@@ -1,0 +1,755 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+func init() {
+	commands = append(commands, command{
+		name:    "status",
+		summary: "show which open issues are executing, ready or blocked",
+		run:     runStatus,
+	})
+}
+
+func runStatus(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("bot-sessions status", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	md := flags.Bool("md", false, "print the view as Markdown")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() > 0 {
+		fmt.Fprintf(stderr, "bot-sessions status: unexpected argument %q\n", flags.Arg(0))
+		return 2
+	}
+	items, err := status()
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
+		return 1
+	}
+	if *md {
+		writeMarkdown(stdout, items)
+	} else {
+		writeStatus(stdout, items)
+	}
+	return 0
+}
+
+// status reads the repository's open issues and pull requests from GitHub
+// and its plan files from disk.
+func status() ([]*item, error) {
+	worktrees, err := worktreePaths()
+	if err != nil {
+		return nil, err
+	}
+	// Plan files are gitignored, so they live in the main worktree only.
+	root := worktrees[0]
+	cfg, err := loadConfig(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		cfg = defaultConfig
+	} else if err != nil {
+		return nil, err
+	}
+	repo, err := loadRepo()
+	if err != nil {
+		return nil, err
+	}
+	planned := func(n int) bool {
+		name := strings.ReplaceAll(cfg.PlanFile, "{n}", strconv.Itoa(n))
+		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(name)))
+		return err == nil
+	}
+	sessions, err := executeSessions(worktrees, cfg.ExecutePrompt)
+	if err != nil {
+		return nil, err
+	}
+	return classify(repo, planned, sessions), nil
+}
+
+// worktreePaths lists the repository's worktrees, the main one first.
+func worktreePaths() ([]string, error) {
+	out, err := exec.Command("git", "worktree", "list", "--porcelain").Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, errors.New("git is not installed or not on PATH")
+	}
+	if err != nil {
+		return nil, errors.New("not inside a Git repository")
+	}
+	var paths []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if p, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "worktree "); ok {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		return nil, errors.New("git worktree list printed no worktree")
+	}
+	return paths, nil
+}
+
+type issueRef struct {
+	Number     int    `json:"number"`
+	State      string `json:"state"`
+	Repository struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"repository"`
+}
+
+type refList struct {
+	Nodes []issueRef `json:"nodes"`
+}
+
+type ghIssue struct {
+	Number    int       `json:"number"`
+	Title     string    `json:"title"`
+	Body      string    `json:"body"`
+	Parent    *issueRef `json:"parent"`
+	BlockedBy refList   `json:"blockedBy"`
+	SubIssues refList   `json:"subIssues"`
+}
+
+type ghPR struct {
+	Number                  int     `json:"number"`
+	ClosingIssuesReferences refList `json:"closingIssuesReferences"`
+}
+
+type repoData struct {
+	name   string
+	issues []ghIssue
+	prs    []ghPR
+}
+
+type repoResponse struct {
+	Data struct {
+		Repository struct {
+			NameWithOwner string `json:"nameWithOwner"`
+			Issues        struct {
+				PageInfo struct {
+					HasNextPage bool   `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
+				Nodes []ghIssue `json:"nodes"`
+			} `json:"issues"`
+			PullRequests struct {
+				Nodes []ghPR `json:"nodes"`
+			} `json:"pullRequests"`
+		} `json:"repository"`
+	} `json:"data"`
+}
+
+const refFields = `number state repository { nameWithOwner }`
+
+const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    issues(states: OPEN, first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title body
+        parent { ` + refFields + ` }
+        blockedBy(first: 50) { nodes { ` + refFields + ` } }
+        subIssues(first: 100) { nodes { ` + refFields + ` } }
+      }
+    }
+    pullRequests(states: OPEN, first: 100) {
+      nodes { number closingIssuesReferences(first: 50) { nodes { ` + refFields + ` } } }
+    }
+  }
+}`
+
+// fetchRepo runs one page of repoQuery. Tests replace it.
+var fetchRepo = func(cursor string) ([]byte, error) {
+	// gh fills in {owner} and {repo} from the current repository.
+	args := []string{"api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query=" + repoQuery}
+	if cursor != "" {
+		args = append(args, "-f", "cursor="+cursor)
+	}
+	cmd := exec.Command("gh", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, errors.New("gh is not installed or not on PATH")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+func loadRepo() (repoData, error) {
+	var repo repoData
+	cursor := ""
+	for {
+		out, err := fetchRepo(cursor)
+		if err != nil {
+			return repoData{}, err
+		}
+		var resp repoResponse
+		if err := json.Unmarshal(out, &resp); err != nil {
+			return repoData{}, fmt.Errorf("reading the gh api graphql output: %v", err)
+		}
+		r := resp.Data.Repository
+		if cursor == "" {
+			repo.name = r.NameWithOwner
+			repo.prs = r.PullRequests.Nodes
+		}
+		repo.issues = append(repo.issues, r.Issues.Nodes...)
+		if !r.Issues.PageInfo.HasNextPage {
+			return repo, nil
+		}
+		cursor = r.Issues.PageInfo.EndCursor
+	}
+}
+
+// claudeProjectsDir returns the folder where Claude Code keeps one folder of
+// session transcripts per working directory. Tests replace it.
+var claudeProjectsDir = func() string {
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return filepath.Join(dir, "projects")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "projects")
+}
+
+// projectSlug is the name Claude Code gives the transcript folder of a
+// working directory.
+func projectSlug(dir string) string {
+	return strings.Map(func(r rune) rune {
+		if r < utf8.RuneSelf && isAlnum(byte(r)) {
+			return r
+		}
+		return '-'
+	}, dir)
+}
+
+// executeSessions finds the issues for which a Claude Code session started
+// in one of the worktrees with the execute prompt. A transcript that fails
+// to read is skipped, because sessions only add to what GitHub shows.
+func executeSessions(worktrees []string, executePrompt string) (map[int]bool, error) {
+	// loadConfig requires {n} in executePrompt.
+	pattern := strings.ReplaceAll(regexp.QuoteMeta(executePrompt), `\{n\}`, `(\d+)`)
+	promptRE := regexp.MustCompile("^" + pattern + "$")
+	projects := claudeProjectsDir()
+	if projects == "" {
+		return nil, nil
+	}
+	dirs, err := os.ReadDir(projects)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// Claude Code names a transcript folder after the session's working
+	// directory. Drive letters can differ in case.
+	slugs := map[string]bool{}
+	for _, w := range worktrees {
+		slugs[strings.ToLower(projectSlug(w))] = true
+	}
+	sessions := map[int]bool{}
+	for _, d := range dirs {
+		if !d.IsDir() || !slugs[strings.ToLower(d.Name())] {
+			continue
+		}
+		folder := filepath.Join(projects, d.Name())
+		files, err := os.ReadDir(folder)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
+				continue
+			}
+			prompt, cwd, err := firstPrompt(filepath.Join(folder, f.Name()))
+			if err != nil {
+				continue
+			}
+			m := promptRE.FindStringSubmatch(prompt)
+			if m == nil || !inWorktree(cwd, worktrees) {
+				continue
+			}
+			n, _ := strconv.Atoi(m[1])
+			sessions[n] = true
+		}
+	}
+	return sessions, nil
+}
+
+type transcriptLine struct {
+	Type    string `json:"type"`
+	IsMeta  bool   `json:"isMeta"`
+	Cwd     string `json:"cwd"`
+	Message struct {
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+}
+
+// firstPrompt reads a transcript up to its first user message that Claude
+// Code did not add itself.
+func firstPrompt(path string) (prompt, cwd string, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", "", err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 64<<20)
+	for sc.Scan() {
+		var line transcriptLine
+		if json.Unmarshal(sc.Bytes(), &line) != nil || line.Type != "user" || line.IsMeta {
+			continue
+		}
+		return strings.TrimSpace(contentText(line.Message.Content)), line.Cwd, nil
+	}
+	return "", "", sc.Err()
+}
+
+// contentText reads message content written as a string or as a list of
+// parts.
+func contentText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	json.Unmarshal(raw, &parts)
+	var texts []string
+	for _, p := range parts {
+		if p.Type == "text" {
+			texts = append(texts, p.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+func inWorktree(cwd string, worktrees []string) bool {
+	if cwd == "" {
+		return false
+	}
+	cwd = filepath.Clean(cwd)
+	for _, w := range worktrees {
+		w = filepath.Clean(w)
+		if cwd == w || runtime.GOOS == "windows" && strings.EqualFold(cwd, w) {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	stateExecuting = "executing"
+	stateBlocked   = "blocked"
+	statePlanned   = "planned"
+	stateUnplanned = "unplanned"
+)
+
+// item is one open issue and what the view shows about it.
+type item struct {
+	ghIssue
+	state string
+	pr    int
+	// session is set when a Claude Code session started with the issue's
+	// execute prompt.
+	session bool
+	// blockers are the open issues that must close first, written as #N in
+	// this repository and owner/repo#N elsewhere.
+	blockers []string
+	// parent is set when the issue has open sub-issues in this repository.
+	// The view shows a parent only as a heading over its sub-issues.
+	parent bool
+	// subs are the issue's open sub-issues in this repository.
+	subs []int
+	// foreignSub is set when an open sub-issue is in another repository.
+	foreignSub bool
+	// parentNumber is the issue's parent in this repository, or 0.
+	parentNumber int
+}
+
+// bodyRefRE finds "Depends on #N" and "Builds on #N", plain or as a link.
+var bodyRefRE = regexp.MustCompile(`(?i)\b(?:depends|builds) on \[?#(\d+)\b`)
+
+func classify(repo repoData, planned func(int) bool, sessions map[int]bool) []*item {
+	open := map[int]*ghIssue{}
+	for i := range repo.issues {
+		open[repo.issues[i].Number] = &repo.issues[i]
+	}
+	prs := map[int]int{}
+	for _, pr := range repo.prs {
+		for _, ref := range pr.ClosingIssuesReferences.Nodes {
+			if ref.Repository.NameWithOwner == repo.name {
+				if _, ok := prs[ref.Number]; !ok {
+					prs[ref.Number] = pr.Number
+				}
+			}
+		}
+	}
+
+	var items []*item
+	for _, is := range repo.issues {
+		it := &item{ghIssue: is, pr: prs[is.Number], session: sessions[is.Number]}
+		it.blockers = blockers(repo.name, open, &is)
+		if is.Parent != nil && is.Parent.Repository.NameWithOwner == repo.name {
+			it.parentNumber = is.Parent.Number
+		}
+		for _, sub := range is.SubIssues.Nodes {
+			switch {
+			case sub.State != "OPEN":
+			case sub.Repository.NameWithOwner == repo.name:
+				it.subs = append(it.subs, sub.Number)
+			default:
+				it.foreignSub = true
+			}
+		}
+		it.parent = len(it.subs) > 0
+		switch {
+		case it.pr != 0 || it.session:
+			it.state = stateExecuting
+		case len(it.blockers) > 0 || it.parent:
+			it.state = stateBlocked
+		case planned(is.Number):
+			it.state = statePlanned
+		default:
+			it.state = stateUnplanned
+		}
+		items = append(items, it)
+	}
+	return items
+}
+
+// blockers lists the issue's open blockers, its body references to open
+// issues and the same for each open parent above it.
+func blockers(repoName string, open map[int]*ghIssue, is *ghIssue) []string {
+	seen := map[string]bool{}
+	var names []string
+	add := func(name string) {
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	visited := map[int]bool{}
+	for cur := is; cur != nil && !visited[cur.Number]; {
+		visited[cur.Number] = true
+		for _, ref := range cur.BlockedBy.Nodes {
+			if ref.State != "OPEN" {
+				continue
+			}
+			if ref.Repository.NameWithOwner == repoName {
+				add("#" + strconv.Itoa(ref.Number))
+			} else {
+				add(fmt.Sprintf("%s#%d", ref.Repository.NameWithOwner, ref.Number))
+			}
+		}
+		for _, m := range bodyRefRE.FindAllStringSubmatch(cur.Body, -1) {
+			n, _ := strconv.Atoi(m[1])
+			if _, ok := open[n]; ok && n != is.Number {
+				add("#" + m[1])
+			}
+		}
+		if cur.Parent == nil || cur.Parent.Repository.NameWithOwner != repoName {
+			break
+		}
+		cur = open[cur.Parent.Number]
+	}
+	sort.Slice(names, func(i, j int) bool { return blockerLess(names[i], names[j]) })
+	return names
+}
+
+// blockerLess sorts this repository's issues first, by number.
+func blockerLess(a, b string) bool {
+	an, aerr := strconv.Atoi(strings.TrimPrefix(a, "#"))
+	bn, berr := strconv.Atoi(strings.TrimPrefix(b, "#"))
+	switch {
+	case aerr == nil && berr == nil:
+		return an < bn
+	case aerr == nil:
+		return true
+	case berr == nil:
+		return false
+	}
+	return a < b
+}
+
+// waiting marks an issue that waits on a cycle or on an open issue in another
+// repository, so it fits in no wave.
+const waiting = -1
+
+// waves puts each issue in the wave in which it can start. Executing issues
+// are wave 0, issues that can start now are wave 1, and a blocked issue comes
+// one wave after its last blocker, at the earliest in wave 2. A parent
+// finishes with its last open sub-issue.
+func waves(items []*item) map[int]int {
+	byNum := map[int]*item{}
+	for _, it := range items {
+		byNum[it.Number] = it
+	}
+	memo := map[int]int{}
+	visiting := map[int]bool{}
+	var wave func(n int) int
+	wave = func(n int) int {
+		it, ok := byNum[n]
+		if !ok {
+			// The issue is closed.
+			return 0
+		}
+		if w, ok := memo[n]; ok {
+			return w
+		}
+		if visiting[n] {
+			return waiting
+		}
+		visiting[n] = true
+		w := 0
+		switch {
+		case it.parent:
+			if it.foreignSub {
+				w = waiting
+				break
+			}
+			for _, sub := range it.subs {
+				f := wave(sub)
+				if f == waiting {
+					w = waiting
+					break
+				}
+				w = max(w, f)
+			}
+		case it.state == stateExecuting:
+			w = 0
+		case it.state == stateBlocked:
+			w = 2
+			for _, b := range it.blockers {
+				num, local := localNumber(b)
+				f := waiting
+				if local {
+					f = wave(num)
+				}
+				if f == waiting {
+					w = waiting
+					break
+				}
+				w = max(w, f+1)
+			}
+		default:
+			w = 1
+		}
+		visiting[n] = false
+		memo[n] = w
+		return w
+	}
+	result := map[int]int{}
+	for _, it := range items {
+		result[it.Number] = wave(it.Number)
+	}
+	return result
+}
+
+// localNumber parses a blocker written as #N.
+func localNumber(blocker string) (int, bool) {
+	n, err := strconv.Atoi(strings.TrimPrefix(blocker, "#"))
+	return n, err == nil && strings.HasPrefix(blocker, "#")
+}
+
+// entry is one line of a group: an issue, or a parent heading over the
+// sub-issues that follow it.
+type entry struct {
+	*item
+	heading bool
+	nested  bool
+	waiting bool
+}
+
+type group struct {
+	title   string
+	entries []entry
+}
+
+func groups(items []*item) []group {
+	ws := waves(items)
+	byWave := map[int][]*item{}
+	last := 1
+	for _, it := range items {
+		if it.parent {
+			continue
+		}
+		w := ws[it.Number]
+		byWave[w] = append(byWave[w], it)
+		last = max(last, w)
+	}
+	byNum := map[int]*item{}
+	for _, it := range items {
+		byNum[it.Number] = it
+	}
+	gs := []group{
+		{title: "Executing", entries: arrange(byWave[0], byNum, false)},
+		{title: "Ready now", entries: arrange(byWave[1], byNum, false)},
+	}
+	for w := 2; w <= last; w++ {
+		gs = append(gs, group{title: fmt.Sprintf("After wave %d", w-1), entries: arrange(byWave[w], byNum, false)})
+	}
+	gs = append(gs, group{title: "Waiting", entries: arrange(byWave[waiting], byNum, true)})
+	return gs
+}
+
+// arrange lists the issues without an open parent first, then each parent
+// heading with its sub-issues, all by number.
+func arrange(rows []*item, byNum map[int]*item, wait bool) []entry {
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Number < rows[j].Number })
+	var entries []entry
+	under := map[int][]*item{}
+	var parents []int
+	for _, r := range rows {
+		if p := byNum[r.parentNumber]; p != nil && p.parent {
+			if under[p.Number] == nil {
+				parents = append(parents, p.Number)
+			}
+			under[p.Number] = append(under[p.Number], r)
+			continue
+		}
+		entries = append(entries, entry{item: r, waiting: wait})
+	}
+	sort.Ints(parents)
+	for _, p := range parents {
+		entries = append(entries, entry{item: byNum[p], heading: true})
+		for _, r := range under[p] {
+			entries = append(entries, entry{item: r, nested: true, waiting: wait})
+		}
+	}
+	return entries
+}
+
+func (e entry) note() string {
+	switch {
+	case e.heading:
+		return ""
+	case e.pr != 0:
+		return fmt.Sprintf("PR #%d", e.pr)
+	case e.session:
+		return "session"
+	case e.waiting:
+		return "waits on " + strings.Join(e.blockers, ", ")
+	case e.state == stateBlocked:
+		return "blocked by " + strings.Join(e.blockers, ", ")
+	}
+	return e.state
+}
+
+const titleMax = 50
+
+func shorten(s string) string {
+	r := []rune(s)
+	if len(r) <= titleMax {
+		return s
+	}
+	return string(r[:titleMax-1]) + "…"
+}
+
+func (e entry) number() string {
+	if e.nested {
+		return "  #" + strconv.Itoa(e.Number)
+	}
+	return "#" + strconv.Itoa(e.Number)
+}
+
+func writeStatus(w io.Writer, items []*item) {
+	gs := groups(items)
+	// text/tabwriter would align each group on its own, because the group
+	// headings end its column blocks.
+	numWidth, titleWidth := 0, 0
+	for _, g := range gs {
+		for _, e := range g.entries {
+			numWidth = max(numWidth, len(e.number()))
+			if !e.heading {
+				titleWidth = max(titleWidth, utf8.RuneCountInString(shorten(e.Title)))
+			}
+		}
+	}
+	for _, g := range gs {
+		if len(g.entries) == 0 {
+			continue
+		}
+		fmt.Fprintln(w, g.title)
+		for _, e := range g.entries {
+			if e.heading {
+				fmt.Fprintf(w, "  %s  %s\n", pad(e.number(), numWidth), e.Title)
+				continue
+			}
+			fmt.Fprintf(w, "  %s  %s  %s\n", pad(e.number(), numWidth), pad(shorten(e.Title), titleWidth), e.note())
+		}
+	}
+}
+
+var markdownEscaper = strings.NewReplacer(
+	`\`, `\\`, `*`, `\*`, `_`, `\_`, `[`, `\[`, `]`, `\]`, `<`, `\<`, `>`, `\>`,
+)
+
+// escapeTitle keeps a title from turning into emphasis, a link or an HTML
+// tag. Code spans stay as they are, because GitHub shows them in titles as
+// code and a backslash inside one would show.
+func escapeTitle(title string) string {
+	parts := strings.Split(title, "`")
+	for i := range parts {
+		// An odd part sits between two backticks, unless it is the last part
+		// after an unpaired backtick.
+		if i%2 == 0 || i == len(parts)-1 {
+			parts[i] = markdownEscaper.Replace(parts[i])
+		}
+	}
+	return strings.Join(parts, "`")
+}
+
+// writeMarkdown prints each group as a heading over a list, with sub-issues
+// nested under their parent.
+func writeMarkdown(w io.Writer, items []*item) {
+	first := true
+	for _, g := range groups(items) {
+		if len(g.entries) == 0 {
+			continue
+		}
+		if !first {
+			fmt.Fprintln(w)
+		}
+		first = false
+		fmt.Fprintf(w, "## %s\n\n", g.title)
+		for _, e := range g.entries {
+			indent := ""
+			if e.nested {
+				indent = "  "
+			}
+			title := escapeTitle(e.Title)
+			if e.heading {
+				fmt.Fprintf(w, "- #%d %s\n", e.Number, title)
+				continue
+			}
+			fmt.Fprintf(w, "%s- #%d %s (%s)\n", indent, e.Number, title, e.note())
+		}
+	}
+}
+
+func pad(s string, width int) string {
+	return s + strings.Repeat(" ", width-utf8.RuneCountInString(s))
+}
