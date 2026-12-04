@@ -185,9 +185,10 @@ When choosing the next issue, check every place GitHub records dependencies, and
 - Check blockers. To list open issues with their counts, run `gh api --paginate "repos/{owner}/{repo}/issues?state=open&per_page=100" --jq '.[] | select(.pull_request|not) | "#\(.number) blocked by \(.issue_dependencies_summary.blocked_by), blocking \(.issue_dependencies_summary.blocking), sub-issues \(.sub_issues_summary.total)"'`. To list one issue's blockers, run `gh api "repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by" --jq 'map("#\(.number) \(.state)")'`.
 - Check the parent with `gh api "repos/{owner}/{repo}/issues/<n>/parent" --jq '"#\(.number) \(.state)"'`, where a 404 means the issue lacks one. Check sub-issues with `gh api "repos/{owner}/{repo}/issues/<n>/sub_issues" --jq 'map("#\(.number) \(.state)")'`. Pick an open sub-issue instead of the parent.
 - Read every open issue's body and comments, beyond the titles. Look for "Depends on", issues named in questions or criteria, and work another issue would redo.
-- List open pull requests with `gh pr list --state open --limit 1000 --json number,title,closingIssuesReferences --jq '.[] | "#\(.number) \(.title) closes \(.closingIssuesReferences|map("#\(.number)")|join(" "))"'`. Read each body (`gh pr view <n>`) for issues it names without closing. An issue an open PR closes is already in progress.
+- List open pull requests with `gh pr list --state open --limit 1000 --json number,title,closingIssuesReferences --jq '.[] | "#\(.number) \(.title) closes \(.closingIssuesReferences|map("#\(.number)")|join(" "))"'`. Read each body (`gh pr view <n>`) for issues it names without closing.
+- Run `bot-sessions status`. An issue it lists under Executing is already in progress, by an open PR or an execute session.
 
-Skip an issue with an open blocker, an open dependency, or an open PR that closes it. Check the parent's blockers too. When recommending an issue, name each dependency found, or say that the issue is free of dependencies.
+Skip an issue with an open blocker or an open dependency, or one that `bot-sessions status` lists as executing. Check the parent's blockers too. When recommending an issue, name each dependency found, or say that the issue is free of dependencies.
 
 Before presenting an issue, incidental ones included:
 
