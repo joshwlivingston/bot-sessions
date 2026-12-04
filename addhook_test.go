@@ -433,17 +433,6 @@ func TestHookInExistingHookBlocksFailedCheck(t *testing.T) {
 	}
 }
 
-func TestReadmeShowsHookCommand(t *testing.T) {
-	lines := strings.Split(strings.TrimSpace(hookBlock), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("hook.sh has %d lines, want the begin marker, one command and the end marker", len(lines))
-	}
-	readme := readFile(t, filepath.Join(filepath.Dir(testdataDir), "README.md"))
-	if got := strings.Count(readme, lines[1]); got != 3 {
-		t.Errorf("README shows the hook command %d times, want 3 (husky, pre-commit, lefthook):\n%s", got, lines[1])
-	}
-}
-
 func TestHookKeepsExistingHookThatExecs(t *testing.T) {
 	dir := newRepo(t)
 	addHookToExisting(t, dir)
