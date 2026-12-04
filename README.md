@@ -60,7 +60,7 @@ To check the install, run `bot-sessions --version`. It prints the version, such 
 
 3. Commit `.bot-sessions.json` and `AGENTS.md`.
 
-Keep your repository's own rules outside the `bot-sessions:begin` and `bot-sessions:end` comments. [`sync`](#sync) replaces everything between them.
+Keep your repository's own rules outside the `bot-sessions:begin` and `bot-sessions:end` comments. You can also edit the shared rules between them, and [`sync`](#sync) keeps your edits.
 
 ## Run the issue, plan and execute sessions
 
@@ -228,7 +228,19 @@ An issue is executing when it has an open pull request or an execute session in 
 
 ### sync
 
-`sync` replaces the rules in `AGENTS.md` with the installed version's rules.
+`sync` applies the changes that the installed version made to the shared rules in `AGENTS.md`. Your edits to other lines of the rules stay.
+
+When you edited a line that the new version also changed, `sync` writes both versions between conflict markers and exits with status 1:
+
+```console
+$ bot-sessions sync
+updated shared rules in AGENTS.md from v0.1.0 to v0.2.0
+AGENTS.md:18: a local edit conflicts with the v0.2.0 rules; resolve the conflict markers
+```
+
+Keep the text you want, and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines. Until you do, `check` fails and `sync` refuses to run.
+
+A block at an unreleased version, such as `dev`, gets the installed version's rules in place of its own, and local edits in it are lost.
 
 ## License
 
