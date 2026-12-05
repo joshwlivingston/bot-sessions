@@ -38,6 +38,8 @@ Windows (PowerShell):
 $env:BOT_SESSIONS_VERSION='v0.1.0-alpha'; irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
+The variable stays set in that PowerShell window. Before you install the newest stable release in the same window, run `Remove-Item Env:BOT_SESSIONS_VERSION`.
+
 Check for missing tools:
 
 ```sh
