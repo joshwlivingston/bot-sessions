@@ -39,8 +39,9 @@ var githubWrites = func() []string {
 	w = append(w,
 		"gh api -f*", "gh api * -f*", "gh api -F*", "gh api * -F*",
 		"gh api *--field*", "gh api *--raw-field*", "gh api *--input*",
-		// A * also matches spaces, so git -C * push * would match a commit
-		// message that mentions push.
+		// A * also matches spaces. Narrow suffixes keep most commit messages
+		// that mention push from matching. A push to a remote other than
+		// origin asks only through guard.
 		"git push", "git push *", "git -C * push", "git -C * push -*", "git -C * push origin*",
 	)
 	return w
