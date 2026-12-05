@@ -42,10 +42,17 @@ Put your own rules outside the `bot-sessions:begin` and `bot-sessions:end` comme
 
 ## 3. Work on issues
 
-| Command | Result |
-|---|---|
-| `bot-sessions status` | Shows which issues are ready. |
-| `bot-sessions start N...` | Opens a plan or execute session for each issue. |
+See which issues are ready:
+
+```sh
+bot-sessions status
+```
+
+Open a plan or execute session for each issue number:
+
+```sh
+bot-sessions start N...
+```
 
 Run `bot-sessions` to list every command. The rules describe the workflow in [Issue, plan, execute](rules.md#issue-plan-execute).
 
