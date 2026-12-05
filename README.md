@@ -54,7 +54,7 @@ Open a plan or execute session for each issue number:
 bot-sessions start N...
 ```
 
-Run `bot-sessions` to list every command. The rules describe the workflow in [Issue, plan, execute](rules.md#issue-plan-execute).
+Run `bot-sessions` to list every command.
 
 ## License
 
