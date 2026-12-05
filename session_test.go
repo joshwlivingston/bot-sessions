@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -167,4 +170,142 @@ func TestGateSettingsHoldsOnlyStopHook(t *testing.T) {
 	if len(settings) != 1 || len(settings["hooks"]) != 1 || settings["hooks"]["Stop"] == nil {
 		t.Errorf("settings = %s, want only hooks.Stop", gateSettings("x"))
 	}
+}
+
+const managedKey = `HKCU\SOFTWARE\Policies\ClaudeCode`
+
+// TestGateKeepsClaudeSettings runs real Claude Code, a paid model call, so
+// it runs only when BOT_SESSIONS_CLAUDE_TEST is 1.
+func TestGateKeepsClaudeSettings(t *testing.T) {
+	if os.Getenv("BOT_SESSIONS_CLAUDE_TEST") != "1" {
+		t.Skip("set BOT_SESSIONS_CLAUDE_TEST=1 to run Claude Code")
+	}
+	managed := canSetManaged(t)
+	t.Run("every level", func(t *testing.T) {
+		got := runClaudeWithGate(t, managed, false)
+		want := []string{"gate ", "local local-env", "project project-env", "user user-env"}
+		if managed {
+			want = append(want, "managed managed-env")
+		}
+		sort.Strings(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("hooks that ran = %q, want %q", got, want)
+		}
+	})
+	t.Run("managed hooks only", func(t *testing.T) {
+		if !managed {
+			t.Skip("needs managed settings, which this system can't set")
+		}
+		if got, want := runClaudeWithGate(t, true, true), []string{"managed managed-env"}; !slices.Equal(got, want) {
+			t.Errorf("hooks that ran = %q, want %q", got, want)
+		}
+	})
+}
+
+// canSetManaged reports whether the test can write managed settings without
+// replacing a real policy. Only Windows lets a user write them.
+func canSetManaged(t *testing.T) bool {
+	if runtime.GOOS != "windows" {
+		t.Log("managed settings need root here; that level stays unchecked")
+		return false
+	}
+	if exec.Command("reg", "query", managedKey, "/v", "Settings").Run() == nil {
+		t.Logf("%s has a Settings value; the managed level stays unchecked", managedKey)
+		return false
+	}
+	if _, err := os.Stat(`C:\Program Files\ClaudeCode\managed-settings.json`); err == nil {
+		t.Log("a managed-settings.json exists; the managed level stays unchecked")
+		return false
+	}
+	return true
+}
+
+// runClaudeWithGate sets a Stop hook and an env value at each settings
+// level, runs Claude Code with gateSettings, and returns the sorted lines
+// that the hooks wrote.
+func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
+	t.Helper()
+	repo := gateRepo(t, "feat/x")
+	configDir := t.TempDir()
+	copyLogin(t, configDir)
+	marker := filepath.Join(t.TempDir(), "marker")
+	t.Setenv("BOT_SESSIONS_HELPER", "mark")
+	t.Setenv("BOT_SESSIONS_MARKER", marker)
+	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+	levels := map[string]string{
+		"user":    filepath.Join(configDir, "settings.json"),
+		"project": filepath.Join(repo, ".claude", "settings.json"),
+		"local":   filepath.Join(repo, ".claude", "settings.local.json"),
+	}
+	for level, path := range levels {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(levelSettings(level, false)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if managed {
+		if out, err := exec.Command("reg", "add", managedKey, "/v", "Settings", "/t", "REG_SZ", "/d", levelSettings("managed", managedOnly), "/f").CombinedOutput(); err != nil {
+			t.Fatalf("reg add: %v: %s", err, out)
+		}
+		t.Cleanup(func() {
+			if out, err := exec.Command("reg", "delete", managedKey, "/v", "Settings", "/f").CombinedOutput(); err != nil {
+				t.Errorf("reg delete: %v: %s", err, out)
+			}
+		})
+	}
+	cmd := exec.Command("claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", gateSettings(markCommand("gate")))
+	cmd.Dir = repo
+	// The run uses the maintainer's login and never bills an API key.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(strings.ToUpper(kv), "ANTHROPIC_API_KEY=")
+	})
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("claude: %v: %s", err, out)
+	}
+	data, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatalf("no hook ran: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], "\r")
+	}
+	sort.Strings(lines)
+	return lines
+}
+
+// copyLogin copies the maintainer's login into configDir, since the run
+// uses a temp CLAUDE_CONFIG_DIR to keep the real user settings untouched.
+func copyLogin(t *testing.T, configDir string) {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".claude", ".credentials.json"))
+	if err != nil {
+		t.Skipf("needs a Claude Code login: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, ".credentials.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func markCommand(level string) string {
+	return fmt.Sprintf("%q %s", filepath.ToSlash(os.Args[0]), level)
+}
+
+func levelSettings(level string, managedOnly bool) string {
+	var settings map[string]any
+	if err := json.Unmarshal([]byte(gateSettings(markCommand(level))), &settings); err != nil {
+		panic(err)
+	}
+	settings["env"] = map[string]string{"BOT_SESSIONS_LEVEL_" + level: level + "-env"}
+	if managedOnly {
+		settings["allowManagedHooksOnly"] = true
+	}
+	data, _ := json.Marshal(settings)
+	return string(data)
 }
