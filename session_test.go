@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -172,7 +173,10 @@ func TestGateSettingsHoldsOnlyStopHook(t *testing.T) {
 	}
 }
 
-const managedKey = `HKCU\SOFTWARE\Policies\ClaudeCode`
+const (
+	managedKey        = `HKCU\SOFTWARE\Policies\ClaudeCode`
+	managedKeyMachine = `HKLM\SOFTWARE\Policies\ClaudeCode`
+)
 
 // TestGateKeepsClaudeSettings runs real Claude Code, a paid model call, so
 // it runs only when BOT_SESSIONS_CLAUDE_TEST is 1.
@@ -209,8 +213,19 @@ func canSetManaged(t *testing.T) bool {
 		t.Log("managed settings need root here; that level stays unchecked")
 		return false
 	}
-	if exec.Command("reg", "query", managedKey, "/v", "Settings").Run() == nil {
-		t.Logf("%s has a Settings value; the managed level stays unchecked", managedKey)
+	if out, err := exec.Command("reg", "query", managedKey, "/v", "Settings").Output(); err == nil {
+		// A value holding the test's own env key is left over from an
+		// interrupted run, which skipped t.Cleanup.
+		if !strings.Contains(string(out), "BOT_SESSIONS_LEVEL_managed") {
+			t.Logf("%s has a Settings value; the managed level stays unchecked", managedKey)
+			return false
+		}
+		if out, err := exec.Command("reg", "delete", managedKey, "/v", "Settings", "/f").CombinedOutput(); err != nil {
+			t.Fatalf("reg delete: %v: %s", err, out)
+		}
+	}
+	if exec.Command("reg", "query", managedKeyMachine, "/v", "Settings").Run() == nil {
+		t.Logf("%s has a Settings value; the managed level stays unchecked", managedKeyMachine)
 		return false
 	}
 	if _, err := os.Stat(`C:\Program Files\ClaudeCode\managed-settings.json`); err == nil {
@@ -255,7 +270,11 @@ func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 			}
 		})
 	}
-	cmd := exec.Command("claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", gateSettings(markCommand("gate")))
+	// A deadline lets t.Cleanup delete the managed policy before go test's
+	// own timeout panics past it.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", gateSettings(markCommand("gate")))
 	cmd.Dir = repo
 	// The run uses the maintainer's login and never bills an API key.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
@@ -268,7 +287,7 @@ func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	if err != nil {
 		t.Fatalf("no hook ran: %v", err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	lines := strings.Split(strings.TrimRight(string(data), "\r\n"), "\n")
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], "\r")
 	}
@@ -284,13 +303,26 @@ func copyLogin(t *testing.T, configDir string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(home, ".claude", ".credentials.json"))
+	original := filepath.Join(home, ".claude", ".credentials.json")
+	data, err := os.ReadFile(original)
 	if err != nil {
 		t.Skipf("needs a Claude Code login: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(configDir, ".credentials.json"), data, 0o600); err != nil {
+	copied := filepath.Join(configDir, ".credentials.json")
+	if err := os.WriteFile(copied, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Claude Code may refresh the token in the copy and retire the old
+	// one, which would sign the maintainer out.
+	t.Cleanup(func() {
+		refreshed, err := os.ReadFile(copied)
+		if err != nil || string(refreshed) == string(data) {
+			return
+		}
+		if err := os.WriteFile(original, refreshed, 0o600); err != nil {
+			t.Errorf("restore refreshed login: %v", err)
+		}
+	})
 }
 
 func markCommand(level string) string {
