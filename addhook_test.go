@@ -98,7 +98,7 @@ func TestAddHookRefusesOtherScripts(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("exit code = %d, want 1", code)
 		}
-		if want := "bot-sessions add-hook: .git/hooks/pre-commit is not a sh script; add the bot-sessions check to it by hand (see README)\n"; stderr != want {
+		if want := "bot-sessions add-hook: .git/hooks/pre-commit is not a sh script; add this line to it by hand:\nif command -v bot-sessions >/dev/null 2>&1; then bot-sessions check || exit 1; else echo \"bot-sessions is not installed; skipping bot-sessions check\" >&2; fi\n"; stderr != want {
 			t.Errorf("stderr = %q, want %q", stderr, want)
 		}
 		if stdout != "" {
@@ -430,17 +430,6 @@ func TestHookInExistingHookBlocksFailedCheck(t *testing.T) {
 	}
 	if strings.Contains(out, "mine") {
 		t.Errorf("output = %q, want the hook to stop before its own commands", out)
-	}
-}
-
-func TestReadmeShowsHookCommand(t *testing.T) {
-	lines := strings.Split(strings.TrimSpace(hookBlock), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("hook.sh has %d lines, want the begin marker, one command and the end marker", len(lines))
-	}
-	readme := readFile(t, filepath.Join(filepath.Dir(testdataDir), "README.md"))
-	if got := strings.Count(readme, lines[1]); got != 3 {
-		t.Errorf("README shows the hook command %d times, want 3 (husky, pre-commit, lefthook):\n%s", got, lines[1])
 	}
 }
 

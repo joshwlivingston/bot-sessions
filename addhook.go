@@ -19,6 +19,11 @@ var hookBlock string
 
 const hookBegin = "# bot-sessions:begin"
 
+// hookCommand is the line between the markers in hookBlock.
+func hookCommand() string {
+	return strings.Split(strings.TrimSpace(hookBlock), "\n")[1]
+}
+
 func init() {
 	commands = append(commands, command{
 		name:    "add-hook",
@@ -138,7 +143,7 @@ func installHook(root, path string) (string, error) {
 		shebang = strings.TrimSuffix(shebang, "\r")
 	}
 	if !isShellShebang(shebang) {
-		return "", fmt.Errorf("%s is not a sh script; add the bot-sessions check to it by hand (see README)", name)
+		return "", fmt.Errorf("%s is not a sh script; add this line to it by hand:\n%s", name, hookCommand())
 	}
 	if !found {
 		rest = ""
