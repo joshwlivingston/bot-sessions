@@ -20,4 +20,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # pwsh adds its own modules to PSModulePath, and powershell.exe 5.1
+      # then fails to load Get-FileHash in install.ps1.
       - run: go test ./...
+        shell: bash
