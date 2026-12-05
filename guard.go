@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf16"
 )
 
 func init() {
@@ -86,63 +88,276 @@ func guardDecision(in guardInput, reason string, stdout, stderr io.Writer) int {
 // guardReason describes each GitHub write in command, or returns "" when
 // command makes none.
 func guardReason(command string, powershell bool, cwd string) string {
-	cmds, err := splitCommands(command, powershell)
+	return guardLine(command, powershell, cwd, 0)
+}
+
+// maxNesting limits how deep guard follows scripts inside scripts, such as
+// bash -c "eval '...'".
+const maxNesting = 4
+
+func guardLine(command string, powershell bool, cwd string, depth int) string {
+	line, err := splitCommands(command, powershell)
 	if err != nil {
 		if mayWrite(command) {
 			return fmt.Sprintf("bot-sessions guard couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)
 		}
 		return ""
 	}
+	g := &lineGuard{ps: powershell, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
 	var parts []string
-	dir := cwd
-	for _, c := range cmds {
-		if d, ok := changedDir(c.words, dir); ok {
-			dir = d
+	for _, c := range line.cmds {
+		if g.changeDir(c) {
 			continue
 		}
+		dir := g.dir(c.scope)
 		if args, ok := ghArgs(c.words); ok && !isReadOnly(args) {
-			parts = append(parts, ghPrompt(c, args, dir))
+			parts = append(parts, g.ghPrompt(c, args, dir))
 		}
-		if gitDir, args, ok := gitPushArgs(c.words, dir); ok {
-			parts = append(parts, pushPrompt(c, gitDir, args))
+		if gitDir, args, ok := gitPushArgs(c.words, dir, !powershell); ok {
+			parts = append(parts, g.pushPrompt(c, gitDir, args))
+		}
+		script, inner, ok, err := innerScript(c.words, powershell)
+		switch {
+		case err != nil:
+			parts = append(parts, fmt.Sprintf("bot-sessions guard can't read the script that this command runs (%v):\n\n%s", err, c.text))
+		case ok && depth >= maxNesting:
+			parts = append(parts, "bot-sessions guard stops reading scripts nested this deep:\n\n"+c.text)
+		case ok:
+			if r := guardLine(script, inner, dir, depth+1); r != "" {
+				parts = append(parts, r)
+			}
+		}
+		g.recordWrites(c, dir)
+	}
+	for _, text := range line.unparsed {
+		if mayWrite(text) {
+			parts = append(parts, "bot-sessions guard doesn't read the commands that the shell expands in this text, and it may write to GitHub:\n\n"+text)
 		}
 	}
 	return strings.Join(parts, "\n\n")
 }
 
+// lineGuard holds what guard learns while it walks one command line.
+type lineGuard struct {
+	ps   bool
+	line shellLine
+	cwd  string
+	// dirs holds each scope's directory stack, which cd, pushd and popd
+	// change.
+	dirs map[int][]string
+	// written maps each file that an earlier command in the line writes to
+	// its text.
+	written map[string]writtenFile
+}
+
+type writtenFile struct {
+	text string
+	// known is false when guard can't tell the text.
+	known bool
+}
+
+// dir is where a command in scope runs: the innermost directory set in the
+// scope or a scope around it, or the hook's cwd.
+func (g *lineGuard) dir(scope int) string {
+	for s := scope; s >= 0; s = g.line.parents[s] {
+		if st := g.dirs[s]; len(st) > 0 {
+			return st[len(st)-1]
+		}
+	}
+	return g.cwd
+}
+
+// changeDir follows cd, Set-Location, pushd and popd, so a relative
+// --body-file resolves where the command runs. It ignores conditions, so in
+// a || b only the order counts.
+func (g *lineGuard) changeDir(c shellCommand) bool {
+	if len(c.words) == 0 {
+		return false
+	}
+	args := c.words[1:]
+	if len(args) == 2 && strings.HasPrefix(args[0], "-") {
+		args = args[1:]
+	}
+	st := g.dirs[c.scope]
+	switch strings.ToLower(c.words[0]) {
+	case "cd", "set-location", "sl", "chdir":
+		if len(args) != 1 {
+			return false
+		}
+		d := resolvePath(g.dir(c.scope), args[0], !g.ps)
+		if len(st) == 0 {
+			st = append(st, d)
+		} else {
+			st[len(st)-1] = d
+		}
+	case "pushd", "push-location":
+		if len(args) != 1 {
+			return false
+		}
+		st = append(st, resolvePath(g.dir(c.scope), args[0], !g.ps))
+	case "popd", "pop-location":
+		if len(st) > 0 {
+			st = st[:len(st)-1]
+		}
+	default:
+		return false
+	}
+	g.dirs[c.scope] = st
+	return true
+}
+
+// recordWrites notes the files that c writes with > or >>, tee, or
+// PowerShell's Set-Content, Out-File and Add-Content.
+func (g *lineGuard) recordWrites(c shellCommand, dir string) {
+	if len(c.words) == 0 {
+		return
+	}
+	for _, r := range c.redirects {
+		w := writtenFile{}
+		switch {
+		case r.append:
+		case len(c.words) == 1 && c.words[0] == "cat" && c.hasStdin:
+			w = writtenFile{c.stdin, true}
+		case c.words[0] == "echo" && !g.ps:
+			w = writtenFile{strings.Join(c.words[1:], " ") + "\n", true}
+		}
+		g.written[resolvePath(dir, r.target, !g.ps)] = w
+	}
+	name := strings.ToLower(c.words[0])
+	args := c.words[1:]
+	var paths []string
+	w := writtenFile{}
+	switch name {
+	case "tee":
+		paths = positionals(args, "-a", "--append", "-i", "-p")
+		if c.hasStdin && !slices.Contains(args, "-a") && !slices.Contains(args, "--append") {
+			w = writtenFile{c.stdin, true}
+		}
+	case "set-content", "out-file", "add-content", "tee-object":
+		paths = flagValues(args, "-Path", "-FilePath", "-LiteralPath")
+		if len(paths) == 0 {
+			paths = positionals(args, "-NoNewline", "-Force", "-Append", "-NoClobber")
+		}
+		paths = paths[:min(1, len(paths))]
+		appendTo := name == "add-content" || slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "-Append") })
+		if v := flagValues(args, "-Value"); len(v) > 0 && !appendTo {
+			w = writtenFile{v[0] + "\n", true}
+		} else if c.hasStdin && !appendTo {
+			w = writtenFile{c.stdin, true}
+		}
+	}
+	for _, p := range paths {
+		g.written[resolvePath(dir, p, !g.ps)] = w
+	}
+}
+
+// innerScript finds a script that c hands to another shell: bash -c,
+// eval, pwsh -Command or -EncodedCommand, Invoke-Expression, or cmd /c. It
+// returns the script and whether PowerShell parses it.
+func innerScript(words []string, powershell bool) (script string, ps, ok bool, err error) {
+	for i, w := range words {
+		args := words[i+1:]
+		lower := strings.ToLower(w)
+		switch {
+		case isProgram(w, "bash") || isProgram(w, "sh") || isProgram(w, "zsh") || isProgram(w, "dash") || isProgram(w, "ksh"):
+			for j, a := range args {
+				if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "c") && j+1 < len(args) {
+					return args[j+1], false, true, nil
+				}
+			}
+			return "", false, false, nil
+		case isProgram(w, "pwsh") || isProgram(w, "powershell"):
+			for j, a := range args {
+				la := strings.ToLower(a)
+				switch {
+				case la == "-e" || la == "-ec" || len(la) >= 4 && strings.HasPrefix("-encodedcommand", la):
+					if j+1 >= len(args) {
+						return "", true, false, nil
+					}
+					s, err := decodeEncodedCommand(args[j+1])
+					return s, true, err == nil, err
+				case la == "-c" || len(la) >= 3 && strings.HasPrefix("-command", la):
+					return strings.Join(args[j+1:], " "), true, true, nil
+				case la == "-f" || len(la) >= 3 && strings.HasPrefix("-file", la):
+					return "", true, false, nil
+				}
+			}
+			// Windows PowerShell runs its arguments as a command.
+			if isProgram(w, "powershell") {
+				if pos := positionals(args, "-NoProfile", "-NoLogo", "-NonInteractive", "-Sta", "-Mta"); len(pos) > 0 {
+					return strings.Join(pos, " "), true, true, nil
+				}
+			}
+			return "", true, false, nil
+		case lower == "eval" && !powershell:
+			return strings.Join(args, " "), false, len(args) > 0, nil
+		case powershell && (lower == "iex" || lower == "invoke-expression"):
+			if len(args) > 0 && strings.EqualFold(args[0], "-Command") {
+				args = args[1:]
+			}
+			if len(args) == 0 {
+				return "", true, false, fmt.Errorf("its script comes from the pipeline")
+			}
+			return strings.Join(args, " "), true, true, nil
+		case isProgram(w, "cmd"):
+			for j, a := range args {
+				if strings.EqualFold(a, "/c") || strings.EqualFold(a, "/k") {
+					return strings.Join(args[j+1:], " "), false, true, nil
+				}
+			}
+			return "", false, false, nil
+		}
+	}
+	return "", false, false, nil
+}
+
+// decodeEncodedCommand reads pwsh -EncodedCommand: base64 of UTF-16LE text.
+func decodeEncodedCommand(s string) (string, error) {
+	data, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return "", err
+	}
+	if len(data)%2 != 0 {
+		return "", errors.New("the encoded command has an odd number of bytes")
+	}
+	units := make([]uint16, len(data)/2)
+	for i := range units {
+		units[i] = uint16(data[2*i]) | uint16(data[2*i+1])<<8
+	}
+	return string(utf16.Decode(units)), nil
+}
+
 var (
-	ghWord    = regexp.MustCompile(`(^|[\s;&|("'/\\])gh(\.exe)?[\s"']`)
+	ghWord    = regexp.MustCompile(`(^|[\s;&|("'/\\$])gh(\.exe)?[\s"']`)
 	writeWord = regexp.MustCompile(`\b(create|edit|comment|close|api|merge|delete|push|reopen|transfer|review)\b`)
 	gitPush   = regexp.MustCompile(`\bgit\b[^\n]*\bpush\b`)
 )
 
-// mayWrite guesses whether a command line that splitCommands can't parse
-// writes to GitHub.
-func mayWrite(command string) bool {
-	return ghWord.MatchString(command) && writeWord.MatchString(command) || gitPush.MatchString(command)
-}
-
-// changedDir follows cd, Set-Location and pushd, so a relative --body-file
-// resolves where the command runs.
-func changedDir(words []string, dir string) (string, bool) {
-	if len(words) != 2 {
-		return "", false
-	}
-	switch strings.ToLower(words[0]) {
-	case "cd", "set-location", "sl", "pushd", "chdir":
-		return resolvePath(dir, words[1]), true
-	}
-	return "", false
+// mayWrite guesses whether text that guard can't parse writes to GitHub.
+func mayWrite(text string) bool {
+	return ghWord.MatchString(text) && writeWord.MatchString(text) || gitPush.MatchString(text)
 }
 
 var gitBashDrive = regexp.MustCompile(`^/([a-zA-Z])(/.*)?$`)
 
-// resolvePath joins a relative path to dir. On Windows it reads a Git Bash
-// path such as /c/Users as C:/Users.
-func resolvePath(dir, path string) string {
-	if goos == "windows" {
+// cygpath converts a Git Bash path such as /tmp/x to a Windows path. It is
+// a variable so tests can supply a fixed mapping.
+var cygpath = func(path string) (string, error) {
+	out, err := exec.Command("cygpath", "-w", path).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// resolvePath joins a relative path to dir. On Windows, a Bash path such as
+// /c/Users or /tmp is converted to a Windows path when posix is set.
+func resolvePath(dir, path string, posix bool) string {
+	if goos == "windows" && posix && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") {
 		if m := gitBashDrive.FindStringSubmatch(path); m != nil {
 			path = m[1] + ":" + m[2] + "/"
+		} else if win, err := cygpath(path); err == nil && win != "" {
+			path = win
+		} else {
+			// Joining a rooted Bash path to dir would name the wrong file.
+			return path
 		}
 	}
 	if path == "~" || strings.HasPrefix(path, "~/") {
@@ -219,9 +434,15 @@ func isReadOnly(args []string) bool {
 	return false
 }
 
-// apiFlags reads gh api's method, its -f, -F, --field and --raw-field
-// values, and its --input file.
-func apiFlags(args []string) (method string, fields []string, input string) {
+// apiField is one -f, -F, --field or --raw-field value. typed is set for
+// -F and --field, which read @file values from a file.
+type apiField struct {
+	value string
+	typed bool
+}
+
+// apiFlags reads gh api's method, its fields and its --input file.
+func apiFlags(args []string) (method string, fields []apiField, input string) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		next := func() string {
@@ -239,12 +460,12 @@ func apiFlags(args []string) (method string, fields []string, input string) {
 		case strings.HasPrefix(a, "-X"):
 			method = a[2:]
 		case a == "-f" || a == "-F" || a == "--field" || a == "--raw-field":
-			fields = append(fields, next())
+			fields = append(fields, apiField{next(), a == "-F" || a == "--field"})
 		case strings.HasPrefix(a, "--field=") || strings.HasPrefix(a, "--raw-field="):
-			_, v, _ := strings.Cut(a, "=")
-			fields = append(fields, v)
+			name, v, _ := strings.Cut(a, "=")
+			fields = append(fields, apiField{v, name == "--field"})
 		case (strings.HasPrefix(a, "-f") || strings.HasPrefix(a, "-F")) && len(a) > 2:
-			fields = append(fields, a[2:])
+			fields = append(fields, apiField{a[2:], a[1] == 'F'})
 		case a == "--input":
 			input = next()
 		case strings.HasPrefix(a, "--input="):
@@ -300,7 +521,7 @@ func positionals(args []string, boolFlags ...string) []string {
 
 // ghPrompt describes one gh write: the command, then the title, labels and
 // full text that it sends.
-func ghPrompt(c shellCommand, args []string, dir string) string {
+func (g *lineGuard) ghPrompt(c shellCommand, args []string, dir string) string {
 	lines := []string{"GitHub write: " + c.text}
 	add := func(label string, values ...string) {
 		for _, v := range values {
@@ -321,15 +542,15 @@ func ghPrompt(c shellCommand, args []string, dir string) string {
 		add("Method", strings.ToUpper(method))
 		add("Endpoint", positionals(args[1:], "--paginate", "--include", "-i", "--silent", "--verbose", "--slurp")...)
 		for _, f := range fields {
-			k, v, _ := strings.Cut(f, "=")
-			if file, ok := strings.CutPrefix(v, "@"); ok {
-				addText("Field "+k+" (from "+file+")", fileText(c, file, dir))
+			k, v, _ := strings.Cut(f.value, "=")
+			if file, ok := strings.CutPrefix(v, "@"); ok && f.typed {
+				addText("Field "+k+" (from "+file+")", g.fileText(c, file, dir))
 				continue
 			}
 			add("Field "+k, v)
 		}
 		if input != "" {
-			addText("Input ("+input+")", fileText(c, input, dir))
+			addText("Input ("+input+")", g.fileText(c, input, dir))
 		}
 	case sub == "label create" || sub == "label edit":
 		add("Name", positionals(rest, "--force", "-f")...)
@@ -351,7 +572,7 @@ func ghPrompt(c shellCommand, args []string, dir string) string {
 			addText("Body", b)
 		}
 		for _, f := range flagValues(rest, "--body-file", "-F") {
-			addText("Body (from "+f+")", fileText(c, f, dir))
+			addText("Body (from "+f+")", g.fileText(c, f, dir))
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -359,14 +580,20 @@ func ghPrompt(c shellCommand, args []string, dir string) string {
 
 // fileText is the text gh reads from file, or a line that says why the
 // prompt can't show it.
-func fileText(c shellCommand, file, dir string) string {
+func (g *lineGuard) fileText(c shellCommand, file, dir string) string {
 	if file == "-" {
 		if c.hasStdin {
 			return c.stdin
 		}
 		return "(read from standard input, which the prompt can't show)"
 	}
-	path := resolvePath(dir, file)
+	path := resolvePath(dir, file, !g.ps)
+	if w, ok := g.written[path]; ok {
+		if w.known {
+			return w.text
+		}
+		return fmt.Sprintf("(an earlier command in the line writes %s, and the prompt can't show what it writes)", path)
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Sprintf("(%s is missing)", path)
@@ -379,7 +606,7 @@ func fileText(c shellCommand, file, dir string) string {
 
 // gitPushArgs finds git push in words and returns the folder git runs in
 // and the arguments after push.
-func gitPushArgs(words []string, dir string) (string, []string, bool) {
+func gitPushArgs(words []string, dir string, posix bool) (string, []string, bool) {
 	for i, w := range words {
 		if !isProgram(w, "git") {
 			continue
@@ -388,7 +615,7 @@ func gitPushArgs(words []string, dir string) (string, []string, bool) {
 		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 			if (args[0] == "-C" || args[0] == "-c") && len(args) > 1 {
 				if args[0] == "-C" {
-					dir = resolvePath(dir, args[1])
+					dir = resolvePath(dir, args[1], posix)
 				}
 				args = args[1:]
 			}
@@ -404,7 +631,7 @@ func gitPushArgs(words []string, dir string) (string, []string, bool) {
 
 // pushPrompt describes a git push: the remote, the branch and the commits
 // that the remote lacks.
-func pushPrompt(c shellCommand, dir string, args []string) string {
+func (g *lineGuard) pushPrompt(c shellCommand, dir string, args []string) string {
 	pos := positionals(args, "-u", "--set-upstream", "-f", "--force", "--force-with-lease", "--tags", "--all", "--dry-run", "-n", "--no-verify", "-q", "--quiet", "-v", "--verbose", "--follow-tags", "--delete", "-d", "--atomic", "--porcelain", "--progress", "--prune", "--mirror")
 	gitIn := func(args ...string) string {
 		cmd := exec.Command("git", args...)

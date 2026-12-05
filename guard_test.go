@@ -86,6 +86,18 @@ func TestGuardDecisions(t *testing.T) {
 		{"powershell here-string", "PreToolUse", "PowerShell", "$b = @'\ngh issue view\n'@; gh pr edit 2 --body $b", "ask"},
 		{"powershell backtick", "PreToolUse", "PowerShell", "gh issue `\n  comment 1 -b x", "ask"},
 		{"monitor", "PreToolUse", "Monitor", "gh pr comment 1 -b x", "ask"},
+		{"bash -c", "PreToolUse", "Bash", `bash -lc "gh issue close 1"`, "ask"},
+		{"bash -c read", "PreToolUse", "Bash", `bash -c "gh issue view 1"`, "none"},
+		{"eval", "PreToolUse", "Bash", `eval "gh pr merge 3"`, "ask"},
+		{"unquoted heredoc", "PreToolUse", "Bash", "cat <<EOF\n$(gh issue close 1)\nEOF", "ask"},
+		{"quoted heredoc", "PreToolUse", "Bash", "cat > f.md <<'EOF'\nRun gh issue close 1 later.\nEOF", "none"},
+		{"cmd /c", "PreToolUse", "Bash", `cmd /c "gh issue close 1"`, "ask"},
+		{"pwsh -Command", "PreToolUse", "PowerShell", `pwsh -NoProfile -Command "gh issue close 1"`, "ask"},
+		{"pwsh -EncodedCommand", "PreToolUse", "PowerShell", "pwsh -EncodedCommand ZwBoACAAaQBzAHMAdQBlACAAYwBsAG8AcwBlACAAMQA=", "ask"},
+		{"pwsh bad encoding", "PreToolUse", "PowerShell", "pwsh -ec !!!", "ask"},
+		{"Invoke-Expression", "PreToolUse", "PowerShell", `Invoke-Expression 'gh pr merge 3'`, "ask"},
+		{"expandable here-string", "PreToolUse", "PowerShell", "$x = @\"\n$(gh issue close 1)\n\"@", "ask"},
+		{"trailing @", "PreToolUse", "PowerShell", "echo hi; @", "none"},
 		{"skill read", "PreSkillShellCommand", "Bash", "gh issue list", "none"},
 		{"skill write", "PreSkillShellCommand", "Bash", "gh issue create -t x -b y", "block"},
 	} {
@@ -157,13 +169,49 @@ func TestGuardPromptText(t *testing.T) {
 	}
 }
 
+func TestGuardBodyFileSource(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"body.md": "old body\n", "sub/body.md": "sub body\n", "notes.md": "notes\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldGoos, oldCygpath := goos, cygpath
+	t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })
+	goos = "windows"
+	cygpath = func(p string) (string, error) { return filepath.Join(dir, strings.TrimPrefix(p, "/tmp/")), nil }
+	for _, tc := range []struct{ name, tool, command, want string }{
+		{"written by heredoc", "Bash", "cat > body.md <<'EOF'\nnew body\nEOF\ngh issue create -t T -F body.md", "Body (from body.md):\nnew body"},
+		{"written by echo", "Bash", "echo fresh > body.md && gh issue create -t T -F body.md", "Body (from body.md):\nfresh"},
+		{"appended", "Bash", "echo more >> body.md; gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"Set-Content", "PowerShell", "Set-Content -Path body.md -Value 'ps body'; gh issue create -t T -F body.md", "Body (from body.md):\nps body"},
+		{"cd in a subshell", "Bash", "(cd sub && ls); gh issue create -t T -F body.md", "Body (from body.md):\nold body"},
+		{"cd", "Bash", "cd sub && gh issue create -t T -F body.md", "Body (from body.md):\nsub body"},
+		{"popd", "Bash", "pushd sub; popd; gh issue create -t T -F body.md", "Body (from body.md):\nold body"},
+		{"git bash tmp path", "Bash", "gh issue create -t T -F /tmp/notes.md", "Body (from /tmp/notes.md):\nnotes"},
+		{"raw field", "Bash", "gh api repos/o/r/issues -f body=@notes.md", "Field body: @notes.md"},
+		{"typed field", "Bash", "gh api repos/o/r/issues -F body=@notes.md", "Field body (from notes.md):\nnotes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, dir))
+			if reason := askReason(t, stdout); !strings.Contains(reason, tc.want) {
+				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
+			}
+		})
+	}
+}
+
 func TestSplitCommands(t *testing.T) {
-	cmds, err := splitCommands(`A=1 gh issue view 1 2>&1 | grep x; echo 'a;b' "c\"d" && (cd x) || f > out.txt`, false)
+	line, err := splitCommands(`A=1 gh issue view 1 2>&1 | grep x; echo 'a;b' "c\"d" && (cd x) || f > out.txt`, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got [][]string
-	for _, c := range cmds {
+	for _, c := range line.cmds {
 		got = append(got, c.words)
 	}
 	want := [][]string{{"A=1", "gh", "issue", "view", "1"}, {"grep", "x"}, {"echo", "a;b", `c"d`}, {"cd", "x"}, {"f"}}

@@ -18,6 +18,27 @@ type shellCommand struct {
 	// literal is set when the command is a single quoted string, which
 	// PowerShell writes to its output.
 	literal bool
+	// scope is the subshell, substitution or script block that holds the
+	// command. A cd inside it leaves the outer scopes as they are.
+	scope int
+	// redirects are the files that > and >> write.
+	redirects []redirect
+}
+
+type redirect struct {
+	target string
+	append bool
+}
+
+// shellLine is a parsed command line.
+type shellLine struct {
+	cmds []shellCommand
+	// parents maps each scope to the scope that holds it. Scope 0 is the
+	// line itself, and its parent is -1.
+	parents []int
+	// unparsed holds text that the shell expands but the parser doesn't
+	// read: unquoted here-documents and expandable here-strings.
+	unparsed []string
 }
 
 var errUnterminated = errors.New("unterminated quote, substitution or here-document")
@@ -26,26 +47,39 @@ var errUnterminated = errors.New("unterminated quote, substitution or here-docum
 // line, in source order. It reads quoting, escapes, substitutions and
 // here-documents well enough to find each command's words. It expands no
 // variables.
-func splitCommands(line string, powershell bool) ([]shellCommand, error) {
-	p := &shellParser{src: []rune(line), ps: powershell}
+func splitCommands(line string, powershell bool) (shellLine, error) {
+	p := &shellParser{src: []rune(line), ps: powershell, parents: []int{-1}}
 	if _, err := p.parseList(0); err != nil {
-		return nil, err
+		return shellLine{}, err
 	}
-	return p.cmds, nil
+	return shellLine{cmds: p.cmds, parents: p.parents, unparsed: p.unparsed}, nil
 }
 
 type heredoc struct {
 	cmd       int
 	delim     string
 	stripTabs bool
+	quoted    bool
 }
 
 type shellParser struct {
-	src     []rune
-	pos     int
-	ps      bool
-	cmds    []shellCommand
-	pending []heredoc
+	src      []rune
+	pos      int
+	ps       bool
+	cmds     []shellCommand
+	pending  []heredoc
+	scope    int
+	parents  []int
+	unparsed []string
+}
+
+// nested parses a list until closer in a new scope.
+func (p *shellParser) nested(closer rune) ([]int, error) {
+	outer := p.scope
+	p.scope = len(p.parents)
+	p.parents = append(p.parents, outer)
+	defer func() { p.scope = outer }()
+	return p.parseList(closer)
 }
 
 func (p *shellParser) peek(off int) rune {
@@ -112,7 +146,7 @@ func (p *shellParser) parseList(stop rune) ([]int, error) {
 			if r == '{' {
 				closer = '}'
 			}
-			if _, err := p.parseList(closer); err != nil {
+			if _, err := p.nested(closer); err != nil {
 				return top, err
 			}
 			pipeFrom = -1
@@ -176,7 +210,7 @@ func (p *shellParser) endsCommand(r, stop rune) bool {
 
 func (p *shellParser) parseCommand(stop rune) (int, error) {
 	idx := len(p.cmds)
-	p.cmds = append(p.cmds, shellCommand{})
+	p.cmds = append(p.cmds, shellCommand{scope: p.scope})
 	start := p.pos
 	var words []string
 	literal := false
@@ -206,8 +240,8 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 		if (p.peek(0) == '>' || p.peek(0) == '<') && strings.Trim(w, "0123456789*") == "" {
 			continue
 		}
-		first := p.src[wordStart]
-		literal = len(words) == 0 && (first == '\'' || first == '"' || first == '@' && (p.src[wordStart+1] == '\'' || p.src[wordStart+1] == '"'))
+		first := string(p.src[wordStart:min(wordStart+2, len(p.src))])
+		literal = len(words) == 0 && (first[0] == '\'' || first[0] == '"' || first == "@'" || first == `@"`)
 		words = append(words, w)
 	}
 	c := &p.cmds[idx]
@@ -233,22 +267,30 @@ func (p *shellParser) parseRedirect(idx int) error {
 			p.pos++
 		}
 		p.skipBlanks()
+		start := p.pos
 		delim, err := p.parseWord(0)
 		if err != nil {
 			return err
 		}
 		h.delim = delim
+		h.quoted = strings.ContainsAny(string(p.src[start:p.pos]), `'"\`)
 		p.pending = append(p.pending, h)
 		return nil
 	}
+	start := p.pos
 	for strings.ContainsRune("<>&|", p.peek(0)) && p.peek(0) != 0 {
 		p.pos++
 	}
+	op := string(p.src[start:p.pos])
 	p.skipBlanks()
 	if p.endsCommand(p.peek(0), 0) {
 		return nil
 	}
-	_, err := p.parseWord(0)
+	target, err := p.parseWord(0)
+	// >&2 names a stream instead of a file.
+	if err == nil && strings.Contains(op, ">") && !strings.HasSuffix(op, "&") {
+		p.cmds[idx].redirects = append(p.cmds[idx].redirects, redirect{target: target, append: strings.Contains(op, ">>")})
+	}
 	return err
 }
 
@@ -277,6 +319,9 @@ func (p *shellParser) readHeredocs() error {
 			body.WriteString(line + "\n")
 		}
 		p.cmds[h.cmd].stdin, p.cmds[h.cmd].hasStdin = body.String(), true
+		if !h.quoted {
+			p.unparsed = append(p.unparsed, body.String())
+		}
 	}
 	p.pending = nil
 	return nil
@@ -305,9 +350,13 @@ func (p *shellParser) parseWord(stop rune) (string, error) {
 			}
 			b.WriteString(s)
 		case p.ps && r == '@' && p.pos == start && (p.peek(1) == '\'' || p.peek(1) == '"'):
+			expandable := p.peek(1) == '"'
 			s, err := p.hereString()
 			if err != nil {
 				return "", err
+			}
+			if expandable {
+				p.unparsed = append(p.unparsed, s)
 			}
 			b.WriteString(s)
 		case p.ps && r == '{' && p.pos == start:
@@ -442,7 +491,7 @@ func (p *shellParser) hereString() (string, error) {
 func (p *shellParser) substitution(closer rune, openLen int) (string, error) {
 	start := p.pos
 	p.pos += openLen
-	top, err := p.parseList(closer)
+	top, err := p.nested(closer)
 	if err != nil {
 		return "", err
 	}
@@ -471,11 +520,15 @@ func (p *shellParser) backtick() (string, error) {
 			continue
 		case r == '`':
 			p.pos++
-			sub := &shellParser{src: []rune(inner.String())}
+			// The scope ids continue the outer parser's, so the commands can
+			// join its list.
+			sub := &shellParser{src: []rune(inner.String()), scope: len(p.parents), parents: append(p.parents, p.scope)}
 			if _, err := sub.parseList(0); err != nil {
 				return "", err
 			}
 			p.cmds = append(p.cmds, sub.cmds...)
+			p.parents = sub.parents
+			p.unparsed = append(p.unparsed, sub.unparsed...)
 			return string(p.src[start:p.pos]), nil
 		}
 		inner.WriteRune(r)
