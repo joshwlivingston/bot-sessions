@@ -15,7 +15,7 @@ import (
 func init() {
 	commands = append(commands, command{
 		name:    "sync",
-		summary: "update the shared rules in AGENTS.md",
+		summary: "update the shared rules and the GitHub check",
 		tools:   []string{"git"},
 		run:     runSync,
 	})
@@ -41,6 +41,10 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 	}
 	if msg != "" {
 		fmt.Fprintln(stdout, msg)
+	}
+	if err := syncClaudeSettings(root, stdout); err != nil {
+		fmt.Fprintf(stderr, "bot-sessions sync: %v\n", err)
+		return 1
 	}
 	for _, p := range problems {
 		fmt.Fprintln(stderr, p)
@@ -189,4 +193,22 @@ func mergeRules(ours, base, theirs, baseVersion string) (string, int, error) {
 	default:
 		return "", 0, fmt.Errorf("git merge-file: %v: %s", err, strings.TrimSpace(stderr.String()))
 	}
+}
+
+// syncClaudeSettings brings the GitHub check in .claude/settings.json up to
+// date.
+func syncClaudeSettings(root string, stdout io.Writer) error {
+	w, err := claudeSettingsWrite(root)
+	if err != nil || w == nil {
+		return err
+	}
+	if err := w.apply(root); err != nil {
+		return err
+	}
+	if w.create {
+		fmt.Fprintf(stdout, "created %s with the GitHub check\n", claudeSettingsFile)
+	} else {
+		fmt.Fprintf(stdout, "updated the GitHub check in %s\n", claudeSettingsFile)
+	}
+	return nil
 }

@@ -24,10 +24,58 @@ func runDoctorCode(t *testing.T) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
+func TestDoctorGitHubCheck(t *testing.T) {
+	for _, tc := range []struct{ name, settings, want string }{
+		{"missing", "", "GitHub check: .claude/settings.json is missing; run bot-sessions sync\n"},
+		{"stale", `{"permissions": {"ask": ["Bash(gh pr create *)"]}}`, "GitHub check: .claude/settings.json has an outdated or partial check; run bot-sessions sync\n"},
+		{"invalid", `{"hooks": [`, "GitHub check: .claude/settings.json: unexpected EOF; fix the file, then run bot-sessions sync\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newRepo(t)
+			runInitOK(t)
+			fakeStart(t, "linux")
+			runTool = fakeVersions
+			path := filepath.Join(dir, ".claude", "settings.json")
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if tc.settings != "" {
+				writeFile(t, path, tc.settings)
+			}
+			code, stdout, _ := runDoctorCode(t)
+			if code != 1 || !strings.HasSuffix(stdout, tc.want) {
+				t.Errorf("exit code = %d, stdout = %q; want 1 and a last line %q", code, stdout, tc.want)
+			}
+		})
+	}
+}
+
+func TestDoctorSkipsGitHubCheckWithoutRules(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "linux")
+	runTool = fakeVersions
+	code, stdout, _ := runDoctorCode(t)
+	if code != 0 || strings.Contains(stdout, "GitHub check") {
+		t.Errorf("exit code = %d, stdout = %q; want 0 and no GitHub check line", code, stdout)
+	}
+}
+
+func TestDoctorReportsBrokenRulesBlock(t *testing.T) {
+	dir := newRepo(t)
+	writeFile(t, filepath.Join(dir, agentsFile), beginMarkerPrefix+"v1"+beginMarkerSuffix+"\nrules\n")
+	fakeStart(t, "linux")
+	runTool = fakeVersions
+	code, stdout, _ := runDoctorCode(t)
+	if code != 1 || !strings.Contains(stdout, "GitHub check: AGENTS.md: ") || !strings.HasSuffix(stdout, "; fix the rules block, then run bot-sessions sync\n") {
+		t.Errorf("exit code = %d, stdout = %q; want 1 and a line about the rules block", code, stdout)
+	}
+}
+
 func TestDoctorAllTools(t *testing.T) {
 	for _, system := range []string{"linux", "windows"} {
 		t.Run(system, func(t *testing.T) {
 			newRepo(t)
+			runInitOK(t)
 			fakeStart(t, system)
 			runTool = fakeVersions
 			code, stdout, stderr := runDoctorCode(t)

@@ -1,0 +1,4 @@
+GitHub write: gh issue create -t T -F -
+Title: T
+Body (from -):
+From a here-string.

@@ -67,6 +67,13 @@ func adopt() ([]string, error) {
 	if w != nil {
 		writes = append(writes, *w)
 	}
+	w, err = claudeSettingsWrite(root)
+	if err != nil {
+		return nil, err
+	}
+	if w != nil {
+		writes = append(writes, *w)
+	}
 
 	var changes []string
 	for _, w := range writes {
@@ -115,7 +122,7 @@ func agentsWrite(root, planFile string) (*fileWrite, error) {
 	return &fileWrite{name: agentsFile, data: data, verb: "added shared rules to"}, nil
 }
 
-// fileWrite is one file at the repository root that init creates or rewrites.
+// fileWrite is one file in the repository that init creates or rewrites.
 type fileWrite struct {
 	name   string
 	data   []byte
@@ -131,9 +138,12 @@ func (w fileWrite) change() string {
 }
 
 func (w fileWrite) apply(root string) error {
-	path := filepath.Join(root, w.name)
+	path := filepath.Join(root, filepath.FromSlash(w.name))
 	if !w.create {
 		return replaceFile(path, w.data)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
 	}
 	return createFile(path, w.data, 0o644)
 }

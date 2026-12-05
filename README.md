@@ -2,7 +2,7 @@
 
 bot-sessions is a workflow for coding with Claude Code. Every change goes through five steps:
 
-1. **Issue:** you describe the change, and the agent files it as a GitHub issue.
+1. **Issue:** you describe the change, the agent drafts the issue, you approve it in a permission prompt, and the agent files it.
 2. **Plan:** a new session reads the issue and writes a plan.
 3. **Execute:** another new session follows the plan and commits the code. You push the branch.
 4. **Review:** roborev reviews each commit, and the agent fixes what it finds.
@@ -34,7 +34,7 @@ bot-sessions doctor
 
 ```sh
 bot-sessions init
-git add .bot-sessions.json AGENTS.md
+git add .bot-sessions.json AGENTS.md .claude/settings.json
 git commit -m "chore: add bot-sessions"
 ```
 

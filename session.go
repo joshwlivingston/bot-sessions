@@ -62,13 +62,11 @@ func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer
 	// child's handling as it is.
 	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 
-	if mode == "execute" {
-		self, err := selfPath()
-		if err != nil {
-			return err
-		}
-		argv = withReviewGate(argv, self)
+	self, err := selfPath()
+	if err != nil {
+		return err
 	}
+	argv = withSessionSettings(argv, self, mode == "execute", repoRunsGuard(worktree, self))
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = worktree
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -91,25 +89,67 @@ func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer
 	return err
 }
 
-// withReviewGate adds review-gate as a Stop hook right after argv[0]. The
-// wrapper adds it, instead of claudeArgs, so the JSON skips the quoting that
-// wt and tmux do.
-func withReviewGate(argv []string, self string) []string {
-	command := fmt.Sprintf("%q review-gate", filepath.ToSlash(self))
-	out := []string{argv[0], "--settings", gateSettings(command)}
+// withSessionSettings adds the session's settings right after argv[0]: the
+// GitHub check, which a repository may lack, and in an execute session the
+// review-gate Stop hook. When the repository's settings already run guard,
+// the session leaves out its guard hooks, so guard runs once per command.
+// The wrapper adds the settings, instead of claudeArgs, so the JSON skips
+// the quoting that wt and tmux do.
+func withSessionSettings(argv []string, self string, execute, repoGuard bool) []string {
+	program := fmt.Sprintf("%q", filepath.ToSlash(self))
+	guard, gate := program+" guard", ""
+	if repoGuard {
+		guard = ""
+	}
+	if execute {
+		gate = program + " review-gate"
+	}
+	if guard == "" && gate == "" {
+		return argv
+	}
+	out := []string{argv[0], "--settings", sessionSettings(guard, gate)}
 	return append(out, argv[1:]...)
 }
 
-// gateSettings holds only hooks.Stop, so Claude Code merges it into every
-// other settings level instead of replacing them.
-func gateSettings(command string) string {
-	data, err := json.Marshal(map[string]any{
-		"hooks": map[string]any{
-			"Stop": []any{map[string]any{
-				"hooks": []any{map[string]any{"type": "command", "command": command}},
-			}},
-		},
-	})
+// repoRunsGuard reports whether the repository's settings run this same
+// bot-sessions as guard: they hold the current check, and the bot-sessions
+// on the PATH is self. The repository's hook runs only the one on the PATH.
+// Git Bash puts its own folders first, so a different build there can still
+// run in place of self.
+func repoRunsGuard(dir, self string) bool {
+	if w, err := claudeSettingsWrite(dir); err != nil || w != nil {
+		return false
+	}
+	onPath, err := lookPath("bot-sessions")
+	if err != nil {
+		return false
+	}
+	if samePath(onPath, self) {
+		return true
+	}
+	a, errA := os.Stat(onPath)
+	b, errB := os.Stat(self)
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
+// sessionSettings holds only hooks, which Claude Code merges into every
+// other settings level instead of replacing them. The guard
+// hooks run guardCommand, and the Stop hook runs gateCommand. Each is left
+// out when its command is empty.
+func sessionSettings(guardCommand, gateCommand string) string {
+	settings := managedSettings(guardCommand)
+	if guardCommand == "" {
+		settings["hooks"] = map[string]any{}
+	}
+	if gateCommand != "" {
+		settings["hooks"].(map[string]any)["Stop"] = []any{map[string]any{
+			"hooks": []any{map[string]any{"type": "command", "command": gateCommand}},
+		}}
+	}
+	if len(settings["hooks"].(map[string]any)) == 0 {
+		delete(settings, "hooks")
+	}
+	data, err := json.Marshal(settings)
 	if err != nil {
 		panic(err)
 	}

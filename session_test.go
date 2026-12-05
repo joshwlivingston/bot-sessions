@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -47,7 +48,8 @@ func fakeClaude(mode string, args []string) int {
 					return 0
 				}
 				data, _ := json.Marshal(records)
-				if err := os.WriteFile(args[0], data, 0o644); err != nil {
+				// The wrapper puts --settings and its JSON first.
+				if err := os.WriteFile(args[len(args)-1], data, 0o644); err != nil {
 					fmt.Fprintln(os.Stderr, err)
 					return 1
 				}
@@ -127,7 +129,15 @@ func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 // received.
 func sessionArgv(t *testing.T, mode string) []string {
 	t.Helper()
+	return sessionArgvWith(t, mode, func(string) {})
+}
+
+// sessionArgvWith runs setup on the session's worktree before the session
+// starts.
+func sessionArgvWith(t *testing.T, mode string, setup func(wt string)) []string {
+	t.Helper()
 	wt := startedSession(t)
+	setup(wt)
 	t.Chdir(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-args")
 	file := filepath.Join(t.TempDir(), "args.json")
@@ -147,30 +157,149 @@ func sessionArgv(t *testing.T, mode string) []string {
 	return got
 }
 
-func TestExecuteSessionRunsReviewGate(t *testing.T) {
-	got := sessionArgv(t, "execute")
-	settings := `{"hooks":{"Stop":[{"hooks":[{"command":"\"C:/Program Files/bot-sessions/bot-sessions.exe\" review-gate","type":"command"}]}]}}`
-	want := []string{"--settings", settings, "--name", "x", "execute 14"}
-	if !slices.Equal(got, want) {
-		t.Errorf("args = %q, want %q", got, want)
+type sessionHooks struct {
+	Permissions struct{ Ask []string }
+	Hooks       map[string][]struct {
+		Matcher string
+		Hooks   []struct{ Command, Shell string }
 	}
 }
 
-func TestPlanSessionSkipsReviewGate(t *testing.T) {
-	got := sessionArgv(t, "plan")
+// parseSessionArgv checks that got starts with --settings and ends with the
+// arguments that start passed, and returns the settings.
+func parseSessionArgv(t *testing.T, got []string) sessionHooks {
+	t.Helper()
+	if len(got) != 5 || got[0] != "--settings" || !slices.Equal(got[2:], []string{"--name", "x", "execute 14"}) {
+		t.Fatalf("args = %q, want --settings JSON, then the start arguments", got)
+	}
+	var s sessionHooks
+	if err := json.Unmarshal([]byte(got[1]), &s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+const sessionProgram = `"C:/Program Files/bot-sessions/bot-sessions.exe"`
+
+func TestExecuteSessionRunsReviewGate(t *testing.T) {
+	s := parseSessionArgv(t, sessionArgv(t, "execute"))
+	if stop := s.Hooks["Stop"]; len(stop) != 1 || stop[0].Hooks[0].Command != sessionProgram+" review-gate" {
+		t.Errorf("Stop hooks = %+v, want review-gate", stop)
+	}
+}
+
+func TestSessionsRunGuard(t *testing.T) {
+	for _, mode := range []string{"plan", "execute"} {
+		t.Run(mode, func(t *testing.T) {
+			s := parseSessionArgv(t, sessionArgvWith(t, mode, func(wt string) {
+				if err := os.Remove(filepath.Join(wt, ".claude", "settings.json")); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+			}))
+			for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+				g := s.Hooks[event]
+				if len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" || g[0].Hooks[0].Shell != "bash" {
+					t.Errorf("%s hooks = %+v, want guard by its absolute path", event, g)
+				}
+			}
+			if s.Permissions.Ask != nil {
+				t.Errorf("ask rules = %q, want none", s.Permissions.Ask)
+			}
+			if mode == "plan" && s.Hooks["Stop"] != nil {
+				t.Errorf("plan session has a Stop hook: %+v", s.Hooks["Stop"])
+			}
+		})
+	}
+}
+
+// sessionWithRepoCheck runs an execute session in a worktree that holds the
+// current GitHub check, with lookPath finding bot-sessions at onPath.
+func sessionWithRepoCheck(t *testing.T, onPath string) sessionHooks {
+	t.Helper()
+	return sessionWithRepoSettings(t, onPath, func(map[string]any) {})
+}
+
+// sessionWithRepoSettings is sessionWithRepoCheck with edit applied to the
+// worktree's settings first.
+func sessionWithRepoSettings(t *testing.T, onPath string, edit func(map[string]any)) sessionHooks {
+	t.Helper()
+	old := lookPath
+	t.Cleanup(func() { lookPath = old })
+	return parseSessionArgv(t, sessionArgvWith(t, "execute", func(wt string) {
+		lookPath = func(file string) (string, error) {
+			if file == "bot-sessions" && onPath != "" {
+				return onPath, nil
+			}
+			return "", errors.New("not found")
+		}
+		settings := managedSettings(repoGuardCommand)
+		edit(settings)
+		writeFile(t, settingsPath(t, wt), string(indentJSON(settings)))
+	}))
+}
+
+func TestSessionKeepsGuardWhenRepositoryCheckIsPartial(t *testing.T) {
+	s := sessionWithRepoSettings(t, `C:\Program Files\bot-sessions\bot-sessions.exe`, func(settings map[string]any) {
+		delete(settings["hooks"].(map[string]any), "PreSkillShellCommand")
+	})
+	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
+			t.Errorf("%s hooks = %+v, want the session's guard", event, g)
+		}
+	}
+}
+
+func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
+	s := sessionWithRepoCheck(t, `C:\Program Files\bot-sessions\bot-sessions.exe`)
+	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
+		t.Errorf("hooks = %+v, want the repository's guard hooks only", s.Hooks)
+	}
+	if len(s.Hooks["Stop"]) != 1 {
+		t.Errorf("settings = %+v, want the Stop hook kept", s)
+	}
+}
+
+func TestSessionKeepsGuardWhenRepositoryHookCantRunIt(t *testing.T) {
+	for name, onPath := range map[string]string{"missing from the PATH": "", "another build": `C:\old\bot-sessions.exe`} {
+		t.Run(name, func(t *testing.T) {
+			s := sessionWithRepoCheck(t, onPath)
+			if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
+				t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
+			}
+		})
+	}
+}
+
+func TestPlanSessionAddsNoSettingsWhenRepositoryRunsGuard(t *testing.T) {
+	old := lookPath
+	t.Cleanup(func() { lookPath = old })
+	got := sessionArgvWith(t, "plan", func(wt string) {
+		lookPath = func(string) (string, error) { return `C:\Program Files\bot-sessions\bot-sessions.exe`, nil }
+		writeFile(t, settingsPath(t, wt), string(indentJSON(managedSettings(repoGuardCommand))))
+	})
 	if want := []string{"--name", "x", "execute 14"}; !slices.Equal(got, want) {
 		t.Errorf("args = %q, want %q", got, want)
 	}
 }
 
-func TestGateSettingsHoldsOnlyStopHook(t *testing.T) {
+func TestSessionSettingsHoldOnlyHooks(t *testing.T) {
 	var settings map[string]map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(gateSettings("x")), &settings); err != nil {
+	if err := json.Unmarshal([]byte(sessionSettings("x guard", "x review-gate")), &settings); err != nil {
 		t.Fatal(err)
 	}
-	if len(settings) != 1 || len(settings["hooks"]) != 1 || settings["hooks"]["Stop"] == nil {
-		t.Errorf("settings = %s, want only hooks.Stop", gateSettings("x"))
+	if len(settings) != 1 || len(settings["hooks"]) != 3 {
+		t.Errorf("settings = %s, want only three hook events", sessionSettings("x guard", "x review-gate"))
 	}
+}
+
+// stopSettings holds one Stop hook that runs command.
+func stopSettings(command string) string {
+	data, _ := json.Marshal(map[string]any{
+		"hooks": map[string]any{"Stop": []any{map[string]any{
+			"hooks": []any{map[string]any{"type": "command", "command": command}},
+		}}},
+	})
+	return string(data)
 }
 
 const (
@@ -236,7 +365,7 @@ func canSetManaged(t *testing.T) bool {
 }
 
 // runClaudeWithGate sets a Stop hook and an env value at each settings
-// level, runs Claude Code with gateSettings, and returns the sorted lines
+// level, runs Claude Code with sessionSettings, and returns the sorted lines
 // that the hooks wrote.
 func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	t.Helper()
@@ -274,7 +403,7 @@ func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	// own timeout panics past it.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", gateSettings(markCommand("gate")))
+	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", sessionSettings(markCommand("guard"), markCommand("gate")))
 	cmd.Dir = repo
 	// An npm shim's node child can outlive the kill and hold the pipes open.
 	cmd.WaitDelay = 10 * time.Second
@@ -338,7 +467,7 @@ func markCommand(level string) string {
 
 func levelSettings(level string, managedOnly bool) string {
 	var settings map[string]any
-	if err := json.Unmarshal([]byte(gateSettings(markCommand(level))), &settings); err != nil {
+	if err := json.Unmarshal([]byte(stopSettings(markCommand(level))), &settings); err != nil {
 		panic(err)
 	}
 	settings["env"] = map[string]string{"BOT_SESSIONS_LEVEL_" + level: level + "-env"}

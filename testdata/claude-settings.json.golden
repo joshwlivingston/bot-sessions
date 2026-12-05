@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PreSkillShellCommand": [
+      {
+        "hooks": [
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions guard; fi",
+            "shell": "bash",
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash|PowerShell"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions guard; fi",
+            "shell": "bash",
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash|PowerShell|Monitor"
+      }
+    ]
+  }
+}
