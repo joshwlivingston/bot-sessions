@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -115,5 +116,55 @@ func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 	}
 	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != os.Getpid() {
 		t.Errorf("records = %+v, %v, want one closing record", records, err)
+	}
+}
+
+// sessionArgv runs a session in mode and returns the arguments Claude Code
+// received.
+func sessionArgv(t *testing.T, mode string) []string {
+	t.Helper()
+	wt := startedSession(t)
+	t.Chdir(wt)
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-args")
+	file := filepath.Join(t.TempDir(), "args.json")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	old := selfPath
+	t.Cleanup(func() { selfPath = old })
+	selfPath = func() (string, error) { return `C:\Program Files\bot-sessions\bot-sessions.exe`, nil }
+	var stdout, stderr strings.Builder
+	argv := []string{"session", "-issue", "14", "-mode", mode, "--", os.Args[0], "--name", "x", "execute 14"}
+	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	var got []string
+	if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestExecuteSessionRunsReviewGate(t *testing.T) {
+	got := sessionArgv(t, "execute")
+	settings := `{"hooks":{"Stop":[{"hooks":[{"command":"\"C:/Program Files/bot-sessions/bot-sessions.exe\" review-gate","type":"command"}]}]}}`
+	want := []string{"--settings", settings, "--name", "x", "execute 14"}
+	if !slices.Equal(got, want) {
+		t.Errorf("args = %q, want %q", got, want)
+	}
+}
+
+func TestPlanSessionSkipsReviewGate(t *testing.T) {
+	got := sessionArgv(t, "plan")
+	if want := []string{"--name", "x", "execute 14"}; !slices.Equal(got, want) {
+		t.Errorf("args = %q, want %q", got, want)
+	}
+}
+
+func TestGateSettingsHoldsOnlyStopHook(t *testing.T) {
+	var settings map[string]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(gateSettings("x")), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(settings) != 1 || len(settings["hooks"]) != 1 || settings["hooks"]["Stop"] == nil {
+		t.Errorf("settings = %s, want only hooks.Stop", gateSettings("x"))
 	}
 }

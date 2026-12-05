@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -34,6 +35,13 @@ func TestMain(m *testing.M) {
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 	case "claude-copy", "claude-closing":
 		os.Exit(fakeClaude(os.Getenv("BOT_SESSIONS_HELPER"), os.Args[1:]))
+	case "claude-args":
+		// The arguments go to the file that BOT_SESSIONS_ARGS names.
+		data, _ := json.Marshal(os.Args[1:])
+		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS"), data, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "lock":
 		if _, busy, err := tryLock(os.Args[1]); err != nil || busy {
 			fmt.Fprintln(os.Stderr, "lock:", busy, err)
