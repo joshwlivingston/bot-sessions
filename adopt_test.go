@@ -15,7 +15,7 @@ import (
 func newRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	git(t, dir, "init", "-q")
+	git(t, dir, "init", "-q", "-b", "main")
 	t.Chdir(dir)
 	return dir
 }
