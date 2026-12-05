@@ -82,7 +82,7 @@ func gateReason(jobs []reviewJob) string {
 		case j.Status == "queued" || j.Status == "running":
 			lines = append(lines, fmt.Sprintf("- Job %d is %s. Run `roborev wait --job %d`, then handle the review.", j.ID, j.Status, j.ID))
 		case (j.Status == "done" || j.Status == "failed") && !j.Closed:
-			lines = append(lines, fmt.Sprintf("- Job %d is %s and open. Run `roborev show --job %d`, handle the findings, then run `roborev comment` and `roborev close`.", j.ID, j.Status, j.ID))
+			lines = append(lines, fmt.Sprintf("- Job %d is %s and open. Run `roborev show --job %d`, handle the findings, then run `roborev comment %d \"<reply>\"` and `roborev close %d`.", j.ID, j.Status, j.ID, j.ID, j.ID))
 		}
 	}
 	if len(lines) == 0 {

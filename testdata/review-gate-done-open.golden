@@ -1,2 +1,2 @@
 roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed.
-- Job 5 is done and open. Run `roborev show --job 5`, handle the findings, then run `roborev comment` and `roborev close`.
+- Job 5 is done and open. Run `roborev show --job 5`, handle the findings, then run `roborev comment 5 "<reply>"` and `roborev close 5`.
