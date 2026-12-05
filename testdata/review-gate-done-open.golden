@@ -1,2 +1,2 @@
-roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed. Ask a question about a finding, or present an issue draft, with a question tool that keeps the turn going.
+roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed. Ask a question about a finding, or present an issue draft, with a question tool that keeps the turn going, such as `AskUserQuestion`.
 - Job 5 is done and open. Run `roborev show --job 5`, handle the findings, then run `roborev comment 5 "<reply>"` and `roborev close 5`.

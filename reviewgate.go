@@ -88,7 +88,7 @@ func gateReason(jobs []reviewJob) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return "roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed. Ask a question about a finding, or present an issue draft, with a question tool that keeps the turn going.\n" + strings.Join(lines, "\n")
+	return "roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed. Ask a question about a finding, or present an issue draft, with a question tool that keeps the turn going, such as `AskUserQuestion`.\n" + strings.Join(lines, "\n")
 }
 
 // defaultBranch is origin's default branch, or main when origin/HEAD is
