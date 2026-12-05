@@ -66,7 +66,7 @@ func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer
 	if err != nil {
 		return err
 	}
-	argv = withSessionSettings(argv, self, mode == "execute", hasGuardHook(worktree))
+	argv = withSessionSettings(argv, self, mode == "execute", repoRunsGuard(worktree, self))
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = worktree
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -108,29 +108,23 @@ func withSessionSettings(argv []string, self string, execute, repoGuard bool) []
 	return append(out, argv[1:]...)
 }
 
-// hasGuardHook reports whether dir's .claude/settings.json runs guard on
-// PreToolUse.
-func hasGuardHook(dir string) bool {
-	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(claudeSettingsFile)))
+// repoRunsGuard reports whether the repository's settings run this same
+// bot-sessions as guard: they hold the current check, and the bot-sessions
+// on the PATH is self. The repository's hook runs only the one on the PATH.
+func repoRunsGuard(dir, self string) bool {
+	if w, err := claudeSettingsWrite(dir); err != nil || w != nil {
+		return false
+	}
+	onPath, err := lookPath("bot-sessions")
 	if err != nil {
 		return false
 	}
-	var settings struct {
-		Hooks map[string][]struct {
-			Hooks []any `json:"hooks"`
-		} `json:"hooks"`
+	if samePath(onPath, self) {
+		return true
 	}
-	if json.Unmarshal(data, &settings) != nil {
-		return false
-	}
-	for _, g := range settings.Hooks["PreToolUse"] {
-		for _, h := range g.Hooks {
-			if isGuardHandler(h) {
-				return true
-			}
-		}
-	}
-	return false
+	a, errA := os.Stat(onPath)
+	b, errB := os.Stat(self)
+	return errA == nil && errB == nil && os.SameFile(a, b)
 }
 
 // sessionSettings holds only ask rules and hooks, which Claude Code merges

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -211,22 +212,45 @@ func TestSessionsRunGuard(t *testing.T) {
 	}
 }
 
-func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
-	s := parseSessionArgv(t, sessionArgvWith(t, "execute", func(wt string) {
-		if err := os.MkdirAll(filepath.Join(wt, ".claude"), 0o755); err != nil {
-			t.Fatal(err)
+// sessionWithRepoCheck runs an execute session in a worktree that holds the
+// current GitHub check, with lookPath finding bot-sessions at onPath.
+func sessionWithRepoCheck(t *testing.T, onPath string) sessionHooks {
+	t.Helper()
+	old := lookPath
+	t.Cleanup(func() { lookPath = old })
+	return parseSessionArgv(t, sessionArgvWith(t, "execute", func(wt string) {
+		lookPath = func(file string) (string, error) {
+			if file == "bot-sessions" && onPath != "" {
+				return onPath, nil
+			}
+			return "", errors.New("not found")
 		}
 		data, _, err := mergeClaudeSettings(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, filepath.Join(wt, ".claude", "settings.json"), string(data))
+		writeFile(t, settingsPath(t, wt), string(data))
 	}))
+}
+
+func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
+	s := sessionWithRepoCheck(t, `C:\Program Files\bot-sessions\bot-sessions.exe`)
 	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
 		t.Errorf("hooks = %+v, want the repository's guard hooks only", s.Hooks)
 	}
 	if len(s.Hooks["Stop"]) != 1 || !slices.Contains(s.Permissions.Ask, "Bash(gh issue create *)") {
 		t.Errorf("settings = %+v, want the Stop hook and the ask rules kept", s)
+	}
+}
+
+func TestSessionKeepsGuardWhenRepositoryHookCantRunIt(t *testing.T) {
+	for name, onPath := range map[string]string{"missing from the PATH": "", "another build": `C:\old\bot-sessions.exe`} {
+		t.Run(name, func(t *testing.T) {
+			s := sessionWithRepoCheck(t, onPath)
+			if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
+				t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
+			}
+		})
 	}
 }
 
