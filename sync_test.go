@@ -46,7 +46,9 @@ func TestSyncReplacesRulesBlock(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 	}
-	if want := "updated shared rules in AGENTS.md from v0.0.1 to " + version + "\n"; out != want {
+	want := "updated shared rules in AGENTS.md from v0.0.1 to " + version + "\n" +
+		"bot-sessions " + version + " stores no rules for v0.0.1 to merge with; local edits in the block were replaced\n"
+	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
 	got := readFile(t, path)
@@ -57,6 +59,23 @@ func TestSyncReplacesRulesBlock(t *testing.T) {
 	}
 	if before != syncBefore || rest != syncAfter {
 		t.Errorf("text outside the block = %q, %q; want %q, %q", before, rest, syncBefore, syncAfter)
+	}
+}
+
+func TestSyncReplacesUnchangedBlockQuietly(t *testing.T) {
+	dir := newRepo(t)
+	path := filepath.Join(dir, agentsFile)
+	writeFile(t, path, syncBefore+buildRulesBlock(renderRules(embeddedRules, defaultConfig.PlanFile), "v0.0.1")+syncAfter)
+
+	code, out, errOut := runSyncCmd(t)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+	}
+	if want := "updated shared rules in AGENTS.md from v0.0.1 to " + version + "\n"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+	if got, want := readFile(t, path), syncBefore+rulesBlock(version, defaultConfig.PlanFile)+syncAfter; got != want {
+		t.Errorf("AGENTS.md = %q, want %q", got, want)
 	}
 }
 
@@ -257,8 +276,12 @@ func TestSyncStoredVersionWithoutEdits(t *testing.T) {
 	withStoredRules(t, storedVer, base)
 	writeFile(t, path, syncBefore+buildRulesBlock(renderRules(base, defaultConfig.PlanFile), storedVer)+syncAfter)
 
-	if code, _, errOut := runSyncCmd(t); code != 0 {
+	code, out, errOut := runSyncCmd(t)
+	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+	}
+	if want := "updated shared rules in AGENTS.md from " + storedVer + " to " + version + "\n"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
 	}
 	if got, want := readFile(t, path), syncBefore+rulesBlock(version, defaultConfig.PlanFile)+syncAfter; got != want {
 		t.Errorf("AGENTS.md = %q, want %q", got, want)
