@@ -1,8 +1,14 @@
 # bot-sessions
 
-A Claude Code chat that files, plans and builds an issue in one go loses track of the issue's scope.
+bot-sessions is a workflow for changing code with Claude Code. Every change goes through five steps:
 
-The `bot-sessions` command opens a fresh session to plan an issue and another to build it. You file the issue from any chat. A plan session writes the plan, and an execute session builds it. The issue, the plan file and Git carry the work from one session to the next. Each session stays small, and you can run as many issues side by side as your computer allows.
+1. **Issue:** you describe the change, and the agent files it as a GitHub issue.
+2. **Plan:** a new session reads the issue and writes a plan.
+3. **Execute:** another new session follows the plan and commits the code.
+4. **Review:** roborev reviews each commit, and the agent fixes what it finds.
+5. **Pull request:** you push the branch and merge the pull request.
+
+Each session does one step. You can run as many changes at once as your computer can handle.
 
 ## 1. Install
 
