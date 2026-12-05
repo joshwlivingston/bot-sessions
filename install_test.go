@@ -230,22 +230,25 @@ func TestInstallWithoutRelease(t *testing.T) {
 }
 
 func TestInstallOnlyPreReleases(t *testing.T) {
-	srv := preReleaseServer(t, releaseFeed("v9.9.9-beta", "v9.9.8-alpha"))
-	dir := filepath.Join(t.TempDir(), "bin")
-	_, stderr, err := runInstall(t, srv, dir)
-	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
-		t.Fatalf("err = %v, want exit code 1", err)
-	}
+	feed := releaseFeed("v9.9.9-beta", "v9.9.8-alpha")
 	command := "curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | BOT_SESSIONS_VERSION=v9.9.9-beta sh"
 	if runtime.GOOS == "windows" {
 		command = "$env:BOT_SESSIONS_VERSION='v9.9.9-beta'; irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex"
 	}
-	want := "bot-sessions install: " + srv.URL + "/releases has only pre-releases. To install the newest, v9.9.9-beta, run:\n  " + command + "\n"
-	if got := strings.ReplaceAll(stderr, "\r\n", "\n"); got != want {
-		t.Errorf("stderr = %q, want %q", got, want)
-	}
-	if _, err := os.Stat(installedBinary(dir)); !os.IsNotExist(err) {
-		t.Errorf("binary exists after a failed install: %v", err)
+	for _, feed := range []string{feed, strings.ReplaceAll(feed, "\n", "")} {
+		srv := preReleaseServer(t, feed)
+		dir := filepath.Join(t.TempDir(), "bin")
+		_, stderr, err := runInstall(t, srv, dir)
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
+			t.Fatalf("err = %v, want exit code 1", err)
+		}
+		want := "bot-sessions install: " + srv.URL + "/releases has only pre-releases. To install the newest, v9.9.9-beta, run:\n  " + command + "\n"
+		if got := strings.ReplaceAll(stderr, "\r\n", "\n"); got != want {
+			t.Errorf("stderr = %q, want %q", got, want)
+		}
+		if _, err := os.Stat(installedBinary(dir)); !os.IsNotExist(err) {
+			t.Errorf("binary exists after a failed install: %v", err)
+		}
 	}
 }
 

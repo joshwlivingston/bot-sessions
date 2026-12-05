@@ -16,7 +16,7 @@ fail() {
 # <releases>/latest skips pre-releases. The release feed lists every release,
 # newest first, so its first tag is the newest pre-release.
 no_release() {
-	pre=$(curl -fsSL "$releases.atom" 2>/dev/null | sed -n 's|.*/releases/tag/\([^"/]*\)".*|\1|p' | head -n 1) || pre=""
+	pre=$(curl -fsSL "$releases.atom" 2>/dev/null | grep -o '/releases/tag/[^"/]*"' | head -n 1 | sed 's|/releases/tag/||; s|"$||') || pre=""
 	[ -n "$pre" ] || fail "no release found at $releases"
 	fail "$releases has only pre-releases. To install the newest, $pre, run:
   curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | BOT_SESSIONS_VERSION=$pre sh"
