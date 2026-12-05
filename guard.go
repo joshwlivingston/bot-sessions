@@ -109,7 +109,7 @@ func guardLine(command string, powershell bool, cwd string, depth int) string {
 		if g.changeDir(c) {
 			continue
 		}
-		dir := g.dir(c.scope)
+		dir := g.dir(g.scopeOf(c))
 		if args, ok := ghArgs(c.words); ok && !isReadOnly(args) {
 			parts = append(parts, g.ghPrompt(c, args, dir))
 		}
@@ -117,6 +117,9 @@ func guardLine(command string, powershell bool, cwd string, depth int) string {
 			parts = append(parts, g.pushPrompt(c, gitDir, args))
 		}
 		script, inner, ok, err := innerScript(c.words, powershell)
+		if !ok && err == nil {
+			script, ok, err = g.shellInput(c, dir)
+		}
 		switch {
 		case err != nil:
 			parts = append(parts, fmt.Sprintf("bot-sessions guard can't read the script that this command runs (%v):\n\n%s", err, c.text))
@@ -156,6 +159,55 @@ type writtenFile struct {
 	known bool
 }
 
+// scopeOf is the scope whose directory c changes and uses. PowerShell
+// keeps one location for the whole line, so a block's Set-Location lasts
+// after the block.
+func (g *lineGuard) scopeOf(c shellCommand) int {
+	if g.ps {
+		return 0
+	}
+	return c.scope
+}
+
+// shellInput finds the script that bash or sh reads without -c: its
+// standard input, or a script file written earlier in the line. A script
+// file from elsewhere stays unread.
+func (g *lineGuard) shellInput(c shellCommand, dir string) (string, bool, error) {
+	for i, w := range c.words {
+		if !isShell(w) {
+			continue
+		}
+		pos := positionals(c.words[i+1:], "-l", "--login", "-e", "-x", "-u", "-i", "-s", "--norc", "--noprofile")
+		if len(pos) > 0 {
+			path, ok := resolvePath(dir, pos[0], !g.ps)
+			if f, found := g.written[path]; ok && found {
+				if !f.known {
+					return "", false, fmt.Errorf("an earlier command in the line writes %s, and guard can't tell what it writes", path)
+				}
+				return f.text, true, nil
+			}
+			return "", false, nil
+		}
+		if c.hasStdin {
+			return c.stdin, true, nil
+		}
+		if c.piped {
+			return "", false, errors.New("the shell reads its script from a pipe that guard can't follow")
+		}
+		return "", false, nil
+	}
+	return "", false, nil
+}
+
+func isShell(w string) bool {
+	for _, name := range []string{"bash", "sh", "zsh", "dash", "ksh"} {
+		if isProgram(w, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // dir is where a command in scope runs: the innermost directory set in the
 // scope or a scope around it, or the hook's cwd.
 func (g *lineGuard) dir(scope int) string {
@@ -178,13 +230,14 @@ func (g *lineGuard) changeDir(c shellCommand) bool {
 	if len(args) == 2 && strings.HasPrefix(args[0], "-") {
 		args = args[1:]
 	}
-	st := g.dirs[c.scope]
+	scope := g.scopeOf(c)
+	st := g.dirs[scope]
 	switch strings.ToLower(c.words[0]) {
 	case "cd", "set-location", "sl", "chdir":
 		if len(args) != 1 {
 			return false
 		}
-		d := resolvePath(g.dir(c.scope), args[0], !g.ps)
+		d, _ := resolvePath(g.dir(scope), args[0], !g.ps)
 		if len(st) == 0 {
 			st = append(st, d)
 		} else {
@@ -194,7 +247,8 @@ func (g *lineGuard) changeDir(c shellCommand) bool {
 		if len(args) != 1 {
 			return false
 		}
-		st = append(st, resolvePath(g.dir(c.scope), args[0], !g.ps))
+		d, _ := resolvePath(g.dir(scope), args[0], !g.ps)
+		st = append(st, d)
 	case "popd", "pop-location":
 		if len(st) > 0 {
 			st = st[:len(st)-1]
@@ -202,7 +256,7 @@ func (g *lineGuard) changeDir(c shellCommand) bool {
 	default:
 		return false
 	}
-	g.dirs[c.scope] = st
+	g.dirs[scope] = st
 	return true
 }
 
@@ -217,38 +271,108 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 		switch {
 		case r.append:
 		case len(c.words) == 1 && c.words[0] == "cat" && c.hasStdin:
-			w = writtenFile{c.stdin, true}
-		case c.words[0] == "echo" && !g.ps:
-			w = writtenFile{strings.Join(c.words[1:], " ") + "\n", true}
+			w = writtenFile{c.stdin, !c.stdinExpands}
+		case c.words[0] == "echo" && !g.ps && (len(c.words) == 1 || !strings.HasPrefix(c.words[1], "-")):
+			w = g.literal(strings.Join(c.words[1:], " ") + "\n")
 		}
-		g.written[resolvePath(dir, r.target, !g.ps)] = w
+		g.record(dir, r.target, w)
 	}
 	name := strings.ToLower(c.words[0])
 	args := c.words[1:]
-	var paths []string
-	w := writtenFile{}
 	switch name {
 	case "tee":
-		paths = positionals(args, "-a", "--append", "-i", "-p")
-		if c.hasStdin && !slices.Contains(args, "-a") && !slices.Contains(args, "--append") {
-			w = writtenFile{c.stdin, true}
+		appendTo := slices.Contains(args, "-a") || slices.Contains(args, "--append")
+		w := writtenFile{}
+		if c.hasStdin && !appendTo {
+			w = writtenFile{c.stdin, !c.stdinExpands}
+		}
+		for _, p := range positionals(args, "-a", "--append", "-i", "-p") {
+			g.record(dir, p, w)
 		}
 	case "set-content", "out-file", "add-content", "tee-object":
-		paths = flagValues(args, "-Path", "-FilePath", "-LiteralPath")
-		if len(paths) == 0 {
-			paths = positionals(args, "-NoNewline", "-Force", "-Append", "-NoClobber")
+		named, pos := psParams(args, "-nonewline", "-force", "-append", "-noclobber", "-passthru", "-whatif", "-confirm")
+		_, appendTo := named["-append"]
+		appendTo = appendTo || name == "add-content"
+		paths := pos[:min(1, len(pos))]
+		for _, k := range []string{"-path", "-filepath", "-literalpath"} {
+			if v, ok := named[k]; ok {
+				paths = []string{v}
+			}
 		}
-		paths = paths[:min(1, len(paths))]
-		appendTo := name == "add-content" || slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "-Append") })
-		if v := flagValues(args, "-Value"); len(v) > 0 && !appendTo {
-			w = writtenFile{v[0] + "\n", true}
+		w := writtenFile{}
+		if v, ok := named["-value"]; ok && !appendTo {
+			w = g.literal(v + "\n")
 		} else if c.hasStdin && !appendTo {
 			w = writtenFile{c.stdin, true}
 		}
+		for _, p := range paths {
+			g.record(dir, p, w)
+		}
 	}
-	for _, p := range paths {
-		g.written[resolvePath(dir, p, !g.ps)] = w
+}
+
+func (g *lineGuard) record(dir, path string, w writtenFile) {
+	if p, ok := resolvePath(dir, path, !g.ps); ok {
+		g.written[p] = w
 	}
+}
+
+// literal is text that came from command words. The parser expands no
+// variables or substitutions, so text with $ is unknown.
+func (g *lineGuard) literal(text string) writtenFile {
+	return writtenFile{text, !strings.Contains(text, "$") && (g.ps || !strings.Contains(text, "`"))}
+}
+
+// psParams reads PowerShell parameters, whose names ignore case and may be
+// shortened. Each -Name takes the next word as its value unless it is one
+// of switches. Shortened names are returned in full when they match one of
+// knownParams.
+func psParams(args []string, switches ...string) (map[string]string, []string) {
+	named := map[string]string{}
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") || len(a) == 1 {
+			pos = append(pos, a)
+			continue
+		}
+		name, value, hasValue := strings.Cut(strings.ToLower(a), ":")
+		name = expandParam(name, append(slices.Clone(switches), knownParams...))
+		switch {
+		case hasValue:
+			named[name] = a[len(a)-len(value):]
+		case slices.Contains(switches, name):
+			named[name] = ""
+		case i+1 < len(args):
+			named[name] = args[i+1]
+			i++
+		default:
+			named[name] = ""
+		}
+	}
+	return named, pos
+}
+
+var knownParams = []string{"-path", "-filepath", "-literalpath", "-value", "-encoding", "-inputobject", "-width"}
+
+// expandParam returns the one name in names that name shortens, or name.
+func expandParam(name string, names []string) string {
+	var match string
+	for _, n := range names {
+		if n == name {
+			return n
+		}
+		if strings.HasPrefix(n, name) {
+			if match != "" {
+				return name
+			}
+			match = n
+		}
+	}
+	if match != "" {
+		return match
+	}
+	return name
 }
 
 // innerScript finds a script that c hands to another shell: bash -c,
@@ -259,7 +383,7 @@ func innerScript(words []string, powershell bool) (script string, ps, ok bool, e
 		args := words[i+1:]
 		lower := strings.ToLower(w)
 		switch {
-		case isProgram(w, "bash") || isProgram(w, "sh") || isProgram(w, "zsh") || isProgram(w, "dash") || isProgram(w, "ksh"):
+		case isShell(w):
 			for j, a := range args {
 				if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "c") && j+1 < len(args) {
 					return args[j+1], false, true, nil
@@ -348,16 +472,16 @@ var cygpath = func(path string) (string, error) {
 }
 
 // resolvePath joins a relative path to dir. On Windows, a Bash path such as
-// /c/Users or /tmp is converted to a Windows path when posix is set.
-func resolvePath(dir, path string, posix bool) string {
+// /c/Users or /tmp is converted to a Windows path when posix is set. ok is
+// false when such a path can't be converted.
+func resolvePath(dir, path string, posix bool) (string, bool) {
 	if goos == "windows" && posix && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") {
 		if m := gitBashDrive.FindStringSubmatch(path); m != nil {
 			path = m[1] + ":" + m[2] + "/"
 		} else if win, err := cygpath(path); err == nil && win != "" {
 			path = win
 		} else {
-			// Joining a rooted Bash path to dir would name the wrong file.
-			return path
+			return path, false
 		}
 	}
 	if path == "~" || strings.HasPrefix(path, "~/") {
@@ -366,9 +490,9 @@ func resolvePath(dir, path string, posix bool) string {
 		}
 	}
 	if filepath.IsAbs(path) || dir == "" {
-		return filepath.Clean(path)
+		return filepath.Clean(path), true
 	}
-	return filepath.Join(dir, path)
+	return filepath.Join(dir, path), true
 }
 
 func isProgram(word, name string) bool {
@@ -587,7 +711,10 @@ func (g *lineGuard) fileText(c shellCommand, file, dir string) string {
 		}
 		return "(read from standard input, which the prompt can't show)"
 	}
-	path := resolvePath(dir, file, !g.ps)
+	path, ok := resolvePath(dir, file, !g.ps)
+	if !ok {
+		return fmt.Sprintf("(guard can't find %s, because cygpath couldn't convert the path)", file)
+	}
 	if w, ok := g.written[path]; ok {
 		if w.known {
 			return w.text
@@ -615,7 +742,7 @@ func gitPushArgs(words []string, dir string, posix bool) (string, []string, bool
 		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 			if (args[0] == "-C" || args[0] == "-c") && len(args) > 1 {
 				if args[0] == "-C" {
-					dir = resolvePath(dir, args[1], posix)
+					dir, _ = resolvePath(dir, args[1], posix)
 				}
 				args = args[1:]
 			}

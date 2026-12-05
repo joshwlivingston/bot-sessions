@@ -15,6 +15,11 @@ type shellCommand struct {
 	// the command. hasStdin tells an empty stdin from a missing one.
 	stdin    string
 	hasStdin bool
+	// stdinExpands is set when stdin is an unquoted here-document, whose
+	// variables the parser leaves unexpanded.
+	stdinExpands bool
+	// piped is set when a pipe feeds the command.
+	piped bool
 	// literal is set when the command is a single quoted string, which
 	// PowerShell writes to its output.
 	literal bool
@@ -158,6 +163,9 @@ func (p *shellParser) parseList(stop rune) ([]int, error) {
 			return top, err
 		}
 		top = append(top, idx)
+		if pipeFrom >= 0 {
+			p.cmds[idx].piped = true
+		}
 		if pipeFrom >= 0 && !p.cmds[idx].hasStdin {
 			p.cmds[idx].stdin, p.cmds[idx].hasStdin = pipedText(p.cmds[pipeFrom], p.ps)
 		}
@@ -320,6 +328,7 @@ func (p *shellParser) readHeredocs() error {
 		}
 		p.cmds[h.cmd].stdin, p.cmds[h.cmd].hasStdin = body.String(), true
 		if !h.quoted {
+			p.cmds[h.cmd].stdinExpands = true
 			p.unparsed = append(p.unparsed, body.String())
 		}
 	}

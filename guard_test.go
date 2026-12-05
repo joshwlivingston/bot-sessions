@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -98,6 +99,12 @@ func TestGuardDecisions(t *testing.T) {
 		{"Invoke-Expression", "PreToolUse", "PowerShell", `Invoke-Expression 'gh pr merge 3'`, "ask"},
 		{"expandable here-string", "PreToolUse", "PowerShell", "$x = @\"\n$(gh issue close 1)\n\"@", "ask"},
 		{"trailing @", "PreToolUse", "PowerShell", "echo hi; @", "none"},
+		{"bash reads a heredoc", "PreToolUse", "Bash", "bash <<'EOF'\ngh pr merge 3\nEOF", "ask"},
+		{"bash reads a heredoc read", "PreToolUse", "Bash", "bash <<'EOF'\ngh pr view 3\nEOF", "none"},
+		{"echo into sh", "PreToolUse", "Bash", "echo 'gh issue close 1' | sh", "ask"},
+		{"unknown pipe into sh", "PreToolUse", "Bash", "cat cmds.txt | sh", "ask"},
+		{"script written earlier", "PreToolUse", "Bash", "cat > x.sh <<'EOF'\ngh issue close 1\nEOF\nbash x.sh", "ask"},
+		{"script file from elsewhere", "PreToolUse", "Bash", "bash build.sh && gh issue view 1", "none"},
 		{"skill read", "PreSkillShellCommand", "Bash", "gh issue list", "none"},
 		{"skill write", "PreSkillShellCommand", "Bash", "gh issue create -t x -b y", "block"},
 	} {
@@ -195,6 +202,12 @@ func TestGuardBodyFileSource(t *testing.T) {
 		{"git bash tmp path", "Bash", "gh issue create -t T -F /tmp/notes.md", "Body (from /tmp/notes.md):\nnotes"},
 		{"raw field", "Bash", "gh api repos/o/r/issues -f body=@notes.md", "Field body: @notes.md"},
 		{"typed field", "Bash", "gh api repos/o/r/issues -F body=@notes.md", "Field body (from notes.md):\nnotes"},
+		{"Out-File with encoding", "PowerShell", "'piped body' | Out-File -Encoding utf8 body.md; gh issue create -t T -F body.md", "Body (from body.md):\npiped body"},
+		{"lowercase short parameters", "PowerShell", "set-content -va 'short' -pat body.md; gh issue create -t T -F body.md", "Body (from body.md):\nshort"},
+		{"variable value", "PowerShell", "Set-Content -Path body.md -Value $b; gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"echo variable", "Bash", `echo "$BODY" > body.md; gh issue create -t T -F body.md`, "an earlier command in the line writes"},
+		{"unquoted heredoc", "Bash", "cat > body.md <<EOF\n$X\nEOF\ngh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"Set-Location in a block", "PowerShell", "if ($true) { Set-Location sub }; gh issue create -t T -F body.md", "Body (from body.md):\nsub body"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, dir))
@@ -202,6 +215,17 @@ func TestGuardBodyFileSource(t *testing.T) {
 				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
 			}
 		})
+	}
+}
+
+func TestGuardWithoutCygpath(t *testing.T) {
+	oldGoos, oldCygpath := goos, cygpath
+	t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })
+	goos = "windows"
+	cygpath = func(string) (string, error) { return "", errors.New("not found") }
+	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue create -t T -F /tmp/body.md", t.TempDir()))
+	if want := "Body (from /tmp/body.md):\n(guard can't find /tmp/body.md, because cygpath couldn't convert the path)"; !strings.Contains(askReason(t, stdout), want) {
+		t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
 	}
 }
 
