@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -61,6 +62,13 @@ func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer
 	// child's handling as it is.
 	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 
+	if mode == "execute" {
+		self, err := selfPath()
+		if err != nil {
+			return err
+		}
+		argv = withReviewGate(argv, self)
+	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = worktree
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -81,6 +89,31 @@ func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer
 	cmd.Wait()
 	_, err = closeSession(root, rec, false, newConfirm(stdin, stdout), stdout)
 	return err
+}
+
+// withReviewGate adds review-gate as a Stop hook right after argv[0]. The
+// wrapper adds it, instead of claudeArgs, so the JSON skips the quoting that
+// wt and tmux do.
+func withReviewGate(argv []string, self string) []string {
+	command := fmt.Sprintf("%q review-gate", filepath.ToSlash(self))
+	out := []string{argv[0], "--settings", gateSettings(command)}
+	return append(out, argv[1:]...)
+}
+
+// gateSettings holds only hooks.Stop, so Claude Code merges it into every
+// other settings level instead of replacing them.
+func gateSettings(command string) string {
+	data, err := json.Marshal(map[string]any{
+		"hooks": map[string]any{
+			"Stop": []any{map[string]any{
+				"hooks": []any{map[string]any{"type": "command", "command": command}},
+			}},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(data)
 }
 
 // register fills in the record that start wrote, or adds one when it is
