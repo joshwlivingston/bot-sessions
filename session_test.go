@@ -128,7 +128,15 @@ func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 // received.
 func sessionArgv(t *testing.T, mode string) []string {
 	t.Helper()
+	return sessionArgvWith(t, mode, func(string) {})
+}
+
+// sessionArgvWith runs setup on the session's worktree before the session
+// starts.
+func sessionArgvWith(t *testing.T, mode string, setup func(wt string)) []string {
+	t.Helper()
 	wt := startedSession(t)
+	setup(wt)
 	t.Chdir(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-args")
 	file := filepath.Join(t.TempDir(), "args.json")
@@ -182,7 +190,11 @@ func TestExecuteSessionRunsReviewGate(t *testing.T) {
 func TestSessionsRunGuard(t *testing.T) {
 	for _, mode := range []string{"plan", "execute"} {
 		t.Run(mode, func(t *testing.T) {
-			s := parseSessionArgv(t, sessionArgv(t, mode))
+			s := parseSessionArgv(t, sessionArgvWith(t, mode, func(wt string) {
+				if err := os.Remove(filepath.Join(wt, ".claude", "settings.json")); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+			}))
 			for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
 				g := s.Hooks[event]
 				if len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" || g[0].Hooks[0].Shell != "bash" {
@@ -196,6 +208,25 @@ func TestSessionsRunGuard(t *testing.T) {
 				t.Errorf("plan session has a Stop hook: %+v", s.Hooks["Stop"])
 			}
 		})
+	}
+}
+
+func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
+	s := parseSessionArgv(t, sessionArgvWith(t, "execute", func(wt string) {
+		if err := os.MkdirAll(filepath.Join(wt, ".claude"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		data, _, err := mergeClaudeSettings(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(wt, ".claude", "settings.json"), string(data))
+	}))
+	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
+		t.Errorf("hooks = %+v, want the repository's guard hooks only", s.Hooks)
+	}
+	if len(s.Hooks["Stop"]) != 1 || !slices.Contains(s.Permissions.Ask, "Bash(gh issue create *)") {
+		t.Errorf("settings = %+v, want the Stop hook and the ask rules kept", s)
 	}
 }
 

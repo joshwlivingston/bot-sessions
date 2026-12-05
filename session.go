@@ -66,7 +66,7 @@ func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer
 	if err != nil {
 		return err
 	}
-	argv = withSessionSettings(argv, self, mode == "execute")
+	argv = withSessionSettings(argv, self, mode == "execute", hasGuardHook(worktree))
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = worktree
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -91,27 +91,64 @@ func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer
 
 // withSessionSettings adds the session's settings right after argv[0]: the
 // GitHub check, which a repository may lack, and in an execute session the
-// review-gate Stop hook. The wrapper adds them, instead of claudeArgs, so the
-// JSON skips the quoting that wt and tmux do.
-func withSessionSettings(argv []string, self string, execute bool) []string {
+// review-gate Stop hook. When the repository's settings already run guard,
+// the session adds only the ask rules, so guard runs once per command. The
+// wrapper adds the settings, instead of claudeArgs, so the JSON skips the
+// quoting that wt and tmux do.
+func withSessionSettings(argv []string, self string, execute, repoGuard bool) []string {
 	program := fmt.Sprintf("%q", filepath.ToSlash(self))
-	gate := ""
+	guard, gate := program+" guard", ""
+	if repoGuard {
+		guard = ""
+	}
 	if execute {
 		gate = program + " review-gate"
 	}
-	out := []string{argv[0], "--settings", sessionSettings(program+" guard", gate)}
+	out := []string{argv[0], "--settings", sessionSettings(guard, gate)}
 	return append(out, argv[1:]...)
 }
 
+// hasGuardHook reports whether dir's .claude/settings.json runs guard on
+// PreToolUse.
+func hasGuardHook(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(claudeSettingsFile)))
+	if err != nil {
+		return false
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Hooks []any `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if json.Unmarshal(data, &settings) != nil {
+		return false
+	}
+	for _, g := range settings.Hooks["PreToolUse"] {
+		for _, h := range g.Hooks {
+			if isGuardHandler(h) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // sessionSettings holds only ask rules and hooks, which Claude Code merges
-// into every other settings level instead of replacing them. The Stop hook
-// runs gateCommand and is left out when gateCommand is empty.
+// into every other settings level instead of replacing them. The guard
+// hooks run guardCommand, and the Stop hook runs gateCommand. Each is left
+// out when its command is empty.
 func sessionSettings(guardCommand, gateCommand string) string {
 	settings := managedSettings(guardCommand)
+	if guardCommand == "" {
+		settings["hooks"] = map[string]any{}
+	}
 	if gateCommand != "" {
 		settings["hooks"].(map[string]any)["Stop"] = []any{map[string]any{
 			"hooks": []any{map[string]any{"type": "command", "command": gateCommand}},
 		}}
+	}
+	if len(settings["hooks"].(map[string]any)) == 0 {
+		delete(settings, "hooks")
 	}
 	data, err := json.Marshal(settings)
 	if err != nil {
