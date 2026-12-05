@@ -1,6 +1,6 @@
 # bot-sessions
 
-bot-sessions is a workflow for working on code with Claude Code. Every change goes through five steps:
+bot-sessions is a workflow for developing software with Claude Code. Every change goes through five steps:
 
 1. **Issue:** you describe the change, and the agent files it as a GitHub issue.
 2. **Plan:** a new session reads the issue and writes a plan.
