@@ -209,6 +209,8 @@ func TestGuardBodyFileSource(t *testing.T) {
 		{"lowercase short parameters", "PowerShell", "set-content -va 'short' -pat body.md; gh issue create -t T -F body.md", "Body (from body.md):\nshort"},
 		{"variable value", "PowerShell", "Set-Content -Path body.md -Value $b; gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"piped variable", "PowerShell", `"$body" | Out-File body.md; gh issue create -t T -F body.md`, "an earlier command in the line writes"},
+		{"piped quoted heredoc", "Bash", "cat <<'EOF' | tee body.md\ncosts $5\nEOF\ngh issue create -t T -F body.md", "Body (from body.md):\ncosts $5"},
+		{"piped single-quoted string", "PowerShell", "'costs $5' | Out-File body.md; gh issue create -t T -F body.md", "Body (from body.md):\ncosts $5"},
 		{"tee variable", "Bash", `echo "$BODY" | tee body.md; gh issue create -t T -F body.md`, "an earlier command in the line writes"},
 		{"echo variable", "Bash", `echo "$BODY" > body.md; gh issue create -t T -F body.md`, "an earlier command in the line writes"},
 		{"unquoted heredoc", "Bash", "cat > body.md <<EOF\n$X\nEOF\ngh issue create -t T -F body.md", "an earlier command in the line writes"},

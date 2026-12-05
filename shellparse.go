@@ -21,13 +21,18 @@ type shellCommand struct {
 	// stdinLiteral is set when stdin is a quoted here-document, which the
 	// shell leaves as it is.
 	stdinLiteral bool
-	// piped is set when a pipe feeds the command.
-	piped bool
+	// piped is set when a pipe feeds the command, from the command at
+	// index pipeFrom.
+	piped    bool
+	pipeFrom int
 	// stdinFile is the file that a < redirect reads.
 	stdinFile string
 	// literal is set when the command is a single quoted string, which
 	// PowerShell writes to its output.
 	literal bool
+	// singleQuoted is set when that string is single-quoted, so PowerShell
+	// expands nothing in it.
+	singleQuoted bool
 	// scope is the subshell, substitution or script block that holds the
 	// command. A cd inside it leaves the outer scopes as they are.
 	scope int
@@ -61,6 +66,13 @@ func splitCommands(line string, powershell bool) (shellLine, error) {
 	p := &shellParser{src: []rune(line), ps: powershell, parents: []int{-1}}
 	if _, err := p.parseList(0); err != nil {
 		return shellLine{}, err
+	}
+	// A here-document's text arrives after the commands on its line, so
+	// piped text is filled in once the whole line is read.
+	for i := range p.cmds {
+		if c := &p.cmds[i]; c.piped && !c.hasStdin {
+			c.stdin, c.hasStdin, c.stdinLiteral = pipedText(p.cmds[c.pipeFrom], p.ps)
+		}
 	}
 	return shellLine{cmds: p.cmds, parents: p.parents, unparsed: p.unparsed}, nil
 }
@@ -170,9 +182,7 @@ func (p *shellParser) parseList(stop rune) ([]int, error) {
 		top = append(top, idx)
 		if pipeFrom >= 0 {
 			p.cmds[idx].piped = true
-		}
-		if pipeFrom >= 0 && !p.cmds[idx].hasStdin {
-			p.cmds[idx].stdin, p.cmds[idx].hasStdin = pipedText(p.cmds[pipeFrom], p.ps)
+			p.cmds[idx].pipeFrom = pipeFrom
 		}
 		pipeFrom = -1
 		if p.skipSeparator() == "|" {
@@ -197,17 +207,18 @@ func (p *shellParser) skipSeparator() string {
 }
 
 // pipedText is what a command writes to the next command in a pipeline,
-// when the parser can tell.
-func pipedText(from shellCommand, powershell bool) (string, bool) {
+// when the parser can tell. literal is set when the shell leaves the text
+// as it is: a single-quoted PowerShell string, or a quoted here-document.
+func pipedText(from shellCommand, powershell bool) (text string, ok, literal bool) {
 	switch {
 	case powershell && from.literal:
-		return from.words[0] + "\n", true
+		return from.words[0] + "\n", true, from.singleQuoted
 	case len(from.words) == 1 && from.words[0] == "cat" && from.hasStdin:
-		return from.stdin, true
+		return from.stdin, true, from.stdinLiteral
 	case !powershell && len(from.words) > 1 && from.words[0] == "echo" && !strings.HasPrefix(from.words[1], "-"):
-		return strings.Join(from.words[1:], " ") + "\n", true
+		return strings.Join(from.words[1:], " ") + "\n", true, false
 	}
-	return "", false
+	return "", false, false
 }
 
 func (p *shellParser) endsCommand(r, stop rune) bool {
@@ -226,7 +237,7 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 	p.cmds = append(p.cmds, shellCommand{scope: p.scope})
 	start := p.pos
 	var words []string
-	literal := false
+	literal, singleQuoted := false, false
 	for {
 		p.skipBlanks()
 		r := p.peek(0)
@@ -255,12 +266,14 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 		}
 		first := string(p.src[wordStart:min(wordStart+2, len(p.src))])
 		literal = len(words) == 0 && (first[0] == '\'' || first[0] == '"' || first == "@'" || first == `@"`)
+		singleQuoted = literal && (first[0] == '\'' || first == "@'") && !strings.ContainsRune(string(p.src[wordStart:p.pos]), '"')
 		words = append(words, w)
 	}
 	c := &p.cmds[idx]
 	c.words = words
 	c.text = strings.TrimSpace(string(p.src[start:p.pos]))
 	c.literal = p.ps && literal && len(words) == 1
+	c.singleQuoted = c.literal && singleQuoted
 	return idx, nil
 }
 
