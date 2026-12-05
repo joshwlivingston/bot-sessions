@@ -216,6 +216,13 @@ func TestSessionsRunGuard(t *testing.T) {
 // current GitHub check, with lookPath finding bot-sessions at onPath.
 func sessionWithRepoCheck(t *testing.T, onPath string) sessionHooks {
 	t.Helper()
+	return sessionWithRepoSettings(t, onPath, func(map[string]any) {})
+}
+
+// sessionWithRepoSettings is sessionWithRepoCheck with edit applied to the
+// worktree's settings first.
+func sessionWithRepoSettings(t *testing.T, onPath string, edit func(map[string]any)) sessionHooks {
+	t.Helper()
 	old := lookPath
 	t.Cleanup(func() { lookPath = old })
 	return parseSessionArgv(t, sessionArgvWith(t, "execute", func(wt string) {
@@ -225,12 +232,21 @@ func sessionWithRepoCheck(t *testing.T, onPath string) sessionHooks {
 			}
 			return "", errors.New("not found")
 		}
-		data, _, err := mergeClaudeSettings(nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeFile(t, settingsPath(t, wt), string(data))
+		settings := managedSettings(repoGuardCommand)
+		edit(settings)
+		writeFile(t, settingsPath(t, wt), string(indentJSON(settings)))
 	}))
+}
+
+func TestSessionKeepsGuardWhenRepositoryCheckIsPartial(t *testing.T) {
+	s := sessionWithRepoSettings(t, `C:\Program Files\bot-sessions\bot-sessions.exe`, func(settings map[string]any) {
+		delete(settings["hooks"].(map[string]any), "PreSkillShellCommand")
+	})
+	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
+			t.Errorf("%s hooks = %+v, want the session's guard", event, g)
+		}
+	}
 }
 
 func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {

@@ -111,6 +111,8 @@ func withSessionSettings(argv []string, self string, execute, repoGuard bool) []
 // repoRunsGuard reports whether the repository's settings run this same
 // bot-sessions as guard: they hold the current check, and the bot-sessions
 // on the PATH is self. The repository's hook runs only the one on the PATH.
+// Git Bash puts its own folders first, so a different build there can still
+// run in place of self.
 func repoRunsGuard(dir, self string) bool {
 	if w, err := claudeSettingsWrite(dir); err != nil || w != nil {
 		return false
