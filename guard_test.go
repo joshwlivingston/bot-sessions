@@ -226,6 +226,15 @@ func TestGuardBodyFileSource(t *testing.T) {
 	}
 }
 
+func TestGuardPromptDropsCarriageReturns(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "crlf.md"), "one\r\n\r\ntwo\r\n")
+	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue create -t T -F crlf.md", dir))
+	if got, want := askReason(t, stdout), "GitHub write: gh issue create -t T -F crlf.md\nTitle: T\nBody (from crlf.md):\none\n\ntwo"; got != want {
+		t.Errorf("reason = %q, want %q", got, want)
+	}
+}
+
 func TestGuardWithoutCygpath(t *testing.T) {
 	oldGoos, oldCygpath := goos, cygpath
 	t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })

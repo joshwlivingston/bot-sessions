@@ -699,7 +699,9 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, dir string) string {
 		}
 	}
 	addText := func(label, text string) {
-		lines = append(lines, label+":", strings.TrimRight(text, "\n"))
+		// The prompt shows a carriage return as a stray character.
+		text = strings.ReplaceAll(text, "\r\n", "\n")
+		lines = append(lines, label+":", strings.TrimRight(text, "\r\n"))
 	}
 	sub := strings.Join(args[:min(2, len(args))], " ")
 	rest := args[min(2, len(args)):]
