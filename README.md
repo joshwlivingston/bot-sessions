@@ -38,8 +38,8 @@ Keep your own rules outside the `bot-sessions:begin` and `bot-sessions:end` comm
 |---|---|
 | Describe the work in Claude Code | The agent drafts an issue and files it when you approve. |
 | `bot-sessions status` | Lists the issues that can start. |
-| `bot-sessions start N` | A plan session opens for issue N. Approve the plan. |
-| `bot-sessions start N` | An execute session opens. Push the branch when the agent asks. |
+| `bot-sessions start N...` | A plan session opens for each issue number. Approve each plan. |
+| `bot-sessions start N...` | An execute session opens for each planned issue. Push the branch when the agent asks. |
 | Push the remaining commits and merge the pull request | The issue closes. |
 
 Each session starts fresh and reads only the issue, the plan and Git. See [Issue, plan, execute](rules.md#issue-plan-execute).
