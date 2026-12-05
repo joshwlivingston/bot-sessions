@@ -47,7 +47,7 @@ func TestSyncReplacesRulesBlock(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 	}
 	want := "updated shared rules in AGENTS.md from v0.0.1 to " + version + "\n" +
-		"bot-sessions " + version + " stores no rules for v0.0.1 to merge with; any local edits in the block were replaced\n"
+		"bot-sessions " + version + " stores no rules for v0.0.1 to merge with; any local edits in the block were replaced\n" + settingsCreated
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
@@ -71,7 +71,7 @@ func TestSyncReplacesUnchangedBlockQuietly(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 	}
-	if want := "updated shared rules in AGENTS.md from v0.0.1 to " + version + "\n"; out != want {
+	if want := "updated shared rules in AGENTS.md from v0.0.1 to " + version + "\n" + settingsCreated; out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
 	if got, want := readFile(t, path), syncBefore+rulesBlock(version, defaultConfig.PlanFile)+syncAfter; got != want {
@@ -207,7 +207,7 @@ func TestSyncKeepsLocalEdits(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 			}
-			if want := "updated shared rules in AGENTS.md from " + storedVer + " to " + version + "\n"; out != want {
+			if want := "updated shared rules in AGENTS.md from " + storedVer + " to " + version + "\n" + settingsCreated; out != want {
 				t.Errorf("output = %q, want %q", out, want)
 			}
 			want := strings.Replace(rulesBlock(version, defaultConfig.PlanFile), editedLine, localEdit, 1)
@@ -280,7 +280,7 @@ func TestSyncStoredVersionWithoutEdits(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 	}
-	if want := "updated shared rules in AGENTS.md from " + storedVer + " to " + version + "\n"; out != want {
+	if want := "updated shared rules in AGENTS.md from " + storedVer + " to " + version + "\n" + settingsCreated; out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
 	if got, want := readFile(t, path), syncBefore+rulesBlock(version, defaultConfig.PlanFile)+syncAfter; got != want {
