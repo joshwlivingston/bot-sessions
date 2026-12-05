@@ -58,8 +58,10 @@ func githubCheckLine() (string, bool) {
 	if err != nil {
 		return "", true
 	}
-	if _, err := findRulesBlock(string(agents)); err != nil {
+	if _, err := findRulesBlock(string(agents)); err == errNoRulesBlock {
 		return "", true
+	} else if err != nil {
+		return fmt.Sprintf("%s: %v; fix the rules block, then run bot-sessions sync", agentsFile, err), false
 	}
 	w, err := claudeSettingsWrite(root)
 	switch {

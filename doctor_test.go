@@ -60,6 +60,17 @@ func TestDoctorSkipsGitHubCheckWithoutRules(t *testing.T) {
 	}
 }
 
+func TestDoctorReportsBrokenRulesBlock(t *testing.T) {
+	dir := newRepo(t)
+	writeFile(t, filepath.Join(dir, agentsFile), beginMarkerPrefix+"v1"+beginMarkerSuffix+"\nrules\n")
+	fakeStart(t, "linux")
+	runTool = fakeVersions
+	code, stdout, _ := runDoctorCode(t)
+	if code != 1 || !strings.Contains(stdout, "GitHub check: AGENTS.md: ") || !strings.HasSuffix(stdout, "; fix the rules block, then run bot-sessions sync\n") {
+		t.Errorf("exit code = %d, stdout = %q; want 1 and a line about the rules block", code, stdout)
+	}
+}
+
 func TestDoctorAllTools(t *testing.T) {
 	for _, system := range []string{"linux", "windows"} {
 		t.Run(system, func(t *testing.T) {
