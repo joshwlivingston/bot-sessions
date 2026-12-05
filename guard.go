@@ -177,26 +177,59 @@ func (g *lineGuard) shellInput(c shellCommand, dir string) (string, bool, error)
 		if !isShell(w) {
 			continue
 		}
-		pos := positionals(c.words[i+1:], "-l", "--login", "-e", "-x", "-u", "-i", "-s", "--norc", "--noprofile")
-		if len(pos) > 0 {
-			path, ok := resolvePath(dir, pos[0], !g.ps)
-			if f, found := g.written[path]; ok && found {
-				if !f.known {
-					return "", false, fmt.Errorf("an earlier command in the line writes %s, and guard can't tell what it writes", path)
-				}
-				return f.text, true, nil
-			}
-			return "", false, nil
-		}
-		if c.hasStdin {
+		script, readsStdin := shellOperands(c.words[i+1:])
+		switch {
+		case script != "" && !readsStdin:
+			return g.writtenScript(dir, script)
+		case c.stdinFile != "":
+			return g.writtenScript(dir, c.stdinFile)
+		case c.hasStdin:
 			return c.stdin, true, nil
-		}
-		if c.piped {
+		case c.piped:
 			return "", false, errors.New("the shell reads its script from a pipe that guard can't follow")
 		}
 		return "", false, nil
 	}
 	return "", false, nil
+}
+
+// shellOperands reads a shell's arguments and returns its script file, and
+// whether -s makes it read the script from standard input instead.
+func shellOperands(args []string) (script string, readsStdin bool) {
+	for j := 0; j < len(args); j++ {
+		a := args[j]
+		switch {
+		case a == "--":
+			if j+1 < len(args) {
+				return args[j+1], readsStdin
+			}
+			return "", readsStdin
+		case strings.HasPrefix(a, "--"):
+		case strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+"):
+			readsStdin = readsStdin || strings.Contains(a[1:], "s")
+			// -o and -O take an option name.
+			if strings.ContainsAny(a[1:], "oO") {
+				j++
+			}
+		default:
+			return a, readsStdin
+		}
+	}
+	return "", readsStdin
+}
+
+// writtenScript is the text of a script file that an earlier command in
+// the line writes. Other script files stay unread.
+func (g *lineGuard) writtenScript(dir, file string) (string, bool, error) {
+	path, ok := resolvePath(dir, file, !g.ps)
+	f, found := g.written[path]
+	switch {
+	case !ok || !found:
+		return "", false, nil
+	case !f.known:
+		return "", false, fmt.Errorf("an earlier command in the line writes %s, and guard can't tell what it writes", path)
+	}
+	return f.text, true, nil
 }
 
 func isShell(w string) bool {
@@ -271,7 +304,7 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 		switch {
 		case r.append:
 		case len(c.words) == 1 && c.words[0] == "cat" && c.hasStdin:
-			w = writtenFile{c.stdin, !c.stdinExpands}
+			w = g.stdinText(c)
 		case c.words[0] == "echo" && !g.ps && (len(c.words) == 1 || !strings.HasPrefix(c.words[1], "-")):
 			w = g.literal(strings.Join(c.words[1:], " ") + "\n")
 		}
@@ -284,7 +317,7 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 		appendTo := slices.Contains(args, "-a") || slices.Contains(args, "--append")
 		w := writtenFile{}
 		if c.hasStdin && !appendTo {
-			w = writtenFile{c.stdin, !c.stdinExpands}
+			w = g.stdinText(c)
 		}
 		for _, p := range positionals(args, "-a", "--append", "-i", "-p") {
 			g.record(dir, p, w)
@@ -303,7 +336,7 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 		if v, ok := named["-value"]; ok && !appendTo {
 			w = g.literal(v + "\n")
 		} else if c.hasStdin && !appendTo {
-			w = writtenFile{c.stdin, true}
+			w = g.stdinText(c)
 		}
 		for _, p := range paths {
 			g.record(dir, p, w)
@@ -315,6 +348,19 @@ func (g *lineGuard) record(dir, path string, w writtenFile) {
 	if p, ok := resolvePath(dir, path, !g.ps); ok {
 		g.written[p] = w
 	}
+}
+
+// stdinText is c's standard input as a file's text. Only a quoted
+// here-document is sure to be literal. Other input may hold variables that
+// the parser left unexpanded.
+func (g *lineGuard) stdinText(c shellCommand) writtenFile {
+	switch {
+	case c.stdinLiteral:
+		return writtenFile{c.stdin, true}
+	case c.stdinExpands:
+		return writtenFile{c.stdin, false}
+	}
+	return g.literal(c.stdin)
 }
 
 // literal is text that came from command words. The parser expands no

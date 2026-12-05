@@ -18,8 +18,13 @@ type shellCommand struct {
 	// stdinExpands is set when stdin is an unquoted here-document, whose
 	// variables the parser leaves unexpanded.
 	stdinExpands bool
+	// stdinLiteral is set when stdin is a quoted here-document, which the
+	// shell leaves as it is.
+	stdinLiteral bool
 	// piped is set when a pipe feeds the command.
 	piped bool
+	// stdinFile is the file that a < redirect reads.
+	stdinFile string
 	// literal is set when the command is a single quoted string, which
 	// PowerShell writes to its output.
 	literal bool
@@ -295,6 +300,9 @@ func (p *shellParser) parseRedirect(idx int) error {
 		return nil
 	}
 	target, err := p.parseWord(0)
+	if err == nil && op == "<" && !p.ps {
+		p.cmds[idx].stdinFile = target
+	}
 	// >&2 names a stream instead of a file.
 	if err == nil && strings.Contains(op, ">") && !strings.HasSuffix(op, "&") {
 		p.cmds[idx].redirects = append(p.cmds[idx].redirects, redirect{target: target, append: strings.Contains(op, ">>")})
@@ -327,6 +335,7 @@ func (p *shellParser) readHeredocs() error {
 			body.WriteString(line + "\n")
 		}
 		p.cmds[h.cmd].stdin, p.cmds[h.cmd].hasStdin = body.String(), true
+		p.cmds[h.cmd].stdinLiteral = h.quoted
 		if !h.quoted {
 			p.cmds[h.cmd].stdinExpands = true
 			p.unparsed = append(p.unparsed, body.String())

@@ -105,6 +105,9 @@ func TestGuardDecisions(t *testing.T) {
 		{"unknown pipe into sh", "PreToolUse", "Bash", "cat cmds.txt | sh", "ask"},
 		{"script written earlier", "PreToolUse", "Bash", "cat > x.sh <<'EOF'\ngh issue close 1\nEOF\nbash x.sh", "ask"},
 		{"script file from elsewhere", "PreToolUse", "Bash", "bash build.sh && gh issue view 1", "none"},
+		{"bash -s with operands", "PreToolUse", "Bash", "bash -s -- x <<'EOF'\ngh pr merge 3\nEOF", "ask"},
+		{"bash -o value", "PreToolUse", "Bash", "bash -euo pipefail <<'EOF'\ngh pr merge 3\nEOF", "ask"},
+		{"bash reads a written file", "PreToolUse", "Bash", "cat > x.sh <<'EOF'\ngh issue close 1\nEOF\nbash < x.sh", "ask"},
 		{"skill read", "PreSkillShellCommand", "Bash", "gh issue list", "none"},
 		{"skill write", "PreSkillShellCommand", "Bash", "gh issue create -t x -b y", "block"},
 	} {
@@ -205,6 +208,8 @@ func TestGuardBodyFileSource(t *testing.T) {
 		{"Out-File with encoding", "PowerShell", "'piped body' | Out-File -Encoding utf8 body.md; gh issue create -t T -F body.md", "Body (from body.md):\npiped body"},
 		{"lowercase short parameters", "PowerShell", "set-content -va 'short' -pat body.md; gh issue create -t T -F body.md", "Body (from body.md):\nshort"},
 		{"variable value", "PowerShell", "Set-Content -Path body.md -Value $b; gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"piped variable", "PowerShell", `"$body" | Out-File body.md; gh issue create -t T -F body.md`, "an earlier command in the line writes"},
+		{"tee variable", "Bash", `echo "$BODY" | tee body.md; gh issue create -t T -F body.md`, "an earlier command in the line writes"},
 		{"echo variable", "Bash", `echo "$BODY" > body.md; gh issue create -t T -F body.md`, "an earlier command in the line writes"},
 		{"unquoted heredoc", "Bash", "cat > body.md <<EOF\n$X\nEOF\ngh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"Set-Location in a block", "PowerShell", "if ($true) { Set-Location sub }; gh issue create -t T -F body.md", "Body (from body.md):\nsub body"},
