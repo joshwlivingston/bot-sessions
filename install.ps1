@@ -13,6 +13,19 @@
         throw "bot-sessions install: $message"
     }
 
+    # <releases>/latest skips pre-releases. The release feed lists every
+    # release, newest first, so its first tag is the newest pre-release.
+    function Stop-NoRelease($releases) {
+        try {
+            $feed = (Invoke-WebRequest -UseBasicParsing -Uri "$releases.atom").Content
+        } catch {
+            $feed = ''
+        }
+        if ($feed -notmatch '/releases/tag/([^"/]+)"') { Stop-Install "no release found at $releases" }
+        $pre = $Matches[1]
+        Stop-Install "$releases has only pre-releases. To install the newest, $pre, run:`n  `$env:BOT_SESSIONS_VERSION='$pre'; irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex"
+    }
+
     function Install-BotSessions {
         $releases = $env:BOT_SESSIONS_RELEASES_URL
         if (-not $releases) { $releases = 'https://github.com/joshwlivingston/bot-sessions/releases' }
@@ -38,7 +51,7 @@
             } catch {
                 if ($_.Exception.Response) {
                     $code = [int]$_.Exception.Response.StatusCode
-                    if ($code -eq 404) { Stop-Install "no release found at $releases" }
+                    if ($code -eq 404) { Stop-NoRelease $releases }
                     Stop-Install "$releases/latest returned HTTP $code"
                 }
                 Stop-Install "could not reach $releases/latest: $($_.Exception.Message)"
@@ -48,7 +61,7 @@
             } else {
                 $url = $response.BaseResponse.RequestMessage.RequestUri.AbsoluteUri
             }
-            if ($url -notmatch '/tag/([^/]+)$') { Stop-Install "no release found at $releases" }
+            if ($url -notmatch '/tag/([^/]+)$') { Stop-NoRelease $releases }
             $tag = $Matches[1]
         }
         $archive = "bot-sessions_$($tag -replace '^v', '')_windows_$arch.zip"

@@ -78,6 +78,24 @@ func emptyReleaseServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// preReleaseServer serves a releases page whose feed lists only pre-releases.
+// /latest redirects to the releases page, as GitHub does when every release is
+// a pre-release.
+func preReleaseServer(t *testing.T, feed string) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/releases/latest", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/releases", http.StatusFound)
+	})
+	mux.HandleFunc("/releases", func(w http.ResponseWriter, r *http.Request) {})
+	mux.HandleFunc("/releases.atom", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, feed)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 // releaseArchive builds the archive that the release workflow publishes for
 // this system.
 func releaseArchive(t *testing.T, version string) (string, []byte) {
@@ -200,7 +218,7 @@ func TestInstallRejectsChecksumMismatch(t *testing.T) {
 func TestInstallWithoutRelease(t *testing.T) {
 	notFound := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(notFound.Close)
-	for _, srv := range []*httptest.Server{emptyReleaseServer(t), notFound} {
+	for _, srv := range []*httptest.Server{emptyReleaseServer(t), notFound, preReleaseServer(t, releaseFeed())} {
 		_, stderr, err := runInstall(t, srv, filepath.Join(t.TempDir(), "bin"))
 		if err == nil {
 			t.Fatal("install succeeded, want an error")
@@ -208,6 +226,26 @@ func TestInstallWithoutRelease(t *testing.T) {
 		if want := "bot-sessions install: no release found at " + srv.URL + "/releases\n"; strings.ReplaceAll(stderr, "\r\n", "\n") != want {
 			t.Errorf("stderr = %q, want %q", stderr, want)
 		}
+	}
+}
+
+func TestInstallOnlyPreReleases(t *testing.T) {
+	srv := preReleaseServer(t, releaseFeed("v9.9.9-beta", "v9.9.8-alpha"))
+	dir := filepath.Join(t.TempDir(), "bin")
+	_, stderr, err := runInstall(t, srv, dir)
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
+		t.Fatalf("err = %v, want exit code 1", err)
+	}
+	command := "curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | BOT_SESSIONS_VERSION=v9.9.9-beta sh"
+	if runtime.GOOS == "windows" {
+		command = "$env:BOT_SESSIONS_VERSION='v9.9.9-beta'; irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex"
+	}
+	want := "bot-sessions install: " + srv.URL + "/releases has only pre-releases. To install the newest, v9.9.9-beta, run:\n  " + command + "\n"
+	if got := strings.ReplaceAll(stderr, "\r\n", "\n"); got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(installedBinary(dir)); !os.IsNotExist(err) {
+		t.Errorf("binary exists after a failed install: %v", err)
 	}
 }
 
