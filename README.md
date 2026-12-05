@@ -2,7 +2,7 @@
 
 A Claude Code chat that files, plans and builds an issue in one go loses track of the issue's scope.
 
-bot-sessions gives each step a fresh session. You file the issue from any chat. A plan session writes the plan, and an execute session builds it. The issue, the plan file and Git carry the work from one session to the next. Each session stays small, and you can run as many issues side by side as your computer allows.
+The `bot-sessions` command opens a fresh session to plan an issue and another to build it. You file the issue from any chat. A plan session writes the plan, and an execute session builds it. The issue, the plan file and Git carry the work from one session to the next. Each session stays small, and you can run as many issues side by side as your computer allows.
 
 ## 1. Install
 
@@ -43,7 +43,7 @@ Put your own rules outside the `bot-sessions:begin` and `bot-sessions:end` comme
 | `bot-sessions start N...` | Opens a plan session for each unplanned issue and an execute session for each planned issue. |
 | Push and merge the pull request | The issue closes. |
 
-Each session reads only the issue, the plan and Git. See [Issue, plan, execute](rules.md#issue-plan-execute).
+The rules describe each step in [Issue, plan, execute](rules.md#issue-plan-execute).
 
 Run `bot-sessions` to list every command.
 
