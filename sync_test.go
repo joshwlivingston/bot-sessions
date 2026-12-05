@@ -47,7 +47,7 @@ func TestSyncReplacesRulesBlock(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 	}
 	want := "updated shared rules in AGENTS.md from v0.0.1 to " + version + "\n" +
-		"bot-sessions " + version + " stores no rules for v0.0.1 to merge with; local edits in the block were replaced\n"
+		"bot-sessions " + version + " stores no rules for v0.0.1 to merge with; any local edits in the block were replaced\n"
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}

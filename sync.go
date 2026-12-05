@@ -55,7 +55,7 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 // AGENTS.md and returns a line describing the result. It keeps local edits by
 // merging, with the rules of the block's version as the base. A block at a
 // version without stored rules is replaced, and if its body differed from the
-// new rules, a second line says that local edits were replaced. Versions are
+// new rules, a second line says that any local edits were replaced. Versions are
 // not compared, so an older binary downgrades the rules and the line names
 // both versions.
 //
@@ -119,7 +119,7 @@ func syncRules(root string) (msg string, problems []string, err error) {
 	}
 	msg = fmt.Sprintf("updated shared rules in %s from %s to %s", agentsFile, span.Version, version)
 	if replaced {
-		msg += fmt.Sprintf("\nbot-sessions %s stores no rules for %s to merge with; local edits in the block were replaced", version, span.Version)
+		msg += fmt.Sprintf("\nbot-sessions %s stores no rules for %s to merge with; any local edits in the block were replaced", version, span.Version)
 	}
 	if conflicts == 0 {
 		return msg, nil, nil
