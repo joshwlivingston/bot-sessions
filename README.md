@@ -1,6 +1,8 @@
 # bot-sessions
 
-bot-sessions is a harness that guides Claude Code through a fixed workflow. Each GitHub issue moves through three steps in order: capture, plan and execute. The capture step files the issue from any session. The plan and execute steps each run in their own session and do one job. You can work on as many issues at once as your computer can run.
+A Claude Code chat that files, plans and builds an issue in one go loses track of the issue's scope.
+
+bot-sessions gives each step a fresh session. You file the issue from any chat. A plan session writes the plan, and an execute session builds it. The issue, the plan file and Git carry the work from one session to the next. Each session stays small, and you can run as many issues side by side as your computer allows.
 
 ## 1. Install
 
