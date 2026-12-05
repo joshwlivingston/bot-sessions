@@ -69,7 +69,7 @@ N is the issue's number on GitHub.
     - The plan refers to #N. It never rewrites #N.
     - Change nothing in the repository. Don't create a worktree, branch or commit, and don't edit code or docs. In the repository, the plan file is the only file written.
     - A GitHub change, such as filing a new issue or editing another one, waits for approval of its exact text. See [Who does what](#who-does-what). Don't create a new label.
-    - After the maintainer approves, save the plan as `plans/N.md` in the main worktree, the first folder that `git worktree list` prints. A session in a linked worktree saves it there too. See [Implementation plans](#implementation-plans). `plans/` is gitignored.
+    - After the maintainer approves, save the plan as `plans/N.md` in the main worktree: the first folder that `git worktree list` prints, or in a bare repository the worktree on the default branch. A session in a linked worktree saves it there too. See [Implementation plans](#implementation-plans). `plans/` is gitignored.
     - Stop at the approved plan.
 3. The execute step is a new session, started with `execute N`.
     - Read `plans/N.md` in the main worktree and #N. If the plan file is missing, say so and stop. Don't plan in the execute session.
@@ -80,19 +80,18 @@ N is the issue's number on GitHub.
 
 1. Branch from `origin/main` as `<type>/<short-name>`, e.g. `feat/csv-export`. Each issue gets one branch. Never commit or stash on `main`. The only commits on `main` are squash merges.
 2. Commit each logical unit as you go. Reference the issue.
-3. After the first commit, ask the maintainer to push the branch. Then open a draft PR against `main` with `gh pr create --draft --title "..." --body-file <path>`. Its body is `Closes #N`. Its title and body need approval, as [Who does what](#who-does-what) requires.
-4. roborev reviews each commit. Handle each review when it finishes (`roborev show --job <id>`). Fix findings in a new commit. Then run `roborev comment` and `roborev close`.
-    - After the first commit, start one background monitor. It polls `roborev list` every 15 seconds and prints a line for each finished review. Handle each one when it arrives. Run one monitor only. Restart it when it expires, until the PR is ready for review.
+3. roborev reviews each commit. Handle each review when it finishes (`roborev show --job <id>`). Fix findings in a new commit. Then run `roborev comment` and `roborev close`.
+    - After the first commit, start one background monitor. It polls `roborev list` every 15 seconds and prints a line for each finished review. Handle each one when it arrives. Run one monitor only. Restart it when it expires, until the last review is closed.
     - While a review is running or unhandled, don't send a closing message, such as a hand-over, a summary or "waiting for your go-ahead". Say in one line what is running. Conclude once, after the last review is closed.
-    - Before writing the final PR body, run `roborev list --open`. Resolve or close everything on the branch.
+    - Before writing the PR body, run `roborev list --open`. Resolve or close everything on the branch.
     - A finding is only a suggestion. Fix real bugs, missing behavior tests and misleading user-facing output. Decline the rest with a one-line reason, especially fixes that:
         - test implementation details, such as internal flags or mocked helpers,
         - duplicate the formatter, the linter or an upstream library,
         - add cases for inputs that users never write,
         - harden one function for the third time.
     - If unsure, ask the maintainer. Don't add code.
-5. Write the final PR title and body with `gh pr edit --title "..." --body-file <path>`. Then run `gh pr ready`.
-6. Review with roborev and by hand. Squash-merge the PR. The issue closes itself.
+4. Ask the maintainer to push the branch. Then open the PR against `main` with `gh pr create --title "..." --body-file <path>`, using the final title and body from [Pull requests](#pull-requests). Its title and body need approval, as [Who does what](#who-does-what) requires.
+5. Review with roborev and by hand. Squash-merge the PR. The issue closes itself.
 
 The branch types are `feat`, `fix`, `docs`, `refactor`, `perf`, `style`, `test`, `ci` and `chore`. Labels match the types, except that `fix` uses the `bug` label.
 
@@ -103,7 +102,7 @@ Before creating an issue or PR, show the exact title and body. Wait for approval
 The agent writes issues and pull requests. The maintainer pushes and merges.
 
 - Without approval, the agent may run read-only commands: `gh issue list`, `gh issue view`, `gh pr list`, `gh pr view`, `gh run list`, `gh run view`, `gh repo view`, and `gh api --method GET`. A `gh api` call with `-f` or `-F` and without a method is a POST.
-- With approval, the agent may run `gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close`, `gh pr create`, `gh pr edit`, `gh pr ready` and `gh pr comment`.
+- With approval, the agent may run `gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close`, `gh pr create`, `gh pr edit` and `gh pr comment`.
     - Keep the approved body in a file outside the repository.
     - Show a comment's exact text first. Show a revised comment's diff too.
     - Before closing an issue, name it and the reason.
@@ -124,7 +123,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 | | Issue | Plan | PR | Commit |
 |---|---|---|---|---|
 | Answers | What and why | How | What was built | What this unit changes |
-| Written | Before the work | After the issue, before code | As a draft after the first commit; in full after the work | During the work |
+| Written | Before the work | After the issue, before code | Once, with its final title and body | During the work |
 | Lives in | GitHub issue | `plans/N.md`, kept off GitHub | GitHub PR | Git history |
 | Contains | Problem; desired outcome; acceptance criteria, except for small changes; open questions | Branch; files and functions; approach; steps; verification | What changed; deviations from the issue, never from the plan; `Closes #N` | One-line conventional subject; body only if the reason isn't obvious; `Fixes #N` on its own line |
 | Excludes | Approach or steps | The issue's problem | The issue's problem, linked instead; the plan's steps | Prose for the PR |
@@ -140,12 +139,11 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 - Write the plan after the issue, in its own session. Reference the issue number. Don't restate the issue.
 - Save the plan as `plans/N.md` in the main worktree. The executing session looks only there.
 - Order the steps. Each step is one logical unit and gets one commit. Each step says how it's verified.
-- The last step writes the final title and body of the PR that closes #N and marks it ready for review.
+- The last step opens the PR that closes #N with its final title and body.
 
 ### Pull requests
 
 - The title uses conventional commit format. It becomes the squash commit subject.
-- The draft's body is `Closes #N`. The rules in this section cover the final title and body.
 - The body always lists changes, deviations from the issue, and `Closes #N`.
 - Start with one sentence on what changed for the person using the program. Then write one bullet per change, naming the behavior or function.
 - A bullet says what is and leaves out why it follows. Split any sentence that chains clauses with "so".
@@ -155,7 +153,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 - Leave out test, check and lint results, and file names. Describe behavior and functions. Report the checks you ran to the maintainer until hosted CI reports them.
 - Measure deviations against the issue, never the plan. Each names the criterion, what differs and why. If the issue lacks criteria, use the stated outcome. If it lacks both, leave the section out.
 - Don't list what the PR doesn't do, unless someone would obviously ask.
-- After approval, run `gh pr edit --title "..." --body-file <path>`, then `gh pr ready`.
+- After approval, run `gh pr create --title "..." --body-file <path>`.
 
 ### Commits
 
@@ -183,9 +181,10 @@ When choosing the next issue, check every place GitHub records dependencies, and
 - Check blockers. To list open issues with their counts, run `gh api --paginate "repos/{owner}/{repo}/issues?state=open&per_page=100" --jq '.[] | select(.pull_request|not) | "#\(.number) blocked by \(.issue_dependencies_summary.blocked_by), blocking \(.issue_dependencies_summary.blocking), sub-issues \(.sub_issues_summary.total)"'`. To list one issue's blockers, run `gh api "repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by" --jq 'map("#\(.number) \(.state)")'`.
 - Check the parent with `gh api "repos/{owner}/{repo}/issues/<n>/parent" --jq '"#\(.number) \(.state)"'`, where a 404 means the issue lacks one. Check sub-issues with `gh api "repos/{owner}/{repo}/issues/<n>/sub_issues" --jq 'map("#\(.number) \(.state)")'`. Pick an open sub-issue instead of the parent.
 - Read every open issue's body and comments, beyond the titles. Look for "Depends on", issues named in questions or criteria, and work another issue would redo.
-- List open pull requests with `gh pr list --state open --limit 1000 --json number,title,closingIssuesReferences --jq '.[] | "#\(.number) \(.title) closes \(.closingIssuesReferences|map("#\(.number)")|join(" "))"'`. Read each body (`gh pr view <n>`) for issues it names without closing. An issue an open PR closes is already in progress.
+- List open pull requests with `gh pr list --state open --limit 1000 --json number,title,closingIssuesReferences --jq '.[] | "#\(.number) \(.title) closes \(.closingIssuesReferences|map("#\(.number)")|join(" "))"'`. Read each body (`gh pr view <n>`) for issues it names without closing.
+- Run `bot-sessions status`. An issue it lists under Executing is already in progress, by an open PR or an execute session.
 
-Skip an issue with an open blocker, an open dependency, or an open PR that closes it. Check the parent's blockers too. When recommending an issue, name each dependency found, or say that the issue is free of dependencies.
+Skip an issue with an open blocker or an open dependency, or one that `bot-sessions status` lists as executing. Check the parent's blockers too. When recommending an issue, name each dependency found, or say that the issue is free of dependencies.
 
 Before presenting an issue, incidental ones included:
 
@@ -198,7 +197,7 @@ Before starting:
 2. A search with `gh issue list --search "<keywords>"` shows that the work lacks an issue.
 3. roborev reviews this repository. If it doesn't, stop and tell the maintainer. Other reviews can't replace it.
 
-Before marking a PR ready for review:
+Before opening a PR:
 
 1. Every check passes. Every changed document renders.
 2. `git log --oneline main..HEAD` shows clean, logical history.
