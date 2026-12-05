@@ -71,9 +71,7 @@ func splitCommands(line string, powershell bool) (shellLine, error) {
 	// piped text is filled in once the whole line is read.
 	for i := range p.cmds {
 		if c := &p.cmds[i]; c.piped && !c.hasStdin {
-			from := p.cmds[c.pipeFrom]
-			c.stdin, c.hasStdin, c.stdinLiteral = pipedText(from, p.ps)
-			c.stdinExpands = c.hasStdin && len(from.words) == 1 && from.words[0] == "cat" && from.stdinExpands
+			c.stdin, c.hasStdin, c.stdinLiteral, c.stdinExpands = pipedText(p.cmds[c.pipeFrom], p.ps)
 		}
 	}
 	return shellLine{cmds: p.cmds, parents: p.parents, unparsed: p.unparsed}, nil
@@ -211,16 +209,17 @@ func (p *shellParser) skipSeparator() string {
 // pipedText is what a command writes to the next command in a pipeline,
 // when the parser can tell. literal is set when the shell leaves the text
 // as it is: a single-quoted PowerShell string, or a quoted here-document.
-func pipedText(from shellCommand, powershell bool) (text string, ok, literal bool) {
+// expands is set for an unquoted here-document.
+func pipedText(from shellCommand, powershell bool) (text string, ok, literal, expands bool) {
 	switch {
 	case powershell && from.literal:
-		return from.words[0] + "\n", true, from.singleQuoted
+		return from.words[0] + "\n", true, from.singleQuoted, false
 	case len(from.words) == 1 && from.words[0] == "cat" && from.hasStdin:
-		return from.stdin, true, from.stdinLiteral
+		return from.stdin, true, from.stdinLiteral, from.stdinExpands
 	case !powershell && len(from.words) > 1 && from.words[0] == "echo" && !strings.HasPrefix(from.words[1], "-"):
-		return strings.Join(from.words[1:], " ") + "\n", true, false
+		return strings.Join(from.words[1:], " ") + "\n", true, false, false
 	}
-	return "", false, false
+	return "", false, false, false
 }
 
 func (p *shellParser) endsCommand(r, stop rune) bool {
