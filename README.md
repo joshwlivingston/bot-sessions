@@ -1,6 +1,6 @@
 # bot-sessions
 
-bot-sessions adds shared agent rules to `AGENTS.md` and opens one Claude Code session to plan each GitHub issue and another to build it.
+bot-sessions adds shared agent rules to `AGENTS.md`. For each GitHub issue, it opens one Claude Code session to plan and another to build.
 
 ## 1. Install
 
