@@ -54,8 +54,10 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 // syncRules brings the embedded rules into the rules block in root's
 // AGENTS.md and returns a line describing the result. It keeps local edits by
 // merging, with the rules of the block's version as the base. A block at a
-// version without stored rules is replaced. Versions are not compared, so an
-// older binary downgrades the rules and the line names both versions.
+// version without stored rules is replaced, and if its body differed from the
+// new rules, a second line says that any local edits were replaced. Versions are
+// not compared, so an older binary downgrades the rules and the line names
+// both versions.
 //
 // problems names each conflict the merge left in the block. A block that
 // already has conflicts stays as it is, and problems names them.
@@ -88,7 +90,10 @@ func syncRules(root string) (msg string, problems []string, err error) {
 
 	body := rulesBody(cfg.PlanFile)
 	conflicts := 0
-	if stored, ok := storedRules(span.Version); ok {
+	replaced := false
+	if stored, ok := storedRules(span.Version); !ok {
+		replaced = span.Body != body
+	} else {
 		base := normalizeRules(renderRules(stored, blockPlanFile(stored, span.Body, cfg.PlanFile))) + "\n"
 		if span.Body != base {
 			body, conflicts, err = mergeRules(span.Body, base, body, span.Version)
@@ -113,6 +118,9 @@ func syncRules(root string) (msg string, problems []string, err error) {
 		return "", nil, err
 	}
 	msg = fmt.Sprintf("updated shared rules in %s from %s to %s", agentsFile, span.Version, version)
+	if replaced {
+		msg += fmt.Sprintf("\nbot-sessions %s stores no rules for %s to merge with; any local edits in the block were replaced", version, span.Version)
+	}
 	if conflicts == 0 {
 		return msg, nil, nil
 	}
