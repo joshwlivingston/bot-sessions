@@ -62,13 +62,11 @@ func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer
 	// child's handling as it is.
 	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 
-	if mode == "execute" {
-		self, err := selfPath()
-		if err != nil {
-			return err
-		}
-		argv = withReviewGate(argv, self)
+	self, err := selfPath()
+	if err != nil {
+		return err
 	}
+	argv = withSessionSettings(argv, self, mode == "execute")
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = worktree
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -91,25 +89,31 @@ func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer
 	return err
 }
 
-// withReviewGate adds review-gate as a Stop hook right after argv[0]. The
-// wrapper adds it, instead of claudeArgs, so the JSON skips the quoting that
-// wt and tmux do.
-func withReviewGate(argv []string, self string) []string {
-	command := fmt.Sprintf("%q review-gate", filepath.ToSlash(self))
-	out := []string{argv[0], "--settings", gateSettings(command)}
+// withSessionSettings adds the session's settings right after argv[0]: the
+// GitHub check, which a repository may lack, and in an execute session the
+// review-gate Stop hook. The wrapper adds them, instead of claudeArgs, so the
+// JSON skips the quoting that wt and tmux do.
+func withSessionSettings(argv []string, self string, execute bool) []string {
+	program := fmt.Sprintf("%q", filepath.ToSlash(self))
+	gate := ""
+	if execute {
+		gate = program + " review-gate"
+	}
+	out := []string{argv[0], "--settings", sessionSettings(program+" guard", gate)}
 	return append(out, argv[1:]...)
 }
 
-// gateSettings holds only hooks.Stop, so Claude Code merges it into every
-// other settings level instead of replacing them.
-func gateSettings(command string) string {
-	data, err := json.Marshal(map[string]any{
-		"hooks": map[string]any{
-			"Stop": []any{map[string]any{
-				"hooks": []any{map[string]any{"type": "command", "command": command}},
-			}},
-		},
-	})
+// sessionSettings holds only ask rules and hooks, which Claude Code merges
+// into every other settings level instead of replacing them. The Stop hook
+// runs gateCommand and is left out when gateCommand is empty.
+func sessionSettings(guardCommand, gateCommand string) string {
+	settings := managedSettings(guardCommand)
+	if gateCommand != "" {
+		settings["hooks"].(map[string]any)["Stop"] = []any{map[string]any{
+			"hooks": []any{map[string]any{"type": "command", "command": gateCommand}},
+		}}
+	}
+	data, err := json.Marshal(settings)
 	if err != nil {
 		panic(err)
 	}

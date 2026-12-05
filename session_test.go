@@ -47,7 +47,8 @@ func fakeClaude(mode string, args []string) int {
 					return 0
 				}
 				data, _ := json.Marshal(records)
-				if err := os.WriteFile(args[0], data, 0o644); err != nil {
+				// The wrapper puts --settings and its JSON first.
+				if err := os.WriteFile(args[len(args)-1], data, 0o644); err != nil {
 					fmt.Fprintln(os.Stderr, err)
 					return 1
 				}
@@ -147,30 +148,75 @@ func sessionArgv(t *testing.T, mode string) []string {
 	return got
 }
 
-func TestExecuteSessionRunsReviewGate(t *testing.T) {
-	got := sessionArgv(t, "execute")
-	settings := `{"hooks":{"Stop":[{"hooks":[{"command":"\"C:/Program Files/bot-sessions/bot-sessions.exe\" review-gate","type":"command"}]}]}}`
-	want := []string{"--settings", settings, "--name", "x", "execute 14"}
-	if !slices.Equal(got, want) {
-		t.Errorf("args = %q, want %q", got, want)
+type sessionHooks struct {
+	Permissions struct{ Ask []string }
+	Hooks       map[string][]struct {
+		Matcher string
+		Hooks   []struct{ Command, Shell string }
 	}
 }
 
-func TestPlanSessionSkipsReviewGate(t *testing.T) {
-	got := sessionArgv(t, "plan")
-	if want := []string{"--name", "x", "execute 14"}; !slices.Equal(got, want) {
-		t.Errorf("args = %q, want %q", got, want)
+// parseSessionArgv checks that got starts with --settings and ends with the
+// arguments that start passed, and returns the settings.
+func parseSessionArgv(t *testing.T, got []string) sessionHooks {
+	t.Helper()
+	if len(got) != 5 || got[0] != "--settings" || !slices.Equal(got[2:], []string{"--name", "x", "execute 14"}) {
+		t.Fatalf("args = %q, want --settings JSON, then the start arguments", got)
 	}
-}
-
-func TestGateSettingsHoldsOnlyStopHook(t *testing.T) {
-	var settings map[string]map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(gateSettings("x")), &settings); err != nil {
+	var s sessionHooks
+	if err := json.Unmarshal([]byte(got[1]), &s); err != nil {
 		t.Fatal(err)
 	}
-	if len(settings) != 1 || len(settings["hooks"]) != 1 || settings["hooks"]["Stop"] == nil {
-		t.Errorf("settings = %s, want only hooks.Stop", gateSettings("x"))
+	return s
+}
+
+const sessionProgram = `"C:/Program Files/bot-sessions/bot-sessions.exe"`
+
+func TestExecuteSessionRunsReviewGate(t *testing.T) {
+	s := parseSessionArgv(t, sessionArgv(t, "execute"))
+	if stop := s.Hooks["Stop"]; len(stop) != 1 || stop[0].Hooks[0].Command != sessionProgram+" review-gate" {
+		t.Errorf("Stop hooks = %+v, want review-gate", stop)
 	}
+}
+
+func TestSessionsRunGuard(t *testing.T) {
+	for _, mode := range []string{"plan", "execute"} {
+		t.Run(mode, func(t *testing.T) {
+			s := parseSessionArgv(t, sessionArgv(t, mode))
+			for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+				g := s.Hooks[event]
+				if len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" || g[0].Hooks[0].Shell != "bash" {
+					t.Errorf("%s hooks = %+v, want guard by its absolute path", event, g)
+				}
+			}
+			if !slices.Contains(s.Permissions.Ask, "Bash(gh issue create *)") || !slices.Contains(s.Permissions.Ask, "PowerShell(gh issue create *)") {
+				t.Errorf("ask rules = %q, want the GitHub write rules", s.Permissions.Ask)
+			}
+			if mode == "plan" && s.Hooks["Stop"] != nil {
+				t.Errorf("plan session has a Stop hook: %+v", s.Hooks["Stop"])
+			}
+		})
+	}
+}
+
+func TestSessionSettingsHoldOnlyHooksAndAskRules(t *testing.T) {
+	var settings map[string]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(sessionSettings("x guard", "x review-gate")), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(settings) != 2 || len(settings["permissions"]) != 1 || settings["permissions"]["ask"] == nil || len(settings["hooks"]) != 3 {
+		t.Errorf("settings = %s, want only permissions.ask and three hook events", sessionSettings("x guard", "x review-gate"))
+	}
+}
+
+// stopSettings holds one Stop hook that runs command.
+func stopSettings(command string) string {
+	data, _ := json.Marshal(map[string]any{
+		"hooks": map[string]any{"Stop": []any{map[string]any{
+			"hooks": []any{map[string]any{"type": "command", "command": command}},
+		}}},
+	})
+	return string(data)
 }
 
 const (
@@ -236,7 +282,7 @@ func canSetManaged(t *testing.T) bool {
 }
 
 // runClaudeWithGate sets a Stop hook and an env value at each settings
-// level, runs Claude Code with gateSettings, and returns the sorted lines
+// level, runs Claude Code with sessionSettings, and returns the sorted lines
 // that the hooks wrote.
 func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	t.Helper()
@@ -274,7 +320,7 @@ func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	// own timeout panics past it.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", gateSettings(markCommand("gate")))
+	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", sessionSettings(markCommand("guard"), markCommand("gate")))
 	cmd.Dir = repo
 	// An npm shim's node child can outlive the kill and hold the pipes open.
 	cmd.WaitDelay = 10 * time.Second
@@ -338,7 +384,7 @@ func markCommand(level string) string {
 
 func levelSettings(level string, managedOnly bool) string {
 	var settings map[string]any
-	if err := json.Unmarshal([]byte(gateSettings(markCommand(level))), &settings); err != nil {
+	if err := json.Unmarshal([]byte(stopSettings(markCommand(level))), &settings); err != nil {
 		panic(err)
 	}
 	settings["env"] = map[string]string{"BOT_SESSIONS_LEVEL_" + level: level + "-env"}
