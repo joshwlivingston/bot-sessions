@@ -98,7 +98,7 @@ The branch types are `feat`, `fix`, `docs`, `refactor`, `perf`, `style`, `test`,
 
 ### Who does what
 
-Approval is the maintainer's yes in the Claude Code permission prompt that a GitHub write raises. The prompt shows the command's exact title and body. A chat reply or a picked option counts as feedback on the draft. One approval covers one command.
+Approval is the maintainer's yes in the Claude Code permission prompt that a GitHub write raises. When `bot-sessions` is on the PATH, the prompt shows the command's exact title and body. A chat reply or a picked option counts as feedback on the draft. One approval covers one command.
 
 Before creating an issue or PR, show the exact title and body in chat. Then run the command, and the prompt asks for approval. If the title or body changes, show it again.
 
