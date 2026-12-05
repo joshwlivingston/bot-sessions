@@ -1,0 +1,109 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os/exec"
+	"strings"
+)
+
+func init() {
+	commands = append(commands, command{
+		name:    "review-gate",
+		summary: "Claude Code Stop hook that waits for open roborev reviews",
+		hidden:  true,
+		run:     runReviewGate,
+	})
+}
+
+// listReviews is a variable so tests can supply fixed job lists.
+var listReviews = func(dir string) ([]byte, error) {
+	cmd := exec.Command("roborev", "list", "--json", "--limit", "1000")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if ee, ok := err.(*exec.ExitError); ok {
+		err = fmt.Errorf("%v: %s", err, strings.TrimSpace(string(ee.Stderr)))
+	}
+	return out, err
+}
+
+type reviewJob struct {
+	ID     int    `json:"id"`
+	Status string `json:"status"`
+	Closed bool   `json:"closed"`
+}
+
+// runReviewGate blocks the end of a turn while a roborev review on the
+// current branch is running or unhandled. Any failure lets the turn end, so
+// a broken roborev or git can't trap the session.
+func runReviewGate(args []string, stdout, stderr io.Writer) int {
+	var input struct {
+		Cwd string `json:"cwd"`
+	}
+	data, err := io.ReadAll(stdin)
+	if err == nil && len(data) > 0 {
+		err = json.Unmarshal(data, &input)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions review-gate: reading the hook input: %v\n", err)
+		return 0
+	}
+	branch, err := gitOutput(input.Cwd, "symbolic-ref", "-q", "--short", "HEAD")
+	if err != nil {
+		return 0 // detached HEAD
+	}
+	if branch == defaultBranch(input.Cwd) {
+		return 0
+	}
+	out, err := listReviews(input.Cwd)
+	var jobs []reviewJob
+	if err == nil {
+		err = json.Unmarshal(out, &jobs)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions review-gate: roborev list: %v\n", err)
+		return 0
+	}
+	reason := gateReason(jobs)
+	if reason == "" {
+		return 0
+	}
+	json.NewEncoder(stdout).Encode(map[string]string{"decision": "block", "reason": reason})
+	return 0
+}
+
+// gateReason lists the jobs that keep the turn going, with the command to
+// run next for each. It is empty when every job is handled.
+func gateReason(jobs []reviewJob) string {
+	var lines []string
+	for _, j := range jobs {
+		switch {
+		case j.Status == "queued" || j.Status == "running":
+			lines = append(lines, fmt.Sprintf("- Job %d is %s. Run `roborev wait --job %d`, then handle the review.", j.ID, j.Status, j.ID))
+		case (j.Status == "done" || j.Status == "failed") && !j.Closed:
+			lines = append(lines, fmt.Sprintf("- Job %d is %s and open. Run `roborev show --job %d`, handle the findings, then run `roborev comment` and `roborev close`.", j.ID, j.Status, j.ID))
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed.\n" + strings.Join(lines, "\n")
+}
+
+// defaultBranch is origin's default branch, or main when origin/HEAD is
+// unset.
+func defaultBranch(dir string) string {
+	ref, err := gitOutput(dir, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return "main"
+	}
+	return strings.TrimPrefix(ref, "origin/")
+}
+
+func gitOutput(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+}
