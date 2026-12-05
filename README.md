@@ -1,6 +1,6 @@
 # bot-sessions
 
-bot-sessions adds shared agent rules to `AGENTS.md` and runs each GitHub issue through separate Claude Code sessions: issue, plan and execute.
+bot-sessions adds shared agent rules to `AGENTS.md` and opens one Claude Code session to plan each GitHub issue and another to build it.
 
 ## 1. Install
 
@@ -16,7 +16,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
-Then check for missing tools:
+Check for missing tools:
 
 ```sh
 bot-sessions doctor
@@ -30,18 +30,18 @@ git add .bot-sessions.json AGENTS.md
 git commit -m "chore: add bot-sessions"
 ```
 
-Keep your own rules outside the `bot-sessions:begin` and `bot-sessions:end` comments in `AGENTS.md`.
+Put your own rules outside the `bot-sessions:begin` and `bot-sessions:end` comments in `AGENTS.md`.
 
-## 3. Work an issue
+## 3. Work on issues
 
-| You do | What happens |
+| You do | Result |
 |---|---|
-| Describe the work in Claude Code | The agent drafts an issue and files it when you approve. |
-| `bot-sessions status` | Lists the issues that can start. |
-| `bot-sessions start N...` | A plan session opens for each unplanned issue, and an execute session for each planned one. Approve plans, then run `start` again. Push when the agent asks. |
-| Push the remaining commits and merge the pull request | The issue closes. |
+| Describe the work in Claude Code | The agent files an issue after you approve it. |
+| `bot-sessions status` | Shows which issues are ready. |
+| `bot-sessions start N...` | Opens a plan session for each unplanned issue and an execute session for each planned issue. |
+| Push and merge the pull request | The issue closes. |
 
-Each session starts fresh and reads only the issue, the plan and Git. See [Issue, plan, execute](rules.md#issue-plan-execute).
+Each session reads only the issue, the plan and Git. See [Issue, plan, execute](rules.md#issue-plan-execute).
 
 Run `bot-sessions` to list every command.
 
