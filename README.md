@@ -45,7 +45,7 @@ Put your own rules outside the `bot-sessions:begin` and `bot-sessions:end` comme
 | Command | Result |
 |---|---|
 | `bot-sessions status` | Shows which issues are ready. |
-| `bot-sessions start N...` | Opens a plan session for each unplanned issue and an execute session for each planned issue. |
+| `bot-sessions start N...` | Opens a plan or execute session for each issue. |
 
 Run `bot-sessions` to list every command. The rules describe the workflow in [Issue, plan, execute](rules.md#issue-plan-execute).
 
