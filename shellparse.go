@@ -71,7 +71,9 @@ func splitCommands(line string, powershell bool) (shellLine, error) {
 	// piped text is filled in once the whole line is read.
 	for i := range p.cmds {
 		if c := &p.cmds[i]; c.piped && !c.hasStdin {
-			c.stdin, c.hasStdin, c.stdinLiteral = pipedText(p.cmds[c.pipeFrom], p.ps)
+			from := p.cmds[c.pipeFrom]
+			c.stdin, c.hasStdin, c.stdinLiteral = pipedText(from, p.ps)
+			c.stdinExpands = c.hasStdin && len(from.words) == 1 && from.words[0] == "cat" && from.stdinExpands
 		}
 	}
 	return shellLine{cmds: p.cmds, parents: p.parents, unparsed: p.unparsed}, nil
