@@ -276,6 +276,8 @@ func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", gateSettings(markCommand("gate")))
 	cmd.Dir = repo
+	// An npm shim's node child can outlive the kill and hold the pipes open.
+	cmd.WaitDelay = 10 * time.Second
 	// The run uses the maintainer's login and never bills an API key.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(strings.ToUpper(kv), "ANTHROPIC_API_KEY=")
@@ -316,7 +318,12 @@ func copyLogin(t *testing.T, configDir string) {
 	// one, which would sign the maintainer out.
 	t.Cleanup(func() {
 		refreshed, err := os.ReadFile(copied)
-		if err != nil || string(refreshed) == string(data) {
+		if err != nil || string(refreshed) == string(data) || !json.Valid(refreshed) {
+			return
+		}
+		// Another session may have refreshed the original during the run.
+		if now, err := os.ReadFile(original); err != nil || string(now) != string(data) {
+			t.Logf("%s changed during the run; the test's refreshed login is dropped", original)
 			return
 		}
 		if err := os.WriteFile(original, refreshed, 0o600); err != nil {
