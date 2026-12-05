@@ -1,6 +1,6 @@
 # bot-sessions
 
-bot-sessions adds shared agent rules to `AGENTS.md`. For each GitHub issue, bot-sessions opens one Claude Code session to plan and another to build.
+bot-sessions is a harness that guides Claude Code through a fixed workflow. Each GitHub issue moves through three steps in order: file the issue, plan it, build it. Each step runs in its own session and does one job. You can work on as many issues at once as your computer can run.
 
 ## 1. Install
 
