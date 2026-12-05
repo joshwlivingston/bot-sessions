@@ -3,3 +3,4 @@ gh (used by prune, sessions, start, status): gh 1.0, signed in
 roborev (used by start): roborev 1.0, reviews this repository
 claude (used by start): claude 1.0
 wt (used by start): installed
+GitHub check: in .claude/settings.json

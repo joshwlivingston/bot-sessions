@@ -32,7 +32,27 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "%s (used by %s): %s%s\n", t.name, strings.Join(usedBy, ", "), line.status, line.problem)
 	}
+	if root, err := repoRoot(); err == nil {
+		line, ok := githubCheckLine(root)
+		fmt.Fprintln(stdout, "GitHub check: "+line)
+		if !ok {
+			code = 1
+		}
+	}
 	return code
+}
+
+// githubCheckLine says whether root's .claude/settings.json holds the
+// current GitHub check.
+func githubCheckLine(root string) (string, bool) {
+	w, err := claudeSettingsWrite(root)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("%v; fix the file, then run bot-sessions sync", err), false
+	case w != nil:
+		return claudeSettingsFile + " lacks it; run bot-sessions sync", false
+	}
+	return "in " + claudeSettingsFile, true
 }
 
 // toolUsers returns the sorted names of the commands that use the tool.

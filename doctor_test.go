@@ -24,10 +24,42 @@ func runDoctorCode(t *testing.T) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
+// writeGitHubCheck writes the current GitHub check to dir's Claude Code
+// settings.
+func writeGitHubCheck(t *testing.T, dir string) {
+	t.Helper()
+	data, _, err := mergeClaudeSettings(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, settingsPath(t, dir), string(data))
+}
+
+func TestDoctorGitHubCheck(t *testing.T) {
+	for _, tc := range []struct{ name, settings, want string }{
+		{"missing", "", "GitHub check: .claude/settings.json lacks it; run bot-sessions sync\n"},
+		{"stale", `{"permissions": {"ask": ["Bash(gh pr create *)"]}}`, "GitHub check: .claude/settings.json lacks it; run bot-sessions sync\n"},
+		{"invalid", `{"hooks": [`, "GitHub check: .claude/settings.json: unexpected EOF; fix the file, then run bot-sessions sync\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newRepo(t)
+			fakeStart(t, "linux")
+			runTool = fakeVersions
+			if tc.settings != "" {
+				writeFile(t, settingsPath(t, dir), tc.settings)
+			}
+			code, stdout, _ := runDoctorCode(t)
+			if code != 1 || !strings.HasSuffix(stdout, tc.want) {
+				t.Errorf("exit code = %d, stdout = %q; want 1 and a last line %q", code, stdout, tc.want)
+			}
+		})
+	}
+}
+
 func TestDoctorAllTools(t *testing.T) {
 	for _, system := range []string{"linux", "windows"} {
 		t.Run(system, func(t *testing.T) {
-			newRepo(t)
+			writeGitHubCheck(t, newRepo(t))
 			fakeStart(t, system)
 			runTool = fakeVersions
 			code, stdout, stderr := runDoctorCode(t)
