@@ -63,7 +63,7 @@ func TestInitMergesClaudeSettings(t *testing.T) {
 			commands = append(commands, h.Command)
 		}
 	}
-	want := []string{"my-hook", repoGuardCommand, repoGuardCommand, repoGuardCommand, repoGuardCommand}
+	want := []string{"my-hook", repoGuardCommand}
 	if !slices.Equal(commands, want) {
 		t.Errorf("PreToolUse commands = %q, want %q", commands, want)
 	}

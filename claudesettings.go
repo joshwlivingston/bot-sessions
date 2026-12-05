@@ -22,22 +22,27 @@ const repoGuardCommand = "if command -v bot-sessions >/dev/null 2>&1; then bot-s
 
 // githubWrites are the gh and git commands that always ask, even when
 // bot-sessions is missing. Each becomes a Bash and a PowerShell ask rule.
-var githubWrites = []string{
-	"gh issue create *", "gh issue edit *", "gh issue comment *", "gh issue close *",
-	"gh issue reopen *", "gh issue delete *", "gh issue transfer *",
-	"gh pr create *", "gh pr edit *", "gh pr comment *", "gh pr merge *",
-	"gh pr close *", "gh pr reopen *", "gh pr review *",
-	"gh label create *",
-	"gh release create *", "gh release edit *", "gh release delete *",
-	"gh repo create *", "gh repo edit *", "gh repo delete *",
-	"gh api *-X POST*", "gh api *-X PATCH*", "gh api *-X PUT*", "gh api *-X DELETE*",
-	"gh api *--method POST*", "gh api *--method PATCH*", "gh api *--method PUT*", "gh api *--method DELETE*",
-	"gh api *-f *", "gh api *-F *", "gh api *--field*", "gh api *--raw-field*", "gh api *--input*",
-	"git push", "git push *",
-}
-
-// guardFilters limit the guard hooks to commands that may write to GitHub.
-var guardFilters = []string{"Bash(gh *)", "Bash(git push *)", "PowerShell(gh *)", "PowerShell(git push *)"}
+// Bash rules also cover the Monitor tool.
+var githubWrites = func() []string {
+	w := []string{
+		"gh issue create *", "gh issue edit *", "gh issue comment *", "gh issue close *",
+		"gh issue reopen *", "gh issue delete *", "gh issue transfer *",
+		"gh pr create *", "gh pr edit *", "gh pr comment *", "gh pr merge *",
+		"gh pr close *", "gh pr reopen *", "gh pr review *",
+		"gh label create *",
+		"gh release create *", "gh release edit *", "gh release delete *",
+		"gh repo create *", "gh repo edit *", "gh repo delete *",
+	}
+	for _, m := range []string{"POST", "PATCH", "PUT", "DELETE"} {
+		w = append(w, "gh api *-X "+m+"*", "gh api *-X"+m+"*", "gh api *--method "+m+"*", "gh api *--method="+m+"*")
+	}
+	w = append(w,
+		"gh api -f*", "gh api * -f*", "gh api -F*", "gh api * -F*",
+		"gh api *--field*", "gh api *--raw-field*", "gh api *--input*",
+		"git push", "git push *", "git -C * push", "git -C * push *",
+	)
+	return w
+}()
 
 func githubAskRules() []any {
 	var rules []any
@@ -52,12 +57,10 @@ func githubAskRules() []any {
 // managedSettings returns the ask rules and the guard hooks, whose handlers
 // run command.
 func managedSettings(command string) map[string]any {
+	// The hooks run on every shell command, because an if filter misses
+	// forms that guard reads, such as git -C dir push and bash -c "gh ...".
 	handlers := func() []any {
-		var hs []any
-		for _, f := range guardFilters {
-			hs = append(hs, map[string]any{"type": "command", "command": command, "shell": "bash", "if": f})
-		}
-		return hs
+		return []any{map[string]any{"type": "command", "command": command, "shell": "bash"}}
 	}
 	return map[string]any{
 		"permissions": map[string]any{"ask": githubAskRules()},
