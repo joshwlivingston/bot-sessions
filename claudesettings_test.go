@@ -54,8 +54,8 @@ func TestInitMergesClaudeSettings(t *testing.T) {
 	if got.Model != "opus" || !slices.Equal(got.Permissions.Allow, []string{"Bash(gh *)"}) {
 		t.Errorf("model = %q, allow = %q; want them kept", got.Model, got.Permissions.Allow)
 	}
-	if got.Permissions.Ask[0] != "Bash(rm *)" || strings.Count(strings.Join(got.Permissions.Ask, "\n"), "Bash(gh pr merge *)") != 1 {
-		t.Errorf("ask = %q, want Bash(rm *) kept and each managed rule once", got.Permissions.Ask)
+	if want := []string{"Bash(rm *)", "Bash(gh pr merge *)"}; !slices.Equal(got.Permissions.Ask, want) {
+		t.Errorf("ask = %q, want the user's rules %q unchanged", got.Permissions.Ask, want)
 	}
 	var commands []string
 	for _, g := range got.Hooks["PreToolUse"] {

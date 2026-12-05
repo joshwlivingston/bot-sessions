@@ -16,49 +16,13 @@ import (
 // GitHub check.
 const claudeSettingsFile = ".claude/settings.json"
 
-// repoGuardCommand runs guard when bot-sessions is on the PATH and does
-// nothing otherwise. The ask rules keep prompting without it.
+// repoGuardCommand runs guard when bot-sessions is on the PATH. Without it,
+// the hook does nothing.
 const repoGuardCommand = "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions guard; fi"
 
-// githubWrites are the gh and git commands that always ask, even when
-// bot-sessions is missing. Each becomes a Bash and a PowerShell ask rule.
-// Bash rules also cover the Monitor tool.
-var githubWrites = func() []string {
-	w := []string{
-		"gh issue create *", "gh issue edit *", "gh issue comment *", "gh issue close *",
-		"gh issue reopen *", "gh issue delete *", "gh issue transfer *",
-		"gh pr create *", "gh pr edit *", "gh pr comment *", "gh pr merge *",
-		"gh pr close *", "gh pr reopen *", "gh pr review *",
-		"gh label create *",
-		"gh release create *", "gh release edit *", "gh release delete *",
-		"gh repo create *", "gh repo edit *", "gh repo delete *",
-	}
-	for _, m := range []string{"POST", "PATCH", "PUT", "DELETE"} {
-		w = append(w, "gh api *-X "+m+"*", "gh api *-X"+m+"*", "gh api *--method "+m+"*", "gh api *--method="+m+"*")
-	}
-	w = append(w,
-		"gh api -f*", "gh api * -f*", "gh api -F*", "gh api * -F*",
-		"gh api *--field*", "gh api *--raw-field*", "gh api *--input*",
-		// A * also matches spaces. Narrow suffixes keep most commit messages
-		// that mention push from matching. A push to a remote other than
-		// origin asks only through guard.
-		"git push", "git push *", "git -C * push", "git -C * push -*", "git -C * push origin*",
-	)
-	return w
-}()
-
-func githubAskRules() []any {
-	var rules []any
-	for _, tool := range []string{"Bash", "PowerShell"} {
-		for _, w := range githubWrites {
-			rules = append(rules, tool+"("+w+")")
-		}
-	}
-	return rules
-}
-
-// managedSettings returns the ask rules and the guard hooks, whose handlers
-// run command.
+// managedSettings returns the guard hooks, whose handlers run command. The
+// check adds no ask rules, because Claude Code shows a matching rule in the
+// prompt in place of guard's text.
 func managedSettings(command string) map[string]any {
 	// The hooks run on every shell command, because an if filter misses
 	// forms that guard reads, such as git -C dir push and bash -c "gh ...".
@@ -66,7 +30,6 @@ func managedSettings(command string) map[string]any {
 		return []any{map[string]any{"type": "command", "command": command, "shell": "bash"}}
 	}
 	return map[string]any{
-		"permissions": map[string]any{"ask": githubAskRules()},
 		"hooks": map[string]any{
 			"PreToolUse":           []any{map[string]any{"matcher": "Bash|PowerShell|Monitor", "hooks": handlers()}},
 			"PreSkillShellCommand": []any{map[string]any{"matcher": "Bash|PowerShell", "hooks": handlers()}},
@@ -89,7 +52,7 @@ func isGuardHandler(h any) bool {
 // and quoted or bare.
 var guardCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+guard\b`)
 
-// mergeClaudeSettings replaces the managed rules and hooks in old, the
+// mergeClaudeSettings replaces the guard hooks in old, the
 // settings file's text, with the current ones and keeps everything else.
 // Empty old starts a new file. changed is false when old already holds the
 // current check.
@@ -110,23 +73,6 @@ func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
 		return nil, false, err
 	}
 	managed := managedSettings(repoGuardCommand)
-
-	perms, err := object(settings, "permissions")
-	if err != nil {
-		return nil, false, err
-	}
-	asks, err := array(perms, "ask", "permissions.")
-	if err != nil {
-		return nil, false, err
-	}
-	rules := githubAskRules()
-	kept := asks[:0:0]
-	for _, r := range asks {
-		if !containsValue(rules, r) {
-			kept = append(kept, r)
-		}
-	}
-	perms["ask"] = append(kept, rules...)
 
 	hooks, err := object(settings, "hooks")
 	if err != nil {
@@ -211,15 +157,6 @@ func array(parent map[string]any, key, prefix string) ([]any, error) {
 		return nil, fmt.Errorf("%s: %s%s is %T instead of a list", claudeSettingsFile, prefix, key, v)
 	}
 	return a, nil
-}
-
-func containsValue(list []any, v any) bool {
-	for _, x := range list {
-		if reflect.DeepEqual(x, v) {
-			return true
-		}
-	}
-	return false
 }
 
 func sameJSON(a, b []byte) bool {

@@ -202,8 +202,8 @@ func TestSessionsRunGuard(t *testing.T) {
 					t.Errorf("%s hooks = %+v, want guard by its absolute path", event, g)
 				}
 			}
-			if !slices.Contains(s.Permissions.Ask, "Bash(gh issue create *)") || !slices.Contains(s.Permissions.Ask, "PowerShell(gh issue create *)") {
-				t.Errorf("ask rules = %q, want the GitHub write rules", s.Permissions.Ask)
+			if s.Permissions.Ask != nil {
+				t.Errorf("ask rules = %q, want none", s.Permissions.Ask)
 			}
 			if mode == "plan" && s.Hooks["Stop"] != nil {
 				t.Errorf("plan session has a Stop hook: %+v", s.Hooks["Stop"])
@@ -254,8 +254,8 @@ func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
 	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
 		t.Errorf("hooks = %+v, want the repository's guard hooks only", s.Hooks)
 	}
-	if len(s.Hooks["Stop"]) != 1 || !slices.Contains(s.Permissions.Ask, "Bash(gh issue create *)") {
-		t.Errorf("settings = %+v, want the Stop hook and the ask rules kept", s)
+	if len(s.Hooks["Stop"]) != 1 {
+		t.Errorf("settings = %+v, want the Stop hook kept", s)
 	}
 }
 
@@ -270,13 +270,25 @@ func TestSessionKeepsGuardWhenRepositoryHookCantRunIt(t *testing.T) {
 	}
 }
 
-func TestSessionSettingsHoldOnlyHooksAndAskRules(t *testing.T) {
+func TestPlanSessionAddsNoSettingsWhenRepositoryRunsGuard(t *testing.T) {
+	old := lookPath
+	t.Cleanup(func() { lookPath = old })
+	got := sessionArgvWith(t, "plan", func(wt string) {
+		lookPath = func(string) (string, error) { return `C:\Program Files\bot-sessions\bot-sessions.exe`, nil }
+		writeFile(t, settingsPath(t, wt), string(indentJSON(managedSettings(repoGuardCommand))))
+	})
+	if want := []string{"--name", "x", "execute 14"}; !slices.Equal(got, want) {
+		t.Errorf("args = %q, want %q", got, want)
+	}
+}
+
+func TestSessionSettingsHoldOnlyHooks(t *testing.T) {
 	var settings map[string]map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(sessionSettings("x guard", "x review-gate")), &settings); err != nil {
 		t.Fatal(err)
 	}
-	if len(settings) != 2 || len(settings["permissions"]) != 1 || settings["permissions"]["ask"] == nil || len(settings["hooks"]) != 3 {
-		t.Errorf("settings = %s, want only permissions.ask and three hook events", sessionSettings("x guard", "x review-gate"))
+	if len(settings) != 1 || len(settings["hooks"]) != 3 {
+		t.Errorf("settings = %s, want only three hook events", sessionSettings("x guard", "x review-gate"))
 	}
 }
 
