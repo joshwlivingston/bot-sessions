@@ -60,7 +60,7 @@ All work goes through GitHub issues and pull requests. It takes three separate s
 
 N is the issue's number on GitHub.
 
-1. The capture step happens during other work. A finding outside the task becomes an issue draft. See [Incidental findings](#incidental-findings). The work continues. A session that files an issue doesn't plan or start that issue.
+1. The capture step happens during other work. A finding outside the task becomes an issue draft, filed after [approval](#who-does-what). See [Incidental findings](#incidental-findings). The work continues. A session that files an issue doesn't plan or start that issue.
 2. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
     - If [Choosing the next issue](#checklists) would skip #N, name the dependency and stop.
@@ -68,7 +68,7 @@ N is the issue's number on GitHub.
     - Show the whole plan in chat as formatted markdown. Don't use the tool's plan mode.
     - The plan refers to #N. It never rewrites #N.
     - Change nothing in the repository. Don't create a worktree, branch or commit, and don't edit code or docs. In the repository, the plan file is the only file written.
-    - A GitHub change, such as filing a new issue or editing another one, waits for approval of its exact text. See [Who does what](#who-does-what). Don't create a new label.
+    - A GitHub change, such as filing a new issue or editing another one, waits for [approval](#who-does-what) of its exact text. Don't create a new label.
     - After the maintainer approves, save the plan as `plans/N.md` in the main worktree: the first folder that `git worktree list` prints, or in a bare repository the worktree on the default branch. A session in a linked worktree saves it there too. See [Implementation plans](#implementation-plans). `plans/` is gitignored.
     - Stop at the approved plan.
 3. The execute step is a new session, started with `execute N`.
@@ -90,14 +90,18 @@ N is the issue's number on GitHub.
         - add cases for inputs that users never write,
         - harden one function for the third time.
     - If unsure, ask the maintainer. Don't add code.
-4. Ask the maintainer to push the branch. Then open the PR against `main` with `gh pr create --title "..." --body-file <path>`, using the final title and body from [Pull requests](#pull-requests). Its title and body need approval, as [Who does what](#who-does-what) requires.
+4. Ask the maintainer to push the branch. Then open the PR against `main` with `gh pr create --title "..." --body-file <path>`, using the final title and body from [Pull requests](#pull-requests). Its title and body need [approval](#who-does-what).
 5. Review with roborev and by hand. Squash-merge the PR. The issue closes itself.
 
 The branch types are `feat`, `fix`, `docs`, `refactor`, `perf`, `style`, `test`, `ci` and `chore`. Labels match the types, except that `fix` uses the `bug` label.
 
 ### Who does what
 
-Before creating an issue or PR, show the exact title and body. Wait for approval. If either changes, show it again and wait again.
+Approval is the maintainer's yes in the Claude Code permission prompt that a GitHub write raises. The prompt shows the command's exact title and body. A chat reply or a picked option counts as feedback on the draft. One approval covers one command.
+
+Before creating an issue or PR, show the exact title and body in chat. Then run the command, and the prompt asks for approval. If the title or body changes, show it again.
+
+Run each GitHub write as a plain `gh` command in the Bash or PowerShell tool, so the prompt can show it. Don't write to GitHub from a script.
 
 The agent writes issues and pull requests. The maintainer pushes and merges.
 
@@ -130,7 +134,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 
 ### Issues
 
-- The title is a plain description, without a type or label. After approval, run `gh issue create --title "..." --label <label> --body-file <path>`.
+- The title is a plain description, without a type or label. After [approval](#who-does-what), run `gh issue create --title "..." --label <label> --body-file <path>`.
 - The body states the problem and the desired outcome, with acceptance criteria as checkable items.
 - Size it to the change. A small change gets one or two sentences, without headings or criteria. An issue as long as its diff is too long.
 
@@ -153,7 +157,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 - Leave out test, check and lint results, and file names. Describe behavior and functions. Report the checks you ran to the maintainer until hosted CI reports them.
 - Measure deviations against the issue, never the plan. Each names the criterion, what differs and why. If the issue lacks criteria, use the stated outcome. If it lacks both, leave the section out.
 - Don't list what the PR doesn't do, unless someone would obviously ask.
-- After approval, run `gh pr create --title "..." --body-file <path>`.
+- After [approval](#who-does-what), run `gh pr create --title "..." --body-file <path>`.
 
 ### Commits
 
@@ -169,7 +173,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 
 ## Incidental findings
 
-Found an unrelated bug, gap or improvement? Draft an issue now, using the checklist in [Checklists](#checklists). Present it for approval. Keep working. Don't fix it on this branch. Don't save it for the end.
+Found an unrelated bug, gap or improvement? Draft an issue now, using the checklist in [Checklists](#checklists). Save the draft in a file outside the repository and show it. After [approval](#who-does-what), file it with `gh issue create --body-file <path>`. Keep working. Don't fix it on this branch. Don't save it for the end.
 
 - This includes warnings and failing checks already on `main`. Search existing issues first.
 - When CI or a check fails, report the cause and the options first. Don't change pinned versions, dependencies or scope to make it pass. Fix workflow typos and syntax errors directly.
