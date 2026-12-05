@@ -24,6 +24,20 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
+The scripts install the newest stable release. To install a named release, such as the pre-release `v0.1.0-alpha`, set `BOT_SESSIONS_VERSION` to its tag.
+
+Linux or macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | BOT_SESSIONS_VERSION=v0.1.0-alpha sh
+```
+
+Windows (PowerShell):
+
+```powershell
+$env:BOT_SESSIONS_VERSION='v0.1.0-alpha'; irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
+```
+
 Check for missing tools:
 
 ```sh
