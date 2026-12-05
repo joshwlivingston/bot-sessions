@@ -36,7 +36,7 @@ Put your own rules outside the `bot-sessions:begin` and `bot-sessions:end` comme
 
 | You do | Result |
 |---|---|
-| Describe the work in Claude Code | The agent files an issue after you approve it. |
+| Describe the work in Claude Code | The agent drafts an issue and files it after you approve the draft. |
 | `bot-sessions status` | Shows which issues are ready. |
 | `bot-sessions start N...` | Opens a plan session for each unplanned issue and an execute session for each planned issue. |
 | Push and merge the pull request | The issue closes. |
