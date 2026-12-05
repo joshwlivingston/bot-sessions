@@ -1,6 +1,8 @@
 #!/bin/sh
 # Installs the newest bot-sessions release on Linux or macOS.
 # Usage: curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh
+# To install a named release, such as a pre-release, set BOT_SESSIONS_VERSION:
+#   curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | BOT_SESSIONS_VERSION=v0.1.0-alpha sh
 set -eu
 
 releases="${BOT_SESSIONS_RELEASES_URL:-https://github.com/joshwlivingston/bot-sessions/releases}"
@@ -9,6 +11,15 @@ dir="${BOT_SESSIONS_INSTALL_DIR:-/usr/local/bin}"
 fail() {
 	echo "bot-sessions install: $*" >&2
 	exit 1
+}
+
+# <releases>/latest skips pre-releases. The release feed lists every release,
+# newest first, so its first tag is the newest pre-release.
+no_release() {
+	pre=$(curl -fsSL "$releases.atom" 2>/dev/null | grep -o '/releases/tag/[^"/]*"' | head -n 1 | sed 's|/releases/tag/||; s|"$||') || pre=""
+	[ -n "$pre" ] || fail "no release found at $releases"
+	fail "$releases has only pre-releases. To install the newest, $pre, run:
+  curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | BOT_SESSIONS_VERSION=$pre sh"
 }
 
 command -v curl >/dev/null 2>&1 || fail "curl is missing; install curl and run this again"
@@ -24,19 +35,23 @@ aarch64 | arm64) arch=arm64 ;;
 *) fail "unsupported architecture: $(uname -m)" ;;
 esac
 
-# GitHub redirects <releases>/latest to <releases>/tag/<tag>. Without -f, curl
-# succeeds on an HTTP error and prints its status code.
-out=$(curl -sSL -o /dev/null -w '%{http_code} %{url_effective}' "$releases/latest") || fail "could not reach $releases/latest"
-code=${out%% *}
-url=${out#* }
-case "$code" in
-2?? | 404) ;;
-*) fail "$releases/latest returned HTTP $code" ;;
-esac
-case "$url" in
-*/tag/*) tag=${url##*/tag/} ;;
-*) fail "no release found at $releases" ;;
-esac
+if [ -n "${BOT_SESSIONS_VERSION:-}" ]; then
+	tag=$BOT_SESSIONS_VERSION
+else
+	# GitHub redirects <releases>/latest to <releases>/tag/<tag>. Without -f, curl
+	# succeeds on an HTTP error and prints its status code.
+	out=$(curl -sSL -o /dev/null -w '%{http_code} %{url_effective}' "$releases/latest") || fail "could not reach $releases/latest"
+	code=${out%% *}
+	url=${out#* }
+	case "$code" in
+	2?? | 404) ;;
+	*) fail "$releases/latest returned HTTP $code" ;;
+	esac
+	case "$url" in
+	*/tag/*) tag=${url##*/tag/} ;;
+	*) no_release ;;
+	esac
+fi
 archive="bot-sessions_${tag#v}_${os}_${arch}.tar.gz"
 
 tmp=$(mktemp -d)

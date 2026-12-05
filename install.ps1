@@ -1,5 +1,7 @@
 # Installs the newest bot-sessions release on Windows.
 # Usage: irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
+# To install a named release, such as a pre-release, set BOT_SESSIONS_VERSION:
+#   $env:BOT_SESSIONS_VERSION='v0.1.0-alpha'; irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 
 # The script block keeps settings, variables and functions out of the
 # caller's session, because iex runs the script in that session.
@@ -9,6 +11,19 @@
 
     function Stop-Install($message) {
         throw "bot-sessions install: $message"
+    }
+
+    # <releases>/latest skips pre-releases. The release feed lists every
+    # release, newest first, so its first tag is the newest pre-release.
+    function Stop-NoRelease($releases) {
+        try {
+            $feed = (Invoke-WebRequest -UseBasicParsing -Uri "$releases.atom").Content
+        } catch {
+            $feed = ''
+        }
+        if ($feed -notmatch '/releases/tag/([^"/]+)"') { Stop-Install "no release found at $releases" }
+        $pre = $Matches[1]
+        Stop-Install "$releases has only pre-releases. To install the newest, $pre, run:`n  `$env:BOT_SESSIONS_VERSION='$pre'; irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex"
     }
 
     function Install-BotSessions {
@@ -28,24 +43,27 @@
             default { Stop-Install "unsupported architecture: $cpu" }
         }
 
-        # GitHub redirects <releases>/latest to <releases>/tag/<tag>.
-        try {
-            $response = Invoke-WebRequest -UseBasicParsing -Uri "$releases/latest"
-        } catch {
-            if ($_.Exception.Response) {
-                $code = [int]$_.Exception.Response.StatusCode
-                if ($code -eq 404) { Stop-Install "no release found at $releases" }
-                Stop-Install "$releases/latest returned HTTP $code"
+        $tag = $env:BOT_SESSIONS_VERSION
+        if (-not $tag) {
+            # GitHub redirects <releases>/latest to <releases>/tag/<tag>.
+            try {
+                $response = Invoke-WebRequest -UseBasicParsing -Uri "$releases/latest"
+            } catch {
+                if ($_.Exception.Response) {
+                    $code = [int]$_.Exception.Response.StatusCode
+                    if ($code -eq 404) { Stop-NoRelease $releases }
+                    Stop-Install "$releases/latest returned HTTP $code"
+                }
+                Stop-Install "could not reach $releases/latest: $($_.Exception.Message)"
             }
-            Stop-Install "could not reach $releases/latest: $($_.Exception.Message)"
+            if ($response.BaseResponse.ResponseUri) {
+                $url = $response.BaseResponse.ResponseUri.AbsoluteUri
+            } else {
+                $url = $response.BaseResponse.RequestMessage.RequestUri.AbsoluteUri
+            }
+            if ($url -notmatch '/tag/([^/]+)$') { Stop-NoRelease $releases }
+            $tag = $Matches[1]
         }
-        if ($response.BaseResponse.ResponseUri) {
-            $url = $response.BaseResponse.ResponseUri.AbsoluteUri
-        } else {
-            $url = $response.BaseResponse.RequestMessage.RequestUri.AbsoluteUri
-        }
-        if ($url -notmatch '/tag/([^/]+)$') { Stop-Install "no release found at $releases" }
-        $tag = $Matches[1]
         $archive = "bot-sessions_$($tag -replace '^v', '')_windows_$arch.zip"
 
         $tmp = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
