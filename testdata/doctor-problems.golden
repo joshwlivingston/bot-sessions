@@ -3,4 +3,3 @@ gh (used by prune, sessions, start, status): gh 1.0; gh is signed out; run: gh a
 roborev (used by start): roborev 1.0, repository not checked because git is not installed
 claude (used by start): claude is not installed; install it with: curl -fsSL https://claude.ai/install.sh | bash
 tmux (used by start): tmux 1.0
-GitHub check: .claude/settings.json lacks it; run bot-sessions sync

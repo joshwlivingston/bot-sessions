@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -32,8 +34,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "%s (used by %s): %s%s\n", t.name, strings.Join(usedBy, ", "), line.status, line.problem)
 	}
-	if root, err := repoRoot(); err == nil {
-		line, ok := githubCheckLine(root)
+	if line, ok := githubCheckLine(); line != "" {
 		fmt.Fprintln(stdout, "GitHub check: "+line)
 		if !ok {
 			code = 1
@@ -42,15 +43,32 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	return code
 }
 
-// githubCheckLine says whether root's .claude/settings.json holds the
-// current GitHub check.
-func githubCheckLine(root string) (string, bool) {
+// githubCheckLine says whether the repository's .claude/settings.json holds
+// the current GitHub check. It is empty outside a repository that sync can
+// update, which is one whose AGENTS.md has a rules block.
+func githubCheckLine() (string, bool) {
+	if _, err := lookPath("git"); err != nil {
+		return "", true
+	}
+	root, err := repoRoot()
+	if err != nil {
+		return "", true
+	}
+	agents, err := os.ReadFile(filepath.Join(root, agentsFile))
+	if err != nil {
+		return "", true
+	}
+	if _, err := findRulesBlock(string(agents)); err != nil {
+		return "", true
+	}
 	w, err := claudeSettingsWrite(root)
 	switch {
 	case err != nil:
 		return fmt.Sprintf("%v; fix the file, then run bot-sessions sync", err), false
+	case w != nil && w.create:
+		return claudeSettingsFile + " is missing; run bot-sessions sync", false
 	case w != nil:
-		return claudeSettingsFile + " lacks it; run bot-sessions sync", false
+		return claudeSettingsFile + " has an outdated or partial check; run bot-sessions sync", false
 	}
 	return "in " + claudeSettingsFile, true
 }
