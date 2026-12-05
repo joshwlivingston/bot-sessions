@@ -144,7 +144,7 @@ func sessionArgvWith(t *testing.T, mode string, setup func(wt string)) []string 
 	t.Setenv("BOT_SESSIONS_ARGS", file)
 	old := selfPath
 	t.Cleanup(func() { selfPath = old })
-	selfPath = func() (string, error) { return `C:\Program Files\bot-sessions\bot-sessions.exe`, nil }
+	selfPath = func() (string, error) { return sessionSelf, nil }
 	var stdout, stderr strings.Builder
 	argv := []string{"session", "-issue", "14", "-mode", mode, "--", os.Args[0], "--name", "x", "execute 14"}
 	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
@@ -179,7 +179,14 @@ func parseSessionArgv(t *testing.T, got []string) sessionHooks {
 	return s
 }
 
-const sessionProgram = `"C:/Program Files/bot-sessions/bot-sessions.exe"`
+// sessionSelf fakes the bot-sessions path in a form native to the running
+// system, because filepath.ToSlash converts backslashes only on Windows.
+var sessionSelf, sessionProgram = func() (string, string) {
+	if runtime.GOOS == "windows" {
+		return `C:\Program Files\bot-sessions\bot-sessions.exe`, `"C:/Program Files/bot-sessions/bot-sessions.exe"`
+	}
+	return "/opt/bot sessions/bot-sessions", `"/opt/bot sessions/bot-sessions"`
+}()
 
 func TestExecuteSessionRunsReviewGate(t *testing.T) {
 	s := parseSessionArgv(t, sessionArgv(t, "execute"))
@@ -239,7 +246,7 @@ func sessionWithRepoSettings(t *testing.T, onPath string, edit func(map[string]a
 }
 
 func TestSessionKeepsGuardWhenRepositoryCheckIsPartial(t *testing.T) {
-	s := sessionWithRepoSettings(t, `C:\Program Files\bot-sessions\bot-sessions.exe`, func(settings map[string]any) {
+	s := sessionWithRepoSettings(t, sessionSelf, func(settings map[string]any) {
 		delete(settings["hooks"].(map[string]any), "PreSkillShellCommand")
 	})
 	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
@@ -250,7 +257,7 @@ func TestSessionKeepsGuardWhenRepositoryCheckIsPartial(t *testing.T) {
 }
 
 func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
-	s := sessionWithRepoCheck(t, `C:\Program Files\bot-sessions\bot-sessions.exe`)
+	s := sessionWithRepoCheck(t, sessionSelf)
 	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
 		t.Errorf("hooks = %+v, want the repository's guard hooks only", s.Hooks)
 	}
@@ -274,7 +281,7 @@ func TestPlanSessionAddsNoSettingsWhenRepositoryRunsGuard(t *testing.T) {
 	old := lookPath
 	t.Cleanup(func() { lookPath = old })
 	got := sessionArgvWith(t, "plan", func(wt string) {
-		lookPath = func(string) (string, error) { return `C:\Program Files\bot-sessions\bot-sessions.exe`, nil }
+		lookPath = func(string) (string, error) { return sessionSelf, nil }
 		writeFile(t, settingsPath(t, wt), string(indentJSON(managedSettings(repoGuardCommand))))
 	})
 	if want := []string{"--name", "x", "execute 14"}; !slices.Equal(got, want) {

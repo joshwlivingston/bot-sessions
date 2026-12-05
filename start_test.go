@@ -73,7 +73,7 @@ func commitAll(t *testing.T, dir, message string) {
 func addOrigin(t *testing.T, dir string) string {
 	t.Helper()
 	origin := t.TempDir()
-	git(t, origin, "init", "-q", "--bare")
+	git(t, origin, "init", "-q", "--bare", "-b", "main")
 	commitAll(t, dir, "init")
 	git(t, dir, "remote", "add", "origin", origin)
 	git(t, dir, "push", "-q", "origin", "HEAD:refs/heads/main")

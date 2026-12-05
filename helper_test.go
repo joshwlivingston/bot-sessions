@@ -27,8 +27,14 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 	case "main":
 		// The test binary runs as bot-sessions, and as a Claude Code that
-		// sleeps when its first argument is sleep.
-		if len(os.Args) > 1 && os.Args[1] == "sleep" {
+		// sleeps when its first argument is sleep. A session puts
+		// --settings <json> before the arguments it passes on. A check
+		// for sleep anywhere would match the wrapper's own arguments.
+		args := os.Args[1:]
+		if len(args) > 2 && args[0] == "--settings" {
+			args = args[2:]
+		}
+		if len(args) > 0 && args[0] == "sleep" {
 			time.Sleep(time.Minute)
 			os.Exit(0)
 		}

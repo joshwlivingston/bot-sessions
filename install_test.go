@@ -100,11 +100,24 @@ func runInstall(t *testing.T, srv *httptest.Server, dir string) (string, string,
 	} else {
 		cmd = exec.Command("sh", filepath.Join(root, "install.sh"))
 	}
-	cmd.Env = append(os.Environ(), "BOT_SESSIONS_RELEASES_URL="+srv.URL+"/releases", "BOT_SESSIONS_INSTALL_DIR="+dir)
+	cmd.Env = installEnv(srv, dir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	return stdout.String(), stderr.String(), err
+}
+
+// installEnv is the test's environment for an install script, without
+// PSModulePath. Under pwsh 7, PSModulePath names pwsh's own modules, and
+// powershell.exe 5.1 then fails to load Get-FileHash.
+func installEnv(srv *httptest.Server, dir string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(strings.ToUpper(kv), "PSMODULEPATH=") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "BOT_SESSIONS_RELEASES_URL="+srv.URL+"/releases", "BOT_SESSIONS_INSTALL_DIR="+dir)
 }
 
 func installedBinary(dir string) string {
