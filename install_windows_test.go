@@ -41,7 +41,7 @@ func TestInstallThroughIexFails(t *testing.T) {
 	srv := emptyReleaseServer(t)
 	script := filepath.Join(filepath.Dir(testdataDir), "install.ps1")
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "Get-Content -Raw '"+script+"' | iex")
-	cmd.Env = append(os.Environ(), "BOT_SESSIONS_RELEASES_URL="+srv.URL+"/releases", "BOT_SESSIONS_INSTALL_DIR="+t.TempDir())
+	cmd.Env = installEnv(srv, t.TempDir())
 	out, _ := cmd.CombinedOutput()
 	if code := cmd.ProcessState.ExitCode(); code != 1 {
 		t.Fatalf("exit code = %d, want 1\n%s", code, out)
