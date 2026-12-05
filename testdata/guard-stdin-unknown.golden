@@ -1,0 +1,4 @@
+GitHub write: gh issue create -t T --body-file -
+Title: T
+Body (from -):
+(read from standard input, which the prompt can't show)

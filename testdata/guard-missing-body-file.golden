@@ -1,0 +1,4 @@
+GitHub write: gh issue create -t T -F nope.md
+Title: T
+Body (from nope.md):
+(<dir>/nope.md is missing)

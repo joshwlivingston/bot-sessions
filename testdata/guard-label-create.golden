@@ -1,0 +1,4 @@
+GitHub write: gh label create blocked --description "Waits on another issue" --color FF0000
+Name: blocked
+Description: Waits on another issue
+Color: FF0000

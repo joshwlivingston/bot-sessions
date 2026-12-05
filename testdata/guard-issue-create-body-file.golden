@@ -1,0 +1,7 @@
+GitHub write: gh issue create --title "Fix the thing" --label bug -l docs --body-file body.md
+Title: Fix the thing
+Labels: bug, docs
+Body (from body.md):
+Line one.
+
+- item

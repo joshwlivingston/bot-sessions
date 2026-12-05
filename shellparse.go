@@ -1,0 +1,509 @@
+package main
+
+import (
+	"errors"
+	"strings"
+)
+
+// shellCommand is one simple command found in a Bash or PowerShell command
+// line, including commands inside substitutions and script blocks.
+type shellCommand struct {
+	words []string
+	// text is the command's source.
+	text string
+	// stdin is the text a here-document, here-string or piped literal feeds
+	// the command. hasStdin tells an empty stdin from a missing one.
+	stdin    string
+	hasStdin bool
+	// literal is set when the command is a single quoted string, which
+	// PowerShell writes to its output.
+	literal bool
+}
+
+var errUnterminated = errors.New("unterminated quote, substitution or here-document")
+
+// splitCommands returns every simple command in a Bash or PowerShell command
+// line, in source order. It reads quoting, escapes, substitutions and
+// here-documents well enough to find each command's words. It expands no
+// variables.
+func splitCommands(line string, powershell bool) ([]shellCommand, error) {
+	p := &shellParser{src: []rune(line), ps: powershell}
+	if _, err := p.parseList(0); err != nil {
+		return nil, err
+	}
+	return p.cmds, nil
+}
+
+type heredoc struct {
+	cmd       int
+	delim     string
+	stripTabs bool
+}
+
+type shellParser struct {
+	src     []rune
+	pos     int
+	ps      bool
+	cmds    []shellCommand
+	pending []heredoc
+}
+
+func (p *shellParser) peek(off int) rune {
+	if p.pos+off < len(p.src) {
+		return p.src[p.pos+off]
+	}
+	return 0
+}
+
+func (p *shellParser) skipBlanks() {
+	for {
+		switch r := p.peek(0); {
+		case r == ' ' || r == '\t' || r == '\r':
+			p.pos++
+		case (r == '\\' && !p.ps || r == '`' && p.ps) && p.peek(1) == '\n':
+			p.pos += 2
+		case p.ps && r == '<' && p.peek(1) == '#':
+			end := strings.Index(string(p.src[p.pos:]), "#>")
+			if end < 0 {
+				p.pos = len(p.src)
+				return
+			}
+			p.pos += len([]rune(string(p.src[p.pos:])[:end])) + 2
+		case r == '#':
+			for p.peek(0) != '\n' && p.peek(0) != 0 {
+				p.pos++
+			}
+		default:
+			return
+		}
+	}
+}
+
+// parseList reads commands until stop, or the end of the input when stop is
+// 0, and returns the indexes of the commands at its own level.
+func (p *shellParser) parseList(stop rune) ([]int, error) {
+	var top []int
+	pipeFrom := -1
+	for {
+		p.skipBlanks()
+		switch r := p.peek(0); {
+		case r == 0:
+			if stop != 0 {
+				return top, errUnterminated
+			}
+			return top, nil
+		case r == stop:
+			p.pos++
+			return top, nil
+		case r == '\n':
+			p.pos++
+			if err := p.readHeredocs(); err != nil {
+				return top, err
+			}
+			pipeFrom = -1
+			continue
+		case r == ';' || r == '|' || r == '&':
+			// An empty command, such as a leading separator.
+			p.pos++
+			continue
+		case r == '(' || p.ps && r == '{':
+			p.pos++
+			closer := ')'
+			if r == '{' {
+				closer = '}'
+			}
+			if _, err := p.parseList(closer); err != nil {
+				return top, err
+			}
+			pipeFrom = -1
+			p.skipSeparator()
+			continue
+		}
+		idx, err := p.parseCommand(stop)
+		if err != nil {
+			return top, err
+		}
+		top = append(top, idx)
+		if pipeFrom >= 0 && !p.cmds[idx].hasStdin {
+			p.cmds[idx].stdin, p.cmds[idx].hasStdin = pipedText(p.cmds[pipeFrom], p.ps)
+		}
+		pipeFrom = -1
+		if p.skipSeparator() == "|" {
+			pipeFrom = idx
+		}
+	}
+}
+
+// skipSeparator consumes the operator after a command and returns it.
+func (p *shellParser) skipSeparator() string {
+	p.skipBlanks()
+	r, next := p.peek(0), p.peek(1)
+	switch {
+	case r == '&' && next == '&', r == '|' && next == '|':
+		p.pos += 2
+		return string([]rune{r, next})
+	case r == ';', r == '|', r == '&':
+		p.pos++
+		return string(r)
+	}
+	return ""
+}
+
+// pipedText is what a command writes to the next command in a pipeline,
+// when the parser can tell.
+func pipedText(from shellCommand, powershell bool) (string, bool) {
+	switch {
+	case powershell && from.literal:
+		return from.words[0] + "\n", true
+	case len(from.words) == 1 && from.words[0] == "cat" && from.hasStdin:
+		return from.stdin, true
+	case !powershell && len(from.words) > 1 && from.words[0] == "echo" && !strings.HasPrefix(from.words[1], "-"):
+		return strings.Join(from.words[1:], " ") + "\n", true
+	}
+	return "", false
+}
+
+func (p *shellParser) endsCommand(r, stop rune) bool {
+	switch r {
+	case 0, '\n', ';', '|':
+		return true
+	case '&':
+		// In PowerShell a lone & is the call operator.
+		return !p.ps || p.peek(1) == '&'
+	}
+	return stop != 0 && r == stop
+}
+
+func (p *shellParser) parseCommand(stop rune) (int, error) {
+	idx := len(p.cmds)
+	p.cmds = append(p.cmds, shellCommand{})
+	start := p.pos
+	var words []string
+	literal := false
+	for {
+		p.skipBlanks()
+		r := p.peek(0)
+		if p.endsCommand(r, stop) {
+			break
+		}
+		if r == '>' || r == '<' || r == '&' && p.peek(1) == '>' {
+			if err := p.parseRedirect(idx); err != nil {
+				return idx, err
+			}
+			continue
+		}
+		wordStart := p.pos
+		w, err := p.parseWord(stop)
+		if err != nil {
+			return idx, err
+		}
+		if p.pos == wordStart {
+			// A character no rule consumes, such as a stray ).
+			p.pos++
+			continue
+		}
+		// The 2 in 2>&1 names a stream.
+		if (p.peek(0) == '>' || p.peek(0) == '<') && strings.Trim(w, "0123456789*") == "" {
+			continue
+		}
+		first := p.src[wordStart]
+		literal = len(words) == 0 && (first == '\'' || first == '"' || first == '@' && (p.src[wordStart+1] == '\'' || p.src[wordStart+1] == '"'))
+		words = append(words, w)
+	}
+	c := &p.cmds[idx]
+	c.words = words
+	c.text = strings.TrimSpace(string(p.src[start:p.pos]))
+	c.literal = p.ps && literal && len(words) == 1
+	return idx, nil
+}
+
+func (p *shellParser) parseRedirect(idx int) error {
+	if !p.ps && p.peek(0) == '<' && p.peek(1) == '<' {
+		if p.peek(2) == '<' {
+			p.pos += 3
+			p.skipBlanks()
+			w, err := p.parseWord(0)
+			p.cmds[idx].stdin, p.cmds[idx].hasStdin = w+"\n", true
+			return err
+		}
+		p.pos += 2
+		h := heredoc{cmd: idx}
+		if p.peek(0) == '-' {
+			h.stripTabs = true
+			p.pos++
+		}
+		p.skipBlanks()
+		delim, err := p.parseWord(0)
+		if err != nil {
+			return err
+		}
+		h.delim = delim
+		p.pending = append(p.pending, h)
+		return nil
+	}
+	for strings.ContainsRune("<>&|", p.peek(0)) && p.peek(0) != 0 {
+		p.pos++
+	}
+	p.skipBlanks()
+	if p.endsCommand(p.peek(0), 0) {
+		return nil
+	}
+	_, err := p.parseWord(0)
+	return err
+}
+
+// readHeredocs reads the bodies of the here-documents opened on the line
+// that just ended.
+func (p *shellParser) readHeredocs() error {
+	for _, h := range p.pending {
+		var body strings.Builder
+		for {
+			if p.pos >= len(p.src) {
+				return errUnterminated
+			}
+			end := p.pos
+			for end < len(p.src) && p.src[end] != '\n' {
+				end++
+			}
+			line := string(p.src[p.pos:end])
+			p.pos = min(end+1, len(p.src))
+			line = strings.TrimSuffix(line, "\r")
+			if h.stripTabs {
+				line = strings.TrimLeft(line, "\t")
+			}
+			if line == h.delim {
+				break
+			}
+			body.WriteString(line + "\n")
+		}
+		p.cmds[h.cmd].stdin, p.cmds[h.cmd].hasStdin = body.String(), true
+	}
+	p.pending = nil
+	return nil
+}
+
+func (p *shellParser) parseWord(stop rune) (string, error) {
+	var b strings.Builder
+	start := p.pos
+	for {
+		r := p.peek(0)
+		switch {
+		case r == ' ' || r == '\t' || r == '\r' || r == '>' || r == '<' || r == '(' || r == ')' || p.endsCommand(r, stop):
+			return b.String(), nil
+		case p.ps && r == '}' && stop == '}':
+			return b.String(), nil
+		case r == '\'':
+			s, err := p.singleQuoted()
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(s)
+		case r == '"':
+			s, err := p.doubleQuoted()
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(s)
+		case p.ps && r == '@' && p.pos == start && (p.peek(1) == '\'' || p.peek(1) == '"'):
+			s, err := p.hereString()
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(s)
+		case p.ps && r == '{' && p.pos == start:
+			s, err := p.substitution('}', 1)
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(s)
+		case (r == '$' || p.ps && r == '@') && p.peek(1) == '(':
+			s, err := p.substitution(')', 2)
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(s)
+		case !p.ps && r == '`':
+			s, err := p.backtick()
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(s)
+		case !p.ps && r == '\\' || p.ps && r == '`':
+			p.pos++
+			if next := p.peek(0); next != 0 && next != '\n' {
+				if p.ps {
+					next = psEscape(next)
+				}
+				b.WriteRune(next)
+			}
+			if p.peek(0) != 0 {
+				p.pos++
+			}
+		default:
+			b.WriteRune(r)
+			p.pos++
+		}
+	}
+}
+
+func (p *shellParser) singleQuoted() (string, error) {
+	p.pos++
+	var b strings.Builder
+	for {
+		r := p.peek(0)
+		switch {
+		case r == 0:
+			return "", errUnterminated
+		case r == '\'' && p.ps && p.peek(1) == '\'':
+			b.WriteRune('\'')
+			p.pos += 2
+		case r == '\'':
+			p.pos++
+			return b.String(), nil
+		default:
+			b.WriteRune(r)
+			p.pos++
+		}
+	}
+}
+
+func (p *shellParser) doubleQuoted() (string, error) {
+	p.pos++
+	var b strings.Builder
+	for {
+		r := p.peek(0)
+		switch {
+		case r == 0:
+			return "", errUnterminated
+		case r == '"' && p.ps && p.peek(1) == '"':
+			b.WriteRune('"')
+			p.pos += 2
+		case r == '"':
+			p.pos++
+			return b.String(), nil
+		case (r == '$' || p.ps && r == '@') && p.peek(1) == '(':
+			s, err := p.substitution(')', 2)
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(s)
+		case !p.ps && r == '`':
+			s, err := p.backtick()
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(s)
+		case !p.ps && r == '\\' && strings.ContainsRune("\"\\$`\n", p.peek(1)):
+			if p.peek(1) != '\n' {
+				b.WriteRune(p.peek(1))
+			}
+			p.pos += 2
+		case p.ps && r == '`' && p.peek(1) != 0:
+			b.WriteRune(psEscape(p.peek(1)))
+			p.pos += 2
+		default:
+			b.WriteRune(r)
+			p.pos++
+		}
+	}
+}
+
+// hereString reads a PowerShell here-string, whose closing '@ or "@ starts
+// a line.
+func (p *shellParser) hereString() (string, error) {
+	quote := p.peek(1)
+	p.pos += 2
+	for p.peek(0) == ' ' || p.peek(0) == '\t' || p.peek(0) == '\r' {
+		p.pos++
+	}
+	if p.peek(0) != '\n' {
+		return "", errUnterminated
+	}
+	p.pos++
+	rest := string(p.src[p.pos:])
+	closer := "\n" + string(quote) + "@"
+	var body string
+	if strings.HasPrefix(rest, string(quote)+"@") {
+		body, rest = "", rest[2:]
+	} else {
+		i := strings.Index(rest, closer)
+		if i < 0 {
+			return "", errUnterminated
+		}
+		body, rest = rest[:i], rest[i+len(closer):]
+	}
+	p.pos = len(p.src) - len([]rune(rest))
+	return strings.TrimSuffix(body, "\r"), nil
+}
+
+// substitution parses $( ), @( ) or { } as a nested command list. Its value
+// is the here-document text when the list is a lone cat that reads one, as
+// in "$(cat <<'EOF' ... EOF)", and the source text otherwise.
+func (p *shellParser) substitution(closer rune, openLen int) (string, error) {
+	start := p.pos
+	p.pos += openLen
+	top, err := p.parseList(closer)
+	if err != nil {
+		return "", err
+	}
+	if len(top) == 1 {
+		c := p.cmds[top[0]]
+		if len(c.words) == 1 && c.words[0] == "cat" && c.hasStdin {
+			return strings.TrimRight(c.stdin, "\n"), nil
+		}
+	}
+	return string(p.src[start:p.pos]), nil
+}
+
+// backtick parses a Bash `...` substitution.
+func (p *shellParser) backtick() (string, error) {
+	start := p.pos
+	p.pos++
+	var inner strings.Builder
+	for {
+		r := p.peek(0)
+		switch {
+		case r == 0:
+			return "", errUnterminated
+		case r == '\\' && p.peek(1) != 0:
+			inner.WriteRune(p.peek(1))
+			p.pos += 2
+			continue
+		case r == '`':
+			p.pos++
+			sub := &shellParser{src: []rune(inner.String())}
+			if _, err := sub.parseList(0); err != nil {
+				return "", err
+			}
+			p.cmds = append(p.cmds, sub.cmds...)
+			return string(p.src[start:p.pos]), nil
+		}
+		inner.WriteRune(r)
+		p.pos++
+	}
+}
+
+// psEscape is the character that a PowerShell backtick escape stands for.
+func psEscape(r rune) rune {
+	switch r {
+	case '0':
+		return 0
+	case 'a':
+		return '\a'
+	case 'b':
+		return '\b'
+	case 'e':
+		return 0x1b
+	case 'f':
+		return '\f'
+	case 'n':
+		return '\n'
+	case 'r':
+		return '\r'
+	case 't':
+		return '\t'
+	case 'v':
+		return '\v'
+	}
+	return r
+}

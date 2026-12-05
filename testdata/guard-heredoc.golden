@@ -1,0 +1,10 @@
+GitHub write: gh issue comment 4 --body "$(cat <<'EOF'
+First line.
+
+Second line.
+EOF
+)"
+Body:
+First line.
+
+Second line.

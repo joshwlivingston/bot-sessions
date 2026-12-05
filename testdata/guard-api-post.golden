@@ -1,0 +1,6 @@
+GitHub write: gh api -X POST repos/o/r/issues --input input.json -f note=hi
+Method: POST
+Endpoint: repos/o/r/issues
+Field note: hi
+Input (input.json):
+{"title":"T","body":"B"}
