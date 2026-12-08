@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -19,8 +22,9 @@ func allowCtrlC() { procSetConsoleCtrlHandler.Call(0, 0) }
 const createNoWindow = 0x08000000
 
 // startConsoleHelper starts a helper on a hidden console of its own and
-// waits until it handles Ctrl+C. The returned path is its marker file.
-func startConsoleHelper(t *testing.T, mode string) (int, string) {
+// waits until it handles Ctrl+C. It returns the helper's PID, its marker
+// file and the first line it printed.
+func startConsoleHelper(t *testing.T, mode string) (int, string, string) {
 	t.Helper()
 	marker := filepath.Join(t.TempDir(), "interrupted")
 	cmd := helperCommand(mode)
@@ -35,10 +39,11 @@ func startConsoleHelper(t *testing.T, mode string) (int, string) {
 	}
 	go cmd.Wait()
 	t.Cleanup(func() { cmd.Process.Kill() })
-	if _, err := out.Read(make([]byte, 5)); err != nil {
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
 		t.Fatal(err)
 	}
-	return cmd.Process.Pid, marker
+	return cmd.Process.Pid, marker, strings.TrimSpace(line)
 }
 
 // useInterruptCommand makes killTree run the test binary's interrupt
@@ -52,7 +57,7 @@ func useInterruptCommand(t *testing.T) {
 
 func TestKillTreeInterruptsFirst(t *testing.T) {
 	useInterruptCommand(t)
-	pid, marker := startConsoleHelper(t, "interruptible")
+	pid, marker, _ := startConsoleHelper(t, "interruptible")
 	start := time.Now()
 	if err := killTree(pid, time.Time{}); err != nil {
 		t.Fatal(err)
@@ -73,7 +78,7 @@ func TestKillTreeForcesAfterInterrupt(t *testing.T) {
 	old := killWait
 	killWait = time.Second
 	t.Cleanup(func() { killWait = old })
-	pid, marker := startConsoleHelper(t, "deaf")
+	pid, marker, _ := startConsoleHelper(t, "deaf")
 	if err := killTree(pid, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +87,25 @@ func TestKillTreeForcesAfterInterrupt(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Errorf("the process got no Ctrl+C before the forced kill: %v", err)
+	}
+}
+
+func TestKillTreeEndsChildrenAfterCleanExit(t *testing.T) {
+	useInterruptCommand(t)
+	pid, _, line := startConsoleHelper(t, "deaf-parent")
+	child, err := strconv.Atoi(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { forceTree(child, time.Time{}) })
+	if err := killTree(pid, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if processAlive(pid, time.Time{}) {
+		t.Error("parent still runs")
+	}
+	if processAlive(child, time.Time{}) {
+		t.Error("child still runs")
 	}
 }
 

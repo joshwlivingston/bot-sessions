@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"os/exec"
 	"slices"
 	"strconv"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 const (
@@ -66,15 +68,31 @@ func processAlive(pid int, started time.Time) bool {
 // killTree ends pid and every process it started, and waits for pid to end.
 // It sends Ctrl+C to pid's console first, so Claude Code can end its Remote
 // Control session, and forces the tree to end when pid still runs after
-// killWait. It leaves alone a process that processAlive rejects for started.
-// taskkill finds the process by PID, so a PID reused between the check and
-// taskkill would still be ended; the window is the few milliseconds between
-// them.
+// killWait. After a clean exit it forces the processes pid started that
+// still run, because one can hold the worktree open. It leaves alone a
+// process that processAlive rejects for started. taskkill finds the process
+// by PID, so a PID reused between the check and taskkill would still be
+// ended; the window is the few milliseconds between them.
 func killTree(pid int, started time.Time) error {
 	if !processAlive(pid, started) {
 		return nil
 	}
-	if !sharesConsole(pid) && interrupt(pid) == nil && waitDead(pid, started) == nil {
+	if !sharesConsole(pid) {
+		// taskkill /T can't find the tree once pid has exited.
+		children := descendants(pid)
+		if interrupt(pid) == nil && waitDead(pid, started) == nil {
+			var errs []error
+			for _, c := range children {
+				errs = append(errs, forceTree(c, time.Time{}))
+			}
+			return errors.Join(errs...)
+		}
+	}
+	return forceTree(pid, started)
+}
+
+func forceTree(pid int, started time.Time) error {
+	if !processAlive(pid, started) {
 		return nil
 	}
 	out, err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).CombinedOutput()
@@ -82,4 +100,28 @@ func killTree(pid int, started time.Time) error {
 		return &killError{pid, err, string(out)}
 	}
 	return waitDead(pid, started)
+}
+
+// descendants lists the processes that pid started, and theirs in turn.
+func descendants(pid int) []int {
+	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil
+	}
+	defer syscall.CloseHandle(snap)
+	children := map[int][]int{}
+	e := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
+	for err := syscall.Process32First(snap, &e); err == nil; err = syscall.Process32Next(snap, &e) {
+		children[int(e.ParentProcessID)] = append(children[int(e.ParentProcessID)], int(e.ProcessID))
+	}
+	var found []int
+	for queue := children[pid]; len(queue) > 0; queue = queue[1:] {
+		c := queue[0]
+		if c == pid || slices.Contains(found, c) {
+			continue
+		}
+		found = append(found, c)
+		queue = append(queue, children[c]...)
+	}
+	return found
 }
