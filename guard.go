@@ -103,10 +103,11 @@ type chatDrafts struct {
 	texts  []string
 }
 
-// matches reports whether text appears as whole lines inside a text block that
-// the agent wrote before the maintainer's latest typed message. A draft in
-// the same turn as the command never counts, because the maintainer hasn't
-// had a turn to read it.
+// matches reports whether text equals the whole content of a fenced code
+// block that the agent wrote before the maintainer's latest typed message.
+// A code block shows its raw text, so the maintainer read exactly what gh
+// sends. A draft in the same turn as the command never counts, because the
+// maintainer hasn't had a turn to read it.
 func (d *chatDrafts) matches(text string) bool {
 	text = normalizeDraft(text)
 	if d == nil || text == "" {
@@ -116,38 +117,18 @@ func (d *chatDrafts) matches(text string) bool {
 		d.loaded = true
 		d.texts = readDrafts(d.path)
 	}
-	for _, t := range d.texts {
-		if containsLines(t, text) {
-			return true
-		}
-	}
-	return false
-}
-
-// containsLines reports whether text appears in draft starting and ending
-// on line boundaries, so a body cut off mid-line doesn't match.
-func containsLines(draft, text string) bool {
-	for start := 0; ; {
-		i := strings.Index(draft[start:], text)
-		if i < 0 {
-			return false
-		}
-		i += start
-		end := i + len(text)
-		if (i == 0 || draft[i-1] == '\n') && (end == len(draft) || draft[end] == '\n') {
-			return true
-		}
-		start = i + 1
-	}
+	return slices.Contains(d.texts, text)
 }
 
 func normalizeDraft(text string) string {
 	return strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 }
 
-// readDrafts returns the text blocks from assistant messages written before
-// the latest user message with typed text. Thinking blocks, tool inputs and
-// tool results hold no text blocks, so they never count. A transcript that
+// readDrafts returns the fenced code blocks in the text of assistant
+// messages written before the latest message that the maintainer typed.
+// Thinking blocks, tool inputs and tool results hold no text, so they never
+// count. Claude Code marks a typed message with origin kind "human"; a
+// notification, an interruption or a summary lacks it. A transcript that
 // can't be read gives none.
 func readDrafts(path string) []string {
 	if path == "" {
@@ -165,16 +146,17 @@ func readDrafts(path string) []string {
 		var line struct {
 			transcriptLine
 			IsSidechain bool `json:"isSidechain"`
+			Origin      struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
 		}
 		if json.Unmarshal(sc.Bytes(), &line) != nil || line.IsSidechain {
 			continue
 		}
 		switch {
 		case line.Type == "assistant":
-			if t := normalizeDraft(contentText(line.Message.Content)); t != "" {
-				pending = append(pending, t)
-			}
-		case line.Type == "user" && !line.IsMeta && strings.TrimSpace(contentText(line.Message.Content)) != "":
+			pending = append(pending, codeBlocks(contentText(line.Message.Content))...)
+		case line.Type == "user" && line.Origin.Kind == "human" && !line.IsMeta && strings.TrimSpace(contentText(line.Message.Content)) != "":
 			drafts = append(drafts, pending...)
 			pending = nil
 		}
@@ -183,6 +165,33 @@ func readDrafts(path string) []string {
 		return nil
 	}
 	return drafts
+}
+
+// codeBlocks returns the normalized content of each fenced code block in
+// markdown. A block opens with three or more backticks or tildes and closes
+// with a fence of the same character that is at least as long.
+func codeBlocks(markdown string) []string {
+	var blocks, body []string
+	fence := ""
+	for _, line := range strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimLeft(line, " ")
+		if fence == "" {
+			if len(line)-len(trimmed) <= 3 && (strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")) {
+				fence = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
+				body = nil
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]+" ") == "" {
+			if b := normalizeDraft(strings.Join(body, "\n")); b != "" {
+				blocks = append(blocks, b)
+			}
+			fence = ""
+			continue
+		}
+		body = append(body, line)
+	}
+	return blocks
 }
 
 // maxNesting limits how deep guard follows scripts inside scripts, such as
@@ -947,8 +956,10 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 	if number != "" {
 		add("Number", number)
 	}
-	addText := func(label, text string) {
-		if g.drafts.matches(text) {
+	// addText shows text in full, or one line when text is known exactly and
+	// matches a draft in chat.
+	addText := func(label, text string, known bool) {
+		if known && g.drafts.matches(text) {
 			add(label, "matches the draft shown in chat before your last message")
 			return
 		}
@@ -969,13 +980,15 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 		for _, f := range fields {
 			k, v, _ := strings.Cut(f.value, "=")
 			if file, ok := strings.CutPrefix(v, "@"); ok && f.typed {
-				addText("Field "+k+" (from "+file+")", g.fileText(c, file, dir))
+				text, known := g.fileText(c, file, dir)
+				addText("Field "+k+" (from "+file+")", text, known)
 				continue
 			}
 			add("Field "+k, v)
 		}
 		if input != "" {
-			addText("Input ("+input+")", g.fileText(c, input, dir))
+			text, known := g.fileText(c, input, dir)
+			addText("Input ("+input+")", text, known)
 		}
 	case sub == "label create" || sub == "label edit":
 		add("Name", positionals(rest, "--force", "-f")...)
@@ -994,42 +1007,45 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 			bodyFlags = []string{"--comment", "-c", "--body", "-b"}
 		}
 		for _, b := range flagValues(rest, bodyFlags...) {
-			addText("Body", b)
+			addText("Body", b, g.literal(b).known)
 		}
 		for _, f := range flagValues(rest, "--body-file", "-F") {
-			addText("Body (from "+f+")", g.fileText(c, f, dir))
+			text, known := g.fileText(c, f, dir)
+			addText("Body (from "+f+")", text, known)
 		}
 	}
 	return strings.Join(lines, "\n")
 }
 
 // fileText is the text gh reads from file, or a line that says why the
-// prompt can't show it.
-func (g *lineGuard) fileText(c shellCommand, file, dir string) string {
+// prompt can't show it. known is false when the text is that line, or may
+// differ from what the shell sends.
+func (g *lineGuard) fileText(c shellCommand, file, dir string) (text string, known bool) {
 	if file == "-" {
 		if c.hasStdin {
-			return c.stdin
+			w := g.stdinText(c)
+			return c.stdin, w.known
 		}
-		return "(read from standard input, which the prompt can't show)"
+		return "(read from standard input, which the prompt can't show)", false
 	}
 	path, ok := resolvePath(dir, file, !g.ps)
 	if !ok {
-		return fmt.Sprintf("(guard can't find %s, because cygpath couldn't convert the path)", file)
+		return fmt.Sprintf("(guard can't find %s, because cygpath couldn't convert the path)", file), false
 	}
 	if w, ok := g.written[path]; ok {
 		if w.known {
-			return w.text
+			return w.text, true
 		}
-		return fmt.Sprintf("(an earlier command in the line writes %s, and the prompt can't show what it writes)", path)
+		return fmt.Sprintf("(an earlier command in the line writes %s, and the prompt can't show what it writes)", path), false
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Sprintf("(%s is missing)", path)
+		return fmt.Sprintf("(%s is missing)", path), false
 	}
 	if err != nil {
-		return fmt.Sprintf("(%s can't be read: %v)", path, err)
+		return fmt.Sprintf("(%s can't be read: %v)", path, err), false
 	}
-	return string(data)
+	return string(data), true
 }
 
 // gitPushArgs finds git push in words and returns the folder git runs in

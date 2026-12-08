@@ -326,13 +326,23 @@ func TestGuardBodyMatchesDraft(t *testing.T) {
 	dir := t.TempDir()
 	body := "First line.\n\n- item"
 	writeFile(t, filepath.Join(dir, "body.md"), body+"\n")
-	typed := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "looks good"}}
-	toolResult := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "content": "ok"}}}}
+	user := func(origin any, content any) map[string]any {
+		m := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": content}}
+		if origin != nil {
+			m["origin"] = origin
+		}
+		return m
+	}
+	typed := user(map[string]string{"kind": "human"}, "looks good")
+	notification := user(map[string]string{"kind": "task-notification"}, "<task-notification>done</task-notification>")
+	interrupted := user(nil, []any{map[string]any{"type": "text", "text": "[Request interrupted by user]"}})
+	toolResult := user(nil, []any{map[string]any{"type": "tool_result", "content": "ok"}})
 	assistant := func(parts ...map[string]any) map[string]any {
 		return map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": parts}}
 	}
 	text := func(s string) map[string]any { return map[string]any{"type": "text", "text": s} }
-	draft := assistant(text("Draft:\n\n```markdown\n" + body + "\n```"))
+	fenced := func(s string) map[string]any { return text("Draft:\n\n```markdown\n" + s + "\n```\n\nApprove?") }
+	draft := assistant(fenced(body))
 	short := "Body (from body.md): matches the draft shown in chat before your last message"
 	full := "Body (from body.md):\n" + body
 	for _, tc := range []struct {
@@ -341,33 +351,41 @@ func TestGuardBodyMatchesDraft(t *testing.T) {
 		want     string
 	}{
 		{"draft before a typed message", []map[string]any{draft, typed, toolResult}, short},
+		{"four-backtick fence", []map[string]any{assistant(text("````\n" + body + "\n````")), typed}, short},
 		{"draft in the same turn", []map[string]any{typed, draft, toolResult}, full},
 		{"tool result after the draft", []map[string]any{typed, draft, toolResult, toolResult}, full},
-		{"only in a thinking block", []map[string]any{assistant(map[string]any{"type": "thinking", "thinking": body}), typed}, full},
-		{"only in a tool input", []map[string]any{assistant(map[string]any{"type": "tool_use", "input": map[string]string{"command": body}}), typed}, full},
-		{"one character differs", []map[string]any{assistant(text(strings.Replace(body, "First", "Frist", 1))), typed}, full},
-		{"draft line is longer", []map[string]any{assistant(text(body + "s")), typed}, full},
-		{"draft starts mid-line", []map[string]any{assistant(text("The " + body)), typed}, full},
+		{"notification after the draft", []map[string]any{typed, draft, notification}, full},
+		{"interruption after the draft", []map[string]any{typed, draft, interrupted}, full},
+		{"typed message without an origin", []map[string]any{draft, user(nil, "looks good")}, full},
+		{"only in a thinking block", []map[string]any{assistant(map[string]any{"type": "thinking", "thinking": "```\n" + body + "\n```"}), typed}, full},
+		{"only in a tool input", []map[string]any{assistant(map[string]any{"type": "tool_use", "input": map[string]string{"command": "```\n" + body + "\n```"}}), typed}, full},
+		{"outside a code block", []map[string]any{assistant(text(body)), typed}, full},
+		{"one character differs", []map[string]any{assistant(fenced(strings.Replace(body, "First", "Frist", 1))), typed}, full},
+		{"part of a code block", []map[string]any{assistant(fenced(body + "\n\nMore text.")), typed}, full},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var lines []string
-			for _, m := range tc.messages {
-				b, _ := json.Marshal(m)
-				lines = append(lines, string(b))
-			}
-			path := filepath.Join(t.TempDir(), "session.jsonl")
-			writeFile(t, path, strings.Join(lines, "\n")+"\n")
-			if got := draftReason(t, path, dir); !strings.Contains(got, tc.want) {
+			path := writeJSONL(t, tc.messages...)
+			if got := draftReason(t, path, dir, "gh issue comment 4 --body-file body.md"); !strings.Contains(got, tc.want) {
 				t.Errorf("reason = %q, want it to contain %q", got, tc.want)
 			}
 		})
 	}
 	t.Run("golden", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "session.jsonl")
-		b1, _ := json.Marshal(draft)
-		b2, _ := json.Marshal(typed)
-		writeFile(t, path, string(b1)+"\n"+string(b2)+"\n")
-		assertGolden(t, "guard-draft-match", strings.ReplaceAll(filepath.ToSlash(draftReason(t, path, dir)), filepath.ToSlash(dir), "<dir>"))
+		got := draftReason(t, writeJSONL(t, draft, typed), dir, "gh issue comment 4 --body-file body.md")
+		assertGolden(t, "guard-draft-match", strings.ReplaceAll(filepath.ToSlash(got), filepath.ToSlash(dir), "<dir>"))
+	})
+	t.Run("placeholder text", func(t *testing.T) {
+		missing := "(" + filepath.Join(dir, "nope.md") + " is missing)"
+		got := draftReason(t, writeJSONL(t, assistant(fenced(missing)), typed), dir, "gh issue comment 4 --body-file nope.md")
+		if want := "Body (from nope.md):\n" + missing; !strings.Contains(got, want) {
+			t.Errorf("reason = %q, want it to contain %q", got, want)
+		}
+	})
+	t.Run("unquoted heredoc", func(t *testing.T) {
+		got := draftReason(t, writeJSONL(t, assistant(fenced("costs $X")), typed), dir, "gh issue comment 4 -F - <<EOF\ncosts $X\nEOF")
+		if want := "Body (from -):\ncosts $X"; !strings.Contains(got, want) {
+			t.Errorf("reason = %q, want it to contain %q", got, want)
+		}
 	})
 	for name, content := range map[string]string{"missing": "", "malformed": "{not json\n"} {
 		t.Run(name+" transcript", func(t *testing.T) {
@@ -375,21 +393,36 @@ func TestGuardBodyMatchesDraft(t *testing.T) {
 			if content != "" {
 				writeFile(t, path, content)
 			}
-			if got := draftReason(t, path, dir); !strings.Contains(got, full) {
+			if got := draftReason(t, path, dir, "gh issue comment 4 --body-file body.md"); !strings.Contains(got, full) {
 				t.Errorf("reason = %q, want it to contain %q", got, full)
 			}
 		})
 	}
 }
 
-// draftReason runs guard on a gh write whose body is body.md in dir, with
-// the transcript at path.
-func draftReason(t *testing.T, path, dir string) string {
+// writeJSONL writes messages as a transcript and returns its path.
+func writeJSONL(t *testing.T, messages ...map[string]any) string {
+	t.Helper()
+	var lines []string
+	for _, m := range messages {
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(b))
+	}
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	writeFile(t, path, strings.Join(lines, "\n")+"\n")
+	return path
+}
+
+// draftReason runs guard on command in dir, with the transcript at path.
+func draftReason(t *testing.T, path, dir, command string) string {
 	t.Helper()
 	data, _ := json.Marshal(map[string]any{
 		"hook_event_name": "PreToolUse",
 		"tool_name":       "Bash",
-		"tool_input":      map[string]string{"command": "gh issue comment 4 --body-file body.md"},
+		"tool_input":      map[string]string{"command": command},
 		"cwd":             dir,
 		"transcript_path": path,
 	})
