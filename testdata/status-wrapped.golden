@@ -1,11 +1,11 @@
 Ready now
-                   Wrap titles at words
+  #1    unplanned  Wrap titles at words
                    in
-  #1    unplanned  https://example.com/
+                   https://example.com/
                    a-very-long-link for
                    status
   #2               Parent heading with
                    a long title
-                   Nested sub-issue
-    #3  unplanned  with a title that
+    #3  unplanned  Nested sub-issue
+                   with a title that
                    wraps
