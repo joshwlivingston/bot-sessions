@@ -1,4 +1,5 @@
-GitHub write: gh pr create --title 'feat: x' --body "One.`nTwo."
+Action: gh pr create
+Repository: unknown; gh picks it from the folder <dir>
 Title: feat: x
 Body:
 One.

@@ -145,6 +145,7 @@ func TestGuardAsksOnBadInput(t *testing.T) {
 var commitHash = regexp.MustCompile(`(?m)^[0-9a-f]{7,40} `)
 
 func TestGuardPromptText(t *testing.T) {
+	t.Setenv("GH_REPO", "")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "body.md"), []byte("Line one.\n\n- item\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -229,10 +230,41 @@ func TestGuardBodyFileSource(t *testing.T) {
 func TestGuardPromptDropsCarriageReturns(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "crlf.md"), "one\r\n\r\ntwo\r\n")
-	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue create -t T -F crlf.md", dir))
-	if got, want := askReason(t, stdout), "GitHub write: gh issue create -t T -F crlf.md\nTitle: T\nBody (from crlf.md):\none\n\ntwo"; got != want {
+	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh -R o/r issue create -t T -F crlf.md", dir))
+	if got, want := askReason(t, stdout), "Action: gh issue create\nRepository: o/r\nTitle: T\nBody (from crlf.md):\none\n\ntwo"; got != want {
 		t.Errorf("reason = %q, want %q", got, want)
 	}
+}
+
+func TestGuardTarget(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	dir := t.TempDir()
+	repo := gateRepo(t, "feat/x")
+	git(t, repo, "remote", "add", "origin", "git@github.com:own/app.git")
+	for _, tc := range []struct{ name, command, cwd, want string }{
+		{"repo flag", "gh --repo o/r issue close 5", dir, "Repository: o/r\nNumber: #5"},
+		{"short repo flag", "gh -Ro/r pr merge --squash 3", dir, "Repository: o/r\nNumber: #3"},
+		{"GH_REPO assignment", "GH_REPO=o/env gh issue comment 7 -b x", dir, "Repository: o/env\nNumber: #7"},
+		{"origin remote", "gh issue edit 2 --title y", repo, "Repository: own/app\nNumber: #2"},
+		{"api endpoint", "gh api --method POST repos/o/r/issues/47/dependencies/blocked_by -F issue_id=1", repo, "Repository: o/r\nNumber: #47"},
+		{"api placeholder", "gh api -X PATCH repos/{owner}/{repo}/pulls/9 -f state=closed", repo, "Repository: own/app\nNumber: #9"},
+		{"pr without number", "gh pr comment -b x", dir, "Number: the pull request for the current branch"},
+		{"unknown repository", "gh issue create -t T -b x", dir, "Repository: unknown; gh picks it from the folder " + dir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", tc.command, tc.cwd))
+			if reason := askReason(t, stdout); !strings.Contains(reason, tc.want) {
+				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
+			}
+		})
+	}
+	t.Run("GH_REPO environment variable", func(t *testing.T) {
+		t.Setenv("GH_REPO", "o/fromenv")
+		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue close 1", repo))
+		if want := "Repository: o/fromenv"; !strings.Contains(askReason(t, stdout), want) {
+			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
+		}
+	})
 }
 
 func TestGuardWithoutCygpath(t *testing.T) {

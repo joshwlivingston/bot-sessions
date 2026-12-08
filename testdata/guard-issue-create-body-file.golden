@@ -1,4 +1,5 @@
-GitHub write: gh issue create --title "Fix the thing" --label bug -l docs --body-file body.md
+Action: gh issue create
+Repository: unknown; gh picks it from the folder <dir>
 Title: Fix the thing
 Labels: bug, docs
 Body (from body.md):

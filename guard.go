@@ -110,8 +110,8 @@ func guardLine(command string, powershell bool, cwd string, depth int) string {
 			continue
 		}
 		dir := g.dir(g.scopeOf(c))
-		if args, ok := ghArgs(c.words); ok && !isReadOnly(args) {
-			parts = append(parts, g.ghPrompt(c, args, dir))
+		if args, repo, ok := ghArgs(c.words); ok && !isReadOnly(args) {
+			parts = append(parts, g.ghPrompt(c, args, repo, dir))
 		}
 		if gitDir, args, ok := gitPushArgs(c.words, dir, !powershell); ok {
 			parts = append(parts, g.pushPrompt(c, gitDir, args))
@@ -547,10 +547,14 @@ func isProgram(word, name string) bool {
 }
 
 // ghArgs finds a gh invocation anywhere in words, so wrappers such as env,
-// xargs and the PowerShell & operator can't hide it. The -R and --repo flags
-// before the subcommand are dropped.
-func ghArgs(words []string) ([]string, bool) {
+// xargs and the PowerShell & operator can't hide it. It returns the
+// arguments after the -R and --repo flags that precede the subcommand, and
+// the repository those flags or a GH_REPO assignment before gh name.
+func ghArgs(words []string) (args []string, repo string, ok bool) {
 	for i, w := range words {
+		if v, found := strings.CutPrefix(w, "GH_REPO="); found {
+			repo = v
+		}
 		if !isProgram(w, "gh") {
 			continue
 		}
@@ -558,18 +562,87 @@ func ghArgs(words []string) ([]string, bool) {
 		for len(args) > 0 {
 			switch {
 			case args[0] == "-R" || args[0] == "--repo":
+				if len(args) > 1 {
+					repo = args[1]
+				}
 				args = args[min(2, len(args)):]
 				continue
-			case strings.HasPrefix(args[0], "--repo=") || strings.HasPrefix(args[0], "-R") && len(args[0]) > 2:
+			case strings.HasPrefix(args[0], "--repo="):
+				repo = strings.TrimPrefix(args[0], "--repo=")
+				args = args[1:]
+				continue
+			case strings.HasPrefix(args[0], "-R") && len(args[0]) > 2:
+				repo = args[0][2:]
 				args = args[1:]
 				continue
 			}
 			break
 		}
-		return args, true
+		return args, repo, true
 	}
-	return nil, false
+	return nil, "", false
 }
+
+var (
+	apiRepo   = regexp.MustCompile(`^/?repos/([^/{}]+/[^/{}]+)(/|$)`)
+	apiNumber = regexp.MustCompile(`/(issues|pulls)/(\d+)(/|$)`)
+	remoteURL = regexp.MustCompile(`[:/]([^/:]+/[^/:]+?)(\.git)?/?$`)
+)
+
+// ghTarget finds the repository and the issue or PR number that a gh write
+// acts on, without a network call. The repository is repo when the command
+// names one, then the gh api endpoint's, then the GH_REPO environment
+// variable, then the origin remote's in dir. An empty repository means
+// guard can't tell.
+func ghTarget(args []string, repo, dir string) (string, string) {
+	number := ""
+	if len(args) > 0 && args[0] == "api" {
+		endpoint := positionals(args[1:], apiBoolFlags...)
+		if len(endpoint) > 0 {
+			if m := apiRepo.FindStringSubmatch(endpoint[0]); m != nil && repo == "" {
+				repo = m[1]
+			}
+			if m := apiNumber.FindStringSubmatch(endpoint[0]); m != nil {
+				number = "#" + m[2]
+			}
+		}
+	} else if len(args) > 1 && (args[0] == "issue" || args[0] == "pr") && args[1] != "create" && args[1] != "list" {
+		if pos := positionals(args[2:], ghBoolFlags...); len(pos) > 0 {
+			number = pos[0]
+			if strings.Trim(number, "0123456789") == "" {
+				number = "#" + number
+			}
+		} else if args[0] == "pr" {
+			number = "the pull request for the current branch"
+		}
+	}
+	if repo == "" {
+		repo = os.Getenv("GH_REPO")
+	}
+	if repo == "" {
+		repo = remoteRepo(dir, "origin")
+	}
+	return repo, number
+}
+
+// remoteRepo is the owner/name part of remote's URL in dir, or "".
+func remoteRepo(dir, remote string) string {
+	cmd := exec.Command("git", "remote", "get-url", remote)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	if m := remoteURL.FindStringSubmatch(strings.TrimSpace(string(out))); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+var (
+	apiBoolFlags = []string{"--paginate", "--include", "-i", "--silent", "--verbose", "--slurp"}
+	ghBoolFlags  = []string{"--squash", "-s", "--merge", "-m", "--rebase", "-r", "--auto", "--admin", "--delete-branch", "-d", "--draft", "--web", "-w", "--yes", "--editor", "-e", "--undo", "--disable-auto"}
+)
 
 // readOnly lists the gh commands that run without a prompt. Every other gh
 // command asks.
@@ -689,14 +762,30 @@ func positionals(args []string, boolFlags ...string) []string {
 	return out
 }
 
-// ghPrompt describes one gh write: the command, then the title, labels and
-// full text that it sends.
-func (g *lineGuard) ghPrompt(c shellCommand, args []string, dir string) string {
-	lines := []string{"GitHub write: " + c.text}
+// ghPrompt describes one gh write: the action, the repository and the
+// number, then the title, labels and full text that it sends. Claude Code
+// shows the raw command under the prompt, so the prompt leaves it out.
+func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) string {
+	var lines []string
 	add := func(label string, values ...string) {
 		for _, v := range values {
 			lines = append(lines, label+": "+v)
 		}
+	}
+	action := "gh"
+	if len(args) > 0 && args[0] == "api" {
+		action = "gh api"
+	} else if len(args) > 0 {
+		action = "gh " + strings.Join(args[:min(2, len(args))], " ")
+	}
+	add("Action", action)
+	repo, number := ghTarget(args, repo, dir)
+	if repo == "" {
+		repo = "unknown; gh picks it from the folder " + dir
+	}
+	add("Repository", repo)
+	if number != "" {
+		add("Number", number)
 	}
 	addText := func(label, text string) {
 		// The prompt shows a carriage return as a stray character.
@@ -712,7 +801,7 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, dir string) string {
 			method = "POST"
 		}
 		add("Method", strings.ToUpper(method))
-		add("Endpoint", positionals(args[1:], "--paginate", "--include", "-i", "--silent", "--verbose", "--slurp")...)
+		add("Endpoint", positionals(args[1:], apiBoolFlags...)...)
 		for _, f := range fields {
 			k, v, _ := strings.Cut(f.value, "=")
 			if file, ok := strings.CutPrefix(v, "@"); ok && f.typed {
@@ -804,8 +893,8 @@ func gitPushArgs(words []string, dir string, posix bool) (string, []string, bool
 	return "", nil, false
 }
 
-// pushPrompt describes a git push: the remote, the branch and the commits
-// that the remote lacks.
+// pushPrompt describes a git push: the remote and its repository, the
+// branch and the commits that the remote lacks.
 func (g *lineGuard) pushPrompt(c shellCommand, dir string, args []string) string {
 	pos := positionals(args, "-u", "--set-upstream", "-f", "--force", "--force-with-lease", "--tags", "--all", "--dry-run", "-n", "--no-verify", "-q", "--quiet", "-v", "--verbose", "--follow-tags", "--delete", "-d", "--atomic", "--porcelain", "--progress", "--prune", "--mirror")
 	gitIn := func(args ...string) string {
@@ -828,7 +917,11 @@ func (g *lineGuard) pushPrompt(c shellCommand, dir string, args []string) string
 	if len(refs) == 0 && branch != "" {
 		refs = []string{branch}
 	}
-	lines := []string{"GitHub write: " + c.text, "Remote: " + remote}
+	remoteLine := "Remote: " + remote
+	if r := remoteRepo(dir, remote); r != "" {
+		remoteLine += " (" + r + ")"
+	}
+	lines := []string{"Action: git push", remoteLine}
 	for _, ref := range refs {
 		src, dst, found := strings.Cut(strings.TrimPrefix(ref, "+"), ":")
 		if !found {

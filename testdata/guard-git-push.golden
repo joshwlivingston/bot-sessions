@@ -1,5 +1,5 @@
-GitHub write: git push -u origin feat/x
-Remote: origin
+Action: git push
+Remote: origin (o/r)
 Branch: feat/x -> feat/x
 Commits:
 <hash> feat: add x
