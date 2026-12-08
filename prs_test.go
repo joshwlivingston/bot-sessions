@@ -32,8 +32,9 @@ func TestParseNumbers(t *testing.T) {
 	if err != nil || !maps.EqualFunc(got, want, slices.Equal) {
 		t.Errorf("parseNumbers = %v, %v, want %v", got, err, want)
 	}
-	if _, err := parseNumbers([]byte(`{"errors":[{"message":"Bad credentials"}]}`), []int{20}); err == nil {
-		t.Error("parseNumbers accepted output without a repository")
+	noRepo := `{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","path":["repository"],"message":"Could not resolve to a Repository"}]}`
+	if got, err := parseNumbers([]byte(noRepo), []int{20}); err == nil || err.Error() != "the gh api graphql output names no repository" {
+		t.Errorf("parseNumbers = %v, %v, want the missing repository error", got, err)
 	}
 	forbidden := `{"data":{"repository":{"nameWithOwner":"o/app","n20":null}},"errors":[{"type":"FORBIDDEN","path":["repository","n20"],"message":"Resource not accessible by integration"}]}`
 	if got, err := parseNumbers([]byte(forbidden), []int{20}); err == nil || err.Error() != "gh api graphql: Resource not accessible by integration" {
