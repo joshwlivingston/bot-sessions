@@ -472,6 +472,20 @@ func TestStatusMarkdownEscapesTitles(t *testing.T) {
 	}
 }
 
+func TestStatusMarkdownEscapesUnpairedBacktick(t *testing.T) {
+	newRepo(t)
+	is := issue(2, labeled("bug"))
+	is.Title = "Fix ` parsing"
+	setRepo(t, []ghIssue{is, issue(3, labeled("bug"))}, nil)
+	out := runStatusOK(t, "-md")
+	if want := "- #2 Fix \\` parsing `bug` (unplanned)\n"; !strings.Contains(out, want) {
+		t.Errorf("output = %q, want it to contain %q", out, want)
+	}
+	if want := "- #3 Issue 3 `bug` (unplanned)\n"; !strings.Contains(out, want) {
+		t.Errorf("output = %q, want it to contain %q", out, want)
+	}
+}
+
 func TestStatusUnknownFlag(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"status", "-x"}, &stdout, &stderr); code != 2 {

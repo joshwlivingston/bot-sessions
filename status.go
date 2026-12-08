@@ -988,6 +988,11 @@ func escapeTitle(title string) string {
 			parts[i] = markdownEscaper.Replace(parts[i])
 		}
 	}
+	// An unpaired backtick would pair with the first label's code span.
+	if len(parts)%2 == 0 {
+		last := len(parts) - 1
+		return strings.Join(parts[:last], "`") + "\\`" + parts[last]
+	}
 	return strings.Join(parts, "`")
 }
 
