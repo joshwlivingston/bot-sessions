@@ -259,7 +259,7 @@ func renderSection(heading, repoURL string, issues []issue) string {
 		sort.Slice(list, func(i, j int) bool { return list[i].Number < list[j].Number })
 		fmt.Fprintf(&b, "\n### %s\n\n", h)
 		for _, is := range list {
-			fmt.Fprintf(&b, "- [#%d](%s/issues/%d) %s\n", is.Number, strings.TrimSuffix(repoURL, "/"), is.Number, is.Title)
+			fmt.Fprintf(&b, "- %s ([#%d](%s/issues/%d)).\n", is.Title, is.Number, strings.TrimSuffix(repoURL, "/"), is.Number)
 		}
 	}
 	return b.String()

@@ -82,12 +82,12 @@ func TestRenderSection(t *testing.T) {
 	assertGolden(t, "section", renderSection("v0.2.0", "https://github.com/o/r", issues))
 }
 
-const older = "# Changelog\n\n## v0.1.0\n\n### Features\n\n- [#1](https://github.com/o/r/issues/1) First\n"
+const older = "# Changelog\n\n## v0.1.0\n\n### Features\n\n- First ([#1](https://github.com/o/r/issues/1)).\n"
 
 func TestInsertSection(t *testing.T) {
 	sec := renderSection("v0.2.0", "https://github.com/o/r", []issue{{Number: 2, Title: "Second", Labels: []string{"bug"}}})
-	unreleased := "# Changelog\n\n## Unreleased\n\n### Fixes\n\n- [#2](https://github.com/o/r/issues/2) Old title\n\n## v0.1.0\n\n- [#1](https://github.com/o/r/issues/1) First\n"
-	sameHeading := "# Changelog\n\n## v0.2.0\n\nstale\n\n## v0.1.0\n\n- [#1](https://github.com/o/r/issues/1) First\n"
+	unreleased := "# Changelog\n\n## Unreleased\n\n### Fixes\n\n- Old title ([#2](https://github.com/o/r/issues/2)).\n\n## v0.1.0\n\n- First ([#1](https://github.com/o/r/issues/1)).\n"
+	sameHeading := "# Changelog\n\n## v0.2.0\n\nstale\n\n## v0.1.0\n\n- First ([#1](https://github.com/o/r/issues/1)).\n"
 	tests := []struct{ name, changelog string }{
 		{"insert-missing", ""},
 		{"insert-unreleased", unreleased},
@@ -110,7 +110,7 @@ func TestExtractNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "### Features\n\n- [#1](https://github.com/o/r/issues/1) First\n"; got != want {
+	if want := "### Features\n\n- First ([#1](https://github.com/o/r/issues/1)).\n"; got != want {
 		t.Errorf("extractNotes = %q, want %q", got, want)
 	}
 	if _, err := extractNotes(older, "v9.9.9"); err == nil || err.Error() != "CHANGELOG.md lacks a section for v9.9.9" {
