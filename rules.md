@@ -62,8 +62,7 @@ N is the issue's number on GitHub.
 1. The capture step happens during other work. A finding outside the task becomes an issue draft, filed after [approval](#who-does-what). See [Incidental findings](#incidental-findings). The work continues. A session that files an issue doesn't plan or start that issue.
 2. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
-    - If [Choosing the next issue](#checklists) would skip #N, name the dependency and stop.
-    - If #N depends on an open issue that isn't its blocker, show the blocker to add and wait for [approval](#who-does-what).
+    - If [Choosing the next issue](#checklists) would skip #N, name the dependency. If the dependency isn't recorded as a blocker, show the blocker to add and wait for [approval](#who-does-what). Then stop.
     - If an answer would change the plan, ask and wait.
     - Show the whole plan in chat as formatted markdown. Don't use the tool's plan mode.
     - The plan refers to #N. It never rewrites #N.
