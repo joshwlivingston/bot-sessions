@@ -365,7 +365,8 @@ func TestGuardBodyMatchesDraft(t *testing.T) {
 		{"only in a tool input", []map[string]any{assistant(map[string]any{"type": "tool_use", "input": map[string]string{"command": "```\n" + body + "\n```"}}), typed}, full},
 		{"outside a code block", []map[string]any{assistant(text(body)), typed}, full},
 		{"one character differs", []map[string]any{assistant(fenced(strings.Replace(body, "First", "Frist", 1))), typed}, full},
-		{"part of a code block", []map[string]any{assistant(fenced(body + "\n\nMore text.")), typed}, full},
+		{"indented fence inside a code block", []map[string]any{assistant(fenced(body + "\n    ```\nMore text.")), typed}, full},
+		{"part of a code block",[]map[string]any{assistant(fenced(body + "\n\nMore text.")), typed}, full},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeJSONL(t, tc.messages...)

@@ -182,7 +182,7 @@ func codeBlocks(markdown string) []string {
 			}
 			continue
 		}
-		if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]+" ") == "" {
+		if len(line)-len(trimmed) <= 3 && strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]+" ") == "" {
 			if b := normalizeDraft(strings.Join(body, "\n")); b != "" {
 				blocks = append(blocks, b)
 			}
