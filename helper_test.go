@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"testing"
 	"time"
 )
@@ -59,6 +60,20 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Fprintf(f, "%s %s\n", level, os.Getenv("BOT_SESSIONS_LEVEL_"+level))
 		f.Close()
+	case "interruptible", "deaf":
+		// On Ctrl+C, write the file that BOT_SESSIONS_MARKER names. deaf
+		// then keeps running.
+		got := make(chan os.Signal, 1)
+		signal.Notify(got, os.Interrupt)
+		allowCtrlC()
+		fmt.Println("ready")
+		<-got
+		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_MARKER"), nil, 0o644); err != nil {
+			os.Exit(1)
+		}
+		if os.Getenv("BOT_SESSIONS_HELPER") == "deaf" {
+			time.Sleep(time.Minute)
+		}
 	case "lock":
 		if _, busy, err := tryLock(os.Args[1]); err != nil || busy {
 			fmt.Fprintln(os.Stderr, "lock:", busy, err)

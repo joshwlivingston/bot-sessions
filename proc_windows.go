@@ -2,6 +2,7 @@ package main
 
 import (
 	"os/exec"
+	"slices"
 	"strconv"
 	"syscall"
 	"time"
@@ -11,7 +12,29 @@ const (
 	processQueryLimitedInformation = 0x1000
 	synchronize                    = 0x00100000
 	waitTimeout                    = 0x102
+	detachedProcess                = 0x8
 )
+
+// interrupt sends Ctrl+C to pid's console from a separate bot-sessions,
+// which needs no console of its own to attach to pid's.
+var interrupt = func(pid int) error {
+	self, err := selfPath()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(self, "interrupt", strconv.Itoa(pid))
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: detachedProcess}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return &killError{pid, err, string(out)}
+	}
+	return nil
+}
+
+// sharesConsole reports whether pid runs on this process's console, where
+// Ctrl+C would reach this process too.
+func sharesConsole(pid int) bool {
+	return slices.Contains(consoleProcesses(), uint32(pid))
+}
 
 // processAlive reports whether pid runs. With a nonzero started, a process
 // created after started has reused the PID and doesn't count, because
@@ -41,11 +64,17 @@ func processAlive(pid int, started time.Time) bool {
 }
 
 // killTree ends pid and every process it started, and waits for pid to end.
-// It leaves alone a process that processAlive rejects for started. taskkill
-// finds the process by PID, so a PID reused between the check and taskkill
-// would still be ended; the window is the few milliseconds between them.
+// It sends Ctrl+C to pid's console first, so Claude Code can end its Remote
+// Control session, and forces the tree to end when pid still runs after
+// killWait. It leaves alone a process that processAlive rejects for started.
+// taskkill finds the process by PID, so a PID reused between the check and
+// taskkill would still be ended; the window is the few milliseconds between
+// them.
 func killTree(pid int, started time.Time) error {
 	if !processAlive(pid, started) {
+		return nil
+	}
+	if !sharesConsole(pid) && interrupt(pid) == nil && waitDead(pid, started) == nil {
 		return nil
 	}
 	out, err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).CombinedOutput()
