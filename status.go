@@ -785,6 +785,24 @@ func groups(items []*item) []group {
 	return gs
 }
 
+// readyNow lists the issues that the view shows under "Ready now", by
+// number. Parent headings stay out, because a parent gets no session.
+func readyNow(items []*item) []int {
+	var issues []int
+	for _, g := range groups(items) {
+		if g.title != "Ready now" {
+			continue
+		}
+		for _, e := range g.entries {
+			if !e.heading {
+				issues = append(issues, e.Number)
+			}
+		}
+	}
+	sort.Ints(issues)
+	return issues
+}
+
 // arrange lists the issues without an open parent first, then each parent
 // heading with its sub-issues, all by number.
 func arrange(rows []*item, byNum map[int]*item, wait bool) []entry {
