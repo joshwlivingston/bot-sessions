@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,9 @@ type guardInput struct {
 	ToolInput     json.RawMessage `json:"tool_input"`
 	Command       string          `json:"command"`
 	Cwd           string          `json:"cwd"`
+	// TranscriptPath is the session's transcript, where guard finds the
+	// drafts shown in chat.
+	TranscriptPath string `json:"transcript_path"`
 }
 
 // runGuard makes Claude Code ask before a shell command writes to GitHub,
@@ -50,7 +54,7 @@ func runGuard(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return guardDecision(in, "bot-sessions guard found no command in the tool input, so it asks.\n\nTool input:\n"+string(in.ToolInput), stdout, stderr)
 	}
-	reason := guardReason(command, in.ToolName == "PowerShell", in.Cwd)
+	reason := guardReason(command, in.ToolName == "PowerShell", in.Cwd, &chatDrafts{path: in.TranscriptPath})
 	if reason == "" {
 		return 0
 	}
@@ -87,15 +91,105 @@ func guardDecision(in guardInput, reason string, stdout, stderr io.Writer) int {
 
 // guardReason describes each GitHub write in command, or returns "" when
 // command makes none.
-func guardReason(command string, powershell bool, cwd string) string {
-	return guardLine(command, powershell, cwd, 0)
+func guardReason(command string, powershell bool, cwd string, drafts *chatDrafts) string {
+	return guardLine(command, powershell, cwd, drafts, 0)
+}
+
+// chatDrafts reads the transcript once, on the first body that guard
+// checks.
+type chatDrafts struct {
+	path   string
+	loaded bool
+	texts  []string
+}
+
+// matches reports whether text appears as whole lines inside a text block that
+// the agent wrote before the maintainer's latest typed message. A draft in
+// the same turn as the command never counts, because the maintainer hasn't
+// had a turn to read it.
+func (d *chatDrafts) matches(text string) bool {
+	text = normalizeDraft(text)
+	if d == nil || text == "" {
+		return false
+	}
+	if !d.loaded {
+		d.loaded = true
+		d.texts = readDrafts(d.path)
+	}
+	for _, t := range d.texts {
+		if containsLines(t, text) {
+			return true
+		}
+	}
+	return false
+}
+
+// containsLines reports whether text appears in draft starting and ending
+// on line boundaries, so a body cut off mid-line doesn't match.
+func containsLines(draft, text string) bool {
+	for start := 0; ; {
+		i := strings.Index(draft[start:], text)
+		if i < 0 {
+			return false
+		}
+		i += start
+		end := i + len(text)
+		if (i == 0 || draft[i-1] == '\n') && (end == len(draft) || draft[end] == '\n') {
+			return true
+		}
+		start = i + 1
+	}
+}
+
+func normalizeDraft(text string) string {
+	return strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+}
+
+// readDrafts returns the text blocks from assistant messages written before
+// the latest user message with typed text. Thinking blocks, tool inputs and
+// tool results hold no text blocks, so they never count. A transcript that
+// can't be read gives none.
+func readDrafts(path string) []string {
+	if path == "" {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var drafts, pending []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 64<<20)
+	for sc.Scan() {
+		var line struct {
+			transcriptLine
+			IsSidechain bool `json:"isSidechain"`
+		}
+		if json.Unmarshal(sc.Bytes(), &line) != nil || line.IsSidechain {
+			continue
+		}
+		switch {
+		case line.Type == "assistant":
+			if t := normalizeDraft(contentText(line.Message.Content)); t != "" {
+				pending = append(pending, t)
+			}
+		case line.Type == "user" && !line.IsMeta && strings.TrimSpace(contentText(line.Message.Content)) != "":
+			drafts = append(drafts, pending...)
+			pending = nil
+		}
+	}
+	if sc.Err() != nil {
+		return nil
+	}
+	return drafts
 }
 
 // maxNesting limits how deep guard follows scripts inside scripts, such as
 // bash -c "eval '...'".
 const maxNesting = 4
 
-func guardLine(command string, powershell bool, cwd string, depth int) string {
+func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, depth int) string {
 	line, err := splitCommands(command, powershell)
 	if err != nil {
 		if mayWrite(command) {
@@ -103,7 +197,7 @@ func guardLine(command string, powershell bool, cwd string, depth int) string {
 		}
 		return ""
 	}
-	g := &lineGuard{ps: powershell, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
+	g := &lineGuard{ps: powershell, line: line, cwd: cwd, drafts: drafts, dirs: map[int][]string{}, written: map[string]writtenFile{}}
 	var parts []string
 	for _, c := range line.cmds {
 		if g.changeDir(c) {
@@ -126,7 +220,7 @@ func guardLine(command string, powershell bool, cwd string, depth int) string {
 		case ok && depth >= maxNesting:
 			parts = append(parts, "bot-sessions guard stops reading scripts nested this deep:\n\n"+c.text)
 		case ok:
-			if r := guardLine(script, inner, dir, depth+1); r != "" {
+			if r := guardLine(script, inner, dir, drafts, depth+1); r != "" {
 				parts = append(parts, r)
 			}
 		}
@@ -145,6 +239,8 @@ type lineGuard struct {
 	ps   bool
 	line shellLine
 	cwd  string
+	// drafts holds the texts shown in chat that a body may match.
+	drafts *chatDrafts
 	// dirs holds each scope's directory stack, which cd, pushd and popd
 	// change.
 	dirs map[int][]string
@@ -788,6 +884,10 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 		add("Number", number)
 	}
 	addText := func(label, text string) {
+		if g.drafts.matches(text) {
+			add(label, "matches the draft shown in chat before your last message")
+			return
+		}
 		// The prompt shows a carriage return as a stray character.
 		text = strings.ReplaceAll(text, "\r\n", "\n")
 		lines = append(lines, label+":", strings.TrimRight(text, "\r\n"))

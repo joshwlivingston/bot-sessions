@@ -292,3 +292,79 @@ func TestSplitCommands(t *testing.T) {
 		t.Errorf("words = %q, want %q", got, want)
 	}
 }
+
+func TestGuardBodyMatchesDraft(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	dir := t.TempDir()
+	body := "First line.\n\n- item"
+	writeFile(t, filepath.Join(dir, "body.md"), body+"\n")
+	typed := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "looks good"}}
+	toolResult := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "content": "ok"}}}}
+	assistant := func(parts ...map[string]any) map[string]any {
+		return map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": parts}}
+	}
+	text := func(s string) map[string]any { return map[string]any{"type": "text", "text": s} }
+	draft := assistant(text("Draft:\n\n```markdown\n" + body + "\n```"))
+	short := "Body (from body.md): matches the draft shown in chat before your last message"
+	full := "Body (from body.md):\n" + body
+	for _, tc := range []struct {
+		name     string
+		messages []map[string]any
+		want     string
+	}{
+		{"draft before a typed message", []map[string]any{draft, typed, toolResult}, short},
+		{"draft in the same turn", []map[string]any{typed, draft, toolResult}, full},
+		{"tool result after the draft", []map[string]any{typed, draft, toolResult, toolResult}, full},
+		{"only in a thinking block", []map[string]any{assistant(map[string]any{"type": "thinking", "thinking": body}), typed}, full},
+		{"only in a tool input", []map[string]any{assistant(map[string]any{"type": "tool_use", "input": map[string]string{"command": body}}), typed}, full},
+		{"one character differs", []map[string]any{assistant(text(strings.Replace(body, "First", "Frist", 1))), typed}, full},
+		{"draft line is longer", []map[string]any{assistant(text(body + "s")), typed}, full},
+		{"draft starts mid-line", []map[string]any{assistant(text("The " + body)), typed}, full},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lines []string
+			for _, m := range tc.messages {
+				b, _ := json.Marshal(m)
+				lines = append(lines, string(b))
+			}
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			writeFile(t, path, strings.Join(lines, "\n")+"\n")
+			if got := draftReason(t, path, dir); !strings.Contains(got, tc.want) {
+				t.Errorf("reason = %q, want it to contain %q", got, tc.want)
+			}
+		})
+	}
+	t.Run("golden", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "session.jsonl")
+		b1, _ := json.Marshal(draft)
+		b2, _ := json.Marshal(typed)
+		writeFile(t, path, string(b1)+"\n"+string(b2)+"\n")
+		assertGolden(t, "guard-draft-match", strings.ReplaceAll(filepath.ToSlash(draftReason(t, path, dir)), filepath.ToSlash(dir), "<dir>"))
+	})
+	for name, content := range map[string]string{"missing": "", "malformed": "{not json\n"} {
+		t.Run(name+" transcript", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			if content != "" {
+				writeFile(t, path, content)
+			}
+			if got := draftReason(t, path, dir); !strings.Contains(got, full) {
+				t.Errorf("reason = %q, want it to contain %q", got, full)
+			}
+		})
+	}
+}
+
+// draftReason runs guard on a gh write whose body is body.md in dir, with
+// the transcript at path.
+func draftReason(t *testing.T, path, dir string) string {
+	t.Helper()
+	data, _ := json.Marshal(map[string]any{
+		"hook_event_name": "PreToolUse",
+		"tool_name":       "Bash",
+		"tool_input":      map[string]string{"command": "gh issue comment 4 --body-file body.md"},
+		"cwd":             dir,
+		"transcript_path": path,
+	})
+	_, stdout, _ := runGuardInput(t, string(data))
+	return askReason(t, stdout)
+}
