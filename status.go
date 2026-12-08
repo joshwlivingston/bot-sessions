@@ -74,7 +74,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	if *md {
 		writeMarkdown(stdout, items)
 	} else {
-		writeStatus(stdout, items)
+		writeStatus(stdout, items, termWidth(stdout))
 	}
 	return 0
 }
@@ -120,7 +120,8 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 		// One write per frame keeps the screen from flickering.
 		var frame bytes.Buffer
 		fmt.Fprintf(&frame, "%sUpdated %s. Refreshes every %v. Press Ctrl+C to stop.\n\n", clearScreen, updated.Format("15:04:05"), interval)
-		writeStatus(&frame, items)
+		// The width is read for each frame, so the view follows a resized window.
+		writeStatus(&frame, items, termWidth(stdout))
 		if note != "" {
 			fmt.Fprintf(&frame, "\n%s\n", note)
 		}
@@ -836,16 +837,6 @@ func (e entry) note() string {
 	return e.state
 }
 
-const titleMax = 50
-
-func shorten(s string) string {
-	r := []rune(s)
-	if len(r) <= titleMax {
-		return s
-	}
-	return string(r[:titleMax-1]) + "…"
-}
-
 func (e entry) number() string {
 	if e.nested {
 		return "  #" + strconv.Itoa(e.Number)
@@ -853,17 +844,46 @@ func (e entry) number() string {
 	return "#" + strconv.Itoa(e.Number)
 }
 
-func writeStatus(w io.Writer, items []*item) {
+// termWidth returns the width of the terminal that w writes to, or 0 when w
+// isn't a terminal. Tests replace it.
+var termWidth = func(w io.Writer) int {
+	if f, ok := w.(*os.File); ok {
+		return consoleWidth(f)
+	}
+	return 0
+}
+
+// minTitleWidth is the narrowest title column worth wrapping into. Below it,
+// the title stays on one row and the terminal wraps it.
+const minTitleWidth = 20
+
+// wrapNoteWidth is the state column's width when titles need more room. A
+// long list of blockers then wraps instead of pushing the titles to wrap.
+const wrapNoteWidth = 20
+
+// writeStatus prints the number, the state and then the title. Rows wrap
+// only when they don't fit the terminal: the state column narrows first, and
+// then each state and title wraps at spaces onto lines under its column.
+// Rows stay one column short of width, because some consoles add a blank
+// line after a row that fills the last column.
+func writeStatus(w io.Writer, items []*item, width int) {
 	gs := groups(items)
 	// text/tabwriter would align each group on its own, because the group
 	// headings end its column blocks.
-	numWidth, titleWidth := 0, 0
+	numWidth, noteWidth, longest := 0, 0, 0
 	for _, g := range gs {
 		for _, e := range g.entries {
 			numWidth = max(numWidth, len(e.number()))
-			if !e.heading {
-				titleWidth = max(titleWidth, utf8.RuneCountInString(shorten(e.Title)))
-			}
+			noteWidth = max(noteWidth, utf8.RuneCountInString(e.note()))
+			longest = max(longest, utf8.RuneCountInString(e.Title))
+		}
+	}
+	titleWidth := func(noteWidth int) int { return width - 1 - (2 + numWidth + 2 + noteWidth + 2) }
+	wrap := false
+	if width > 0 && titleWidth(noteWidth) < longest {
+		narrow := min(noteWidth, wrapNoteWidth)
+		if wrap = titleWidth(narrow) >= minTitleWidth; wrap {
+			noteWidth = narrow
 		}
 	}
 	for _, g := range gs {
@@ -872,13 +892,54 @@ func writeStatus(w io.Writer, items []*item) {
 		}
 		fmt.Fprintln(w, g.title)
 		for _, e := range g.entries {
-			if e.heading {
-				fmt.Fprintf(w, "  %s  %s\n", pad(e.number(), numWidth), e.Title)
-				continue
+			notes, titles := []string{e.note()}, []string{e.Title}
+			if wrap {
+				notes, titles = wrapTitle(e.note(), noteWidth), wrapTitle(e.Title, titleWidth(noteWidth))
 			}
-			fmt.Fprintf(w, "  %s  %s  %s\n", pad(e.number(), numWidth), pad(shorten(e.Title), titleWidth), e.note())
+			for i := range max(len(notes), len(titles)) {
+				num, note, title := "", "", ""
+				if i == 0 {
+					num = e.number()
+				}
+				if i < len(notes) {
+					note = notes[i]
+				}
+				if i < len(titles) {
+					title = titles[i]
+				}
+				line := fmt.Sprintf("  %s  %s  %s", pad(num, numWidth), pad(note, noteWidth), title)
+				fmt.Fprintln(w, strings.TrimRight(line, " "))
+			}
 		}
 	}
+}
+
+// wrapTitle splits title into lines of at most width runes, breaking at
+// spaces. A word longer than width is cut at width.
+func wrapTitle(title string, width int) []string {
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(title) {
+		for utf8.RuneCountInString(word) > width {
+			if line != "" {
+				lines = append(lines, line)
+				line = ""
+			}
+			r := []rune(word)
+			lines = append(lines, string(r[:width]))
+			word = string(r[width:])
+		}
+		switch {
+		case line == "":
+			line = word
+		case utf8.RuneCountInString(line)+1+utf8.RuneCountInString(word) <= width:
+			line += " " + word
+		default:
+			lines = append(lines, line)
+			line = word
+		}
+	}
+	return append(lines, line)
 }
 
 var markdownEscaper = strings.NewReplacer(

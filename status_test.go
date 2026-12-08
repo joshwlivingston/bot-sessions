@@ -128,7 +128,7 @@ func TestStatusExecuteSessions(t *testing.T) {
 			projects := t.TempDir()
 			setProjects(t, projects)
 			tt.write(t, projects, worktrees[0], worktrees[1])
-			if got, want := statusLine(t, runStatusOK(t), 9), "#9 Issue 9 "+tt.want; got != want {
+			if got, want := statusLine(t, runStatusOK(t), 9), "#9 "+tt.want+" Issue 9"; got != want {
 				t.Errorf("row = %q, want %q", got, want)
 			}
 		})
@@ -235,10 +235,10 @@ func TestStatusClosedBlockerLeavesIssueReady(t *testing.T) {
 		issue(3, blockedBy(ref(2, "OPEN"))),
 	}, nil)
 	out := runStatusOK(t)
-	if got, want := statusLine(t, out, 2), "#2 Issue 2 unplanned"; got != want {
+	if got, want := statusLine(t, out, 2), "#2 unplanned Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	if got, want := statusLine(t, out, 3), "#3 Issue 3 blocked by #2"; got != want {
+	if got, want := statusLine(t, out, 3), "#3 blocked by #2 Issue 3"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 }
@@ -251,10 +251,10 @@ func TestStatusParentBlockerBlocksChild(t *testing.T) {
 		issue(4),
 	}, nil)
 	out := runStatusOK(t)
-	if got, want := statusLine(t, out, 2), "#2 Issue 2 blocked by #4"; got != want {
+	if got, want := statusLine(t, out, 2), "#2 blocked by #4 Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	if got, want := statusLine(t, out, 4), "#4 Issue 4 unplanned"; got != want {
+	if got, want := statusLine(t, out, 4), "#4 unplanned Issue 4"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 }
@@ -269,10 +269,10 @@ func TestStatusIgnoresParentsInOtherRepositories(t *testing.T) {
 		issue(4),
 	}, nil)
 	out := runStatusOK(t)
-	if got, want := statusLine(t, out, 2), "#2 Issue 2 unplanned"; got != want {
+	if got, want := statusLine(t, out, 2), "#2 unplanned Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	if got, want := statusLine(t, out, 3), "#3 Issue 3 unplanned"; got != want {
+	if got, want := statusLine(t, out, 3), "#3 unplanned Issue 3"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 }
@@ -285,10 +285,10 @@ func TestStatusIgnoresBodyReference(t *testing.T) {
 		{"number":4,"title":"Issue 4","blockedBy":{"nodes":[{"number":2,"state":"OPEN","repository":{"nameWithOwner":"o/r"}}]}}
 	]}}}}`))
 	out := runStatusOK(t)
-	if got, want := statusLine(t, out, 3), "#3 Issue 3 unplanned"; got != want {
+	if got, want := statusLine(t, out, 3), "#3 unplanned Issue 3"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	if got, want := statusLine(t, out, 4), "#4 Issue 4 blocked by #2"; got != want {
+	if got, want := statusLine(t, out, 4), "#4 blocked by #2 Issue 4"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 }
@@ -300,10 +300,10 @@ func TestStatusCustomPlanFile(t *testing.T) {
 	writeNested(t, filepath.Join(dir, "plans", "3.md"), "plan\n")
 	setRepo(t, []ghIssue{issue(2), issue(3)}, nil)
 	out := runStatusOK(t)
-	if got, want := statusLine(t, out, 2), "#2 Issue 2 planned"; got != want {
+	if got, want := statusLine(t, out, 2), "#2 planned Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	if got, want := statusLine(t, out, 3), "#3 Issue 3 unplanned"; got != want {
+	if got, want := statusLine(t, out, 3), "#3 unplanned Issue 3"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 }
@@ -313,10 +313,10 @@ func TestStatusBareRepository(t *testing.T) {
 	writeNested(t, filepath.Join(mainWT, "plans", "2.md"), "plan\n")
 	setRepo(t, []ghIssue{issue(2), issue(3)}, nil)
 	out := runStatusOK(t)
-	if got, want := statusLine(t, out, 2), "#2 Issue 2 planned"; got != want {
+	if got, want := statusLine(t, out, 2), "#2 planned Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	if got, want := statusLine(t, out, 3), "#3 Issue 3 unplanned"; got != want {
+	if got, want := statusLine(t, out, 3), "#3 unplanned Issue 3"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 }
@@ -329,6 +329,110 @@ func TestStatusWaves(t *testing.T) {
 func TestStatusMarkdown(t *testing.T) {
 	setWavesRepo(t)
 	assertGolden(t, "status-waves.md", runStatusOK(t, "-md"))
+}
+
+func TestTermWidthWithoutTerminal(t *testing.T) {
+	r, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer pw.Close()
+	file, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	for name, w := range map[string]io.Writer{"pipe": pw, "file": file, "buffer": &bytes.Buffer{}} {
+		if got := termWidth(w); got != 0 {
+			t.Errorf("termWidth(%s) = %d, want 0", name, got)
+		}
+	}
+}
+
+func setTermWidth(t *testing.T, width int) {
+	t.Helper()
+	old := termWidth
+	termWidth = func(io.Writer) int { return width }
+	t.Cleanup(func() { termWidth = old })
+}
+
+// setWrapRepo leaves a 20-column title column at width 40.
+func setWrapRepo(t *testing.T) {
+	t.Helper()
+	newRepo(t)
+	long := issue(1)
+	long.Title = "Wrap titles at words in https://example.com/a-very-long-link for status"
+	parent := issue(2, subIssues(ref(3, "OPEN")))
+	parent.Title = "Parent heading with a long title"
+	child := issue(3, parentOf(2))
+	child.Title = "Nested sub-issue with a title that wraps"
+	setRepo(t, []ghIssue{long, parent, child}, nil)
+}
+
+func TestStatusWrapsLongTitles(t *testing.T) {
+	setWrapRepo(t)
+	setTermWidth(t, 40)
+	assertGolden(t, "status-wrapped", runStatusOK(t))
+}
+
+func TestStatusWideTerminalKeepsRowsWhole(t *testing.T) {
+	setWrapRepo(t)
+	setTermWidth(t, 200)
+	assertGolden(t, "status-wrapped-wide", runStatusOK(t))
+}
+
+// setLongStateRepo gives #9 a 29-column state and an 82-column title.
+func setLongStateRepo(t *testing.T) {
+	t.Helper()
+	newRepo(t)
+	blocked := issue(9, blockedBy(ref(1, "OPEN"), ref(2, "OPEN"), ref(3, "OPEN"), ref(4, "OPEN"), ref(5, "OPEN")))
+	blocked.Title = "Run each session detached in a terminal multiplexer and read session state from it"
+	setRepo(t, []ghIssue{issue(1), issue(2), issue(3), issue(4), issue(5), blocked}, nil)
+}
+
+func TestStatusWrapsLongStates(t *testing.T) {
+	setLongStateRepo(t)
+	setTermWidth(t, 100)
+	assertGolden(t, "status-wrapped-state", runStatusOK(t))
+}
+
+func TestStatusKeepsLongStateWholeWhenRowsFit(t *testing.T) {
+	setLongStateRepo(t)
+	setTermWidth(t, 120)
+	out := runStatusOK(t)
+	if got, want := statusLine(t, out, 9), "#9 blocked by #1, #2, #3, #4, #5 Run each session detached in a terminal multiplexer and read session state from it"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
+	}
+	if got, want := strings.Count(out, "\n"), 8; got != want {
+		t.Errorf("output has %d lines, want %d:\n%s", got, want, out)
+	}
+}
+
+func TestStatusNarrowTerminalKeepsTitleOnOneRow(t *testing.T) {
+	setWrapRepo(t)
+	setTermWidth(t, 39)
+	out := runStatusOK(t)
+	if got, want := statusLine(t, out, 1), "#1 unplanned Wrap titles at words in https://example.com/a-very-long-link for status"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
+	}
+	if got, want := strings.Count(out, "\n"), 4; got != want {
+		t.Errorf("output has %d lines, want %d:\n%s", got, want, out)
+	}
+}
+
+func TestStatusMarkdownShowsFullTitles(t *testing.T) {
+	newRepo(t)
+	is := issue(2)
+	is.Title = "Show what is planned, executing and ready next in a repository"
+	setRepo(t, []ghIssue{is, issue(3)}, nil)
+	out := runStatusOK(t, "-md")
+	if want := "- #2 Show what is planned, executing and ready next in a repository (unplanned)\n"; !strings.Contains(out, want) {
+		t.Errorf("output = %q, want it to contain %q", out, want)
+	}
+	if want := "- #3 Issue 3 (unplanned)\n"; !strings.Contains(out, want) {
+		t.Errorf("output = %q, want it to contain %q", out, want)
+	}
 }
 
 func TestStatusMarkdownEscapesTitles(t *testing.T) {
@@ -523,7 +627,7 @@ func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
 	setWatchClock(t, 1)
 	out := runStatusOK(t, "-watch", "-interval", "10s")
 	frame := clearScreen + "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
-		"Ready now\n  #1  Issue 1  unplanned\n"
+		"Ready now\n  #1  unplanned  Issue 1\n"
 	want := spun + frame + "\n" + spun +
 		frame + "\nRefresh at 15:04:15 failed: gh api graphql: exit status 1: rate limited\n"
 	if out != want {
@@ -552,7 +656,7 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	want := spun + clearScreen + "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\n" +
-		"Ready now\n  #1  Issue 1  unplanned\n" +
+		"Ready now\n  #1  unplanned  Issue 1\n" +
 		"\n" + spun
 	if got := stdout.String(); got != want {
 		t.Errorf("output = %q, want %q", got, want)
