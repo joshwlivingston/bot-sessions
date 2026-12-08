@@ -83,7 +83,9 @@ func killTree(pid int, started time.Time) error {
 		if interrupt(pid) == nil && waitDead(pid, started) == nil {
 			var errs []error
 			for c, created := range children {
-				errs = append(errs, force(c, created, "/T"))
+				// descendants already holds the tree. /T would also
+				// reach orphans that its creation-time check leaves out.
+				errs = append(errs, force(c, created))
 			}
 			return errors.Join(errs...)
 		}
