@@ -836,16 +836,6 @@ func (e entry) note() string {
 	return e.state
 }
 
-const titleMax = 50
-
-func shorten(s string) string {
-	r := []rune(s)
-	if len(r) <= titleMax {
-		return s
-	}
-	return string(r[:titleMax-1]) + "…"
-}
-
 func (e entry) number() string {
 	if e.nested {
 		return "  #" + strconv.Itoa(e.Number)
@@ -853,17 +843,17 @@ func (e entry) number() string {
 	return "#" + strconv.Itoa(e.Number)
 }
 
+// writeStatus prints the number, the state and then the title, so the title
+// gets whatever width the row has left.
 func writeStatus(w io.Writer, items []*item) {
 	gs := groups(items)
 	// text/tabwriter would align each group on its own, because the group
 	// headings end its column blocks.
-	numWidth, titleWidth := 0, 0
+	numWidth, noteWidth := 0, 0
 	for _, g := range gs {
 		for _, e := range g.entries {
 			numWidth = max(numWidth, len(e.number()))
-			if !e.heading {
-				titleWidth = max(titleWidth, utf8.RuneCountInString(shorten(e.Title)))
-			}
+			noteWidth = max(noteWidth, utf8.RuneCountInString(e.note()))
 		}
 	}
 	for _, g := range gs {
@@ -872,11 +862,7 @@ func writeStatus(w io.Writer, items []*item) {
 		}
 		fmt.Fprintln(w, g.title)
 		for _, e := range g.entries {
-			if e.heading {
-				fmt.Fprintf(w, "  %s  %s\n", pad(e.number(), numWidth), e.Title)
-				continue
-			}
-			fmt.Fprintf(w, "  %s  %s  %s\n", pad(e.number(), numWidth), pad(shorten(e.Title), titleWidth), e.note())
+			fmt.Fprintf(w, "  %s  %s  %s\n", pad(e.number(), numWidth), pad(e.note(), noteWidth), e.Title)
 		}
 	}
 }
