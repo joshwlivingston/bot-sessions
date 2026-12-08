@@ -331,6 +331,25 @@ func TestStatusMarkdown(t *testing.T) {
 	assertGolden(t, "status-waves.md", runStatusOK(t, "-md"))
 }
 
+func TestTermWidthWithoutTerminal(t *testing.T) {
+	r, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer pw.Close()
+	file, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	for name, w := range map[string]io.Writer{"pipe": pw, "file": file, "buffer": &bytes.Buffer{}} {
+		if got := termWidth(w); got != 0 {
+			t.Errorf("termWidth(%s) = %d, want 0", name, got)
+		}
+	}
+}
+
 func TestStatusMarkdownShowsFullTitles(t *testing.T) {
 	newRepo(t)
 	is := issue(2)

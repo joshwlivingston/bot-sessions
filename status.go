@@ -843,6 +843,15 @@ func (e entry) number() string {
 	return "#" + strconv.Itoa(e.Number)
 }
 
+// termWidth returns the width of the terminal that w writes to, or 0 when w
+// isn't a terminal. Tests replace it.
+var termWidth = func(w io.Writer) int {
+	if f, ok := w.(*os.File); ok {
+		return consoleWidth(f)
+	}
+	return 0
+}
+
 // writeStatus prints the number, the state and then the title, so the title
 // gets whatever width the row has left.
 func writeStatus(w io.Writer, items []*item) {
