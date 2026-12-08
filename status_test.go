@@ -382,6 +382,15 @@ func TestStatusWideTerminalWrapsTitlesAtMaxWidth(t *testing.T) {
 	assertGolden(t, "status-wrapped-wide", runStatusOK(t))
 }
 
+func TestStatusWrapsLongStates(t *testing.T) {
+	newRepo(t)
+	blocked := issue(9, blockedBy(ref(1, "OPEN"), ref(2, "OPEN"), ref(3, "OPEN"), ref(4, "OPEN"), ref(5, "OPEN")))
+	blocked.Title = "Run each session detached in a terminal multiplexer and read session state from it"
+	setRepo(t, []ghIssue{issue(1), issue(2), issue(3), issue(4), issue(5), blocked}, nil)
+	setTermWidth(t, 120)
+	assertGolden(t, "status-wrapped-state", runStatusOK(t))
+}
+
 func TestStatusNarrowTerminalKeepsTitleOnOneRow(t *testing.T) {
 	setWrapRepo(t)
 	setTermWidth(t, 39)

@@ -861,10 +861,14 @@ const minTitleWidth = 20
 // terminal.
 const maxTitleWidth = 50
 
+// maxNoteWidth keeps a long list of blockers growing down instead of
+// pushing the title across the terminal.
+const maxNoteWidth = 20
+
 // writeStatus prints the number, the state and then the title. With a known
-// width, titles wrap at words onto lines under the title column. Rows stay
-// one column short of width, because some consoles add a blank line after a
-// row that fills the last column.
+// width, the state and the title wrap at spaces onto lines under their
+// columns. Rows stay one column short of width, because some consoles add a
+// blank line after a row that fills the last column.
 func writeStatus(w io.Writer, items []*item, width int) {
 	gs := groups(items)
 	// text/tabwriter would align each group on its own, because the group
@@ -876,21 +880,35 @@ func writeStatus(w io.Writer, items []*item, width int) {
 			noteWidth = max(noteWidth, utf8.RuneCountInString(e.note()))
 		}
 	}
-	indent := 2 + numWidth + 2 + noteWidth + 2
-	titleWidth := min(width-1-indent, maxTitleWidth)
+	wrapNote := min(noteWidth, maxNoteWidth)
+	titleWidth := min(width-1-(2+numWidth+2+wrapNote+2), maxTitleWidth)
+	wrap := width > 0 && titleWidth >= minTitleWidth
+	if wrap {
+		noteWidth = wrapNote
+	}
 	for _, g := range gs {
 		if len(g.entries) == 0 {
 			continue
 		}
 		fmt.Fprintln(w, g.title)
 		for _, e := range g.entries {
-			lines := []string{e.Title}
-			if width > 0 && titleWidth >= minTitleWidth {
-				lines = wrapTitle(e.Title, titleWidth)
+			notes, titles := []string{e.note()}, []string{e.Title}
+			if wrap {
+				notes, titles = wrapTitle(e.note(), noteWidth), wrapTitle(e.Title, titleWidth)
 			}
-			fmt.Fprintf(w, "  %s  %s  %s\n", pad(e.number(), numWidth), pad(e.note(), noteWidth), lines[0])
-			for _, l := range lines[1:] {
-				fmt.Fprintf(w, "%s%s\n", strings.Repeat(" ", indent), l)
+			for i := range max(len(notes), len(titles)) {
+				num, note, title := "", "", ""
+				if i == 0 {
+					num = e.number()
+				}
+				if i < len(notes) {
+					note = notes[i]
+				}
+				if i < len(titles) {
+					title = titles[i]
+				}
+				line := fmt.Sprintf("  %s  %s  %s", pad(num, numWidth), pad(note, noteWidth), title)
+				fmt.Fprintln(w, strings.TrimRight(line, " "))
 			}
 		}
 	}
