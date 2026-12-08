@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -34,6 +35,15 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "%s (used by %s): %s%s\n", t.name, strings.Join(usedBy, ", "), line.status, line.problem)
 	}
+	if paths := pathBinaries("bot-sessions"); len(paths) > 1 {
+		fmt.Fprintf(stdout, "bot-sessions: %d binaries on PATH, and the first one runs. Remove the others, or move the folder of the one you want to the front of PATH:\n", len(paths))
+		for i, p := range paths {
+			if i == 0 {
+				p += " (runs)"
+			}
+			fmt.Fprintln(stdout, "  "+p)
+		}
+	}
 	if line, ok := githubCheckLine(); line != "" {
 		fmt.Fprintln(stdout, "GitHub check: "+line)
 		if !ok {
@@ -41,6 +51,33 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return code
+}
+
+// pathBinaries is a variable so tests can fake what PATH holds.
+var pathBinaries = binariesOnPath
+
+// binariesOnPath returns each distinct executable named name on PATH, in PATH
+// order. The first one is the one a command runs. A folder listed twice, or a
+// link to a file already found, counts once.
+func binariesOnPath(name string) []string {
+	var paths []string
+	var found []os.FileInfo
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" {
+			continue
+		}
+		path, err := exec.LookPath(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil || slices.ContainsFunc(found, func(f os.FileInfo) bool { return os.SameFile(f, info) }) {
+			continue
+		}
+		found = append(found, info)
+		paths = append(paths, path)
+	}
+	return paths
 }
 
 // githubCheckLine says whether the repository's .claude/settings.json holds
