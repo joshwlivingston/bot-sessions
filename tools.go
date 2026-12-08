@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -17,6 +19,12 @@ type tool struct {
 	// fix maps an operating system to the command that installs the tool.
 	// A URL is a page to read instead. Other systems use the linux entry.
 	fix map[string]string
+	// minVersion is the oldest version bot-sessions works with. Without it,
+	// any version passes.
+	minVersion string
+	// update maps an operating system to the command or page that updates
+	// the tool, in the same form as fix.
+	update map[string]string
 	// system limits the tool to one operating system, or to every other
 	// operating system when it starts with !.
 	system string
@@ -39,6 +47,13 @@ var tools = []tool{
 			"darwin":  "brew install git",
 			"linux":   "https://git-scm.com/install/linux",
 		},
+		// rev-parse --path-format=absolute came in 2.31.0.
+		minVersion: "2.31.0",
+		update: map[string]string{
+			"windows": "winget upgrade --id Git.Git -e --source winget",
+			"darwin":  "brew upgrade git",
+			"linux":   "https://git-scm.com/install/linux",
+		},
 	},
 	{
 		name:        "gh",
@@ -46,6 +61,13 @@ var tools = []tool{
 		fix: map[string]string{
 			"windows": "winget install --id GitHub.cli --source winget",
 			"darwin":  "brew install gh",
+			"linux":   "https://github.com/cli/cli/blob/trunk/docs/install_linux.md",
+		},
+		// gh auth token came in 2.17.0.
+		minVersion: "2.17.0",
+		update: map[string]string{
+			"windows": "winget upgrade --id GitHub.cli --source winget",
+			"darwin":  "brew upgrade gh",
 			"linux":   "https://github.com/cli/cli/blob/trunk/docs/install_linux.md",
 		},
 		status: ghStatus,
@@ -58,7 +80,11 @@ var tools = []tool{
 			"darwin":  roborevInstall,
 			"linux":   roborevInstall,
 		},
-		status: roborevStatus,
+		// From 0.44.0, the hook that roborev init installs runs roborev
+		// post-commit.
+		minVersion: "0.44.0",
+		update:     map[string]string{"linux": "roborev update"},
+		status:     roborevStatus,
 	},
 	{
 		name:        "claude",
@@ -68,6 +94,9 @@ var tools = []tool{
 			"darwin":  claudeInstall,
 			"linux":   claudeInstall,
 		},
+		// The PreSkillShellCommand hook event came in 2.1.332.
+		minVersion: "2.1.332",
+		update:     map[string]string{"linux": "claude update"},
 	},
 	{
 		// wt --version opens a window, so doctor doesn't run it.
@@ -102,15 +131,80 @@ func (t tool) onThisSystem() bool {
 	return t.system == "" || goos == t.system
 }
 
-func (t tool) missing() string {
-	fix, ok := t.fix[goos]
+// fixFor returns this system's entry in a fix or update map, ending a
+// message that the caller starts.
+func fixFor(m map[string]string, verb string) string {
+	fix, ok := m[goos]
 	if !ok {
-		fix = t.fix["linux"]
+		fix = m["linux"]
 	}
 	if strings.HasPrefix(fix, "https://") {
-		return t.name + " is not installed; see " + fix
+		return "; see " + fix
 	}
-	return t.name + " is not installed; install it with: " + fix
+	return "; " + verb + " it with: " + fix
+}
+
+func (t tool) missing() string {
+	return t.name + " is not installed" + fixFor(t.fix, "install")
+}
+
+var versionPattern = regexp.MustCompile(`\d+(\.\d+)+`)
+
+// parseVersion reads the first dotted number in a tool's version output.
+func parseVersion(out string) ([]int, bool) {
+	match := versionPattern.FindString(out)
+	if match == "" {
+		return nil, false
+	}
+	var parts []int
+	for _, p := range strings.Split(match, ".") {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return nil, false
+		}
+		parts = append(parts, n)
+	}
+	return parts, true
+}
+
+// versionAtLeast compares one part at a time. A missing part counts as 0.
+func versionAtLeast(have, want []int) bool {
+	for i := range max(len(have), len(want)) {
+		var h, w int
+		if i < len(have) {
+			h = have[i]
+		}
+		if i < len(want) {
+			w = want[i]
+		}
+		if h != w {
+			return h > w
+		}
+	}
+	return true
+}
+
+// versionCheck runs the tool's version command. It returns the output's
+// first line, and a problem when the version is unreadable or older than
+// minVersion.
+func (t tool) versionCheck() (string, string) {
+	out, err := runTool(t.name, t.versionArgs...)
+	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	first = strings.TrimSpace(first)
+	command := t.name + " " + strings.Join(t.versionArgs, " ")
+	if err != nil && first == "" {
+		return "", fmt.Sprintf("%s failed: %v", command, err)
+	}
+	have, ok := parseVersion(first)
+	if !ok {
+		return first, fmt.Sprintf("%s printed %q, which lacks a version number", command, strings.TrimSpace(out))
+	}
+	want, _ := parseVersion(t.minVersion)
+	if !versionAtLeast(have, want) {
+		return first, fmt.Sprintf("%s %s is older than %s, the oldest version bot-sessions works with%s",
+			t.name, versionPattern.FindString(first), t.minVersion, fixFor(t.update, "update"))
+	}
+	return first, ""
 }
 
 // toolsFor returns the tools that the named command uses on this system.
@@ -140,7 +234,11 @@ func preflight(name string, stderr io.Writer) bool {
 		problem := ""
 		if _, err := lookPath(t.name); err != nil {
 			problem = t.missing()
-		} else if t.status != nil {
+		} else if t.minVersion != "" {
+			_, problem = t.versionCheck()
+		}
+		// An old tool can lack the commands that status runs.
+		if problem == "" && t.status != nil {
 			_, problem = t.status()
 		}
 		if problem != "" {

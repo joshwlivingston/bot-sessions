@@ -133,7 +133,16 @@ func toolLine(t tool) doctorLine {
 		return doctorLine{problem: t.missing()}
 	}
 	version := "installed"
-	if t.versionArgs != nil {
+	if t.minVersion != "" {
+		first, problem := t.versionCheck()
+		if problem != "" {
+			if _, ok := parseVersion(first); ok {
+				return doctorLine{status: first + "; ", problem: problem}
+			}
+			return doctorLine{problem: problem}
+		}
+		version = first
+	} else if t.versionArgs != nil {
 		if out, err := runTool(t.name, t.versionArgs...); err == nil {
 			if first, _, _ := strings.Cut(strings.TrimSpace(out), "\n"); first != "" {
 				version = strings.TrimSpace(first)

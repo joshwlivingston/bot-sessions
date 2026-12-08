@@ -120,6 +120,67 @@ func TestDoctorProblems(t *testing.T) {
 	assertGolden(t, "doctor-problems", stdout)
 }
 
+// fakeOutputs makes each tool print the given version output and gh signed
+// in.
+func fakeOutputs(outputs map[string]string) func(string, ...string) (string, error) {
+	return func(name string, args ...string) (string, error) {
+		if name == "gh" && len(args) > 0 && args[0] == "auth" {
+			return "token\n", nil
+		}
+		return outputs[name], nil
+	}
+}
+
+func TestDoctorOldTools(t *testing.T) {
+	for _, system := range []string{"linux", "windows"} {
+		t.Run(system, func(t *testing.T) {
+			newRepo(t)
+			runInitOK(t)
+			fakeStart(t, system)
+			runTool = fakeOutputs(map[string]string{
+				"git":     "git version 2.30.2\n",
+				"gh":      "gh version 2.16.1 (2022-09-28)\n",
+				"roborev": "roborev v0.43.0\n",
+				"claude":  "2.1.331 (Claude Code)\n",
+				"tmux":    "tmux 3.4\n",
+			})
+			code, stdout, stderr := runDoctorCode(t)
+			if code != 1 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr = %q, want 1 and empty", code, stderr)
+			}
+			assertGolden(t, "doctor-too-old-"+system, stdout)
+		})
+	}
+}
+
+func TestDoctorUnreadableVersion(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "linux")
+	runTool = fakeVersionOutput("roborev", "roborev dev\n", fakeVersions)
+	code, stdout, _ := runDoctorCode(t)
+	want := "roborev (used by start): roborev version printed \"roborev dev\", which lacks a version number\n"
+	if code != 1 || !strings.Contains(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q; want 1 and a line %q", code, stdout, want)
+	}
+}
+
+func TestDoctorMinimumVersions(t *testing.T) {
+	newRepo(t)
+	runInitOK(t)
+	fakeStart(t, "linux")
+	outputs := map[string]string{"tmux": "tmux 3.4\n"}
+	for _, tl := range tools {
+		if tl.minVersion != "" {
+			outputs[tl.name] = tl.name + " " + tl.minVersion + "\n"
+		}
+	}
+	runTool = fakeOutputs(outputs)
+	code, stdout, stderr := runDoctorCode(t)
+	if code != 0 || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and empty stderr", code, stdout, stderr)
+	}
+}
+
 func TestDoctorOutsideRepository(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))

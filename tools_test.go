@@ -82,3 +82,74 @@ func TestRoborevStatusFollowsHooksPath(t *testing.T) {
 		t.Errorf("roborevStatus() = %q, %q, want it to find the hook in custom-hooks", status, problem)
 	}
 }
+
+func TestParseVersion(t *testing.T) {
+	for _, tc := range []struct {
+		out  string
+		want []int
+	}{
+		{"git version 2.49.0.windows.1\n", []int{2, 49, 0}},
+		{"gh version 2.86.0 (2026-01-21)\nhttps://github.com/cli/cli/releases/tag/v2.86.0\n", []int{2, 86, 0}},
+		{"roborev v0.69.0\n", []int{0, 69, 0}},
+		{"roborev v0.69.0 (no embedded web assets; build with make build)\n", []int{0, 69, 0}},
+		{"2.1.332 (Claude Code)\n", []int{2, 1, 332}},
+		{"roborev dev\n", nil},
+	} {
+		got, ok := parseVersion(tc.out)
+		if !slices.Equal(got, tc.want) || ok != (tc.want != nil) {
+			t.Errorf("parseVersion(%q) = %v, %v, want %v", tc.out, got, ok, tc.want)
+		}
+	}
+}
+
+func TestVersionAtLeast(t *testing.T) {
+	for _, tc := range []struct {
+		have, want []int
+		ok         bool
+	}{
+		{[]int{2, 31, 0}, []int{2, 31, 0}, true},
+		{[]int{2, 30, 9}, []int{2, 31, 0}, false},
+		{[]int{2, 100, 0}, []int{2, 31, 0}, true},
+		{[]int{2, 31}, []int{2, 31, 0}, true},
+		{[]int{2, 30}, []int{2, 31, 0}, false},
+	} {
+		if got := versionAtLeast(tc.have, tc.want); got != tc.ok {
+			t.Errorf("versionAtLeast(%v, %v) = %v, want %v", tc.have, tc.want, got, tc.ok)
+		}
+	}
+}
+
+// fakeVersionOutput is fakeVersions with one tool's version output replaced.
+func fakeVersionOutput(tool, out string, next func(string, ...string) (string, error)) func(string, ...string) (string, error) {
+	return func(name string, args ...string) (string, error) {
+		if name == tool && !(len(args) > 0 && args[0] == "auth") {
+			return out, nil
+		}
+		return next(name, args...)
+	}
+}
+
+func TestStartReportsOldTool(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "linux")
+	runTool = fakeVersionOutput("claude", "2.1.331 (Claude Code)\n", fakeVersions)
+	code, stdout, stderr := runStartCode("12")
+	want := "bot-sessions start: claude 2.1.331 is older than 2.1.332, the oldest version bot-sessions works with; update it with: claude update\n"
+	if code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if stdout != "" || len(*argvs) != 0 {
+		t.Errorf("stdout = %q, commands = %q, want neither", stdout, *argvs)
+	}
+}
+
+func TestStartSkipsSignInCheckForOldGh(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "linux")
+	runTool = fakeVersionOutput("gh", "gh version 2.16.1 (2022-09-28)\n", ghSignedOut)
+	code, _, stderr := runStartCode("12")
+	want := "bot-sessions start: gh 2.16.1 is older than 2.17.0, the oldest version bot-sessions works with; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
+	if code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+}

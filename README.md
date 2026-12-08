@@ -46,7 +46,7 @@ To install the newest code on `main`, use Go:
 go install github.com/joshwlivingston/bot-sessions@main
 ```
 
-Check for missing tools:
+Check for tools that are missing or too old for bot-sessions:
 
 ```sh
 bot-sessions doctor
