@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -47,10 +49,91 @@ func TestEnd(t *testing.T) {
 	}
 }
 
+// startPlans starts plan sessions for 12, 14 and 16, with a running wrapper
+// for each.
+func startPlans(t *testing.T) map[int]int {
+	t.Helper()
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("-mode", "plan", "12", "14", "16"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	pids := map[int]int{}
+	for _, n := range []int{12, 14, 16} {
+		pids[n], _ = startHelper(t, "sleep")
+		setWrapper(t, worktreeOf(t, n), pids[n], time.Now())
+	}
+	return pids
+}
+
+func recordedIssues(t *testing.T) []int {
+	t.Helper()
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var issues []int
+	for _, r := range records {
+		issues = append(issues, r.Issue)
+	}
+	return issues
+}
+
+func TestEndByPullRequest(t *testing.T) {
+	startPlans(t)
+	calls := setPRs(t, map[int][]int{20: {14, 15}, 21: {}}, nil)
+	code, stdout, stderr := runEndCode(t, "16", "20", "21", "14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := "PR #20 closes #14, #15\nPR #21 closes no issue in this repository\n" +
+		"closing the plan session for #16\nremoved " + worktreeOf(t, 16) + "\n" +
+		"closing the plan session for #14\nremoved " + worktreeOf(t, 14) + "\n" +
+		"#15 has no recorded session\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if want := [][]int{{20, 21}}; !slices.EqualFunc(*calls, want, slices.Equal) {
+		t.Errorf("lookups = %v, want %v", *calls, want)
+	}
+	if got := recordedIssues(t); !slices.Equal(got, []int{12}) {
+		t.Errorf("recorded issues = %v, want [12]", got)
+	}
+}
+
+func TestEndSkipsLookupForRecordedIssues(t *testing.T) {
+	startPlans(t)
+	calls := setPRs(t, nil, errors.New("unexpected lookup"))
+	if code, _, stderr := runEndCode(t, "14", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("lookups = %v, want none", *calls)
+	}
+	if got := recordedIssues(t); !slices.Equal(got, []int{12, 16}) {
+		t.Errorf("recorded issues = %v, want [12 16]", got)
+	}
+}
+
+func TestEndLookupFails(t *testing.T) {
+	startPlans(t)
+	setPRs(t, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
+	code, stdout, stderr := runEndCode(t, "20", "14")
+	if want := "bot-sessions end: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if want := "closing the plan session for #14\nremoved " + worktreeOf(t, 14) + "\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if got := recordedIssues(t); !slices.Equal(got, []int{12, 16}) {
+		t.Errorf("recorded issues = %v, want [12 16]", got)
+	}
+}
+
 func TestEndRejectsArguments(t *testing.T) {
 	for args, want := range map[string]string{
-		"":    "bot-sessions end: name at least one issue number\nusage: bot-sessions end N...\n",
-		"abc": "bot-sessions end: \"abc\" is not an issue number\n",
+		"":    "bot-sessions end: name at least one issue or pull request number\n" + endUsage + "\n",
+		"abc": "bot-sessions end: \"abc\" is not an issue or pull request number\n",
 	} {
 		var argv []string
 		if args != "" {

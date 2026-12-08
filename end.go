@@ -5,45 +5,69 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 )
 
 func init() {
 	commands = append(commands, command{
 		name:    "end",
-		summary: "close each issue's recorded sessions and remove their worktrees",
+		summary: "close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees",
 		tools:   []string{"git"},
 		run:     runEnd,
 	})
 }
 
-const endUsage = "usage: bot-sessions end N..."
+const endUsage = "usage: bot-sessions end N...\n" + numbersHelp
+
+// numbersHelp explains the numbers that start and end accept.
+const numbersHelp = "Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes."
 
 // runEnd closes sessions on request. Claude Code records nothing when a
 // session is archived, so after an archive you run end.
 func runEnd(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintf(stderr, "bot-sessions end: name at least one issue number\n%s\n", endUsage)
+		fmt.Fprintf(stderr, "bot-sessions end: name at least one issue or pull request number\n%s\n", endUsage)
 		return 2
 	}
-	var issues []int
-	seen := map[int]bool{}
+	var numbers []int
 	for _, a := range args {
 		n, err := strconv.Atoi(a)
 		if err != nil || n < 1 {
-			fmt.Fprintf(stderr, "bot-sessions end: %q is not an issue number\n", a)
+			fmt.Fprintf(stderr, "bot-sessions end: %q is not an issue or pull request number\n", a)
 			return 2
 		}
-		if !seen[n] {
-			seen[n] = true
-			issues = append(issues, n)
-		}
+		numbers = append(numbers, n)
 	}
 	if !preflight("end", stderr) {
 		return 1
 	}
+	records, err := loadSessions()
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions end: %v\n", err)
+		return 1
+	}
+	// Sessions are recorded by issue, and issues and pull requests share
+	// one sequence of numbers, so a recorded number is an issue.
+	var recorded, lookup []int
+	for _, n := range numbers {
+		if slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n }) {
+			recorded = append(recorded, n)
+		} else {
+			lookup = append(lookup, n)
+		}
+	}
+	issues, lookupErr := expandPRs(numbers, lookup, stdout)
+	if lookupErr != nil {
+		// Without a lookup, expandPRs only drops repeated issues.
+		issues, _ = expandPRs(recorded, nil, io.Discard)
+	}
 	if err := end(issues, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions end: %v\n", err)
+		return 1
+	}
+	if lookupErr != nil {
+		fmt.Fprintf(stderr, "bot-sessions end: %v\n", lookupErr)
 		return 1
 	}
 	return 0
