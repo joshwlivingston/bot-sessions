@@ -35,6 +35,10 @@ func TestParseNumbers(t *testing.T) {
 	if _, err := parseNumbers([]byte(`{"errors":[{"message":"Bad credentials"}]}`), []int{20}); err == nil {
 		t.Error("parseNumbers accepted output without a repository")
 	}
+	forbidden := `{"data":{"repository":{"nameWithOwner":"o/app","n20":null}},"errors":[{"type":"FORBIDDEN","path":["repository","n20"],"message":"Resource not accessible by integration"}]}`
+	if got, err := parseNumbers([]byte(forbidden), []int{20}); err == nil || err.Error() != "gh api graphql: Resource not accessible by integration" {
+		t.Errorf("parseNumbers = %v, %v, want the FORBIDDEN error", got, err)
+	}
 }
 
 func TestExpandPRs(t *testing.T) {

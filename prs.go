@@ -43,9 +43,20 @@ func parseNumbers(out []byte, numbers []int) (map[int][]int, error) {
 		Data struct {
 			Repository map[string]json.RawMessage `json:"repository"`
 		} `json:"data"`
+		Errors []struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"errors"`
 	}
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return nil, fmt.Errorf("reading the gh api graphql output: %v", err)
+	}
+	// A number that names nothing is NOT_FOUND. Any other error may hide a
+	// pull request, which would then count as an issue.
+	for _, e := range resp.Errors {
+		if e.Type != "NOT_FOUND" {
+			return nil, fmt.Errorf("gh api graphql: %s", e.Message)
+		}
 	}
 	var repo string
 	if raw, ok := resp.Data.Repository["nameWithOwner"]; !ok || json.Unmarshal(raw, &repo) != nil || repo == "" {
