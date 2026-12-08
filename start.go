@@ -64,7 +64,7 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	mode := flags.String("mode", "", "start every issue in this mode: plan or execute")
 	all := flags.Bool("all", false, "start every issue that bot-sessions status lists under \"Ready now\"")
-	yes := flags.Bool("yes", false, "with -all, start more than 5 sessions without asking")
+	yes := flags.Bool("yes", false, fmt.Sprintf("with -all, start more than %d sessions without asking", askAbove))
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, startUsage)
 		flags.PrintDefaults()
