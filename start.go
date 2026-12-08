@@ -114,8 +114,8 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 	var err error
 	if *all {
 		err = startAll(context.Background(), *mode, *yes, stdout)
-	} else if issues, err = expandPRs(issues, issues, stdout); err == nil && len(issues) > 0 {
-		err = start(issues, *mode, stdout)
+	} else {
+		err = startNumbers(issues, *mode, stdout)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions start: %v\n", err)
@@ -186,6 +186,19 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 			fmt.Fprintln(stdout, "started no session")
 			return nil
 		}
+	}
+	return start(issues, mode, stdout)
+}
+
+// startNumbers starts the issues that the numbers name. The config check
+// comes first, so a missing config fails before any call to GitHub.
+func startNumbers(numbers []int, mode string, stdout io.Writer) error {
+	if _, _, err := startRoot(); err != nil {
+		return err
+	}
+	issues, err := expandPRs(numbers, numbers, stdout)
+	if err != nil || len(issues) == 0 {
+		return err
 	}
 	return start(issues, mode, stdout)
 }

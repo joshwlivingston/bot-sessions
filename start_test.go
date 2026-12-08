@@ -283,6 +283,19 @@ func TestStartLookupFails(t *testing.T) {
 	}
 }
 
+func TestStartMissingConfigBeforeLookup(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "windows")
+	calls := setPRs(t, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
+	code, _, stderr := runStartCode("20")
+	if want := "bot-sessions start: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("lookups = %v, want none", *calls)
+	}
+}
+
 func TestStartStopsAtFailedCommand(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeStart(t, "windows")
