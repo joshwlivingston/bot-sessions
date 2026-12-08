@@ -1,11 +1,11 @@
 ## Executing
 
-- #6 Issue 6 (PR #30)
+- #6 Issue 6 `bug` (PR #30)
 
 ## Ready now
 
-- #1 Issue 1 (unplanned)
-- #15 Issue 15
+- #1 Issue 1 `bug` `docs` (unplanned)
+- #15 Issue 15 `feat`
   - #16 Issue 16 (unplanned)
 
 ## After wave 1
@@ -32,4 +32,4 @@
 - #20 Issue 20 (waits on #21)
 - #21 Issue 21 (waits on #20)
 - #22 Issue 22 (waits on #21)
-- #23 Issue 23 (waits on x/y#3)
+- #23 Issue 23 `good first issue` (waits on x/y#3)

@@ -992,7 +992,7 @@ func escapeTitle(title string) string {
 }
 
 // writeMarkdown prints each group as a heading over a list, with sub-issues
-// nested under their parent.
+// nested under their parent. Each row shows the title, then the labels.
 func writeMarkdown(w io.Writer, items []*item) {
 	first := true
 	for _, g := range groups(items) {
@@ -1010,6 +1010,10 @@ func writeMarkdown(w io.Writer, items []*item) {
 				indent = "  "
 			}
 			title := escapeTitle(e.Title)
+			// A code span shows a label's text as it is, without escaping.
+			for _, l := range e.labels() {
+				title += " `" + l + "`"
+			}
 			if e.heading {
 				fmt.Fprintf(w, "- #%d %s\n", e.Number, title)
 				continue

@@ -445,8 +445,11 @@ func TestStatusMarkdownShowsFullTitles(t *testing.T) {
 	newRepo(t)
 	is := issue(2)
 	is.Title = "Show what is planned, executing and ready next in a repository"
-	setRepo(t, []ghIssue{is, issue(3)}, nil)
+	setRepo(t, []ghIssue{is, issue(3), issue(4, labeled("bug", "good first issue"))}, nil)
 	out := runStatusOK(t, "-md")
+	if want := "- #4 Issue 4 `bug` `good first issue` (unplanned)\n"; !strings.Contains(out, want) {
+		t.Errorf("output = %q, want it to contain %q", out, want)
+	}
 	if want := "- #2 Show what is planned, executing and ready next in a repository (unplanned)\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
