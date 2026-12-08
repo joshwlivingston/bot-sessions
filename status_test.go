@@ -376,6 +376,12 @@ func TestStatusWrapsLongTitles(t *testing.T) {
 	assertGolden(t, "status-wrapped", runStatusOK(t))
 }
 
+func TestStatusWideTerminalWrapsTitlesAtMaxWidth(t *testing.T) {
+	setWrapRepo(t)
+	setTermWidth(t, 200)
+	assertGolden(t, "status-wrapped-wide", runStatusOK(t))
+}
+
 func TestStatusNarrowTerminalKeepsTitleOnOneRow(t *testing.T) {
 	setWrapRepo(t)
 	setTermWidth(t, 39)

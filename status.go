@@ -857,10 +857,14 @@ var termWidth = func(w io.Writer) int {
 // the title stays on one row and the terminal wraps it.
 const minTitleWidth = 20
 
-// writeStatus prints the number, the state and then the title, so the title
-// gets whatever width the row has left. With a known width, titles wrap at
-// words. Rows stay one column short of width, because some consoles add a
-// blank line after a row that fills the last column.
+// maxTitleWidth keeps a long title growing down instead of across a wide
+// terminal.
+const maxTitleWidth = 50
+
+// writeStatus prints the number, the state and then the title. With a known
+// width, titles wrap at words, and the number and state sit on the title's
+// middle line. Rows stay one column short of width, because some consoles
+// add a blank line after a row that fills the last column.
 func writeStatus(w io.Writer, items []*item, width int) {
 	gs := groups(items)
 	// text/tabwriter would align each group on its own, because the group
@@ -873,7 +877,7 @@ func writeStatus(w io.Writer, items []*item, width int) {
 		}
 	}
 	indent := 2 + numWidth + 2 + noteWidth + 2
-	titleWidth := width - 1 - indent
+	titleWidth := min(width-1-indent, maxTitleWidth)
 	for _, g := range gs {
 		if len(g.entries) == 0 {
 			continue
@@ -884,9 +888,13 @@ func writeStatus(w io.Writer, items []*item, width int) {
 			if width > 0 && titleWidth >= minTitleWidth {
 				lines = wrapTitle(e.Title, titleWidth)
 			}
-			fmt.Fprintf(w, "  %s  %s  %s\n", pad(e.number(), numWidth), pad(e.note(), noteWidth), lines[0])
-			for _, l := range lines[1:] {
-				fmt.Fprintf(w, "%s%s\n", strings.Repeat(" ", indent), l)
+			middle := (len(lines) - 1) / 2
+			for i, l := range lines {
+				if i == middle {
+					fmt.Fprintf(w, "  %s  %s  %s\n", pad(e.number(), numWidth), pad(e.note(), noteWidth), l)
+				} else {
+					fmt.Fprintf(w, "%s%s\n", strings.Repeat(" ", indent), l)
+				}
 			}
 		}
 	}
