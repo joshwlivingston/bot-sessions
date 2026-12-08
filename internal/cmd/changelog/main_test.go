@@ -77,6 +77,9 @@ func TestCodeSpans(t *testing.T) {
 		"Track the sessions that bot-sessions starts":            "Track the sessions that `bot-sessions` starts",
 		"Warn when several bot-sessions binaries are on PATH":    "Warn when several `bot-sessions` binaries are on PATH",
 		"Already `bot-sessions sync` in backticks":               "Already `bot-sessions sync` in backticks",
+		"Run `bot-sessions start -all` after bot-sessions init":  "Run `bot-sessions start -all` after `bot-sessions init`",
+		"Install bot-sessions.exe and the bot-sessions-hook":     "Install bot-sessions.exe and the bot-sessions-hook",
+		"Fork owner/bot-sessions":                                "Fork owner/bot-sessions",
 		"Start a session for every ready issue with one command": "Start a session for every ready issue with one command",
 	}
 	for in, want := range tests {

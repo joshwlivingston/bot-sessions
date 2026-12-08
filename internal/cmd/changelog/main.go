@@ -249,15 +249,19 @@ func featuresOnly(issues []issue) []issue {
 	return kept
 }
 
-// command matches bot-sessions and its subcommands, including launch, which
-// older issue titles name.
-var command = regexp.MustCompile("`?bot-sessions(?: (?:add-ci|add-hook|check|doctor|end|guard|init|interrupt|launch|prune|review-gate|sessions|session|start|status|sync)\\b)?`?")
+// command matches bot-sessions and its subcommands as a whole word. The
+// subcommands copy the commands registered in the root package's main.go,
+// plus launch, which older issue titles name.
+var command = regexp.MustCompile(`(^|[^\w./-])(bot-sessions(?: (?:add-ci|add-hook|check|doctor|end|guard|init|interrupt|launch|prune|review-gate|sessions|session|start|status|sync)\b)?)($|[^\w./-])`)
 
-// codeSpans wraps the commands in an issue's title in backticks.
+// codeSpans wraps the commands in an issue's title in backticks. Text that
+// is already in a code span stays as it is.
 func codeSpans(title string) string {
-	return command.ReplaceAllStringFunc(title, func(m string) string {
-		return "`" + strings.Trim(m, "`") + "`"
-	})
+	parts := strings.Split(title, "`")
+	for i := 0; i < len(parts); i += 2 {
+		parts[i] = command.ReplaceAllString(parts[i], "$1`$2`$3")
+	}
+	return strings.Join(parts, "`")
 }
 
 // renderSection lists each issue once, grouped by label and sorted by number.
