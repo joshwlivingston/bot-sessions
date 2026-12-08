@@ -155,7 +155,11 @@ func TestRunCut(t *testing.T) {
 		got = append(got, prs)
 		var issues []issue
 		for _, n := range prs {
-			issues = append(issues, issue{Number: n + 10, Title: fmt.Sprintf("Issue %d", n+10), Labels: []string{"feat"}})
+			label := "feat"
+			if n == 2 {
+				label = "bug"
+			}
+			issues = append(issues, issue{Number: n + 10, Title: fmt.Sprintf("Issue %d", n+10), Labels: []string{label}})
 		}
 		return "https://github.com/o/r", issues, nil
 	}

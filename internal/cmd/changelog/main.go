@@ -58,7 +58,9 @@ func cut(heading, ref string) error {
 	logRange := ref
 	// Without a previous tag, git describe fails and the range starts at
 	// the root commit.
-	if prev, err := git("describe", "--tags", "--abbrev=0", "--exclude", heading, ref); err == nil {
+	prev, err := git("describe", "--tags", "--abbrev=0", "--exclude", heading, ref)
+	first := err != nil
+	if !first {
 		logRange = strings.TrimSpace(prev) + ".." + ref
 	}
 	out, err := git("log", "--format=%s", logRange)
@@ -68,6 +70,9 @@ func cut(heading, ref string) error {
 	repoURL, issues, err := fetchClosingIssues(prNumbers(strings.Split(out, "\n")))
 	if err != nil {
 		return err
+	}
+	if first {
+		issues = featuresOnly(issues)
 	}
 	old, err := readChangelog()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -230,6 +235,18 @@ func groupOf(is issue) string {
 		}
 	}
 	return otherHeading
+}
+
+// featuresOnly keeps the issues grouped under Features. A first release
+// lists only features, because its fixes repair code that was never released.
+func featuresOnly(issues []issue) []issue {
+	var kept []issue
+	for _, is := range issues {
+		if groupOf(is) == groups[0].heading {
+			kept = append(kept, is)
+		}
+	}
+	return kept
 }
 
 // renderSection lists each issue once, grouped by label and sorted by number.
