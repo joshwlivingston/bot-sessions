@@ -1,5 +1,5 @@
 # Snapshots compare exact bytes, and some hold CRLF on purpose.
-testdata/*.golden -text
+**/testdata/*.golden -text
 # The hook is embedded and written as is, and sh fails on CRLF.
 hook.sh text eol=lf
 # Embedded files are written and compared as is, whatever the checkout's line endings.

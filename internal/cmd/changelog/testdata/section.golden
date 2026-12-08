@@ -1,0 +1,15 @@
+## v0.2.0
+
+### Features
+
+- [#77](https://github.com/o/r/issues/77) Record dependencies as blockers
+- [#92](https://github.com/o/r/issues/92) Start a session for every ready issue
+
+### Fixes
+
+- [#81](https://github.com/o/r/issues/81) Close the Remote Control session on Windows
+
+### Other
+
+- [#60](https://github.com/o/r/issues/60) An unlabeled issue
+- [#61](https://github.com/o/r/issues/61) A wontfix issue
