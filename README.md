@@ -40,6 +40,14 @@ $env:BOT_SESSIONS_VERSION='v0.1.0-alpha'; irm https://raw.githubusercontent.com/
 
 The variable stays set in that PowerShell window. Before you install the newest stable release in the same window, run `Remove-Item Env:BOT_SESSIONS_VERSION`.
 
+To install the newest code on `main`, use Go:
+
+```sh
+go install github.com/joshwlivingston/bot-sessions@main
+```
+
+Go puts this binary in its bin folder, which `go env GOBIN` names, or `go env GOPATH` followed by `bin` when GOBIN is empty. That folder usually comes before the release install folder on PATH. The binary built from `main` then runs instead of the release. `bot-sessions --version` prints `dev` for it. `bot-sessions doctor` warns when more than one `bot-sessions` is on PATH and names the one that runs.
+
 Check for missing tools:
 
 ```sh
