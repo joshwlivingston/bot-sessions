@@ -166,7 +166,7 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 	var issues []int
 	for _, n := range ready {
 		if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == n }); i >= 0 {
-			fmt.Fprintf(stdout, "skipping #%d: it has a %s session\n", n, records[i].Mode)
+			fmt.Fprintf(stdout, "skipping #%d: it has a %s session; end it or run bot-sessions prune\n", n, records[i].Mode)
 			continue
 		}
 		issues = append(issues, n)

@@ -555,7 +555,8 @@ func TestStartAllSkipsRecordedSessions(t *testing.T) {
 	if got, want := prompts(*argvs), "plan 17"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
-	want := "skipping #12: it has a plan session\nskipping #14: it has a plan session\nstarted " + filepath.Base(dir) + "/17 (plan): plan 17\n"
+	const skip = " session; end it or run bot-sessions prune\n"
+	want := "skipping #12: it has a plan" + skip + "skipping #14: it has a plan" + skip + "started " + filepath.Base(dir) + "/17 (plan): plan 17\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
