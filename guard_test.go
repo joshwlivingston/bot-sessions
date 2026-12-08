@@ -254,7 +254,11 @@ func TestGuardTarget(t *testing.T) {
 		{"URL argument", "gh --repo o/r pr merge https://github.com/a/b/pull/3 --squash", repo, "Repository: a/b\nNumber: #3"},
 		{"number after a flag", "gh pr review --approve 3", dir, "Number: #3"},
 		{"number after an unknown flag", "gh pr comment --unknown 3", dir, "Number: unknown; guard can't tell which argument names it"},
-		{"export GH_REPO", "export GH_REPO=o/x; gh issue close 5", repo, "Repository: unknown; an earlier command in the line sets GH_REPO"},
+		{"URL after an unknown flag", "gh pr edit --unknown https://github.com/a/b/pull/3", repo, "Repository: unknown; guard can't tell which argument names it\nNumber: unknown"},
+		{"bare GH_REPO assignment", "GH_REPO=o/x; gh issue close 5", repo, "Repository: unknown; an earlier command in the line sets GH_REPO"},
+		{"GH_REPO read", "echo $GH_REPO; gh issue close 5", repo, "Repository: own/app (from the origin remote)"},
+		{"GH_REPO for another command", "GH_REPO=o/x env; gh issue close 5", repo, "Repository: own/app (from the origin remote)"},
+		{"export GH_REPO","export GH_REPO=o/x; gh issue close 5", repo, "Repository: unknown; an earlier command in the line sets GH_REPO"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", tc.command, tc.cwd))

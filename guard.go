@@ -219,7 +219,7 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 		}
 		// export GH_REPO=x, a bare assignment and $env:GH_REPO last for the
 		// rest of the line. An assignment before gh lasts for that command.
-		if !isGh && slices.ContainsFunc(c.words, func(w string) bool { return strings.Contains(strings.ToUpper(w), "GH_REPO") }) {
+		if !isGh && setsGhRepo(c.words) {
 			g.ghRepoSet = true
 		}
 		if gitDir, args, ok := gitPushArgs(c.words, dir, !powershell); ok {
@@ -247,6 +247,27 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 		}
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// setsGhRepo reports whether words set GH_REPO for the rest of the line:
+// export GH_REPO=x, a command made only of assignments, or a PowerShell
+// $env:GH_REPO assignment.
+func setsGhRepo(words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	isAssignment := func(w string) bool {
+		k, _, ok := strings.Cut(w, "=")
+		return ok && k != "" && !strings.ContainsAny(k, " -/$")
+	}
+	ghRepo := func(w string) bool { return strings.HasPrefix(w, "GH_REPO=") }
+	switch {
+	case strings.HasPrefix(strings.ToLower(words[0]), "$env:gh_repo"):
+		return true
+	case words[0] == "export":
+		return slices.ContainsFunc(words[1:], ghRepo)
+	}
+	return !slices.ContainsFunc(words, func(w string) bool { return !isAssignment(w) }) && slices.ContainsFunc(words, ghRepo)
 }
 
 // lineGuard holds what guard learns while it walks one command line.
@@ -731,7 +752,11 @@ func ghTarget(args []string, repo string, ghRepoSet bool, dir string) (string, s
 			if isDigits(number) {
 				number = "#" + number
 			}
-		case slices.ContainsFunc(rest, func(a string) bool { return isDigits(a) || itemURL.MatchString(a) }):
+		case slices.ContainsFunc(rest, itemURL.MatchString):
+			// A URL names the repository too, and gh would use it.
+			unknown := "unknown; guard can't tell which argument names it"
+			return unknown, unknown
+		case slices.ContainsFunc(rest, isDigits):
 			number = "unknown; guard can't tell which argument names it"
 		case args[0] == "pr":
 			number = "the pull request for the current branch"
@@ -807,13 +832,17 @@ var apiBoolFlags = []string{"--paginate", "--include", "-i", "--silent", "--verb
 // ghBoolFlags lists the flags without a value for each issue and pr write,
 // so the number after one isn't read as its value.
 var ghBoolFlags = map[string][]string{
-	"pr merge":      {"--admin", "--auto", "--delete-branch", "-d", "--disable-auto", "--merge", "-m", "--rebase", "-r", "--squash", "-s"},
-	"pr review":     {"--approve", "-a", "--comment", "-c", "--request-changes", "-r"},
-	"pr comment":    {"--edit-last", "--delete-last", "--create-if-none", "--editor", "-e", "--web", "-w", "--yes"},
-	"issue comment": {"--edit-last", "--delete-last", "--create-if-none", "--editor", "-e", "--web", "-w", "--yes"},
-	"pr close":      {"--delete-branch", "-d"},
-	"pr ready":      {"--undo"},
-	"issue delete":  {"--yes"},
+	"pr merge":         {"--admin", "--auto", "--delete-branch", "-d", "--disable-auto", "--merge", "-m", "--rebase", "-r", "--squash", "-s"},
+	"pr review":        {"--approve", "-a", "--comment", "-c", "--request-changes", "-r"},
+	"pr comment":       {"--edit-last", "--delete-last", "--create-if-none", "--editor", "-e", "--web", "-w", "--yes"},
+	"issue comment":    {"--edit-last", "--delete-last", "--create-if-none", "--editor", "-e", "--web", "-w", "--yes"},
+	"pr close":         {"--delete-branch", "-d"},
+	"pr edit":          {"--remove-milestone"},
+	"issue edit":       {"--remove-milestone"},
+	"pr update-branch": {"--rebase"},
+	"issue develop":    {"--checkout", "-c"},
+	"pr ready":         {"--undo"},
+	"issue delete":     {"--yes"},
 }
 
 // readOnly lists the gh commands that run without a prompt. Every other gh
