@@ -92,7 +92,7 @@ func TestKillTreeForcesAfterInterrupt(t *testing.T) {
 
 func TestKillTreeEndsChildrenAfterCleanExit(t *testing.T) {
 	useInterruptCommand(t)
-	pid, _, line := startConsoleHelper(t, "deaf-parent")
+	pid, marker, line := startConsoleHelper(t, "deaf-parent")
 	child, err := strconv.Atoi(line)
 	if err != nil {
 		t.Fatal(err)
@@ -106,6 +106,10 @@ func TestKillTreeEndsChildrenAfterCleanExit(t *testing.T) {
 	}
 	if processAlive(child, time.Time{}) {
 		t.Error("child still runs")
+	}
+	// The parent exits on the first Ctrl+C, so the second stays unsent.
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "interrupted\n" {
+		t.Errorf("child's marker = %q, %v, want one Ctrl+C", data, err)
 	}
 }
 
