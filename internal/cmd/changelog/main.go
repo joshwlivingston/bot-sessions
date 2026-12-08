@@ -242,7 +242,7 @@ func groupOf(is issue) string {
 func featuresOnly(issues []issue) []issue {
 	var kept []issue
 	for _, is := range issues {
-		if groupOf(is) == groups[0].heading {
+		if groupOf(is) == "Features" {
 			kept = append(kept, is)
 		}
 	}

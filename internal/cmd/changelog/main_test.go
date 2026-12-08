@@ -147,6 +147,7 @@ func TestRunCut(t *testing.T) {
 	}
 	gitRun("tag", "v0.1.0")
 	gitRun("commit", "-q", "--allow-empty", "-m", "feat: third (#3)")
+	gitRun("commit", "-q", "--allow-empty", "-m", "fix: fourth (#4)")
 
 	var got [][]int
 	old := fetchClosingIssues
@@ -156,7 +157,7 @@ func TestRunCut(t *testing.T) {
 		var issues []issue
 		for _, n := range prs {
 			label := "feat"
-			if n == 2 {
+			if n%2 == 0 {
 				label = "bug"
 			}
 			issues = append(issues, issue{Number: n + 10, Title: fmt.Sprintf("Issue %d", n+10), Labels: []string{label}})
@@ -169,7 +170,7 @@ func TestRunCut(t *testing.T) {
 			t.Fatalf("run %v = %d, stderr %q", args, code, stderr.String())
 		}
 	}
-	if want := [][]int{{2, 1}, {3}}; !reflect.DeepEqual(got, want) {
+	if want := [][]int{{2, 1}, {4, 3}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("pull requests = %v, want %v", got, want)
 	}
 	b, err := os.ReadFile("CHANGELOG.md")
