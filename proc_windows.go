@@ -82,8 +82,8 @@ func killTree(pid int, started time.Time) error {
 		children := descendants(pid)
 		if interrupt(pid) == nil && waitDead(pid, started) == nil {
 			var errs []error
-			for _, c := range children {
-				errs = append(errs, forceTree(c, time.Time{}))
+			for c, created := range children {
+				errs = append(errs, forceTree(c, created))
 			}
 			return errors.Join(errs...)
 		}
@@ -102,8 +102,10 @@ func forceTree(pid int, started time.Time) error {
 	return waitDead(pid, started)
 }
 
-// descendants lists the processes that pid started, and theirs in turn.
-func descendants(pid int) []int {
+// descendants lists the processes that pid started, and theirs in turn,
+// with the time each was created. A process that outlives its parent keeps
+// the parent's PID, so a child must be created after its parent to count.
+func descendants(pid int) map[int]time.Time {
 	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil
@@ -114,14 +116,35 @@ func descendants(pid int) []int {
 	for err := syscall.Process32First(snap, &e); err == nil; err = syscall.Process32Next(snap, &e) {
 		children[int(e.ParentProcessID)] = append(children[int(e.ParentProcessID)], int(e.ProcessID))
 	}
-	var found []int
-	for queue := children[pid]; len(queue) > 0; queue = queue[1:] {
-		c := queue[0]
-		if c == pid || slices.Contains(found, c) {
-			continue
-		}
-		found = append(found, c)
-		queue = append(queue, children[c]...)
+	root, ok := processCreated(pid)
+	if !ok {
+		return nil
 	}
+	found := map[int]time.Time{}
+	var walk func(parent int, parentCreated time.Time)
+	walk = func(parent int, parentCreated time.Time) {
+		for _, c := range children[parent] {
+			created, ok := processCreated(c)
+			if _, seen := found[c]; seen || c == pid || !ok || created.Before(parentCreated) {
+				continue
+			}
+			found[c] = created
+			walk(c, created)
+		}
+	}
+	walk(pid, root)
 	return found
+}
+
+func processCreated(pid int) (time.Time, bool) {
+	h, err := syscall.OpenProcess(processQueryLimitedInformation, false, uint32(pid))
+	if err != nil {
+		return time.Time{}, false
+	}
+	defer syscall.CloseHandle(h)
+	var created, exited, kernel, user syscall.Filetime
+	if err := syscall.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
+		return time.Time{}, false
+	}
+	return time.Unix(0, created.Nanoseconds()), true
 }
