@@ -151,7 +151,7 @@ func TestStartCustomConfig(t *testing.T) {
 }
 
 func TestStartRejectsArguments(t *testing.T) {
-	const usage = "usage: bot-sessions start [-mode plan|execute] (-all | N...)\n"
+	const usage = "usage: bot-sessions start [-mode plan|execute] [-yes] (-all | N...)\n"
 	tests := []struct {
 		name string
 		args []string
@@ -159,6 +159,7 @@ func TestStartRejectsArguments(t *testing.T) {
 	}{
 		{"no numbers", nil, "bot-sessions start: name at least one issue number, or use -all\n" + usage},
 		{"-all with numbers", []string{"-all", "12"}, "bot-sessions start: -all can't be used with issue numbers\n" + usage},
+		{"-yes without -all", []string{"-yes", "12"}, "bot-sessions start: -yes needs -all\n" + usage},
 		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is not an issue number\n"},
 		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is not an issue number\n"},
 		{"unknown mode", []string{"-mode", "unknown", "12"}, "bot-sessions start: -mode is \"unknown\"; use plan or execute\n"},
@@ -604,9 +605,61 @@ func TestStartHelp(t *testing.T) {
 	if code != 0 || stdout != "" {
 		t.Fatalf("exit code = %d, stdout = %q, want 0 and none", code, stdout)
 	}
-	for _, want := range []string{startUsage + "\n", "  -all\n", "  -mode string\n"} {
+	for _, want := range []string{startUsage + "\n", "  -all\n", "  -mode string\n", "  -yes\n"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
 		}
+	}
+}
+
+func TestStartAllAsksAboveFive(t *testing.T) {
+	six := []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}
+	const list = "#12 execute\n#14 plan\n#15 plan\n#16 plan\n#17 plan\n#18 plan\n"
+	const question = "Start 6 sessions? [y/N] "
+	tests := []struct {
+		name, input string
+		args        []string
+		started     int
+		wantPrefix  string
+	}{
+		{"no", "n\n", []string{"-all"}, 0, list + question + "started no session\n"},
+		{"empty input", "", []string{"-all"}, 0, list + question + "started no session\n"},
+		{"yes", "y\n", []string{"-all"}, 6, list + question + "started "},
+		{"-yes", "", []string{"-yes", "-all"}, 6, "started "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			newStartRepo(t)
+			argvs := fakeStart(t, "windows")
+			setRepo(t, six, nil)
+			setStdin(t, tt.input)
+			code, stdout, stderr := runStartCode(tt.args...)
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if len(*argvs) != tt.started {
+				t.Errorf("started %d sessions, want %d", len(*argvs), tt.started)
+			}
+			if !strings.HasPrefix(stdout, tt.wantPrefix) {
+				t.Errorf("stdout = %q, want it to start with %q", stdout, tt.wantPrefix)
+			}
+			if tt.started == 0 && stdout != tt.wantPrefix {
+				t.Errorf("stdout = %q, want %q", stdout, tt.wantPrefix)
+			}
+		})
+	}
+}
+
+func TestStartAllFiveWithoutAsking(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	setRepo(t, []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17)}, nil)
+	setStdin(t, "")
+	code, stdout, stderr := runStartCode("-all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if len(*argvs) != 5 || strings.Contains(stdout, "[y/N]") {
+		t.Errorf("started %d sessions, stdout = %q, want 5 and no question", len(*argvs), stdout)
 	}
 }

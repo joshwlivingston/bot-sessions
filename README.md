@@ -76,7 +76,7 @@ Open a session for each issue that `bot-sessions status` lists under "Ready now"
 bot-sessions start -all
 ```
 
-`-all` skips an issue that already has a session.
+`-all` skips an issue that already has a session. It asks before it opens more than 5 sessions, and `-yes` skips the question.
 
 Run `bot-sessions` to list every command.
 

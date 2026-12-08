@@ -43,7 +43,10 @@ var (
 	selfPath = os.Executable
 )
 
-const startUsage = "usage: bot-sessions start [-mode plan|execute] (-all | N...)"
+const startUsage = "usage: bot-sessions start [-mode plan|execute] [-yes] (-all | N...)"
+
+// askAbove is the most sessions that start -all opens without asking.
+const askAbove = 5
 
 type session struct {
 	issue int
@@ -61,6 +64,7 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	mode := flags.String("mode", "", "start every issue in this mode: plan or execute")
 	all := flags.Bool("all", false, "start every issue that bot-sessions status lists under \"Ready now\"")
+	yes := flags.Bool("yes", false, "with -all, start more than 5 sessions without asking")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, startUsage)
 		flags.PrintDefaults()
@@ -73,6 +77,10 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 	}
 	if *mode != "" && *mode != "plan" && *mode != "execute" {
 		fmt.Fprintf(stderr, "bot-sessions start: -mode is %q; use plan or execute\n", *mode)
+		return 2
+	}
+	if *yes && !*all {
+		fmt.Fprintf(stderr, "bot-sessions start: -yes needs -all\n%s\n", startUsage)
 		return 2
 	}
 	if *all && flags.NArg() > 0 {
@@ -105,7 +113,7 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 	}
 	var err error
 	if *all {
-		err = startAll(context.Background(), *mode, stdout)
+		err = startAll(context.Background(), *mode, *yes, stdout)
 	} else {
 		err = start(issues, *mode, stdout)
 	}
@@ -133,11 +141,13 @@ func startRoot() (string, Config, error) {
 
 // startAll starts every issue that bot-sessions status lists under "Ready
 // now". It skips an issue with a recorded session, including a plan session
-// that start N would replace, because -all only opens new sessions.
-func startAll(ctx context.Context, mode string, stdout io.Writer) error {
+// that start N would replace, because -all only opens new sessions. It asks
+// before it opens more than askAbove sessions, unless yes is set.
+func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) error {
 	// The config check comes first, so a missing config fails before any
 	// call to GitHub.
-	if _, _, err := startRoot(); err != nil {
+	root, cfg, err := startRoot()
+	if err != nil {
 		return err
 	}
 	items, err := status(ctx)
@@ -163,6 +173,19 @@ func startAll(ctx context.Context, mode string, stdout io.Writer) error {
 	}
 	if len(issues) == 0 {
 		return nil
+	}
+	if len(issues) > askAbove && !yes {
+		sessions, err := plannedSessions(root, cfg, issues, mode)
+		if err != nil {
+			return err
+		}
+		for _, s := range sessions {
+			fmt.Fprintf(stdout, "#%d %s\n", s.issue, s.mode)
+		}
+		if !newConfirm(stdin, stdout)(fmt.Sprintf("Start %d sessions?", len(sessions))) {
+			fmt.Fprintln(stdout, "started no session")
+			return nil
+		}
 	}
 	return start(issues, mode, stdout)
 }
