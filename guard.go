@@ -204,8 +204,14 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 			continue
 		}
 		dir := g.dir(g.scopeOf(c))
-		if args, repo, ok := ghArgs(c.words); ok && !isReadOnly(args) {
+		args, repo, isGh := ghArgs(c.words)
+		if isGh && !isReadOnly(args) {
 			parts = append(parts, g.ghPrompt(c, args, repo, dir))
+		}
+		// export GH_REPO=x, a bare assignment and $env:GH_REPO last for the
+		// rest of the line. An assignment before gh lasts for that command.
+		if !isGh && slices.ContainsFunc(c.words, func(w string) bool { return strings.Contains(strings.ToUpper(w), "GH_REPO") }) {
+			g.ghRepoSet = true
 		}
 		if gitDir, args, ok := gitPushArgs(c.words, dir, !powershell); ok {
 			parts = append(parts, g.pushPrompt(c, gitDir, args))
@@ -239,6 +245,8 @@ type lineGuard struct {
 	ps   bool
 	line shellLine
 	cwd  string
+	// ghRepoSet is set once a command in the line sets GH_REPO.
+	ghRepoSet bool
 	// drafts holds the texts shown in chat that a body may match.
 	drafts *chatDrafts
 	// dirs holds each scope's directory stack, which cd, pushd and popd
@@ -683,42 +691,92 @@ var (
 	apiRepo   = regexp.MustCompile(`^/?repos/([^/{}]+/[^/{}]+)(/|$)`)
 	apiNumber = regexp.MustCompile(`/(issues|pulls)/(\d+)(/|$)`)
 	remoteURL = regexp.MustCompile(`[:/]([^/:]+/[^/:]+?)(\.git)?/?$`)
+	itemURL   = regexp.MustCompile(`^https?://[^/]+/([^/]+/[^/]+)/(issues|pull)/(\d+)`)
 )
 
 // ghTarget finds the repository and the issue or PR number that a gh write
-// acts on, without a network call. The repository is repo when the command
-// names one, then the gh api endpoint's, then the GH_REPO environment
-// variable, then the origin remote's in dir. An empty repository means
-// guard can't tell.
-func ghTarget(args []string, repo, dir string) (string, string) {
+// acts on, without a network call. It returns the text of the prompt's
+// Repository and Number lines. The repository comes from, in order: an
+// issue or PR URL, a literal gh api endpoint, repo from --repo or a GH_REPO
+// assignment, the GH_REPO environment variable, and the remotes in dir.
+// ghRepoSet means an earlier command in the line sets GH_REPO, which guard
+// can't follow.
+func ghTarget(args []string, repo string, ghRepoSet bool, dir string) (string, string) {
 	number := ""
 	if len(args) > 0 && args[0] == "api" {
-		endpoint := positionals(args[1:], apiBoolFlags...)
-		if len(endpoint) > 0 {
-			if m := apiRepo.FindStringSubmatch(endpoint[0]); m != nil && repo == "" {
-				repo = m[1]
+		if endpoint := positionals(args[1:], apiBoolFlags...); len(endpoint) > 0 {
+			if m := apiRepo.FindStringSubmatch(endpoint[0]); m != nil {
+				return m[1], apiNumberOf(endpoint[0])
 			}
-			if m := apiNumber.FindStringSubmatch(endpoint[0]); m != nil {
-				number = "#" + m[2]
-			}
+			number = apiNumberOf(endpoint[0])
 		}
 	} else if len(args) > 1 && (args[0] == "issue" || args[0] == "pr") && args[1] != "create" && args[1] != "list" {
-		if pos := positionals(args[2:], ghBoolFlags...); len(pos) > 0 {
+		rest := args[2:]
+		pos := positionals(rest, ghBoolFlags[args[0]+" "+args[1]]...)
+		switch {
+		case len(pos) > 0:
+			if m := itemURL.FindStringSubmatch(pos[0]); m != nil {
+				return m[1], "#" + m[3]
+			}
 			number = pos[0]
-			if strings.Trim(number, "0123456789") == "" {
+			if isDigits(number) {
 				number = "#" + number
 			}
-		} else if args[0] == "pr" {
+		case slices.ContainsFunc(rest, func(a string) bool { return isDigits(a) || itemURL.MatchString(a) }):
+			number = "unknown; guard can't tell which argument names it"
+		case args[0] == "pr":
 			number = "the pull request for the current branch"
 		}
 	}
-	if repo == "" {
+	switch {
+	case repo != "":
+	case ghRepoSet:
+		repo = "unknown; an earlier command in the line sets GH_REPO"
+	case os.Getenv("GH_REPO") != "":
 		repo = os.Getenv("GH_REPO")
-	}
-	if repo == "" {
-		repo = remoteRepo(dir, "origin")
+	default:
+		repo = defaultRepo(dir)
 	}
 	return repo, number
+}
+
+func apiNumberOf(endpoint string) string {
+	if m := apiNumber.FindStringSubmatch(endpoint); m != nil {
+		return "#" + m[2]
+	}
+	return ""
+}
+
+func isDigits(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
+// defaultRepo is the repository gh picks from the remotes in dir: the one
+// saved by gh repo set-default, then the upstream, github and origin
+// remotes, in that order. It names where the repository came from.
+func defaultRepo(dir string) string {
+	cmd := exec.Command("git", "config", "--get-regexp", `^remote\..*\.gh-resolved$`)
+	cmd.Dir = dir
+	out, _ := cmd.Output()
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		key, value, ok := strings.Cut(line, " ")
+		if !ok {
+			continue
+		}
+		remote := strings.TrimSuffix(strings.TrimPrefix(key, "remote."), ".gh-resolved")
+		if value == "base" {
+			value = remoteRepo(dir, remote)
+		}
+		if value != "" {
+			return value + " (set with gh repo set-default)"
+		}
+	}
+	for _, remote := range []string{"upstream", "github", "origin"} {
+		if r := remoteRepo(dir, remote); r != "" {
+			return r + " (from the " + remote + " remote)"
+		}
+	}
+	return "unknown; gh picks it from the folder " + dir
 }
 
 // remoteRepo is the owner/name part of remote's URL in dir, or "".
@@ -735,10 +793,19 @@ func remoteRepo(dir, remote string) string {
 	return ""
 }
 
-var (
-	apiBoolFlags = []string{"--paginate", "--include", "-i", "--silent", "--verbose", "--slurp"}
-	ghBoolFlags  = []string{"--squash", "-s", "--merge", "-m", "--rebase", "-r", "--auto", "--admin", "--delete-branch", "-d", "--draft", "--web", "-w", "--yes", "--editor", "-e", "--undo", "--disable-auto"}
-)
+var apiBoolFlags = []string{"--paginate", "--include", "-i", "--silent", "--verbose", "--slurp"}
+
+// ghBoolFlags lists the flags without a value for each issue and pr write,
+// so the number after one isn't read as its value.
+var ghBoolFlags = map[string][]string{
+	"pr merge":      {"--admin", "--auto", "--delete-branch", "-d", "--disable-auto", "--merge", "-m", "--rebase", "-r", "--squash", "-s"},
+	"pr review":     {"--approve", "-a", "--comment", "-c", "--request-changes", "-r"},
+	"pr comment":    {"--edit-last", "--delete-last", "--create-if-none", "--editor", "-e", "--web", "-w", "--yes"},
+	"issue comment": {"--edit-last", "--delete-last", "--create-if-none", "--editor", "-e", "--web", "-w", "--yes"},
+	"pr close":      {"--delete-branch", "-d"},
+	"pr ready":      {"--undo"},
+	"issue delete":  {"--yes"},
+}
 
 // readOnly lists the gh commands that run without a prompt. Every other gh
 // command asks.
@@ -875,10 +942,7 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 		action = "gh " + strings.Join(args[:min(2, len(args))], " ")
 	}
 	add("Action", action)
-	repo, number := ghTarget(args, repo, dir)
-	if repo == "" {
-		repo = "unknown; gh picks it from the folder " + dir
-	}
+	repo, number := ghTarget(args, repo, g.ghRepoSet, dir)
 	add("Repository", repo)
 	if number != "" {
 		add("Number", number)

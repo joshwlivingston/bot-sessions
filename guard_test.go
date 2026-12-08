@@ -245,16 +245,44 @@ func TestGuardTarget(t *testing.T) {
 		{"repo flag", "gh --repo o/r issue close 5", dir, "Repository: o/r\nNumber: #5"},
 		{"short repo flag", "gh -Ro/r pr merge --squash 3", dir, "Repository: o/r\nNumber: #3"},
 		{"GH_REPO assignment", "GH_REPO=o/env gh issue comment 7 -b x", dir, "Repository: o/env\nNumber: #7"},
-		{"origin remote", "gh issue edit 2 --title y", repo, "Repository: own/app\nNumber: #2"},
+		{"origin remote", "gh issue edit 2 --title y", repo, "Repository: own/app (from the origin remote)\nNumber: #2"},
 		{"api endpoint", "gh api --method POST repos/o/r/issues/47/dependencies/blocked_by -F issue_id=1", repo, "Repository: o/r\nNumber: #47"},
-		{"api placeholder", "gh api -X PATCH repos/{owner}/{repo}/pulls/9 -f state=closed", repo, "Repository: own/app\nNumber: #9"},
+		{"api placeholder", "gh api -X PATCH repos/{owner}/{repo}/pulls/9 -f state=closed", repo, "Repository: own/app (from the origin remote)\nNumber: #9"},
 		{"pr without number", "gh pr comment -b x", dir, "Number: the pull request for the current branch"},
 		{"unknown repository", "gh issue create -t T -b x", dir, "Repository: unknown; gh picks it from the folder " + dir},
+		{"literal endpoint beats GH_REPO", "GH_REPO=o/x gh api -X POST repos/a/b/issues", dir, "Repository: a/b\n"},
+		{"URL argument", "gh --repo o/r pr merge https://github.com/a/b/pull/3 --squash", repo, "Repository: a/b\nNumber: #3"},
+		{"number after a flag", "gh pr review --approve 3", dir, "Number: #3"},
+		{"number after an unknown flag", "gh pr comment --unknown 3", dir, "Number: unknown; guard can't tell which argument names it"},
+		{"export GH_REPO", "export GH_REPO=o/x; gh issue close 5", repo, "Repository: unknown; an earlier command in the line sets GH_REPO"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", tc.command, tc.cwd))
 			if reason := askReason(t, stdout); !strings.Contains(reason, tc.want) {
 				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
+			}
+		})
+	}
+	t.Run("PowerShell sets GH_REPO", func(t *testing.T) {
+		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "PowerShell", "$env:GH_REPO = 'o/x'; gh issue close 5", repo))
+		if want := "Repository: unknown; an earlier command in the line sets GH_REPO"; !strings.Contains(askReason(t, stdout), want) {
+			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
+		}
+	})
+	fork := gateRepo(t, "main")
+	git(t, fork, "remote", "add", "origin", "https://github.com/me/app.git")
+	git(t, fork, "remote", "add", "upstream", "https://github.com/them/app.git")
+	for _, tc := range []struct{ name, setDefault, want string }{
+		{"upstream before origin", "", "Repository: them/app (from the upstream remote)"},
+		{"gh repo set-default", "origin", "Repository: me/app (set with gh repo set-default)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.setDefault != "" {
+				git(t, fork, "config", "remote."+tc.setDefault+".gh-resolved", "base")
+			}
+			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue close 1", fork))
+			if !strings.Contains(askReason(t, stdout), tc.want) {
+				t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), tc.want)
 			}
 		})
 	}
