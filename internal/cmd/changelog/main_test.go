@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"flag"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -11,9 +13,18 @@ import (
 
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 
+// testdataDir is absolute because tests change the working directory.
+var testdataDir = func() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	return filepath.Join(wd, "testdata")
+}()
+
 func assertGolden(t *testing.T, name, got string) {
 	t.Helper()
-	path := filepath.Join("testdata", name+".golden")
+	path := filepath.Join(testdataDir, name+".golden")
 	if *update {
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
 			t.Fatal(err)
@@ -118,4 +129,48 @@ func TestRunNotesMissingFile(t *testing.T) {
 	if code := run([]string{"notes", "v0.1.0"}, &stdout, &stderr); code != 0 || stdout.String() == "" {
 		t.Errorf("run = %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
+}
+
+func TestRunCut(t *testing.T) {
+	t.Chdir(t.TempDir())
+	gitRun := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitRun("init", "-q")
+	for _, s := range []string{"feat: first (#1)", "chore: no pull request", "fix: second (#2)"} {
+		gitRun("commit", "-q", "--allow-empty", "-m", s)
+	}
+	gitRun("tag", "v0.1.0")
+	gitRun("commit", "-q", "--allow-empty", "-m", "feat: third (#3)")
+
+	var got [][]int
+	old := fetchClosingIssues
+	t.Cleanup(func() { fetchClosingIssues = old })
+	fetchClosingIssues = func(prs []int) (string, []issue, error) {
+		got = append(got, prs)
+		var issues []issue
+		for _, n := range prs {
+			issues = append(issues, issue{Number: n + 10, Title: fmt.Sprintf("Issue %d", n+10), Labels: []string{"feat"}})
+		}
+		return "https://github.com/o/r", issues, nil
+	}
+	for _, args := range [][]string{{"cut", "v0.1.0", "v0.1.0"}, {"cut", "Unreleased"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("run %v = %d, stderr %q", args, code, stderr.String())
+		}
+	}
+	if want := [][]int{{2, 1}, {3}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("pull requests = %v, want %v", got, want)
+	}
+	b, err := os.ReadFile("CHANGELOG.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGolden(t, "cut", string(b))
 }
