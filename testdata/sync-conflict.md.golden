@@ -67,7 +67,7 @@ N is the issue's number on GitHub.
 1. The capture step happens during other work. A finding outside the task becomes an issue draft, filed after [approval](#who-does-what). See [Incidental findings](#incidental-findings). The work continues. A session that files an issue doesn't plan or start that issue.
 2. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
-    - If [Choosing the next issue](#checklists) would skip #N, name the dependency and stop.
+    - If [Choosing the next issue](#checklists) would skip #N, name the dependency. If the dependency isn't recorded as a blocker, show the blocker to add and wait for [approval](#who-does-what). Then stop.
     - If an answer would change the plan, ask and wait.
     - Show the whole plan in chat as formatted markdown. Don't use the tool's plan mode.
     - The plan refers to #N. It never rewrites #N.
@@ -141,6 +141,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 - The title is a plain description, without a type or label. After [approval](#who-does-what), run `gh issue create --title "..." --label <label> --body-file <path>`.
 - The body states the problem and the desired outcome, with acceptance criteria as checkable items.
 - Size it to the change. A small change gets one or two sentences, without headings or criteria. An issue as long as its diff is too long.
+- Record each open issue that must close first as a blocker. After the issue is created and the blocker is [approved](#who-does-what), run `gh api --method POST "repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by" -F issue_id=<id>`, where `<id>` comes from `gh api "repos/{owner}/{repo}/issues/<blocker>" --jq .id`. Don't write a dependency only in the body.
 
 ### Implementation plans
 
@@ -188,7 +189,7 @@ When choosing the next issue, check every place GitHub records dependencies, and
 
 - Check blockers. To list open issues with their counts, run `gh api --paginate "repos/{owner}/{repo}/issues?state=open&per_page=100" --jq '.[] | select(.pull_request|not) | "#\(.number) blocked by \(.issue_dependencies_summary.blocked_by), blocking \(.issue_dependencies_summary.blocking), sub-issues \(.sub_issues_summary.total)"'`. To list one issue's blockers, run `gh api "repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by" --jq 'map("#\(.number) \(.state)")'`.
 - Check the parent with `gh api "repos/{owner}/{repo}/issues/<n>/parent" --jq '"#\(.number) \(.state)"'`, where a 404 means the issue lacks one. Check sub-issues with `gh api "repos/{owner}/{repo}/issues/<n>/sub_issues" --jq 'map("#\(.number) \(.state)")'`. Pick an open sub-issue instead of the parent.
-- Read every open issue's body and comments, beyond the titles. Look for "Depends on", issues named in questions or criteria, and work another issue would redo.
+- Read every open issue's body and comments, beyond the titles. Look for "Depends on", issues named in questions or criteria, and work another issue would redo. A dependency found only in text is a missing blocker. Propose adding it.
 - List open pull requests with `gh pr list --state open --limit 1000 --json number,title,closingIssuesReferences --jq '.[] | "#\(.number) \(.title) closes \(.closingIssuesReferences|map("#\(.number)")|join(" "))"'`. Read each body (`gh pr view <n>`) for issues it names without closing.
 - Run `bot-sessions status`. An issue it lists under Executing is already in progress, by an open PR or an execute session.
 

@@ -179,10 +179,6 @@ func subIssues(rs ...issueRef) func(*ghIssue) {
 	return func(is *ghIssue) { is.SubIssues.Nodes = append(is.SubIssues.Nodes, rs...) }
 }
 
-func body(s string) func(*ghIssue) {
-	return func(is *ghIssue) { is.Body = s }
-}
-
 // writeNested writes a file and creates its folders.
 func writeNested(t *testing.T, path, data string) {
 	t.Helper()
@@ -281,18 +277,18 @@ func TestStatusIgnoresParentsInOtherRepositories(t *testing.T) {
 	}
 }
 
-func TestStatusBodyReferenceBlocks(t *testing.T) {
+func TestStatusIgnoresBodyReference(t *testing.T) {
 	newRepo(t)
-	setRepo(t, []ghIssue{
-		issue(2),
-		issue(3, body("Builds on [#2](https://github.com/o/r/issues/2).")),
-		issue(4, body("depends on #9, which is closed.")),
-	}, nil)
+	setPages(t, []byte(`{"data":{"repository":{"nameWithOwner":"o/r","issues":{"nodes":[
+		{"number":2,"title":"Issue 2"},
+		{"number":3,"title":"Issue 3","body":"Depends on #2."},
+		{"number":4,"title":"Issue 4","blockedBy":{"nodes":[{"number":2,"state":"OPEN","repository":{"nameWithOwner":"o/r"}}]}}
+	]}}}}`))
 	out := runStatusOK(t)
-	if got, want := statusLine(t, out, 3), "#3 Issue 3 blocked by #2"; got != want {
+	if got, want := statusLine(t, out, 3), "#3 Issue 3 unplanned"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	if got, want := statusLine(t, out, 4), "#4 Issue 4 unplanned"; got != want {
+	if got, want := statusLine(t, out, 4), "#4 Issue 4 blocked by #2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 }
@@ -376,11 +372,11 @@ func setWavesRepo(t *testing.T) {
 		issue(11, parentOf(10)),
 		issue(12, parentOf(10), blockedBy(ref(11, "OPEN"))),
 		// #14 waits for every sub-issue of #10.
-		issue(14, body("Depends on #10.")),
+		issue(14, blockedBy(ref(10, "OPEN"))),
 		// #17 waits for #15, whose sub-issue x/y#1 is in another repository.
 		issue(15, subIssues(ref(16, "OPEN"), refIn("x/y", 1, "OPEN"))),
 		issue(16, parentOf(15)),
-		issue(17, body("Depends on #15.")),
+		issue(17, blockedBy(ref(15, "OPEN"))),
 		// A cycle, an issue after it, and a blocker in another repository.
 		issue(20, blockedBy(ref(21, "OPEN"))),
 		issue(21, blockedBy(ref(20, "OPEN"))),

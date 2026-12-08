@@ -289,7 +289,6 @@ type refList struct {
 type ghIssue struct {
 	Number    int       `json:"number"`
 	Title     string    `json:"title"`
-	Body      string    `json:"body"`
 	Parent    *issueRef `json:"parent"`
 	BlockedBy refList   `json:"blockedBy"`
 	SubIssues refList   `json:"subIssues"`
@@ -332,7 +331,7 @@ const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
     issues(states: OPEN, first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title body
+        number title
         parent { ` + refFields + ` }
         blockedBy(first: 50) { nodes { ` + refFields + ` } }
         subIssues(first: 100) { nodes { ` + refFields + ` } }
@@ -559,9 +558,6 @@ type item struct {
 	parentNumber int
 }
 
-// bodyRefRE finds "Depends on #N" and "Builds on #N", plain or as a link.
-var bodyRefRE = regexp.MustCompile(`(?i)\b(?:depends|builds) on \[?#(\d+)\b`)
-
 func classify(repo repoData, planned func(int) bool, sessions map[int]bool) []*item {
 	open := map[int]*ghIssue{}
 	for i := range repo.issues {
@@ -610,8 +606,8 @@ func classify(repo repoData, planned func(int) bool, sessions map[int]bool) []*i
 	return items
 }
 
-// blockers lists the issue's open blockers, its body references to open
-// issues and the same for each open parent above it.
+// blockers lists the issue's open blockers and those of each open parent
+// above it.
 func blockers(repoName string, open map[int]*ghIssue, is *ghIssue) []string {
 	seen := map[string]bool{}
 	var names []string
@@ -632,12 +628,6 @@ func blockers(repoName string, open map[int]*ghIssue, is *ghIssue) []string {
 				add("#" + strconv.Itoa(ref.Number))
 			} else {
 				add(fmt.Sprintf("%s#%d", ref.Repository.NameWithOwner, ref.Number))
-			}
-		}
-		for _, m := range bodyRefRE.FindAllStringSubmatch(cur.Body, -1) {
-			n, _ := strconv.Atoi(m[1])
-			if _, ok := open[n]; ok && n != is.Number {
-				add("#" + m[1])
 			}
 		}
 		if cur.Parent == nil || cur.Parent.Repository.NameWithOwner != repoName {
