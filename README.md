@@ -46,8 +46,6 @@ To install the newest code on `main`, use Go:
 go install github.com/joshwlivingston/bot-sessions@main
 ```
 
-Go puts this binary in its bin folder, which `go env GOBIN` names, or `go env GOPATH` followed by `bin` when GOBIN is empty. When both builds are installed, the one whose folder comes first on PATH runs. On Windows, Go's bin folder usually comes before `%LOCALAPPDATA%\Programs\bot-sessions`, and the build from `main` shadows the release. On Linux and macOS, `/usr/local/bin` usually comes first, and the release keeps running. `bot-sessions --version` prints `dev` for the build from `main`. `bot-sessions doctor` warns when more than one `bot-sessions` is on PATH and names the one that runs.
-
 Check for missing tools:
 
 ```sh
