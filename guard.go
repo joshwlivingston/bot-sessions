@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,9 @@ type guardInput struct {
 	ToolInput     json.RawMessage `json:"tool_input"`
 	Command       string          `json:"command"`
 	Cwd           string          `json:"cwd"`
+	// TranscriptPath is the session's transcript, where guard finds the
+	// drafts shown in chat.
+	TranscriptPath string `json:"transcript_path"`
 }
 
 // runGuard makes Claude Code ask before a shell command writes to GitHub,
@@ -50,7 +54,7 @@ func runGuard(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return guardDecision(in, "bot-sessions guard found no command in the tool input, so it asks.\n\nTool input:\n"+string(in.ToolInput), stdout, stderr)
 	}
-	reason := guardReason(command, in.ToolName == "PowerShell", in.Cwd)
+	reason := guardReason(command, in.ToolName == "PowerShell", in.Cwd, &chatDrafts{path: in.TranscriptPath})
 	if reason == "" {
 		return 0
 	}
@@ -87,15 +91,114 @@ func guardDecision(in guardInput, reason string, stdout, stderr io.Writer) int {
 
 // guardReason describes each GitHub write in command, or returns "" when
 // command makes none.
-func guardReason(command string, powershell bool, cwd string) string {
-	return guardLine(command, powershell, cwd, 0)
+func guardReason(command string, powershell bool, cwd string, drafts *chatDrafts) string {
+	return guardLine(command, powershell, cwd, drafts, 0)
+}
+
+// chatDrafts reads the transcript once, on the first body that guard
+// checks.
+type chatDrafts struct {
+	path   string
+	loaded bool
+	texts  []string
+}
+
+// matches reports whether text equals the whole content of a fenced code
+// block that the agent wrote before the maintainer's latest typed message.
+// A code block shows its raw text, so the maintainer read exactly what gh
+// sends. A draft in the same turn as the command never counts, because the
+// maintainer hasn't had a turn to read it.
+func (d *chatDrafts) matches(text string) bool {
+	text = normalizeDraft(text)
+	if d == nil || text == "" {
+		return false
+	}
+	if !d.loaded {
+		d.loaded = true
+		d.texts = readDrafts(d.path)
+	}
+	return slices.Contains(d.texts, text)
+}
+
+func normalizeDraft(text string) string {
+	return strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+}
+
+// readDrafts returns the fenced code blocks in the text of assistant
+// messages written before the latest message that the maintainer typed.
+// Thinking blocks, tool inputs and tool results hold no text, so they never
+// count. Claude Code marks a typed message with origin kind "human"; a
+// notification, an interruption or a summary lacks it. A transcript that
+// can't be read gives none.
+func readDrafts(path string) []string {
+	if path == "" {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var drafts, pending []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 64<<20)
+	for sc.Scan() {
+		var line struct {
+			transcriptLine
+			IsSidechain bool `json:"isSidechain"`
+			Origin      struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
+		}
+		if json.Unmarshal(sc.Bytes(), &line) != nil || line.IsSidechain {
+			continue
+		}
+		switch {
+		case line.Type == "assistant":
+			pending = append(pending, codeBlocks(contentText(line.Message.Content))...)
+		case line.Type == "user" && line.Origin.Kind == "human" && !line.IsMeta && strings.TrimSpace(contentText(line.Message.Content)) != "":
+			drafts = append(drafts, pending...)
+			pending = nil
+		}
+	}
+	if sc.Err() != nil {
+		return nil
+	}
+	return drafts
+}
+
+// codeBlocks returns the normalized content of each fenced code block in
+// markdown. A block opens with three or more backticks or tildes and closes
+// with a fence of the same character that is at least as long.
+func codeBlocks(markdown string) []string {
+	var blocks, body []string
+	fence := ""
+	for _, line := range strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimLeft(line, " ")
+		if fence == "" {
+			if len(line)-len(trimmed) <= 3 && (strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")) {
+				fence = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
+				body = nil
+			}
+			continue
+		}
+		if len(line)-len(trimmed) <= 3 && strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]+" ") == "" {
+			if b := normalizeDraft(strings.Join(body, "\n")); b != "" {
+				blocks = append(blocks, b)
+			}
+			fence = ""
+			continue
+		}
+		body = append(body, line)
+	}
+	return blocks
 }
 
 // maxNesting limits how deep guard follows scripts inside scripts, such as
 // bash -c "eval '...'".
 const maxNesting = 4
 
-func guardLine(command string, powershell bool, cwd string, depth int) string {
+func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, depth int) string {
 	line, err := splitCommands(command, powershell)
 	if err != nil {
 		if mayWrite(command) {
@@ -103,15 +206,20 @@ func guardLine(command string, powershell bool, cwd string, depth int) string {
 		}
 		return ""
 	}
-	g := &lineGuard{ps: powershell, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
+	g := &lineGuard{ps: powershell, line: line, cwd: cwd, drafts: drafts, dirs: map[int][]string{}, written: map[string]writtenFile{}}
 	var parts []string
 	for _, c := range line.cmds {
 		if g.changeDir(c) {
 			continue
 		}
 		dir := g.dir(g.scopeOf(c))
-		if args, ok := ghArgs(c.words); ok && !isReadOnly(args) {
-			parts = append(parts, g.ghPrompt(c, args, dir))
+		args, repo, isGh := ghArgs(c.words)
+		if isGh && !isReadOnly(args) {
+			parts = append(parts, g.ghPrompt(c, args, repo, dir))
+		}
+		// An assignment before gh lasts for that command only.
+		if !isGh && setsGhRepo(c.words) {
+			g.ghRepoSet = true
 		}
 		if gitDir, args, ok := gitPushArgs(c.words, dir, !powershell); ok {
 			parts = append(parts, g.pushPrompt(c, gitDir, args))
@@ -126,7 +234,7 @@ func guardLine(command string, powershell bool, cwd string, depth int) string {
 		case ok && depth >= maxNesting:
 			parts = append(parts, "bot-sessions guard stops reading scripts nested this deep:\n\n"+c.text)
 		case ok:
-			if r := guardLine(script, inner, dir, depth+1); r != "" {
+			if r := guardLine(script, inner, dir, drafts, depth+1); r != "" {
 				parts = append(parts, r)
 			}
 		}
@@ -140,11 +248,21 @@ func guardLine(command string, powershell bool, cwd string, depth int) string {
 	return strings.Join(parts, "\n\n")
 }
 
+// setsGhRepo reports whether words may set GH_REPO for the rest of the
+// line. Any mention counts, because a shell has many ways to set it.
+func setsGhRepo(words []string) bool {
+	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(strings.ToUpper(w), "GH_REPO") })
+}
+
 // lineGuard holds what guard learns while it walks one command line.
 type lineGuard struct {
 	ps   bool
 	line shellLine
 	cwd  string
+	// ghRepoSet is set once a command in the line sets GH_REPO.
+	ghRepoSet bool
+	// drafts holds the texts shown in chat that a body may match.
+	drafts *chatDrafts
 	// dirs holds each scope's directory stack, which cd, pushd and popd
 	// change.
 	dirs map[int][]string
@@ -547,10 +665,14 @@ func isProgram(word, name string) bool {
 }
 
 // ghArgs finds a gh invocation anywhere in words, so wrappers such as env,
-// xargs and the PowerShell & operator can't hide it. The -R and --repo flags
-// before the subcommand are dropped.
-func ghArgs(words []string) ([]string, bool) {
+// xargs and the PowerShell & operator can't hide it. It returns the
+// arguments after the -R and --repo flags that precede the subcommand, and
+// the repository those flags or a GH_REPO assignment before gh name.
+func ghArgs(words []string) (args []string, repo string, ok bool) {
 	for i, w := range words {
+		if v, found := strings.CutPrefix(w, "GH_REPO="); found {
+			repo = v
+		}
 		if !isProgram(w, "gh") {
 			continue
 		}
@@ -558,17 +680,153 @@ func ghArgs(words []string) ([]string, bool) {
 		for len(args) > 0 {
 			switch {
 			case args[0] == "-R" || args[0] == "--repo":
+				if len(args) > 1 {
+					repo = args[1]
+				}
 				args = args[min(2, len(args)):]
 				continue
-			case strings.HasPrefix(args[0], "--repo=") || strings.HasPrefix(args[0], "-R") && len(args[0]) > 2:
+			case strings.HasPrefix(args[0], "--repo="):
+				repo = strings.TrimPrefix(args[0], "--repo=")
+				args = args[1:]
+				continue
+			case strings.HasPrefix(args[0], "-R") && len(args[0]) > 2:
+				repo = args[0][2:]
 				args = args[1:]
 				continue
 			}
 			break
 		}
-		return args, true
+		return args, repo, true
 	}
-	return nil, false
+	return nil, "", false
+}
+
+var (
+	apiRepo   = regexp.MustCompile(`^/?repos/([^/{}]+/[^/{}]+)(/|$)`)
+	apiNumber = regexp.MustCompile(`/(issues|pulls)/(\d+)(/|$)`)
+	remoteURL = regexp.MustCompile(`[:/]([^/:]+/[^/:]+?)(\.git)?/?$`)
+	itemURL   = regexp.MustCompile(`^https?://[^/]+/([^/]+/[^/]+)/(issues|pull)/(\d+)`)
+)
+
+// ghTarget finds the repository and the issue or PR number that a gh write
+// acts on, without a network call. It returns the text of the prompt's
+// Repository and Number lines. The repository comes from, in order: an
+// issue or PR URL, a literal gh api endpoint, repo from --repo or a GH_REPO
+// assignment, the GH_REPO environment variable, and the remotes in dir.
+// ghRepoSet means an earlier command in the line sets GH_REPO, which guard
+// can't follow.
+func ghTarget(args []string, repo string, ghRepoSet bool, dir string) (string, string) {
+	number := ""
+	if len(args) > 0 && args[0] == "api" {
+		if endpoint := positionals(args[1:], apiBoolFlags...); len(endpoint) > 0 {
+			if m := apiRepo.FindStringSubmatch(endpoint[0]); m != nil {
+				return m[1], apiNumberOf(endpoint[0])
+			}
+			number = apiNumberOf(endpoint[0])
+		}
+	} else if len(args) > 1 && (args[0] == "issue" || args[0] == "pr") && args[1] != "create" && args[1] != "list" {
+		rest := args[2:]
+		pos := positionals(rest, ghBoolFlags[args[0]+" "+args[1]]...)
+		switch {
+		case len(pos) > 0:
+			if m := itemURL.FindStringSubmatch(pos[0]); m != nil {
+				return m[1], "#" + m[3]
+			}
+			number = pos[0]
+			if isDigits(number) {
+				number = "#" + number
+			}
+		case slices.ContainsFunc(rest, itemURL.MatchString):
+			// A URL names the repository too, and gh would use it.
+			unknown := "unknown; guard can't tell which argument names it"
+			return unknown, unknown
+		case slices.ContainsFunc(rest, isDigits):
+			number = "unknown; guard can't tell which argument names it"
+		case args[0] == "pr":
+			number = "the pull request for the current branch"
+		}
+	}
+	switch {
+	case repo != "":
+	case ghRepoSet:
+		repo = "unknown; an earlier command in the line sets GH_REPO"
+	case os.Getenv("GH_REPO") != "":
+		repo = os.Getenv("GH_REPO")
+	default:
+		repo = defaultRepo(dir)
+	}
+	return repo, number
+}
+
+func apiNumberOf(endpoint string) string {
+	if m := apiNumber.FindStringSubmatch(endpoint); m != nil {
+		return "#" + m[2]
+	}
+	return ""
+}
+
+func isDigits(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
+// defaultRepo is the repository gh picks from the remotes in dir: the one
+// saved by gh repo set-default, then the upstream, github and origin
+// remotes, in that order. It names where the repository came from.
+func defaultRepo(dir string) string {
+	cmd := exec.Command("git", "config", "--get-regexp", `^remote\..*\.gh-resolved$`)
+	cmd.Dir = dir
+	out, _ := cmd.Output()
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		key, value, ok := strings.Cut(line, " ")
+		if !ok {
+			continue
+		}
+		remote := strings.TrimSuffix(strings.TrimPrefix(key, "remote."), ".gh-resolved")
+		if value == "base" {
+			value = remoteRepo(dir, remote)
+		}
+		if value != "" {
+			return value + " (set with gh repo set-default)"
+		}
+	}
+	for _, remote := range []string{"upstream", "github", "origin"} {
+		if r := remoteRepo(dir, remote); r != "" {
+			return r + " (from the " + remote + " remote)"
+		}
+	}
+	return "unknown; gh picks it from the folder " + dir
+}
+
+// remoteRepo is the owner/name part of remote's URL in dir, or "".
+func remoteRepo(dir, remote string) string {
+	cmd := exec.Command("git", "remote", "get-url", remote)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	if m := remoteURL.FindStringSubmatch(strings.TrimSpace(string(out))); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+var apiBoolFlags = []string{"--paginate", "--include", "-i", "--silent", "--verbose", "--slurp"}
+
+// ghBoolFlags lists the flags without a value for each issue and pr write,
+// so the number after one isn't read as its value.
+var ghBoolFlags = map[string][]string{
+	"pr merge":         {"--admin", "--auto", "--delete-branch", "-d", "--disable-auto", "--merge", "-m", "--rebase", "-r", "--squash", "-s"},
+	"pr review":        {"--approve", "-a", "--comment", "-c", "--request-changes", "-r"},
+	"pr comment":       {"--edit-last", "--delete-last", "--create-if-none", "--editor", "-e", "--web", "-w", "--yes"},
+	"issue comment":    {"--edit-last", "--delete-last", "--create-if-none", "--editor", "-e", "--web", "-w", "--yes"},
+	"pr close":         {"--delete-branch", "-d"},
+	"pr edit":          {"--remove-milestone"},
+	"issue edit":       {"--remove-milestone"},
+	"pr update-branch": {"--rebase"},
+	"issue develop":    {"--checkout", "-c"},
+	"pr ready":         {"--undo"},
+	"issue delete":     {"--yes"},
 }
 
 // readOnly lists the gh commands that run without a prompt. Every other gh
@@ -689,16 +947,35 @@ func positionals(args []string, boolFlags ...string) []string {
 	return out
 }
 
-// ghPrompt describes one gh write: the command, then the title, labels and
-// full text that it sends.
-func (g *lineGuard) ghPrompt(c shellCommand, args []string, dir string) string {
-	lines := []string{"GitHub write: " + c.text}
+// ghPrompt describes one gh write: the action, the repository and the
+// number, then the title, labels and full text that it sends. Claude Code
+// shows the raw command under the prompt, so the prompt leaves it out.
+func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) string {
+	var lines []string
 	add := func(label string, values ...string) {
 		for _, v := range values {
 			lines = append(lines, label+": "+v)
 		}
 	}
-	addText := func(label, text string) {
+	action := "gh"
+	if len(args) > 0 && args[0] == "api" {
+		action = "gh api"
+	} else if len(args) > 0 {
+		action = "gh " + strings.Join(args[:min(2, len(args))], " ")
+	}
+	add("Action", action)
+	repo, number := ghTarget(args, repo, g.ghRepoSet, dir)
+	add("Repository", repo)
+	if number != "" {
+		add("Number", number)
+	}
+	// addText shows text in full, or one line when text is known exactly and
+	// matches a draft in chat.
+	addText := func(label, text string, known bool) {
+		if known && g.drafts.matches(text) {
+			add(label, "matches the draft shown in chat before your last message")
+			return
+		}
 		// The prompt shows a carriage return as a stray character.
 		text = strings.ReplaceAll(text, "\r\n", "\n")
 		lines = append(lines, label+":", strings.TrimRight(text, "\r\n"))
@@ -712,17 +989,19 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, dir string) string {
 			method = "POST"
 		}
 		add("Method", strings.ToUpper(method))
-		add("Endpoint", positionals(args[1:], "--paginate", "--include", "-i", "--silent", "--verbose", "--slurp")...)
+		add("Endpoint", positionals(args[1:], apiBoolFlags...)...)
 		for _, f := range fields {
 			k, v, _ := strings.Cut(f.value, "=")
 			if file, ok := strings.CutPrefix(v, "@"); ok && f.typed {
-				addText("Field "+k+" (from "+file+")", g.fileText(c, file, dir))
+				text, known := g.fileText(c, file, dir)
+				addText("Field "+k+" (from "+file+")", text, known)
 				continue
 			}
 			add("Field "+k, v)
 		}
 		if input != "" {
-			addText("Input ("+input+")", g.fileText(c, input, dir))
+			text, known := g.fileText(c, input, dir)
+			addText("Input ("+input+")", text, known)
 		}
 	case sub == "label create" || sub == "label edit":
 		add("Name", positionals(rest, "--force", "-f")...)
@@ -741,42 +1020,45 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, dir string) string {
 			bodyFlags = []string{"--comment", "-c", "--body", "-b"}
 		}
 		for _, b := range flagValues(rest, bodyFlags...) {
-			addText("Body", b)
+			addText("Body", b, g.literal(b).known)
 		}
 		for _, f := range flagValues(rest, "--body-file", "-F") {
-			addText("Body (from "+f+")", g.fileText(c, f, dir))
+			text, known := g.fileText(c, f, dir)
+			addText("Body (from "+f+")", text, known)
 		}
 	}
 	return strings.Join(lines, "\n")
 }
 
 // fileText is the text gh reads from file, or a line that says why the
-// prompt can't show it.
-func (g *lineGuard) fileText(c shellCommand, file, dir string) string {
+// prompt can't show it. known is false when the text is that line, or may
+// differ from what the shell sends.
+func (g *lineGuard) fileText(c shellCommand, file, dir string) (text string, known bool) {
 	if file == "-" {
 		if c.hasStdin {
-			return c.stdin
+			w := g.stdinText(c)
+			return c.stdin, w.known
 		}
-		return "(read from standard input, which the prompt can't show)"
+		return "(read from standard input, which the prompt can't show)", false
 	}
 	path, ok := resolvePath(dir, file, !g.ps)
 	if !ok {
-		return fmt.Sprintf("(guard can't find %s, because cygpath couldn't convert the path)", file)
+		return fmt.Sprintf("(guard can't find %s, because cygpath couldn't convert the path)", file), false
 	}
 	if w, ok := g.written[path]; ok {
 		if w.known {
-			return w.text
+			return w.text, true
 		}
-		return fmt.Sprintf("(an earlier command in the line writes %s, and the prompt can't show what it writes)", path)
+		return fmt.Sprintf("(an earlier command in the line writes %s, and the prompt can't show what it writes)", path), false
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Sprintf("(%s is missing)", path)
+		return fmt.Sprintf("(%s is missing)", path), false
 	}
 	if err != nil {
-		return fmt.Sprintf("(%s can't be read: %v)", path, err)
+		return fmt.Sprintf("(%s can't be read: %v)", path, err), false
 	}
-	return string(data)
+	return string(data), true
 }
 
 // gitPushArgs finds git push in words and returns the folder git runs in
@@ -804,8 +1086,8 @@ func gitPushArgs(words []string, dir string, posix bool) (string, []string, bool
 	return "", nil, false
 }
 
-// pushPrompt describes a git push: the remote, the branch and the commits
-// that the remote lacks.
+// pushPrompt describes a git push: the remote and its repository, the
+// branch and the commits that the remote lacks.
 func (g *lineGuard) pushPrompt(c shellCommand, dir string, args []string) string {
 	pos := positionals(args, "-u", "--set-upstream", "-f", "--force", "--force-with-lease", "--tags", "--all", "--dry-run", "-n", "--no-verify", "-q", "--quiet", "-v", "--verbose", "--follow-tags", "--delete", "-d", "--atomic", "--porcelain", "--progress", "--prune", "--mirror")
 	gitIn := func(args ...string) string {
@@ -828,7 +1110,11 @@ func (g *lineGuard) pushPrompt(c shellCommand, dir string, args []string) string
 	if len(refs) == 0 && branch != "" {
 		refs = []string{branch}
 	}
-	lines := []string{"GitHub write: " + c.text, "Remote: " + remote}
+	remoteLine := "Remote: " + remote
+	if r := remoteRepo(dir, remote); r != "" {
+		remoteLine += " (" + r + ")"
+	}
+	lines := []string{"Action: git push", remoteLine}
 	for _, ref := range refs {
 		src, dst, found := strings.Cut(strings.TrimPrefix(ref, "+"), ":")
 		if !found {

@@ -1,4 +1,5 @@
-GitHub write: gh issue create -t T -F -
+Action: gh issue create
+Repository: unknown; gh picks it from the folder <dir>
 Title: T
 Body (from -):
 From a here-string.

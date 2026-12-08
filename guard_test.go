@@ -145,6 +145,7 @@ func TestGuardAsksOnBadInput(t *testing.T) {
 var commitHash = regexp.MustCompile(`(?m)^[0-9a-f]{7,40} `)
 
 func TestGuardPromptText(t *testing.T) {
+	t.Setenv("GH_REPO", "")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "body.md"), []byte("Line one.\n\n- item\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -229,10 +230,74 @@ func TestGuardBodyFileSource(t *testing.T) {
 func TestGuardPromptDropsCarriageReturns(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "crlf.md"), "one\r\n\r\ntwo\r\n")
-	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue create -t T -F crlf.md", dir))
-	if got, want := askReason(t, stdout), "GitHub write: gh issue create -t T -F crlf.md\nTitle: T\nBody (from crlf.md):\none\n\ntwo"; got != want {
+	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh -R o/r issue create -t T -F crlf.md", dir))
+	if got, want := askReason(t, stdout), "Action: gh issue create\nRepository: o/r\nTitle: T\nBody (from crlf.md):\none\n\ntwo"; got != want {
 		t.Errorf("reason = %q, want %q", got, want)
 	}
+}
+
+func TestGuardTarget(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	dir := t.TempDir()
+	repo := gateRepo(t, "feat/x")
+	git(t, repo, "remote", "add", "origin", "git@github.com:own/app.git")
+	for _, tc := range []struct{ name, command, cwd, want string }{
+		{"repo flag", "gh --repo o/r issue close 5", dir, "Repository: o/r\nNumber: #5"},
+		{"short repo flag", "gh -Ro/r pr merge --squash 3", dir, "Repository: o/r\nNumber: #3"},
+		{"GH_REPO assignment", "GH_REPO=o/env gh issue comment 7 -b x", dir, "Repository: o/env\nNumber: #7"},
+		{"origin remote", "gh issue edit 2 --title y", repo, "Repository: own/app (from the origin remote)\nNumber: #2"},
+		{"api endpoint", "gh api --method POST repos/o/r/issues/47/dependencies/blocked_by -F issue_id=1", repo, "Repository: o/r\nNumber: #47"},
+		{"api placeholder", "gh api -X PATCH repos/{owner}/{repo}/pulls/9 -f state=closed", repo, "Repository: own/app (from the origin remote)\nNumber: #9"},
+		{"pr without number", "gh pr comment -b x", dir, "Number: the pull request for the current branch"},
+		{"unknown repository", "gh issue create -t T -b x", dir, "Repository: unknown; gh picks it from the folder " + dir},
+		{"literal endpoint beats GH_REPO", "GH_REPO=o/x gh api -X POST repos/a/b/issues", dir, "Repository: a/b\n"},
+		{"URL argument", "gh --repo o/r pr merge https://github.com/a/b/pull/3 --squash", repo, "Repository: a/b\nNumber: #3"},
+		{"number after a flag", "gh pr review --approve 3", dir, "Number: #3"},
+		{"number after an unknown flag", "gh pr comment --unknown 3", dir, "Number: unknown; guard can't tell which argument names it"},
+		{"URL after an unknown flag", "gh pr edit --unknown https://github.com/a/b/pull/3", repo, "Repository: unknown; guard can't tell which argument names it\nNumber: unknown"},
+		{"bare GH_REPO assignment", "GH_REPO=o/x; gh issue close 5", repo, "Repository: unknown; an earlier command in the line sets GH_REPO"},
+		{"GH_REPO set in eval", "eval 'export GH_REPO=o/x'; gh issue close 5", repo, "Repository: unknown; an earlier command in the line sets GH_REPO"},
+		{"export GH_REPO", "export GH_REPO=o/x; gh issue close 5", repo, "Repository: unknown; an earlier command in the line sets GH_REPO"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", tc.command, tc.cwd))
+			if reason := askReason(t, stdout); !strings.Contains(reason, tc.want) {
+				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
+			}
+		})
+	}
+	for _, command := range []string{"$env:GH_REPO = 'o/x'; gh issue close 5", "Set-Item Env:GH_REPO o/x; gh issue close 5"} {
+		t.Run("PowerShell "+command, func(t *testing.T) {
+			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "PowerShell", command, repo))
+			if want := "Repository: unknown; an earlier command in the line sets GH_REPO"; !strings.Contains(askReason(t, stdout), want) {
+				t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
+			}
+		})
+	}
+	fork := gateRepo(t, "main")
+	git(t, fork, "remote", "add", "origin", "https://github.com/me/app.git")
+	git(t, fork, "remote", "add", "upstream", "https://github.com/them/app.git")
+	for _, tc := range []struct{ name, setDefault, want string }{
+		{"upstream before origin", "", "Repository: them/app (from the upstream remote)"},
+		{"gh repo set-default", "origin", "Repository: me/app (set with gh repo set-default)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.setDefault != "" {
+				git(t, fork, "config", "remote."+tc.setDefault+".gh-resolved", "base")
+			}
+			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue close 1", fork))
+			if !strings.Contains(askReason(t, stdout), tc.want) {
+				t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), tc.want)
+			}
+		})
+	}
+	t.Run("GH_REPO environment variable", func(t *testing.T) {
+		t.Setenv("GH_REPO", "o/fromenv")
+		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue close 1", repo))
+		if want := "Repository: o/fromenv"; !strings.Contains(askReason(t, stdout), want) {
+			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
+		}
+	})
 }
 
 func TestGuardWithoutCygpath(t *testing.T) {
@@ -259,4 +324,114 @@ func TestSplitCommands(t *testing.T) {
 	if !slices.EqualFunc(got, want, slices.Equal) {
 		t.Errorf("words = %q, want %q", got, want)
 	}
+}
+
+func TestGuardBodyMatchesDraft(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	dir := t.TempDir()
+	body := "First line.\n\n- item"
+	writeFile(t, filepath.Join(dir, "body.md"), body+"\n")
+	user := func(origin any, content any) map[string]any {
+		m := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": content}}
+		if origin != nil {
+			m["origin"] = origin
+		}
+		return m
+	}
+	typed := user(map[string]string{"kind": "human"}, "looks good")
+	notification := user(map[string]string{"kind": "task-notification"}, "<task-notification>done</task-notification>")
+	interrupted := user(nil, []any{map[string]any{"type": "text", "text": "[Request interrupted by user]"}})
+	toolResult := user(nil, []any{map[string]any{"type": "tool_result", "content": "ok"}})
+	assistant := func(parts ...map[string]any) map[string]any {
+		return map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": parts}}
+	}
+	text := func(s string) map[string]any { return map[string]any{"type": "text", "text": s} }
+	fenced := func(s string) map[string]any { return text("Draft:\n\n```markdown\n" + s + "\n```\n\nApprove?") }
+	draft := assistant(fenced(body))
+	short := "Body (from body.md): matches the draft shown in chat before your last message"
+	full := "Body (from body.md):\n" + body
+	for _, tc := range []struct {
+		name     string
+		messages []map[string]any
+		want     string
+	}{
+		{"draft before a typed message", []map[string]any{draft, typed, toolResult}, short},
+		{"four-backtick fence", []map[string]any{assistant(text("````\n" + body + "\n````")), typed}, short},
+		{"draft in the same turn", []map[string]any{typed, draft, toolResult}, full},
+		{"tool result after the draft", []map[string]any{typed, draft, toolResult, toolResult}, full},
+		{"notification after the draft", []map[string]any{typed, draft, notification}, full},
+		{"interruption after the draft", []map[string]any{typed, draft, interrupted}, full},
+		{"typed message without an origin", []map[string]any{draft, user(nil, "looks good")}, full},
+		{"only in a thinking block", []map[string]any{assistant(map[string]any{"type": "thinking", "thinking": "```\n" + body + "\n```"}), typed}, full},
+		{"only in a tool input", []map[string]any{assistant(map[string]any{"type": "tool_use", "input": map[string]string{"command": "```\n" + body + "\n```"}}), typed}, full},
+		{"outside a code block", []map[string]any{assistant(text(body)), typed}, full},
+		{"one character differs", []map[string]any{assistant(fenced(strings.Replace(body, "First", "Frist", 1))), typed}, full},
+		{"indented fence inside a code block", []map[string]any{assistant(fenced(body + "\n    ```\nMore text.")), typed}, full},
+		{"part of a code block", []map[string]any{assistant(fenced(body + "\n\nMore text.")), typed}, full},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeJSONL(t, tc.messages...)
+			if got := draftReason(t, path, dir, "gh issue comment 4 --body-file body.md"); !strings.Contains(got, tc.want) {
+				t.Errorf("reason = %q, want it to contain %q", got, tc.want)
+			}
+		})
+	}
+	t.Run("golden", func(t *testing.T) {
+		got := draftReason(t, writeJSONL(t, draft, typed), dir, "gh issue comment 4 --body-file body.md")
+		assertGolden(t, "guard-draft-match", strings.ReplaceAll(filepath.ToSlash(got), filepath.ToSlash(dir), "<dir>"))
+	})
+	t.Run("placeholder text", func(t *testing.T) {
+		missing := "(" + filepath.Join(dir, "nope.md") + " is missing)"
+		got := draftReason(t, writeJSONL(t, assistant(fenced(missing)), typed), dir, "gh issue comment 4 --body-file nope.md")
+		if want := "Body (from nope.md):\n" + missing; !strings.Contains(got, want) {
+			t.Errorf("reason = %q, want it to contain %q", got, want)
+		}
+	})
+	t.Run("unquoted heredoc", func(t *testing.T) {
+		got := draftReason(t, writeJSONL(t, assistant(fenced("costs $X")), typed), dir, "gh issue comment 4 -F - <<EOF\ncosts $X\nEOF")
+		if want := "Body (from -):\ncosts $X"; !strings.Contains(got, want) {
+			t.Errorf("reason = %q, want it to contain %q", got, want)
+		}
+	})
+	for name, content := range map[string]string{"missing": "", "malformed": "{not json\n"} {
+		t.Run(name+" transcript", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			if content != "" {
+				writeFile(t, path, content)
+			}
+			if got := draftReason(t, path, dir, "gh issue comment 4 --body-file body.md"); !strings.Contains(got, full) {
+				t.Errorf("reason = %q, want it to contain %q", got, full)
+			}
+		})
+	}
+}
+
+// writeJSONL writes messages as a transcript and returns its path.
+func writeJSONL(t *testing.T, messages ...map[string]any) string {
+	t.Helper()
+	var lines []string
+	for _, m := range messages {
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(b))
+	}
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	writeFile(t, path, strings.Join(lines, "\n")+"\n")
+	return path
+}
+
+// draftReason runs guard on command in dir, with the transcript at path.
+func draftReason(t *testing.T, path, dir, command string) string {
+	t.Helper()
+	data, _ := json.Marshal(map[string]any{
+		"hook_event_name": "PreToolUse",
+		"tool_name":       "Bash",
+		"tool_input":      map[string]string{"command": command},
+		"cwd":             dir,
+		"transcript_path": path,
+	})
+	_, stdout, _ := runGuardInput(t, string(data))
+	return askReason(t, stdout)
 }

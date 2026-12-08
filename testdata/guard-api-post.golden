@@ -1,4 +1,5 @@
-GitHub write: gh api -X POST repos/o/r/issues --input input.json -f note=hi
+Action: gh api
+Repository: o/r
 Method: POST
 Endpoint: repos/o/r/issues
 Field note: hi

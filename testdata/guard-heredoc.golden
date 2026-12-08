@@ -1,9 +1,6 @@
-GitHub write: gh issue comment 4 --body "$(cat <<'EOF'
-First line.
-
-Second line.
-EOF
-)"
+Action: gh issue comment
+Repository: unknown; gh picks it from the folder <dir>
+Number: #4
 Body:
 First line.
 

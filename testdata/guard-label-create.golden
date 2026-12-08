@@ -1,4 +1,5 @@
-GitHub write: gh label create blocked --description "Waits on another issue" --color FF0000
+Action: gh label create
+Repository: unknown; gh picks it from the folder <dir>
 Name: blocked
 Description: Waits on another issue
 Color: FF0000
