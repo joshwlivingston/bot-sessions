@@ -249,6 +249,17 @@ func featuresOnly(issues []issue) []issue {
 	return kept
 }
 
+// command matches bot-sessions and its subcommands, including launch, which
+// older issue titles name.
+var command = regexp.MustCompile("`?bot-sessions(?: (?:add-ci|add-hook|check|doctor|end|guard|init|interrupt|launch|prune|review-gate|sessions|session|start|status|sync)\\b)?`?")
+
+// codeSpans wraps the commands in an issue's title in backticks.
+func codeSpans(title string) string {
+	return command.ReplaceAllStringFunc(title, func(m string) string {
+		return "`" + strings.Trim(m, "`") + "`"
+	})
+}
+
 // renderSection lists each issue once, grouped by label and sorted by number.
 func renderSection(heading, repoURL string, issues []issue) string {
 	byGroup := map[string][]issue{}
@@ -276,7 +287,7 @@ func renderSection(heading, repoURL string, issues []issue) string {
 		sort.Slice(list, func(i, j int) bool { return list[i].Number < list[j].Number })
 		fmt.Fprintf(&b, "\n### %s\n\n", h)
 		for _, is := range list {
-			fmt.Fprintf(&b, "- %s ([#%d](%s/issues/%d)).\n", is.Title, is.Number, strings.TrimSuffix(repoURL, "/"), is.Number)
+			fmt.Fprintf(&b, "- %s ([#%d](%s/issues/%d)).\n", codeSpans(is.Title), is.Number, strings.TrimSuffix(repoURL, "/"), is.Number)
 		}
 	}
 	return b.String()

@@ -70,6 +70,22 @@ func TestParseClosingIssues(t *testing.T) {
 	}
 }
 
+func TestCodeSpans(t *testing.T) {
+	tests := map[string]string{
+		"Adopt a repository with bot-sessions init":              "Adopt a repository with `bot-sessions init`",
+		"bot-sessions status lists an issue as ready":            "`bot-sessions status` lists an issue as ready",
+		"Track the sessions that bot-sessions starts":            "Track the sessions that `bot-sessions` starts",
+		"Warn when several bot-sessions binaries are on PATH":    "Warn when several `bot-sessions` binaries are on PATH",
+		"Already `bot-sessions sync` in backticks":               "Already `bot-sessions sync` in backticks",
+		"Start a session for every ready issue with one command": "Start a session for every ready issue with one command",
+	}
+	for in, want := range tests {
+		if got := codeSpans(in); got != want {
+			t.Errorf("codeSpans(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestRenderSection(t *testing.T) {
 	issues := []issue{
 		{Number: 92, Title: "Start a session for every ready issue", Labels: []string{"feat"}},
