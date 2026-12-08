@@ -350,6 +350,44 @@ func TestTermWidthWithoutTerminal(t *testing.T) {
 	}
 }
 
+func setTermWidth(t *testing.T, width int) {
+	t.Helper()
+	old := termWidth
+	termWidth = func(io.Writer) int { return width }
+	t.Cleanup(func() { termWidth = old })
+}
+
+// setWrapRepo leaves a 20-column title column at width 40.
+func setWrapRepo(t *testing.T) {
+	t.Helper()
+	newRepo(t)
+	long := issue(1)
+	long.Title = "Wrap titles at words in https://example.com/a-very-long-link for status"
+	parent := issue(2, subIssues(ref(3, "OPEN")))
+	parent.Title = "Parent heading with a long title"
+	child := issue(3, parentOf(2))
+	child.Title = "Nested sub-issue with a title that wraps"
+	setRepo(t, []ghIssue{long, parent, child}, nil)
+}
+
+func TestStatusWrapsLongTitles(t *testing.T) {
+	setWrapRepo(t)
+	setTermWidth(t, 40)
+	assertGolden(t, "status-wrapped", runStatusOK(t))
+}
+
+func TestStatusNarrowTerminalKeepsTitleOnOneRow(t *testing.T) {
+	setWrapRepo(t)
+	setTermWidth(t, 39)
+	out := runStatusOK(t)
+	if got, want := statusLine(t, out, 1), "#1 unplanned Wrap titles at words in https://example.com/a-very-long-link for status"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
+	}
+	if got, want := strings.Count(out, "\n"), 4; got != want {
+		t.Errorf("output has %d lines, want %d:\n%s", got, want, out)
+	}
+}
+
 func TestStatusMarkdownShowsFullTitles(t *testing.T) {
 	newRepo(t)
 	is := issue(2)

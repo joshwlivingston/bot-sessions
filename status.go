@@ -74,7 +74,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	if *md {
 		writeMarkdown(stdout, items)
 	} else {
-		writeStatus(stdout, items)
+		writeStatus(stdout, items, termWidth(stdout))
 	}
 	return 0
 }
@@ -120,7 +120,8 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 		// One write per frame keeps the screen from flickering.
 		var frame bytes.Buffer
 		fmt.Fprintf(&frame, "%sUpdated %s. Refreshes every %v. Press Ctrl+C to stop.\n\n", clearScreen, updated.Format("15:04:05"), interval)
-		writeStatus(&frame, items)
+		// The width is read for each frame, so the view follows a resized window.
+		writeStatus(&frame, items, termWidth(stdout))
 		if note != "" {
 			fmt.Fprintf(&frame, "\n%s\n", note)
 		}
@@ -852,9 +853,15 @@ var termWidth = func(w io.Writer) int {
 	return 0
 }
 
+// minTitleWidth is the narrowest title column worth wrapping into. Below it,
+// the title stays on one row and the terminal wraps it.
+const minTitleWidth = 20
+
 // writeStatus prints the number, the state and then the title, so the title
-// gets whatever width the row has left.
-func writeStatus(w io.Writer, items []*item) {
+// gets whatever width the row has left. With a known width, titles wrap at
+// words. Rows stay one column short of width, because some consoles add a
+// blank line after a row that fills the last column.
+func writeStatus(w io.Writer, items []*item, width int) {
 	gs := groups(items)
 	// text/tabwriter would align each group on its own, because the group
 	// headings end its column blocks.
@@ -865,15 +872,52 @@ func writeStatus(w io.Writer, items []*item) {
 			noteWidth = max(noteWidth, utf8.RuneCountInString(e.note()))
 		}
 	}
+	indent := 2 + numWidth + 2 + noteWidth + 2
+	titleWidth := width - 1 - indent
 	for _, g := range gs {
 		if len(g.entries) == 0 {
 			continue
 		}
 		fmt.Fprintln(w, g.title)
 		for _, e := range g.entries {
-			fmt.Fprintf(w, "  %s  %s  %s\n", pad(e.number(), numWidth), pad(e.note(), noteWidth), e.Title)
+			lines := []string{e.Title}
+			if width > 0 && titleWidth >= minTitleWidth {
+				lines = wrapTitle(e.Title, titleWidth)
+			}
+			fmt.Fprintf(w, "  %s  %s  %s\n", pad(e.number(), numWidth), pad(e.note(), noteWidth), lines[0])
+			for _, l := range lines[1:] {
+				fmt.Fprintf(w, "%s%s\n", strings.Repeat(" ", indent), l)
+			}
 		}
 	}
+}
+
+// wrapTitle splits title into lines of at most width runes, breaking at
+// spaces. A word longer than width is cut at width.
+func wrapTitle(title string, width int) []string {
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(title) {
+		for utf8.RuneCountInString(word) > width {
+			if line != "" {
+				lines = append(lines, line)
+				line = ""
+			}
+			r := []rune(word)
+			lines = append(lines, string(r[:width]))
+			word = string(r[width:])
+		}
+		switch {
+		case line == "":
+			line = word
+		case utf8.RuneCountInString(line)+1+utf8.RuneCountInString(word) <= width:
+			line += " " + word
+		default:
+			lines = append(lines, line)
+			line = word
+		}
+	}
+	return append(lines, line)
 }
 
 var markdownEscaper = strings.NewReplacer(
