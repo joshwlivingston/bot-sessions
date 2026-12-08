@@ -151,13 +151,15 @@ func TestStartCustomConfig(t *testing.T) {
 }
 
 func TestStartRejectsArguments(t *testing.T) {
-	const usage = "usage: bot-sessions start [-mode plan|execute] N...\n"
+	const usage = "usage: bot-sessions start [-mode plan|execute] [-yes] (-all | N...)\n"
 	tests := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"no numbers", nil, "bot-sessions start: name at least one issue number\n" + usage},
+		{"no numbers", nil, "bot-sessions start: name at least one issue number, or use -all\n" + usage},
+		{"-all with numbers", []string{"-all", "12"}, "bot-sessions start: -all can't be used with issue numbers\n" + usage},
+		{"-yes without -all", []string{"-yes", "12"}, "bot-sessions start: -yes needs -all\n" + usage},
 		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is not an issue number\n"},
 		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is not an issue number\n"},
 		{"unknown mode", []string{"-mode", "unknown", "12"}, "bot-sessions start: -mode is \"unknown\"; use plan or execute\n"},
@@ -496,5 +498,169 @@ func TestStartTmux(t *testing.T) {
 				t.Errorf("stdout = %q, want %q", stdout, want)
 			}
 		})
+	}
+}
+
+// setStartAllRepo makes GitHub list these issues for newStartRepo: #12 and
+// #14 are ready, #15 is blocked by #14, #16 is a parent of ready #17, and #18
+// has an open PR.
+func setStartAllRepo(t *testing.T) {
+	t.Helper()
+	setRepo(t, []ghIssue{
+		issue(12),
+		issue(14),
+		issue(15, blockedBy(ref(14, "OPEN"))),
+		issue(16, subIssues(ref(17, "OPEN"))),
+		issue(17, parentOf(16)),
+		issue(18),
+	}, []ghPR{{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(18, "OPEN")}}}})
+}
+
+func prompts(argvs [][]string) string {
+	var p []string
+	for _, argv := range argvs {
+		p = append(p, argv[len(argv)-1])
+	}
+	return strings.Join(p, ", ")
+}
+
+func TestStartAll(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	setStartAllRepo(t)
+	code, stdout, stderr := runStartCode("-all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "execute 12, plan 14, plan 17"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	repo := filepath.Base(dir)
+	want := "started " + repo + "/12 (execute): execute 12\nstarted " + repo + "/14 (plan): plan 14\nstarted " + repo + "/17 (plan): plan 17\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestStartAllSkipsRecordedSessions(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	setStartAllRepo(t)
+	addRecord(t, sessionRecord{Issue: 12, Mode: "plan", Worktree: worktreeOf(t, 12)})
+	addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, 14)})
+	code, stdout, stderr := runStartCode("-all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 17"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	const skip = " session; end it or run bot-sessions prune\n"
+	want := "skipping #12: it has a plan" + skip + "skipping #14: it has a plan" + skip + "started " + filepath.Base(dir) + "/17 (plan): plan 17\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestStartAllNothingReady(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	setRepo(t, []ghIssue{
+		issue(12, blockedBy(ref(14, "OPEN"))),
+		issue(14, blockedBy(refIn("o/other", 1, "OPEN"))),
+	}, nil)
+	code, stdout, stderr := runStartCode("-all")
+	if code != 0 || stdout != "no issue is ready\n" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, "no issue is ready\n")
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+}
+
+func TestStartAllWithMode(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	setStartAllRepo(t)
+	if code, _, stderr := runStartCode("-mode", "plan", "-all"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 12, plan 14, plan 17"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestStartAllMissingConfig(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "windows")
+	// No page: a call to GitHub fails the test.
+	setPages(t)
+	code, _, stderr := runStartCode("-all")
+	if want := "bot-sessions start: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+}
+
+func TestStartHelp(t *testing.T) {
+	code, stdout, stderr := runStartCode("-h")
+	if code != 0 || stdout != "" {
+		t.Fatalf("exit code = %d, stdout = %q, want 0 and none", code, stdout)
+	}
+	for _, want := range []string{startUsage + "\n", "  -all\n", "  -mode string\n", "  -yes\n"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+		}
+	}
+}
+
+func TestStartAllAsksAboveFive(t *testing.T) {
+	six := []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}
+	const list = "#12 execute\n#14 plan\n#15 plan\n#16 plan\n#17 plan\n#18 plan\n"
+	const question = "Start 6 sessions? [y/N] "
+	tests := []struct {
+		name, input string
+		args        []string
+		started     int
+		wantPrefix  string
+	}{
+		{"no", "n\n", []string{"-all"}, 0, list + question + "started no session\n"},
+		{"empty input", "", []string{"-all"}, 0, list + question + "started no session\n"},
+		{"yes", "y\n", []string{"-all"}, 6, list + question + "started "},
+		{"-yes", "", []string{"-yes", "-all"}, 6, "started "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			newStartRepo(t)
+			argvs := fakeStart(t, "windows")
+			setRepo(t, six, nil)
+			setStdin(t, tt.input)
+			code, stdout, stderr := runStartCode(tt.args...)
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if len(*argvs) != tt.started {
+				t.Errorf("started %d sessions, want %d", len(*argvs), tt.started)
+			}
+			if !strings.HasPrefix(stdout, tt.wantPrefix) {
+				t.Errorf("stdout = %q, want it to start with %q", stdout, tt.wantPrefix)
+			}
+			if tt.started == 0 && stdout != tt.wantPrefix {
+				t.Errorf("stdout = %q, want %q", stdout, tt.wantPrefix)
+			}
+		})
+	}
+}
+
+func TestStartAllFiveWithoutAsking(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	setRepo(t, []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17)}, nil)
+	setStdin(t, "")
+	code, stdout, stderr := runStartCode("-all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if len(*argvs) != 5 || strings.Contains(stdout, "[y/N]") {
+		t.Errorf("started %d sessions, stdout = %q, want 5 and no question", len(*argvs), stdout)
 	}
 }

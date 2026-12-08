@@ -70,6 +70,14 @@ Open a plan or execute session for each issue number:
 bot-sessions start N...
 ```
 
+Open a session for each issue that `bot-sessions status` lists under "Ready now":
+
+```sh
+bot-sessions start -all
+```
+
+`-all` skips an issue that already has a session. It asks before it opens more than 5 sessions, and `-yes` skips the question.
+
 Run `bot-sessions` to list every command.
 
 ## License

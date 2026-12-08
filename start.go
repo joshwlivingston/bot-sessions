@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -41,7 +43,10 @@ var (
 	selfPath = os.Executable
 )
 
-const startUsage = "usage: bot-sessions start [-mode plan|execute] N..."
+const startUsage = "usage: bot-sessions start [-mode plan|execute] [-yes] (-all | N...)"
+
+// askAbove is the most sessions that start -all opens without asking.
+const askAbove = 5
 
 type session struct {
 	issue int
@@ -58,6 +63,8 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("start", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	mode := flags.String("mode", "", "start every issue in this mode: plan or execute")
+	all := flags.Bool("all", false, "start every issue that bot-sessions status lists under \"Ready now\"")
+	yes := flags.Bool("yes", false, fmt.Sprintf("with -all, start more than %d sessions without asking", askAbove))
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, startUsage)
 		flags.PrintDefaults()
@@ -72,8 +79,16 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions start: -mode is %q; use plan or execute\n", *mode)
 		return 2
 	}
-	if flags.NArg() == 0 {
-		fmt.Fprintf(stderr, "bot-sessions start: name at least one issue number\n%s\n", startUsage)
+	if *yes && !*all {
+		fmt.Fprintf(stderr, "bot-sessions start: -yes needs -all\n%s\n", startUsage)
+		return 2
+	}
+	if *all && flags.NArg() > 0 {
+		fmt.Fprintf(stderr, "bot-sessions start: -all can't be used with issue numbers\n%s\n", startUsage)
+		return 2
+	}
+	if !*all && flags.NArg() == 0 {
+		fmt.Fprintf(stderr, "bot-sessions start: name at least one issue number, or use -all\n%s\n", startUsage)
 		return 2
 	}
 	var issues []int
@@ -96,24 +111,87 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 	if !preflight("start", stderr) {
 		return 1
 	}
-	if err := start(issues, *mode, stdout); err != nil {
+	var err error
+	if *all {
+		err = startAll(context.Background(), *mode, *yes, stdout)
+	} else {
+		err = start(issues, *mode, stdout)
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions start: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func start(issues []int, mode string, stdout io.Writer) (err error) {
+// startRoot returns the main worktree and its config.
+func startRoot() (string, Config, error) {
 	// Plan files are gitignored, so they live in the main worktree only.
 	worktrees, err := worktreePaths()
 	if err != nil {
-		return err
+		return "", Config{}, err
 	}
 	root := filepath.FromSlash(worktrees[0])
 	cfg, err := loadConfig(root)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%s is missing; run bot-sessions init", configFile)
+		return "", Config{}, fmt.Errorf("%s is missing; run bot-sessions init", configFile)
 	}
+	return root, cfg, err
+}
+
+// startAll starts every issue that bot-sessions status lists under "Ready
+// now". It skips an issue with a recorded session, including a plan session
+// that start N would replace, because -all only opens new sessions. It asks
+// before it opens more than askAbove sessions, unless yes is set.
+func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) error {
+	// The config check comes first, so a missing config fails before any
+	// call to GitHub.
+	root, cfg, err := startRoot()
+	if err != nil {
+		return err
+	}
+	items, err := status(ctx)
+	if err != nil {
+		return err
+	}
+	ready := readyNow(items)
+	if len(ready) == 0 {
+		fmt.Fprintln(stdout, "no issue is ready")
+		return nil
+	}
+	records, err := loadSessions()
+	if err != nil {
+		return err
+	}
+	var issues []int
+	for _, n := range ready {
+		if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == n }); i >= 0 {
+			fmt.Fprintf(stdout, "skipping #%d: it has a %s session; end it or run bot-sessions prune\n", n, records[i].Mode)
+			continue
+		}
+		issues = append(issues, n)
+	}
+	if len(issues) == 0 {
+		return nil
+	}
+	if len(issues) > askAbove && !yes {
+		sessions, err := plannedSessions(root, cfg, issues, mode)
+		if err != nil {
+			return err
+		}
+		for _, s := range sessions {
+			fmt.Fprintf(stdout, "#%d %s\n", s.issue, s.mode)
+		}
+		if !newConfirm(stdin, stdout)(fmt.Sprintf("Start %d sessions?", len(sessions))) {
+			fmt.Fprintln(stdout, "started no session")
+			return nil
+		}
+	}
+	return start(issues, mode, stdout)
+}
+
+func start(issues []int, mode string, stdout io.Writer) (err error) {
+	root, cfg, err := startRoot()
 	if err != nil {
 		return err
 	}
