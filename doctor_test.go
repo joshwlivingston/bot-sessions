@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -120,5 +122,49 @@ func TestDoctorOutsideRepository(t *testing.T) {
 	}
 	if want := "roborev (used by start): roborev 1.0, outside a Git repository\n"; !strings.Contains(stdout, want) {
 		t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+	}
+}
+
+func TestBinariesOnPath(t *testing.T) {
+	name := "bot-sessions"
+	file := name
+	if runtime.GOOS == "windows" {
+		file += ".exe"
+	}
+	first, second, empty := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, dir := range []string{first, second} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte("binary"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", strings.Join([]string{empty, second, "", first, second}, string(os.PathListSeparator)))
+	got := binariesOnPath(name)
+	want := []string{filepath.Join(second, file), filepath.Join(first, file)}
+	if !slices.Equal(got, want) {
+		t.Errorf("binariesOnPath = %q, want %q", got, want)
+	}
+}
+
+func TestDoctorWarnsAboutSeveralBinaries(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "linux")
+	runTool = fakeVersions
+	pathBinaries = func(string) []string {
+		return []string{"/home/me/go/bin/bot-sessions", "/home/me/.local/bin/bot-sessions"}
+	}
+	code, stdout, stderr := runDoctorCode(t)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
+	}
+	assertGolden(t, "doctor-several-binaries", stdout)
+}
+
+func TestDoctorOneBinary(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "linux")
+	runTool = fakeVersions
+	code, stdout, _ := runDoctorCode(t)
+	if code != 0 || strings.Contains(stdout, "binaries on PATH") {
+		t.Errorf("exit code = %d, stdout = %q; want 0 and no warning about binaries", code, stdout)
 	}
 }

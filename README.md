@@ -40,6 +40,12 @@ $env:BOT_SESSIONS_VERSION='v0.1.0-alpha'; irm https://raw.githubusercontent.com/
 
 The variable stays set in that PowerShell window. Before you install the newest stable release in the same window, run `Remove-Item Env:BOT_SESSIONS_VERSION`.
 
+To install the newest code on `main`, use Go:
+
+```sh
+go install github.com/joshwlivingston/bot-sessions@main
+```
+
 Check for missing tools:
 
 ```sh
