@@ -217,8 +217,7 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 		if isGh && !isReadOnly(args) {
 			parts = append(parts, g.ghPrompt(c, args, repo, dir))
 		}
-		// export GH_REPO=x, a bare assignment and $env:GH_REPO last for the
-		// rest of the line. An assignment before gh lasts for that command.
+		// An assignment before gh lasts for that command only.
 		if !isGh && setsGhRepo(c.words) {
 			g.ghRepoSet = true
 		}
@@ -249,25 +248,10 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 	return strings.Join(parts, "\n\n")
 }
 
-// setsGhRepo reports whether words set GH_REPO for the rest of the line:
-// export GH_REPO=x, a command made only of assignments, or a PowerShell
-// $env:GH_REPO assignment.
+// setsGhRepo reports whether words may set GH_REPO for the rest of the
+// line. Any mention counts, because a shell has many ways to set it.
 func setsGhRepo(words []string) bool {
-	if len(words) == 0 {
-		return false
-	}
-	isAssignment := func(w string) bool {
-		k, _, ok := strings.Cut(w, "=")
-		return ok && k != "" && !strings.ContainsAny(k, " -/$")
-	}
-	ghRepo := func(w string) bool { return strings.HasPrefix(w, "GH_REPO=") }
-	switch {
-	case strings.HasPrefix(strings.ToLower(words[0]), "$env:gh_repo"):
-		return true
-	case words[0] == "export":
-		return slices.ContainsFunc(words[1:], ghRepo)
-	}
-	return !slices.ContainsFunc(words, func(w string) bool { return !isAssignment(w) }) && slices.ContainsFunc(words, ghRepo)
+	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(strings.ToUpper(w), "GH_REPO") })
 }
 
 // lineGuard holds what guard learns while it walks one command line.

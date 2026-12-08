@@ -256,9 +256,8 @@ func TestGuardTarget(t *testing.T) {
 		{"number after an unknown flag", "gh pr comment --unknown 3", dir, "Number: unknown; guard can't tell which argument names it"},
 		{"URL after an unknown flag", "gh pr edit --unknown https://github.com/a/b/pull/3", repo, "Repository: unknown; guard can't tell which argument names it\nNumber: unknown"},
 		{"bare GH_REPO assignment", "GH_REPO=o/x; gh issue close 5", repo, "Repository: unknown; an earlier command in the line sets GH_REPO"},
-		{"GH_REPO read", "echo $GH_REPO; gh issue close 5", repo, "Repository: own/app (from the origin remote)"},
-		{"GH_REPO for another command", "GH_REPO=o/x env; gh issue close 5", repo, "Repository: own/app (from the origin remote)"},
-		{"export GH_REPO","export GH_REPO=o/x; gh issue close 5", repo, "Repository: unknown; an earlier command in the line sets GH_REPO"},
+		{"GH_REPO set in eval", "eval 'export GH_REPO=o/x'; gh issue close 5", repo, "Repository: unknown; an earlier command in the line sets GH_REPO"},
+		{"export GH_REPO", "export GH_REPO=o/x; gh issue close 5", repo, "Repository: unknown; an earlier command in the line sets GH_REPO"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", tc.command, tc.cwd))
@@ -267,12 +266,14 @@ func TestGuardTarget(t *testing.T) {
 			}
 		})
 	}
-	t.Run("PowerShell sets GH_REPO", func(t *testing.T) {
-		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "PowerShell", "$env:GH_REPO = 'o/x'; gh issue close 5", repo))
-		if want := "Repository: unknown; an earlier command in the line sets GH_REPO"; !strings.Contains(askReason(t, stdout), want) {
-			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
-		}
-	})
+	for _, command := range []string{"$env:GH_REPO = 'o/x'; gh issue close 5", "Set-Item Env:GH_REPO o/x; gh issue close 5"} {
+		t.Run("PowerShell "+command, func(t *testing.T) {
+			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "PowerShell", command, repo))
+			if want := "Repository: unknown; an earlier command in the line sets GH_REPO"; !strings.Contains(askReason(t, stdout), want) {
+				t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
+			}
+		})
+	}
 	fork := gateRepo(t, "main")
 	git(t, fork, "remote", "add", "origin", "https://github.com/me/app.git")
 	git(t, fork, "remote", "add", "upstream", "https://github.com/them/app.git")
@@ -366,7 +367,7 @@ func TestGuardBodyMatchesDraft(t *testing.T) {
 		{"outside a code block", []map[string]any{assistant(text(body)), typed}, full},
 		{"one character differs", []map[string]any{assistant(fenced(strings.Replace(body, "First", "Frist", 1))), typed}, full},
 		{"indented fence inside a code block", []map[string]any{assistant(fenced(body + "\n    ```\nMore text.")), typed}, full},
-		{"part of a code block",[]map[string]any{assistant(fenced(body + "\n\nMore text.")), typed}, full},
+		{"part of a code block", []map[string]any{assistant(fenced(body + "\n\nMore text.")), typed}, full},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeJSONL(t, tc.messages...)
