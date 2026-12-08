@@ -26,9 +26,11 @@ jobs:
           for tag in "$GITHUB_REF_NAME" $(gh release list --limit 1000 --json tagName --jq '.[].tagName'); do
             git show "$tag:rules.md" > "rules/$tag.md"
           done
+      - name: Write the tag's CHANGELOG.md section as the release notes
+        run: go run ./internal/cmd/changelog notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
       - uses: goreleaser/goreleaser-action@v7
         with:
           version: "~> v2"
-          args: release --clean
+          args: release --clean --release-notes ${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
