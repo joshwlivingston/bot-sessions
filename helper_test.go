@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"testing"
 	"time"
 )
@@ -59,6 +60,51 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Fprintf(f, "%s %s\n", level, os.Getenv("BOT_SESSIONS_LEVEL_"+level))
 		f.Close()
+	case "interruptible":
+		// On Ctrl+C, write the file that BOT_SESSIONS_MARKER names and exit.
+		got := make(chan os.Signal, 1)
+		signal.Notify(got, os.Interrupt)
+		allowCtrlC()
+		fmt.Println("ready")
+		<-got
+		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_MARKER"), nil, 0o644); err != nil {
+			os.Exit(1)
+		}
+	case "deaf":
+		// Append a line to the file that BOT_SESSIONS_MARKER names for each
+		// Ctrl+C, and keep running.
+		got := make(chan os.Signal, 1)
+		signal.Notify(got, os.Interrupt)
+		allowCtrlC()
+		fmt.Println("ready")
+		for range got {
+			f, err := os.OpenFile(os.Getenv("BOT_SESSIONS_MARKER"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+			if err != nil {
+				os.Exit(1)
+			}
+			fmt.Fprintln(f, "interrupted")
+			f.Close()
+		}
+	case "deaf-parent":
+		// Start a deaf child on this console, print its PID and exit on
+		// Ctrl+C.
+		child := helperCommand("deaf")
+		out, err := child.StdoutPipe()
+		if err == nil {
+			err = child.Start()
+		}
+		if err == nil {
+			_, err = out.Read(make([]byte, 5))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		got := make(chan os.Signal, 1)
+		signal.Notify(got, os.Interrupt)
+		allowCtrlC()
+		fmt.Println(child.Process.Pid)
+		<-got
 	case "lock":
 		if _, busy, err := tryLock(os.Args[1]); err != nil || busy {
 			fmt.Fprintln(os.Stderr, "lock:", busy, err)
