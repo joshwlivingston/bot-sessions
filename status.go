@@ -293,6 +293,11 @@ type ghIssue struct {
 	Parent    *issueRef `json:"parent"`
 	BlockedBy refList   `json:"blockedBy"`
 	SubIssues refList   `json:"subIssues"`
+	Labels    struct {
+		Nodes []struct {
+			Name string `json:"name"`
+		} `json:"nodes"`
+	} `json:"labels"`
 }
 
 type ghPR struct {
@@ -336,6 +341,7 @@ const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
         parent { ` + refFields + ` }
         blockedBy(first: 50) { nodes { ` + refFields + ` } }
         subIssues(first: 100) { nodes { ` + refFields + ` } }
+        labels(first: 20, orderBy: {field: NAME, direction: ASC}) { nodes { name } }
       }
     }
     pullRequests(states: OPEN, first: 100) {
@@ -837,6 +843,14 @@ func (e entry) note() string {
 	return e.state
 }
 
+func (e entry) labels() []string {
+	var names []string
+	for _, l := range e.Labels.Nodes {
+		names = append(names, l.Name)
+	}
+	return names
+}
+
 func (e entry) number() string {
 	if e.nested {
 		return "  #" + strconv.Itoa(e.Number)
@@ -861,29 +875,40 @@ const minTitleWidth = 20
 // long list of blockers then wraps instead of pushing the titles to wrap.
 const wrapNoteWidth = 20
 
-// writeStatus prints the number, the state and then the title. Rows wrap
-// only when they don't fit the terminal: the state column narrows first, and
-// then each state and title wraps at spaces onto lines under its column.
-// Rows stay one column short of width, because some consoles add a blank
-// line after a row that fills the last column.
+// writeStatus prints the number, the state, the labels and then the title.
+// Rows wrap only when they don't fit the terminal: the state column narrows
+// first, the labels go one per line, and then each state and title wraps at
+// spaces onto lines under its column. Rows stay one column short of width,
+// because some consoles add a blank line after a row that fills the last
+// column.
 func writeStatus(w io.Writer, items []*item, width int) {
 	gs := groups(items)
 	// text/tabwriter would align each group on its own, because the group
 	// headings end its column blocks.
-	numWidth, noteWidth, longest := 0, 0, 0
+	numWidth, noteWidth, labelWidth, longestLabel, longest := 0, 0, 0, 0, 0
 	for _, g := range gs {
 		for _, e := range g.entries {
 			numWidth = max(numWidth, len(e.number()))
 			noteWidth = max(noteWidth, utf8.RuneCountInString(e.note()))
+			labelWidth = max(labelWidth, utf8.RuneCountInString(strings.Join(e.labels(), ", ")))
+			for _, l := range e.labels() {
+				longestLabel = max(longestLabel, utf8.RuneCountInString(l))
+			}
 			longest = max(longest, utf8.RuneCountInString(e.Title))
 		}
 	}
-	titleWidth := func(noteWidth int) int { return width - 1 - (2 + numWidth + 2 + noteWidth + 2) }
+	titleWidth := func(noteWidth, labelWidth int) int {
+		used := 2 + numWidth + 2 + noteWidth + 2
+		if labelWidth > 0 {
+			used += labelWidth + 2
+		}
+		return width - 1 - used
+	}
 	wrap := false
-	if width > 0 && titleWidth(noteWidth) < longest {
+	if width > 0 && titleWidth(noteWidth, labelWidth) < longest {
 		narrow := min(noteWidth, wrapNoteWidth)
-		if wrap = titleWidth(narrow) >= minTitleWidth; wrap {
-			noteWidth = narrow
+		if wrap = titleWidth(narrow, longestLabel) >= minTitleWidth; wrap {
+			noteWidth, labelWidth = narrow, longestLabel
 		}
 	}
 	for _, g := range gs {
@@ -892,26 +917,31 @@ func writeStatus(w io.Writer, items []*item, width int) {
 		}
 		fmt.Fprintln(w, g.title)
 		for _, e := range g.entries {
-			notes, titles := []string{e.note()}, []string{e.Title}
+			notes, labels, titles := []string{e.note()}, []string{strings.Join(e.labels(), ", ")}, []string{e.Title}
 			if wrap {
-				notes, titles = wrapTitle(e.note(), noteWidth), wrapTitle(e.Title, titleWidth(noteWidth))
+				notes, labels, titles = wrapTitle(e.note(), noteWidth), e.labels(), wrapTitle(e.Title, titleWidth(noteWidth, labelWidth))
 			}
-			for i := range max(len(notes), len(titles)) {
-				num, note, title := "", "", ""
+			for i := range max(len(notes), len(labels), len(titles)) {
+				num := ""
 				if i == 0 {
 					num = e.number()
 				}
-				if i < len(notes) {
-					note = notes[i]
+				row := "  " + pad(num, numWidth) + "  " + pad(cell(notes, i), noteWidth) + "  "
+				if labelWidth > 0 {
+					row += pad(cell(labels, i), labelWidth) + "  "
 				}
-				if i < len(titles) {
-					title = titles[i]
-				}
-				line := fmt.Sprintf("  %s  %s  %s", pad(num, numWidth), pad(note, noteWidth), title)
-				fmt.Fprintln(w, strings.TrimRight(line, " "))
+				fmt.Fprintln(w, strings.TrimRight(row+cell(titles, i), " "))
 			}
 		}
 	}
+}
+
+// cell returns line i of a wrapped column, or "" below its last line.
+func cell(lines []string, i int) string {
+	if i < len(lines) {
+		return lines[i]
+	}
+	return ""
 }
 
 // wrapTitle splits title into lines of at most width runes, breaking at

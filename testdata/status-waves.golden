@@ -1,24 +1,24 @@
 Executing
-  #6     PR #30              Issue 6
+  #6     PR #30              bug               Issue 6
 Ready now
-  #1     unplanned           Issue 1
-  #15                        Issue 15
-    #16  unplanned           Issue 16
+  #1     unplanned           bug, docs         Issue 1
+  #15                        feat              Issue 15
+    #16  unplanned                             Issue 16
 After wave 1
-  #2     blocked by #1       Issue 2
-  #4     blocked by #1       Issue 4
-  #5     blocked by #6       Issue 5
-  #10                        Issue 10
-    #11  blocked by #1       Issue 11
+  #2     blocked by #1                         Issue 2
+  #4     blocked by #1                         Issue 4
+  #5     blocked by #6                         Issue 5
+  #10                                          Issue 10
+    #11  blocked by #1                         Issue 11
 After wave 2
-  #3     blocked by #2       Issue 3
-  #10                        Issue 10
-    #12  blocked by #1, #11  Issue 12
+  #3     blocked by #2                         Issue 3
+  #10                                          Issue 10
+    #12  blocked by #1, #11                    Issue 12
 After wave 3
-  #14    blocked by #10      Issue 14
+  #14    blocked by #10                        Issue 14
 Waiting
-  #17    waits on #15        Issue 17
-  #20    waits on #21        Issue 20
-  #21    waits on #20        Issue 21
-  #22    waits on #21        Issue 22
-  #23    waits on x/y#3      Issue 23
+  #17    waits on #15                          Issue 17
+  #20    waits on #21                          Issue 20
+  #21    waits on #20                          Issue 21
+  #22    waits on #21                          Issue 22
+  #23    waits on x/y#3      good first issue  Issue 23
