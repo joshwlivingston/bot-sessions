@@ -248,7 +248,7 @@ Rules for this repository go here.
 
 Only the release pull request changes `CHANGELOG.md`. Feature branches leave it as it is.
 
-1. Create the release branch from `origin/main`: `git switch -c chore/release-<tag> origin/main`.
+1. Fetch `main` and the tags with `git fetch --tags origin`. Then create the release branch with `git switch -c chore/release-<tag> origin/main`.
 2. Run `go run ./internal/cmd/changelog cut <tag>`. It replaces the `Unreleased` section with a `<tag>` section that lists the issues closed by the pull requests merged since the previous tag. Read the diff.
 3. Commit `CHANGELOG.md`, open the pull request and squash-merge it. If `main` moves before the merge, rebase the branch and run `cut` again.
-4. Tag the squash commit with `git tag <tag> <sha>` and push the tag with `git push origin <tag>`. The release workflow publishes the tag's `CHANGELOG.md` section as the release notes, and it fails when the section is missing.
+4. Run `git fetch origin` and find the squash commit's sha with `git log -1 --format=%H origin/main`. Tag it with `git tag <tag> <sha>` and push the tag with `git push origin <tag>`. The release workflow publishes the tag's `CHANGELOG.md` section as the release notes, and it fails when the section is missing.
