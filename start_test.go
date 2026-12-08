@@ -26,7 +26,7 @@ func fakeStart(t *testing.T, system string) *[][]string {
 	writeRoborevHook(t, ".git/hooks")
 	goos = system
 	lookPath = func(file string) (string, error) { return file, nil }
-	runTool = func(name string, args ...string) (string, error) { return "", nil }
+	runTool = fakeVersions
 	hasTmuxSession = func() bool { return false }
 	startCommand = func(argv []string) error {
 		argvs = append(argvs, argv)

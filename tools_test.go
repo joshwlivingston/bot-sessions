@@ -49,9 +49,7 @@ func TestStartReportsEveryProblem(t *testing.T) {
 	if err := os.Remove(filepath.Join(".git", "hooks", "post-commit")); err != nil {
 		t.Fatal(err)
 	}
-	runTool = func(name string, args ...string) (string, error) {
-		return "", errors.New("exit status 1")
-	}
+	runTool = ghSignedOut
 	code, stdout, stderr := runStartCode("12")
 	want := "bot-sessions start: gh is signed out; run: gh auth login\n" +
 		"bot-sessions start: roborev does not review this repository; run: roborev init\n"
