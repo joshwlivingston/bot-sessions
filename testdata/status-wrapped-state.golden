@@ -5,5 +5,5 @@ Ready now
   #4  unplanned             Issue 4
   #5  unplanned             Issue 5
 After wave 1
-  #9  blocked by #1, #2,    Run each session detached in a terminal
-      #3, #4, #5            multiplexer and read session state from it
+  #9  blocked by #1, #2,    Run each session detached in a terminal multiplexer and read session
+      #3, #4, #5            state from it

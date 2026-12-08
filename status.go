@@ -857,34 +857,34 @@ var termWidth = func(w io.Writer) int {
 // the title stays on one row and the terminal wraps it.
 const minTitleWidth = 20
 
-// maxTitleWidth keeps a long title growing down instead of across a wide
-// terminal.
-const maxTitleWidth = 50
+// wrapNoteWidth is the state column's width when titles need more room. A
+// long list of blockers then wraps instead of pushing the titles to wrap.
+const wrapNoteWidth = 20
 
-// maxNoteWidth keeps a long list of blockers growing down instead of
-// pushing the title across the terminal.
-const maxNoteWidth = 20
-
-// writeStatus prints the number, the state and then the title. With a known
-// width, the state and the title wrap at spaces onto lines under their
-// columns. Rows stay one column short of width, because some consoles add a
-// blank line after a row that fills the last column.
+// writeStatus prints the number, the state and then the title. Rows wrap
+// only when they don't fit the terminal: the state column narrows first, and
+// then each state and title wraps at spaces onto lines under its column.
+// Rows stay one column short of width, because some consoles add a blank
+// line after a row that fills the last column.
 func writeStatus(w io.Writer, items []*item, width int) {
 	gs := groups(items)
 	// text/tabwriter would align each group on its own, because the group
 	// headings end its column blocks.
-	numWidth, noteWidth := 0, 0
+	numWidth, noteWidth, longest := 0, 0, 0
 	for _, g := range gs {
 		for _, e := range g.entries {
 			numWidth = max(numWidth, len(e.number()))
 			noteWidth = max(noteWidth, utf8.RuneCountInString(e.note()))
+			longest = max(longest, utf8.RuneCountInString(e.Title))
 		}
 	}
-	wrapNote := min(noteWidth, maxNoteWidth)
-	titleWidth := min(width-1-(2+numWidth+2+wrapNote+2), maxTitleWidth)
-	wrap := width > 0 && titleWidth >= minTitleWidth
-	if wrap {
-		noteWidth = wrapNote
+	titleWidth := func(noteWidth int) int { return width - 1 - (2 + numWidth + 2 + noteWidth + 2) }
+	wrap := false
+	if width > 0 && titleWidth(noteWidth) < longest {
+		narrow := min(noteWidth, wrapNoteWidth)
+		if wrap = titleWidth(narrow) >= minTitleWidth; wrap {
+			noteWidth = narrow
+		}
 	}
 	for _, g := range gs {
 		if len(g.entries) == 0 {
@@ -894,7 +894,7 @@ func writeStatus(w io.Writer, items []*item, width int) {
 		for _, e := range g.entries {
 			notes, titles := []string{e.note()}, []string{e.Title}
 			if wrap {
-				notes, titles = wrapTitle(e.note(), noteWidth), wrapTitle(e.Title, titleWidth)
+				notes, titles = wrapTitle(e.note(), noteWidth), wrapTitle(e.Title, titleWidth(noteWidth))
 			}
 			for i := range max(len(notes), len(titles)) {
 				num, note, title := "", "", ""

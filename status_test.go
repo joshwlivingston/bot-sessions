@@ -376,19 +376,37 @@ func TestStatusWrapsLongTitles(t *testing.T) {
 	assertGolden(t, "status-wrapped", runStatusOK(t))
 }
 
-func TestStatusWideTerminalWrapsTitlesAtMaxWidth(t *testing.T) {
+func TestStatusWideTerminalKeepsRowsWhole(t *testing.T) {
 	setWrapRepo(t)
 	setTermWidth(t, 200)
 	assertGolden(t, "status-wrapped-wide", runStatusOK(t))
 }
 
-func TestStatusWrapsLongStates(t *testing.T) {
+// setLongStateRepo gives #9 a 29-column state and an 82-column title.
+func setLongStateRepo(t *testing.T) {
+	t.Helper()
 	newRepo(t)
 	blocked := issue(9, blockedBy(ref(1, "OPEN"), ref(2, "OPEN"), ref(3, "OPEN"), ref(4, "OPEN"), ref(5, "OPEN")))
 	blocked.Title = "Run each session detached in a terminal multiplexer and read session state from it"
 	setRepo(t, []ghIssue{issue(1), issue(2), issue(3), issue(4), issue(5), blocked}, nil)
-	setTermWidth(t, 120)
+}
+
+func TestStatusWrapsLongStates(t *testing.T) {
+	setLongStateRepo(t)
+	setTermWidth(t, 100)
 	assertGolden(t, "status-wrapped-state", runStatusOK(t))
+}
+
+func TestStatusKeepsLongStateWholeWhenRowsFit(t *testing.T) {
+	setLongStateRepo(t)
+	setTermWidth(t, 120)
+	out := runStatusOK(t)
+	if got, want := statusLine(t, out, 9), "#9 blocked by #1, #2, #3, #4, #5 Run each session detached in a terminal multiplexer and read session state from it"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
+	}
+	if got, want := strings.Count(out, "\n"), 8; got != want {
+		t.Errorf("output has %d lines, want %d:\n%s", got, want, out)
+	}
 }
 
 func TestStatusNarrowTerminalKeepsTitleOnOneRow(t *testing.T) {
