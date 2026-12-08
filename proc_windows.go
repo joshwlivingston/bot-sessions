@@ -83,19 +83,20 @@ func killTree(pid int, started time.Time) error {
 		if interrupt(pid) == nil && waitDead(pid, started) == nil {
 			var errs []error
 			for c, created := range children {
-				errs = append(errs, forceTree(c, created))
+				errs = append(errs, force(c, created, "/T"))
 			}
 			return errors.Join(errs...)
 		}
 	}
-	return forceTree(pid, started)
+	return force(pid, started, "/T")
 }
 
-func forceTree(pid int, started time.Time) error {
+func force(pid int, started time.Time, flags ...string) error {
 	if !processAlive(pid, started) {
 		return nil
 	}
-	out, err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).CombinedOutput()
+	args := append(flags, "/F", "/PID", strconv.Itoa(pid))
+	out, err := exec.Command("taskkill", args...).CombinedOutput()
 	if err != nil && processAlive(pid, started) {
 		return &killError{pid, err, string(out)}
 	}
@@ -116,7 +117,13 @@ func descendants(pid int) map[int]time.Time {
 	for err := syscall.Process32First(snap, &e); err == nil; err = syscall.Process32Next(snap, &e) {
 		children[int(e.ParentProcessID)] = append(children[int(e.ParentProcessID)], int(e.ProcessID))
 	}
-	root, ok := processCreated(pid)
+	return walkTree(pid, children, processCreated)
+}
+
+// walkTree lists pid's descendants in children, keeping a child only if
+// created reports it and it was created at or after its parent.
+func walkTree(pid int, children map[int][]int, created func(int) (time.Time, bool)) map[int]time.Time {
+	root, ok := created(pid)
 	if !ok {
 		return nil
 	}
@@ -124,12 +131,12 @@ func descendants(pid int) map[int]time.Time {
 	var walk func(parent int, parentCreated time.Time)
 	walk = func(parent int, parentCreated time.Time) {
 		for _, c := range children[parent] {
-			created, ok := processCreated(c)
-			if _, seen := found[c]; seen || c == pid || !ok || created.Before(parentCreated) {
+			t, ok := created(c)
+			if _, seen := found[c]; seen || c == pid || !ok || t.Before(parentCreated) {
 				continue
 			}
-			found[c] = created
-			walk(c, created)
+			found[c] = t
+			walk(c, t)
 		}
 	}
 	walk(pid, root)

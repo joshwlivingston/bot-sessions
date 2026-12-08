@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -97,7 +98,7 @@ func TestKillTreeEndsChildrenAfterCleanExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { forceTree(child, time.Time{}) })
+	t.Cleanup(func() { force(child, time.Time{}, "/T") })
 	if err := killTree(pid, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
@@ -138,5 +139,21 @@ func TestKillTreeSkipsInterruptOnOwnConsole(t *testing.T) {
 	}
 	if calls != 0 {
 		t.Errorf("interrupt ran %d times, want 0", calls)
+	}
+}
+
+func TestWalkTreeSkipsOrphansOfReusedPIDs(t *testing.T) {
+	base := time.Now()
+	at := func(s int) time.Time { return base.Add(time.Duration(s) * time.Second) }
+	// 3 outlived an earlier holder of PID 1, and 4 is its child.
+	times := map[int]time.Time{1: at(10), 2: at(11), 3: at(5), 4: at(12), 5: at(13)}
+	children := map[int][]int{1: {2, 3}, 2: {5}, 3: {4}}
+	got := walkTree(1, children, func(pid int) (time.Time, bool) {
+		c, ok := times[pid]
+		return c, ok
+	})
+	want := map[int]time.Time{2: at(11), 5: at(13)}
+	if !maps.Equal(got, want) {
+		t.Errorf("walkTree = %v, want %v", got, want)
 	}
 }
