@@ -704,7 +704,6 @@ func ghArgs(words []string) (args []string, repo string, ok bool) {
 var (
 	apiRepo   = regexp.MustCompile(`^/?repos/([^/{}]+/[^/{}]+)(/|$)`)
 	apiNumber = regexp.MustCompile(`/(issues|pulls)/(\d+)(/|$)`)
-	remoteURL = regexp.MustCompile(`[:/]([^/:]+/[^/:]+?)(\.git)?/?$`)
 	itemURL   = regexp.MustCompile(`^https?://[^/]+/([^/]+/[^/]+)/(issues|pull)/(\d+)`)
 )
 
@@ -795,20 +794,6 @@ func defaultRepo(dir string) string {
 		}
 	}
 	return "unknown; gh picks it from the folder " + dir
-}
-
-// remoteRepo is the owner/name part of remote's URL in dir, or "".
-func remoteRepo(dir, remote string) string {
-	cmd := exec.Command("git", "remote", "get-url", remote)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	if m := remoteURL.FindStringSubmatch(strings.TrimSpace(string(out))); m != nil {
-		return m[1]
-	}
-	return ""
 }
 
 var apiBoolFlags = []string{"--paginate", "--include", "-i", "--silent", "--verbose", "--slurp"}

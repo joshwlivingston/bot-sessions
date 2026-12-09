@@ -63,3 +63,35 @@ func TestLoadConfigMissing(t *testing.T) {
 		t.Errorf("err = %v, want fs.ErrNotExist", err)
 	}
 }
+
+func TestLoadConfigRemotes(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, configFile), `{}`)
+	cfg, err := loadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PushRemote != "origin" || cfg.UpstreamRemote != "origin" {
+		t.Errorf("remotes = %q, %q, want origin, origin", cfg.PushRemote, cfg.UpstreamRemote)
+	}
+	writeFile(t, filepath.Join(dir, configFile), `{"pushRemote": "fork", "upstreamRemote": "upstream"}`)
+	if cfg, err = loadConfig(dir); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PushRemote != "fork" || cfg.UpstreamRemote != "upstream" {
+		t.Errorf("remotes = %q, %q, want fork, upstream", cfg.PushRemote, cfg.UpstreamRemote)
+	}
+}
+
+func TestLoadConfigRejectsBadRemote(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{`{"pushRemote": ""}`, `.bot-sessions.json: pushRemote "" is not a remote name`},
+		{`{"upstreamRemote": "up stream"}`, `.bot-sessions.json: upstreamRemote "up stream" is not a remote name`},
+	} {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, configFile), tc.body)
+		if _, err := loadConfig(dir); err == nil || err.Error() != tc.want {
+			t.Errorf("%s: err = %v, want %q", tc.body, err, tc.want)
+		}
+	}
+}
