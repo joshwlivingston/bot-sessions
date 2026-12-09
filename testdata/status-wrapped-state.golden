@@ -4,6 +4,6 @@ Ready now
   #3  unplanned                               Issue 3
   #4  unplanned                               Issue 4
   #5  unplanned                               Issue 5
-After wave 1
+Blocked
   #9  blocked by #1, #2,    enhancement       Run each session detached in a terminal multiplexer
       #3, #4, #5            good first issue  and read session state from it
