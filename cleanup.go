@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -130,6 +131,13 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 // folder, so only an emptied folder stays when a process holds it open.
 // Git status in that folder reports the main checkout, so nothing is asked.
 func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error) {
+	// Git deletes a worktree's .git file before its folder. A folder that
+	// still has one may be a live worktree that git lists by another path
+	// form, such as a short name or a resolved link.
+	if _, err := os.Lstat(filepath.Join(rec.Worktree, ".git")); !errors.Is(err, fs.ErrNotExist) {
+		release(rec.Worktree)
+		return false, fmt.Errorf("%s has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand", rec.Worktree)
+	}
 	if kill && rec.WrapperPID > 0 {
 		if err := endSession(rec); err != nil {
 			release(rec.Worktree)
