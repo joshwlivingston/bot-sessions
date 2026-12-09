@@ -56,28 +56,33 @@ type rulesParams struct {
 const unknownRepo = "{owner}/{repo}"
 
 // rulesParamsFor reads the placeholder values for the repository at root.
-func rulesParamsFor(root string, cfg Config) rulesParams {
+// BaseBranch is base when <remote>/HEAD is unset, which is common: a remote
+// added by hand and many CI checkouts lack it.
+func rulesParamsFor(root string, cfg Config, base string) rulesParams {
 	repo := remoteRepo(root, cfg.UpstreamRemote)
 	if repo == "" {
 		repo = unknownRepo
+	}
+	if b, ok := remoteDefaultBranch(root, cfg.UpstreamRemote); ok {
+		base = b
 	}
 	return rulesParams{
 		PlanFile:       cfg.PlanFile,
 		PushRemote:     cfg.PushRemote,
 		UpstreamRemote: cfg.UpstreamRemote,
-		BaseBranch:     remoteDefaultBranch(root, cfg.UpstreamRemote),
+		BaseBranch:     base,
 		UpstreamRepo:   repo,
 	}
 }
 
-// remoteDefaultBranch is remote's default branch, or main when
+// remoteDefaultBranch is remote's default branch. It reports false when
 // <remote>/HEAD is unset.
-func remoteDefaultBranch(dir, remote string) string {
+func remoteDefaultBranch(dir, remote string) (string, bool) {
 	ref, err := gitOutput(dir, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD")
 	if err != nil {
-		return "main"
+		return "", false
 	}
-	return strings.TrimPrefix(ref, remote+"/")
+	return strings.TrimPrefix(ref, remote+"/"), true
 }
 
 // rulesBlock is the embedded shared rules, with the placeholders filled in,

@@ -60,7 +60,7 @@ func adopt() ([]string, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	w, err := agentsWrite(root, rulesParamsFor(root, cfg))
+	w, err := agentsWrite(root, rulesParamsFor(root, cfg, "main"))
 	if err != nil {
 		return nil, err
 	}

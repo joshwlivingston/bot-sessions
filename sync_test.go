@@ -345,6 +345,22 @@ func TestSyncRemoteChangeKeepsEdits(t *testing.T) {
 	}
 }
 
+func TestSyncKeepsBaseBranchWithoutRemoteHead(t *testing.T) {
+	dir := newRepo(t)
+	runInitOK(t)
+	withStoredRules(t, storedVer, embeddedRules)
+	p := testParams(defaultConfig.PlanFile)
+	p.BaseBranch = "trunk"
+	writeFile(t, filepath.Join(dir, agentsFile), syncBefore+buildRulesBlock(renderRules(embeddedRules, p), storedVer)+syncAfter)
+
+	if code, _, errOut := runSyncCmd(t); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+	}
+	if got, want := readFile(t, filepath.Join(dir, agentsFile)), syncBefore+rulesBlock(version, p)+syncAfter; got != want {
+		t.Errorf("AGENTS.md = %q, want %q", got, want)
+	}
+}
+
 func TestSyncRejectsArguments(t *testing.T) {
 	newRepo(t)
 	code, _, errOut := runSyncCmd(t, "extra")

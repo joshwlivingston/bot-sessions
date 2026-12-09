@@ -94,11 +94,18 @@ func syncRules(root string) (msg string, problems []string, err error) {
 		return "", nil, err
 	}
 
-	params := rulesParamsFor(root, cfg)
+	stored, ok := storedRules(span.Version)
+	// Without <remote>/HEAD, the block keeps the base branch it names.
+	// Without stored rules, the current rules may still match its lines.
+	known := stored
+	if !ok {
+		known = embeddedRules
+	}
+	params := rulesParamsFor(root, cfg, blockParams(known, span.Body, rulesParams{BaseBranch: "main"}).BaseBranch)
 	body := rulesBody(params)
 	conflicts := 0
 	replaced := false
-	if stored, ok := storedRules(span.Version); !ok {
+	if !ok {
 		replaced = span.Body != body
 	} else {
 		base := normalizeRules(renderRules(stored, blockParams(stored, span.Body, params))) + "\n"
