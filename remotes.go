@@ -72,25 +72,26 @@ func remoteRepo(dir, remote string) string {
 	return nwo
 }
 
-// ghRepo is the HOST/OWNER/NAME of the upstream remote's repository, the
-// form that GH_REPO takes. The host keeps GitHub Enterprise remotes working.
-func ghRepo(root, remote string) (string, error) {
+// ghRepo is the host and the HOST/OWNER/NAME of the upstream remote's
+// repository. GH_REPO takes the second form.
+func ghRepo(root, remote string) (host, repo string, err error) {
 	host, nwo, err := remoteGitHubRepo(root, remote)
 	if err != nil {
-		return "", fmt.Errorf("upstreamRemote in %s: %v", configFile, err)
+		return "", "", fmt.Errorf("upstreamRemote in %s: %v", configFile, err)
 	}
-	return host + "/" + nwo, nil
+	return host, host + "/" + nwo, nil
 }
 
 // ghAPI builds a gh api command that acts on the upstream remote's
 // repository. Without GH_REPO, gh picks a repository with its own rules,
-// which can pick the fork.
+// which can pick the fork. gh api sends the request to its default host
+// unless --hostname names one, so a GitHub Enterprise upstream needs both.
 func ghAPI(ctx context.Context, root, remote string, args ...string) (*exec.Cmd, error) {
-	repo, err := ghRepo(root, remote)
+	host, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, "gh", append([]string{"api"}, args...)...)
+	cmd := exec.CommandContext(ctx, "gh", append([]string{"api", "--hostname", host}, args...)...)
 	cmd.Env = append(os.Environ(), "GH_REPO="+repo)
 	return cmd, nil
 }

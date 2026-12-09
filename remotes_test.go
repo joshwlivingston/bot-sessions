@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"strings"
+	"testing"
+)
 
 func TestRemoteGitHubRepo(t *testing.T) {
 	dir := t.TempDir()
@@ -34,11 +38,27 @@ func TestGhRepo(t *testing.T) {
 	git(t, dir, "init", "-q")
 	git(t, dir, "remote", "add", "origin", "git@github.com:me/n.git")
 	git(t, dir, "remote", "add", "upstream", "https://ghe.example.com/o/n.git")
-	if got, err := ghRepo(dir, "upstream"); err != nil || got != "ghe.example.com/o/n" {
-		t.Errorf("ghRepo(upstream) = %q, %v, want ghe.example.com/o/n", got, err)
+	if host, repo, err := ghRepo(dir, "upstream"); err != nil || host != "ghe.example.com" || repo != "ghe.example.com/o/n" {
+		t.Errorf("ghRepo(upstream) = %q, %q, %v, want ghe.example.com, ghe.example.com/o/n", host, repo, err)
 	}
-	_, err := ghRepo(dir, "fork")
+	_, _, err := ghRepo(dir, "fork")
 	if want := "upstreamRemote in .bot-sessions.json: git remote get-url fork failed; add the remote or fix its name"; err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
+func TestGhAPITargetsUpstreamHost(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	git(t, dir, "remote", "add", "upstream", "https://ghe.example.com/o/n.git")
+	cmd, err := ghAPI(context.Background(), dir, "upstream", "graphql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(cmd.Args[1:], " "), "api --hostname ghe.example.com graphql"; got != want {
+		t.Errorf("args = %q, want %q", got, want)
+	}
+	if got := cmd.Env[len(cmd.Env)-1]; got != "GH_REPO=ghe.example.com/o/n" {
+		t.Errorf("last env entry = %q, want GH_REPO=ghe.example.com/o/n", got)
 	}
 }
