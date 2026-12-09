@@ -7,12 +7,23 @@ import (
 )
 
 func TestRemoteGitHubRepo(t *testing.T) {
+	old := sshHostname
+	t.Cleanup(func() { sshHostname = old })
+	sshHostname = func(alias string) string {
+		if alias == "github-work" || alias == "web.example.com" {
+			return "github.com"
+		}
+		return alias
+	}
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
 	for _, tc := range []struct{ url, host, nwo string }{
 		{"git@github.com:o/n.git", "github.com", "o/n"},
 		{"ssh://git@ghe.example.com:2222/o/n", "ghe.example.com", "o/n"},
 		{"https://github.com/o/n/", "github.com", "o/n"},
+		{"git@github-work:o/n.git", "github.com", "o/n"},
+		{"ssh://git@ssh.github.com:443/o/n.git", "github.com", "o/n"},
+		{"https://web.example.com/o/n", "web.example.com", "o/n"},
 	} {
 		git(t, dir, "remote", "add", "r", tc.url)
 		host, nwo, err := remoteGitHubRepo(dir, "r")

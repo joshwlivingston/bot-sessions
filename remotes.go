@@ -23,32 +23,60 @@ func remoteGitHubRepo(dir, remote string) (host, nwo string, err error) {
 		return "", "", fmt.Errorf("git remote get-url %s failed; add the remote or fix its name", remote)
 	}
 	raw := strings.TrimSpace(string(out))
-	host, nwo, ok := parseRemoteURL(raw)
+	host, nwo, ssh, ok := parseRemoteURL(raw)
 	if !ok {
 		return "", "", fmt.Errorf("the %s remote's URL %q names no GitHub repository", remote, raw)
+	}
+	if ssh {
+		host = sshHostname(host)
+	}
+	// GitHub serves SSH on port 443 from ssh.github.com.
+	if host == "ssh.github.com" {
+		host = "github.com"
 	}
 	return host, nwo, nil
 }
 
-func parseRemoteURL(raw string) (host, nwo string, ok bool) {
+// sshHostname is the host that ssh connects to for alias, as gh resolves
+// it, so that an alias from the SSH config names the real host. Tests
+// replace it.
+var sshHostname = func(alias string) string {
+	out, err := exec.Command("ssh", "-G", alias).Output()
+	if err != nil {
+		return alias
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "hostname "); ok && v != "" {
+			return v
+		}
+	}
+	return alias
+}
+
+// parseRemoteURL reports the host and owner/name of a remote URL, and
+// whether it goes over SSH.
+func parseRemoteURL(raw string) (host, nwo string, ssh, ok bool) {
 	var p string
 	if strings.Contains(raw, "://") {
 		u, err := url.Parse(raw)
 		if err != nil {
-			return "", "", false
+			return "", "", false, false
 		}
 		switch u.Scheme {
-		case "ssh", "git", "http", "https", "git+ssh", "ssh+git":
+		case "ssh", "git+ssh", "ssh+git":
+			ssh = true
+		case "git", "http", "https":
 		default:
-			return "", "", false
+			return "", "", false, false
 		}
 		host, p = u.Hostname(), u.Path
 	} else {
+		ssh = true
 		// scp-style: [user@]host:path. A single letter before the colon
 		// is a Windows drive.
 		h, rest, found := strings.Cut(raw, ":")
 		if !found || strings.Contains(h, "/") || strings.Contains(h, `\`) || len(h) == 1 {
-			return "", "", false
+			return "", "", false, false
 		}
 		if _, after, at := strings.Cut(h, "@"); at {
 			h = after
@@ -58,9 +86,9 @@ func parseRemoteURL(raw string) (host, nwo string, ok bool) {
 	p = strings.TrimSuffix(strings.Trim(p, "/"), ".git")
 	owner, name, found := strings.Cut(p, "/")
 	if host == "" || !found || owner == "" || name == "" || strings.Contains(name, "/") {
-		return "", "", false
+		return "", "", false, false
 	}
-	return host, owner + "/" + name, true
+	return host, owner + "/" + name, ssh, true
 }
 
 // remoteRepo is the owner/name part of remote's URL in dir, or "".
