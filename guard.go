@@ -882,7 +882,8 @@ func isGraphqlQuery(args []string, expands []bool) bool {
 		case strings.HasPrefix(a, "--") && strings.Contains(a, "="):
 			name, value, glued = strings.Cut(a, "=")
 		case !strings.HasPrefix(a, "--") && len(a) > 2:
-			name, value, glued = a[:2], a[2:], true
+			// pflag reads -fVALUE and -f=VALUE alike.
+			name, value, glued = a[:2], strings.TrimPrefix(a[2:], "="), true
 		}
 		if !slices.Contains(graphqlValueFlags, name) {
 			return false
