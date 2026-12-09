@@ -13,7 +13,9 @@ func writeRoborevHook(t *testing.T, hooks string) {
 	if err := os.MkdirAll(hooks, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(hooks, "post-commit"), "#!/bin/sh\nroborev post-commit\n")
+	// Running the real roborev would queue a job in the developer's daemon,
+	// and the daemon would hold the test worktree open while prune removes it.
+	writeFile(t, filepath.Join(hooks, "post-commit"), "#!/bin/sh\n# roborev post-commit\n")
 }
 
 func missingTool(names ...string) func(string) (string, error) {
