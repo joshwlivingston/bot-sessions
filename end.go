@@ -57,10 +57,14 @@ func runEnd(args []string, stdout, stderr io.Writer) int {
 			lookup = append(lookup, n)
 		}
 	}
-	issues, lookupErr := expandPRs(numbers, lookup, stdout)
+	var issues []int
+	root, remote, lookupErr := endRemote()
+	if lookupErr == nil {
+		issues, lookupErr = expandPRs(root, remote, numbers, lookup, stdout)
+	}
 	if lookupErr != nil {
 		// Without a lookup, expandPRs only drops repeated issues.
-		issues, _ = expandPRs(recorded, nil, io.Discard)
+		issues, _ = expandPRs("", "", recorded, nil, io.Discard)
 	}
 	if err := end(issues, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions end: %v\n", err)
@@ -71,6 +75,18 @@ func runEnd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// endRemote is the main worktree and its upstream remote, which the pull
+// request lookup reads.
+func endRemote() (root, remote string, err error) {
+	worktrees, err := worktreePaths()
+	if err != nil {
+		return "", "", err
+	}
+	root = filepath.FromSlash(worktrees[0])
+	remote, err = upstreamRemote(root)
+	return root, remote, err
 }
 
 func end(issues []int, stdout io.Writer) error {

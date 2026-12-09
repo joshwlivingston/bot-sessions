@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,7 +48,7 @@ func prune(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	states, err := issueStates(records)
+	states, err := issueStates(root, records)
 	if err != nil {
 		return err
 	}
@@ -78,7 +79,7 @@ func prune(stdout io.Writer) error {
 
 // issueStates returns OPEN or CLOSED for each recorded issue that GitHub
 // knows, from one query.
-func issueStates(records []sessionRecord) (map[int]string, error) {
+func issueStates(root string, records []sessionRecord) (map[int]string, error) {
 	var numbers []int
 	seen := map[int]bool{}
 	for _, r := range records {
@@ -90,17 +91,24 @@ func issueStates(records []sessionRecord) (map[int]string, error) {
 	if len(numbers) == 0 {
 		return map[int]string{}, nil
 	}
-	return fetchIssueStates(numbers)
+	remote, err := upstreamRemote(root)
+	if err != nil {
+		return nil, err
+	}
+	return fetchIssueStates(root, remote, numbers)
 }
 
 // fetchIssueStates asks GitHub for the issues' states. Tests replace it.
-var fetchIssueStates = func(numbers []int) (map[int]string, error) {
+var fetchIssueStates = func(root, remote string, numbers []int) (map[int]string, error) {
 	var fields strings.Builder
 	for _, n := range numbers {
 		fmt.Fprintf(&fields, " i%d: issue(number: %d) { state }", n, n)
 	}
 	query := `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {` + fields.String() + ` } }`
-	cmd := exec.Command("gh", "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query="+query)
+	cmd, err := ghAPI(context.Background(), root, remote, "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query="+query)
+	if err != nil {
+		return nil, err
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

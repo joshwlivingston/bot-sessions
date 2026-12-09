@@ -28,3 +28,17 @@ func TestRemoteGitHubRepoRejectsLocalPath(t *testing.T) {
 		t.Errorf("err = %v, want %q", err, want)
 	}
 }
+
+func TestGhRepo(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	git(t, dir, "remote", "add", "origin", "git@github.com:me/n.git")
+	git(t, dir, "remote", "add", "upstream", "https://ghe.example.com/o/n.git")
+	if got, err := ghRepo(dir, "upstream"); err != nil || got != "ghe.example.com/o/n" {
+		t.Errorf("ghRepo(upstream) = %q, %v, want ghe.example.com/o/n", got, err)
+	}
+	_, err := ghRepo(dir, "fork")
+	if want := "upstreamRemote in .bot-sessions.json: git remote get-url fork failed; add the remote or fix its name"; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+}

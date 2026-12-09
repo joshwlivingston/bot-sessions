@@ -196,7 +196,7 @@ func status(ctx context.Context) ([]*item, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	repo, err := loadRepo(ctx)
+	repo, err := loadRepo(ctx, root, cfg.UpstreamRemote)
 	if err != nil {
 		return nil, err
 	}
@@ -351,13 +351,16 @@ const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
 }`
 
 // fetchRepo runs one page of repoQuery. Tests replace it.
-var fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
-	// gh fills in {owner} and {repo} from the current repository.
-	args := []string{"api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query=" + repoQuery}
+var fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
+	// gh fills in {owner} and {repo} from GH_REPO.
+	args := []string{"graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query=" + repoQuery}
 	if cursor != "" {
 		args = append(args, "-f", "cursor="+cursor)
 	}
-	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd, err := ghAPI(ctx, root, remote, args...)
+	if err != nil {
+		return nil, err
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -370,11 +373,11 @@ var fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
 	return out, nil
 }
 
-func loadRepo(ctx context.Context) (repoData, error) {
+func loadRepo(ctx context.Context, root, remote string) (repoData, error) {
 	var repo repoData
 	cursor := ""
 	for {
-		out, err := fetchRepo(ctx, cursor)
+		out, err := fetchRepo(ctx, root, remote, cursor)
 		if err != nil {
 			return repoData{}, err
 		}

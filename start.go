@@ -193,10 +193,11 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 // startNumbers starts the issues that the numbers name. The config check
 // comes first, so a missing config fails before any call to GitHub.
 func startNumbers(numbers []int, mode string, stdout io.Writer) error {
-	if _, _, err := startRoot(); err != nil {
+	root, cfg, err := startRoot()
+	if err != nil {
 		return err
 	}
-	issues, err := expandPRs(numbers, numbers, stdout)
+	issues, err := expandPRs(root, cfg.UpstreamRemote, numbers, numbers, stdout)
 	if err != nil || len(issues) == 0 {
 		return err
 	}

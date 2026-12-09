@@ -17,7 +17,7 @@ func setIssueStates(t *testing.T, states map[int]string) {
 	t.Helper()
 	old := fetchIssueStates
 	t.Cleanup(func() { fetchIssueStates = old })
-	fetchIssueStates = func([]int) (map[int]string, error) { return states, nil }
+	fetchIssueStates = func(string, string, []int) (map[int]string, error) { return states, nil }
 }
 
 func setStdin(t *testing.T, input string) {
@@ -269,5 +269,28 @@ func TestNewConfirm(t *testing.T) {
 	}
 	if want := []bool{true, true, false, false, false}; !slices.Equal(got, want) {
 		t.Errorf("answers = %v, want %v", got, want)
+	}
+}
+
+func TestPruneReadsUpstreamRepository(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	writeFile(t, filepath.Join(dir, configFile), `{"upstreamRemote": "upstream"}`)
+	var remotes []string
+	old := fetchIssueStates
+	t.Cleanup(func() { fetchIssueStates = old })
+	fetchIssueStates = func(_, remote string, _ []int) (map[int]string, error) {
+		remotes = append(remotes, remote)
+		return map[int]string{14: "OPEN"}, nil
+	}
+	setWrapper(t, worktreeOf(t, 14), os.Getpid(), time.Now())
+	if code, _, stderr := runPruneCode(t); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got := strings.Join(remotes, ","); got != "upstream" {
+		t.Errorf("remotes = %q, want upstream", got)
 	}
 }

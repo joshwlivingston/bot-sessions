@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -66,4 +70,37 @@ func remoteRepo(dir, remote string) string {
 		return ""
 	}
 	return nwo
+}
+
+// ghRepo is the HOST/OWNER/NAME of the upstream remote's repository, the
+// form that GH_REPO takes. The host keeps GitHub Enterprise remotes working.
+func ghRepo(root, remote string) (string, error) {
+	host, nwo, err := remoteGitHubRepo(root, remote)
+	if err != nil {
+		return "", fmt.Errorf("upstreamRemote in %s: %v", configFile, err)
+	}
+	return host + "/" + nwo, nil
+}
+
+// ghAPI builds a gh api command that acts on the upstream remote's
+// repository. Without GH_REPO, gh picks a repository with its own rules,
+// which can pick the fork.
+func ghAPI(ctx context.Context, root, remote string, args ...string) (*exec.Cmd, error) {
+	repo, err := ghRepo(root, remote)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, "gh", append([]string{"api"}, args...)...)
+	cmd.Env = append(os.Environ(), "GH_REPO="+repo)
+	return cmd, nil
+}
+
+// upstreamRemote is the configured upstream remote in root, or origin when
+// the convention file is missing.
+func upstreamRemote(root string) (string, error) {
+	cfg, err := loadConfig(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return defaultConfig.UpstreamRemote, nil
+	}
+	return cfg.UpstreamRemote, err
 }
