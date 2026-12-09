@@ -346,18 +346,26 @@ func TestSyncRemoteChangeKeepsEdits(t *testing.T) {
 }
 
 func TestSyncKeepsBaseBranchWithoutRemoteHead(t *testing.T) {
-	dir := newRepo(t)
-	runInitOK(t)
-	withStoredRules(t, storedVer, embeddedRules)
-	p := testParams(defaultConfig.PlanFile)
-	p.BaseBranch = "trunk"
-	writeFile(t, filepath.Join(dir, agentsFile), syncBefore+buildRulesBlock(renderRules(embeddedRules, p), storedVer)+syncAfter)
+	for _, stored := range []bool{true, false} {
+		t.Run(fmt.Sprint("stored=", stored), func(t *testing.T) {
+			dir := newRepo(t)
+			runInitOK(t)
+			blockVer := "v0.0.0-unstored"
+			if stored {
+				blockVer = storedVer
+				withStoredRules(t, storedVer, embeddedRules)
+			}
+			p := testParams(defaultConfig.PlanFile)
+			p.BaseBranch = "trunk"
+			writeFile(t, filepath.Join(dir, agentsFile), syncBefore+buildRulesBlock(renderRules(embeddedRules, p), blockVer)+syncAfter)
 
-	if code, _, errOut := runSyncCmd(t); code != 0 {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
-	}
-	if got, want := readFile(t, filepath.Join(dir, agentsFile)), syncBefore+rulesBlock(version, p)+syncAfter; got != want {
-		t.Errorf("AGENTS.md = %q, want %q", got, want)
+			if code, _, errOut := runSyncCmd(t); code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+			}
+			if got, want := readFile(t, filepath.Join(dir, agentsFile)), syncBefore+rulesBlock(version, p)+syncAfter; got != want {
+				t.Errorf("AGENTS.md = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
