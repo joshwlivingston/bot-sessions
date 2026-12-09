@@ -339,6 +339,14 @@ func closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) err
 		if _, err := os.Stat(r.Worktree); err != nil {
 			continue
 		}
+		// Git status in an unregistered folder reports the main checkout.
+		registered, err := worktreeRegistered(root, r.Worktree)
+		if err != nil {
+			return err
+		}
+		if !registered {
+			continue
+		}
 		work, err := unsavedWork(r.Worktree)
 		if err != nil {
 			return err

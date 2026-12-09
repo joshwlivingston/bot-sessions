@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -68,6 +69,16 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 	}
 	_, statErr := os.Stat(rec.Worktree)
 	exists := statErr == nil
+	if exists {
+		registered, err := worktreeRegistered(root, rec.Worktree)
+		if err != nil {
+			release(rec.Worktree)
+			return false, err
+		}
+		if !registered {
+			return removeLeftover(rec, kill, stdout)
+		}
+	}
 	approved := false
 	// proceed asks about unsaved work once, and reports whether to go on.
 	proceed := func() (bool, error) {
@@ -112,10 +123,58 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		}
 		fmt.Fprintf(stdout, "removed %s\n", rec.Worktree)
 	}
-	return true, updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	return true, dropRecord(rec.Worktree)
+}
+
+// removeLeftover finishes closing a session whose worktree git has already
+// unregistered. Git deletes the worktree's files before it deletes the
+// folder, so only an emptied folder stays when a process holds it open.
+// Git status in that folder reports the main checkout, so nothing is asked.
+func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error) {
+	// Git deletes a worktree's .git file before its folder. A folder that
+	// still has one may be a live worktree that git lists by another path
+	// form, such as a short name or a resolved link.
+	if _, err := os.Lstat(filepath.Join(rec.Worktree, ".git")); !errors.Is(err, fs.ErrNotExist) {
+		release(rec.Worktree)
+		if err != nil {
+			return false, fmt.Errorf("check %s for a .git entry: %v", rec.Worktree, err)
+		}
+		return false, fmt.Errorf("%s has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand", rec.Worktree)
+	}
+	if kill && rec.WrapperPID > 0 {
+		if err := endSession(rec); err != nil {
+			release(rec.Worktree)
+			return false, err
+		}
+	}
+	if err := os.RemoveAll(rec.Worktree); err != nil {
+		release(rec.Worktree)
+		return false, fmt.Errorf("remove the leftover folder %s: %v; close the programs whose working directory is in it, then run the command again", rec.Worktree, err)
+	}
+	fmt.Fprintf(stdout, "removed %s\n", rec.Worktree)
+	return true, dropRecord(rec.Worktree)
+}
+
+// worktreeRegistered reports whether git lists dir as a worktree of root.
+func worktreeRegistered(root, dir string) (bool, error) {
+	out, err := exec.Command("git", "-C", root, "worktree", "list", "--porcelain").Output()
+	if err != nil {
+		return false, fmt.Errorf("git worktree list in %s: %v", root, err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if path, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "worktree "); ok && samePath(path, dir) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// dropRecord deletes the session record for worktree.
+func dropRecord(worktree string) error {
+	return updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		kept := records[:0]
 		for _, r := range records {
-			if !samePath(r.Worktree, rec.Worktree) {
+			if !samePath(r.Worktree, worktree) {
 				kept = append(kept, r)
 			}
 		}

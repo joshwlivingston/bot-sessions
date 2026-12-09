@@ -158,3 +158,73 @@ func TestEndRecordedIssueIgnoresBrokenConfig(t *testing.T) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 }
+
+func TestEndFinishesUnregisteredWorktree(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	unregister(t, dir, wt)
+	writeFile(t, filepath.Join(dir, "notes.txt"), "draft\n")
+	setStdin(t, "")
+
+	code, stdout, stderr := runEndCode(t, "14")
+	if want := "closing the plan session for #14\nremoved " + wt + "\n"; code != 0 || stdout != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("the folder still exists: %v", err)
+	}
+	if got := recordedIssues(t); len(got) != 0 {
+		t.Errorf("recorded issues = %v, want none", got)
+	}
+}
+
+func TestEndEndsSessionInUnregisteredWorktree(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	unregister(t, dir, wt)
+	wrapper, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, wrapper, time.Now())
+
+	if code, _, stderr := runEndCode(t, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if processAlive(wrapper, time.Time{}) {
+		t.Error("the session still runs")
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("the folder still exists: %v", err)
+	}
+	if got := recordedIssues(t); len(got) != 0 {
+		t.Errorf("recorded issues = %v, want none", got)
+	}
+}
+
+func TestEndKeepsUnlistedFolderWithGitEntry(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	unregister(t, dir, wt)
+	writeFile(t, filepath.Join(wt, ".git"), "gitdir: elsewhere\n")
+
+	code, _, stderr := runEndCode(t, "14")
+	if want := "bot-sessions end: " + wt + " has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if _, err := os.Stat(filepath.Join(wt, ".git")); err != nil {
+		t.Errorf("the folder is gone: %v", err)
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
+		t.Errorf("records = %+v, %v, want one record that isn't closing", records, err)
+	}
+}
