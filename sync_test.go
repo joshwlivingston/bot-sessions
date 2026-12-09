@@ -53,7 +53,7 @@ func TestSyncReplacesRulesBlock(t *testing.T) {
 	}
 	got := readFile(t, path)
 	assertGolden(t, "sync-replaced.md", got)
-	before, rest, ok := strings.Cut(got, rulesBlock(version, defaultConfig.PlanFile))
+	before, rest, ok := strings.Cut(got, rulesBlock(version, testParams(defaultConfig.PlanFile)))
 	if !ok {
 		t.Fatalf("AGENTS.md lacks the embedded rules block:\n%s", got)
 	}
@@ -65,7 +65,7 @@ func TestSyncReplacesRulesBlock(t *testing.T) {
 func TestSyncReplacesUnchangedBlockQuietly(t *testing.T) {
 	dir := newRepo(t)
 	path := filepath.Join(dir, agentsFile)
-	writeFile(t, path, syncBefore+buildRulesBlock(renderRules(embeddedRules, defaultConfig.PlanFile), "v0.0.1")+syncAfter)
+	writeFile(t, path, syncBefore+buildRulesBlock(renderRules(embeddedRules, testParams(defaultConfig.PlanFile)), "v0.0.1")+syncAfter)
 
 	code, out, errOut := runSyncCmd(t)
 	if code != 0 {
@@ -74,7 +74,7 @@ func TestSyncReplacesUnchangedBlockQuietly(t *testing.T) {
 	if want := "updated shared rules in AGENTS.md from v0.0.1 to " + version + "\n" + settingsCreated; out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
-	if got, want := readFile(t, path), syncBefore+rulesBlock(version, defaultConfig.PlanFile)+syncAfter; got != want {
+	if got, want := readFile(t, path), syncBefore+rulesBlock(version, testParams(defaultConfig.PlanFile))+syncAfter; got != want {
 		t.Errorf("AGENTS.md = %q, want %q", got, want)
 	}
 }
@@ -90,7 +90,7 @@ func TestSyncKeepsCRLFAndBOM(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 	}
 	got := readFile(t, path)
-	if want := bom + crlf(syncBefore+rulesBlock(version, defaultConfig.PlanFile)+syncAfter); got != want {
+	if want := bom + crlf(syncBefore+rulesBlock(version, testParams(defaultConfig.PlanFile))+syncAfter); got != want {
 		t.Errorf("AGENTS.md = %q, want %q", got, want)
 	}
 	if strings.Count(got, "\n") != strings.Count(got, "\r\n") {
@@ -199,7 +199,7 @@ func TestSyncKeepsLocalEdits(t *testing.T) {
 			path := filepath.Join(dir, agentsFile)
 			base := storedBase(t)
 			withStoredRules(t, storedVer, base)
-			ours := strings.Replace(renderRules(base, defaultConfig.PlanFile), editedLine, localEdit, 1)
+			ours := strings.Replace(renderRules(base, testParams(defaultConfig.PlanFile)), editedLine, localEdit, 1)
 			lines := func(s string) string { return strings.ReplaceAll(s, "\n", eol) }
 			writeFile(t, path, lines(syncBefore+buildRulesBlock(ours, storedVer)+syncAfter))
 
@@ -210,7 +210,7 @@ func TestSyncKeepsLocalEdits(t *testing.T) {
 			if want := "updated shared rules in AGENTS.md from " + storedVer + " to " + version + "\n" + settingsCreated; out != want {
 				t.Errorf("output = %q, want %q", out, want)
 			}
-			want := strings.Replace(rulesBlock(version, defaultConfig.PlanFile), editedLine, localEdit, 1)
+			want := strings.Replace(rulesBlock(version, testParams(defaultConfig.PlanFile)), editedLine, localEdit, 1)
 			if got := readFile(t, path); got != lines(syncBefore+want+syncAfter) {
 				t.Errorf("AGENTS.md = %q, want %q", got, lines(syncBefore+want+syncAfter))
 			}
@@ -274,7 +274,7 @@ func TestSyncStoredVersionWithoutEdits(t *testing.T) {
 	path := filepath.Join(dir, agentsFile)
 	base := storedBase(t)
 	withStoredRules(t, storedVer, base)
-	writeFile(t, path, syncBefore+buildRulesBlock(renderRules(base, defaultConfig.PlanFile), storedVer)+syncAfter)
+	writeFile(t, path, syncBefore+buildRulesBlock(renderRules(base, testParams(defaultConfig.PlanFile)), storedVer)+syncAfter)
 
 	code, out, errOut := runSyncCmd(t)
 	if code != 0 {
@@ -283,7 +283,7 @@ func TestSyncStoredVersionWithoutEdits(t *testing.T) {
 	if want := "updated shared rules in AGENTS.md from " + storedVer + " to " + version + "\n" + settingsCreated; out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
-	if got, want := readFile(t, path), syncBefore+rulesBlock(version, defaultConfig.PlanFile)+syncAfter; got != want {
+	if got, want := readFile(t, path), syncBefore+rulesBlock(version, testParams(defaultConfig.PlanFile))+syncAfter; got != want {
 		t.Errorf("AGENTS.md = %q, want %q", got, want)
 	}
 }
@@ -298,7 +298,7 @@ func TestSyncPlanFileChangeKeepsEdits(t *testing.T) {
 			dir := newRepo(t)
 			runInitOK(t)
 			withStoredRules(t, storedVer, embeddedRules)
-			ours := strings.Replace(renderRules(embeddedRules, tt.oldPlanFile), editedLine, localEdit, 1)
+			ours := strings.Replace(renderRules(embeddedRules, testParams(tt.oldPlanFile)), editedLine, localEdit, 1)
 			writeFile(t, filepath.Join(dir, agentsFile), syncBefore+buildRulesBlock(ours, storedVer)+syncAfter)
 			writeFile(t, filepath.Join(dir, configFile), `{"planFile": "`+tt.newPlanFile+`"}`)
 
@@ -306,7 +306,7 @@ func TestSyncPlanFileChangeKeepsEdits(t *testing.T) {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 			}
 			got := readFile(t, filepath.Join(dir, agentsFile))
-			want := strings.Replace(rulesBlock(version, tt.newPlanFile), editedLine, localEdit, 1)
+			want := strings.Replace(rulesBlock(version, testParams(tt.newPlanFile)), editedLine, localEdit, 1)
 			if got != syncBefore+want+syncAfter {
 				t.Errorf("AGENTS.md = %q, want %q", got, syncBefore+want+syncAfter)
 			}
@@ -317,6 +317,31 @@ func TestSyncPlanFileChangeKeepsEdits(t *testing.T) {
 				t.Errorf("check after sync: exit code = %d, stderr:\n%s", code, errOut)
 			}
 		})
+	}
+}
+
+func TestSyncRemoteChangeKeepsEdits(t *testing.T) {
+	dir := newRepo(t)
+	runInitOK(t)
+	withStoredRules(t, storedVer, embeddedRules)
+	ours := strings.Replace(renderRules(embeddedRules, testParams(defaultConfig.PlanFile)), editedLine, localEdit, 1)
+	writeFile(t, filepath.Join(dir, agentsFile), syncBefore+buildRulesBlock(ours, storedVer)+syncAfter)
+	writeFile(t, filepath.Join(dir, configFile), `{"pushRemote": "fork", "upstreamRemote": "upstream"}`)
+	git(t, dir, "remote", "add", "upstream", "https://github.com/o/r.git")
+
+	if code, _, errOut := runSyncCmd(t); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+	}
+	got := readFile(t, filepath.Join(dir, agentsFile))
+	p := rulesParams{PlanFile: defaultConfig.PlanFile, PushRemote: "fork", UpstreamRemote: "upstream", BaseBranch: "main", UpstreamRepo: "o/r"}
+	want := strings.Replace(rulesBlock(version, p), editedLine, localEdit, 1)
+	if got != syncBefore+want+syncAfter {
+		t.Errorf("AGENTS.md = %q, want %q", got, syncBefore+want+syncAfter)
+	}
+	for _, s := range []string{"push -u fork feat/csv-export", "`upstream/main`", "--repo o/r"} {
+		if !strings.Contains(got, s) {
+			t.Errorf("AGENTS.md lacks %q", s)
+		}
 	}
 }
 

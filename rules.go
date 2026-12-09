@@ -41,25 +41,72 @@ const (
 	endMarker         = "<!-- bot-sessions:end -->"
 )
 
-// rulesBlock is the embedded shared rules, with planFile filled in, between
-// markers naming version.
-func rulesBlock(version, planFile string) string {
-	return buildRulesBlock(renderRules(embeddedRules, planFile), version)
+// rulesParams holds the values that fill the shared rules' placeholders.
+type rulesParams struct {
+	PlanFile       string
+	PushRemote     string
+	UpstreamRemote string
+	BaseBranch     string
+	// UpstreamRepo is the upstream repository's owner/name.
+	UpstreamRepo string
+}
+
+// unknownRepo fills {upstreamRepo} when the upstream remote's URL names no
+// GitHub repository. gh api fills it in from the current folder.
+const unknownRepo = "{owner}/{repo}"
+
+// rulesParamsFor reads the placeholder values for the repository at root.
+func rulesParamsFor(root string, cfg Config) rulesParams {
+	repo := remoteRepo(root, cfg.UpstreamRemote)
+	if repo == "" {
+		repo = unknownRepo
+	}
+	return rulesParams{
+		PlanFile:       cfg.PlanFile,
+		PushRemote:     cfg.PushRemote,
+		UpstreamRemote: cfg.UpstreamRemote,
+		BaseBranch:     remoteDefaultBranch(root, cfg.UpstreamRemote),
+		UpstreamRepo:   repo,
+	}
+}
+
+// remoteDefaultBranch is remote's default branch, or main when
+// <remote>/HEAD is unset.
+func remoteDefaultBranch(dir, remote string) string {
+	ref, err := gitOutput(dir, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD")
+	if err != nil {
+		return "main"
+	}
+	return strings.TrimPrefix(ref, remote+"/")
+}
+
+// rulesBlock is the embedded shared rules, with the placeholders filled in,
+// between markers naming version.
+func rulesBlock(version string, p rulesParams) string {
+	return buildRulesBlock(renderRules(embeddedRules, p), version)
 }
 
 // rulesBody is the text rulesBlock puts between the markers, in the form
 // findRulesBlock reports it.
-func rulesBody(planFile string) string {
-	return normalizeRules(renderRules(embeddedRules, planFile)) + "\n"
+func rulesBody(p rulesParams) string {
+	return normalizeRules(renderRules(embeddedRules, p)) + "\n"
 }
 
-// renderRules fills the {planFile} and {planDir} placeholders. planFile names
-// the issue number {n}, which the rules call N.
-func renderRules(rules, planFile string) string {
-	file := strings.ReplaceAll(planFile, "{n}", "N")
+// placeholders lists the names that renderRules fills. {planDir} follows
+// from {planFile}.
+var placeholders = []string{"planFile", "planDir", "pushRemote", "upstreamRemote", "baseBranch", "upstreamRepo"}
+
+// renderRules fills the placeholders. The plan file names the issue number
+// {n}, which the rules call N.
+func renderRules(rules string, p rulesParams) string {
+	file := strings.ReplaceAll(p.PlanFile, "{n}", "N")
 	return strings.NewReplacer(
 		"{planFile}", file,
 		"{planDir}", path.Dir(file)+"/",
+		"{pushRemote}", p.PushRemote,
+		"{upstreamRemote}", p.UpstreamRemote,
+		"{baseBranch}", p.BaseBranch,
+		"{upstreamRepo}", p.UpstreamRepo,
 	).Replace(rules)
 }
 

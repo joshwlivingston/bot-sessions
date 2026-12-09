@@ -57,7 +57,7 @@ func TestInitKeepsBOMFirstInAgents(t *testing.T) {
 	writeFile(t, filepath.Join(dir, agentsFile), "\xEF\xBB\xBF"+existingAgents)
 	runInitOK(t)
 	got := readFile(t, filepath.Join(dir, agentsFile))
-	if want := "\xEF\xBB\xBF" + rulesBlock(version, defaultConfig.PlanFile) + "\n" + existingAgents; got != want {
+	if want := "\xEF\xBB\xBF" + rulesBlock(version, testParams(defaultConfig.PlanFile)) + "\n" + existingAgents; got != want {
 		t.Errorf("AGENTS.md = %q...", got[:20])
 	}
 }

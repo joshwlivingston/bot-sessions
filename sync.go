@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -92,13 +94,14 @@ func syncRules(root string) (msg string, problems []string, err error) {
 		return "", nil, err
 	}
 
-	body := rulesBody(cfg.PlanFile)
+	params := rulesParamsFor(root, cfg)
+	body := rulesBody(params)
 	conflicts := 0
 	replaced := false
 	if stored, ok := storedRules(span.Version); !ok {
 		replaced = span.Body != body
 	} else {
-		base := normalizeRules(renderRules(stored, blockPlanFile(stored, span.Body, cfg.PlanFile))) + "\n"
+		base := normalizeRules(renderRules(stored, blockParams(stored, span.Body, params))) + "\n"
 		if span.Body != base {
 			body, conflicts, err = mergeRules(span.Body, base, body, span.Version)
 			if err != nil {
@@ -140,24 +143,77 @@ func syncRules(root string) (msg string, problems []string, err error) {
 	return msg, problems, nil
 }
 
-// blockPlanFile is the plan file path the block was rendered with, read from
-// the first block line that matches a line of stored around its {planFile}.
-// It is fallback when no line matches. Rendering the base with it makes a
-// changed planFile a shared change, which the merge applies.
-func blockPlanFile(stored, body, fallback string) string {
+// blockParams is the placeholder values the block was rendered with. Each
+// value comes from the first block line that matches a line of stored that
+// holds the placeholder. A placeholder that no line matches keeps its value
+// from fallback. Rendering the base with these values makes a changed
+// setting a shared change, which the merge applies.
+func blockParams(stored, body string, fallback rulesParams) rulesParams {
+	values := map[string]string{}
 	blockLines := strings.Split(body, "\n")
 	for _, line := range strings.Split(normalizeRules(stored), "\n") {
-		before, after, ok := strings.Cut(line, "{planFile}")
-		if !ok || before == "" || strings.Contains(before+after, "{plan") {
+		re, names := placeholderPattern(line)
+		if re == nil || !slices.ContainsFunc(names, func(n string) bool { _, ok := values[n]; return !ok }) {
 			continue
 		}
 		for _, b := range blockLines {
-			if len(b) > len(before)+len(after) && strings.HasPrefix(b, before) && strings.HasSuffix(b, after) {
-				return b[len(before) : len(b)-len(after)]
+			m := re.FindStringSubmatch(b)
+			if m == nil {
+				continue
 			}
+			for i, name := range names {
+				if _, ok := values[name]; !ok {
+					values[name] = m[i+1]
+				}
+			}
+			break
 		}
 	}
-	return fallback
+	p := fallback
+	for name, field := range map[string]*string{
+		"planFile":       &p.PlanFile,
+		"pushRemote":     &p.PushRemote,
+		"upstreamRemote": &p.UpstreamRemote,
+		"baseBranch":     &p.BaseBranch,
+		"upstreamRepo":   &p.UpstreamRepo,
+	} {
+		if v, ok := values[name]; ok {
+			*field = v
+		}
+	}
+	return p
+}
+
+// placeholderPattern matches a rendered line of the stored rules and
+// captures each placeholder's value, in the order of names. A line without a
+// placeholder, or one that starts with a placeholder, gives nil: it could
+// match an unrelated line.
+func placeholderPattern(line string) (*regexp.Regexp, []string) {
+	var pattern strings.Builder
+	var names []string
+	rest := line
+	for {
+		start := -1
+		name := ""
+		for _, n := range placeholders {
+			if i := strings.Index(rest, "{"+n+"}"); i >= 0 && (start < 0 || i < start) {
+				start, name = i, n
+			}
+		}
+		if start < 0 {
+			break
+		}
+		if start == 0 && len(names) == 0 {
+			return nil, nil
+		}
+		pattern.WriteString(regexp.QuoteMeta(rest[:start]) + "(.+?)")
+		names = append(names, name)
+		rest = rest[start+len(name)+2:]
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	return regexp.MustCompile("^" + pattern.String() + regexp.QuoteMeta(rest) + "$"), names
 }
 
 // mergeRules applies the changes from base to theirs onto ours with

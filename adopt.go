@@ -60,7 +60,7 @@ func adopt() ([]string, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	w, err := agentsWrite(root, cfg.PlanFile)
+	w, err := agentsWrite(root, rulesParamsFor(root, cfg))
 	if err != nil {
 		return nil, err
 	}
@@ -91,10 +91,10 @@ const projectSection = "## This project\n\nRules for this repository go in this 
 
 // agentsWrite returns nil when AGENTS.md already has a rules block. Updating
 // an existing block is the sync command's job.
-func agentsWrite(root, planFile string) (*fileWrite, error) {
+func agentsWrite(root string, p rulesParams) (*fileWrite, error) {
 	old, err := os.ReadFile(filepath.Join(root, agentsFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		data := rulesBlock(version, planFile) + "\n" + projectSection
+		data := rulesBlock(version, p) + "\n" + projectSection
 		return &fileWrite{name: agentsFile, data: []byte(data), create: true}, nil
 	}
 	if err != nil {
@@ -107,7 +107,7 @@ func agentsWrite(root, planFile string) (*fileWrite, error) {
 	if err != errNoRulesBlock {
 		return nil, fmt.Errorf("%s: %v", agentsFile, err)
 	}
-	block := rulesBlock(version, planFile) + "\n"
+	block := rulesBlock(version, p) + "\n"
 	if strings.Contains(string(old), "\r\n") {
 		block = strings.ReplaceAll(block, "\n", "\r\n")
 	}
