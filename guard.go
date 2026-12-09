@@ -843,7 +843,7 @@ func isReadOnly(args []string, expands []bool) bool {
 	}
 	if len(args) > 0 && args[0] == "api" {
 		method, fields, input := apiFlags(args[1:])
-		if isGraphqlQuery(args, expands, method, fields, input) {
+		if isGraphqlQuery(args[1:], expands[1:]) {
 			return true
 		}
 		if method != "" {
@@ -859,27 +859,65 @@ func isReadOnly(args []string, expands []bool) bool {
 	return false
 }
 
-// isGraphqlQuery reports whether a gh api call sends one literal GraphQL
-// query that lacks a mutation. An argument that the shell may expand could
-// add a field or a flag, so any such argument fails the check.
-func isGraphqlQuery(args []string, expands []bool, method string, fields []apiField, input string) bool {
-	endpoint := positionals(args[1:], apiBoolFlags...)
-	if len(endpoint) == 0 || endpoint[0] != "graphql" || input != "" || method != "" && !strings.EqualFold(method, "POST") || slices.Contains(expands, true) {
+// isGraphqlQuery reports whether the arguments after gh api send one literal
+// GraphQL query that lacks a mutation. It accepts only the flags that it
+// lists, because gh reads an unknown flag, such as -if, in ways that guard
+// can't follow. An argument that the shell may expand could add a field or
+// a flag, so any such argument fails the check.
+func isGraphqlQuery(args []string, expands []bool) bool {
+	if slices.Contains(expands, true) {
 		return false
 	}
+	var endpoint []string
 	queries := 0
-	for _, f := range fields {
-		k, v, _ := strings.Cut(f.value, "=")
-		if k != "query" {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, value, glued := a, "", false
+		switch {
+		case !strings.HasPrefix(a, "-"):
+			endpoint = append(endpoint, a)
 			continue
+		case slices.Contains(graphqlBoolFlags, a):
+			continue
+		case strings.HasPrefix(a, "--") && strings.Contains(a, "="):
+			name, value, glued = strings.Cut(a, "=")
+		case !strings.HasPrefix(a, "--") && len(a) > 2:
+			name, value, glued = a[:2], a[2:], true
 		}
-		queries++
-		if f.typed && strings.HasPrefix(v, "@") || !graphqlReadOnly(v) {
+		if !slices.Contains(graphqlValueFlags, name) {
 			return false
 		}
+		if !glued {
+			if i+1 >= len(args) {
+				return false
+			}
+			i++
+			value = args[i]
+		}
+		switch name {
+		case "-X", "--method":
+			if !strings.EqualFold(value, "POST") {
+				return false
+			}
+		case "-f", "-F", "--field", "--raw-field":
+			k, v, _ := strings.Cut(value, "=")
+			if k != "query" {
+				continue
+			}
+			queries++
+			typed := name == "-F" || name == "--field"
+			if typed && strings.HasPrefix(v, "@") || !graphqlReadOnly(v) {
+				return false
+			}
+		}
 	}
-	return queries == 1
+	return queries == 1 && slices.Equal(endpoint, []string{"graphql"})
 }
+
+var (
+	graphqlBoolFlags  = []string{"--paginate", "--slurp", "-i", "--include", "--silent", "--verbose"}
+	graphqlValueFlags = []string{"-f", "-F", "--field", "--raw-field", "-X", "--method", "--hostname", "-q", "--jq", "-t", "--template", "--cache"}
+)
 
 // graphqlReadOnly reports whether a GraphQL document lacks the mutation and
 // subscription keywords outside its comments and strings. A document whose

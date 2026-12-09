@@ -268,6 +268,11 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 		if p.brace && (strings.Contains(w, ",") || strings.Contains(w, "..")) {
 			p.expanded = true
 		}
+		// Windows PowerShell passes a " inside an argument to a program
+		// unescaped, so the program may split the argument there.
+		if p.ps && strings.Contains(w, `"`) {
+			p.expanded = true
+		}
 		if p.pos == wordStart {
 			// A character no rule consumes, such as a stray ).
 			p.pos++
