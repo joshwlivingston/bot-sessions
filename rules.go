@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"path"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gitremote"
 )
 
 //go:embed rules.md
@@ -60,7 +62,7 @@ const unknownRepo = "<owner>/<repo>"
 // BaseBranch is base when <remote>/HEAD is unset, which is common: a remote
 // added by hand and many CI checkouts lack it.
 func rulesParamsFor(root string, cfg Config, base string) rulesParams {
-	repo := remoteRepo(root, cfg.UpstreamRemote)
+	repo := gitremote.Repo(root, cfg.UpstreamRemote)
 	if repo == "" {
 		repo = unknownRepo
 	}

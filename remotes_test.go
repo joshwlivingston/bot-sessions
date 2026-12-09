@@ -73,18 +73,3 @@ func TestGhAPITargetsUpstreamHost(t *testing.T) {
 		t.Errorf("last env entry = %q, want GH_REPO=ghe.example.com/o/n", got)
 	}
 }
-
-func TestRemoteRepoSkipsSSHConfig(t *testing.T) {
-	old := sshHostname
-	t.Cleanup(func() { sshHostname = old })
-	sshHostname = func(alias string) string {
-		t.Errorf("remoteRepo resolved the alias %q", alias)
-		return alias
-	}
-	dir := t.TempDir()
-	git(t, dir, "init", "-q")
-	git(t, dir, "remote", "add", "fork", "git@github-work:me/n.git")
-	if got := remoteRepo(dir, "fork"); got != "me/n" {
-		t.Errorf("remoteRepo = %q, want me/n", got)
-	}
-}

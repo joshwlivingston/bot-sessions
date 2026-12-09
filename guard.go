@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gitremote"
 )
 
 func init() {
@@ -789,14 +791,14 @@ func defaultRepo(dir string) string {
 		}
 		remote := strings.TrimSuffix(strings.TrimPrefix(key, "remote."), ".gh-resolved")
 		if value == "base" {
-			value = remoteRepo(dir, remote)
+			value = gitremote.Repo(dir, remote)
 		}
 		if value != "" {
 			return value + " (set with gh repo set-default)"
 		}
 	}
 	for _, remote := range []string{"upstream", "github", "origin"} {
-		if r := remoteRepo(dir, remote); r != "" {
+		if r := gitremote.Repo(dir, remote); r != "" {
 			return r + " (from the " + remote + " remote)"
 		}
 	}
@@ -1322,7 +1324,7 @@ func (g *lineGuard) pushPrompt(c shellCommand, dir string, args []string) string
 		refs = []string{branch}
 	}
 	remoteLine := "Remote: " + remote
-	if r := remoteRepo(dir, remote); r != "" {
+	if r := gitremote.Repo(dir, remote); r != "" {
 		remoteLine += " (" + r + ")"
 	}
 	lines := []string{"Action: git push", remoteLine}
