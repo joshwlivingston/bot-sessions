@@ -91,14 +91,21 @@ func gateReason(jobs []reviewJob) string {
 	return "roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed. Ask a question about a finding, or present an issue draft, with a question tool that keeps the turn going, such as `AskUserQuestion`.\n" + strings.Join(lines, "\n")
 }
 
-// defaultBranch is origin's default branch, or main when origin/HEAD is
-// unset.
+// defaultBranch is the upstream remote's default branch, or main when
+// <remote>/HEAD is unset. The remote comes from the convention file, and is
+// origin when the file is missing or invalid.
 func defaultBranch(dir string) string {
-	ref, err := gitOutput(dir, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+	remote := "origin"
+	if root, err := gitOutput(dir, "rev-parse", "--show-toplevel"); err == nil {
+		if cfg, err := loadConfig(root); err == nil {
+			remote = cfg.UpstreamRemote
+		}
+	}
+	ref, err := gitOutput(dir, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD")
 	if err != nil {
 		return "main"
 	}
-	return strings.TrimPrefix(ref, "origin/")
+	return strings.TrimPrefix(ref, remote+"/")
 }
 
 func gitOutput(dir string, args ...string) (string, error) {

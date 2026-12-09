@@ -46,6 +46,29 @@ func TestStartCreatesWorktreeOnFreshMain(t *testing.T) {
 	}
 }
 
+func TestStartCreatesWorktreeOnUpstreamMain(t *testing.T) {
+	dir := newStartRepo(t)
+	upstream := t.TempDir()
+	git(t, upstream, "init", "-q", "--bare", "-b", "main")
+	git(t, dir, "push", "-q", upstream, "HEAD:refs/heads/main")
+	git(t, dir, "remote", "add", "upstream", upstream)
+	other := t.TempDir()
+	git(t, other, "clone", "-q", upstream, ".")
+	commitAll(t, other, "upstream")
+	git(t, other, "push", "-q", "origin", "HEAD:main")
+	tip := git(t, other, "rev-parse", "HEAD")
+	commitAll(t, other, "fork only")
+	git(t, other, "push", "-q", strings.TrimSpace(git(t, dir, "remote", "get-url", "origin")), "HEAD:main")
+	writeFile(t, filepath.Join(dir, configFile), `{"upstreamRemote": "upstream"}`)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got := git(t, worktreeOf(t, 14), "rev-parse", "HEAD"); got != tip {
+		t.Errorf("worktree HEAD = %s, want upstream's tip %s", got, tip)
+	}
+}
+
 func TestStartRefusesTakenWorktreePath(t *testing.T) {
 	t.Run("unrecorded", func(t *testing.T) {
 		newStartRepo(t)
@@ -120,7 +143,7 @@ func TestStartKeepsPlanSession(t *testing.T) {
 	}{
 		{"fetch fails", []string{"14"}, func(t *testing.T, dir, wt string) {
 			git(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing"))
-		}, "bot-sessions start: git fetch origin: "},
+		}, "bot-sessions start: git fetch origin (upstreamRemote in .bot-sessions.json): "},
 		{"no plan file", []string{"-mode", "execute", "14"}, func(t *testing.T, dir, wt string) {
 			if err := os.Remove(filepath.Join(dir, "plans", "14.md")); err != nil {
 				t.Fatal(err)
@@ -230,7 +253,7 @@ func TestStartWithoutOrigin(t *testing.T) {
 	commitAll(t, dir, "init")
 	argvs := fakeStart(t, "windows")
 	code, _, stderr := runStartCode("14")
-	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions start: git fetch origin: ") {
+	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions start: git fetch origin (upstreamRemote in .bot-sessions.json): ") {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and a git fetch error", code, stderr)
 	}
 	if len(*argvs) != 0 {

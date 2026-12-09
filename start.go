@@ -242,7 +242,7 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	base, err := freshBase(root)
+	base, err := freshBase(root, cfg.UpstreamRemote)
 	if err != nil {
 		return err
 	}
@@ -389,19 +389,20 @@ func samePath(a, b string) bool {
 	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) && (goos == "windows" || filepath.Clean(a) == filepath.Clean(b))
 }
 
-// freshBase fetches origin and returns the commit that new worktrees start
-// from: origin's default branch, or origin/main when origin/HEAD is unset.
-func freshBase(root string) (string, error) {
-	if out, err := exec.Command("git", "-C", root, "fetch", "-q", "origin").CombinedOutput(); err != nil {
-		return "", fmt.Errorf("git fetch origin: %v: %s", err, strings.TrimSpace(string(out)))
+// freshBase fetches remote and returns the commit that new worktrees start
+// from: remote's default branch, or <remote>/main when <remote>/HEAD is
+// unset.
+func freshBase(root, remote string) (string, error) {
+	if out, err := exec.Command("git", "-C", root, "fetch", "-q", remote).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("git fetch %s (upstreamRemote in %s): %v: %s", remote, configFile, err, strings.TrimSpace(string(out)))
 	}
-	for _, ref := range []string{"refs/remotes/origin/HEAD", "refs/remotes/origin/main"} {
+	for _, ref := range []string{"refs/remotes/" + remote + "/HEAD", "refs/remotes/" + remote + "/main"} {
 		out, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "-q", ref+"^{commit}").Output()
 		if err == nil {
 			return strings.TrimSpace(string(out)), nil
 		}
 	}
-	return "", errors.New("origin has neither a default branch nor a main branch; run: git remote set-head origin --auto")
+	return "", fmt.Errorf("%s (upstreamRemote in %s) has neither a default branch nor a main branch; run: git remote set-head %s --auto", remote, configFile, remote)
 }
 
 // addWorktree creates the session's worktree, detached at base, and records

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -111,5 +112,21 @@ func TestReviewGateUsesOriginDefaultBranch(t *testing.T) {
 	git(t, dir, "checkout", "-q", "main")
 	if stdout, _ := runGate(t, dir, `[{"id":5,"status":"done","closed":false}]`); !strings.Contains(stdout, `"block"`) {
 		t.Errorf("stdout = %q, want a block on main when origin's default is trunk", stdout)
+	}
+}
+
+func TestReviewGateUsesUpstreamDefaultBranch(t *testing.T) {
+	dir := gateRepo(t, "trunk")
+	writeFile(t, filepath.Join(dir, configFile), `{"upstreamRemote": "upstream"}`)
+	git(t, dir, "update-ref", "refs/remotes/upstream/trunk", "HEAD")
+	git(t, dir, "symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/trunk")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	if stdout, _ := runGate(t, dir, `[{"id":5,"status":"done","closed":false}]`); stdout != "" {
+		t.Errorf("stdout = %q, want empty on upstream's default branch", stdout)
+	}
+	git(t, dir, "checkout", "-q", "-b", "feat/x")
+	if stdout, _ := runGate(t, dir, `[{"id":5,"status":"done","closed":false}]`); !strings.Contains(stdout, `"block"`) {
+		t.Errorf("stdout = %q, want a block on a feature branch", stdout)
 	}
 }
