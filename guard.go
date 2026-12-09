@@ -1086,7 +1086,12 @@ func (g *lineGuard) pushPrompt(c shellCommand, dir string, args []string) string
 	if len(pos) > 0 {
 		remote = pos[0]
 	} else if branch != "" {
-		remote = gitIn("config", "branch."+branch+".remote")
+		// git's own order for a push without a remote.
+		for _, key := range []string{"branch." + branch + ".pushRemote", "remote.pushDefault", "branch." + branch + ".remote"} {
+			if remote = gitIn("config", key); remote != "" {
+				break
+			}
+		}
 	}
 	if remote == "" {
 		remote = "origin"

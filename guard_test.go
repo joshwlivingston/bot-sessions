@@ -180,6 +180,25 @@ func TestGuardPromptText(t *testing.T) {
 	}
 }
 
+func TestGuardPushPromptNamesForkRemote(t *testing.T) {
+	repo := gateRepo(t, "feat/x")
+	git(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	git(t, repo, "remote", "add", "fork", "https://github.com/me/r.git")
+	git(t, repo, "config", "branch.feat/x.remote", "origin")
+	git(t, repo, "config", "remote.pushDefault", "fork")
+	for _, command := range []string{"git push", "git push -u fork feat/x"} {
+		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo))
+		if reason := askReason(t, stdout); !strings.Contains(reason, "Remote: fork (me/r)\n") {
+			t.Errorf("%s: reason = %q, want Remote: fork (me/r)", command, reason)
+		}
+	}
+	git(t, repo, "config", "branch.feat/x.pushRemote", "origin")
+	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "git push", repo))
+	if reason := askReason(t, stdout); !strings.Contains(reason, "Remote: origin (o/r)\n") {
+		t.Errorf("reason = %q, want branch.feat/x.pushRemote to win", reason)
+	}
+}
+
 func TestGuardBodyFileSource(t *testing.T) {
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "sub")
