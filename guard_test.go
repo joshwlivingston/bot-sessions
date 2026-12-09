@@ -129,7 +129,7 @@ func TestGuardDecisions(t *testing.T) {
 		{"graphql combined short flags", "PreToolUse", "Bash", `gh api graphql -f 'query={ viewer { login } }' -if 'query=mutation { x }'`, "ask"},
 		{"graphql short flag with equals", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -f='query=mutation { x }'`, "ask"},
 		{"graphql typed short flag with equals", "PreToolUse", "Bash", `gh api graphql -F=query=@m.graphql`, "ask"},
-		{"graphql unknown flag","PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -H 'Accept: x'`, "ask"},
+		{"graphql unknown flag", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -H 'Accept: x'`, "ask"},
 		{"graphql glued method", "PreToolUse", "Bash", `gh api graphql -XPOST --jq .data -fquery='{ x }'`, "none"},
 		{"graphql unterminated string", "PreToolUse", "Bash", `gh api graphql -f 'query={ x(a: "y) }'`, "ask"},
 		{"bot-sessions issue", "PreToolUse", "Bash", "bot-sessions issue -title T -body-file b.md -blocked-by 84", "ask"},
@@ -137,6 +137,7 @@ func TestGuardDecisions(t *testing.T) {
 		{"bot-sessions issue help", "PreToolUse", "Bash", "bot-sessions issue -help", "none"},
 		{"bot-sessions issue help after a variable", "PreToolUse", "Bash", "bot-sessions issue -title $X -help", "ask"},
 		{"bot-sessions issue help in a PowerShell splat", "PreToolUse", "PowerShell", "bot-sessions issue @a -help", "ask"},
+		{"bot-sessions expanded subcommand", "PreToolUse", "Bash", "bot-sessions $C -title T -body-file b.md", "ask"},
 		{"bot-sessions status", "PreToolUse", "Bash", "bot-sessions status", "none"},
 		{"unparsable bot-sessions issue", "PreToolUse", "Bash", `bot-sessions issue -title "T`, "ask"},
 		{"skill read", "PreSkillShellCommand", "Bash", "gh issue list", "none"},
@@ -199,6 +200,7 @@ func TestGuardPromptText(t *testing.T) {
 		{"git-push", "Bash", "git push -u origin feat/x", repo},
 		{"bot-sessions-issue", "Bash", `bot-sessions issue -repo o/r -title "Fix the thing" -label bug -label docs -body-file body.md -blocked-by 84 -blocked-by a/b#12 -parent 135`, dir},
 		{"bot-sessions-issue-expanded", "Bash", `bot-sessions issue -repo $R -title T -body-file body.md`, dir},
+		{"bot-sessions-issue-expanded-help", "Bash", `bot-sessions issue -title $X -help`, dir},
 		{"bot-sessions-issue-bad-flags", "Bash", `bot-sessions issue -title T -body-file body.md -parent x`, dir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

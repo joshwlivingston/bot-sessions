@@ -218,8 +218,8 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 		if isGh && !isReadOnly(args, c.expands[len(c.words)-len(args):]) {
 			parts = append(parts, g.ghPrompt(c, args, repo, dir))
 		}
-		if args, repo, ok := botSessionsIssueArgs(c.words); ok {
-			if r := g.issuePrompt(c, args, repo, dir); r != "" {
+		if sub, repo, ok := botSessionsIssueArgs(c); ok {
+			if r := g.issuePrompt(c, sub, repo, dir); r != "" {
 				parts = append(parts, r)
 			}
 		}
@@ -1170,29 +1170,30 @@ func (p *promptLines) String() string {
 	return strings.Join(p.lines, "\n")
 }
 
-// botSessionsIssueArgs finds bot-sessions issue in words and returns the
-// arguments after issue, and the repository that a GH_REPO assignment before
-// it names.
-func botSessionsIssueArgs(words []string) (args []string, repo string, ok bool) {
-	for i, w := range words {
+// botSessionsIssueArgs finds bot-sessions issue in c and returns the index
+// of the issue word, and the repository that a GH_REPO assignment before it
+// names. A subcommand word that the shell expands may be issue too.
+func botSessionsIssueArgs(c shellCommand) (sub int, repo string, ok bool) {
+	for i, w := range c.words {
 		if v, found := strings.CutPrefix(w, "GH_REPO="); found {
 			repo = v
 		}
-		if isProgram(w, "bot-sessions") && i+1 < len(words) && words[i+1] == "issue" {
-			return words[i+2:], repo, true
+		if isProgram(w, "bot-sessions") && i+1 < len(c.words) && (c.words[i+1] == "issue" || c.expands[i+1]) {
+			return i + 1, repo, true
 		}
 	}
-	return nil, "", false
+	return 0, "", false
 }
 
 // issuePrompt describes bot-sessions issue: the repository, then the title,
 // labels, body, blockers and parent that it files. It returns "" for -help,
 // which files nothing.
-func (g *lineGuard) issuePrompt(c shellCommand, args []string, envRepo, dir string) string {
+func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) string {
 	p := &promptLines{drafts: g.drafts}
 	p.add("Action", "bot-sessions issue")
+	args := c.words[sub+1:]
 	// The shell may split an expanded word into several flags.
-	expanded := slices.Contains(c.expands[len(c.words)-len(args):], true)
+	expanded := slices.Contains(c.expands[sub:], true)
 	if expanded {
 		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may file something other than this prompt shows")
 	}
@@ -1200,6 +1201,9 @@ func (g *lineGuard) issuePrompt(c shellCommand, args []string, envRepo, dir stri
 	switch {
 	case errors.Is(err, flag.ErrHelp) && !expanded:
 		return ""
+	case errors.Is(err, flag.ErrHelp):
+		p.add("Problem", "the arguments as written ask for help, which files nothing")
+		return p.String()
 	case err != nil && expanded:
 		p.add("Problem", fmt.Sprintf("the arguments as written don't parse (%v)", err))
 		return p.String()
