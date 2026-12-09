@@ -127,6 +127,7 @@ func TestIssueUsageErrors(t *testing.T) {
 		{"missing title", []string{"-body-file", "b.md"}, "bot-sessions issue: -title is required\n"},
 		{"missing body file", []string{"-title", "T"}, "bot-sessions issue: -body-file is required\n"},
 		{"bad blocker", []string{"-title", "T", "-body-file", "b.md", "-blocked-by", "a/b"}, `invalid value "a/b" for flag -blocked-by: "a/b" names no issue; use a number or owner/repo#number`},
+		{"body from standard input", []string{"-title", "T", "-body-file", "-"}, "bot-sessions issue: -body-file can't read standard input; write the body to a file\n"},
 		{"bad parent", []string{"-title", "T", "-body-file", "b.md", "-parent", "x"}, "bot-sessions issue: -parent \"x\" is not a number\n"},
 		{"extra argument", []string{"-title", "T", "-body-file", "b.md", "extra"}, "bot-sessions issue: unexpected argument \"extra\"\n"},
 	} {

@@ -99,6 +99,8 @@ func parseIssueArgs(args []string, output io.Writer) (issueRequest, error) {
 		return req, errors.New("-title is required")
 	case req.bodyFile == "":
 		return req, errors.New("-body-file is required")
+	case req.bodyFile == "-":
+		return req, errors.New("-body-file can't read standard input; write the body to a file")
 	case req.parent != "" && !isDigits(req.parent):
 		return req, fmt.Errorf("-parent %q is not a number", req.parent)
 	}

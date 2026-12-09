@@ -1190,11 +1190,19 @@ func botSessionsIssueArgs(words []string) (args []string, repo string, ok bool) 
 func (g *lineGuard) issuePrompt(c shellCommand, args []string, envRepo, dir string) string {
 	p := &promptLines{drafts: g.drafts}
 	p.add("Action", "bot-sessions issue")
-	req, err := parseIssueArgs(args, io.Discard)
-	if errors.Is(err, flag.ErrHelp) {
-		return ""
+	// The shell may split an expanded word into several flags.
+	expanded := slices.Contains(c.expands[len(c.words)-len(args):], true)
+	if expanded {
+		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may file something other than this prompt shows")
 	}
-	if err != nil {
+	req, err := parseIssueArgs(args, io.Discard)
+	switch {
+	case errors.Is(err, flag.ErrHelp) && !expanded:
+		return ""
+	case err != nil && expanded:
+		p.add("Problem", fmt.Sprintf("the arguments as written don't parse (%v)", err))
+		return p.String()
+	case err != nil:
 		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v), so the command files nothing", err))
 		return p.String()
 	}

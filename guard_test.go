@@ -133,6 +133,8 @@ func TestGuardDecisions(t *testing.T) {
 		{"bot-sessions issue", "PreToolUse", "Bash", "bot-sessions issue -title T -body-file b.md -blocked-by 84", "ask"},
 		{"bot-sessions issue in PowerShell", "PreToolUse", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue -title T -body-file b.md", "ask"},
 		{"bot-sessions issue help", "PreToolUse", "Bash", "bot-sessions issue -help", "none"},
+		{"bot-sessions issue help after a variable", "PreToolUse", "Bash", "bot-sessions issue -title $X -help", "ask"},
+		{"bot-sessions issue help in a PowerShell splat", "PreToolUse", "PowerShell", "bot-sessions issue @a -help", "ask"},
 		{"bot-sessions status", "PreToolUse", "Bash", "bot-sessions status", "none"},
 		{"unparsable bot-sessions issue", "PreToolUse", "Bash", `bot-sessions issue -title "T`, "ask"},
 		{"skill read", "PreSkillShellCommand", "Bash", "gh issue list", "none"},
@@ -194,6 +196,7 @@ func TestGuardPromptText(t *testing.T) {
 		{"label-create", "Bash", `gh label create blocked --description "Waits on another issue" --color FF0000`, dir},
 		{"git-push", "Bash", "git push -u origin feat/x", repo},
 		{"bot-sessions-issue", "Bash", `bot-sessions issue -repo o/r -title "Fix the thing" -label bug -label docs -body-file body.md -blocked-by 84 -blocked-by a/b#12 -parent 135`, dir},
+		{"bot-sessions-issue-expanded", "Bash", `bot-sessions issue -repo $R -title T -body-file body.md`, dir},
 		{"bot-sessions-issue-bad-flags", "Bash", `bot-sessions issue -title T -body-file body.md -parent x`, dir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
