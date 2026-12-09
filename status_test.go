@@ -512,7 +512,7 @@ func setGroupsRepo(t *testing.T) {
 		issue(10, blockedBy(ref(1, "OPEN")), subIssues(ref(11, "OPEN"), ref(12, "OPEN"), ref(13, "CLOSED"))),
 		issue(11, parentOf(10)),
 		issue(12, parentOf(10), blockedBy(ref(11, "OPEN"))),
-		// #14 is blocked by #10 and by the blockers of its sub-issues.
+		// #14 is blocked by the parent issue #10.
 		issue(14, blockedBy(ref(10, "OPEN"))),
 		// #17 is blocked by #15, whose sub-issue x/y#1 is in another repository.
 		issue(15, labeled("feat"), subIssues(ref(16, "OPEN"), refIn("x/y", 1, "OPEN"))),
