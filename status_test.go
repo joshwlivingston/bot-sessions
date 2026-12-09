@@ -248,7 +248,7 @@ func TestStatusClosedBlockerLeavesIssueReady(t *testing.T) {
 	if got, want := statusLine(t, out, 2), "#2 unplanned Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	if got, want := statusLine(t, out, 3), "#3 blocked by #2 Issue 3"; got != want {
+	if got, want := statusLine(t, out, 3), "#3 #2 Issue 3"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 }
@@ -261,7 +261,7 @@ func TestStatusParentBlockerBlocksChild(t *testing.T) {
 		issue(4),
 	}, nil)
 	out := runStatusOK(t)
-	if got, want := statusLine(t, out, 2), "#2 blocked by #4 Issue 2"; got != want {
+	if got, want := statusLine(t, out, 2), "#2 #4 Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 	if got, want := statusLine(t, out, 4), "#4 unplanned Issue 4"; got != want {
@@ -298,7 +298,7 @@ func TestStatusIgnoresBodyReference(t *testing.T) {
 	if got, want := statusLine(t, out, 3), "#3 unplanned Issue 3"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	if got, want := statusLine(t, out, 4), "#4 blocked by #2 Issue 4"; got != want {
+	if got, want := statusLine(t, out, 4), "#4 #2 Issue 4"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 }
@@ -331,14 +331,14 @@ func TestStatusBareRepository(t *testing.T) {
 	}
 }
 
-func TestStatusWaves(t *testing.T) {
-	setWavesRepo(t)
-	assertGolden(t, "status-waves", runStatusOK(t))
+func TestStatusGroups(t *testing.T) {
+	setGroupsRepo(t)
+	assertGolden(t, "status-groups", runStatusOK(t))
 }
 
 func TestStatusMarkdown(t *testing.T) {
-	setWavesRepo(t)
-	assertGolden(t, "status-waves.md", runStatusOK(t, "-md"))
+	setGroupsRepo(t)
+	assertGolden(t, "status-groups.md", runStatusOK(t, "-md"))
 }
 
 func TestTermWidthWithoutTerminal(t *testing.T) {
@@ -412,7 +412,7 @@ func TestStatusKeepsLongStateWholeWhenRowsFit(t *testing.T) {
 	setLongStateRepo(t)
 	setTermWidth(t, 152)
 	out := runStatusOK(t)
-	if got, want := statusLine(t, out, 9), "#9 blocked by #1, #2, #3, #4, #5 enhancement, good first issue Run each session detached in a terminal multiplexer and read session state from it"; got != want {
+	if got, want := statusLine(t, out, 9), "#9 #1, #2, #3, #4, #5 enhancement, good first issue Run each session detached in a terminal multiplexer and read session state from it"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 	if got, want := strings.Count(out, "\n"), 8; got != want {
@@ -496,25 +496,25 @@ func TestStatusUnknownFlag(t *testing.T) {
 	}
 }
 
-func setWavesRepo(t *testing.T) {
+func setGroupsRepo(t *testing.T) {
 	newRepo(t)
 	setRepo(t, []ghIssue{
 		// A chain: #1, then #2, then #3.
 		issue(1, labeled("bug", "docs")),
 		issue(2, blockedBy(ref(1, "OPEN"))),
 		issue(3, blockedBy(ref(2, "OPEN"))),
-		// #4 starts in the same wave as #2.
+		// #4 is blocked by #1, like #2.
 		issue(4, blockedBy(ref(1, "OPEN"))),
-		// #5 waits only on executing #6.
+		// #5 is blocked only by executing #6.
 		issue(5, blockedBy(ref(6, "OPEN"))),
 		issue(6, labeled("bug")),
 		// The parent's blocker #1 blocks both sub-issues.
 		issue(10, blockedBy(ref(1, "OPEN")), subIssues(ref(11, "OPEN"), ref(12, "OPEN"), ref(13, "CLOSED"))),
 		issue(11, parentOf(10)),
 		issue(12, parentOf(10), blockedBy(ref(11, "OPEN"))),
-		// #14 waits for every sub-issue of #10.
+		// #14 is blocked by the parent issue #10.
 		issue(14, blockedBy(ref(10, "OPEN"))),
-		// #17 waits for #15, whose sub-issue x/y#1 is in another repository.
+		// #17 is blocked by #15, whose sub-issue x/y#1 is in another repository.
 		issue(15, labeled("feat"), subIssues(ref(16, "OPEN"), refIn("x/y", 1, "OPEN"))),
 		issue(16, parentOf(15)),
 		issue(17, blockedBy(ref(15, "OPEN"))),

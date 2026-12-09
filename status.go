@@ -559,8 +559,6 @@ type item struct {
 	parent bool
 	// subs are the issue's open sub-issues in this repository.
 	subs []int
-	// foreignSub is set when an open sub-issue is in another repository.
-	foreignSub bool
 	// parentNumber is the issue's parent in this repository, or 0.
 	parentNumber int
 }
@@ -589,12 +587,8 @@ func classify(repo repoData, planned func(int) bool, sessions map[int]bool) []*i
 			it.parentNumber = is.Parent.Number
 		}
 		for _, sub := range is.SubIssues.Nodes {
-			switch {
-			case sub.State != "OPEN":
-			case sub.Repository.NameWithOwner == repo.name:
+			if sub.State == "OPEN" && sub.Repository.NameWithOwner == repo.name {
 				it.subs = append(it.subs, sub.Number)
-			default:
-				it.foreignSub = true
 			}
 		}
 		it.parent = len(it.subs) > 0
@@ -661,93 +655,12 @@ func blockerLess(a, b string) bool {
 	return a < b
 }
 
-// waiting marks an issue that waits on a cycle or on an open issue in another
-// repository, so it fits in no wave.
-const waiting = -1
-
-// waves puts each issue in the wave in which it can start. Executing issues
-// are wave 0, issues that can start now are wave 1, and a blocked issue comes
-// one wave after its last blocker, at the earliest in wave 2. A parent
-// finishes with its last open sub-issue.
-func waves(items []*item) map[int]int {
-	byNum := map[int]*item{}
-	for _, it := range items {
-		byNum[it.Number] = it
-	}
-	memo := map[int]int{}
-	visiting := map[int]bool{}
-	var wave func(n int) int
-	wave = func(n int) int {
-		it, ok := byNum[n]
-		if !ok {
-			// The issue is closed.
-			return 0
-		}
-		if w, ok := memo[n]; ok {
-			return w
-		}
-		if visiting[n] {
-			return waiting
-		}
-		visiting[n] = true
-		w := 0
-		switch {
-		case it.parent:
-			if it.foreignSub {
-				w = waiting
-				break
-			}
-			for _, sub := range it.subs {
-				f := wave(sub)
-				if f == waiting {
-					w = waiting
-					break
-				}
-				w = max(w, f)
-			}
-		case it.state == stateExecuting:
-			w = 0
-		case it.state == stateBlocked:
-			w = 2
-			for _, b := range it.blockers {
-				num, local := localNumber(b)
-				f := waiting
-				if local {
-					f = wave(num)
-				}
-				if f == waiting {
-					w = waiting
-					break
-				}
-				w = max(w, f+1)
-			}
-		default:
-			w = 1
-		}
-		visiting[n] = false
-		memo[n] = w
-		return w
-	}
-	result := map[int]int{}
-	for _, it := range items {
-		result[it.Number] = wave(it.Number)
-	}
-	return result
-}
-
-// localNumber parses a blocker written as #N.
-func localNumber(blocker string) (int, bool) {
-	n, err := strconv.Atoi(strings.TrimPrefix(blocker, "#"))
-	return n, err == nil && strings.HasPrefix(blocker, "#")
-}
-
 // entry is one line of a group: an issue, or a parent heading over the
 // sub-issues that follow it.
 type entry struct {
 	*item
 	heading bool
 	nested  bool
-	waiting bool
 }
 
 type group struct {
@@ -756,30 +669,27 @@ type group struct {
 }
 
 func groups(items []*item) []group {
-	ws := waves(items)
-	byWave := map[int][]*item{}
-	last := 1
-	for _, it := range items {
-		if it.parent {
-			continue
-		}
-		w := ws[it.Number]
-		byWave[w] = append(byWave[w], it)
-		last = max(last, w)
-	}
+	var executing, ready, blocked []*item
 	byNum := map[int]*item{}
 	for _, it := range items {
 		byNum[it.Number] = it
+		if it.parent {
+			continue
+		}
+		switch it.state {
+		case stateExecuting:
+			executing = append(executing, it)
+		case stateBlocked:
+			blocked = append(blocked, it)
+		default:
+			ready = append(ready, it)
+		}
 	}
-	gs := []group{
-		{title: "Executing", entries: arrange(byWave[0], byNum, false)},
-		{title: "Ready now", entries: arrange(byWave[1], byNum, false)},
+	return []group{
+		{title: "Executing", entries: arrange(executing, byNum)},
+		{title: "Ready now", entries: arrange(ready, byNum)},
+		{title: "Blocked", entries: arrange(blocked, byNum)},
 	}
-	for w := 2; w <= last; w++ {
-		gs = append(gs, group{title: fmt.Sprintf("After wave %d", w-1), entries: arrange(byWave[w], byNum, false)})
-	}
-	gs = append(gs, group{title: "Waiting", entries: arrange(byWave[waiting], byNum, true)})
-	return gs
 }
 
 // readyNow lists the issues that the view shows under "Ready now", by
@@ -802,7 +712,7 @@ func readyNow(items []*item) []int {
 
 // arrange lists the issues without an open parent first, then each parent
 // heading with its sub-issues, all by number.
-func arrange(rows []*item, byNum map[int]*item, wait bool) []entry {
+func arrange(rows []*item, byNum map[int]*item) []entry {
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Number < rows[j].Number })
 	var entries []entry
 	under := map[int][]*item{}
@@ -815,13 +725,13 @@ func arrange(rows []*item, byNum map[int]*item, wait bool) []entry {
 			under[p.Number] = append(under[p.Number], r)
 			continue
 		}
-		entries = append(entries, entry{item: r, waiting: wait})
+		entries = append(entries, entry{item: r})
 	}
 	sort.Ints(parents)
 	for _, p := range parents {
 		entries = append(entries, entry{item: byNum[p], heading: true})
 		for _, r := range under[p] {
-			entries = append(entries, entry{item: r, nested: true, waiting: wait})
+			entries = append(entries, entry{item: r, nested: true})
 		}
 	}
 	return entries
@@ -835,10 +745,8 @@ func (e entry) note() string {
 		return fmt.Sprintf("PR #%d", e.pr)
 	case e.session:
 		return "session"
-	case e.waiting:
-		return "waits on " + strings.Join(e.blockers, ", ")
 	case e.state == stateBlocked:
-		return "blocked by " + strings.Join(e.blockers, ", ")
+		return strings.Join(e.blockers, ", ")
 	}
 	return e.state
 }
