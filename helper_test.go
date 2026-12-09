@@ -15,6 +15,9 @@ import (
 func TestMain(m *testing.M) {
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
+		// Tests that close sessions would otherwise ask the developer's
+		// roborev daemon for jobs.
+		listReviews = func(string, ...string) ([]byte, error) { return []byte("[]"), nil }
 		os.Exit(m.Run())
 	case "sleep":
 		time.Sleep(time.Minute)

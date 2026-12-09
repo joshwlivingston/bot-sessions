@@ -17,9 +17,10 @@ func init() {
 	})
 }
 
-// listReviews is a variable so tests can supply fixed job lists.
-var listReviews = func(dir string) ([]byte, error) {
-	cmd := exec.Command("roborev", "list", "--json", "--limit", "1000")
+// listReviews is a variable so tests can supply fixed job lists. args are
+// extra flags for roborev list.
+var listReviews = func(dir string, args ...string) ([]byte, error) {
+	cmd := exec.Command("roborev", append([]string{"list", "--json", "--limit", "1000"}, args...)...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if ee, ok := err.(*exec.ExitError); ok {
@@ -29,9 +30,10 @@ var listReviews = func(dir string) ([]byte, error) {
 }
 
 type reviewJob struct {
-	ID     int    `json:"id"`
-	Status string `json:"status"`
-	Closed bool   `json:"closed"`
+	ID           int    `json:"id"`
+	Status       string `json:"status"`
+	Closed       bool   `json:"closed"`
+	WorktreePath string `json:"worktree_path"`
 }
 
 // runReviewGate blocks the end of a turn while a roborev review on the

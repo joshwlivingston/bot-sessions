@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -96,6 +98,10 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		if ok, err := proceed(); !ok {
 			return false, err
 		}
+		if err := awaitReviews(root, rec.Worktree, stdout); err != nil {
+			release(rec.Worktree)
+			return false, err
+		}
 		args := []string{"-C", root, "worktree", "remove"}
 		if approved {
 			args = append(args, "--force")
@@ -182,4 +188,68 @@ func unsavedWork(worktree string) (string, error) {
 		parts = append(parts, fmt.Sprintf("%d unpushed commits", n))
 	}
 	return strings.Join(parts, " and "), nil
+}
+
+// reviewWait is how long closeSession waits for a worktree's reviews.
+const reviewWait = 5 * time.Minute
+
+// waitReviews is a variable so tests can finish jobs without roborev. It
+// returns when the jobs finish or the timeout passes.
+var waitReviews = func(dir string, ids []int, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	args := []string{"wait", "--job"}
+	for _, id := range ids {
+		args = append(args, fmt.Sprint(id))
+	}
+	cmd := exec.CommandContext(ctx, "roborev", args...)
+	cmd.Dir = dir
+	// roborev wait also exits 1 on a FAIL verdict, so its status says
+	// nothing about whether the jobs finished.
+	cmd.Run()
+}
+
+// worktreeReviews returns the ids of the queued or running roborev jobs
+// whose worktree is worktree.
+func worktreeReviews(root, worktree string) ([]int, error) {
+	out, err := listReviews(root, "--all-branches")
+	if err != nil {
+		return nil, err
+	}
+	var jobs []reviewJob
+	if err := json.Unmarshal(out, &jobs); err != nil {
+		return nil, err
+	}
+	var ids []int
+	for _, j := range jobs {
+		if (j.Status == "queued" || j.Status == "running") && j.WorktreePath != "" && samePath(j.WorktreePath, worktree) {
+			ids = append(ids, j.ID)
+		}
+	}
+	return ids, nil
+}
+
+// awaitReviews waits for the roborev reviews that run in worktree, because
+// on Windows their git processes keep git worktree remove from deleting it.
+// It returns an error when a review still runs after reviewWait. Without
+// roborev, it returns nil at once.
+func awaitReviews(root, worktree string, stdout io.Writer) error {
+	ids, err := worktreeReviews(root, worktree)
+	if err != nil || len(ids) == 0 {
+		return nil
+	}
+	fmt.Fprintf(stdout, "waiting for roborev review %s in %s\n", joinIDs(ids), worktree)
+	waitReviews(root, ids, reviewWait)
+	if ids, err = worktreeReviews(root, worktree); err != nil || len(ids) == 0 {
+		return nil
+	}
+	return fmt.Errorf("roborev review %s still runs in %s; run the command again after it finishes", joinIDs(ids), worktree)
+}
+
+func joinIDs(ids []int) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = fmt.Sprint(id)
+	}
+	return strings.Join(parts, " ")
 }
