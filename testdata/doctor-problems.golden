@@ -1,5 +1,5 @@
 git (used by add-ci, add-hook, check, end, init, prune, sessions, start, status, sync): git is not installed; install it with: brew install git
-gh (used by prune, sessions, start, status): gh version 2.86.0 (2026-01-21); gh is signed out; run: gh auth login
+gh (used by issue, prune, sessions, start, status): gh version 2.86.0 (2026-01-21); gh is signed out; run: gh auth login
 roborev (used by start): roborev v0.69.0, repository not checked because git is not installed
 claude (used by start): claude is not installed; install it with: curl -fsSL https://claude.ai/install.sh | bash
 tmux (used by start): tmux 3.4

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -216,6 +217,11 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 		args, repo, isGh := ghArgs(c.words)
 		if isGh && !isReadOnly(args, c.expands[len(c.words)-len(args):]) {
 			parts = append(parts, g.ghPrompt(c, args, repo, dir))
+		}
+		if args, repo, ok := botSessionsIssueArgs(c.words); ok {
+			if r := g.issuePrompt(c, args, repo, dir); r != "" {
+				parts = append(parts, r)
+			}
 		}
 		// An assignment before gh lasts for that command only.
 		if !isGh && setsGhRepo(c.words) {
@@ -619,11 +625,12 @@ var (
 	ghWord    = regexp.MustCompile(`(^|[\s;&|("'/\\$])gh(\.exe)?[\s"']`)
 	writeWord = regexp.MustCompile(`\b(create|edit|comment|close|api|merge|delete|push|reopen|transfer|review)\b`)
 	gitPush   = regexp.MustCompile(`\bgit\b[^\n]*\bpush\b`)
+	botIssue  = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\bissue\b`)
 )
 
 // mayWrite guesses whether text that guard can't parse writes to GitHub.
 func mayWrite(text string) bool {
-	return ghWord.MatchString(text) && writeWord.MatchString(text) || gitPush.MatchString(text)
+	return ghWord.MatchString(text) && writeWord.MatchString(text) || gitPush.MatchString(text) || botIssue.MatchString(text)
 }
 
 var gitBashDrive = regexp.MustCompile(`^/([a-zA-Z])(/.*)?$`)
@@ -1031,12 +1038,8 @@ func positionals(args []string, boolFlags ...string) []string {
 // number, then the title, labels and full text that it sends. Claude Code
 // shows the raw command under the prompt, so the prompt leaves it out.
 func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) string {
-	var lines []string
-	add := func(label string, values ...string) {
-		for _, v := range values {
-			lines = append(lines, label+": "+v)
-		}
-	}
+	p := &promptLines{drafts: g.drafts}
+	add, addText := p.add, p.addText
 	action := "gh"
 	if len(args) > 0 && args[0] == "api" {
 		action = "gh api"
@@ -1048,17 +1051,6 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 	add("Repository", repo)
 	if number != "" {
 		add("Number", number)
-	}
-	// addText shows text in full, or one line when text is known exactly and
-	// matches a draft in chat.
-	addText := func(label, text string, known bool) {
-		if known && g.drafts.matches(text) {
-			add(label, "matches the draft shown in chat before your last message")
-			return
-		}
-		// The prompt shows a carriage return as a stray character.
-		text = strings.ReplaceAll(text, "\r\n", "\n")
-		lines = append(lines, label+":", strings.TrimRight(text, "\r\n"))
 	}
 	sub := strings.Join(args[:min(2, len(args))], " ")
 	rest := args[min(2, len(args)):]
@@ -1107,7 +1099,90 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 			addText("Body (from "+f+")", text, known)
 		}
 	}
-	return strings.Join(lines, "\n")
+	return p.String()
+}
+
+// promptLines builds a permission prompt's text, one labeled line at a
+// time.
+type promptLines struct {
+	lines  []string
+	drafts *chatDrafts
+}
+
+func (p *promptLines) add(label string, values ...string) {
+	for _, v := range values {
+		p.lines = append(p.lines, label+": "+v)
+	}
+}
+
+// addText shows text in full, or one line when text is known exactly and
+// matches a draft in chat.
+func (p *promptLines) addText(label, text string, known bool) {
+	if known && p.drafts.matches(text) {
+		p.add(label, "matches the draft shown in chat before your last message")
+		return
+	}
+	// The prompt shows a carriage return as a stray character.
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	p.lines = append(p.lines, label+":", strings.TrimRight(text, "\r\n"))
+}
+
+func (p *promptLines) String() string {
+	return strings.Join(p.lines, "\n")
+}
+
+// botSessionsIssueArgs finds bot-sessions issue in words and returns the
+// arguments after issue, and the repository that a GH_REPO assignment before
+// it names.
+func botSessionsIssueArgs(words []string) (args []string, repo string, ok bool) {
+	for i, w := range words {
+		if v, found := strings.CutPrefix(w, "GH_REPO="); found {
+			repo = v
+		}
+		if isProgram(w, "bot-sessions") && i+1 < len(words) && words[i+1] == "issue" {
+			return words[i+2:], repo, true
+		}
+	}
+	return nil, "", false
+}
+
+// issuePrompt describes bot-sessions issue: the repository, then the title,
+// labels, body, blockers and parent that it files. It returns "" for -help,
+// which files nothing.
+func (g *lineGuard) issuePrompt(c shellCommand, args []string, envRepo, dir string) string {
+	p := &promptLines{drafts: g.drafts}
+	p.add("Action", "bot-sessions issue")
+	req, err := parseIssueArgs(args, io.Discard)
+	if errors.Is(err, flag.ErrHelp) {
+		return ""
+	}
+	if err != nil {
+		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v), so the command files nothing", err))
+		return p.String()
+	}
+	repo := req.repo
+	if repo == "" {
+		repo = envRepo
+	}
+	repo, _ = ghTarget([]string{"issue", "create"}, repo, g.ghRepoSet, dir)
+	p.add("Repository", repo)
+	p.add("Title", req.title)
+	if len(req.labels) > 0 {
+		p.add("Labels", strings.Join(req.labels, ", "))
+	}
+	text, known := g.fileText(c, req.bodyFile, dir)
+	p.addText("Body (from "+req.bodyFile+")", text, known)
+	if len(req.blockers) > 0 {
+		var refs []string
+		for _, b := range req.blockers {
+			refs = append(refs, b.String())
+		}
+		p.add("Blocked by", strings.Join(refs, ", "))
+	}
+	if req.parent != "" {
+		p.add("Parent", "#"+req.parent)
+	}
+	return p.String()
 }
 
 // fileText is the text gh reads from file, or a line that says why the

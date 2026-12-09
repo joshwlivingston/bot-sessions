@@ -125,6 +125,11 @@ func TestGuardDecisions(t *testing.T) {
 		{"graphql two queries", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -f 'query={ y }'`, "ask"},
 		{"graphql without a query", "PreToolUse", "Bash", `gh api graphql -f owner=o`, "ask"},
 		{"graphql unterminated string", "PreToolUse", "Bash", `gh api graphql -f 'query={ x(a: "y) }'`, "ask"},
+		{"bot-sessions issue", "PreToolUse", "Bash", "bot-sessions issue -title T -body-file b.md -blocked-by 84", "ask"},
+		{"bot-sessions issue in PowerShell", "PreToolUse", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue -title T -body-file b.md", "ask"},
+		{"bot-sessions issue help", "PreToolUse", "Bash", "bot-sessions issue -help", "none"},
+		{"bot-sessions status", "PreToolUse", "Bash", "bot-sessions status", "none"},
+		{"unparsable bot-sessions issue", "PreToolUse", "Bash", `bot-sessions issue -title "T`, "ask"},
 		{"skill read", "PreSkillShellCommand", "Bash", "gh issue list", "none"},
 		{"skill write", "PreSkillShellCommand", "Bash", "gh issue create -t x -b y", "block"},
 	} {
@@ -183,6 +188,8 @@ func TestGuardPromptText(t *testing.T) {
 		{"api-post", "Bash", "cd " + filepath.ToSlash(dir) + " && gh api -X POST repos/o/r/issues --input input.json -f note=hi", ""},
 		{"label-create", "Bash", `gh label create blocked --description "Waits on another issue" --color FF0000`, dir},
 		{"git-push", "Bash", "git push -u origin feat/x", repo},
+		{"bot-sessions-issue", "Bash", `bot-sessions issue -repo o/r -title "Fix the thing" -label bug -label docs -body-file body.md -blocked-by 84 -blocked-by a/b#12 -parent 135`, dir},
+		{"bot-sessions-issue-bad-flags", "Bash", `bot-sessions issue -title T -body-file body.md -parent x`, dir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, tc.cwd))
