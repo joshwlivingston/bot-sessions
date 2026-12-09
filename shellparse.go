@@ -9,6 +9,9 @@ import (
 // line, including commands inside substitutions and script blocks.
 type shellCommand struct {
 	words []string
+	// expands holds, for each word, whether the shell may replace or split
+	// part of it: a variable, a substitution, a glob or a brace expansion.
+	expands []bool
 	// text is the command's source.
 	text string
 	// stdin is the text a here-document, here-string or piped literal feeds
@@ -93,6 +96,10 @@ type shellParser struct {
 	scope    int
 	parents  []int
 	unparsed []string
+	// expanded is set while parseWord reads text that the shell may expand.
+	expanded bool
+	// brace is set while parseWord reads a word with an unquoted {.
+	brace bool
 }
 
 // nested parses a list until closer in a new scope.
@@ -238,6 +245,7 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 	p.cmds = append(p.cmds, shellCommand{scope: p.scope})
 	start := p.pos
 	var words []string
+	var expands []bool
 	literal, singleQuoted := false, false
 	for {
 		p.skipBlanks()
@@ -252,9 +260,18 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 			continue
 		}
 		wordStart := p.pos
+		p.expanded, p.brace = false, false
 		w, err := p.parseWord(stop)
 		if err != nil {
 			return idx, err
+		}
+		if p.brace && (strings.Contains(w, ",") || strings.Contains(w, "..")) {
+			p.expanded = true
+		}
+		// Windows PowerShell passes a " inside an argument to a program
+		// unescaped, so the program may split the argument there.
+		if p.ps && strings.Contains(w, `"`) {
+			p.expanded = true
 		}
 		if p.pos == wordStart {
 			// A character no rule consumes, such as a stray ).
@@ -269,9 +286,11 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 		literal = len(words) == 0 && (first[0] == '\'' || first[0] == '"' || first == "@'" || first == `@"`)
 		singleQuoted = literal && (first[0] == '\'' || first == "@'") && !strings.ContainsRune(string(p.src[wordStart:p.pos]), '"')
 		words = append(words, w)
+		expands = append(expands, p.expanded)
 	}
 	c := &p.cmds[idx]
 	c.words = words
+	c.expands = expands
 	c.text = strings.TrimSpace(string(p.src[start:p.pos]))
 	c.literal = p.ps && literal && len(words) == 1
 	c.singleQuoted = c.literal && singleQuoted
@@ -389,6 +408,7 @@ func (p *shellParser) parseWord(stop rune) (string, error) {
 			}
 			if expandable {
 				p.unparsed = append(p.unparsed, s)
+				p.expanded = true
 			}
 			b.WriteString(s)
 		case p.ps && r == '{' && p.pos == start:
@@ -404,6 +424,7 @@ func (p *shellParser) parseWord(stop rune) (string, error) {
 			}
 			b.WriteString(s)
 		case !p.ps && r == '`':
+			p.expanded = true
 			s, err := p.backtick()
 			if err != nil {
 				return "", err
@@ -421,6 +442,15 @@ func (p *shellParser) parseWord(stop rune) (string, error) {
 				p.pos++
 			}
 		default:
+			// Bash expands variables and globs in an unquoted word, and braces
+			// that hold a comma or "..". PowerShell expands variables and
+			// splats arrays.
+			if r == '$' || p.ps && r == '@' || !p.ps && strings.ContainsRune("*?[", r) {
+				p.expanded = true
+			}
+			if !p.ps && r == '{' {
+				p.brace = true
+			}
 			b.WriteRune(r)
 			p.pos++
 		}
@@ -469,6 +499,7 @@ func (p *shellParser) doubleQuoted() (string, error) {
 			}
 			b.WriteString(s)
 		case !p.ps && r == '`':
+			p.expanded = true
 			s, err := p.backtick()
 			if err != nil {
 				return "", err
@@ -483,6 +514,9 @@ func (p *shellParser) doubleQuoted() (string, error) {
 			b.WriteRune(psEscape(p.peek(1)))
 			p.pos += 2
 		default:
+			if r == '$' {
+				p.expanded = true
+			}
 			b.WriteRune(r)
 			p.pos++
 		}
@@ -523,16 +557,22 @@ func (p *shellParser) hereString() (string, error) {
 func (p *shellParser) substitution(closer rune, openLen int) (string, error) {
 	start := p.pos
 	p.pos += openLen
+	// The nested commands' words reset expanded and brace.
+	expanded, brace := p.expanded, p.brace
 	top, err := p.nested(closer)
+	p.expanded, p.brace = expanded, brace
 	if err != nil {
 		return "", err
 	}
 	if len(top) == 1 {
 		c := p.cmds[top[0]]
 		if len(c.words) == 1 && c.words[0] == "cat" && c.hasStdin {
+			// Only a quoted here-document reaches the word as it is.
+			p.expanded = p.expanded || !c.stdinLiteral
 			return strings.TrimRight(c.stdin, "\n"), nil
 		}
 	}
+	p.expanded = true
 	return string(p.src[start:p.pos]), nil
 }
 

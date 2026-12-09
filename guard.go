@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -214,8 +215,13 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 		}
 		dir := g.dir(g.scopeOf(c))
 		args, repo, isGh := ghArgs(c.words)
-		if isGh && !isReadOnly(args) {
+		if isGh && !isReadOnly(args, c.expands[len(c.words)-len(args):]) {
 			parts = append(parts, g.ghPrompt(c, args, repo, dir))
+		}
+		if sub, repo, ok := botSessionsIssueArgs(c); ok {
+			if r := g.issuePrompt(c, sub, repo, dir); r != "" {
+				parts = append(parts, r)
+			}
 		}
 		// An assignment before gh lasts for that command only.
 		if !isGh && setsGhRepo(c.words) {
@@ -619,11 +625,12 @@ var (
 	ghWord    = regexp.MustCompile(`(^|[\s;&|("'/\\$])gh(\.exe)?[\s"']`)
 	writeWord = regexp.MustCompile(`\b(create|edit|comment|close|api|merge|delete|push|reopen|transfer|review)\b`)
 	gitPush   = regexp.MustCompile(`\bgit\b[^\n]*\bpush\b`)
+	botIssue  = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\bissue\b`)
 )
 
 // mayWrite guesses whether text that guard can't parse writes to GitHub.
 func mayWrite(text string) bool {
-	return ghWord.MatchString(text) && writeWord.MatchString(text) || gitPush.MatchString(text)
+	return ghWord.MatchString(text) && writeWord.MatchString(text) || gitPush.MatchString(text) || botIssue.MatchString(text)
 }
 
 var gitBashDrive = regexp.MustCompile(`^/([a-zA-Z])(/.*)?$`)
@@ -828,12 +835,17 @@ var readOnly = [][]string{
 	{"version"}, {"--version"}, {"help"},
 }
 
-func isReadOnly(args []string) bool {
+// isReadOnly reports whether gh runs args without writing. expands holds,
+// for each argument, whether the shell may expand it.
+func isReadOnly(args []string, expands []bool) bool {
 	if slices.Contains(args, "--help") {
 		return true
 	}
 	if len(args) > 0 && args[0] == "api" {
 		method, fields, input := apiFlags(args[1:])
+		if isGraphqlQuery(args[1:], expands[1:]) {
+			return true
+		}
 		if method != "" {
 			return strings.EqualFold(method, "GET")
 		}
@@ -846,6 +858,135 @@ func isReadOnly(args []string) bool {
 	}
 	return false
 }
+
+// isGraphqlQuery reports whether the arguments after gh api send one literal
+// GraphQL query that lacks a mutation. It accepts only the flags that it
+// lists, because gh reads an unknown flag, such as -if, in ways that guard
+// can't follow. An argument that the shell may expand could add a field or
+// a flag, so any such argument fails the check.
+func isGraphqlQuery(args []string, expands []bool) bool {
+	if slices.Contains(expands, true) {
+		return false
+	}
+	var endpoint []string
+	queries := 0
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, value, glued := a, "", false
+		switch {
+		case !strings.HasPrefix(a, "-"):
+			endpoint = append(endpoint, a)
+			continue
+		case slices.Contains(graphqlBoolFlags, a):
+			continue
+		case strings.HasPrefix(a, "--") && strings.Contains(a, "="):
+			name, value, glued = strings.Cut(a, "=")
+		case !strings.HasPrefix(a, "--") && len(a) > 2:
+			// pflag reads -fVALUE and -f=VALUE alike.
+			name, value, glued = a[:2], strings.TrimPrefix(a[2:], "="), true
+		}
+		if !slices.Contains(graphqlValueFlags, name) {
+			return false
+		}
+		if !glued {
+			if i+1 >= len(args) {
+				return false
+			}
+			i++
+			value = args[i]
+		}
+		switch name {
+		case "-X", "--method":
+			if !strings.EqualFold(value, "POST") {
+				return false
+			}
+		case "-f", "-F", "--field", "--raw-field":
+			k, v, _ := strings.Cut(value, "=")
+			if k != "query" {
+				continue
+			}
+			queries++
+			typed := name == "-F" || name == "--field"
+			if typed && strings.HasPrefix(v, "@") || !graphqlReadOnly(v) {
+				return false
+			}
+		}
+	}
+	return queries == 1 && slices.Equal(endpoint, []string{"graphql"})
+}
+
+var (
+	graphqlBoolFlags  = []string{"--paginate", "--slurp", "-i", "--include", "--silent", "--verbose"}
+	graphqlValueFlags = []string{"-f", "-F", "--field", "--raw-field", "-X", "--method", "--hostname", "-q", "--jq", "-t", "--template", "--cache"}
+)
+
+// graphqlReadOnly reports whether a GraphQL document lacks the mutation and
+// subscription keywords outside its comments and strings. A document whose
+// string never ends fails the check.
+func graphqlReadOnly(doc string) bool {
+	var code strings.Builder
+	for len(doc) > 0 {
+		var end int
+		switch {
+		case doc[0] == '#':
+			end = strings.IndexAny(doc, "\r\n")
+			if end < 0 {
+				end = len(doc)
+			}
+		case strings.HasPrefix(doc, `"""`):
+			end = blockStringEnd(doc)
+		case doc[0] == '"':
+			end = stringEnd(doc)
+		default:
+			code.WriteByte(doc[0])
+			doc = doc[1:]
+			continue
+		}
+		if end < 0 {
+			return false
+		}
+		code.WriteByte(' ')
+		doc = doc[end:]
+	}
+	for _, name := range graphqlName.FindAllString(code.String(), -1) {
+		if strings.EqualFold(name, "mutation") || strings.EqualFold(name, "subscription") {
+			return false
+		}
+	}
+	return true
+}
+
+// blockStringEnd is the length of the """ string that starts doc, or -1
+// when it never ends.
+func blockStringEnd(doc string) int {
+	for j := 3; j < len(doc); j++ {
+		switch {
+		case strings.HasPrefix(doc[j:], `\"""`):
+			j += 3
+		case strings.HasPrefix(doc[j:], `"""`):
+			return j + 3
+		}
+	}
+	return -1
+}
+
+// stringEnd is the length of the " string that starts doc, or -1 when it
+// never ends on its line.
+func stringEnd(doc string) int {
+	for j := 1; j < len(doc); j++ {
+		switch doc[j] {
+		case '\\':
+			j++
+		case '"':
+			return j + 1
+		case '\n', '\r':
+			return -1
+		}
+	}
+	return -1
+}
+
+var graphqlName = regexp.MustCompile(`[_A-Za-z][_0-9A-Za-z]*`)
 
 // apiField is one -f, -F, --field or --raw-field value. typed is set for
 // -F and --field, which read @file values from a file.
@@ -936,12 +1077,8 @@ func positionals(args []string, boolFlags ...string) []string {
 // number, then the title, labels and full text that it sends. Claude Code
 // shows the raw command under the prompt, so the prompt leaves it out.
 func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) string {
-	var lines []string
-	add := func(label string, values ...string) {
-		for _, v := range values {
-			lines = append(lines, label+": "+v)
-		}
-	}
+	p := &promptLines{drafts: g.drafts}
+	add, addText := p.add, p.addText
 	action := "gh"
 	if len(args) > 0 && args[0] == "api" {
 		action = "gh api"
@@ -953,17 +1090,6 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 	add("Repository", repo)
 	if number != "" {
 		add("Number", number)
-	}
-	// addText shows text in full, or one line when text is known exactly and
-	// matches a draft in chat.
-	addText := func(label, text string, known bool) {
-		if known && g.drafts.matches(text) {
-			add(label, "matches the draft shown in chat before your last message")
-			return
-		}
-		// The prompt shows a carriage return as a stray character.
-		text = strings.ReplaceAll(text, "\r\n", "\n")
-		lines = append(lines, label+":", strings.TrimRight(text, "\r\n"))
 	}
 	sub := strings.Join(args[:min(2, len(args))], " ")
 	rest := args[min(2, len(args)):]
@@ -1012,7 +1138,102 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 			addText("Body (from "+f+")", text, known)
 		}
 	}
-	return strings.Join(lines, "\n")
+	return p.String()
+}
+
+// promptLines builds a permission prompt's text, one labeled line at a
+// time.
+type promptLines struct {
+	lines  []string
+	drafts *chatDrafts
+}
+
+func (p *promptLines) add(label string, values ...string) {
+	for _, v := range values {
+		p.lines = append(p.lines, label+": "+v)
+	}
+}
+
+// addText shows text in full, or one line when text is known exactly and
+// matches a draft in chat.
+func (p *promptLines) addText(label, text string, known bool) {
+	if known && p.drafts.matches(text) {
+		p.add(label, "matches the draft shown in chat before your last message")
+		return
+	}
+	// The prompt shows a carriage return as a stray character.
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	p.lines = append(p.lines, label+":", strings.TrimRight(text, "\r\n"))
+}
+
+func (p *promptLines) String() string {
+	return strings.Join(p.lines, "\n")
+}
+
+// botSessionsIssueArgs finds bot-sessions issue in c and returns the index
+// of the issue word, and the repository that a GH_REPO assignment before it
+// names. A subcommand word that the shell expands may be issue too.
+func botSessionsIssueArgs(c shellCommand) (sub int, repo string, ok bool) {
+	for i, w := range c.words {
+		if v, found := strings.CutPrefix(w, "GH_REPO="); found {
+			repo = v
+		}
+		if isProgram(w, "bot-sessions") && i+1 < len(c.words) && (c.words[i+1] == "issue" || c.expands[i+1]) {
+			return i + 1, repo, true
+		}
+	}
+	return 0, "", false
+}
+
+// issuePrompt describes bot-sessions issue: the repository, then the title,
+// labels, body, blockers and parent that it files. It returns "" for -help,
+// which files nothing.
+func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) string {
+	p := &promptLines{drafts: g.drafts}
+	p.add("Action", "bot-sessions issue")
+	args := c.words[sub+1:]
+	// The shell may split an expanded word into several flags.
+	expanded := slices.Contains(c.expands[sub:], true)
+	if expanded {
+		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may file something other than this prompt shows")
+	}
+	req, err := parseIssueArgs(args, io.Discard)
+	switch {
+	case errors.Is(err, flag.ErrHelp) && !expanded:
+		return ""
+	case errors.Is(err, flag.ErrHelp):
+		p.add("Problem", "the arguments as written ask for help, but the expanded command may file an issue")
+		return p.String()
+	case err != nil && expanded:
+		p.add("Problem", fmt.Sprintf("the arguments as written don't parse (%v)", err))
+		return p.String()
+	case err != nil:
+		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v), so the command files nothing", err))
+		return p.String()
+	}
+	repo := req.repo
+	if repo == "" {
+		repo = envRepo
+	}
+	repo, _ = ghTarget([]string{"issue", "create"}, repo, g.ghRepoSet, dir)
+	p.add("Repository", repo)
+	p.add("Title", req.title)
+	if len(req.labels) > 0 {
+		p.add("Labels", strings.Join(req.labels, ", "))
+	}
+	text, known := g.fileText(c, req.bodyFile, dir)
+	p.addText("Body (from "+req.bodyFile+")", text, known)
+	if len(req.blockers) > 0 {
+		var refs []string
+		for _, b := range req.blockers {
+			refs = append(refs, b.String())
+		}
+		p.add("Blocked by", strings.Join(refs, ", "))
+	}
+	if req.parent != "" {
+		p.add("Parent", "#"+req.parent)
+	}
+	return p.String()
 }
 
 // fileText is the text gh reads from file, or a line that says why the

@@ -97,18 +97,18 @@ The branch types are `feat`, `fix`, `docs`, `refactor`, `perf`, `style`, `test`,
 
 ### Who does what
 
-Approval is the maintainer's yes in the Claude Code permission prompt that a GitHub write raises. When `bot-sessions` is on the PATH, the prompt names the action, the repository and the issue or PR number, and shows the title. It shows the body in full unless the body matches a code block that the agent showed in chat before the maintainer's latest typed message. A chat reply or a picked option counts as feedback on the draft. One approval covers one command.
+Approval is the maintainer's yes in the Claude Code permission prompt that a GitHub write raises. When `bot-sessions` is on the PATH, the prompt names the action, the repository and the issue or PR number, and shows the title. A `bot-sessions issue` prompt also lists the labels, each blocker and the parent. It shows the body in full unless the body matches a code block that the agent showed in chat before the maintainer's latest typed message. A chat reply or a picked option counts as feedback on the draft. One approval covers one command.
 
 Before a write that sends text, show the exact title in chat, and the exact body in a fenced code block. Run the command after the maintainer replies. If the title or body changes, show it again.
 
-Run each GitHub write as a plain `gh` command in the Bash or PowerShell tool, so the prompt can show it. Don't write to GitHub from a script.
+Run each GitHub write as a plain `gh` or `bot-sessions issue` command in the Bash or PowerShell tool, so the prompt can show it. Don't write to GitHub from a script.
 
-Every `gh issue` and `gh pr` command names the repository with `--repo <owner>/<repo>`. Every `gh api` path starts with `repos/<owner>/<repo>`. Every `git push` names the remote `origin`.
+Every `gh issue` and `gh pr` command names the repository with `--repo <owner>/<repo>`, and every `bot-sessions issue` command with `-repo <owner>/<repo>`. Every `gh api` path starts with `repos/<owner>/<repo>`. Every `git push` names the remote `origin`.
 
 The agent writes issues and pull requests. The maintainer pushes and merges.
 
 - Without approval, the agent may run read-only commands: `gh issue list`, `gh issue view`, `gh pr list`, `gh pr view`, `gh run list`, `gh run view`, `gh repo view`, and `gh api --method GET`. A `gh api` call with `-f` or `-F` and without a method is a POST.
-- With approval, the agent may run `gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close`, `gh pr create`, `gh pr edit` and `gh pr comment`.
+- With approval, the agent may run `bot-sessions issue`, `gh issue edit`, `gh issue comment`, `gh issue close`, `gh pr create`, `gh pr edit` and `gh pr comment`.
     - Keep the approved body in a file outside the repository.
     - Show a comment's exact text first. Show a revised comment's diff too.
     - Before closing an issue, name it and the reason.
@@ -136,10 +136,10 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 
 ### Issues
 
-- The title is a plain description, without a type or label. After [approval](#who-does-what), run `gh issue create --repo <owner>/<repo> --title "..." --label <label> --body-file <path>`.
+- The title is a plain description, without a type or label. After [approval](#who-does-what), run `bot-sessions issue -repo <owner>/<repo> -title "..." -label <label> -body-file <path>`.
 - The body states the problem and the desired outcome, with acceptance criteria as checkable items.
 - Size it to the change. A small change gets one or two sentences, without headings or criteria. An issue as long as its diff is too long.
-- Record each open issue that must close first as a blocker. After the issue is created and the blocker is [approved](#who-does-what), run `gh api --method POST "repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by" -F issue_id=<id>`, where `<id>` comes from `gh api "repos/<owner>/<repo>/issues/<blocker>" --jq .id`. Don't write a dependency only in the body.
+- Record each open issue that must close first as a blocker. Pass each blocker to `bot-sessions issue` with `-blocked-by <n>`, and the parent with `-parent <n>`. To add a blocker to an issue that already exists, after the blocker is [approved](#who-does-what), run `gh api --method POST "repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by" -F issue_id=<id>`, where `<id>` comes from `gh api "repos/<owner>/<repo>/issues/<blocker>" --jq .id`. Don't write a dependency only in the body.
 
 ### Implementation plans
 
@@ -176,7 +176,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 
 ## Incidental findings
 
-Found an unrelated bug, gap or improvement? Draft an issue now, using the checklist in [Checklists](#checklists). Save the draft in a file outside the repository and show it. After [approval](#who-does-what), file it with `gh issue create --repo <owner>/<repo> --body-file <path>`. Keep working. Don't fix it on this branch. Don't save it for the end.
+Found an unrelated bug, gap or improvement? Draft an issue now, using the checklist in [Checklists](#checklists). Save the draft in a file outside the repository and show it. After [approval](#who-does-what), file it with `bot-sessions issue -repo <owner>/<repo> -title "..." -label <label> -body-file <path>`. Keep working. Don't fix it on this branch. Don't save it for the end.
 
 - This includes warnings and failing checks already on `main`. Search existing issues first.
 - When CI or a check fails, report the cause and the options first. Don't change pinned versions, dependencies or scope to make it pass. Fix workflow typos and syntax errors directly.

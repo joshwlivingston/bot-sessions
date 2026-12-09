@@ -1,0 +1,2 @@
+Action: bot-sessions issue
+Problem: the arguments don't parse (-parent "x" is not a number), so the command files nothing
