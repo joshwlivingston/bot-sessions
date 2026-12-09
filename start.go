@@ -20,7 +20,7 @@ import (
 func init() {
 	commands = append(commands, command{
 		name:    "start",
-		summary: "open a plan or execute session for each issue",
+		summary: "open a plan or execute session for each issue, or for the issues a pull request closes",
 		tools:   []string{"git", "gh", "roborev", "claude", "wt", "tmux"},
 		run:     runStart,
 	})
@@ -43,7 +43,7 @@ var (
 	selfPath = os.Executable
 )
 
-const startUsage = "usage: bot-sessions start [-mode plan|execute] [-yes] (-all | N...)"
+const startUsage = "usage: bot-sessions start [-mode plan|execute] [-yes] (-all | N...)\n" + numbersHelp
 
 // askAbove is the most sessions that start -all opens without asking.
 const askAbove = 5
@@ -84,11 +84,11 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if *all && flags.NArg() > 0 {
-		fmt.Fprintf(stderr, "bot-sessions start: -all can't be used with issue numbers\n%s\n", startUsage)
+		fmt.Fprintf(stderr, "bot-sessions start: -all can't be used with numbers\n%s\n", startUsage)
 		return 2
 	}
 	if !*all && flags.NArg() == 0 {
-		fmt.Fprintf(stderr, "bot-sessions start: name at least one issue number, or use -all\n%s\n", startUsage)
+		fmt.Fprintf(stderr, "bot-sessions start: name at least one issue or pull request number, or use -all\n%s\n", startUsage)
 		return 2
 	}
 	var issues []int
@@ -97,11 +97,11 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 		n, err := strconv.Atoi(a)
 		switch {
 		case err != nil && strings.HasPrefix(a, "-"):
-			// The flag package stops at the first issue number.
-			fmt.Fprintf(stderr, "bot-sessions start: put %s before the issue numbers\n%s\n", a, startUsage)
+			// The flag package stops at the first number.
+			fmt.Fprintf(stderr, "bot-sessions start: put %s before the numbers\n%s\n", a, startUsage)
 			return 2
 		case err != nil || n < 1:
-			fmt.Fprintf(stderr, "bot-sessions start: %q is not an issue number\n", a)
+			fmt.Fprintf(stderr, "bot-sessions start: %q is not an issue or pull request number\n", a)
 			return 2
 		case !seen[n]:
 			seen[n] = true
@@ -115,7 +115,7 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 	if *all {
 		err = startAll(context.Background(), *mode, *yes, stdout)
 	} else {
-		err = start(issues, *mode, stdout)
+		err = startNumbers(issues, *mode, stdout)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions start: %v\n", err)
@@ -186,6 +186,19 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 			fmt.Fprintln(stdout, "started no session")
 			return nil
 		}
+	}
+	return start(issues, mode, stdout)
+}
+
+// startNumbers starts the issues that the numbers name. The config check
+// comes first, so a missing config fails before any call to GitHub.
+func startNumbers(numbers []int, mode string, stdout io.Writer) error {
+	if _, _, err := startRoot(); err != nil {
+		return err
+	}
+	issues, err := expandPRs(numbers, numbers, stdout)
+	if err != nil || len(issues) == 0 {
+		return err
 	}
 	return start(issues, mode, stdout)
 }

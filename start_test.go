@@ -17,10 +17,12 @@ import (
 func fakeStart(t *testing.T, system string) *[][]string {
 	t.Helper()
 	var argvs [][]string
-	oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries := goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries
+	oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries, oldFetch := goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries, fetchNumbers
 	t.Cleanup(func() {
-		goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries = oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries
+		goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries, fetchNumbers = oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries, oldFetch
 	})
+	// Every number names an issue.
+	fetchNumbers = func([]int) (map[int][]int, error) { return map[int][]int{}, nil }
 	pathBinaries = func(name string) []string { return []string{filepath.Join("bin", name)} }
 	selfPath = func() (string, error) { return "bot-sessions", nil }
 	writeRoborevHook(t, ".git/hooks")
@@ -152,19 +154,19 @@ func TestStartCustomConfig(t *testing.T) {
 }
 
 func TestStartRejectsArguments(t *testing.T) {
-	const usage = "usage: bot-sessions start [-mode plan|execute] [-yes] (-all | N...)\n"
+	const usage = "usage: bot-sessions start [-mode plan|execute] [-yes] (-all | N...)\n" + numbersHelp + "\n"
 	tests := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"no numbers", nil, "bot-sessions start: name at least one issue number, or use -all\n" + usage},
-		{"-all with numbers", []string{"-all", "12"}, "bot-sessions start: -all can't be used with issue numbers\n" + usage},
+		{"no numbers", nil, "bot-sessions start: name at least one issue or pull request number, or use -all\n" + usage},
+		{"-all with numbers", []string{"-all", "12"}, "bot-sessions start: -all can't be used with numbers\n" + usage},
 		{"-yes without -all", []string{"-yes", "12"}, "bot-sessions start: -yes needs -all\n" + usage},
-		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is not an issue number\n"},
-		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is not an issue number\n"},
+		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is not an issue or pull request number\n"},
+		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is not an issue or pull request number\n"},
 		{"unknown mode", []string{"-mode", "unknown", "12"}, "bot-sessions start: -mode is \"unknown\"; use plan or execute\n"},
-		{"flag after a number", []string{"12", "-mode", "plan"}, "bot-sessions start: put -mode before the issue numbers\n" + usage},
+		{"flag after a number", []string{"12", "-mode", "plan"}, "bot-sessions start: put -mode before the numbers\n" + usage},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -224,6 +226,73 @@ func TestStartSkipsRepeatedIssues(t *testing.T) {
 	}
 	if got, want := strings.Join(prompts, ", "), "execute 12, plan 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestStartByPullRequest(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	calls := setPRs(t, map[int][]int{20: {12, 14}, 21: {}}, nil)
+	code, stdout, stderr := runStartCode("-mode", "plan", "12", "20", "21")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 12, plan 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	repo := filepath.Base(dir)
+	want := "PR #20 closes #12, #14\nPR #21 closes no issue in this repository\n" +
+		"started " + repo + "/12 (plan): plan 12\nstarted " + repo + "/14 (plan): plan 14\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if want := [][]int{{12, 20, 21}}; !slices.EqualFunc(*calls, want, slices.Equal) {
+		t.Errorf("lookups = %v, want %v", *calls, want)
+	}
+}
+
+func TestStartPullRequestClosesNothing(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	setPRs(t, map[int][]int{21: {}}, nil)
+	code, stdout, stderr := runStartCode("21")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "PR #21 closes no issue in this repository\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+}
+
+func TestStartLookupFails(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	setPRs(t, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
+	code, stdout, stderr := runStartCode("12", "20")
+	if want := "bot-sessions start: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want || stdout != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 0 {
+		t.Errorf("records = %+v, %v, want none", records, err)
+	}
+}
+
+func TestStartMissingConfigBeforeLookup(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "windows")
+	calls := setPRs(t, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
+	code, _, stderr := runStartCode("20")
+	if want := "bot-sessions start: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("lookups = %v, want none", *calls)
 	}
 }
 

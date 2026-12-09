@@ -76,6 +76,8 @@ Open a plan or execute session for each issue number:
 bot-sessions start N...
 ```
 
+Each N is an issue number or a pull request number. A pull request number names the issues in the repository that the pull request closes. `bot-sessions end N...` accepts the same numbers.
+
 Open a session for each issue that `bot-sessions status` lists under "Ready now":
 
 ```sh

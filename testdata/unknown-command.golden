@@ -7,9 +7,9 @@ commands:
   init     adopt the current Git repository
   check    check the plan paths and the rules block in AGENTS.md
   doctor   report the tools each command needs and how to fix them
-  end      close each issue's recorded sessions and remove their worktrees
+  end      close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees
   prune    close the sessions of closed issues and remove their worktrees
   sessions show each session that start opened, its issue's state and its process
-  start    open a plan or execute session for each issue
+  start    open a plan or execute session for each issue, or for the issues a pull request closes
   status   show which open issues are executing, ready or blocked
   sync     update the shared rules and the GitHub check
