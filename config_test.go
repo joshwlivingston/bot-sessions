@@ -86,6 +86,7 @@ func TestLoadConfigRemotes(t *testing.T) {
 func TestLoadConfigRejectsBadRemote(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{`{"pushRemote": ""}`, `.bot-sessions.json: pushRemote "" is not a remote name`},
+		{`{"upstreamRemote": "--upload-pack=x"}`, `.bot-sessions.json: upstreamRemote "--upload-pack=x" is not a remote name`},
 		{`{"upstreamRemote": "up stream"}`, `.bot-sessions.json: upstreamRemote "up stream" is not a remote name`},
 	} {
 		dir := t.TempDir()

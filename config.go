@@ -62,7 +62,9 @@ func loadConfig(root string) (Config, error) {
 		return Config{}, fmt.Errorf("%s: executePrompt %q does not contain {n}", configFile, cfg.ExecutePrompt)
 	}
 	for _, f := range []struct{ name, value string }{{"pushRemote", cfg.PushRemote}, {"upstreamRemote", cfg.UpstreamRemote}} {
-		if f.value == "" || strings.ContainsFunc(f.value, unicode.IsSpace) {
+		// A leading dash would reach git as an option, such as
+		// --upload-pack, from a file that a clone brings in.
+		if f.value == "" || strings.HasPrefix(f.value, "-") || strings.ContainsFunc(f.value, unicode.IsSpace) {
 			return Config{}, fmt.Errorf("%s: %s %q is not a remote name", configFile, f.name, f.value)
 		}
 	}
