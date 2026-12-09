@@ -136,6 +136,9 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 	// form, such as a short name or a resolved link.
 	if _, err := os.Lstat(filepath.Join(rec.Worktree, ".git")); !errors.Is(err, fs.ErrNotExist) {
 		release(rec.Worktree)
+		if err != nil {
+			return false, fmt.Errorf("check %s for a .git entry: %v", rec.Worktree, err)
+		}
 		return false, fmt.Errorf("%s has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand", rec.Worktree)
 	}
 	if kill && rec.WrapperPID > 0 {
