@@ -11,21 +11,14 @@ import (
 	"strings"
 )
 
-// remoteGitHubRepo reads remote's URL in dir and returns its host and its
-// owner/name path. It accepts scp-style (git@host:o/n.git), ssh:// and
-// http(s):// URLs. A local path or a URL without an owner/name path gives an
-// error.
+// remoteGitHubRepo reads remote's URL in dir and returns the host that
+// serves its API and its owner/name path. It accepts scp-style
+// (git@host:o/n.git), ssh:// and http(s):// URLs. A local path or a URL
+// without an owner/name path gives an error.
 func remoteGitHubRepo(dir, remote string) (host, nwo string, err error) {
-	cmd := exec.Command("git", "remote", "get-url", remote)
-	cmd.Dir = dir
-	out, err := cmd.Output()
+	host, nwo, ssh, err := readRemote(dir, remote)
 	if err != nil {
-		return "", "", fmt.Errorf("git remote get-url %s failed; add the remote or fix its name", remote)
-	}
-	raw := strings.TrimSpace(string(out))
-	host, nwo, ssh, ok := parseRemoteURL(raw)
-	if !ok {
-		return "", "", fmt.Errorf("the %s remote's URL %q names no GitHub repository", remote, raw)
+		return "", "", err
 	}
 	if ssh {
 		host = sshHostname(host)
@@ -35,6 +28,22 @@ func remoteGitHubRepo(dir, remote string) (host, nwo string, err error) {
 		host = "github.com"
 	}
 	return host, nwo, nil
+}
+
+// readRemote parses remote's URL in dir without resolving SSH aliases.
+func readRemote(dir, remote string) (host, nwo string, ssh bool, err error) {
+	cmd := exec.Command("git", "remote", "get-url", remote)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return "", "", false, fmt.Errorf("git remote get-url %s failed; add the remote or fix its name", remote)
+	}
+	raw := strings.TrimSpace(string(out))
+	host, nwo, ssh, ok := parseRemoteURL(raw)
+	if !ok {
+		return "", "", false, fmt.Errorf("the %s remote's URL %q names no GitHub repository", remote, raw)
+	}
+	return host, nwo, ssh, nil
 }
 
 // sshHostname is the host that ssh connects to for alias, as gh resolves
@@ -93,7 +102,7 @@ func parseRemoteURL(raw string) (host, nwo string, ssh, ok bool) {
 
 // remoteRepo is the owner/name part of remote's URL in dir, or "".
 func remoteRepo(dir, remote string) string {
-	_, nwo, err := remoteGitHubRepo(dir, remote)
+	_, nwo, _, err := readRemote(dir, remote)
 	if err != nil {
 		return ""
 	}
