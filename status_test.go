@@ -21,7 +21,7 @@ func fakeStatusTools(t *testing.T) {
 	oldLookPath, oldRunTool := lookPath, runTool
 	t.Cleanup(func() { lookPath, runTool = oldLookPath, oldRunTool })
 	lookPath = func(file string) (string, error) { return file, nil }
-	runTool = func(name string, args ...string) (string, error) { return "", nil }
+	runTool = fakeVersions
 }
 
 // setPages makes fetchRepo return one page per call, in order.
@@ -805,12 +805,26 @@ func TestStatusReportsMissingGh(t *testing.T) {
 	}
 }
 
+func TestStatusReportsUnreadableVersion(t *testing.T) {
+	newRepo(t)
+	setPages(t)
+	runTool = fakeVersionOutput("gh", "gh dev\n", fakeVersions)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if got, want := stderr.String(), "bot-sessions status: gh --version printed \"gh dev\", which lacks a version number\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
+	}
+}
+
 func TestStatusReportsSignedOutGh(t *testing.T) {
 	newRepo(t)
 	setPages(t)
-	runTool = func(name string, args ...string) (string, error) {
-		return "", errors.New("exit status 1")
-	}
+	runTool = ghSignedOut
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)

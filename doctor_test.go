@@ -11,12 +11,31 @@ import (
 	"testing"
 )
 
-// fakeVersions makes each tool print "<name> 1.0" and gh signed in.
+// versionOutputs holds each tool's real version output, at or above the
+// version bot-sessions needs.
+var versionOutputs = map[string]string{
+	"git":     "git version 2.49.0.windows.1\n",
+	"gh":      "gh version 2.86.0 (2026-01-21)\nhttps://github.com/cli/cli/releases/tag/v2.86.0\n",
+	"roborev": "roborev v0.69.0\n",
+	"claude":  "2.1.332 (Claude Code)\n",
+	"tmux":    "tmux 3.4\n",
+}
+
+// fakeVersions makes each tool print its real version output and gh signed
+// in.
 func fakeVersions(name string, args ...string) (string, error) {
 	if name == "gh" && len(args) > 0 && args[0] == "auth" {
 		return "token\n", nil
 	}
-	return name + " 1.0\nmore text\n", nil
+	return versionOutputs[name], nil
+}
+
+// ghSignedOut is fakeVersions with gh signed out.
+func ghSignedOut(name string, args ...string) (string, error) {
+	if name == "gh" && len(args) > 0 && args[0] == "auth" {
+		return "", errors.New("exit status 1")
+	}
+	return fakeVersions(name, args...)
 }
 
 func runDoctorCode(t *testing.T) (int, string, string) {
@@ -93,17 +112,73 @@ func TestDoctorProblems(t *testing.T) {
 	newRepo(t)
 	fakeStart(t, "darwin")
 	lookPath = missingTool("claude", "git")
-	runTool = func(name string, args ...string) (string, error) {
-		if name == "gh" && args[0] == "auth" {
-			return "", errors.New("exit status 1")
-		}
-		return fakeVersions(name, args...)
-	}
+	runTool = ghSignedOut
 	code, stdout, stderr := runDoctorCode(t)
 	if code != 1 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 1 and empty", code, stderr)
 	}
 	assertGolden(t, "doctor-problems", stdout)
+}
+
+// fakeOutputs makes each tool print the given version output and gh signed
+// in.
+func fakeOutputs(outputs map[string]string) func(string, ...string) (string, error) {
+	return func(name string, args ...string) (string, error) {
+		if name == "gh" && len(args) > 0 && args[0] == "auth" {
+			return "token\n", nil
+		}
+		return outputs[name], nil
+	}
+}
+
+func TestDoctorOldTools(t *testing.T) {
+	for _, system := range []string{"linux", "windows"} {
+		t.Run(system, func(t *testing.T) {
+			newRepo(t)
+			runInitOK(t)
+			fakeStart(t, system)
+			runTool = fakeOutputs(map[string]string{
+				"git":     "git version 2.30.2\n",
+				"gh":      "gh version 2.16.1 (2022-09-28)\n",
+				"roborev": "roborev v0.43.0\n",
+				"claude":  "2.1.331 (Claude Code)\n",
+				"tmux":    "tmux 3.4\n",
+			})
+			code, stdout, stderr := runDoctorCode(t)
+			if code != 1 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr = %q, want 1 and empty", code, stderr)
+			}
+			assertGolden(t, "doctor-too-old-"+system, stdout)
+		})
+	}
+}
+
+func TestDoctorUnreadableVersion(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "linux")
+	runTool = fakeVersionOutput("roborev", "roborev dev\n", fakeVersions)
+	code, stdout, _ := runDoctorCode(t)
+	want := "roborev (used by start): roborev version printed \"roborev dev\", which lacks a version number\n"
+	if code != 1 || !strings.Contains(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q; want 1 and a line %q", code, stdout, want)
+	}
+}
+
+func TestDoctorMinimumVersions(t *testing.T) {
+	newRepo(t)
+	runInitOK(t)
+	fakeStart(t, "linux")
+	outputs := map[string]string{"tmux": "tmux 3.4\n"}
+	for _, tl := range tools {
+		if tl.minVersion != "" {
+			outputs[tl.name] = tl.name + " " + tl.minVersion + "\n"
+		}
+	}
+	runTool = fakeOutputs(outputs)
+	code, stdout, stderr := runDoctorCode(t)
+	if code != 0 || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and empty stderr", code, stdout, stderr)
+	}
 }
 
 func TestDoctorOutsideRepository(t *testing.T) {
@@ -120,7 +195,7 @@ func TestDoctorOutsideRepository(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
 	}
-	if want := "roborev (used by start): roborev 1.0, outside a Git repository\n"; !strings.Contains(stdout, want) {
+	if want := "roborev (used by start): roborev v0.69.0, outside a Git repository\n"; !strings.Contains(stdout, want) {
 		t.Errorf("stdout = %q, want it to contain %q", stdout, want)
 	}
 }
