@@ -294,3 +294,100 @@ func TestPruneReadsUpstreamRepository(t *testing.T) {
 		t.Errorf("remotes = %q, want upstream", got)
 	}
 }
+
+// unregister leaves the state that git worktree remove leaves when a process
+// holds the folder open: git has unregistered the worktree and emptied it.
+func unregister(t *testing.T, dir, wt string) {
+	t.Helper()
+	git(t, dir, "worktree", "remove", "--force", wt)
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPruneFinishesUnregisteredWorktree(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("12", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	unregister(t, dir, worktreeOf(t, 12))
+	setIssueStates(t, map[int]string{12: "CLOSED", 14: "CLOSED"})
+
+	code, stdout, stderr := runPruneCode(t)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := "closing the execute session for #12: the issue is closed\nremoved " + worktreeOf(t, 12) + "\n" +
+		"closing the plan session for #14: the issue is closed\nremoved " + worktreeOf(t, 14) + "\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	for _, n := range []int{12, 14} {
+		if _, err := os.Stat(worktreeOf(t, n)); !os.IsNotExist(err) {
+			t.Errorf("worktree for %d still exists: %v", n, err)
+		}
+	}
+	if got := recordedIssues(t); len(got) != 0 {
+		t.Errorf("recorded issues = %v, want none", got)
+	}
+}
+
+// holdFolder keeps wt from being deleted until the returned function runs.
+func holdFolder(t *testing.T, wt string) func() {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		holder := helperCommand("sleep")
+		holder.Dir = wt
+		if err := holder.Start(); err != nil {
+			t.Fatal(err)
+		}
+		release := func() {
+			holder.Process.Kill()
+			holder.Wait()
+		}
+		t.Cleanup(release)
+		return release
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root deletes folders in a read-only parent")
+	}
+	parent := filepath.Dir(wt)
+	if err := os.Chmod(parent, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	release := func() { os.Chmod(parent, 0o755) }
+	t.Cleanup(release)
+	return release
+}
+
+func TestPruneNamesLockedLeftoverFolder(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	unregister(t, dir, wt)
+	setIssueStates(t, map[int]string{14: "CLOSED"})
+	releaseHold := holdFolder(t, wt)
+
+	code, _, stderr := runPruneCode(t)
+	if want := "remove the leftover folder " + wt + ": "; code != 1 || !strings.Contains(stderr, want) {
+		t.Errorf("held: exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
+		t.Errorf("held: records = %+v, %v, want one record that isn't closing", records, err)
+	}
+
+	releaseHold()
+	if code, _, stderr := runPruneCode(t); code != 0 {
+		t.Fatalf("released: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("released: the folder still exists: %v", err)
+	}
+	if got := recordedIssues(t); len(got) != 0 {
+		t.Errorf("released: recorded issues = %v, want none", got)
+	}
+}

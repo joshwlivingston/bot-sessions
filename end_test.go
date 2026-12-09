@@ -158,3 +158,26 @@ func TestEndRecordedIssueIgnoresBrokenConfig(t *testing.T) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 }
+
+func TestEndFinishesUnregisteredWorktree(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	unregister(t, dir, wt)
+	writeFile(t, filepath.Join(dir, "notes.txt"), "draft\n")
+	setStdin(t, "")
+
+	code, stdout, stderr := runEndCode(t, "14")
+	if want := "closing the plan session for #14\nremoved " + wt + "\n"; code != 0 || stdout != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("the folder still exists: %v", err)
+	}
+	if got := recordedIssues(t); len(got) != 0 {
+		t.Errorf("recorded issues = %v, want none", got)
+	}
+}
