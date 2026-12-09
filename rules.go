@@ -52,8 +52,9 @@ type rulesParams struct {
 }
 
 // unknownRepo fills {upstreamRepo} when the upstream remote's URL names no
-// GitHub repository. gh api fills it in from the current folder.
-const unknownRepo = "{owner}/{repo}"
+// GitHub repository. It reads as a value for the agent to fill in, as <path>
+// does. gh would reject {owner}/{repo} in --repo.
+const unknownRepo = "<owner>/<repo>"
 
 // rulesParamsFor reads the placeholder values for the repository at root.
 // BaseBranch is base when <remote>/HEAD is unset, which is common: a remote

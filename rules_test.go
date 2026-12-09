@@ -44,7 +44,7 @@ func TestRulesParamsFor(t *testing.T) {
 	git(t, dir, "init", "-q")
 	cfg := defaultConfig
 	cfg.UpstreamRemote = "upstream"
-	if got, want := rulesParamsFor(dir, cfg, "main"), (rulesParams{PlanFile: "plans/{n}.md", PushRemote: "origin", UpstreamRemote: "upstream", BaseBranch: "main", UpstreamRepo: "{owner}/{repo}"}); got != want {
+	if got, want := rulesParamsFor(dir, cfg, "main"), (rulesParams{PlanFile: "plans/{n}.md", PushRemote: "origin", UpstreamRemote: "upstream", BaseBranch: "main", UpstreamRepo: "<owner>/<repo>"}); got != want {
 		t.Errorf("without the remote: got %+v, want %+v", got, want)
 	}
 	git(t, dir, "remote", "add", "upstream", "git@github.com:o/r.git")
