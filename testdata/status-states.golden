@@ -1,7 +1,7 @@
 Executing
-  #2  PR #6          Show what is planned, executing and ready next in a repository
+  #2  PR #6      Show what is planned, executing and ready next in a repository
 Ready now
-  #4  planned        Read the convention file
-  #5  unplanned      Release binaries
+  #4  planned    Read the convention file
+  #5  unplanned  Release binaries
 Blocked
-  #3  blocked by #4  Open sessions
+  #3  #4         Open sessions

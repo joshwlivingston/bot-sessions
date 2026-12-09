@@ -248,7 +248,7 @@ func TestStatusClosedBlockerLeavesIssueReady(t *testing.T) {
 	if got, want := statusLine(t, out, 2), "#2 unplanned Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	if got, want := statusLine(t, out, 3), "#3 blocked by #2 Issue 3"; got != want {
+	if got, want := statusLine(t, out, 3), "#3 #2 Issue 3"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 }
@@ -261,7 +261,7 @@ func TestStatusParentBlockerBlocksChild(t *testing.T) {
 		issue(4),
 	}, nil)
 	out := runStatusOK(t)
-	if got, want := statusLine(t, out, 2), "#2 blocked by #4 Issue 2"; got != want {
+	if got, want := statusLine(t, out, 2), "#2 #4 Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 	if got, want := statusLine(t, out, 4), "#4 unplanned Issue 4"; got != want {
@@ -298,7 +298,7 @@ func TestStatusIgnoresBodyReference(t *testing.T) {
 	if got, want := statusLine(t, out, 3), "#3 unplanned Issue 3"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	if got, want := statusLine(t, out, 4), "#4 blocked by #2 Issue 4"; got != want {
+	if got, want := statusLine(t, out, 4), "#4 #2 Issue 4"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 }
@@ -412,7 +412,7 @@ func TestStatusKeepsLongStateWholeWhenRowsFit(t *testing.T) {
 	setLongStateRepo(t)
 	setTermWidth(t, 152)
 	out := runStatusOK(t)
-	if got, want := statusLine(t, out, 9), "#9 blocked by #1, #2, #3, #4, #5 enhancement, good first issue Run each session detached in a terminal multiplexer and read session state from it"; got != want {
+	if got, want := statusLine(t, out, 9), "#9 #1, #2, #3, #4, #5 enhancement, good first issue Run each session detached in a terminal multiplexer and read session state from it"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 	if got, want := strings.Count(out, "\n"), 8; got != want {

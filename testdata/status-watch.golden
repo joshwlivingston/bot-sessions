@@ -1,9 +1,9 @@
 Refreshing |[K[H[2JUpdated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.
 
 Ready now
-  #1  unplanned      Issue 1
+  #1  unplanned  Issue 1
 Blocked
-  #2  blocked by #1  Issue 2
+  #2  #1         Issue 2
 
 Refreshing |[K[H[2JUpdated 15:04:35. Refreshes every 30s. Press Ctrl+C to stop.
 

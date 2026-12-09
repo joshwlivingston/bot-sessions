@@ -746,7 +746,7 @@ func (e entry) note() string {
 	case e.session:
 		return "session"
 	case e.state == stateBlocked:
-		return "blocked by " + strings.Join(e.blockers, ", ")
+		return strings.Join(e.blockers, ", ")
 	}
 	return e.state
 }
