@@ -214,7 +214,7 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 		}
 		dir := g.dir(g.scopeOf(c))
 		args, repo, isGh := ghArgs(c.words)
-		if isGh && !isReadOnly(args) {
+		if isGh && !isReadOnly(args, c.expands[len(c.words)-len(args):]) {
 			parts = append(parts, g.ghPrompt(c, args, repo, dir))
 		}
 		// An assignment before gh lasts for that command only.
@@ -828,12 +828,17 @@ var readOnly = [][]string{
 	{"version"}, {"--version"}, {"help"},
 }
 
-func isReadOnly(args []string) bool {
+// isReadOnly reports whether gh runs args without writing. expands holds,
+// for each argument, whether the shell may expand it.
+func isReadOnly(args []string, expands []bool) bool {
 	if slices.Contains(args, "--help") {
 		return true
 	}
 	if len(args) > 0 && args[0] == "api" {
 		method, fields, input := apiFlags(args[1:])
+		if isGraphqlQuery(args, expands, method, fields, input) {
+			return true
+		}
 		if method != "" {
 			return strings.EqualFold(method, "GET")
 		}
@@ -846,6 +851,96 @@ func isReadOnly(args []string) bool {
 	}
 	return false
 }
+
+// isGraphqlQuery reports whether a gh api call sends one literal GraphQL
+// query that lacks a mutation. An argument that the shell may expand could
+// add a field or a flag, so any such argument fails the check.
+func isGraphqlQuery(args []string, expands []bool, method string, fields []apiField, input string) bool {
+	endpoint := positionals(args[1:], apiBoolFlags...)
+	if len(endpoint) == 0 || endpoint[0] != "graphql" || input != "" || method != "" && !strings.EqualFold(method, "POST") || slices.Contains(expands, true) {
+		return false
+	}
+	queries := 0
+	for _, f := range fields {
+		k, v, _ := strings.Cut(f.value, "=")
+		if k != "query" {
+			continue
+		}
+		queries++
+		if f.typed && strings.HasPrefix(v, "@") || !graphqlReadOnly(v) {
+			return false
+		}
+	}
+	return queries == 1
+}
+
+// graphqlReadOnly reports whether a GraphQL document lacks the mutation and
+// subscription keywords outside its comments and strings. A document whose
+// string never ends fails the check.
+func graphqlReadOnly(doc string) bool {
+	var code strings.Builder
+	for len(doc) > 0 {
+		var end int
+		switch {
+		case doc[0] == '#':
+			end = strings.IndexAny(doc, "\r\n")
+			if end < 0 {
+				end = len(doc)
+			}
+		case strings.HasPrefix(doc, `"""`):
+			end = blockStringEnd(doc)
+		case doc[0] == '"':
+			end = stringEnd(doc)
+		default:
+			code.WriteByte(doc[0])
+			doc = doc[1:]
+			continue
+		}
+		if end < 0 {
+			return false
+		}
+		code.WriteByte(' ')
+		doc = doc[end:]
+	}
+	for _, name := range graphqlName.FindAllString(code.String(), -1) {
+		if strings.EqualFold(name, "mutation") || strings.EqualFold(name, "subscription") {
+			return false
+		}
+	}
+	return true
+}
+
+// blockStringEnd is the length of the """ string that starts doc, or -1
+// when it never ends.
+func blockStringEnd(doc string) int {
+	for j := 3; j < len(doc); j++ {
+		switch {
+		case strings.HasPrefix(doc[j:], `\"""`):
+			j += 3
+		case strings.HasPrefix(doc[j:], `"""`):
+			return j + 3
+		}
+	}
+	return -1
+}
+
+// stringEnd is the length of the " string that starts doc, or -1 when it
+// never ends on its line.
+func stringEnd(doc string) int {
+	for j := 1; j < len(doc); j++ {
+		switch doc[j] {
+		case '\\':
+			j++
+		case '"':
+			return j + 1
+		case '\n', '\r':
+			return -1
+		}
+	}
+	return -1
+}
+
+var graphqlName = regexp.MustCompile(`[_A-Za-z][_0-9A-Za-z]*`)
 
 // apiField is one -f, -F, --field or --raw-field value. typed is set for
 // -F and --field, which read @file values from a file.
