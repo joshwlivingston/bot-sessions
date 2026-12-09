@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -89,5 +92,111 @@ func TestCloseSessionClaim(t *testing.T) {
 				t.Errorf("records = %+v, %v", records, err)
 			}
 		})
+	}
+}
+
+// fakeReviews makes roborev list the jobs and makes roborev wait run finish
+// with the ids it got. It fails the test when roborev wait runs but finish is
+// nil.
+func fakeReviews(t *testing.T, jobs *[]reviewJob, listErr error, finish func(ids []int)) {
+	t.Helper()
+	oldList, oldWait := listReviews, waitReviews
+	t.Cleanup(func() { listReviews, waitReviews = oldList, oldWait })
+	listReviews = func(_ string, args ...string) ([]byte, error) {
+		if !slices.Contains(args, "--all-branches") {
+			t.Errorf("roborev list args = %q, want --all-branches", args)
+		}
+		if listErr != nil {
+			return nil, listErr
+		}
+		return json.Marshal(*jobs)
+	}
+	waitReviews = func(_ string, ids []int, timeout time.Duration) {
+		if finish == nil {
+			t.Errorf("roborev wait ran for %v", ids)
+			return
+		}
+		if timeout != reviewWait {
+			t.Errorf("timeout = %v, want %v", timeout, reviewWait)
+		}
+		finish(ids)
+	}
+}
+
+func closeStarted(t *testing.T, wt string) (bool, string, error) {
+	t.Helper()
+	root, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout strings.Builder
+	removed, err := closeSession(root, sessionRecord{Worktree: wt}, false, func(string) bool { return true }, &stdout)
+	return removed, stdout.String(), err
+}
+
+func TestCloseSessionWaitsForReviews(t *testing.T) {
+	wt := startedSession(t)
+	jobs := []reviewJob{{ID: 7, Status: "running", WorktreePath: wt}}
+	var waited []int
+	fakeReviews(t, &jobs, nil, func(ids []int) {
+		waited = ids
+		jobs[0].Status = "done"
+	})
+	removed, stdout, err := closeStarted(t, wt)
+	if err != nil || !removed {
+		t.Fatalf("closeSession = %v, %v, want true", removed, err)
+	}
+	if !slices.Equal(waited, []int{7}) {
+		t.Errorf("roborev wait got %v, want [7]", waited)
+	}
+	if want := "waiting for roborev review 7 in " + wt + "\nremoved " + wt + "\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if _, err := os.Stat(wt); err == nil {
+		t.Error("the worktree stays")
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 0 {
+		t.Errorf("records = %+v, %v, want none", records, err)
+	}
+}
+
+func TestCloseSessionReportsRunningReview(t *testing.T) {
+	wt := startedSession(t)
+	jobs := []reviewJob{{ID: 7, Status: "running", WorktreePath: wt}, {ID: 8, Status: "queued", WorktreePath: wt}}
+	fakeReviews(t, &jobs, nil, func([]int) { jobs[1].Status = "running" })
+	removed, _, err := closeStarted(t, wt)
+	want := "roborev review 7 8 still runs in " + wt + "; run the command again after it finishes"
+	if removed || err == nil || err.Error() != want {
+		t.Fatalf("closeSession = %v, %v, want false and %q", removed, err, want)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
+		t.Errorf("records = %+v, %v, want one released record", records, err)
+	}
+}
+
+func TestCloseSessionIgnoresOtherReviews(t *testing.T) {
+	wt := startedSession(t)
+	jobs := []reviewJob{
+		{ID: 5, Status: "running", WorktreePath: t.TempDir()},
+		{ID: 6, Status: "queued"},
+		{ID: 7, Status: "done", WorktreePath: wt},
+		{ID: 8, Status: "failed", WorktreePath: wt},
+	}
+	fakeReviews(t, &jobs, nil, nil)
+	removed, stdout, err := closeStarted(t, wt)
+	if err != nil || !removed || stdout != "removed "+wt+"\n" {
+		t.Fatalf("closeSession = %v, %v, stdout %q, want true and only the removal", removed, err, stdout)
+	}
+}
+
+func TestCloseSessionRemovesWithoutRoborev(t *testing.T) {
+	wt := startedSession(t)
+	fakeReviews(t, nil, errors.New("exec: \"roborev\": executable file not found"), nil)
+	removed, stdout, err := closeStarted(t, wt)
+	if err != nil || !removed || stdout != "removed "+wt+"\n" {
+		t.Fatalf("closeSession = %v, %v, stdout %q, want true and only the removal", removed, err, stdout)
 	}
 }

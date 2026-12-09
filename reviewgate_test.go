@@ -28,7 +28,7 @@ func runGate(t *testing.T, dir, jobs string) (string, string) {
 	t.Helper()
 	oldList, oldStdin := listReviews, stdin
 	t.Cleanup(func() { listReviews, stdin = oldList, oldStdin })
-	listReviews = func(got string) ([]byte, error) {
+	listReviews = func(got string, _ ...string) ([]byte, error) {
 		if got != dir {
 			t.Errorf("roborev ran in %q, want %q", got, dir)
 		}
