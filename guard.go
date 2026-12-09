@@ -1202,7 +1202,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) st
 	case errors.Is(err, flag.ErrHelp) && !expanded:
 		return ""
 	case errors.Is(err, flag.ErrHelp):
-		p.add("Problem", "the arguments as written ask for help, which files nothing")
+		p.add("Problem", "the arguments as written ask for help, but the expanded command may file an issue")
 		return p.String()
 	case err != nil && expanded:
 		p.add("Problem", fmt.Sprintf("the arguments as written don't parse (%v)", err))
