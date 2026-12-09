@@ -57,8 +57,14 @@ func runEnd(args []string, stdout, stderr io.Writer) int {
 			lookup = append(lookup, n)
 		}
 	}
+	// The config matters only for a lookup, so a broken config leaves
+	// recorded issues to end.
+	var root, remote string
+	var lookupErr error
+	if len(lookup) > 0 {
+		root, remote, lookupErr = endRemote()
+	}
 	var issues []int
-	root, remote, lookupErr := endRemote()
 	if lookupErr == nil {
 		issues, lookupErr = expandPRs(root, remote, numbers, lookup, stdout)
 	}
