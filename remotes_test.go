@@ -1,0 +1,90 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"testing"
+)
+
+func TestRemoteGitHubRepo(t *testing.T) {
+	old := sshHostname
+	t.Cleanup(func() { sshHostname = old })
+	sshHostname = func(alias string) string {
+		if alias == "github-work" || alias == "web.example.com" {
+			return "github.com"
+		}
+		return alias
+	}
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	for _, tc := range []struct{ url, host, nwo string }{
+		{"git@github.com:o/n.git", "github.com", "o/n"},
+		{"ssh://git@ghe.example.com:2222/o/n", "ghe.example.com", "o/n"},
+		{"https://github.com/o/n/", "github.com", "o/n"},
+		{"git@github-work:o/n.git", "github.com", "o/n"},
+		{"ssh://git@ssh.github.com:443/o/n.git", "github.com", "o/n"},
+		{"https://web.example.com/o/n", "web.example.com", "o/n"},
+	} {
+		git(t, dir, "remote", "add", "r", tc.url)
+		host, nwo, err := remoteGitHubRepo(dir, "r")
+		if err != nil || host != tc.host || nwo != tc.nwo {
+			t.Errorf("%s: got %q, %q, %v, want %q, %q", tc.url, host, nwo, err, tc.host, tc.nwo)
+		}
+		git(t, dir, "remote", "remove", "r")
+	}
+}
+
+func TestRemoteGitHubRepoRejectsLocalPath(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	git(t, dir, "remote", "add", "r", "C:/repos/o/n.git")
+	_, _, err := remoteGitHubRepo(dir, "r")
+	if want := `the r remote's URL "C:/repos/o/n.git" names no GitHub repository`; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
+func TestGhRepo(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	git(t, dir, "remote", "add", "origin", "git@github.com:me/n.git")
+	git(t, dir, "remote", "add", "upstream", "https://ghe.example.com/o/n.git")
+	if host, repo, err := ghRepo(dir, "upstream"); err != nil || host != "ghe.example.com" || repo != "ghe.example.com/o/n" {
+		t.Errorf("ghRepo(upstream) = %q, %q, %v, want ghe.example.com, ghe.example.com/o/n", host, repo, err)
+	}
+	_, _, err := ghRepo(dir, "fork")
+	if want := "upstreamRemote in .bot-sessions.json: git remote get-url fork failed; add the remote or fix its name"; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
+func TestGhAPITargetsUpstreamHost(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	git(t, dir, "remote", "add", "upstream", "https://ghe.example.com/o/n.git")
+	cmd, err := ghAPI(context.Background(), dir, "upstream", "graphql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(cmd.Args[1:], " "), "api --hostname ghe.example.com graphql"; got != want {
+		t.Errorf("args = %q, want %q", got, want)
+	}
+	if got := cmd.Env[len(cmd.Env)-1]; got != "GH_REPO=ghe.example.com/o/n" {
+		t.Errorf("last env entry = %q, want GH_REPO=ghe.example.com/o/n", got)
+	}
+}
+
+func TestRemoteRepoSkipsSSHConfig(t *testing.T) {
+	old := sshHostname
+	t.Cleanup(func() { sshHostname = old })
+	sshHostname = func(alias string) string {
+		t.Errorf("remoteRepo resolved the alias %q", alias)
+		return alias
+	}
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	git(t, dir, "remote", "add", "fork", "git@github-work:me/n.git")
+	if got := remoteRepo(dir, "fork"); got != "me/n" {
+		t.Errorf("remoteRepo = %q, want me/n", got)
+	}
+}

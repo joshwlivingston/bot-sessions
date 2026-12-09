@@ -77,7 +77,7 @@ N is the issue's number on GitHub.
 
 ### Branch, commit, review, merge
 
-1. Branch from `origin/main` as `<type>/<short-name>`, e.g. `feat/csv-export`. Each issue gets one branch. Never commit or stash on `main`. The only commits on `main` are squash merges.
+1. Branch from `{upstreamRemote}/{baseBranch}` as `<type>/<short-name>`, e.g. `feat/csv-export`. Each issue gets one branch. Never commit or stash on `{baseBranch}`. The only commits on `{baseBranch}` are squash merges.
 2. Commit each logical unit as you go. Reference the issue.
 3. roborev reviews each commit. Handle each review when it finishes (`roborev show --job <id>`). Fix findings in a new commit. Then run `roborev comment` and `roborev close`.
     - After the first commit, start one background monitor. It polls `roborev list` every 15 seconds and prints a line for each finished review. Handle each one when it arrives. Run one monitor only. Restart it when it expires, until the last review is closed.
@@ -89,7 +89,7 @@ N is the issue's number on GitHub.
         - add cases for inputs that users never write,
         - harden one function for the third time.
     - If unsure, ask the maintainer. Don't add code.
-4. Ask the maintainer to push the branch. Then open the PR against `main` with `gh pr create --title "..." --body-file <path>`, using the final title and body from [Pull requests](#pull-requests). Its title and body need [approval](#who-does-what).
+4. Ask the maintainer to push the branch. Then open the PR against `{baseBranch}` with `gh pr create --repo {upstreamRepo} --base {baseBranch} --title "..." --body-file <path>`, using the final title and body from [Pull requests](#pull-requests). Its title and body need [approval](#who-does-what).
 5. Review with roborev and by hand. Squash-merge the PR. The issue closes itself.
 
 The branch types are `feat`, `fix`, `docs`, `refactor`, `perf`, `style`, `test`, `ci` and `chore`. Labels match the types, except that `fix` uses the `bug` label.
@@ -101,6 +101,8 @@ Approval is the maintainer's yes in the Claude Code permission prompt that a Git
 Before a write that sends text, show the exact title in chat, and the exact body in a fenced code block. Run the command after the maintainer replies. If the title or body changes, show it again.
 
 Run each GitHub write as a plain `gh` command in the Bash or PowerShell tool, so the prompt can show it. Don't write to GitHub from a script.
+
+Every `gh issue` and `gh pr` command names the repository with `--repo {upstreamRepo}`. Every `gh api` path starts with `repos/{upstreamRepo}`. Every `git push` names the remote `{pushRemote}`.
 
 The agent writes issues and pull requests. The maintainer pushes and merges.
 
@@ -114,8 +116,8 @@ The agent writes issues and pull requests. The maintainer pushes and merges.
 - Setting a blocker or a parent, moving an issue to the top level, and reopening an issue each need approval, as a close does. Name both issues first.
 - The maintainer runs `git push` and `gh pr merge`. Hand over the exact command. Ask what it printed. Push only when the maintainer asks.
 - A handed-over command works from any folder and branch.
-    - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.claude\worktrees\x push -u origin feat/csv-export`.
-    - A gh command names the repository with `--repo`, and the PR or issue number when the command acts on one, e.g. `gh pr merge 12 --repo owner/app --squash`.
+    - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.claude\worktrees\x push -u {pushRemote} feat/csv-export`.
+    - A gh command names the repository with `--repo`, and the PR or issue number when the command acts on one, e.g. `gh pr merge 12 --repo {upstreamRepo} --squash`.
 
 ## Issues, plans, PRs and commits
 
@@ -133,10 +135,10 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 
 ### Issues
 
-- The title is a plain description, without a type or label. After [approval](#who-does-what), run `gh issue create --title "..." --label <label> --body-file <path>`.
+- The title is a plain description, without a type or label. After [approval](#who-does-what), run `gh issue create --repo {upstreamRepo} --title "..." --label <label> --body-file <path>`.
 - The body states the problem and the desired outcome, with acceptance criteria as checkable items.
 - Size it to the change. A small change gets one or two sentences, without headings or criteria. An issue as long as its diff is too long.
-- Record each open issue that must close first as a blocker. After the issue is created and the blocker is [approved](#who-does-what), run `gh api --method POST "repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by" -F issue_id=<id>`, where `<id>` comes from `gh api "repos/{owner}/{repo}/issues/<blocker>" --jq .id`. Don't write a dependency only in the body.
+- Record each open issue that must close first as a blocker. After the issue is created and the blocker is [approved](#who-does-what), run `gh api --method POST "repos/{upstreamRepo}/issues/<n>/dependencies/blocked_by" -F issue_id=<id>`, where `<id>` comes from `gh api "repos/{upstreamRepo}/issues/<blocker>" --jq .id`. Don't write a dependency only in the body.
 
 ### Implementation plans
 
@@ -157,7 +159,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 - Leave out test, check and lint results, and file names. Describe behavior and functions. Report the checks you ran to the maintainer until hosted CI reports them.
 - Measure deviations against the issue, never the plan. Each names the criterion, what differs and why. If the issue lacks criteria, use the stated outcome. If it lacks both, leave the section out.
 - Don't list what the PR doesn't do, unless someone would obviously ask.
-- After [approval](#who-does-what), run `gh pr create --title "..." --body-file <path>`.
+- After [approval](#who-does-what), run `gh pr create --repo {upstreamRepo} --base {baseBranch} --title "..." --body-file <path>`.
 
 ### Commits
 
@@ -173,17 +175,17 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 
 ## Incidental findings
 
-Found an unrelated bug, gap or improvement? Draft an issue now, using the checklist in [Checklists](#checklists). Save the draft in a file outside the repository and show it. After [approval](#who-does-what), file it with `gh issue create --body-file <path>`. Keep working. Don't fix it on this branch. Don't save it for the end.
+Found an unrelated bug, gap or improvement? Draft an issue now, using the checklist in [Checklists](#checklists). Save the draft in a file outside the repository and show it. After [approval](#who-does-what), file it with `gh issue create --repo {upstreamRepo} --body-file <path>`. Keep working. Don't fix it on this branch. Don't save it for the end.
 
-- This includes warnings and failing checks already on `main`. Search existing issues first.
+- This includes warnings and failing checks already on `{baseBranch}`. Search existing issues first.
 - When CI or a check fails, report the cause and the options first. Don't change pinned versions, dependencies or scope to make it pass. Fix workflow typos and syntax errors directly.
 
 ## Checklists
 
 When choosing the next issue, check every place GitHub records dependencies, and the issue text:
 
-- Check blockers. To list open issues with their counts, run `gh api --paginate "repos/{owner}/{repo}/issues?state=open&per_page=100" --jq '.[] | select(.pull_request|not) | "#\(.number) blocked by \(.issue_dependencies_summary.blocked_by), blocking \(.issue_dependencies_summary.blocking), sub-issues \(.sub_issues_summary.total)"'`. To list one issue's blockers, run `gh api "repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by" --jq 'map("#\(.number) \(.state)")'`.
-- Check the parent with `gh api "repos/{owner}/{repo}/issues/<n>/parent" --jq '"#\(.number) \(.state)"'`, where a 404 means the issue lacks one. Check sub-issues with `gh api "repos/{owner}/{repo}/issues/<n>/sub_issues" --jq 'map("#\(.number) \(.state)")'`. Pick an open sub-issue instead of the parent.
+- Check blockers. To list open issues with their counts, run `gh api --paginate "repos/{upstreamRepo}/issues?state=open&per_page=100" --jq '.[] | select(.pull_request|not) | "#\(.number) blocked by \(.issue_dependencies_summary.blocked_by), blocking \(.issue_dependencies_summary.blocking), sub-issues \(.sub_issues_summary.total)"'`. To list one issue's blockers, run `gh api "repos/{upstreamRepo}/issues/<n>/dependencies/blocked_by" --jq 'map("#\(.number) \(.state)")'`.
+- Check the parent with `gh api "repos/{upstreamRepo}/issues/<n>/parent" --jq '"#\(.number) \(.state)"'`, where a 404 means the issue lacks one. Check sub-issues with `gh api "repos/{upstreamRepo}/issues/<n>/sub_issues" --jq 'map("#\(.number) \(.state)")'`. Pick an open sub-issue instead of the parent.
 - Read every open issue's body and comments, beyond the titles. Look for "Depends on", issues named in questions or criteria, and work another issue would redo. A dependency found only in text is a missing blocker. Propose adding it.
 - List open pull requests with `gh pr list --state open --limit 1000 --json number,title,closingIssuesReferences --jq '.[] | "#\(.number) \(.title) closes \(.closingIssuesReferences|map("#\(.number)")|join(" "))"'`. Read each body (`gh pr view <n>`) for issues it names without closing.
 - Run `bot-sessions status`. An issue it lists under Executing is already in progress, by an open PR or an execute session.
@@ -197,14 +199,14 @@ Before presenting an issue, incidental ones included:
 
 Before starting:
 
-1. `git status` shows a clean tree on `main`, or a clean worktree detached at `origin/main`.
+1. `git status` shows a clean tree on `{baseBranch}`, or a clean worktree detached at `{upstreamRemote}/{baseBranch}`.
 2. A search with `gh issue list --search "<keywords>"` shows that the work lacks an issue.
 3. roborev reviews this repository. If it doesn't, stop and tell the maintainer. Other reviews can't replace it.
 
 Before opening a PR:
 
 1. Every check passes. Every changed document renders.
-2. `git log --oneline main..HEAD` shows clean, logical history.
+2. `git log --oneline {upstreamRemote}/{baseBranch}..HEAD` shows clean, logical history.
 3. Review acceptance criteria. Reread the issue. Check the branch against each criterion, or against the stated outcome if the issue lacks criteria.
     - Map each criterion to its code and its evidence. Behavior needs a passing test. Docs and config need a concrete check, such as the doc diff or a clean run. Count evidence and ignore intent.
     - Finish an unmet criterion now, or list it as a deviation with the reason.

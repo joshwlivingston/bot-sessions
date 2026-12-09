@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
 const configFile = ".bot-sessions.json"
@@ -17,12 +18,20 @@ type Config struct {
 	PlanPrompt    string `json:"planPrompt"`
 	ExecutePrompt string `json:"executePrompt"`
 	PlanFile      string `json:"planFile"`
+	// PushRemote is the remote that branches are pushed to.
+	PushRemote string `json:"pushRemote"`
+	// UpstreamRemote is the remote whose repository holds the base
+	// branch, issues and pull requests. In a fork setup it differs from
+	// PushRemote.
+	UpstreamRemote string `json:"upstreamRemote"`
 }
 
 var defaultConfig = Config{
-	PlanPrompt:    "plan {n}",
-	ExecutePrompt: "execute {n}",
-	PlanFile:      "plans/{n}.md",
+	PlanPrompt:     "plan {n}",
+	ExecutePrompt:  "execute {n}",
+	PlanFile:       "plans/{n}.md",
+	PushRemote:     "origin",
+	UpstreamRemote: "origin",
 }
 
 func (c Config) marshal() []byte {
@@ -51,6 +60,13 @@ func loadConfig(root string) (Config, error) {
 	// bot-sessions status reads the issue number back out of the prompt.
 	if !strings.Contains(cfg.ExecutePrompt, "{n}") {
 		return Config{}, fmt.Errorf("%s: executePrompt %q does not contain {n}", configFile, cfg.ExecutePrompt)
+	}
+	for _, f := range []struct{ name, value string }{{"pushRemote", cfg.PushRemote}, {"upstreamRemote", cfg.UpstreamRemote}} {
+		// A leading dash would reach git as an option, such as
+		// --upload-pack, from a file that a clone brings in.
+		if f.value == "" || strings.HasPrefix(f.value, "-") || strings.ContainsFunc(f.value, unicode.IsSpace) {
+			return Config{}, fmt.Errorf("%s: %s %q is not a remote name", configFile, f.name, f.value)
+		}
 	}
 	return cfg, nil
 }

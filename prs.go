@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,13 +14,16 @@ import (
 // fetchNumbers asks GitHub which of the numbers name pull requests, and
 // returns each pull request's closing issues in this repository. A number
 // that names an issue, or nothing, is left out. Tests replace it.
-var fetchNumbers = func(numbers []int) (map[int][]int, error) {
+var fetchNumbers = func(root, remote string, numbers []int) (map[int][]int, error) {
 	var fields strings.Builder
 	for _, n := range numbers {
 		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } } } }", n, n)
 	}
 	query := `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner` + fields.String() + ` } }`
-	cmd := exec.Command("gh", "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query="+query)
+	cmd, err := ghAPI(context.Background(), root, remote, "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query="+query)
+	if err != nil {
+		return nil, err
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -99,11 +103,11 @@ func parseNumbers(out []byte, numbers []int) (map[int][]int, error) {
 // expandPRs replaces each pull request number in args with the issues it
 // closes, and keeps each issue once, in order. Only the numbers in lookup go
 // to GitHub. The others are issues.
-func expandPRs(args, lookup []int, stdout io.Writer) ([]int, error) {
+func expandPRs(root, remote string, args, lookup []int, stdout io.Writer) ([]int, error) {
 	prs := map[int][]int{}
 	if len(lookup) > 0 {
 		var err error
-		if prs, err = fetchNumbers(lookup); err != nil {
+		if prs, err = fetchNumbers(root, remote, lookup); err != nil {
 			return nil, err
 		}
 	}

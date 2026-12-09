@@ -210,7 +210,7 @@ func TestReplaceFileKeepsMode(t *testing.T) {
 	if code, _, errOut := runSyncCmd(t); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 	}
-	if got := readFile(t, path); !strings.Contains(got, rulesBlock(version, defaultConfig.PlanFile)) {
+	if got := readFile(t, path); !strings.Contains(got, rulesBlock(version, testParams(defaultConfig.PlanFile))) {
 		t.Errorf("AGENTS.md lacks the new rules block:\n%s", got)
 	}
 	assertNoTempFiles(t, dir)
@@ -264,7 +264,7 @@ func TestReplaceFileKeepsSymlink(t *testing.T) {
 	if info.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("AGENTS.md is no longer a symlink")
 	}
-	if got := readFile(t, real); !strings.Contains(got, rulesBlock(version, defaultConfig.PlanFile)) {
+	if got := readFile(t, real); !strings.Contains(got, rulesBlock(version, testParams(defaultConfig.PlanFile))) {
 		t.Errorf("symlink target lacks the new rules block:\n%s", got)
 	}
 	assertNoTempFiles(t, dir)

@@ -193,10 +193,11 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 // startNumbers starts the issues that the numbers name. The config check
 // comes first, so a missing config fails before any call to GitHub.
 func startNumbers(numbers []int, mode string, stdout io.Writer) error {
-	if _, _, err := startRoot(); err != nil {
+	root, cfg, err := startRoot()
+	if err != nil {
 		return err
 	}
-	issues, err := expandPRs(numbers, numbers, stdout)
+	issues, err := expandPRs(root, cfg.UpstreamRemote, numbers, numbers, stdout)
 	if err != nil || len(issues) == 0 {
 		return err
 	}
@@ -242,7 +243,7 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	base, err := freshBase(root)
+	base, err := freshBase(root, cfg.UpstreamRemote)
 	if err != nil {
 		return err
 	}
@@ -389,19 +390,20 @@ func samePath(a, b string) bool {
 	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) && (goos == "windows" || filepath.Clean(a) == filepath.Clean(b))
 }
 
-// freshBase fetches origin and returns the commit that new worktrees start
-// from: origin's default branch, or origin/main when origin/HEAD is unset.
-func freshBase(root string) (string, error) {
-	if out, err := exec.Command("git", "-C", root, "fetch", "-q", "origin").CombinedOutput(); err != nil {
-		return "", fmt.Errorf("git fetch origin: %v: %s", err, strings.TrimSpace(string(out)))
+// freshBase fetches remote and returns the commit that new worktrees start
+// from: remote's default branch, or <remote>/main when <remote>/HEAD is
+// unset.
+func freshBase(root, remote string) (string, error) {
+	if out, err := exec.Command("git", "-C", root, "fetch", "-q", remote).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("git fetch %s (upstreamRemote in %s): %v: %s", remote, configFile, err, strings.TrimSpace(string(out)))
 	}
-	for _, ref := range []string{"refs/remotes/origin/HEAD", "refs/remotes/origin/main"} {
+	for _, ref := range []string{"refs/remotes/" + remote + "/HEAD", "refs/remotes/" + remote + "/main"} {
 		out, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "-q", ref+"^{commit}").Output()
 		if err == nil {
 			return strings.TrimSpace(string(out)), nil
 		}
 	}
-	return "", errors.New("origin has neither a default branch nor a main branch; run: git remote set-head origin --auto")
+	return "", fmt.Errorf("%s (upstreamRemote in %s) has neither a default branch nor a main branch; run: git remote set-head %s --auto", remote, configFile, remote)
 }
 
 // addWorktree creates the session's worktree, detached at base, and records

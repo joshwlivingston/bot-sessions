@@ -44,7 +44,7 @@ func showSessions(stdout, stderr io.Writer) error {
 		return err
 	}
 	// The records are local, so the table prints without GitHub.
-	states, err := issueStates(records)
+	states, err := issueStates(filepath.FromSlash(worktrees[0]), records)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions sessions: issue states are unknown: %v\n", err)
 	}

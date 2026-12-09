@@ -30,7 +30,7 @@ func setPages(t *testing.T, pages ...[]byte) {
 	fakeStatusTools(t)
 	old := fetchRepo
 	var cursors []string
-	fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
+	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
 		cursors = append(cursors, cursor)
 		if len(cursors) > len(pages) {
 			t.Fatalf("fetchRepo called %d times, want %d", len(cursors), len(pages))
@@ -540,9 +540,9 @@ func TestStatusReadsEveryPage(t *testing.T) {
 	setPages(t, page(1, true), page(2, false))
 	var cursors []string
 	inner := fetchRepo
-	fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
+	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
 		cursors = append(cursors, cursor)
-		return inner(ctx, cursor)
+		return inner(ctx, root, remote, cursor)
 	}
 	out := runStatusOK(t)
 	statusLine(t, out, 1)
@@ -633,9 +633,9 @@ func TestStatusWatchIntervalIncludesFetchTime(t *testing.T) {
 	clock := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
 	now = func() time.Time { return clock }
 	inner := fetchRepo
-	fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
+	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
 		clock = clock.Add(3 * time.Second)
-		return inner(ctx, cursor)
+		return inner(ctx, root, remote, cursor)
 	}
 	var waits []time.Duration
 	sleep = func(ctx context.Context, d time.Duration) bool {
@@ -654,12 +654,12 @@ func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
 	setPages(t, repoPage(t, issue(1)))
 	inner := fetchRepo
 	calls := 0
-	fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
+	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
 		calls++
 		if calls == 2 {
 			return nil, errors.New("gh api graphql: exit status 1: rate limited")
 		}
-		return inner(ctx, cursor)
+		return inner(ctx, root, remote, cursor)
 	}
 	setWatchClock(t, 1)
 	out := runStatusOK(t, "-watch", "-interval", "10s")
@@ -679,13 +679,13 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 	defer cancel()
 	inner := fetchRepo
 	calls := 0
-	fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
+	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
 		calls++
 		if calls == 2 {
 			cancel()
 			return nil, errors.New("gh api graphql: exit status 1: interrupted")
 		}
-		return inner(ctx, cursor)
+		return inner(ctx, root, remote, cursor)
 	}
 	setWatchClock(t, 1)
 	var stdout, stderr bytes.Buffer
@@ -708,14 +708,14 @@ func TestStatusWatchStopsWithoutWaitingForAHungRefresh(t *testing.T) {
 	defer close(release)
 	inner := fetchRepo
 	calls := 0
-	fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
+	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
 		calls++
 		if calls == 2 {
 			cancel()
 			<-release
 			return nil, errors.New("gh api graphql: interrupted")
 		}
-		return inner(ctx, cursor)
+		return inner(ctx, root, remote, cursor)
 	}
 	setWatchClock(t, 1)
 	code := make(chan int, 1)
@@ -736,7 +736,7 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringFirstFetch(t *testing.T) {
 	old := fetchRepo
 	t.Cleanup(func() { fetchRepo = old })
 	ctx, cancel := context.WithCancel(context.Background())
-	fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
+	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
 		cancel()
 		<-ctx.Done()
 		return nil, errors.New("gh api graphql: exit status 1: interrupted")
@@ -757,9 +757,9 @@ func TestStatusWatchSpinnerTurnsDuringASlowRefresh(t *testing.T) {
 	setWatchClock(t, 0)
 	spinEvery = time.Millisecond
 	inner := fetchRepo
-	fetchRepo = func(ctx context.Context, cursor string) ([]byte, error) {
+	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
 		time.Sleep(50 * time.Millisecond)
-		return inner(ctx, cursor)
+		return inner(ctx, root, remote, cursor)
 	}
 	out := runStatusOK(t, "-watch")
 	if want := "Refreshing |\rRefreshing /\rRefreshing -\rRefreshing \\"; !strings.HasPrefix(out, want) {
@@ -771,7 +771,7 @@ func TestStatusWatchFirstFetchFails(t *testing.T) {
 	newRepo(t)
 	fakeStatusTools(t)
 	old := fetchRepo
-	fetchRepo = func(context.Context, string) ([]byte, error) {
+	fetchRepo = func(context.Context, string, string, string) ([]byte, error) {
 		return nil, errors.New("gh is not installed or not on PATH")
 	}
 	t.Cleanup(func() { fetchRepo = old })
@@ -871,5 +871,21 @@ func TestStatusReportsSignedOutGh(t *testing.T) {
 	}
 	if stdout.Len() != 0 {
 		t.Errorf("stdout = %q, want empty", stdout.String())
+	}
+}
+
+func TestStatusReadsUpstreamRepository(t *testing.T) {
+	dir := newRepo(t)
+	writeFile(t, filepath.Join(dir, configFile), `{"upstreamRemote": "upstream"}`)
+	setPages(t, repoPage(t, issue(1)))
+	var remotes []string
+	inner := fetchRepo
+	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
+		remotes = append(remotes, remote)
+		return inner(ctx, root, remote, cursor)
+	}
+	runStatusOK(t)
+	if got := strings.Join(remotes, ","); got != "upstream" {
+		t.Errorf("remotes = %q, want upstream", got)
 	}
 }
