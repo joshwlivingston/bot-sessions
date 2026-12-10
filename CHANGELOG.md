@@ -4,7 +4,7 @@
 
 ### Fixes
 
-- A `gh` write approved in chat runs without a prompt when `--repo` follows the subcommand. A `gh pr create` with `--head` runs without a prompt too, and its prompt shows the head branch ([#177](https://github.com/joshwlivingston/bot-sessions/issues/177)).
+- A `gh` write approved in chat runs without a prompt when `--repo` follows the subcommand. A `gh pr create` with `--head` runs without a prompt when the approved draft shows the head branch. Its permission prompt shows the head branch ([#177](https://github.com/joshwlivingston/bot-sessions/issues/177)).
 
 ### CI
 
