@@ -734,7 +734,8 @@ func repoFlag(args []string) (repo string, n int) {
 	case strings.HasPrefix(w, "--repo="):
 		return strings.TrimPrefix(w, "--repo="), 1
 	case strings.HasPrefix(w, "-R") && len(w) > 2:
-		return w[2:], 1
+		// pflag drops the = in -R=o/r.
+		return strings.TrimPrefix(w[2:], "="), 1
 	}
 	return "", 0
 }

@@ -359,6 +359,8 @@ func TestGuardTarget(t *testing.T) {
 		{"repo= flag after the subcommand", "gh issue comment 7 --repo=o/r -b x", repo, "Repository: o/r\nNumber: #7"},
 		{"joined short repo flag after the subcommand", "gh issue edit 2 -Ro/r --title y", repo, "Repository: o/r\nNumber: #2"},
 		{"last repo flag wins", "gh --repo a/b issue close 5 --repo o/r", repo, "Repository: o/r\nNumber: #5"},
+		{"-R= before the subcommand", "gh -R=o/r issue close 5", repo, "Repository: o/r\nNumber: #5"},
+		{"-R= after the subcommand", "gh issue close 5 -R=o/r", repo, "Repository: o/r\nNumber: #5"},
 		{"repo flag as a body", "gh issue comment 7 -b -Rx", repo, "Repository: unknown; guard can't tell which argument names it\nNumber: #7"},
 		{"repo flag as a title", "gh issue edit 2 --title --repo o/r", repo, "Repository: unknown; guard can't tell which argument names it\nNumber: #2"},
 		{"repo flag after an on/off flag", "gh issue comment 7 --yes --repo o/r -b x", repo, "Repository: o/r\nNumber: #7"},
