@@ -675,7 +675,8 @@ func isProgram(word, name string) bool {
 // ghArgs finds a gh invocation anywhere in words, so wrappers such as env,
 // xargs and the PowerShell & operator can't hide it. It returns the
 // arguments after the -R and --repo flags that precede the subcommand, and
-// the repository those flags or a GH_REPO assignment before gh name.
+// the repository that the last -R or --repo flag before -- names, or else a
+// GH_REPO assignment before gh.
 func ghArgs(words []string) (args []string, repo string, ok bool) {
 	for i, w := range words {
 		if v, found := strings.CutPrefix(w, "GH_REPO="); found {
@@ -703,6 +704,23 @@ func ghArgs(words []string) (args []string, repo string, ok bool) {
 				continue
 			}
 			break
+		}
+		// gh's flag parser accepts -R after the subcommand too, and the last
+		// value wins. gh api rejects -R, so it writes nothing there.
+		if len(args) > 0 && args[0] != "api" {
+			for j := 1; j < len(args) && args[j] != "--"; j++ {
+				switch w := args[j]; {
+				case w == "-R" || w == "--repo":
+					if j+1 < len(args) {
+						repo = args[j+1]
+						j++
+					}
+				case strings.HasPrefix(w, "--repo="):
+					repo = strings.TrimPrefix(w, "--repo=")
+				case strings.HasPrefix(w, "-R") && len(w) > 2:
+					repo = w[2:]
+				}
+			}
 		}
 		return args, repo, true
 	}

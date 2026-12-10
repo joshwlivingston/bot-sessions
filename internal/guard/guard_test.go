@@ -354,6 +354,12 @@ func TestGuardTarget(t *testing.T) {
 	for _, tc := range []struct{ name, command, cwd, want string }{
 		{"repo flag", "gh --repo o/r issue close 5", dir, "Repository: o/r\nNumber: #5"},
 		{"short repo flag", "gh -Ro/r pr merge --squash 3", dir, "Repository: o/r\nNumber: #3"},
+		{"repo flag after the subcommand", "gh issue close 5 --repo o/r", repo, "Repository: o/r\nNumber: #5"},
+		{"short repo flag after the subcommand", "gh pr merge 3 -R o/r --squash", repo, "Repository: o/r\nNumber: #3"},
+		{"repo= flag after the subcommand", "gh issue comment 7 --repo=o/r -b x", repo, "Repository: o/r\nNumber: #7"},
+		{"joined short repo flag after the subcommand", "gh issue edit 2 -Ro/r --title y", repo, "Repository: o/r\nNumber: #2"},
+		{"last repo flag wins", "gh --repo a/b issue close 5 --repo o/r", repo, "Repository: o/r\nNumber: #5"},
+		{"repo flag after --", "gh issue close 5 -- --repo o/r", repo, "Repository: own/app (from the origin remote)"},
 		{"GH_REPO assignment", "GH_REPO=o/env gh issue comment 7 -b x", dir, "Repository: o/env\nNumber: #7"},
 		{"origin remote", "gh issue edit 2 --title y", repo, "Repository: own/app (from the origin remote)\nNumber: #2"},
 		{"api endpoint", "gh api --method POST repos/o/r/issues/47/dependencies/blocked_by -F issue_id=1", repo, "Repository: o/r\nNumber: #47"},
