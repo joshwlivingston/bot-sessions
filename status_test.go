@@ -358,6 +358,13 @@ func setSearchRepo(t *testing.T) {
 		issue(10, titled("Filter status"), subIssues(ref(11, "OPEN"), ref(12, "OPEN"))),
 		issue(11, titled("PRUNE closed sessions"), parentOf(10)),
 		issue(12, titled("Label filter"), parentOf(10)),
+		// The parent matches, and none of its sub-issues do.
+		issue(20, titled("Prune tooling"), subIssues(ref(21, "OPEN"), ref(22, "OPEN"))),
+		issue(21, titled("Delete branches"), parentOf(20)),
+		issue(22, titled("Remove folders"), parentOf(20)),
+		// The parent and its sub-issue both match.
+		issue(25, titled("Prune docs"), subIssues(ref(26, "OPEN"))),
+		issue(26, titled("Prune the README"), parentOf(25)),
 	}, []ghPR{{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}}})
 }
 

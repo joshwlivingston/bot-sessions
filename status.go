@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -550,6 +551,9 @@ type item struct {
 	subs []int
 	// parentNumber is the issue's parent in this repository, or 0.
 	parentNumber int
+	// hiddenSubs counts the open sub-issues that a search left out, when it
+	// left out all of them. The parent then shows as a row.
+	hiddenSubs int
 }
 
 func classify(repo repoData, planned func(int) bool, sessions map[int]bool) []*item {
@@ -696,19 +700,40 @@ func emptyMessage(search string) string {
 
 // withTitle lists the issues whose title contains text, ignoring case, and
 // every parent. Parents stay because arrange draws a parent's heading only
-// over sub-issues that remain.
+// over sub-issues that remain. A matching parent whose sub-issues all fail
+// to match becomes a row, because its heading would have nothing under it.
 func withTitle(items []*item, text string) []*item {
 	if text == "" {
 		return items
 	}
 	text = strings.ToLower(text)
+	matches := func(it *item) bool { return strings.Contains(strings.ToLower(it.Title), text) }
+	byNum := map[int]*item{}
+	for _, it := range items {
+		byNum[it.Number] = it
+	}
 	var kept []*item
 	for _, it := range items {
-		if it.parent || strings.Contains(strings.ToLower(it.Title), text) {
+		switch {
+		case it.parent && matches(it) && !anyMatch(it.subs, byNum, matches):
+			// A copy, because -watch filters the same items on every frame.
+			row := *it
+			row.parent, row.hiddenSubs = false, len(it.subs)
+			kept = append(kept, &row)
+		case it.parent || matches(it):
 			kept = append(kept, it)
 		}
 	}
 	return kept
+}
+
+func anyMatch(numbers []int, byNum map[int]*item, matches func(*item) bool) bool {
+	for _, n := range numbers {
+		if it := byNum[n]; it != nil && matches(it) {
+			return true
+		}
+	}
+	return false
 }
 
 // emptyView reports whether every group lacks entries. items alone can't
@@ -775,6 +800,12 @@ func (e entry) note() string {
 		return fmt.Sprintf("PR #%d", e.pr)
 	case e.session:
 		return "session"
+	case e.hiddenSubs > 0:
+		subs := fmt.Sprintf("%d sub-issues", e.hiddenSubs)
+		if e.hiddenSubs == 1 {
+			subs = "1 sub-issue"
+		}
+		return strings.Join(append(slices.Clone(e.blockers), subs), ", ")
 	case e.state == stateBlocked:
 		return strings.Join(e.blockers, ", ")
 	}
