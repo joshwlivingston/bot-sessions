@@ -185,6 +185,10 @@ func labeled(names ...string) func(*ghIssue) {
 	}
 }
 
+func titled(title string) func(*ghIssue) {
+	return func(is *ghIssue) { is.Title = title }
+}
+
 func subIssues(rs ...issueRef) func(*ghIssue) {
 	return func(is *ghIssue) { is.SubIssues.Nodes = append(is.SubIssues.Nodes, rs...) }
 }
@@ -339,6 +343,60 @@ func TestStatusGroups(t *testing.T) {
 func TestStatusMarkdown(t *testing.T) {
 	setGroupsRepo(t)
 	assertGolden(t, "status-groups.md", runStatusOK(t, "-md"))
+}
+
+func setSearchRepo(t *testing.T) {
+	newRepo(t)
+	setRepo(t, []ghIssue{
+		issue(1, titled("Prune old worktrees")),
+		// #2 matches, and its blocker #3 doesn't.
+		issue(2, titled("prune asks first"), blockedBy(ref(3, "OPEN"))),
+		issue(3, titled("Fix the guard")),
+		// #6 is the only executing issue, and it doesn't match.
+		issue(6, titled("Other work")),
+		// The parent doesn't match, and only one of its sub-issues does.
+		issue(10, titled("Filter status"), subIssues(ref(11, "OPEN"), ref(12, "OPEN"))),
+		issue(11, titled("PRUNE closed sessions"), parentOf(10)),
+		issue(12, titled("Label filter"), parentOf(10)),
+		// The parent matches, and none of its sub-issues do.
+		issue(20, titled("Prune tooling"), subIssues(ref(21, "OPEN"), ref(22, "OPEN"))),
+		issue(21, titled("Delete branches"), parentOf(20)),
+		issue(22, titled("Remove folders"), parentOf(20)),
+		// The parent and its sub-issue both match.
+		issue(25, titled("Prune docs"), subIssues(ref(26, "OPEN"))),
+		issue(26, titled("Prune the README"), parentOf(25)),
+	}, []ghPR{{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}}})
+}
+
+func TestStatusSearch(t *testing.T) {
+	setSearchRepo(t)
+	assertGolden(t, "status-search", runStatusOK(t, "-search", "prune"))
+}
+
+func TestStatusSearchMarkdown(t *testing.T) {
+	setSearchRepo(t)
+	assertGolden(t, "status-search.md", runStatusOK(t, "-search", "prune", "-md"))
+}
+
+func TestStatusSearchWatch(t *testing.T) {
+	newRepo(t)
+	setPages(t,
+		repoPage(t, issue(1, titled("Prune old worktrees")), issue(2, titled("Fix the guard"))),
+		repoPage(t, issue(1, titled("Prune old worktrees")), issue(2, titled("Prune the guard")), issue(3, titled("Other work"))))
+	setWatchClock(t, 1)
+	assertGolden(t, "status-search-watch", runStatusOK(t, "-watch", "-search", "prune"))
+}
+
+func TestStatusSearchNoMatch(t *testing.T) {
+	const want = "No open issue has a title that contains \"zzz\".\n"
+	for _, args := range [][]string{nil, {"-md"}, {"-watch"}} {
+		newRepo(t)
+		setPages(t, repoPage(t, issue(1, titled("Prune old worktrees"))))
+		setWatchClock(t, 0)
+		if got := runStatusOK(t, append(args, "-search", "zzz")...); !strings.HasSuffix(got, want) {
+			t.Errorf("status %v output = %q, want it to end with %q", args, got, want)
+		}
+	}
 }
 
 func TestStatusNoOpenIssues(t *testing.T) {
@@ -712,7 +770,7 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 	}
 	setWatchClock(t, 1)
 	var stdout, stderr bytes.Buffer
-	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second); code != 0 {
+	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, ""); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	want := spun + clearScreen + "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\n" +
@@ -742,7 +800,7 @@ func TestStatusWatchStopsWithoutWaitingForAHungRefresh(t *testing.T) {
 	}
 	setWatchClock(t, 1)
 	code := make(chan int, 1)
-	go func() { code <- watchStatus(ctx, io.Discard, io.Discard, 30*time.Second) }()
+	go func() { code <- watchStatus(ctx, io.Discard, io.Discard, 30*time.Second, "") }()
 	select {
 	case c := <-code:
 		if c != 0 {
@@ -766,7 +824,7 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringFirstFetch(t *testing.T) {
 	}
 	setWatchClock(t, 0)
 	var stdout, stderr bytes.Buffer
-	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second); code != 0 {
+	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, ""); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	if stdout.String() != spun || stderr.Len() != 0 {

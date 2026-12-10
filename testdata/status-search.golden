@@ -1,0 +1,9 @@
+Ready now
+  #1     unplanned     Prune old worktrees
+  #10                  Filter status
+    #11  unplanned     PRUNE closed sessions
+  #25                  Prune docs
+    #26  unplanned     Prune the README
+Blocked
+  #2     #3            prune asks first
+  #20    2 sub-issues  Prune tooling

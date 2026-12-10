@@ -1,5 +1,5 @@
 flag provided but not defined: -x
-usage: bot-sessions status [-md | -watch [-interval DURATION]]
+usage: bot-sessions status [-search TEXT] [-md | -watch [-interval DURATION]]
 
 show which open issues are executing, ready or blocked
 
@@ -8,5 +8,7 @@ flags:
     	time between refreshes with -watch (default 30s)
   -md
     	print the view as Markdown
+  -search string
+    	list only issues whose title contains this text, ignoring case
   -watch
     	keep the view open and refresh it
