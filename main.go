@@ -36,11 +36,7 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		printUsage(stdout)
-		return 0
-	}
-	if isHelpFlag(args[0]) {
+	if len(args) == 0 || isHelpFlag(args[0]) {
 		printUsage(stdout)
 		return 0
 	}
