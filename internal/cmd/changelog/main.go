@@ -121,20 +121,21 @@ func parseVersion(tag string) (version, bool) {
 
 // nextVersion accepts tag when it follows prev without skipping a version.
 func nextVersion(prev, tag string) error {
-	p, okPrev := parseVersion(prev)
-	t, okTag := parseVersion(tag)
-	skip := fmt.Errorf("%s skips a version after %s", tag, prev)
-	if !okPrev || !okTag {
-		return skip
+	for _, s := range []string{prev, tag} {
+		if !versionTag.MatchString(s) {
+			return fmt.Errorf("%s lacks the form v<major>.<minor>.<patch>[-alpha|-beta|-rc]", s)
+		}
+	}
+	p, _ := parseVersion(prev)
+	t, _ := parseVersion(tag)
+	if tag == prev {
+		return fmt.Errorf("%s repeats the previous tag", tag)
+	}
+	if before(t, p) {
+		return fmt.Errorf("%s comes before %s", tag, prev)
 	}
 	if t.core == p.core {
-		if p.pre != "" && preRank[t.pre] > preRank[p.pre] {
-			return nil
-		}
-		if p.pre != "" && preRank[t.pre] < preRank[p.pre] {
-			return fmt.Errorf("%s comes before %s", tag, prev)
-		}
-		return skip
+		return nil
 	}
 	bumps := [][3]int{
 		{p.core[0], p.core[1], p.core[2] + 1},
@@ -146,7 +147,16 @@ func nextVersion(prev, tag string) error {
 			return nil
 		}
 	}
-	return skip
+	return fmt.Errorf("%s skips a version after %s", tag, prev)
+}
+
+func before(a, b version) bool {
+	for i := range a.core {
+		if a.core[i] != b.core[i] {
+			return a.core[i] < b.core[i]
+		}
+	}
+	return preRank[a.pre] < preRank[b.pre]
 }
 
 func notes(tag string, stdout io.Writer) error {

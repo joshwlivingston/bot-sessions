@@ -161,12 +161,13 @@ func TestNextVersion(t *testing.T) {
 		{"v0.2.0-beta", "v0.2.0-alpha", "v0.2.0-alpha comes before v0.2.0-beta"},
 		{"v0.2.0-rc", "v0.2.0-beta", "v0.2.0-beta comes before v0.2.0-rc"},
 		{"v0.2.0-alpha", "v0.4.0-alpha", "v0.4.0-alpha skips a version after v0.2.0-alpha"},
-		{"v0.2.0", "v0.2.0", "v0.2.0 skips a version after v0.2.0"},
-		{"v0.2.0", "v0.2.0-alpha", "v0.2.0-alpha skips a version after v0.2.0"},
-		{"v0.2.0", "v0.1.0", "v0.1.0 skips a version after v0.2.0"},
+		{"v0.2.0", "v0.2.0", "v0.2.0 repeats the previous tag"},
+		{"v0.2.0", "v0.2.0-alpha", "v0.2.0-alpha comes before v0.2.0"},
+		{"v0.2.0", "v0.1.0", "v0.1.0 comes before v0.2.0"},
 		{"v0.2.0", "v0.3.1", "v0.3.1 skips a version after v0.2.0"},
-		{"v0.2.0", "release-1", "release-1 skips a version after v0.2.0"},
-		{"v0.2.0", "v0.3.0-gamma", "v0.3.0-gamma skips a version after v0.2.0"},
+		{"v0.2.0", "release-1", "release-1 lacks the form v<major>.<minor>.<patch>[-alpha|-beta|-rc]"},
+		{"v0.2.0", "v0.3.0-gamma", "v0.3.0-gamma lacks the form v<major>.<minor>.<patch>[-alpha|-beta|-rc]"},
+		{"nightly", "v0.3.0", "nightly lacks the form v<major>.<minor>.<patch>[-alpha|-beta|-rc]"},
 	}
 	for _, tt := range tests {
 		err := nextVersion(tt.prev, tt.tag)
