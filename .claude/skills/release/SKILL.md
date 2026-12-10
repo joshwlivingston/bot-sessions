@@ -11,7 +11,7 @@ Follow the steps in order. When a step says to stop, report why and end the turn
 
 1. Check that `$ARGUMENTS` is one tag, such as `v0.3.0-alpha`, and that `git status` shows a clean tree. Otherwise stop.
 2. Run `git fetch --tags origin`. Then run `git switch -c chore/release-$ARGUMENTS origin/main`.
-3. Run `go run ./internal/cmd/changelog cut $ARGUMENTS`. `cut` stops when no pull requests merged since the previous tag and when the tag skips a version. If it fails, report its message, switch back to the previous branch or commit, run `git branch -D chore/release-$ARGUMENTS`, and stop.
+3. Run `go run ./internal/cmd/changelog cut $ARGUMENTS`. `cut` stops when no pull requests merged since the previous tag and when the tag fails to follow the previous tag. If it fails, report its message, switch back to the previous branch or commit, run `git branch -D chore/release-$ARGUMENTS`, and stop.
 4. Commit `CHANGELOG.md` as `chore: cut the $ARGUMENTS section in CHANGELOG.md`.
 5. Rewrite each line in the new section to describe present behavior and to follow "What a person reads" in `AGENTS.md`. Keep each issue link, the headings and the order of the lines. Commit `CHANGELOG.md` as `docs: describe the $ARGUMENTS changes as present behavior`. Show the output of `git diff HEAD~1` in full.
 6. Handle the roborev reviews of both commits, following "Branch, commit, review, merge" in `AGENTS.md`.
