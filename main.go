@@ -31,6 +31,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		printUsage(stdout)
 		return 0
 	}
+	if isHelpFlag(args[0]) {
+		printUsage(stdout)
+		return 0
+	}
 	if args[0] == "--version" || args[0] == "-version" {
 		fmt.Fprintln(stdout, version)
 		return 0
@@ -56,4 +60,10 @@ func printUsage(w io.Writer) {
 			fmt.Fprintf(w, "  %-8s %s\n", c.name, c.summary)
 		}
 	}
+	fmt.Fprintln(w, "\nRun bot-sessions <command> -h for a command's usage.")
+}
+
+// isHelpFlag accepts -help as well because the flag package does.
+func isHelpFlag(arg string) bool {
+	return arg == "-h" || arg == "-help" || arg == "--help"
 }

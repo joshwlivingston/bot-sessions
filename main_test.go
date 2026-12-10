@@ -16,6 +16,19 @@ func TestRunWithoutArgsPrintsUsage(t *testing.T) {
 	}
 }
 
+func TestRunHelp(t *testing.T) {
+	for _, flag := range []string{"-h", "-help", "--help"} {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{flag}, &stdout, &stderr); code != 0 {
+			t.Fatalf("%s: exit code = %d, want 0", flag, code)
+		}
+		assertGolden(t, "usage", stdout.String())
+		if stderr.Len() != 0 {
+			t.Errorf("%s: stderr = %q, want empty", flag, stderr.String())
+		}
+	}
+}
+
 func TestRunUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"x"}, &stdout, &stderr); code != 2 {
