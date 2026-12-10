@@ -18,6 +18,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gitremote"
+	"github.com/joshwlivingston/bot-sessions/internal/transcript"
 )
 
 func init() {
@@ -147,7 +148,7 @@ func readDrafts(path string) []string {
 	sc.Buffer(nil, 64<<20)
 	for sc.Scan() {
 		var line struct {
-			transcriptLine
+			transcript.Line
 			IsSidechain bool `json:"isSidechain"`
 			Origin      struct {
 				Kind string `json:"kind"`
@@ -158,8 +159,8 @@ func readDrafts(path string) []string {
 		}
 		switch {
 		case line.Type == "assistant":
-			pending = append(pending, codeBlocks(contentText(line.Message.Content))...)
-		case line.Type == "user" && line.Origin.Kind == "human" && !line.IsMeta && strings.TrimSpace(contentText(line.Message.Content)) != "":
+			pending = append(pending, codeBlocks(transcript.ContentText(line.Message.Content))...)
+		case line.Type == "user" && line.Origin.Kind == "human" && !line.IsMeta && strings.TrimSpace(transcript.ContentText(line.Message.Content)) != "":
 			drafts = append(drafts, pending...)
 			pending = nil
 		}

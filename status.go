@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/joshwlivingston/bot-sessions/internal/transcript"
 )
 
 func init() {
@@ -475,15 +477,6 @@ func executeSessions(worktrees []string, executePrompt string) (map[int]bool, er
 	return sessions, nil
 }
 
-type transcriptLine struct {
-	Type    string `json:"type"`
-	IsMeta  bool   `json:"isMeta"`
-	Cwd     string `json:"cwd"`
-	Message struct {
-		Content json.RawMessage `json:"content"`
-	} `json:"message"`
-}
-
 // firstPrompt reads a transcript up to its first user message that Claude
 // Code did not add itself.
 func firstPrompt(path string) (prompt, cwd string, err error) {
@@ -495,34 +488,13 @@ func firstPrompt(path string) (prompt, cwd string, err error) {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 64<<20)
 	for sc.Scan() {
-		var line transcriptLine
+		var line transcript.Line
 		if json.Unmarshal(sc.Bytes(), &line) != nil || line.Type != "user" || line.IsMeta {
 			continue
 		}
-		return strings.TrimSpace(contentText(line.Message.Content)), line.Cwd, nil
+		return strings.TrimSpace(transcript.ContentText(line.Message.Content)), line.Cwd, nil
 	}
 	return "", "", sc.Err()
-}
-
-// contentText reads message content written as a string or as a list of
-// parts.
-func contentText(raw json.RawMessage) string {
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	json.Unmarshal(raw, &parts)
-	var texts []string
-	for _, p := range parts {
-		if p.Type == "text" {
-			texts = append(texts, p.Text)
-		}
-	}
-	return strings.Join(texts, "\n")
 }
 
 func inWorktree(cwd string, worktrees []string) bool {
