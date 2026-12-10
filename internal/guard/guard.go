@@ -35,10 +35,14 @@ type guardInput struct {
 	// TranscriptPath is the session's transcript, where guard finds the
 	// drafts shown in chat.
 	TranscriptPath string `json:"transcript_path"`
+	// ToolUseID names the current tool call, which the transcript already
+	// holds when the hook runs.
+	ToolUseID string `json:"tool_use_id"`
 }
 
 // Run makes Claude Code ask before a shell command writes to GitHub,
-// and shows the exact text the command sends. A skill's shell command can't
+// and shows the exact text the command sends. A write that the maintainer
+// approved in chat runs without a prompt. A skill's shell command can't
 // ask, so guard blocks it. Any input guard can't read asks too, because a
 // GitHub write must never pass unseen.
 //
@@ -50,17 +54,21 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		err = json.Unmarshal(data, &in)
 	}
 	if err != nil {
-		return guardDecision(in, fmt.Sprintf("bot-sessions guard couldn't read the hook input (%v), so it asks for every command.", err), stdout, stderr)
+		return guardDecision(in, "ask", fmt.Sprintf("bot-sessions guard couldn't read the hook input (%v), so it asks for every command.", err), stdout, stderr)
 	}
 	command, ok := in.command()
 	if !ok {
-		return guardDecision(in, "bot-sessions guard found no command in the tool input, so it asks.\n\nTool input:\n"+string(in.ToolInput), stdout, stderr)
+		return guardDecision(in, "ask", "bot-sessions guard found no command in the tool input, so it asks.\n\nTool input:\n"+string(in.ToolInput), stdout, stderr)
 	}
-	reason := guardReason(command, in.ToolName == "PowerShell", in.Cwd, &chatDrafts{path: in.TranscriptPath})
+	drafts := &chatDrafts{path: in.TranscriptPath, toolUseID: in.ToolUseID}
+	reason, approved := guardReason(command, in.ToolName == "PowerShell", in.Cwd, drafts)
 	if reason == "" {
 		return 0
 	}
-	return guardDecision(in, reason, stdout, stderr)
+	if approved && in.HookEventName != "PreSkillShellCommand" && !drafts.ranSinceApproval(command) {
+		return guardDecision(in, "allow", "bot-sessions guard: the maintainer approved this write in chat.", stdout, stderr)
+	}
+	return guardDecision(in, "ask", reason, stdout, stderr)
 }
 
 func (in guardInput) command() (string, bool) {
@@ -76,7 +84,9 @@ func (in guardInput) command() (string, bool) {
 	return "", false
 }
 
-func guardDecision(in guardInput, reason string, stdout, stderr io.Writer) int {
+// guardDecision writes decision, which is "ask" or "allow", as the hook's
+// output. A skill's shell command is blocked instead.
+func guardDecision(in guardInput, decision, reason string, stdout, stderr io.Writer) int {
 	if in.HookEventName == "PreSkillShellCommand" {
 		fmt.Fprintln(stderr, "A skill's shell command can't ask for approval, so bot-sessions guard blocked it. Run the command in the Bash or PowerShell tool instead.\n\n"+reason)
 		return 2
@@ -84,7 +94,7 @@ func guardDecision(in guardInput, reason string, stdout, stderr io.Writer) int {
 	json.NewEncoder(stdout).Encode(map[string]any{
 		"hookSpecificOutput": map[string]string{
 			"hookEventName":            "PreToolUse",
-			"permissionDecision":       "ask",
+			"permissionDecision":       decision,
 			"permissionDecisionReason": reason,
 		},
 	})
@@ -92,17 +102,101 @@ func guardDecision(in guardInput, reason string, stdout, stderr io.Writer) int {
 }
 
 // guardReason describes each GitHub write in command, or returns "" when
-// command makes none.
-func guardReason(command string, powershell bool, cwd string, drafts *chatDrafts) string {
+// command makes none. approved reports whether the maintainer approved
+// every write in chat.
+func guardReason(command string, powershell bool, cwd string, drafts *chatDrafts) (reason string, approved bool) {
 	return guardLine(command, powershell, cwd, drafts, 0)
 }
 
-// chatDrafts reads the transcript once, on the first body that guard
+// chatDrafts reads the transcript once, on the first value that guard
 // checks.
 type chatDrafts struct {
-	path   string
-	loaded bool
-	texts  []string
+	path string
+	// toolUseID is the current tool call, which never counts as a run since
+	// the approval.
+	toolUseID string
+	loaded    bool
+	texts     []string
+	// approved is the agent's last message before the maintainer's latest
+	// typed message, when that message is approve. It is nil otherwise.
+	approved *approvedDraft
+	// ran holds the commands of the tool calls after the approval.
+	ran []string
+}
+
+// approvedDraft is the text of the message that the maintainer approved,
+// and the fenced code blocks in it.
+type approvedDraft struct {
+	text   string
+	blocks []string
+}
+
+// approvalReply is the typed message that approves the draft right before
+// it.
+const approvalReply = "approve"
+
+// chatActions lists the writes that guard lets the maintainer approve in
+// chat. Guard can check everything that each of them sends against the
+// draft.
+var chatActions = []string{"bot-sessions issue", "gh issue comment", "gh issue edit", "gh pr comment", "gh pr create", "gh pr edit"}
+
+func (d *chatDrafts) load() {
+	if d.loaded {
+		return
+	}
+	d.loaded = true
+	d.readTranscript()
+}
+
+// approvedBody reports whether text equals a fenced code block in the
+// approved message.
+func (d *chatDrafts) approvedBody(text string) bool {
+	if d == nil {
+		return false
+	}
+	d.load()
+	return d.approved != nil && slices.Contains(d.approved.blocks, normalizeDraft(text))
+}
+
+// approvedValue reports whether the approved message shows value. A
+// reference such as #4 or o/r#4 must stand apart from other digits and
+// names, so #4 doesn't match #45.
+func (d *chatDrafts) approvedValue(value string, ref bool) bool {
+	if d == nil || value == "" {
+		return false
+	}
+	d.load()
+	if d.approved == nil {
+		return false
+	}
+	text := d.approved.text
+	if !ref {
+		return strings.Contains(text, value)
+	}
+	for i := 0; ; {
+		j := strings.Index(text[i:], value)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(value)
+		if (start == 0 || !isRefChar(text[start-1])) && (end == len(text) || !isDigitByte(text[end])) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func isRefChar(b byte) bool {
+	return isDigitByte(b) || b == '/' || b == '_' || b == '-' || b == '.' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+func isDigitByte(b byte) bool { return b >= '0' && b <= '9' }
+
+// ranSinceApproval reports whether command already ran after the approval,
+// so one approval covers one run.
+func (d *chatDrafts) ranSinceApproval(command string) bool {
+	d.load()
+	return slices.Contains(d.ran, command)
 }
 
 // matches reports whether text equals the whole content of a fenced code
@@ -115,10 +209,7 @@ func (d *chatDrafts) matches(text string) bool {
 	if d == nil || text == "" {
 		return false
 	}
-	if !d.loaded {
-		d.loaded = true
-		d.texts = readDrafts(d.path)
-	}
+	d.load()
 	return slices.Contains(d.texts, text)
 }
 
@@ -126,47 +217,94 @@ func normalizeDraft(text string) string {
 	return strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 }
 
-// readDrafts returns the fenced code blocks in the text of assistant
-// messages written before the latest message that the maintainer typed.
+// readTranscript reads the session's transcript in one pass. It fills
+// texts with the fenced code blocks in the text of assistant messages
+// written before the latest message that the maintainer typed. When that
+// message is approve, it fills approved with the agent's last message
+// before it, and ran with the commands of the tool calls after it.
+//
 // Thinking blocks, tool inputs and tool results hold no text, so they never
 // count. Claude Code marks a typed message with origin kind "human"; a
-// notification, an interruption or a summary lacks it. A transcript that
-// can't be read gives none.
-func readDrafts(path string) []string {
-	if path == "" {
-		return nil
+// notification, an interruption, a summary and anything a session writes
+// lack it. Claude Code saves each part of a message as its own line, with
+// the message's id. A transcript that can't be read gives nothing.
+func (d *chatDrafts) readTranscript() {
+	if d.path == "" {
+		return
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(d.path)
 	if err != nil {
-		return nil
+		return
 	}
 	defer f.Close()
-	var drafts, pending []string
+	var drafts, pending, ran []string
+	var approved *approvedDraft
+	var lastID string
+	var lastText []string
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 64<<20)
 	for sc.Scan() {
 		var line struct {
-			transcript.Line
-			IsSidechain bool `json:"isSidechain"`
+			Type        string `json:"type"`
+			IsMeta      bool   `json:"isMeta"`
+			IsSidechain bool   `json:"isSidechain"`
 			Origin      struct {
 				Kind string `json:"kind"`
 			} `json:"origin"`
+			Message struct {
+				ID      string          `json:"id"`
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
 		}
 		if json.Unmarshal(sc.Bytes(), &line) != nil || line.IsSidechain {
 			continue
 		}
+		text := transcript.ContentText(line.Message.Content)
 		switch {
 		case line.Type == "assistant":
-			pending = append(pending, codeBlocks(transcript.ContentText(line.Message.Content))...)
-		case line.Type == "user" && line.Origin.Kind == "human" && !line.IsMeta && strings.TrimSpace(transcript.ContentText(line.Message.Content)) != "":
+			pending = append(pending, codeBlocks(text)...)
+			if line.Message.ID == "" || line.Message.ID != lastID {
+				lastID, lastText = line.Message.ID, nil
+			}
+			if text != "" {
+				lastText = append(lastText, text)
+			}
+			if approved != nil {
+				ran = append(ran, toolCommands(line.Message.Content, d.toolUseID)...)
+			}
+		case line.Type == "user" && line.Origin.Kind == "human" && !line.IsMeta && strings.TrimSpace(text) != "":
 			drafts = append(drafts, pending...)
-			pending = nil
+			pending, ran, approved = nil, nil, nil
+			if strings.EqualFold(strings.TrimSpace(text), approvalReply) {
+				all := strings.Join(lastText, "\n")
+				approved = &approvedDraft{text: all, blocks: codeBlocks(all)}
+			}
 		}
 	}
 	if sc.Err() != nil {
-		return nil
+		return
 	}
-	return drafts
+	d.texts, d.approved, d.ran = drafts, approved, ran
+}
+
+// toolCommands returns the command of each tool call in content, except
+// the call named skipID.
+func toolCommands(content json.RawMessage, skipID string) []string {
+	var parts []struct {
+		Type  string `json:"type"`
+		ID    string `json:"id"`
+		Input struct {
+			Command string `json:"command"`
+		} `json:"input"`
+	}
+	json.Unmarshal(content, &parts)
+	var commands []string
+	for _, p := range parts {
+		if p.Type == "tool_use" && p.ID != skipID {
+			commands = append(commands, p.Input.Command)
+		}
+	}
+	return commands
 }
 
 // codeBlocks returns the normalized content of each fenced code block in
@@ -200,16 +338,24 @@ func codeBlocks(markdown string) []string {
 // bash -c "eval '...'".
 const maxNesting = 4
 
-func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, depth int) string {
+// guardLine describes each GitHub write in command, and reports whether
+// the maintainer approved every one of them in chat. A write that guard
+// can't fully read is never approved.
+func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, depth int) (string, bool) {
 	line, err := splitCommands(command, powershell)
 	if err != nil {
 		if mayWrite(command) {
-			return fmt.Sprintf("bot-sessions guard couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)
+			return fmt.Sprintf("bot-sessions guard couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command), false
 		}
-		return ""
+		return "", false
 	}
 	g := &lineGuard{ps: powershell, line: line, cwd: cwd, drafts: drafts, dirs: map[int][]string{}, written: map[string]writtenFile{}}
 	var parts []string
+	approved := true
+	add := func(part string, ok bool) {
+		parts = append(parts, part)
+		approved = approved && ok
+	}
 	for _, c := range line.cmds {
 		if g.changeDir(c) {
 			continue
@@ -217,11 +363,11 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 		dir := g.dir(g.scopeOf(c))
 		args, repo, isGh := ghArgs(c.words)
 		if isGh && !isReadOnly(args, c.expands[len(c.words)-len(args):]) {
-			parts = append(parts, g.ghPrompt(c, args, repo, dir))
+			add(g.ghPrompt(c, args, repo, dir))
 		}
 		if sub, repo, ok := botSessionsIssueArgs(c); ok {
-			if r := g.issuePrompt(c, sub, repo, dir); r != "" {
-				parts = append(parts, r)
+			if r, ok := g.issuePrompt(c, sub, repo, dir); r != "" {
+				add(r, ok)
 			}
 		}
 		// An assignment before gh lasts for that command only.
@@ -229,7 +375,7 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 			g.ghRepoSet = true
 		}
 		if gitDir, args, ok := gitPushArgs(c.words, dir, !powershell); ok {
-			parts = append(parts, g.pushPrompt(c, gitDir, args))
+			add(g.pushPrompt(c, gitDir, args), false)
 		}
 		script, inner, ok, err := innerScript(c.words, powershell)
 		if !ok && err == nil {
@@ -237,22 +383,22 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 		}
 		switch {
 		case err != nil:
-			parts = append(parts, fmt.Sprintf("bot-sessions guard can't read the script that this command runs (%v):\n\n%s", err, c.text))
+			add(fmt.Sprintf("bot-sessions guard can't read the script that this command runs (%v):\n\n%s", err, c.text), false)
 		case ok && depth >= maxNesting:
-			parts = append(parts, "bot-sessions guard stops reading scripts nested this deep:\n\n"+c.text)
+			add("bot-sessions guard stops reading scripts nested this deep:\n\n"+c.text, false)
 		case ok:
-			if r := guardLine(script, inner, dir, drafts, depth+1); r != "" {
-				parts = append(parts, r)
+			if r, ok := guardLine(script, inner, dir, drafts, depth+1); r != "" {
+				add(r, ok)
 			}
 		}
 		g.recordWrites(c, dir)
 	}
 	for _, text := range line.unparsed {
 		if mayWrite(text) {
-			parts = append(parts, "bot-sessions guard doesn't read the commands that the shell expands in this text, and it may write to GitHub:\n\n"+text)
+			add("bot-sessions guard doesn't read the commands that the shell expands in this text, and it may write to GitHub:\n\n"+text, false)
 		}
 	}
-	return strings.Join(parts, "\n\n")
+	return strings.Join(parts, "\n\n"), approved && len(parts) > 0
 }
 
 // setsGhRepo reports whether words may set GH_REPO for the rest of the
@@ -1076,8 +1222,9 @@ func positionals(args []string, boolFlags ...string) []string {
 
 // ghPrompt describes one gh write: the action, the repository and the
 // number, then the title, labels and full text that it sends. Claude Code
-// shows the raw command under the prompt, so the prompt leaves it out.
-func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) string {
+// shows the raw command under the prompt, so the prompt leaves it out. It
+// also reports whether the maintainer approved every value in chat.
+func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (string, bool) {
 	p := &promptLines{drafts: g.drafts}
 	add, addText := p.add, p.addText
 	action := "gh"
@@ -1139,7 +1286,7 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 			addText("Body (from "+f+")", text, known)
 		}
 	}
-	return p.String()
+	return p.String(), !p.unapproved
 }
 
 // promptLines builds a permission prompt's text, one labeled line at a
@@ -1147,19 +1294,51 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 type promptLines struct {
 	lines  []string
 	drafts *chatDrafts
+	// unapproved is set once a line shows a value that the maintainer
+	// hasn't approved in chat.
+	unapproved bool
 }
 
 func (p *promptLines) add(label string, values ...string) {
 	for _, v := range values {
 		p.lines = append(p.lines, label+": "+v)
+		if !p.approves(label, v) {
+			p.unapproved = true
+		}
 	}
+}
+
+// approves reports whether the maintainer approved the value on the line
+// labeled label. A line that the draft can't show is never approved.
+func (p *promptLines) approves(label, value string) bool {
+	switch label {
+	case "Action":
+		return slices.Contains(chatActions, value)
+	case "Repository":
+		return !strings.HasPrefix(value, "unknown")
+	case "Number", "Parent":
+		return p.drafts.approvedValue(value, true)
+	case "Title":
+		return p.drafts.approvedValue(value, false)
+	case "Labels", "Blocked by":
+		for _, v := range strings.Split(value, ", ") {
+			if !p.drafts.approvedValue(v, label == "Blocked by") {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // addText shows text in full, or one line when text is known exactly and
 // matches a draft in chat.
 func (p *promptLines) addText(label, text string, known bool) {
+	if !known || !p.drafts.approvedBody(text) {
+		p.unapproved = true
+	}
 	if known && p.drafts.matches(text) {
-		p.add(label, "matches the draft shown in chat before your last message")
+		p.lines = append(p.lines, label+": matches the draft shown in chat before your last message")
 		return
 	}
 	// The prompt shows a carriage return as a stray character.
@@ -1188,8 +1367,9 @@ func botSessionsIssueArgs(c shellCommand) (sub int, repo string, ok bool) {
 
 // issuePrompt describes bot-sessions issue: the repository, then the title,
 // labels, body, blockers and parent that it files. It returns "" for -help,
-// which files nothing.
-func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) string {
+// which files nothing. It also reports whether the maintainer approved
+// every value in chat.
+func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) (string, bool) {
 	p := &promptLines{drafts: g.drafts}
 	p.add("Action", "bot-sessions issue")
 	args := c.words[sub+1:]
@@ -1201,16 +1381,16 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) st
 	req, err := issueflags.Parse(args, io.Discard)
 	switch {
 	case errors.Is(err, flag.ErrHelp) && !expanded:
-		return ""
+		return "", false
 	case errors.Is(err, flag.ErrHelp):
 		p.add("Problem", "the arguments as written ask for help, but the expanded command may file an issue")
-		return p.String()
+		return p.String(), false
 	case err != nil && expanded:
 		p.add("Problem", fmt.Sprintf("the arguments as written don't parse (%v)", err))
-		return p.String()
+		return p.String(), false
 	case err != nil:
 		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v), so the command files nothing", err))
-		return p.String()
+		return p.String(), false
 	}
 	repo := req.Repo
 	if repo == "" {
@@ -1234,7 +1414,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) st
 	if req.Parent != "" {
 		p.add("Parent", "#"+req.Parent)
 	}
-	return p.String()
+	return p.String(), !p.unapproved
 }
 
 // fileText is the text gh reads from file, or a line that says why the

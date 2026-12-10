@@ -107,6 +107,24 @@ func askReason(t *testing.T, stdout string) string {
 	return h.PermissionDecisionReason
 }
 
+// allowReason returns the reason when stdout allows, and fails otherwise.
+func allowReason(t *testing.T, stdout string) string {
+	t.Helper()
+	var out struct {
+		HookSpecificOutput struct {
+			HookEventName, PermissionDecision, PermissionDecisionReason string
+		}
+	}
+	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+		t.Fatalf("stdout %q: %v", stdout, err)
+	}
+	h := out.HookSpecificOutput
+	if h.HookEventName != "PreToolUse" || h.PermissionDecision != "allow" {
+		t.Fatalf("output = %+v, want a PreToolUse allow", h)
+	}
+	return h.PermissionDecisionReason
+}
+
 func TestGuardDecisions(t *testing.T) {
 	dir := t.TempDir()
 	for _, tc := range []struct {
@@ -514,6 +532,104 @@ func TestGuardBodyMatchesDraft(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGuardApprovedInChat(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	dir := t.TempDir()
+	body := "First line.\n\n- item"
+	writeFile(t, filepath.Join(dir, "body.md"), body+"\n")
+	const comment = "gh --repo o/r issue comment 4 --body-file body.md"
+	const issue = `bot-sessions issue -repo o/r -title "Fix the guard" -label bug -blocked-by 3 -parent 2 -body-file body.md`
+	user := func(origin any, s string) map[string]any {
+		m := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": s}}
+		if origin != nil {
+			m["origin"] = origin
+		}
+		return m
+	}
+	typed := func(s string) map[string]any { return user(map[string]string{"kind": "human"}, s) }
+	assistant := func(id string, parts ...map[string]any) map[string]any {
+		return map[string]any{"type": "assistant", "message": map[string]any{"id": id, "role": "assistant", "content": parts}}
+	}
+	text := func(s string) map[string]any { return map[string]any{"type": "text", "text": s} }
+	toolUse := func(id, command string) map[string]any {
+		return map[string]any{"type": "tool_use", "id": id, "name": "Bash", "input": map[string]string{"command": command}}
+	}
+	draftOf := func(head, b string) map[string]any {
+		return assistant("m1", text(head+"\n\n```markdown\n"+b+"\n```"))
+	}
+	draft := draftOf("Comment on #4:", body)
+	issueDraft := draftOf("Title: Fix the guard\nLabels: bug\nBlocked by: #3\nParent: #2", body)
+	for _, tc := range []struct {
+		name     string
+		messages []map[string]any
+		command  string
+		want     string
+	}{
+		{"approve after the draft", []map[string]any{draft, typed("approve")}, comment, "allow"},
+		{"approve with spaces and capitals", []map[string]any{draft, typed("  Approve ")}, comment, "allow"},
+		{"the current call in the transcript", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("current", comment))}, comment, "allow"},
+		{"draft split over lines of one message", []map[string]any{assistant("m1", text("Comment on #4:")), assistant("m1", text("```\n"+body+"\n```")), typed("approve")}, comment, "allow"},
+		{"bot-sessions issue", []map[string]any{issueDraft, typed("approve")}, issue, "allow"},
+		{"another reply", []map[string]any{draft, typed("looks good")}, comment, "ask"},
+		{"approve in an assistant message", []map[string]any{draft, assistant("m2", text("approve"))}, comment, "ask"},
+		{"approve without human origin", []map[string]any{draft, user(nil, "approve")}, comment, "ask"},
+		{"a typed message after approve", []map[string]any{draft, typed("approve"), typed("wait")}, comment, "ask"},
+		{"draft in an earlier message", []map[string]any{draft, assistant("m2", text("Ready.")), typed("approve")}, comment, "ask"},
+		{"one character of the body differs", []map[string]any{draftOf("Comment on #4:", strings.Replace(body, "First", "Frist", 1)), typed("approve")}, comment, "ask"},
+		{"draft names another number", []map[string]any{draftOf("Comment on #45:", body), typed("approve")}, comment, "ask"},
+		{"unknown repository", []map[string]any{draft, typed("approve")}, "gh issue comment 4 --body-file body.md", "ask"},
+		{"close with a comment", []map[string]any{draft, typed("approve")}, "gh --repo o/r issue close 4 --comment '" + body + "'", "ask"},
+		{"label missing from the draft", []map[string]any{draftOf("Title: Fix the guard\nBlocked by: #3\nParent: #2", body), typed("approve")}, issue, "ask"},
+		{"already ran after the approval", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", comment))}, comment, "ask"},
+		{"followed by a push", []map[string]any{draft, typed("approve")}, comment + " && git -C " + dir + " push origin x", "ask"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdout, _ := runGuardInput(t, approvalInput(t, "PreToolUse", writeJSONL(t, tc.messages...), dir, tc.command))
+			if tc.want == "allow" {
+				if got, want := allowReason(t, stdout), "bot-sessions guard: the maintainer approved this write in chat."; got != want {
+					t.Errorf("reason = %q, want %q", got, want)
+				}
+				return
+			}
+			askReason(t, stdout)
+		})
+	}
+	for name, content := range map[string]string{"missing": "", "malformed": "{not json\n"} {
+		t.Run(name+" transcript", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			if content != "" {
+				writeFile(t, path, content)
+			}
+			_, stdout, _ := runGuardInput(t, approvalInput(t, "PreToolUse", path, dir, comment))
+			askReason(t, stdout)
+		})
+	}
+	t.Run("skill shell command", func(t *testing.T) {
+		code, stdout, stderr := runGuardInput(t, approvalInput(t, "PreSkillShellCommand", writeJSONL(t, draft, typed("approve")), dir, comment))
+		if code != 2 || stdout != "" || !strings.Contains(stderr, "blocked it") {
+			t.Errorf("code = %d, stdout = %q, stderr = %q, want a block", code, stdout, stderr)
+		}
+	})
+}
+
+// approvalInput is the hook input for command in dir, with the transcript
+// at path and the tool call id current.
+func approvalInput(t *testing.T, event, path, dir, command string) string {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{
+		"hook_event_name": event,
+		"tool_name":       "Bash",
+		"tool_input":      map[string]string{"command": command},
+		"cwd":             dir,
+		"transcript_path": path,
+		"tool_use_id":     "current",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 // writeJSONL writes messages as a transcript and returns its path.
