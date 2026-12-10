@@ -18,6 +18,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gitremote"
+	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
 	"github.com/joshwlivingston/bot-sessions/internal/transcript"
 )
 
@@ -1200,7 +1201,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) st
 	if expanded {
 		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may file something other than this prompt shows")
 	}
-	req, err := parseIssueArgs(args, io.Discard)
+	req, err := issueflags.Parse(args, io.Discard)
 	switch {
 	case errors.Is(err, flag.ErrHelp) && !expanded:
 		return ""
@@ -1214,27 +1215,27 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) st
 		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v), so the command files nothing", err))
 		return p.String()
 	}
-	repo := req.repo
+	repo := req.Repo
 	if repo == "" {
 		repo = envRepo
 	}
 	repo, _ = ghTarget([]string{"issue", "create"}, repo, g.ghRepoSet, dir)
 	p.add("Repository", repo)
-	p.add("Title", req.title)
-	if len(req.labels) > 0 {
-		p.add("Labels", strings.Join(req.labels, ", "))
+	p.add("Title", req.Title)
+	if len(req.Labels) > 0 {
+		p.add("Labels", strings.Join(req.Labels, ", "))
 	}
-	text, known := g.fileText(c, req.bodyFile, dir)
-	p.addText("Body (from "+req.bodyFile+")", text, known)
-	if len(req.blockers) > 0 {
+	text, known := g.fileText(c, req.BodyFile, dir)
+	p.addText("Body (from "+req.BodyFile+")", text, known)
+	if len(req.Blockers) > 0 {
 		var refs []string
-		for _, b := range req.blockers {
+		for _, b := range req.Blockers {
 			refs = append(refs, b.String())
 		}
 		p.add("Blocked by", strings.Join(refs, ", "))
 	}
-	if req.parent != "" {
-		p.add("Parent", "#"+req.parent)
+	if req.Parent != "" {
+		p.add("Parent", "#"+req.Parent)
 	}
 	return p.String()
 }
