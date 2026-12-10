@@ -4,7 +4,10 @@
 //	go run ./internal/cmd/changelog notes <tag>
 //
 // cut writes a section that lists the issues closed by the pull requests
-// merged since the previous tag. notes prints a section's body, which the
+// merged since the previous tag. A release heading stops cut when no pull
+// requests merged since the previous tag or when the tag fails to follow the
+// previous tag.
+// notes prints a section's body, which the
 // release workflow publishes as the release notes.
 package main
 
@@ -59,15 +62,26 @@ func cut(heading, ref string) error {
 	// Without a previous tag, git describe fails and the range starts at
 	// the root commit.
 	prev, err := git("describe", "--tags", "--abbrev=0", "--exclude", heading, ref)
+	prev = strings.TrimSpace(prev)
 	first := err != nil
 	if !first {
-		logRange = strings.TrimSpace(prev) + ".." + ref
+		logRange = prev + ".." + ref
+	}
+	release := !first && heading != "Unreleased"
+	if release {
+		if err := nextVersion(prev, heading); err != nil {
+			return err
+		}
 	}
 	out, err := git("log", "--format=%s", logRange)
 	if err != nil {
 		return err
 	}
-	repoURL, issues, err := fetchClosingIssues(prNumbers(strings.Split(out, "\n")))
+	prs := prNumbers(strings.Split(out, "\n"))
+	if release && len(prs) == 0 {
+		return fmt.Errorf("no pull requests merged since %s", prev)
+	}
+	repoURL, issues, err := fetchClosingIssues(prs)
 	if err != nil {
 		return err
 	}
@@ -80,6 +94,70 @@ func cut(heading, ref string) error {
 	}
 	updated := insertSection(old, renderSection(heading, repoURL, issues))
 	return os.WriteFile(changelogPath, []byte(updated), 0o644)
+}
+
+var versionTag = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc))?$`)
+
+// preRank orders pre-release suffixes. A release without a suffix ranks
+// above every pre-release of the same version.
+var preRank = map[string]int{"alpha": 0, "beta": 1, "rc": 2, "": 3}
+
+type version struct {
+	core [3]int
+	pre  string
+}
+
+func parseVersion(tag string) (version, bool) {
+	m := versionTag.FindStringSubmatch(tag)
+	if m == nil {
+		return version{}, false
+	}
+	var v version
+	for i := range v.core {
+		fmt.Sscan(m[i+1], &v.core[i])
+	}
+	v.pre = m[4]
+	return v, true
+}
+
+// nextVersion accepts tag when it follows prev without skipping a version.
+func nextVersion(prev, tag string) error {
+	for _, s := range []string{prev, tag} {
+		if !versionTag.MatchString(s) {
+			return fmt.Errorf("%s lacks the form v<major>.<minor>.<patch>[-alpha|-beta|-rc]", s)
+		}
+	}
+	p, _ := parseVersion(prev)
+	t, _ := parseVersion(tag)
+	if tag == prev {
+		return fmt.Errorf("%s repeats the previous tag", tag)
+	}
+	if before(t, p) {
+		return fmt.Errorf("%s comes before %s", tag, prev)
+	}
+	if t.core == p.core {
+		return nil
+	}
+	bumps := [][3]int{
+		{p.core[0], p.core[1], p.core[2] + 1},
+		{p.core[0], p.core[1] + 1, 0},
+		{p.core[0] + 1, 0, 0},
+	}
+	for _, b := range bumps {
+		if t.core == b {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s skips a version after %s", tag, prev)
+}
+
+func before(a, b version) bool {
+	for i := range a.core {
+		if a.core[i] != b.core[i] {
+			return a.core[i] < b.core[i]
+		}
+	}
+	return preRank[a.pre] < preRank[b.pre]
 }
 
 func notes(tag string, stdout io.Writer) error {
