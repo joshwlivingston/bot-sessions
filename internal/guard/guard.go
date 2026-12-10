@@ -1393,7 +1393,7 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (s
 // the prompt shows. Any other flag, such as --fill, --reviewer or
 // --delete-last, changes what the write does in a way that the draft can't
 // show.
-var chatFlags = []string{"--title", "-t", "--body", "-b", "--body-file", "-F", "--label", "-l", "--add-label", "--base", "-B"}
+var chatFlags = []string{"--repo", "-R", "--title", "-t", "--body", "-b", "--body-file", "-F", "--label", "-l", "--add-label", "--base", "-B"}
 
 // sendsOnlyShown reports whether the arguments after a gh write use only
 // chatFlags, and set what the write needs: a body for a comment, a title
