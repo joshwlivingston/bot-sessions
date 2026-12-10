@@ -1,4 +1,4 @@
-package main
+package guard
 
 import (
 	"bufio"
@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf16"
@@ -22,14 +23,8 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/transcript"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "guard",
-		summary: "Claude Code hook that shows a GitHub write in the permission prompt",
-		hidden:  true,
-		run:     runGuard,
-	})
-}
+// goos is runtime.GOOS. Tests replace it to stand in for Windows.
+var goos = runtime.GOOS
 
 type guardInput struct {
 	HookEventName string          `json:"hook_event_name"`
@@ -42,11 +37,13 @@ type guardInput struct {
 	TranscriptPath string `json:"transcript_path"`
 }
 
-// runGuard makes Claude Code ask before a shell command writes to GitHub,
+// Run makes Claude Code ask before a shell command writes to GitHub,
 // and shows the exact text the command sends. A skill's shell command can't
 // ask, so guard blocks it. Any input guard can't read asks too, because a
 // GitHub write must never pass unseen.
-func runGuard(args []string, stdout, stderr io.Writer) int {
+//
+// Run reads the hook input from stdin and returns the exit code.
+func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	var in guardInput
 	data, err := io.ReadAll(stdin)
 	if err == nil {

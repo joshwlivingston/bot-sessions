@@ -1,10 +1,12 @@
-package main
+package guard
 
 import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -12,15 +14,68 @@ import (
 	"testing"
 )
 
+var update = flag.Bool("update", false, "rewrite testdata/*.golden")
+
+// testdataDir is absolute because tests change the working directory.
+var testdataDir = func() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	return filepath.Join(wd, "testdata")
+}()
+
+func assertGolden(t *testing.T, name, got string) {
+	t.Helper()
+	path := filepath.Join(testdataDir, name+".golden")
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("%s mismatch\n--- got\n%s\n--- want\n%s", path, got, want)
+	}
+}
+
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func writeFile(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// branchRepo is a new repository with one commit, checked out on branch.
+func branchRepo(t *testing.T, branch string) string {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
+	if branch != "main" {
+		git(t, dir, "checkout", "-q", "-b", branch)
+	}
+	return dir
+}
+
 // runGuardInput runs guard with input on stdin and returns its exit code,
 // stdout and stderr.
 func runGuardInput(t *testing.T, input string) (int, string, string) {
 	t.Helper()
-	old := stdin
-	t.Cleanup(func() { stdin = old })
-	stdin = strings.NewReader(input)
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"guard"}, &stdout, &stderr)
+	code := Run(strings.NewReader(input), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -185,7 +240,7 @@ func TestGuardPromptText(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "input.json"), []byte(`{"title":"T","body":"B"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	repo := gateRepo(t, "feat/x")
+	repo := branchRepo(t, "feat/x")
 	git(t, repo, "remote", "add", "origin", "https://example.com/o/r.git")
 	git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "feat: add x")
 	for _, tc := range []struct{ name, tool, command, cwd string }{
@@ -217,7 +272,7 @@ func TestGuardPromptText(t *testing.T) {
 }
 
 func TestGuardPushPromptNamesForkRemote(t *testing.T) {
-	repo := gateRepo(t, "feat/x")
+	repo := branchRepo(t, "feat/x")
 	git(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
 	git(t, repo, "remote", "add", "fork", "https://github.com/me/r.git")
 	git(t, repo, "config", "branch.feat/x.remote", "origin")
@@ -294,7 +349,7 @@ func TestGuardPromptDropsCarriageReturns(t *testing.T) {
 func TestGuardTarget(t *testing.T) {
 	t.Setenv("GH_REPO", "")
 	dir := t.TempDir()
-	repo := gateRepo(t, "feat/x")
+	repo := branchRepo(t, "feat/x")
 	git(t, repo, "remote", "add", "origin", "git@github.com:own/app.git")
 	for _, tc := range []struct{ name, command, cwd, want string }{
 		{"repo flag", "gh --repo o/r issue close 5", dir, "Repository: o/r\nNumber: #5"},
@@ -329,7 +384,7 @@ func TestGuardTarget(t *testing.T) {
 			}
 		})
 	}
-	fork := gateRepo(t, "main")
+	fork := branchRepo(t, "main")
 	git(t, fork, "remote", "add", "origin", "https://github.com/me/app.git")
 	git(t, fork, "remote", "add", "upstream", "https://github.com/them/app.git")
 	for _, tc := range []struct{ name, setDefault, want string }{
