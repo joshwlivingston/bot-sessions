@@ -540,6 +540,7 @@ func TestGuardApprovedInChat(t *testing.T) {
 	body := "First line.\n\n- item"
 	writeFile(t, filepath.Join(dir, "body.md"), body+"\n")
 	const comment = "gh --repo o/r issue comment 4 --body-file body.md"
+	const prCreate = `gh --repo o/r pr create --base main --title "feat: approve in chat" --body-file body.md`
 	const issue = `bot-sessions issue -repo o/r -title "Fix the guard" -label bug -blocked-by 3 -parent 2 -body-file body.md`
 	user := func(origin any, s string) map[string]any {
 		m := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": s}}
@@ -559,8 +560,9 @@ func TestGuardApprovedInChat(t *testing.T) {
 	draftOf := func(head, b string) map[string]any {
 		return assistant("m1", text(head+"\n\n```markdown\n"+b+"\n```"))
 	}
-	draft := draftOf("Comment on #4:", body)
-	issueDraft := draftOf("Title: Fix the guard\nLabels: bug\nBlocked by: #3\nParent: #2", body)
+	draft := draftOf("Comment on o/r#4:", body)
+	prDraft := draftOf("Repository: o/r\nBase: main\nTitle: **feat: approve in chat**", body)
+	issueDraft := draftOf("Repository: o/r\nTitle: Fix the guard\nLabels: bug\nBlocked by: #3\nParent: #2", body)
 	for _, tc := range []struct {
 		name     string
 		messages []map[string]any
@@ -570,19 +572,28 @@ func TestGuardApprovedInChat(t *testing.T) {
 		{"approve after the draft", []map[string]any{draft, typed("approve")}, comment, "allow"},
 		{"approve with spaces and capitals", []map[string]any{draft, typed("  Approve ")}, comment, "allow"},
 		{"the current call in the transcript", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("current", comment))}, comment, "allow"},
-		{"draft split over lines of one message", []map[string]any{assistant("m1", text("Comment on #4:")), assistant("m1", text("```\n"+body+"\n```")), typed("approve")}, comment, "allow"},
+		{"draft split over lines of one message", []map[string]any{assistant("m1", text("Comment on o/r#4:")), assistant("m1", text("```\n"+body+"\n```")), typed("approve")}, comment, "allow"},
 		{"bot-sessions issue", []map[string]any{issueDraft, typed("approve")}, issue, "allow"},
 		{"another reply", []map[string]any{draft, typed("looks good")}, comment, "ask"},
 		{"approve in an assistant message", []map[string]any{draft, assistant("m2", text("approve"))}, comment, "ask"},
 		{"approve without human origin", []map[string]any{draft, user(nil, "approve")}, comment, "ask"},
 		{"a typed message after approve", []map[string]any{draft, typed("approve"), typed("wait")}, comment, "ask"},
 		{"draft in an earlier message", []map[string]any{draft, assistant("m2", text("Ready.")), typed("approve")}, comment, "ask"},
-		{"one character of the body differs", []map[string]any{draftOf("Comment on #4:", strings.Replace(body, "First", "Frist", 1)), typed("approve")}, comment, "ask"},
-		{"draft names another number", []map[string]any{draftOf("Comment on #45:", body), typed("approve")}, comment, "ask"},
+		{"one character of the body differs", []map[string]any{draftOf("Comment on o/r#4:", strings.Replace(body, "First", "Frist", 1)), typed("approve")}, comment, "ask"},
+		{"draft names another number", []map[string]any{draftOf("Comment on o/r#45:", body), typed("approve")}, comment, "ask"},
 		{"unknown repository", []map[string]any{draft, typed("approve")}, "gh issue comment 4 --body-file body.md", "ask"},
 		{"close with a comment", []map[string]any{draft, typed("approve")}, "gh --repo o/r issue close 4 --comment '" + body + "'", "ask"},
-		{"label missing from the draft", []map[string]any{draftOf("Title: Fix the guard\nBlocked by: #3\nParent: #2", body), typed("approve")}, issue, "ask"},
+		{"label missing from the draft", []map[string]any{draftOf("Repository: o/r\nTitle: Fix the guard\nBlocked by: #3\nParent: #2", body), typed("approve")}, issue, "ask"},
 		{"already ran after the approval", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", comment))}, comment, "ask"},
+		{"pr create", []map[string]any{prDraft, typed("approve")}, prCreate, "allow"},
+		{"another repository", []map[string]any{draft, typed("approve")}, strings.Replace(comment, "o/r", "o/other", 1), "ask"},
+		{"part of the title", []map[string]any{prDraft, typed("approve")}, strings.Replace(prCreate, "approve in chat", "approve", 1), "ask"},
+		{"label inside another word", []map[string]any{draftOf("Repository: o/r\nTitle: Fix the guard\nLabels: debug\nBlocked by: #3\nParent: #2", body), typed("approve")}, issue, "ask"},
+		{"pr create with --fill", []map[string]any{prDraft, typed("approve")}, "gh --repo o/r pr create --base main --fill", "ask"},
+		{"pr edit adds a reviewer", []map[string]any{draft, typed("approve")}, "gh --repo o/r pr edit 4 --add-reviewer x --body-file body.md", "ask"},
+		{"comment without a body", []map[string]any{draft, typed("approve")}, "gh --repo o/r issue comment 4 --delete-last --yes", "ask"},
+		{"the write twice in one command", []map[string]any{draft, typed("approve")}, comment + " && " + comment, "ask"},
+		{"a retry with other spacing", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", comment))}, strings.Replace(comment, " 4", "  4", 1), "ask"},
 		{"followed by a push", []map[string]any{draft, typed("approve")}, comment + " && git -C " + dir + " push origin x", "ask"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

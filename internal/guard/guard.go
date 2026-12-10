@@ -65,7 +65,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	if reason == "" {
 		return 0
 	}
-	if approved && in.HookEventName != "PreSkillShellCommand" && !drafts.ranSinceApproval(command) {
+	if approved && in.HookEventName != "PreSkillShellCommand" && drafts.approvedWrites == 1 && !drafts.wroteSinceApproval() {
 		return guardDecision(in, "allow", "bot-sessions guard: the maintainer approved this write in chat.", stdout, stderr)
 	}
 	return guardDecision(in, "ask", reason, stdout, stderr)
@@ -122,6 +122,9 @@ type chatDrafts struct {
 	approved *approvedDraft
 	// ran holds the commands of the tool calls after the approval.
 	ran []string
+	// approvedWrites counts the writes in the command whose every value the
+	// maintainer approved. One approval covers one write.
+	approvedWrites int
 }
 
 // approvedDraft is the text of the message that the maintainer approved,
@@ -158,10 +161,10 @@ func (d *chatDrafts) approvedBody(text string) bool {
 	return d.approved != nil && slices.Contains(d.approved.blocks, normalizeDraft(text))
 }
 
-// approvedValue reports whether the approved message shows value. A
-// reference such as #4 or o/r#4 must stand apart from other digits and
-// names, so #4 doesn't match #45.
-func (d *chatDrafts) approvedValue(value string, ref bool) bool {
+// approvedToken reports whether the approved message shows value as a
+// whole word, so #4 doesn't match #45 and bug doesn't match debug. A value
+// that starts with # may follow a repository, as in o/r#4.
+func (d *chatDrafts) approvedToken(value string) bool {
 	if d == nil || value == "" {
 		return false
 	}
@@ -170,33 +173,60 @@ func (d *chatDrafts) approvedValue(value string, ref bool) bool {
 		return false
 	}
 	text := d.approved.text
-	if !ref {
-		return strings.Contains(text, value)
-	}
 	for i := 0; ; {
 		j := strings.Index(text[i:], value)
 		if j < 0 {
 			return false
 		}
 		start, end := i+j, i+j+len(value)
-		if (start == 0 || !isRefChar(text[start-1])) && (end == len(text) || !isDigitByte(text[end])) {
+		before := value[0] == '#' || start == 0 || !isNameChar(text[start-1])
+		// A sentence may end right after the value.
+		after := end == len(text) || !isNameChar(text[end]) || text[end] == '.' && (end+1 == len(text) || !isNameChar(text[end+1]))
+		if before && after {
 			return true
 		}
 		i = start + 1
 	}
 }
 
-func isRefChar(b byte) bool {
-	return isDigitByte(b) || b == '/' || b == '_' || b == '-' || b == '.' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+func isNameChar(b byte) bool {
+	return b >= '0' && b <= '9' || b == '/' || b == '_' || b == '-' || b == '.' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
-func isDigitByte(b byte) bool { return b >= '0' && b <= '9' }
-
-// ranSinceApproval reports whether command already ran after the approval,
-// so one approval covers one run.
-func (d *chatDrafts) ranSinceApproval(command string) bool {
+// approvedLine reports whether a line of the approved message shows value
+// in full: the whole line, or the text after a label such as "Title:".
+// Markdown marks around either one don't count.
+func (d *chatDrafts) approvedLine(value string) bool {
+	if d == nil || value == "" {
+		return false
+	}
 	d.load()
-	return slices.Contains(d.ran, command)
+	if d.approved == nil {
+		return false
+	}
+	const marks = " \t*_`\"'#->"
+	for _, line := range strings.Split(d.approved.text, "\n") {
+		line = strings.Trim(line, marks+"\r")
+		_, afterLabel, labeled := strings.Cut(line, ":")
+		if line == value || labeled && strings.Trim(afterLabel, marks) == value {
+			return true
+		}
+	}
+	return false
+}
+
+// countApproved notes one write whose every value the maintainer approved.
+func (d *chatDrafts) countApproved() {
+	if d != nil {
+		d.approvedWrites++
+	}
+}
+
+// wroteSinceApproval reports whether a tool call after the approval may
+// already have written to GitHub. One approval covers one run.
+func (d *chatDrafts) wroteSinceApproval() bool {
+	d.load()
+	return slices.ContainsFunc(d.ran, mayWrite)
 }
 
 // matches reports whether text equals the whole content of a fenced code
@@ -1285,8 +1315,54 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (s
 			text, known := g.fileText(c, f, dir)
 			addText("Body (from "+f+")", text, known)
 		}
+		if sub == "pr create" || sub == "pr edit" {
+			add("Base", flagValues(rest, "--base", "-B")...)
+		}
 	}
-	return p.String(), !p.unapproved
+	if !p.unapproved && slices.Contains(chatActions, action) && sendsOnlyShown(sub, rest) {
+		g.drafts.countApproved()
+		return p.String(), true
+	}
+	return p.String(), false
+}
+
+// chatFlags lists the flags of the writes approved in chat whose values
+// the prompt shows. Any other flag, such as --fill, --reviewer or
+// --delete-last, changes what the write does in a way that the draft can't
+// show.
+var chatFlags = []string{"--title", "-t", "--body", "-b", "--body-file", "-F", "--label", "-l", "--add-label", "--base", "-B"}
+
+// sendsOnlyShown reports whether the arguments after a gh write use only
+// chatFlags, and set what the write needs: a body for a comment, a title
+// and a body for a new PR, and something to change for an edit.
+func sendsOnlyShown(sub string, rest []string) bool {
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		name, _, glued := strings.Cut(a, "=")
+		switch {
+		case a == "--":
+			i = len(rest)
+		case slices.Contains(chatFlags, a):
+			i++
+		case strings.HasPrefix(a, "--"):
+			if !glued || !slices.Contains(chatFlags, name) {
+				return false
+			}
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			if len(a) < 3 || !slices.Contains(chatFlags, a[:2]) {
+				return false
+			}
+		}
+	}
+	has := func(names ...string) bool { return len(flagValues(rest, names...)) > 0 }
+	body := has("--body", "-b", "--body-file", "-F")
+	switch sub {
+	case "issue comment", "pr comment":
+		return body
+	case "pr create":
+		return body && has("--title", "-t")
+	}
+	return body || has("--title", "-t", "--label", "-l", "--add-label", "--base", "-B")
 }
 
 // promptLines builds a permission prompt's text, one labeled line at a
@@ -1315,14 +1391,16 @@ func (p *promptLines) approves(label, value string) bool {
 	case "Action":
 		return slices.Contains(chatActions, value)
 	case "Repository":
-		return !strings.HasPrefix(value, "unknown")
-	case "Number", "Parent":
-		return p.drafts.approvedValue(value, true)
+		// The line may name where the repository came from.
+		name, _, _ := strings.Cut(value, " (")
+		return !strings.HasPrefix(value, "unknown") && p.drafts.approvedToken(name)
+	case "Number", "Parent", "Base":
+		return p.drafts.approvedToken(value)
 	case "Title":
-		return p.drafts.approvedValue(value, false)
+		return p.drafts.approvedLine(value)
 	case "Labels", "Blocked by":
 		for _, v := range strings.Split(value, ", ") {
-			if !p.drafts.approvedValue(v, label == "Blocked by") {
+			if !p.drafts.approvedToken(v) {
 				return false
 			}
 		}
@@ -1414,7 +1492,11 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) (s
 	if req.Parent != "" {
 		p.add("Parent", "#"+req.Parent)
 	}
-	return p.String(), !p.unapproved
+	if p.unapproved {
+		return p.String(), false
+	}
+	g.drafts.countApproved()
+	return p.String(), true
 }
 
 // fileText is the text gh reads from file, or a line that says why the
