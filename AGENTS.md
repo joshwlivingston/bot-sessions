@@ -258,7 +258,4 @@ Commands live in `package main`. Code that wraps one external program or forms i
 
 Only the release pull request changes `CHANGELOG.md`. Feature branches leave it as it is.
 
-1. Fetch `main` and the tags with `git fetch --tags origin`. Then create the release branch with `git switch -c chore/release-<tag> origin/main`.
-2. Run `go run ./internal/cmd/changelog cut <tag>`. It replaces the `Unreleased` section with a `<tag>` section that lists the issues closed by the pull requests merged since the previous tag. Read the diff.
-3. Commit `CHANGELOG.md`, open the pull request and squash-merge it. If `main` moves before the merge, rebase the branch and run `cut` again.
-4. Find the squash commit's sha with `gh pr view <n> --json mergeCommit --jq .mergeCommit.oid`, where `<n>` is the release pull request's number. Run `git fetch origin`, then tag the commit with `git tag <tag> <sha>` and push the tag with `git push origin <tag>`. The release workflow publishes the tag's `CHANGELOG.md` section as the release notes, and it fails when the section is missing.
+To cut a release, run `/release <tag>` in Claude Code. The [release skill](.claude/skills/release/SKILL.md) lists every step.
