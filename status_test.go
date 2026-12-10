@@ -341,6 +341,22 @@ func TestStatusMarkdown(t *testing.T) {
 	assertGolden(t, "status-groups.md", runStatusOK(t, "-md"))
 }
 
+func TestStatusNoOpenIssues(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t))
+	if got, want := runStatusOK(t), "This repository has no open issues.\n"; got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
+func TestStatusMarkdownNoOpenIssues(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t))
+	if got, want := runStatusOK(t, "-md"), "This repository has no open issues.\n"; got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
 func TestTermWidthWithoutTerminal(t *testing.T) {
 	r, pw, err := os.Pipe()
 	if err != nil {
@@ -623,6 +639,13 @@ func TestStatusWatchRefreshes(t *testing.T) {
 	setPages(t, repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN")))), repoPage(t, issue(2)))
 	setWatchClock(t, 1)
 	assertGolden(t, "status-watch", runStatusOK(t, "-watch"))
+}
+
+func TestStatusWatchNoOpenIssues(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t))
+	setWatchClock(t, 0)
+	assertGolden(t, "status-watch-empty", runStatusOK(t, "-watch"))
 }
 
 func TestStatusWatchIntervalIncludesFetchTime(t *testing.T) {
