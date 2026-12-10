@@ -687,44 +687,63 @@ func ghArgs(words []string) (args []string, repo string, ok bool) {
 		}
 		args := words[i+1:]
 		for len(args) > 0 {
-			switch {
-			case args[0] == "-R" || args[0] == "--repo":
-				if len(args) > 1 {
-					repo = args[1]
-				}
-				args = args[min(2, len(args)):]
-				continue
-			case strings.HasPrefix(args[0], "--repo="):
-				repo = strings.TrimPrefix(args[0], "--repo=")
-				args = args[1:]
-				continue
-			case strings.HasPrefix(args[0], "-R") && len(args[0]) > 2:
-				repo = args[0][2:]
-				args = args[1:]
-				continue
+			v, n := repoFlag(args)
+			if n == 0 {
+				break
 			}
-			break
+			if v != "" {
+				repo = v
+			}
+			args = args[n:]
 		}
 		// gh's flag parser accepts -R after the subcommand too, and the last
 		// value wins. gh api rejects -R, so it writes nothing there.
-		if len(args) > 0 && args[0] != "api" {
+		if len(args) > 1 && args[0] != "api" {
+			boolFlags := ghBoolFlags[args[0]+" "+args[1]]
 			for j := 1; j < len(args) && args[j] != "--"; j++ {
-				switch w := args[j]; {
-				case w == "-R" || w == "--repo":
-					if j+1 < len(args) {
-						repo = args[j+1]
-						j++
-					}
-				case strings.HasPrefix(w, "--repo="):
-					repo = strings.TrimPrefix(w, "--repo=")
-				case strings.HasPrefix(w, "-R") && len(w) > 2:
-					repo = w[2:]
+				v, n := repoFlag(args[j:])
+				if n == 0 {
+					continue
 				}
+				switch {
+				case mayTakeValue(args[j-1], boolFlags):
+					// The word may be the previous flag's value, such as a
+					// body that starts with -R.
+					repo = "unknown; guard can't tell which argument names it"
+				case v != "":
+					repo = v
+				}
+				j += n - 1
 			}
 		}
 		return args, repo, true
 	}
 	return nil, "", false
+}
+
+// repoFlag reads a -R or --repo flag at the start of args. It returns the
+// repository the flag names and the number of words it spans, or 0 when
+// args starts with another word.
+func repoFlag(args []string) (repo string, n int) {
+	switch w := args[0]; {
+	case w == "-R" || w == "--repo":
+		if len(args) > 1 {
+			return args[1], 2
+		}
+		return "", 1
+	case strings.HasPrefix(w, "--repo="):
+		return strings.TrimPrefix(w, "--repo="), 1
+	case strings.HasPrefix(w, "-R") && len(w) > 2:
+		return w[2:], 1
+	}
+	return "", 0
+}
+
+// mayTakeValue reports whether the flag word may take the next word as its
+// value, by the same guess that positionals makes.
+func mayTakeValue(word string, boolFlags []string) bool {
+	return strings.HasPrefix(word, "-") && !strings.Contains(word, "=") && !slices.Contains(boolFlags, word) &&
+		(strings.HasPrefix(word, "--") || len(word) == 2)
 }
 
 var (
@@ -1082,7 +1101,7 @@ func positionals(args []string, boolFlags ...string) []string {
 		case a == "--":
 			return append(out, args[i+1:]...)
 		case strings.HasPrefix(a, "-"):
-			if !strings.Contains(a, "=") && !slices.Contains(boolFlags, a) && (strings.HasPrefix(a, "--") || len(a) == 2) {
+			if mayTakeValue(a, boolFlags) {
 				i++
 			}
 		default:
