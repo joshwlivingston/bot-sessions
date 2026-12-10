@@ -65,7 +65,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	if reason == "" {
 		return 0
 	}
-	if approved && in.HookEventName != "PreSkillShellCommand" && drafts.approvedWrites == 1 && !drafts.wroteSinceApproval() {
+	if approved && in.HookEventName != "PreSkillShellCommand" && drafts.approvedWrites == 1 && !drafts.wroteSinceApproval(in.Cwd) {
 		return guardDecision(in, "allow", "bot-sessions guard: the maintainer approved this write in chat.", stdout, stderr)
 	}
 	return guardDecision(in, "ask", reason, stdout, stderr)
@@ -121,16 +121,17 @@ type chatDrafts struct {
 	// typed message, when that message is approve. It is nil otherwise.
 	approved *approvedDraft
 	// ran holds the commands of the tool calls after the approval.
-	ran []string
+	ran []toolCall
 	// approvedWrites counts the writes in the command whose every value the
 	// maintainer approved. One approval covers one write.
 	approvedWrites int
 }
 
-// approvedDraft is the text of the message that the maintainer approved,
-// and the fenced code blocks in it.
+// approvedDraft is the message that the maintainer approved.
 type approvedDraft struct {
-	text   string
+	// prose is the message's text outside its code blocks, where the draft
+	// shows every value except the body.
+	prose  string
 	blocks []string
 }
 
@@ -172,7 +173,7 @@ func (d *chatDrafts) approvedToken(value string) bool {
 	if d.approved == nil {
 		return false
 	}
-	text := d.approved.text
+	text := d.approved.prose
 	for i := 0; ; {
 		j := strings.Index(text[i:], value)
 		if j < 0 {
@@ -205,7 +206,7 @@ func (d *chatDrafts) approvedLine(value string) bool {
 		return false
 	}
 	const marks = " \t*_`\"'#->"
-	for _, line := range strings.Split(d.approved.text, "\n") {
+	for _, line := range strings.Split(d.approved.prose, "\n") {
 		line = strings.Trim(line, marks+"\r")
 		_, afterLabel, labeled := strings.Cut(line, ":")
 		if line == value || labeled && strings.Trim(afterLabel, marks) == value {
@@ -222,11 +223,15 @@ func (d *chatDrafts) countApproved() {
 	}
 }
 
-// wroteSinceApproval reports whether a tool call after the approval may
-// already have written to GitHub. One approval covers one run.
-func (d *chatDrafts) wroteSinceApproval() bool {
+// wroteSinceApproval reports whether a tool call after the approval wrote
+// to GitHub, as guard reads the call's command in cwd. One approval covers
+// one run.
+func (d *chatDrafts) wroteSinceApproval(cwd string) bool {
 	d.load()
-	return slices.ContainsFunc(d.ran, mayWrite)
+	return slices.ContainsFunc(d.ran, func(c toolCall) bool {
+		reason, _ := guardReason(c.command, c.powershell, cwd, nil)
+		return reason != ""
+	})
 }
 
 // matches reports whether text equals the whole content of a fenced code
@@ -267,7 +272,8 @@ func (d *chatDrafts) readTranscript() {
 		return
 	}
 	defer f.Close()
-	var drafts, pending, ran []string
+	var drafts, pending []string
+	var ran []toolCall
 	var approved *approvedDraft
 	var lastID string
 	var lastText []string
@@ -307,7 +313,8 @@ func (d *chatDrafts) readTranscript() {
 			pending, ran, approved = nil, nil, nil
 			if strings.EqualFold(strings.TrimSpace(text), approvalReply) {
 				all := strings.Join(lastText, "\n")
-				approved = &approvedDraft{text: all, blocks: codeBlocks(all)}
+				blocks, prose := splitFences(all)
+				approved = &approvedDraft{prose: prose, blocks: blocks}
 			}
 		}
 	}
@@ -317,31 +324,47 @@ func (d *chatDrafts) readTranscript() {
 	d.texts, d.approved, d.ran = drafts, approved, ran
 }
 
+// toolCall is a shell command that an earlier tool call ran.
+type toolCall struct {
+	command    string
+	powershell bool
+}
+
 // toolCommands returns the command of each tool call in content, except
 // the call named skipID.
-func toolCommands(content json.RawMessage, skipID string) []string {
+func toolCommands(content json.RawMessage, skipID string) []toolCall {
 	var parts []struct {
 		Type  string `json:"type"`
 		ID    string `json:"id"`
+		Name  string `json:"name"`
 		Input struct {
 			Command string `json:"command"`
 		} `json:"input"`
 	}
 	json.Unmarshal(content, &parts)
-	var commands []string
+	var commands []toolCall
 	for _, p := range parts {
 		if p.Type == "tool_use" && p.ID != skipID {
-			commands = append(commands, p.Input.Command)
+			commands = append(commands, toolCall{p.Input.Command, p.Name == "PowerShell"})
 		}
 	}
 	return commands
 }
 
 // codeBlocks returns the normalized content of each fenced code block in
-// markdown. A block opens with three or more backticks or tildes and closes
-// with a fence of the same character that is at least as long.
+// markdown.
 func codeBlocks(markdown string) []string {
-	var blocks, body []string
+	blocks, _ := splitFences(markdown)
+	return blocks
+}
+
+// splitFences returns the normalized content of each fenced code block in
+// markdown, and the lines outside every block. A block opens with three or
+// more backticks or tildes and closes with a fence of the same character
+// that is at least as long. The lines of a block that never closes count as
+// neither.
+func splitFences(markdown string) (blocks []string, prose string) {
+	var body, outside []string
 	fence := ""
 	for _, line := range strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimLeft(line, " ")
@@ -349,7 +372,9 @@ func codeBlocks(markdown string) []string {
 			if len(line)-len(trimmed) <= 3 && (strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")) {
 				fence = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
 				body = nil
+				continue
 			}
+			outside = append(outside, line)
 			continue
 		}
 		if len(line)-len(trimmed) <= 3 && strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]+" ") == "" {
@@ -361,7 +386,7 @@ func codeBlocks(markdown string) []string {
 		}
 		body = append(body, line)
 	}
-	return blocks
+	return blocks, strings.Join(outside, "\n")
 }
 
 // maxNesting limits how deep guard follows scripts inside scripts, such as
