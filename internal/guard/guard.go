@@ -120,11 +120,15 @@ type guardPart struct {
 	// key is the write's values and texts without where each text comes
 	// from, so the same body read from another file is the same write.
 	key string
+	// values is the key without the texts.
+	values string
+	// approved is set when the maintainer approved the write in chat.
+	approved bool
 }
 
 // plainPart is a part whose whole text tells it apart.
 func plainPart(text string) guardPart {
-	return guardPart{text, text}
+	return guardPart{text: text, key: text, values: text}
 }
 
 // chatDrafts reads the transcript once, on the first value that guard
@@ -230,16 +234,23 @@ func approvedLine(text, value string) bool {
 func (d *chatDrafts) repeatsWrite(command string, powershell bool, cwd string) bool {
 	writes, _ := guardLine(command, powershell, cwd, nil, 0)
 	d.load()
-	ran := map[string]bool{}
+	ran, ranValues := map[string]bool{}, map[string]bool{}
 	for _, c := range d.ran {
-		parts, _ := guardLine(c.command, c.powershell, cwd, nil, 0)
+		parts, _ := guardLine(c.command, c.powershell, cwd, d, 0)
 		for _, p := range parts {
-			ran[p.key] = true
+			// Guard reads an earlier write's body file now, after the write
+			// ran. The file may have changed since, unless the draft still
+			// approves the write as guard reads it.
+			if p.approved {
+				ran[p.key] = true
+			} else {
+				ranValues[p.values] = true
+			}
 		}
 	}
 	seen := map[string]bool{}
 	for _, w := range writes {
-		if ran[w.key] || seen[w.key] {
+		if ran[w.key] || ranValues[w.values] || seen[w.key] {
 			return true
 		}
 		seen[w.key] = true
@@ -1406,7 +1417,7 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (g
 			add("Head", flagValues(rest, "--head", "-H")...)
 		}
 	}
-	return p.part(), slices.Contains(chatActions, action) && sendsOnlyShown(sub, rest) && p.approved()
+	return p.part(slices.Contains(chatActions, action) && sendsOnlyShown(sub, rest) && p.approved())
 }
 
 // chatFlags lists the flags of the writes approved in chat whose values
@@ -1548,18 +1559,20 @@ func (p *promptLines) String() string {
 	return strings.Join(p.lines, "\n")
 }
 
-// part is the prompt's text with a key of its values and texts. A text's
-// label leaves out its source, as in "Body (from body.md)".
-func (p *promptLines) part() guardPart {
-	var key []string
+// part is the prompt's text with a key of its values and texts, and
+// whether the maintainer approved the write. A text's label leaves out its
+// source, as in "Body (from body.md)".
+func (p *promptLines) part(approved bool) (guardPart, bool) {
+	var values, texts []string
 	for _, v := range p.values {
-		key = append(key, v.label+": "+v.value)
+		values = append(values, v.label+": "+v.value)
 	}
 	for _, b := range p.bodies {
 		label, _, _ := strings.Cut(b.label, " (")
-		key = append(key, label+":\n"+normalizeDraft(b.value))
+		texts = append(texts, label+":\n"+normalizeDraft(b.value))
 	}
-	return guardPart{p.String(), strings.Join(key, "\n")}
+	v := strings.Join(values, "\n")
+	return guardPart{text: p.String(), key: v + "\n" + strings.Join(texts, "\n"), values: v, approved: approved}, approved
 }
 
 // botSessionsIssueArgs finds bot-sessions issue in c and returns the index
@@ -1596,13 +1609,13 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) (g
 		return guardPart{}, false
 	case errors.Is(err, flag.ErrHelp):
 		p.add("Problem", "the arguments as written ask for help, but the expanded command may file an issue")
-		return p.part(), false
+		return p.part(false)
 	case err != nil && expanded:
 		p.add("Problem", fmt.Sprintf("the arguments as written don't parse (%v)", err))
-		return p.part(), false
+		return p.part(false)
 	case err != nil:
 		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v), so the command files nothing", err))
-		return p.part(), false
+		return p.part(false)
 	}
 	repo := req.Repo
 	if repo == "" {
@@ -1626,7 +1639,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) (g
 	if req.Parent != "" {
 		p.add("Parent", "#"+req.Parent)
 	}
-	return p.part(), p.approved()
+	return p.part(p.approved())
 }
 
 // fileText is the text gh reads from file, or a line that says why the

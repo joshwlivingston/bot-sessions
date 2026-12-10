@@ -625,6 +625,8 @@ func TestGuardApprovedInChat(t *testing.T) {
 		{"the body inline", []map[string]any{draft, typed("approve")}, "gh --repo o/r issue comment 4 --body '" + body + "'", "allow"},
 		{"a retry with another path to the body file", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", comment))}, strings.Replace(comment, "body.md", "./body.md", 1), "ask"},
 		{"a retry with the body inline", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", comment))}, "gh --repo o/r issue comment 4 --body '" + body + "'", "ask"},
+		{"a retry after the body file is deleted", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", strings.Replace(comment, "body.md", "gone.md", 1)))}, comment, "ask"},
+		{"a retry after the body file changes", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", strings.Replace(comment, "body.md", "bug.md", 1)))}, comment, "ask"},
 		{"a read before the write", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", "gh api --method GET repos/o/r/issues/4"))}, comment, "allow"},
 		{"label only in the body", []map[string]any{draftOf("Repository: o/r\nTitle: Fix the guard\nBlocked by: #3\nParent: #2", bugBody), typed("approve")}, strings.Replace(issue, "body.md", "bug.md", 1), "ask"},
 		{"base only in the body", []map[string]any{draftOf("Repository: o/r\nTitle: **feat: approve in chat**", bugBody), typed("approve")}, strings.Replace(prCreate, "body.md", "bug.md", 1), "ask"},
