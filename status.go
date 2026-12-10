@@ -679,6 +679,21 @@ func groups(items []*item) []group {
 	}
 }
 
+// noOpenIssues tells the reader that an empty view comes from an empty
+// repository and not from a failed run.
+const noOpenIssues = "This repository has no open issues."
+
+// emptyView reports whether every group lacks entries. items alone can't
+// tell, because groups leaves parent issues out.
+func emptyView(gs []group) bool {
+	for _, g := range gs {
+		if len(g.entries) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // readyNow lists the issues that the view shows under "Ready now", by
 // number. Parent headings stay out, because a parent gets no session.
 func readyNow(items []*item) []int {
@@ -778,6 +793,10 @@ const wrapNoteWidth = 20
 // column.
 func writeStatus(w io.Writer, items []*item, width int) {
 	gs := groups(items)
+	if emptyView(gs) {
+		fmt.Fprintln(w, noOpenIssues)
+		return
+	}
 	// text/tabwriter would align each group on its own, because the group
 	// headings end its column blocks.
 	numWidth, noteWidth, labelWidth, longestLabel, longest := 0, 0, 0, 0, 0
@@ -894,8 +913,13 @@ func escapeTitle(title string) string {
 // writeMarkdown prints each group as a heading over a list, with sub-issues
 // nested under their parent. Each row shows the title, then the labels.
 func writeMarkdown(w io.Writer, items []*item) {
+	gs := groups(items)
+	if emptyView(gs) {
+		fmt.Fprintln(w, noOpenIssues)
+		return
+	}
 	first := true
-	for _, g := range groups(items) {
+	for _, g := range gs {
 		if len(g.entries) == 0 {
 			continue
 		}
