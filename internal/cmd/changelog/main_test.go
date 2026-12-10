@@ -150,7 +150,37 @@ func TestRunNotesMissingFile(t *testing.T) {
 	}
 }
 
-func TestRunCut(t *testing.T) {
+func TestNextVersion(t *testing.T) {
+	tests := []struct{ prev, tag, err string }{
+		{"v0.1.0-alpha", "v0.2.0-alpha", ""},
+		{"v0.2.0-alpha", "v0.2.0-beta", ""},
+		{"v0.2.0-beta", "v0.2.0", ""},
+		{"v0.2.0", "v0.2.1", ""},
+		{"v0.9.3", "v1.0.0", ""},
+		{"v0.2.0", "v0.3.0-alpha", ""},
+		{"v0.2.0-beta", "v0.2.0-alpha", "v0.2.0-alpha comes before v0.2.0-beta"},
+		{"v0.2.0-rc", "v0.2.0-beta", "v0.2.0-beta comes before v0.2.0-rc"},
+		{"v0.2.0-alpha", "v0.4.0-alpha", "v0.4.0-alpha skips a version after v0.2.0-alpha"},
+		{"v0.2.0", "v0.2.0", "v0.2.0 skips a version after v0.2.0"},
+		{"v0.2.0", "v0.2.0-alpha", "v0.2.0-alpha skips a version after v0.2.0"},
+		{"v0.2.0", "v0.1.0", "v0.1.0 skips a version after v0.2.0"},
+		{"v0.2.0", "v0.3.1", "v0.3.1 skips a version after v0.2.0"},
+		{"v0.2.0", "release-1", "release-1 skips a version after v0.2.0"},
+		{"v0.2.0", "v0.3.0-gamma", "v0.3.0-gamma skips a version after v0.2.0"},
+	}
+	for _, tt := range tests {
+		err := nextVersion(tt.prev, tt.tag)
+		got := ""
+		if err != nil {
+			got = err.Error()
+		}
+		if got != tt.err {
+			t.Errorf("nextVersion(%q, %q) = %q, want %q", tt.prev, tt.tag, got, tt.err)
+		}
+	}
+}
+
+func gitRepo(t *testing.T) func(args ...string) {
 	t.Chdir(t.TempDir())
 	gitRun := func(args ...string) {
 		t.Helper()
@@ -161,6 +191,44 @@ func TestRunCut(t *testing.T) {
 		}
 	}
 	gitRun("init", "-q")
+	return gitRun
+}
+
+func TestRunCutStops(t *testing.T) {
+	gitRun := gitRepo(t)
+	gitRun("commit", "-q", "--allow-empty", "-m", "feat: first (#1)")
+	gitRun("tag", "v0.1.0")
+	gitRun("commit", "-q", "--allow-empty", "-m", "chore: no pull request")
+
+	old := fetchClosingIssues
+	t.Cleanup(func() { fetchClosingIssues = old })
+	fetchClosingIssues = func(prs []int) (string, []issue, error) {
+		return "https://github.com/o/r", []issue{{Number: 9, Title: "Issue 9", Labels: []string{"feat"}}}, nil
+	}
+	cutRun := func(tag string) (int, string) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"cut", tag}, &stdout, &stderr)
+		return code, stderr.String()
+	}
+	for _, tt := range []struct{ tag, stderr string }{
+		{"v0.2.0", "no pull requests merged since v0.1.0\n"},
+		{"v0.3.0", "v0.3.0 skips a version after v0.1.0\n"},
+	} {
+		if code, stderr := cutRun(tt.tag); code != 1 || stderr != tt.stderr {
+			t.Errorf("cut %s = %d, stderr %q, want 1, %q", tt.tag, code, stderr, tt.stderr)
+		}
+		if _, err := os.Stat("CHANGELOG.md"); !os.IsNotExist(err) {
+			t.Fatalf("cut %s wrote CHANGELOG.md", tt.tag)
+		}
+	}
+	gitRun("commit", "-q", "--allow-empty", "-m", "feat: second (#2)")
+	if code, stderr := cutRun("v0.2.0"); code != 0 {
+		t.Errorf("cut v0.2.0 = %d, stderr %q", code, stderr)
+	}
+}
+
+func TestRunCut(t *testing.T) {
+	gitRun := gitRepo(t)
 	for _, s := range []string{"feat: first (#1)", "chore: no pull request", "fix: second (#2)"} {
 		gitRun("commit", "-q", "--allow-empty", "-m", s)
 	}
