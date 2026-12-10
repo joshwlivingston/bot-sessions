@@ -101,23 +101,27 @@ func TestCommandHelp(t *testing.T) {
 }
 
 func TestHelpAfterFlag(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"status", "-md", "-h"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("exit code = %d, want 0", code)
-	}
-	assertGolden(t, "help-status", stdout.String())
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty", stderr.String())
+	for _, args := range [][]string{{"status", "-md", "-h"}, {"issue", "-title", "x", "-h"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("%v: exit code = %d, want 0", args, code)
+		}
+		assertGolden(t, "help-"+args[0], stdout.String())
+		if stderr.Len() != 0 {
+			t.Errorf("%v: stderr = %q, want empty", args, stderr.String())
+		}
 	}
 }
 
 func TestUnknownFlagPrintsUsageToStderr(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"status", "-x"}, &stdout, &stderr); code != 2 {
-		t.Fatalf("exit code = %d, want 2", code)
-	}
-	assertGolden(t, "status-unknown-flag", stderr.String())
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
+	for _, name := range []string{"status", "issue"} {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{name, "-x"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("%s: exit code = %d, want 2", name, code)
+		}
+		assertGolden(t, name+"-unknown-flag", stderr.String())
+		if stdout.Len() != 0 {
+			t.Errorf("%s: stdout = %q, want empty", name, stdout.String())
+		}
 	}
 }

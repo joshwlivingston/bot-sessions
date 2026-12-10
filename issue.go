@@ -43,15 +43,14 @@ var createdURL = regexp.MustCompile(`https?://\S+/issues/(\d+)\s*$`)
 // calls it makes never reach guard, so the maintainer approves the whole
 // issue in the prompt for this one command.
 func runIssue(args []string, stdout, stderr io.Writer) int {
-	var flagErrors bytes.Buffer
-	req, err := issueflags.Parse(args, &flagErrors)
+	// The returned error repeats what the flag package prints.
+	req, err := issueflags.Parse(args, io.Discard)
 	if errors.Is(err, flag.ErrHelp) {
 		printCommandUsage(lookupCommand("issue"), stdout)
 		return 0
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions issue: %v\n", err)
-		fmt.Fprint(stderr, flagErrors.String())
 		printCommandUsage(lookupCommand("issue"), stderr)
 		return 2
 	}
