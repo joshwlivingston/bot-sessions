@@ -30,7 +30,7 @@ func init() {
 		name:    "status",
 		summary: "show which open issues are executing, ready or blocked",
 		tools:   []string{"git", "gh"},
-		usage:   "bot-sessions status [-md | -watch [-interval DURATION]]",
+		usage:   "bot-sessions status [-search TEXT] [-md | -watch [-interval DURATION]]",
 		flags:   func() *flag.FlagSet { return newStatusFlags(new(statusOptions)) },
 		run:     runStatus,
 	})
@@ -39,6 +39,7 @@ func init() {
 type statusOptions struct {
 	md, watch bool
 	interval  time.Duration
+	search    string
 }
 
 func newStatusFlags(opts *statusOptions) *flag.FlagSet {
@@ -46,6 +47,7 @@ func newStatusFlags(opts *statusOptions) *flag.FlagSet {
 	flags.BoolVar(&opts.md, "md", false, "print the view as Markdown")
 	flags.BoolVar(&opts.watch, "watch", false, "keep the view open and refresh it")
 	flags.DurationVar(&opts.interval, "interval", 30*time.Second, "time between refreshes with -watch")
+	flags.StringVar(&opts.search, "search", "", "list only issues whose title contains this text, ignoring case")
 	return flags
 }
 
@@ -78,7 +80,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	if opts.watch {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		return watchStatus(ctx, stdout, stderr, opts.interval)
+		return watchStatus(ctx, stdout, stderr, opts.interval, opts.search)
 	}
 	items, err := status(context.Background())
 	if err != nil {
@@ -86,9 +88,9 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if opts.md {
-		writeMarkdown(stdout, items)
+		writeMarkdown(stdout, items, opts.search)
 	} else {
-		writeStatus(stdout, items, termWidth(stdout))
+		writeStatus(stdout, items, termWidth(stdout), opts.search)
 	}
 	return 0
 }
@@ -113,7 +115,7 @@ var sleep = func(ctx context.Context, d time.Duration) bool {
 
 // watchStatus redraws the view every interval until ctx ends. After a failed
 // refresh, the last view stays on screen with the error under it.
-func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration) int {
+func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration, search string) int {
 	start := now()
 	items, err := refresh(ctx, stdout, "")
 	// Ctrl+C also stops gh and git, and the error they leave means only that
@@ -135,7 +137,7 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 		var frame bytes.Buffer
 		fmt.Fprintf(&frame, "%sUpdated %s. Refreshes every %v. Press Ctrl+C to stop.\n\n", clearScreen, updated.Format("15:04:05"), interval)
 		// The width is read for each frame, so the view follows a resized window.
-		writeStatus(&frame, items, termWidth(stdout))
+		writeStatus(&frame, items, termWidth(stdout), search)
 		if note != "" {
 			fmt.Fprintf(&frame, "\n%s\n", note)
 		}
@@ -683,6 +685,32 @@ func groups(items []*item) []group {
 // repository and not from a failed run.
 const noOpenIssues = "This repository has no open issues."
 
+// emptyMessage explains an empty view. With a search, the repository may
+// still have open issues that the search left out.
+func emptyMessage(search string) string {
+	if search == "" {
+		return noOpenIssues
+	}
+	return fmt.Sprintf("No open issue has a title that contains %q.", search)
+}
+
+// withTitle lists the issues whose title contains text, ignoring case, and
+// every parent. Parents stay because arrange draws a parent's heading only
+// over sub-issues that remain.
+func withTitle(items []*item, text string) []*item {
+	if text == "" {
+		return items
+	}
+	text = strings.ToLower(text)
+	var kept []*item
+	for _, it := range items {
+		if it.parent || strings.Contains(strings.ToLower(it.Title), text) {
+			kept = append(kept, it)
+		}
+	}
+	return kept
+}
+
 // emptyView reports whether every group lacks entries. items alone can't
 // tell, because groups leaves parent issues out.
 func emptyView(gs []group) bool {
@@ -791,10 +819,10 @@ const wrapNoteWidth = 20
 // spaces onto lines under its column. Rows stay one column short of width,
 // because some consoles add a blank line after a row that fills the last
 // column.
-func writeStatus(w io.Writer, items []*item, width int) {
-	gs := groups(items)
+func writeStatus(w io.Writer, items []*item, width int, search string) {
+	gs := groups(withTitle(items, search))
 	if emptyView(gs) {
-		fmt.Fprintln(w, noOpenIssues)
+		fmt.Fprintln(w, emptyMessage(search))
 		return
 	}
 	// text/tabwriter would align each group on its own, because the group
@@ -912,10 +940,10 @@ func escapeTitle(title string) string {
 
 // writeMarkdown prints each group as a heading over a list, with sub-issues
 // nested under their parent. Each row shows the title, then the labels.
-func writeMarkdown(w io.Writer, items []*item) {
-	gs := groups(items)
+func writeMarkdown(w io.Writer, items []*item, search string) {
+	gs := groups(withTitle(items, search))
 	if emptyView(gs) {
-		fmt.Fprintln(w, noOpenIssues)
+		fmt.Fprintln(w, emptyMessage(search))
 		return
 	}
 	first := true

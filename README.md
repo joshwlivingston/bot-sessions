@@ -70,6 +70,12 @@ See which issues are ready:
 bot-sessions status
 ```
 
+`-search` lists only the issues whose title contains a text, ignoring case:
+
+```sh
+bot-sessions status -search prune
+```
+
 Open a plan or execute session for each issue number:
 
 ```sh
