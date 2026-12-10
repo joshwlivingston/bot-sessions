@@ -106,7 +106,25 @@ func guardDecision(in guardInput, decision, reason string, stdout, stderr io.Wri
 // every write in chat.
 func guardReason(command string, powershell bool, cwd string, drafts *chatDrafts) (reason string, approved bool) {
 	parts, approved := guardLine(command, powershell, cwd, drafts, 0)
-	return strings.Join(parts, "\n\n"), approved
+	var texts []string
+	for _, p := range parts {
+		texts = append(texts, p.text)
+	}
+	return strings.Join(texts, "\n\n"), approved
+}
+
+// guardPart is the prompt text for one GitHub write, and the key that
+// tells writes apart.
+type guardPart struct {
+	text string
+	// key is the write's values and texts without where each text comes
+	// from, so the same body read from another file is the same write.
+	key string
+}
+
+// plainPart is a part whose whole text tells it apart.
+func plainPart(text string) guardPart {
+	return guardPart{text, text}
 }
 
 // chatDrafts reads the transcript once, on the first value that guard
@@ -205,8 +223,8 @@ func approvedLine(text, value string) bool {
 
 // repeatsWrite reports whether a write in command repeats an earlier write
 // in command, or a write of a tool call after the approval, as guard reads
-// each command in cwd. A write is known by its prompt text without drafts,
-// so a retry with other spacing is the same write. Each approved write runs
+// each command in cwd. A write is known by its key, so a retry with other
+// spacing or another body file is the same write. Each approved write runs
 // once, and a tool call later in the same message never counts as one that
 // ran.
 func (d *chatDrafts) repeatsWrite(command string, powershell bool, cwd string) bool {
@@ -216,13 +234,15 @@ func (d *chatDrafts) repeatsWrite(command string, powershell bool, cwd string) b
 	for _, c := range d.ran {
 		parts, _ := guardLine(c.command, c.powershell, cwd, nil, 0)
 		for _, p := range parts {
-			ran[p] = true
+			ran[p.key] = true
 		}
 	}
-	for i, w := range writes {
-		if ran[w] || slices.Contains(writes[:i], w) {
+	seen := map[string]bool{}
+	for _, w := range writes {
+		if ran[w.key] || seen[w.key] {
 			return true
 		}
+		seen[w.key] = true
 	}
 	return false
 }
@@ -396,18 +416,18 @@ const maxNesting = 4
 // guardLine describes each GitHub write in command, one part per write,
 // and reports whether the maintainer approved every one of them in chat.
 // A write that guard can't fully read is never approved.
-func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, depth int) ([]string, bool) {
+func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, depth int) ([]guardPart, bool) {
 	line, err := splitCommands(command, powershell)
 	if err != nil {
 		if mayWrite(command) {
-			return []string{fmt.Sprintf("bot-sessions guard couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)}, false
+			return []guardPart{plainPart(fmt.Sprintf("bot-sessions guard couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command))}, false
 		}
 		return nil, false
 	}
 	g := &lineGuard{ps: powershell, line: line, cwd: cwd, drafts: drafts, dirs: map[int][]string{}, written: map[string]writtenFile{}}
-	var parts []string
+	var parts []guardPart
 	approved := true
-	add := func(part string, ok bool) {
+	add := func(part guardPart, ok bool) {
 		parts = append(parts, part)
 		approved = approved && ok
 	}
@@ -421,7 +441,7 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 			add(g.ghPrompt(c, args, repo, dir))
 		}
 		if sub, repo, ok := botSessionsIssueArgs(c); ok {
-			if r, ok := g.issuePrompt(c, sub, repo, dir); r != "" {
+			if r, ok := g.issuePrompt(c, sub, repo, dir); r.text != "" {
 				add(r, ok)
 			}
 		}
@@ -430,7 +450,7 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 			g.ghRepoSet = true
 		}
 		if gitDir, args, ok := gitPushArgs(c.words, dir, !powershell); ok {
-			add(g.pushPrompt(c, gitDir, args), false)
+			add(plainPart(g.pushPrompt(c, gitDir, args)), false)
 		}
 		script, inner, ok, err := innerScript(c.words, powershell)
 		if !ok && err == nil {
@@ -438,9 +458,9 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 		}
 		switch {
 		case err != nil:
-			add(fmt.Sprintf("bot-sessions guard can't read the script that this command runs (%v):\n\n%s", err, c.text), false)
+			add(plainPart(fmt.Sprintf("bot-sessions guard can't read the script that this command runs (%v):\n\n%s", err, c.text)), false)
 		case ok && depth >= maxNesting:
-			add("bot-sessions guard stops reading scripts nested this deep:\n\n"+c.text, false)
+			add(plainPart("bot-sessions guard stops reading scripts nested this deep:\n\n"+c.text), false)
 		case ok:
 			if nested, ok := guardLine(script, inner, dir, drafts, depth+1); len(nested) > 0 {
 				parts = append(parts, nested...)
@@ -451,7 +471,7 @@ func guardLine(command string, powershell bool, cwd string, drafts *chatDrafts, 
 	}
 	for _, text := range line.unparsed {
 		if mayWrite(text) {
-			add("bot-sessions guard doesn't read the commands that the shell expands in this text, and it may write to GitHub:\n\n"+text, false)
+			add(plainPart("bot-sessions guard doesn't read the commands that the shell expands in this text, and it may write to GitHub:\n\n"+text), false)
 		}
 	}
 	return parts, approved && len(parts) > 0
@@ -1318,7 +1338,7 @@ func positionals(args []string, boolFlags ...string) []string {
 // number, then the title, labels and full text that it sends. Claude Code
 // shows the raw command under the prompt, so the prompt leaves it out. It
 // also reports whether the maintainer approved every value in chat.
-func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (string, bool) {
+func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (guardPart, bool) {
 	p := &promptLines{drafts: g.drafts}
 	add, addText := p.add, p.addText
 	action := "gh"
@@ -1386,7 +1406,7 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (s
 			add("Head", flagValues(rest, "--head", "-H")...)
 		}
 	}
-	return p.String(), slices.Contains(chatActions, action) && sendsOnlyShown(sub, rest) && p.approved()
+	return p.part(), slices.Contains(chatActions, action) && sendsOnlyShown(sub, rest) && p.approved()
 }
 
 // chatFlags lists the flags of the writes approved in chat whose values
@@ -1440,8 +1460,9 @@ type promptLines struct {
 	drafts *chatDrafts
 	// values holds each labeled value that the prompt shows on one line.
 	values []shownValue
-	// bodies holds each text that the prompt shows in full or as a match.
-	bodies []string
+	// bodies holds each text that the prompt shows in full or as a match,
+	// with its label.
+	bodies []shownValue
 	// unknownText is set once a text may differ from what the command sends.
 	unknownText bool
 }
@@ -1473,7 +1494,7 @@ func (p *promptLines) approved() bool {
 	if len(p.bodies) == 0 {
 		return p.approvedIn(d.prose)
 	}
-	body := normalizeDraft(p.bodies[0])
+	body := normalizeDraft(p.bodies[0].value)
 	return slices.ContainsFunc(d.sections, func(s draftSection) bool {
 		return s.body == body && p.approvedIn(s.prose)
 	})
@@ -1512,7 +1533,7 @@ func approves(prose, label, value string) bool {
 // addText shows text in full, or one line when text is known exactly and
 // matches a draft in chat.
 func (p *promptLines) addText(label, text string, known bool) {
-	p.bodies = append(p.bodies, text)
+	p.bodies = append(p.bodies, shownValue{label, text})
 	p.unknownText = p.unknownText || !known
 	if known && p.drafts.matches(text) {
 		p.lines = append(p.lines, label+": matches the draft shown in chat before your last message")
@@ -1525,6 +1546,20 @@ func (p *promptLines) addText(label, text string, known bool) {
 
 func (p *promptLines) String() string {
 	return strings.Join(p.lines, "\n")
+}
+
+// part is the prompt's text with a key of its values and texts. A text's
+// label leaves out its source, as in "Body (from body.md)".
+func (p *promptLines) part() guardPart {
+	var key []string
+	for _, v := range p.values {
+		key = append(key, v.label+": "+v.value)
+	}
+	for _, b := range p.bodies {
+		label, _, _ := strings.Cut(b.label, " (")
+		key = append(key, label+":\n"+normalizeDraft(b.value))
+	}
+	return guardPart{p.String(), strings.Join(key, "\n")}
 }
 
 // botSessionsIssueArgs finds bot-sessions issue in c and returns the index
@@ -1546,7 +1581,7 @@ func botSessionsIssueArgs(c shellCommand) (sub int, repo string, ok bool) {
 // labels, body, blockers and parent that it files. It returns "" for -help,
 // which files nothing. It also reports whether the maintainer approved
 // every value in chat.
-func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) (string, bool) {
+func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) (guardPart, bool) {
 	p := &promptLines{drafts: g.drafts}
 	p.add("Action", "bot-sessions issue")
 	args := c.words[sub+1:]
@@ -1558,16 +1593,16 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) (s
 	req, err := issueflags.Parse(args, io.Discard)
 	switch {
 	case errors.Is(err, flag.ErrHelp) && !expanded:
-		return "", false
+		return guardPart{}, false
 	case errors.Is(err, flag.ErrHelp):
 		p.add("Problem", "the arguments as written ask for help, but the expanded command may file an issue")
-		return p.String(), false
+		return p.part(), false
 	case err != nil && expanded:
 		p.add("Problem", fmt.Sprintf("the arguments as written don't parse (%v)", err))
-		return p.String(), false
+		return p.part(), false
 	case err != nil:
 		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v), so the command files nothing", err))
-		return p.String(), false
+		return p.part(), false
 	}
 	repo := req.Repo
 	if repo == "" {
@@ -1591,7 +1626,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) (s
 	if req.Parent != "" {
 		p.add("Parent", "#"+req.Parent)
 	}
-	return p.String(), p.approved()
+	return p.part(), p.approved()
 }
 
 // fileText is the text gh reads from file, or a line that says why the
