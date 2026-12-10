@@ -4,11 +4,11 @@
 
 ### Fixes
 
-- Chat approval prompts again when --repo follows the gh subcommand ([#177](https://github.com/joshwlivingston/bot-sessions/issues/177)).
+- A `gh` write approved in chat runs without a prompt when `--repo` or `--head` follows the subcommand, and the prompt for `gh pr create` shows the head branch ([#177](https://github.com/joshwlivingston/bot-sessions/issues/177)).
 
 ### CI
 
-- Make cutting a release one repeatable internal procedure ([#181](https://github.com/joshwlivingston/bot-sessions/issues/181)).
+- The `/release` skill in Claude Code walks through every step of cutting a release ([#181](https://github.com/joshwlivingston/bot-sessions/issues/181)).
 
 ## v0.2.0-alpha
 
