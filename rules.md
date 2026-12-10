@@ -132,14 +132,15 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 | Answers | What and why | How | What was built | What this unit changes |
 | Written | Before the work | After the issue, before code | Once, with its final title and body | During the work |
 | Lives in | GitHub issue | `{planFile}`, kept off GitHub | GitHub PR | Git history |
-| Contains | Problem; desired outcome; acceptance criteria, except for small changes; open questions | Branch; files and functions; approach; steps; verification | What changed; deviations from the issue, never from the plan; `Closes #N` | One-line conventional subject; body only if the reason isn't obvious; `Fixes #N` on its own line |
+| Contains | Problem; desired outcome; acceptance criteria, unless [exempt](#issues); open questions | Branch; files and functions; approach; steps; verification | What changed; deviations from the issue, never from the plan; `Closes #N` | One-line conventional subject; body only if the reason isn't obvious; `Fixes #N` on its own line |
 | Excludes | Approach or steps | The issue's problem | The issue's problem, linked instead; the plan's steps | Prose for the PR |
 
 ### Issues
 
 - The title is a plain description, without a type or label. After [approval](#who-does-what), run `bot-sessions issue -repo {upstreamRepo} -title "..." -label <label> -body-file <path>`.
-- The body states the problem and the desired outcome, with acceptance criteria as checkable items.
-- Size it to the change. A small change gets one or two sentences, without headings or criteria. An issue as long as its diff is too long.
+- The body states the problem and the desired outcome.
+- The body lists acceptance criteria as checkable items. An issue is exempt only when its change leaves every program's behavior and output, and every rule, as they are, such as a fix to a typo, a broken link, a comment or formatting. An exempt issue gets one or two sentences, without headings or criteria.
+- Size the body to the change. An issue as long as its diff is too long.
 - Record each open issue that must close first as a blocker. Pass each blocker to `bot-sessions issue` with `-blocked-by <n>`, and the parent with `-parent <n>`. To add a blocker to an issue that already exists, after the blocker is [approved](#who-does-what), run `gh api --method POST "repos/{upstreamRepo}/issues/<n>/dependencies/blocked_by" -F issue_id=<id>`, where `<id>` comes from `gh api "repos/{upstreamRepo}/issues/<blocker>" --jq .id`. Don't write a dependency only in the body.
 
 ### Implementation plans
@@ -197,7 +198,8 @@ Skip an issue with an open blocker or an open dependency, or one that `bot-sessi
 Before presenting an issue, incidental ones included:
 
 1. The body follows [Issues](#issues).
-2. Every sentence follows [What a person reads](#what-a-person-reads).
+2. The body lists acceptance criteria as checkable items, or the message that shows the draft names the exemption in [Issues](#issues) and why it applies.
+3. Every sentence follows [What a person reads](#what-a-person-reads).
 
 Before starting:
 
