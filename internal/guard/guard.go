@@ -1381,6 +1381,9 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (s
 		if sub == "pr create" || sub == "pr edit" {
 			add("Base", flagValues(rest, "--base", "-B")...)
 		}
+		if sub == "pr create" {
+			add("Head", flagValues(rest, "--head", "-H")...)
+		}
 	}
 	if !p.unapproved && slices.Contains(chatActions, action) && sendsOnlyShown(sub, rest) {
 		g.drafts.countApproved()
@@ -1393,26 +1396,31 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (s
 // the prompt shows. Any other flag, such as --fill, --reviewer or
 // --delete-last, changes what the write does in a way that the draft can't
 // show.
-var chatFlags = []string{"--title", "-t", "--body", "-b", "--body-file", "-F", "--label", "-l", "--add-label", "--base", "-B"}
+var chatFlags = []string{"--repo", "-R", "--title", "-t", "--body", "-b", "--body-file", "-F", "--label", "-l", "--add-label", "--base", "-B"}
 
 // sendsOnlyShown reports whether the arguments after a gh write use only
 // chatFlags, and set what the write needs: a body for a comment, a title
 // and a body for a new PR, and something to change for an edit.
 func sendsOnlyShown(sub string, rest []string) bool {
+	shown := chatFlags
+	if sub == "pr create" {
+		// Only gh pr create takes a head branch, and its prompt shows it.
+		shown = append(slices.Clip(chatFlags), "--head", "-H")
+	}
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		name, _, glued := strings.Cut(a, "=")
 		switch {
 		case a == "--":
 			i = len(rest)
-		case slices.Contains(chatFlags, a):
+		case slices.Contains(shown, a):
 			i++
 		case strings.HasPrefix(a, "--"):
-			if !glued || !slices.Contains(chatFlags, name) {
+			if !glued || !slices.Contains(shown, name) {
 				return false
 			}
 		case strings.HasPrefix(a, "-") && len(a) > 1:
-			if len(a) < 3 || !slices.Contains(chatFlags, a[:2]) {
+			if len(a) < 3 || !slices.Contains(shown, a[:2]) {
 				return false
 			}
 		}
@@ -1457,7 +1465,7 @@ func (p *promptLines) approves(label, value string) bool {
 		// The line may name where the repository came from.
 		name, _, _ := strings.Cut(value, " (")
 		return !strings.HasPrefix(value, "unknown") && p.drafts.approvedToken(name)
-	case "Number", "Parent", "Base":
+	case "Number", "Parent", "Base", "Head":
 		return p.drafts.approvedToken(value)
 	case "Title":
 		return p.drafts.approvedLine(value)

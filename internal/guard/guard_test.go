@@ -271,6 +271,7 @@ func TestGuardPromptText(t *testing.T) {
 		{"api-post", "Bash", "cd " + filepath.ToSlash(dir) + " && gh api -X POST repos/o/r/issues --input input.json -f note=hi", ""},
 		{"label-create", "Bash", `gh label create blocked --description "Waits on another issue" --color FF0000`, dir},
 		{"git-push", "Bash", "git push -u origin feat/x", repo},
+		{"pr-create-head", "Bash", "gh pr create -R o/r -H feat/x -t T -b B", dir},
 		{"bot-sessions-issue", "Bash", `bot-sessions issue -repo o/r -title "Fix the thing" -label bug -label docs -body-file body.md -blocked-by 84 -blocked-by a/b#12 -parent 135`, dir},
 		{"bot-sessions-issue-expanded", "Bash", `bot-sessions issue -repo $R -title T -body-file body.md`, dir},
 		{"bot-sessions-issue-expanded-help", "Bash", `bot-sessions issue -title $X -help`, dir},
@@ -575,6 +576,7 @@ func TestGuardApprovedInChat(t *testing.T) {
 	}
 	draft := draftOf("Comment on o/r#4:", body)
 	prDraft := draftOf("Repository: o/r\nBase: main\nTitle: **feat: approve in chat**", body)
+	headDraft := draftOf("Repository: o/r\nBase: main\nHead: feat/x\nTitle: **feat: approve in chat**", body)
 	issueDraft := draftOf("Repository: o/r\nTitle: Fix the guard\nLabels: bug\nBlocked by: #3\nParent: #2", body)
 	for _, tc := range []struct {
 		name     string
@@ -599,6 +601,15 @@ func TestGuardApprovedInChat(t *testing.T) {
 		{"label missing from the draft", []map[string]any{draftOf("Repository: o/r\nTitle: Fix the guard\nBlocked by: #3\nParent: #2", body), typed("approve")}, issue, "ask"},
 		{"already ran after the approval", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", comment))}, comment, "ask"},
 		{"pr create", []map[string]any{prDraft, typed("approve")}, prCreate, "allow"},
+		{"--repo after the subcommand", []map[string]any{draft, typed("approve")}, "gh issue comment 4 --repo o/r --body-file body.md", "allow"},
+		{"-R after the subcommand", []map[string]any{draft, typed("approve")}, "gh issue comment 4 -R o/r --body-file body.md", "allow"},
+		{"--repo= after the subcommand", []map[string]any{draft, typed("approve")}, "gh issue comment 4 --repo=o/r --body-file body.md", "allow"},
+		{"-R glued after the subcommand", []map[string]any{draft, typed("approve")}, "gh issue comment 4 -Ro/r --body-file body.md", "allow"},
+		{"pr create with --head", []map[string]any{headDraft, typed("approve")}, prCreate + " --head feat/x", "allow"},
+		{"head missing from the draft", []map[string]any{prDraft, typed("approve")}, prCreate + " --head feat/x", "ask"},
+		{"pr edit with --head", []map[string]any{headDraft, typed("approve")}, "gh --repo o/r pr edit 4 --head feat/x --body-file body.md", "ask"},
+		{"another repository after the subcommand", []map[string]any{draft, typed("approve")}, "gh issue comment 4 --repo o/other --body-file body.md", "ask"},
+		{"pr create with --repo after the subcommand", []map[string]any{prDraft, typed("approve")}, `gh pr create --repo o/r --base main --title "feat: approve in chat" --body-file body.md`, "allow"},
 		{"another repository", []map[string]any{draft, typed("approve")}, strings.Replace(comment, "o/r", "o/other", 1), "ask"},
 		{"part of the title", []map[string]any{prDraft, typed("approve")}, strings.Replace(prCreate, "approve in chat", "approve", 1), "ask"},
 		{"label inside another word", []map[string]any{draftOf("Repository: o/r\nTitle: Fix the guard\nLabels: debug\nBlocked by: #3\nParent: #2", body), typed("approve")}, issue, "ask"},
