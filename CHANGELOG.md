@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.1-alpha
+
+### Fixes
+
+- Chat approval prompts again when --repo follows the gh subcommand ([#177](https://github.com/joshwlivingston/bot-sessions/issues/177)).
+
+### CI
+
+- Make cutting a release one repeatable internal procedure ([#181](https://github.com/joshwlivingston/bot-sessions/issues/181)).
+
 ## v0.2.0-alpha
 
 ### Features
