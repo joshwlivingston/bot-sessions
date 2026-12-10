@@ -246,6 +246,10 @@ When asked to proofread a file:
 
 Rules for this repository go here.
 
+### Code layout
+
+Commands live in `package main`. Code that wraps one external program or forms its own boundary lives in its own package under `internal/`. The guard in `internal/guard` is one such package.
+
 ### Cutting a release
 
 Only the release pull request changes `CHANGELOG.md`. Feature branches leave it as it is.

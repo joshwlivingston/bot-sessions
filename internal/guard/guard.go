@@ -1,4 +1,4 @@
-package main
+package guard
 
 import (
 	"bufio"
@@ -13,19 +13,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gitremote"
+	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
+	"github.com/joshwlivingston/bot-sessions/internal/transcript"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "guard",
-		summary: "Claude Code hook that shows a GitHub write in the permission prompt",
-		hidden:  true,
-		run:     runGuard,
-	})
-}
+// goos is runtime.GOOS. Tests replace it to stand in for Windows.
+var goos = runtime.GOOS
 
 type guardInput struct {
 	HookEventName string          `json:"hook_event_name"`
@@ -38,11 +37,13 @@ type guardInput struct {
 	TranscriptPath string `json:"transcript_path"`
 }
 
-// runGuard makes Claude Code ask before a shell command writes to GitHub,
+// Run makes Claude Code ask before a shell command writes to GitHub,
 // and shows the exact text the command sends. A skill's shell command can't
 // ask, so guard blocks it. Any input guard can't read asks too, because a
 // GitHub write must never pass unseen.
-func runGuard(args []string, stdout, stderr io.Writer) int {
+//
+// Run reads the hook input from stdin and returns the exit code.
+func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	var in guardInput
 	data, err := io.ReadAll(stdin)
 	if err == nil {
@@ -145,7 +146,7 @@ func readDrafts(path string) []string {
 	sc.Buffer(nil, 64<<20)
 	for sc.Scan() {
 		var line struct {
-			transcriptLine
+			transcript.Line
 			IsSidechain bool `json:"isSidechain"`
 			Origin      struct {
 				Kind string `json:"kind"`
@@ -156,8 +157,8 @@ func readDrafts(path string) []string {
 		}
 		switch {
 		case line.Type == "assistant":
-			pending = append(pending, codeBlocks(contentText(line.Message.Content))...)
-		case line.Type == "user" && line.Origin.Kind == "human" && !line.IsMeta && strings.TrimSpace(contentText(line.Message.Content)) != "":
+			pending = append(pending, codeBlocks(transcript.ContentText(line.Message.Content))...)
+		case line.Type == "user" && line.Origin.Kind == "human" && !line.IsMeta && strings.TrimSpace(transcript.ContentText(line.Message.Content)) != "":
 			drafts = append(drafts, pending...)
 			pending = nil
 		}
@@ -789,14 +790,14 @@ func defaultRepo(dir string) string {
 		}
 		remote := strings.TrimSuffix(strings.TrimPrefix(key, "remote."), ".gh-resolved")
 		if value == "base" {
-			value = remoteRepo(dir, remote)
+			value = gitremote.Repo(dir, remote)
 		}
 		if value != "" {
 			return value + " (set with gh repo set-default)"
 		}
 	}
 	for _, remote := range []string{"upstream", "github", "origin"} {
-		if r := remoteRepo(dir, remote); r != "" {
+		if r := gitremote.Repo(dir, remote); r != "" {
 			return r + " (from the " + remote + " remote)"
 		}
 	}
@@ -1197,7 +1198,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) st
 	if expanded {
 		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may file something other than this prompt shows")
 	}
-	req, err := parseIssueArgs(args, io.Discard)
+	req, err := issueflags.Parse(args, io.Discard)
 	switch {
 	case errors.Is(err, flag.ErrHelp) && !expanded:
 		return ""
@@ -1211,27 +1212,27 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) st
 		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v), so the command files nothing", err))
 		return p.String()
 	}
-	repo := req.repo
+	repo := req.Repo
 	if repo == "" {
 		repo = envRepo
 	}
 	repo, _ = ghTarget([]string{"issue", "create"}, repo, g.ghRepoSet, dir)
 	p.add("Repository", repo)
-	p.add("Title", req.title)
-	if len(req.labels) > 0 {
-		p.add("Labels", strings.Join(req.labels, ", "))
+	p.add("Title", req.Title)
+	if len(req.Labels) > 0 {
+		p.add("Labels", strings.Join(req.Labels, ", "))
 	}
-	text, known := g.fileText(c, req.bodyFile, dir)
-	p.addText("Body (from "+req.bodyFile+")", text, known)
-	if len(req.blockers) > 0 {
+	text, known := g.fileText(c, req.BodyFile, dir)
+	p.addText("Body (from "+req.BodyFile+")", text, known)
+	if len(req.Blockers) > 0 {
 		var refs []string
-		for _, b := range req.blockers {
+		for _, b := range req.Blockers {
 			refs = append(refs, b.String())
 		}
 		p.add("Blocked by", strings.Join(refs, ", "))
 	}
-	if req.parent != "" {
-		p.add("Parent", "#"+req.parent)
+	if req.Parent != "" {
+		p.add("Parent", "#"+req.Parent)
 	}
 	return p.String()
 }
@@ -1322,7 +1323,7 @@ func (g *lineGuard) pushPrompt(c shellCommand, dir string, args []string) string
 		refs = []string{branch}
 	}
 	remoteLine := "Remote: " + remote
-	if r := remoteRepo(dir, remote); r != "" {
+	if r := gitremote.Repo(dir, remote); r != "" {
 		remoteLine += " (" + r + ")"
 	}
 	lines := []string{"Action: git push", remoteLine}
