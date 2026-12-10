@@ -1,0 +1,11 @@
+usage: bot-sessions session -issue N -mode plan|execute -- claude ARGS...
+
+run Claude Code in a session's tab and clean up when it exits
+
+Each tab that start opens runs this command.
+
+flags:
+  -issue int
+    	the session's issue
+  -mode string
+    	the session's mode: plan or execute

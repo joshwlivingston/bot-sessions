@@ -17,26 +17,41 @@ func init() {
 		name:    "session",
 		summary: "run Claude Code in a session's tab and clean up when it exits",
 		hidden:  true,
+		usage:   sessionSynopsis,
+		notes:   "Each tab that start opens runs this command.",
+		flags:   func() *flag.FlagSet { return newSessionFlags(new(sessionOptions)) },
 		run:     runSession,
 	})
+}
+
+const sessionSynopsis = "bot-sessions session -issue N -mode plan|execute -- claude ARGS..."
+
+type sessionOptions struct {
+	issue int
+	mode  string
+}
+
+func newSessionFlags(opts *sessionOptions) *flag.FlagSet {
+	flags := flag.NewFlagSet("bot-sessions session", flag.ContinueOnError)
+	flags.IntVar(&opts.issue, "issue", 0, "the session's issue")
+	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan or execute")
+	return flags
 }
 
 // runSession is the program in each tab that start opens. It records its
 // own PID and Claude Code's, waits for Claude Code to exit and cleans up. It
 // exits with status 0 so the terminal closes the tab.
 func runSession(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("bot-sessions session", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	issue := flags.Int("issue", 0, "the session's issue")
-	mode := flags.String("mode", "", "the session's mode: plan or execute")
-	if err := flags.Parse(args); err != nil {
+	var opts sessionOptions
+	flags := newSessionFlags(&opts)
+	if code, ok := parseCommandFlags("session", flags, args, stdout, stderr); !ok {
+		return code
+	}
+	if opts.issue < 1 || flags.NArg() == 0 {
+		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
 		return 2
 	}
-	if *issue < 1 || flags.NArg() == 0 {
-		fmt.Fprintln(stderr, "usage: bot-sessions session -issue N -mode plan|execute -- claude ARGS...")
-		return 2
-	}
-	if err := wrapSession(*issue, *mode, flags.Args(), stdout, stderr); err != nil {
+	if err := wrapSession(opts.issue, opts.mode, flags.Args(), stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
 		pause(stdout)
 	}

@@ -1,0 +1,3 @@
+usage: bot-sessions interrupt PID
+
+send Ctrl+C to a process's console

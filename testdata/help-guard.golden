@@ -1,0 +1,5 @@
+usage: bot-sessions guard
+
+Claude Code hook that shows a GitHub write in the permission prompt
+
+Claude Code runs this command as a PreToolUse hook. It reads the hook's JSON from standard input.

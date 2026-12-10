@@ -18,6 +18,8 @@ func init() {
 		name:    "issue",
 		summary: "file an issue with its labels, blockers and parent",
 		tools:   []string{"gh"},
+		usage:   "bot-sessions issue -title TITLE -body-file FILE [-repo OWNER/REPO] [-label LABEL]... [-blocked-by N]... [-parent N]",
+		flags:   func() *flag.FlagSet { return issueflags.NewFlagSet(new(issueflags.Request)) },
 		run:     runIssue,
 	})
 }
@@ -41,16 +43,15 @@ var createdURL = regexp.MustCompile(`https?://\S+/issues/(\d+)\s*$`)
 // calls it makes never reach guard, so the maintainer approves the whole
 // issue in the prompt for this one command.
 func runIssue(args []string, stdout, stderr io.Writer) int {
-	var flagErrors bytes.Buffer
-	req, err := issueflags.Parse(args, &flagErrors)
+	// The returned error repeats what the flag package prints.
+	req, err := issueflags.Parse(args, io.Discard)
+	if errors.Is(err, flag.ErrHelp) {
+		printCommandUsage(lookupCommand("issue"), stdout)
+		return 0
+	}
 	if err != nil {
-		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintf(stderr, "bot-sessions issue: %v\n", err)
-		}
-		fmt.Fprint(stderr, flagErrors.String())
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
+		fmt.Fprintf(stderr, "bot-sessions issue: %v\n", err)
+		printCommandUsage(lookupCommand("issue"), stderr)
 		return 2
 	}
 	if !preflight("issue", stderr) {

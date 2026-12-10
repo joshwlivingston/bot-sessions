@@ -14,3 +14,5 @@ commands:
   start    open a plan or execute session for each issue, or for the issues a pull request closes
   status   show which open issues are executing, ready or blocked
   sync     update the shared rules and the GitHub check
+
+Run bot-sessions <command> -h for a command's usage.

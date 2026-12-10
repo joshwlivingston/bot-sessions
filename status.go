@@ -30,18 +30,30 @@ func init() {
 		name:    "status",
 		summary: "show which open issues are executing, ready or blocked",
 		tools:   []string{"git", "gh"},
+		usage:   "bot-sessions status [-md | -watch [-interval DURATION]]",
+		flags:   func() *flag.FlagSet { return newStatusFlags(new(statusOptions)) },
 		run:     runStatus,
 	})
 }
 
-func runStatus(args []string, stdout, stderr io.Writer) int {
+type statusOptions struct {
+	md, watch bool
+	interval  time.Duration
+}
+
+func newStatusFlags(opts *statusOptions) *flag.FlagSet {
 	flags := flag.NewFlagSet("bot-sessions status", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	md := flags.Bool("md", false, "print the view as Markdown")
-	watch := flags.Bool("watch", false, "keep the view open and refresh it")
-	interval := flags.Duration("interval", 30*time.Second, "time between refreshes with -watch")
-	if err := flags.Parse(args); err != nil {
-		return 2
+	flags.BoolVar(&opts.md, "md", false, "print the view as Markdown")
+	flags.BoolVar(&opts.watch, "watch", false, "keep the view open and refresh it")
+	flags.DurationVar(&opts.interval, "interval", 30*time.Second, "time between refreshes with -watch")
+	return flags
+}
+
+func runStatus(args []string, stdout, stderr io.Writer) int {
+	var opts statusOptions
+	flags := newStatusFlags(&opts)
+	if code, ok := parseCommandFlags("status", flags, args, stdout, stderr); !ok {
+		return code
 	}
 	if flags.NArg() > 0 {
 		fmt.Fprintf(stderr, "bot-sessions status: unexpected argument %q\n", flags.Arg(0))
@@ -50,30 +62,30 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	intervalSet := false
 	flags.Visit(func(f *flag.Flag) { intervalSet = intervalSet || f.Name == "interval" })
 	switch {
-	case *watch && *md:
+	case opts.watch && opts.md:
 		fmt.Fprintln(stderr, "bot-sessions status: -watch can't be used with -md")
 		return 2
-	case intervalSet && !*watch:
+	case intervalSet && !opts.watch:
 		fmt.Fprintln(stderr, "bot-sessions status: -interval needs -watch")
 		return 2
-	case *interval <= 0:
-		fmt.Fprintf(stderr, "bot-sessions status: -interval must be more than 0, got %v\n", *interval)
+	case opts.interval <= 0:
+		fmt.Fprintf(stderr, "bot-sessions status: -interval must be more than 0, got %v\n", opts.interval)
 		return 2
 	}
 	if !preflight("status", stderr) {
 		return 1
 	}
-	if *watch {
+	if opts.watch {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		return watchStatus(ctx, stdout, stderr, *interval)
+		return watchStatus(ctx, stdout, stderr, opts.interval)
 	}
 	items, err := status(context.Background())
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
 	}
-	if *md {
+	if opts.md {
 		writeMarkdown(stdout, items)
 	} else {
 		writeStatus(stdout, items, termWidth(stdout))
