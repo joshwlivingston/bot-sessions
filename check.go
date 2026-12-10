@@ -16,6 +16,7 @@ func init() {
 		name:    "check",
 		summary: "check the plan paths and the rules block in AGENTS.md",
 		tools:   []string{"git"},
+		usage:   "bot-sessions check",
 		run:     runCheck,
 	})
 }

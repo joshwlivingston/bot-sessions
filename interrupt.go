@@ -11,9 +11,12 @@ func init() {
 		name:    "interrupt",
 		summary: "send Ctrl+C to a process's console",
 		hidden:  true,
+		usage:   interruptSynopsis,
 		run:     runInterrupt,
 	})
 }
+
+const interruptSynopsis = "bot-sessions interrupt PID"
 
 // runInterrupt is a separate program because attaching to another console
 // means leaving its own, which would cut off the prompts of the command that
@@ -24,7 +27,7 @@ func runInterrupt(args []string, stdout, stderr io.Writer) int {
 		pid, _ = strconv.Atoi(args[0])
 	}
 	if pid < 1 {
-		fmt.Fprintln(stderr, "usage: bot-sessions interrupt PID")
+		fmt.Fprintln(stderr, "usage: "+interruptSynopsis)
 		return 2
 	}
 	if err := interruptConsole(pid); err != nil {

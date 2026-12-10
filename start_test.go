@@ -672,15 +672,12 @@ func TestStartAllMissingConfig(t *testing.T) {
 }
 
 func TestStartHelp(t *testing.T) {
-	code, stdout, stderr := runStartCode("-h")
-	if code != 0 || stdout != "" {
-		t.Fatalf("exit code = %d, stdout = %q, want 0 and none", code, stdout)
+	// -yes comes first so that the flag package, not run, sees -h.
+	code, stdout, stderr := runStartCode("-yes", "-h")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
-	for _, want := range []string{startUsage + "\n", "  -all\n", "  -mode string\n", "  -yes\n"} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
-		}
-	}
+	assertGolden(t, "help-start", stdout)
 }
 
 func TestStartAllAsksAboveFive(t *testing.T) {

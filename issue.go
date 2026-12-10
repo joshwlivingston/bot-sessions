@@ -18,6 +18,8 @@ func init() {
 		name:    "issue",
 		summary: "file an issue with its labels, blockers and parent",
 		tools:   []string{"gh"},
+		usage:   "bot-sessions issue -title TITLE -body-file FILE [-repo OWNER/REPO] [-label LABEL]... [-blocked-by N]... [-parent N]",
+		flags:   func() *flag.FlagSet { return issueflags.NewFlagSet(new(issueflags.Request)) },
 		run:     runIssue,
 	})
 }
@@ -43,14 +45,14 @@ var createdURL = regexp.MustCompile(`https?://\S+/issues/(\d+)\s*$`)
 func runIssue(args []string, stdout, stderr io.Writer) int {
 	var flagErrors bytes.Buffer
 	req, err := issueflags.Parse(args, &flagErrors)
+	if errors.Is(err, flag.ErrHelp) {
+		printCommandUsage(lookupCommand("issue"), stdout)
+		return 0
+	}
 	if err != nil {
-		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintf(stderr, "bot-sessions issue: %v\n", err)
-		}
+		fmt.Fprintf(stderr, "bot-sessions issue: %v\n", err)
 		fmt.Fprint(stderr, flagErrors.String())
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
+		printCommandUsage(lookupCommand("issue"), stderr)
 		return 2
 	}
 	if !preflight("issue", stderr) {

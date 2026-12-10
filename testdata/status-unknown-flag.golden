@@ -1,0 +1,12 @@
+flag provided but not defined: -x
+usage: bot-sessions status [-md | -watch [-interval DURATION]]
+
+show which open issues are executing, ready or blocked
+
+flags:
+  -interval duration
+    	time between refreshes with -watch (default 30s)
+  -md
+    	print the view as Markdown
+  -watch
+    	keep the view open and refresh it

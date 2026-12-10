@@ -13,6 +13,8 @@ func init() {
 		name:    "review-gate",
 		summary: "Claude Code Stop hook that waits for open roborev reviews",
 		hidden:  true,
+		usage:   "bot-sessions review-gate",
+		notes:   "Claude Code runs this command as a Stop hook. It reads the hook's JSON from standard input.",
 		run:     runReviewGate,
 	})
 }

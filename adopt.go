@@ -17,6 +17,7 @@ func init() {
 		name:    "init",
 		summary: "adopt the current Git repository",
 		tools:   []string{"git"},
+		usage:   "bot-sessions init",
 		run:     runInit,
 	})
 }

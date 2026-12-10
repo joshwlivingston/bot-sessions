@@ -1,0 +1,13 @@
+usage: bot-sessions start [-mode plan|execute] [-yes] (-all | N...)
+
+open a plan or execute session for each issue, or for the issues a pull request closes
+
+Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes.
+
+flags:
+  -all
+    	start every issue that bot-sessions status lists under "Ready now"
+  -mode string
+    	start every issue in this mode: plan or execute
+  -yes
+    	with -all, start more than 5 sessions without asking

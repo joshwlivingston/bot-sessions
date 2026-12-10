@@ -22,6 +22,9 @@ func init() {
 		name:    "start",
 		summary: "open a plan or execute session for each issue, or for the issues a pull request closes",
 		tools:   []string{"git", "gh", "roborev", "claude", "wt", "tmux"},
+		usage:   startSynopsis,
+		notes:   numbersHelp,
+		flags:   func() *flag.FlagSet { return newStartFlags(new(startOptions)) },
 		run:     runStart,
 	})
 }
@@ -43,7 +46,23 @@ var (
 	selfPath = os.Executable
 )
 
-const startUsage = "usage: bot-sessions start [-mode plan|execute] [-yes] (-all | N...)\n" + numbersHelp
+const startSynopsis = "bot-sessions start [-mode plan|execute] [-yes] (-all | N...)"
+
+const startUsage = "usage: " + startSynopsis + "\n" + numbersHelp
+
+type startOptions struct {
+	mode string
+	all  bool
+	yes  bool
+}
+
+func newStartFlags(opts *startOptions) *flag.FlagSet {
+	flags := flag.NewFlagSet("start", flag.ContinueOnError)
+	flags.StringVar(&opts.mode, "mode", "", "start every issue in this mode: plan or execute")
+	flags.BoolVar(&opts.all, "all", false, "start every issue that bot-sessions status lists under \"Ready now\"")
+	flags.BoolVar(&opts.yes, "yes", false, fmt.Sprintf("with -all, start more than %d sessions without asking", askAbove))
+	return flags
+}
 
 // askAbove is the most sessions that start -all opens without asking.
 const askAbove = 5
@@ -60,34 +79,24 @@ type session struct {
 }
 
 func runStart(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("start", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	mode := flags.String("mode", "", "start every issue in this mode: plan or execute")
-	all := flags.Bool("all", false, "start every issue that bot-sessions status lists under \"Ready now\"")
-	yes := flags.Bool("yes", false, fmt.Sprintf("with -all, start more than %d sessions without asking", askAbove))
-	flags.Usage = func() {
-		fmt.Fprintln(stderr, startUsage)
-		flags.PrintDefaults()
+	var opts startOptions
+	flags := newStartFlags(&opts)
+	if code, ok := parseCommandFlags("start", flags, args, stdout, stderr); !ok {
+		return code
 	}
-	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
+	if opts.mode != "" && opts.mode != "plan" && opts.mode != "execute" {
+		fmt.Fprintf(stderr, "bot-sessions start: -mode is %q; use plan or execute\n", opts.mode)
 		return 2
 	}
-	if *mode != "" && *mode != "plan" && *mode != "execute" {
-		fmt.Fprintf(stderr, "bot-sessions start: -mode is %q; use plan or execute\n", *mode)
-		return 2
-	}
-	if *yes && !*all {
+	if opts.yes && !opts.all {
 		fmt.Fprintf(stderr, "bot-sessions start: -yes needs -all\n%s\n", startUsage)
 		return 2
 	}
-	if *all && flags.NArg() > 0 {
+	if opts.all && flags.NArg() > 0 {
 		fmt.Fprintf(stderr, "bot-sessions start: -all can't be used with numbers\n%s\n", startUsage)
 		return 2
 	}
-	if !*all && flags.NArg() == 0 {
+	if !opts.all && flags.NArg() == 0 {
 		fmt.Fprintf(stderr, "bot-sessions start: name at least one issue or pull request number, or use -all\n%s\n", startUsage)
 		return 2
 	}
@@ -112,10 +121,10 @@ func runStart(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	var err error
-	if *all {
-		err = startAll(context.Background(), *mode, *yes, stdout)
+	if opts.all {
+		err = startAll(context.Background(), opts.mode, opts.yes, stdout)
 	} else {
-		err = startNumbers(issues, *mode, stdout)
+		err = startNumbers(issues, opts.mode, stdout)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions start: %v\n", err)

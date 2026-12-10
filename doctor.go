@@ -14,6 +14,7 @@ func init() {
 	commands = append(commands, command{
 		name:    "doctor",
 		summary: "report the tools each command needs and how to fix them",
+		usage:   "bot-sessions doctor",
 		run:     runDoctor,
 	})
 }

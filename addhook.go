@@ -29,6 +29,7 @@ func init() {
 		name:    "add-hook",
 		summary: "add bot-sessions check to the repository's pre-commit hook",
 		tools:   []string{"git"},
+		usage:   "bot-sessions add-hook",
 		run:     runAddHook,
 	})
 }

@@ -1,0 +1,17 @@
+usage: bot-sessions issue -title TITLE -body-file FILE [-repo OWNER/REPO] [-label LABEL]... [-blocked-by N]... [-parent N]
+
+file an issue with its labels, blockers and parent
+
+flags:
+  -blocked-by value
+    	an open issue that blocks this one, as a number or owner/repo#number; repeat it for more
+  -body-file string
+    	the file that holds the issue's body
+  -label value
+    	a label to add; repeat it for more
+  -parent string
+    	the number of the parent issue
+  -repo string
+    	the repository as owner/repo; gh picks it from the folder when it is left out
+  -title string
+    	the issue's title

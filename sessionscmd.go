@@ -15,6 +15,7 @@ func init() {
 		name:    "sessions",
 		summary: "show each session that start opened, its issue's state and its process",
 		tools:   []string{"git", "gh"},
+		usage:   "bot-sessions sessions",
 		run:     runSessions,
 	})
 }

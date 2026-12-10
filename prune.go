@@ -17,6 +17,7 @@ func init() {
 		name:    "prune",
 		summary: "close the sessions of closed issues and remove their worktrees",
 		tools:   []string{"git", "gh"},
+		usage:   "bot-sessions prune",
 		run:     runPrune,
 	})
 }

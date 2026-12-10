@@ -19,6 +19,7 @@ func init() {
 		name:    "sync",
 		summary: "update the shared rules and the GitHub check",
 		tools:   []string{"git"},
+		usage:   "bot-sessions sync",
 		run:     runSync,
 	})
 }

@@ -68,18 +68,25 @@ func (l *targetList) Set(v string) error {
 	return err
 }
 
-// Parse reads bot-sessions issue's arguments. Flag errors go to
-// output.
-func Parse(args []string, output io.Writer) (Request, error) {
-	var req Request
+// NewFlagSet returns bot-sessions issue's flags, which fill req.
+func NewFlagSet(req *Request) *flag.FlagSet {
 	flags := flag.NewFlagSet("bot-sessions issue", flag.ContinueOnError)
-	flags.SetOutput(output)
 	flags.StringVar(&req.Repo, "repo", "", "the repository as owner/repo; gh picks it from the folder when it is left out")
 	flags.StringVar(&req.Title, "title", "", "the issue's title")
 	flags.StringVar(&req.BodyFile, "body-file", "", "the file that holds the issue's body")
 	flags.Var((*stringList)(&req.Labels), "label", "a label to add; repeat it for more")
 	flags.Var((*targetList)(&req.Blockers), "blocked-by", "an open issue that blocks this one, as a number or owner/repo#number; repeat it for more")
 	flags.StringVar(&req.Parent, "parent", "", "the number of the parent issue")
+	return flags
+}
+
+// Parse reads bot-sessions issue's arguments. Flag errors go to output. It
+// returns flag.ErrHelp for a help flag and prints nothing for it.
+func Parse(args []string, output io.Writer) (Request, error) {
+	var req Request
+	flags := NewFlagSet(&req)
+	flags.SetOutput(output)
+	flags.Usage = func() {}
 	if err := flags.Parse(args); err != nil {
 		return req, err
 	}

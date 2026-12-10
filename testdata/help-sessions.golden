@@ -1,0 +1,3 @@
+usage: bot-sessions sessions
+
+show each session that start opened, its issue's state and its process

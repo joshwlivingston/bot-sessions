@@ -20,6 +20,7 @@ func init() {
 		name:    "add-ci",
 		summary: "add a GitHub Actions workflow that runs bot-sessions check",
 		tools:   []string{"git"},
+		usage:   "bot-sessions add-ci",
 		run:     runAddCI,
 	})
 }

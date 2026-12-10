@@ -14,11 +14,15 @@ func init() {
 		name:    "end",
 		summary: "close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees",
 		tools:   []string{"git"},
+		usage:   endSynopsis,
+		notes:   numbersHelp,
 		run:     runEnd,
 	})
 }
 
-const endUsage = "usage: bot-sessions end N...\n" + numbersHelp
+const endSynopsis = "bot-sessions end N..."
+
+const endUsage = "usage: " + endSynopsis + "\n" + numbersHelp
 
 // numbersHelp explains the numbers that start and end accept.
 const numbersHelp = "Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes."

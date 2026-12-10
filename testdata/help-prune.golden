@@ -1,0 +1,3 @@
+usage: bot-sessions prune
+
+close the sessions of closed issues and remove their worktrees

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"io"
+	"os"
 	"testing"
 )
 
@@ -55,5 +57,67 @@ func TestRunVersion(t *testing.T) {
 		if stderr.Len() != 0 {
 			t.Errorf("%s: stderr = %q, want empty", flag, stderr.String())
 		}
+	}
+}
+
+// failingReader fails the test that reads it.
+type failingReader struct{ t *testing.T }
+
+func (r failingReader) Read([]byte) (int, error) {
+	r.t.Error("the command read standard input")
+	return 0, io.EOF
+}
+
+func TestCommandHelp(t *testing.T) {
+	// Starting any program fails, and nothing may change in the folder.
+	t.Setenv("PATH", t.TempDir())
+	dir := t.TempDir()
+	t.Chdir(dir)
+	old := stdin
+	t.Cleanup(func() { stdin = old })
+	stdin = failingReader{t}
+	for _, c := range commands {
+		if c.usage == "" {
+			t.Errorf("%s: usage is empty", c.name)
+		}
+		for _, flag := range []string{"-h", "--help"} {
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{c.name, flag}, &stdout, &stderr); code != 0 {
+				t.Errorf("%s %s: exit code = %d, want 0", c.name, flag, code)
+			}
+			assertGolden(t, "help-"+c.name, stdout.String())
+			if stderr.Len() != 0 {
+				t.Errorf("%s %s: stderr = %q, want empty", c.name, flag, stderr.String())
+			}
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("the folder holds %d entries after help, want none", len(entries))
+	}
+}
+
+func TestHelpAfterFlag(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"status", "-md", "-h"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	assertGolden(t, "help-status", stdout.String())
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestUnknownFlagPrintsUsageToStderr(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"status", "-x"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	assertGolden(t, "status-unknown-flag", stderr.String())
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
 	}
 }
