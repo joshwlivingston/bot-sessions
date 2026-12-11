@@ -4,4 +4,6 @@ ok   roborev: roborev v0.69.0, reviews <repo>
 ok   claude: 2.1.332 (Claude Code)
 ok   wt: installed
 ok   rules: AGENTS.md has the rules from dev
+ok   CI workflow: .github/workflows/bot-sessions.yml exists
+ok   pre-commit hook: .git/hooks/pre-commit runs bot-sessions check
 ok   GitHub check: .claude/settings.json in <repo> is current

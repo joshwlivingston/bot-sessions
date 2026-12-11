@@ -48,6 +48,8 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		if c, ok := rulesCheck(agents); ok {
 			report(c)
 		}
+		report(workflowCheck(root))
+		report(hookCheck(root))
 		report(githubCheck(root, agents))
 	}
 	return code
@@ -179,6 +181,33 @@ func rulesCheck(agents string) (doctorCheck, bool) {
 	default:
 		return failed(name, text+"; update bot-sessions", problem{fix: fixFor(updateCommand)}), true
 	}
+}
+
+// workflowCheck warns when the CI workflow is missing. Any file at that path
+// counts, because add-ci leaves an existing file as it is.
+func workflowCheck(root string) doctorCheck {
+	const name = "CI workflow"
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(workflowFile))); err != nil {
+		return doctorCheck{mark: markWarn, name: name, text: workflowFile + " is missing", fixes: []string{"bot-sessions add-ci"}}
+	}
+	return doctorCheck{mark: markOK, name: name, text: workflowFile + " exists"}
+}
+
+// hookCheck warns when the pre-commit hook lacks the bot-sessions block. A
+// missing hook lacks it too.
+func hookCheck(root string) doctorCheck {
+	const name = "pre-commit hook"
+	dir, err := hooksDir(root)
+	if err != nil {
+		return doctorCheck{mark: markWarn, name: name, text: err.Error()}
+	}
+	path := filepath.Join(dir, "pre-commit")
+	shown := displayPath(root, path)
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), hookBegin) {
+		return doctorCheck{mark: markWarn, name: name, text: shown + " lacks bot-sessions check", fixes: []string{"bot-sessions add-hook"}}
+	}
+	return doctorCheck{mark: markOK, name: name, text: shown + " runs bot-sessions check"}
 }
 
 // githubCheck says whether the repository's .claude/settings.json holds the

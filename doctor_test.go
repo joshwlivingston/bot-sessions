@@ -110,6 +110,7 @@ func TestDoctorAllTools(t *testing.T) {
 		t.Run(system, func(t *testing.T) {
 			newRepo(t)
 			runInitOK(t)
+			runAddCIAndHookOK(t)
 			fakeStart(t, system)
 			runTool = fakeVersions
 			code, stdout, stderr := runDoctorCode(t)
@@ -196,6 +197,7 @@ func TestDoctorFailedVersionCommand(t *testing.T) {
 func TestDoctorMinimumVersions(t *testing.T) {
 	newRepo(t)
 	runInitOK(t)
+	runAddCIAndHookOK(t)
 	fakeStart(t, "linux")
 	outputs := map[string]string{"tmux": "tmux 3.4\n"}
 	for _, tl := range tools {
@@ -330,5 +332,59 @@ func TestDoctorRulesVersion(t *testing.T) {
 				t.Errorf("exit code = %d, stdout = %q; want %d and %q", code, stdout, tc.code, tc.want)
 			}
 		})
+	}
+}
+
+func runAddCIAndHookOK(t *testing.T) {
+	t.Helper()
+	if code, _, stderr := runAddCICode(t); code != 0 {
+		t.Fatalf("add-ci: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	runAddHookOK(t)
+}
+
+const (
+	workflowMissing = "warn CI workflow: .github/workflows/bot-sessions.yml is missing\n     -> bot-sessions add-ci\n"
+	workflowOK      = "ok   CI workflow: .github/workflows/bot-sessions.yml exists\n"
+	hookMissing     = "warn pre-commit hook: .git/hooks/pre-commit lacks bot-sessions check\n     -> bot-sessions add-hook\n"
+	hookOK          = "ok   pre-commit hook: .git/hooks/pre-commit runs bot-sessions check\n"
+)
+
+func TestDoctorSetupChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		want  []string
+	}{
+		{"after init", func(*testing.T, string) {}, []string{workflowMissing, hookMissing}},
+		{"after add-ci and add-hook", func(t *testing.T, _ string) { runAddCIAndHookOK(t) }, []string{workflowOK, hookOK}},
+		{"hook without the block", func(t *testing.T, dir string) { writeHook(t, defaultHook(dir), "#!/bin/sh\necho hi\n") }, []string{hookMissing}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newRepo(t)
+			runInitOK(t)
+			tc.setup(t, dir)
+			fakeStart(t, "linux")
+			runTool = fakeVersions
+			code, stdout, _ := runDoctorCode(t)
+			if code != 0 {
+				t.Errorf("exit code = %d, want 0", code)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(stdout, "\n"+want) {
+					t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+				}
+			}
+		})
+	}
+}
+
+func TestDoctorSkipsSetupChecksWithoutRules(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "linux")
+	runTool = fakeVersions
+	_, stdout, _ := runDoctorCode(t)
+	if strings.Contains(stdout, "CI workflow:") || strings.Contains(stdout, "pre-commit hook:") {
+		t.Errorf("stdout = %q, want neither a CI workflow line nor a pre-commit hook line", stdout)
 	}
 }

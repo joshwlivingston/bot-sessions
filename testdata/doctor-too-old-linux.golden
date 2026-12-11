@@ -8,4 +8,8 @@ fail claude: 2.1.331 (Claude Code); claude 2.1.331 is older than 2.1.332, the ol
      -> claude update
 ok   tmux: tmux 3.4
 ok   rules: AGENTS.md has the rules from dev
+warn CI workflow: .github/workflows/bot-sessions.yml is missing
+     -> bot-sessions add-ci
+warn pre-commit hook: .git/hooks/pre-commit lacks bot-sessions check
+     -> bot-sessions add-hook
 ok   GitHub check: .claude/settings.json in <repo> is current
