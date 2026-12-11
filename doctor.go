@@ -39,14 +39,8 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 			report(toolCheck(t))
 		}
 	}
-	if paths := pathBinaries("bot-sessions"); len(paths) > 1 {
-		fmt.Fprintf(stdout, "bot-sessions: %d binaries on PATH, and the first one runs. Remove the others, or move the folder of the one you want to the front of PATH:\n", len(paths))
-		for i, p := range paths {
-			if i == 0 {
-				p += " (runs)"
-			}
-			fmt.Fprintln(stdout, "  "+p)
-		}
+	if c, ok := binariesCheck(); ok {
+		report(c)
 	}
 	if c, ok := githubCheck(); ok {
 		report(c)
@@ -73,6 +67,34 @@ func failed(name, text string, p problem) doctorCheck {
 		c.fixes = []string{p.fix}
 	}
 	return c
+}
+
+// binariesCheck warns when PATH holds several bot-sessions binaries. A
+// binary after the first never runs, so each fix removes one of those.
+func binariesCheck() (doctorCheck, bool) {
+	paths := pathBinaries("bot-sessions")
+	if len(paths) < 2 {
+		return doctorCheck{}, false
+	}
+	c := doctorCheck{
+		mark: markWarn,
+		name: "bot-sessions",
+		text: fmt.Sprintf("%d binaries on PATH, and %s runs", len(paths), paths[0]),
+	}
+	for _, p := range paths[1:] {
+		c.fixes = append(c.fixes, removeCommand(p))
+	}
+	return c, true
+}
+
+// removeCommand returns the shell command that deletes path: PowerShell on
+// Windows and sh elsewhere. The path is single-quoted, so neither shell
+// expands anything in it.
+func removeCommand(path string) string {
+	if goos == "windows" {
+		return "Remove-Item '" + strings.ReplaceAll(path, "'", "''") + "'"
+	}
+	return "rm '" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
 
 // pathBinaries is a variable so tests can fake what PATH holds.

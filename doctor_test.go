@@ -233,17 +233,41 @@ func TestBinariesOnPath(t *testing.T) {
 }
 
 func TestDoctorWarnsAboutSeveralBinaries(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "linux")
-	runTool = fakeVersions
-	pathBinaries = func(string) []string {
-		return []string{"/home/me/go/bin/bot-sessions", "/home/me/.local/bin/bot-sessions"}
+	for _, tc := range []struct {
+		system, golden string
+		paths          []string
+	}{
+		{"linux", "doctor-several-binaries", []string{"/home/me/go/bin/bot-sessions", "/home/me/.local/bin/bot-sessions"}},
+		{"windows", "doctor-several-binaries-windows", []string{`C:\Users\Jo Smith\go\bin\bot-sessions.exe`, `C:\Users\Jo Smith\.local\bin\bot-sessions.exe`}},
+	} {
+		t.Run(tc.system, func(t *testing.T) {
+			newRepo(t)
+			fakeStart(t, tc.system)
+			runTool = fakeVersions
+			pathBinaries = func(string) []string { return tc.paths }
+			code, stdout, stderr := runDoctorCode(t)
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
+			}
+			assertGolden(t, tc.golden, withoutRepo(t, stdout))
+		})
 	}
-	code, stdout, stderr := runDoctorCode(t)
-	if code != 0 || stderr != "" {
-		t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
+}
+
+func TestRemoveCommand(t *testing.T) {
+	oldGOOS := goos
+	t.Cleanup(func() { goos = oldGOOS })
+	for _, tc := range []struct{ system, path, want string }{
+		{"linux", "/home/me/bin/bot-sessions", `rm '/home/me/bin/bot-sessions'`},
+		{"linux", "/home/o'neil/my bin/bot-sessions", `rm '/home/o'\''neil/my bin/bot-sessions'`},
+		{"windows", `C:\bin\bot-sessions.exe`, `Remove-Item 'C:\bin\bot-sessions.exe'`},
+		{"windows", `C:\Users\O'Neil\my bin\bot-sessions.exe`, `Remove-Item 'C:\Users\O''Neil\my bin\bot-sessions.exe'`},
+	} {
+		goos = tc.system
+		if got := removeCommand(tc.path); got != tc.want {
+			t.Errorf("removeCommand(%q) on %s = %q, want %q", tc.path, tc.system, got, tc.want)
+		}
 	}
-	assertGolden(t, "doctor-several-binaries", withoutRepo(t, stdout))
 }
 
 func TestDoctorOneBinary(t *testing.T) {
