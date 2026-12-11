@@ -2,13 +2,11 @@
 
 bot-sessions is a workflow for coding with Claude Code. Every change goes through five steps:
 
-1. **Issue:** you describe the change, the agent drafts the issue, you approve it in a permission prompt, and the agent files it.
+1. **Issue:** you describe the change, and the agent files the issue after you approve it.
 2. **Plan:** a new session reads the issue and writes a plan.
-3. **Execute:** another new session follows the plan and commits the code. You push the branch.
+3. **Execute:** another new session follows the plan and commits the code.
 4. **Review:** roborev reviews each commit, and the agent fixes what it finds.
-5. **Pull request:** you review and merge the pull request.
-
-Planning and executing each get a new session.
+5. **Pull request:** you push the branch, then review and merge the pull request.
 
 ## 1. Install
 
@@ -22,26 +20,6 @@ Windows (PowerShell):
 
 ```powershell
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
-```
-
-The scripts install the newest stable release. To install a named release, such as the pre-release `v0.1.0-alpha`, pass its tag to the script.
-
-Linux or macOS:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh -s -- v0.1.0-alpha
-```
-
-Windows (PowerShell):
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1))) v0.1.0-alpha
-```
-
-To install the newest code on `main`, use Go:
-
-```sh
-go install github.com/joshwlivingston/bot-sessions@main
 ```
 
 Check for tools that are missing or too old for bot-sessions:
@@ -68,35 +46,13 @@ See which issues are ready:
 bot-sessions status
 ```
 
-`-search` lists only the issues whose title contains a text, ignoring case:
-
-```sh
-bot-sessions status -search prune
-```
-
-`-label` lists only the issues with a label, ignoring case. The label's whole name must match. `-label` and `-search` together list only the issues that match both:
-
-```sh
-bot-sessions status -label bug
-```
-
 Open a plan or execute session for each issue number:
 
 ```sh
 bot-sessions start N...
 ```
 
-Each N is an issue number or a pull request number. A pull request number names the issues in the repository that the pull request closes. `bot-sessions end N...` accepts the same numbers.
-
-Open a session for each issue that `bot-sessions status` lists under "Ready now":
-
-```sh
-bot-sessions start -all
-```
-
-`-all` skips an issue that already has a session. It asks before it opens more than 5 sessions, and `-yes` skips the question.
-
-Run `bot-sessions` to list every command, and `bot-sessions <command> -h` for a command's usage.
+Run `bot-sessions <command> -h` for a command's usage.
 
 ## License
 
