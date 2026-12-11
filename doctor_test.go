@@ -60,7 +60,7 @@ func TestDoctorGitHubCheck(t *testing.T) {
 	for _, tc := range []struct{ name, settings, want string }{
 		{"missing", "", "fail GitHub check: .claude/settings.json in <repo> is missing\n     -> bot-sessions sync\n"},
 		{"stale", `{"permissions": {"ask": ["Bash(gh pr create *)"]}}`, "fail GitHub check: .claude/settings.json in <repo> has an outdated or partial check\n     -> bot-sessions sync\n"},
-		{"invalid", `{"hooks": [`, "fail GitHub check: .claude/settings.json: unexpected EOF; fix the file\n     -> bot-sessions sync\n"},
+		{"invalid", `{"hooks": [`, "fail GitHub check: .claude/settings.json: unexpected EOF; fix the file in <repo>\n     -> bot-sessions sync\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := newRepo(t)
@@ -99,7 +99,8 @@ func TestDoctorReportsBrokenRulesBlock(t *testing.T) {
 	fakeStart(t, "linux")
 	runTool = fakeVersions
 	code, stdout, _ := runDoctorCode(t)
-	if code != 1 || !strings.Contains(stdout, "\nfail GitHub check: AGENTS.md: ") || !strings.HasSuffix(stdout, "; fix the rules block\n     -> bot-sessions sync\n") {
+	stdout = withoutRepo(t, stdout)
+	if code != 1 || !strings.Contains(stdout, "\nfail GitHub check: AGENTS.md: ") || !strings.HasSuffix(stdout, "; fix the rules block in <repo>\n     -> bot-sessions sync\n") {
 		t.Errorf("exit code = %d, stdout = %q; want 1 and a line about the rules block", code, stdout)
 	}
 }

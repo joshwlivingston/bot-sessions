@@ -146,13 +146,13 @@ func githubCheck() (doctorCheck, bool) {
 	if _, err := findRulesBlock(string(agents)); err == errNoRulesBlock {
 		return doctorCheck{}, false
 	} else if err != nil {
-		return sync(fmt.Sprintf("%s: %v; fix the rules block", agentsFile, err))
+		return sync(fmt.Sprintf("%s: %v; fix the rules block in %s", agentsFile, err, filepath.FromSlash(root)))
 	}
 	where := claudeSettingsFile + " in " + filepath.FromSlash(root)
 	w, err := claudeSettingsWrite(root)
 	switch {
 	case err != nil:
-		return sync(fmt.Sprintf("%v; fix the file", err))
+		return sync(fmt.Sprintf("%v; fix the file in %s", err, filepath.FromSlash(root)))
 	case w != nil && w.create:
 		return sync(where + " is missing")
 	case w != nil:
