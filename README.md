@@ -62,7 +62,15 @@ The session follows the plan and commits each step. roborev reviews each commit,
 
 ## 6. Merge the pull request
 
-Review and merge the pull request. Merging closes the issue. Then close the sessions of closed issues and remove their worktrees:
+Review pull request P, then squash-merge it. Merging closes issue N:
+
+```sh
+gh pr merge P --squash
+```
+
+## 7. Clean up
+
+Close the sessions of closed issues and remove their worktrees:
 
 ```sh
 bot-sessions prune
