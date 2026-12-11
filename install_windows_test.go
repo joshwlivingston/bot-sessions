@@ -39,7 +39,11 @@ func TestInstallReportsLockedBinary(t *testing.T) {
 }
 
 func TestInstallReplacesRunningBinary(t *testing.T) {
-	dir := t.TempDir()
+	// PowerShell reads brackets in a -Path argument as a wildcard.
+	dir := filepath.Join(t.TempDir(), "[bin]")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	bin := installedBinary(dir)
 	self, err := os.ReadFile(os.Args[0])
 	if err != nil {
@@ -62,8 +66,7 @@ func TestInstallReplacesRunningBinary(t *testing.T) {
 	if got, want := readFile(t, bin), stubBinary("v9.9.9"); got != want {
 		t.Errorf("installed binary = %q, want %q", got, want)
 	}
-	pattern := filepath.Join(dir, "bot-sessions.exe.*.old")
-	if old, _ := filepath.Glob(pattern); len(old) != 1 {
+	if old := movedAside(t, dir); len(old) != 1 {
 		t.Errorf("moved-aside files = %q, want one", old)
 	}
 	if !processAlive(cmd.Process.Pid, time.Time{}) {
@@ -76,9 +79,25 @@ func TestInstallReplacesRunningBinary(t *testing.T) {
 	if _, stderr, err := runInstall(t, srv, dir); err != nil {
 		t.Fatalf("second install: %v\n%s", err, stderr)
 	}
-	if old, _ := filepath.Glob(pattern); len(old) != 0 {
+	if old := movedAside(t, dir); len(old) != 0 {
 		t.Errorf("moved-aside files after the process ended = %q, want none", old)
 	}
+}
+
+// movedAside lists the binaries that an install moved aside in dir.
+func movedAside(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "bot-sessions.exe.") && strings.HasSuffix(e.Name(), ".old") {
+			names = append(names, e.Name())
+		}
+	}
+	return names
 }
 
 func TestInstallThroughIexFails(t *testing.T) {
