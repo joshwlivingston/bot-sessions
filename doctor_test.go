@@ -177,6 +177,22 @@ func TestDoctorUnreadableVersion(t *testing.T) {
 	}
 }
 
+func TestDoctorFailedVersionCommand(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "linux")
+	runTool = func(name string, args ...string) (string, error) {
+		if name == "claude" {
+			return "", errors.New("exit status 1")
+		}
+		return fakeVersions(name, args...)
+	}
+	code, stdout, _ := runDoctorCode(t)
+	want := "\nfail claude: claude --version failed: exit status 1\n     -> claude update\nok   tmux: tmux 3.4\n"
+	if code != 1 || !strings.Contains(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q; want 1 and %q", code, stdout, want)
+	}
+}
+
 func TestDoctorMinimumVersions(t *testing.T) {
 	newRepo(t)
 	runInitOK(t)
