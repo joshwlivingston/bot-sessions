@@ -24,8 +24,6 @@ irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.
 bot-sessions init
 ```
 
-Add your own rules at the bottom of `AGENTS.md`.
-
 Check for tools that are missing or too old, and for a repository setup that is out of date:
 
 ```sh
@@ -77,8 +75,6 @@ Close the sessions of closed issues and remove their worktrees:
 ```sh
 bot-sessions prune
 ```
-
-Run `bot-sessions <command> -h` for a command's usage.
 
 ## Install a specific version
 
