@@ -965,6 +965,7 @@ func TestStatusArgumentErrors(t *testing.T) {
 		{[]string{"0"}, "bot-sessions status: \"0\" is not an issue number\n"},
 		{[]string{"142", "-md"}, "bot-sessions status: put -md before the numbers\n" + statusUsage + "\n"},
 		{[]string{"-expand"}, "bot-sessions status: -expand needs issue numbers\n"},
+		{[]string{"-chain"}, "bot-sessions status: -chain needs issue numbers\n"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
