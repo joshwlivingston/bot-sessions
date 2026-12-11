@@ -99,24 +99,12 @@ func installHook(root, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Git skips a hook without the executable bit, so the check would never
-	// run. Making it executable would also start the hook's own commands, so
-	// that choice stays with the repository's owner.
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(path)
-		if err != nil {
-			return "", err
-		}
-		if info.Mode().Perm()&0o111 == 0 {
-			return "", fmt.Errorf("%s is not executable, so Git skips it; run chmod +x %s, then run add-hook again", name, name)
-		}
-	}
-	mode, err := indexMode(root, path)
+	mode, why, fix, err := skippedHook(root, path)
 	if err != nil {
 		return "", err
 	}
-	if mode == "100644" {
-		return "", fmt.Errorf("%s is tracked without the executable bit, so Git skips it in other clones; run git update-index --chmod=+x %s, then run add-hook again", name, name)
+	if why != "" {
+		return "", fmt.Errorf("%s; run %s, then run add-hook again", why, fix)
 	}
 	// An untracked hook is marked on every run, so a marking that failed after
 	// the hook was written is retried.
@@ -161,6 +149,33 @@ func installHook(root, path string) (string, error) {
 		return "added bot-sessions check to " + name + " and marked it executable for Git", nil
 	}
 	return "added bot-sessions check to " + name, nil
+}
+
+// skippedHook says why Git skips the existing hook at path, with the command
+// that fixes it. why is empty when Git runs the hook. mode is the hook's mode
+// in Git's index.
+func skippedHook(root, path string) (mode, why, fix string, err error) {
+	name := displayPath(root, path)
+	// Git skips a hook without the executable bit, so the check would never
+	// run. Making it executable would also start the hook's own commands, so
+	// that choice stays with the repository's owner.
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			return "", "", "", err
+		}
+		if info.Mode().Perm()&0o111 == 0 {
+			return "", name + " is not executable, so Git skips it", "chmod +x " + name, nil
+		}
+	}
+	mode, err = indexMode(root, path)
+	if err != nil {
+		return "", "", "", err
+	}
+	if mode == "100644" {
+		return mode, name + " is tracked without the executable bit, so Git skips it in other clones", "git update-index --chmod=+x " + name, nil
+	}
+	return mode, "", "", nil
 }
 
 // markExecutable records the executable bit in the index for a hook in a

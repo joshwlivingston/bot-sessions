@@ -359,6 +359,11 @@ func TestDoctorSetupChecks(t *testing.T) {
 		{"after init", func(*testing.T, string) {}, []string{workflowMissing, hookMissing}},
 		{"after add-ci and add-hook", func(t *testing.T, _ string) { runAddCIAndHookOK(t) }, []string{workflowOK, hookOK}},
 		{"hook without the block", func(t *testing.T, dir string) { writeHook(t, defaultHook(dir), "#!/bin/sh\necho hi\n") }, []string{hookMissing}},
+		{"python hook", func(t *testing.T, dir string) {
+			writeHook(t, defaultHook(dir), "#!/usr/bin/env python3\nprint('hi')\n")
+		}, []string{
+			"warn pre-commit hook: .git/hooks/pre-commit lacks bot-sessions check and is not a sh script; add this line to it by hand\n     -> " + hookCommand() + "\n",
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := newRepo(t)
@@ -376,6 +381,20 @@ func TestDoctorSetupChecks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDoctorWarnsAboutHookGitSkips(t *testing.T) {
+	dir := newTrackedHooksRepo(t)
+	runInitOK(t)
+	commitTrackedHook(t, dir, "#!/bin/sh\n"+hookBegin+"\n")
+	fakeStart(t, "linux")
+	writeRoborevHook(t, filepath.Join(dir, "githooks"))
+	runTool = fakeVersions
+	code, stdout, _ := runDoctorCode(t)
+	want := "\nwarn pre-commit hook: githooks/pre-commit is tracked without the executable bit, so Git skips it in other clones\n     -> git update-index --chmod=+x githooks/pre-commit\n"
+	if code != 0 || !strings.Contains(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q; want 0 and %q", code, stdout, want)
 	}
 }
 

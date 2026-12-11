@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -193,21 +195,46 @@ func workflowCheck(root string) doctorCheck {
 	return doctorCheck{mark: markOK, name: name, text: workflowFile + " exists"}
 }
 
-// hookCheck warns when the pre-commit hook lacks the bot-sessions block. A
-// missing hook lacks it too.
+// hookCheck warns when the pre-commit hook lacks the bot-sessions block or
+// Git skips the hook. A missing hook lacks the block too.
 func hookCheck(root string) doctorCheck {
 	const name = "pre-commit hook"
+	warn := func(text, fix string) doctorCheck {
+		c := doctorCheck{mark: markWarn, name: name, text: text}
+		if fix != "" {
+			c.fixes = []string{fix}
+		}
+		return c
+	}
 	dir, err := hooksDir(root)
 	if err != nil {
-		return doctorCheck{mark: markWarn, name: name, text: err.Error()}
+		return warn(err.Error(), "")
 	}
 	path := filepath.Join(dir, "pre-commit")
 	shown := displayPath(root, path)
 	data, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(data), hookBegin) {
-		return doctorCheck{mark: markWarn, name: name, text: shown + " lacks bot-sessions check", fixes: []string{"bot-sessions add-hook"}}
+	if errors.Is(err, fs.ErrNotExist) {
+		return warn(shown+" lacks bot-sessions check", "bot-sessions add-hook")
 	}
-	return doctorCheck{mark: markOK, name: name, text: shown + " runs bot-sessions check"}
+	if err != nil {
+		return warn(err.Error(), "")
+	}
+	_, why, fix, err := skippedHook(root, path)
+	switch {
+	case err != nil:
+		return warn(err.Error(), "")
+	case why != "":
+		return warn(why, fix)
+	}
+	text := string(data)
+	if strings.Contains(text, hookBegin) {
+		return doctorCheck{mark: markOK, name: name, text: shown + " runs bot-sessions check"}
+	}
+	shebang, _, _ := strings.Cut(text, "\n")
+	if !isShellShebang(strings.TrimSuffix(shebang, "\r")) {
+		return warn(shown+" lacks bot-sessions check and is not a sh script; add this line to it by hand", hookCommand())
+	}
+	return warn(shown+" lacks bot-sessions check", "bot-sessions add-hook")
 }
 
 // githubCheck says whether the repository's .claude/settings.json holds the
