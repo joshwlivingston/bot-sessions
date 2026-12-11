@@ -16,12 +16,6 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
-Check for tools that are missing or too old for bot-sessions:
-
-```sh
-bot-sessions doctor
-```
-
 ## 2. Set up a repository
 
 ```sh
@@ -29,6 +23,12 @@ bot-sessions init
 ```
 
 Add your own rules at the bottom of `AGENTS.md`.
+
+Check for tools that are missing or too old, and for a repository setup that is out of date:
+
+```sh
+bot-sessions doctor
+```
 
 ## 3. File an issue
 
