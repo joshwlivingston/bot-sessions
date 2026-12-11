@@ -849,6 +849,50 @@ func TestStatusNumbersExpandSearch(t *testing.T) {
 	assertGolden(t, "status-numbers-expand-search", runStatusOK(t, "-expand", "-search", "issue 10", "10"))
 }
 
+func setChainRepo(t *testing.T) {
+	newRepo(t)
+	setRepo(t, []ghIssue{
+		// Three levels: #1 waits on #2, #2 on #3, and #3 on another repository.
+		issue(1, blockedBy(ref(2, "OPEN"))),
+		issue(2, parentOf(20), blockedBy(ref(3, "OPEN"))),
+		issue(3, titled("Prune old worktrees"), blockedBy(refIn("other/repo", 9, "OPEN"))),
+		// #2's parent #20 is blocked by #21.
+		issue(20, subIssues(ref(2, "OPEN")), blockedBy(ref(21, "OPEN"))),
+		issue(21, titled("Prune closed sessions")),
+		// #4 waits on parent #30, whose sub-issue #32 waits on #33.
+		issue(4, blockedBy(ref(30, "OPEN"))),
+		issue(30, subIssues(ref(31, "OPEN"), ref(32, "OPEN"))),
+		issue(31, parentOf(30)),
+		issue(32, parentOf(30), blockedBy(ref(33, "OPEN"))),
+		issue(33),
+		issue(5),
+	}, nil)
+}
+
+func TestStatusChain(t *testing.T) {
+	setChainRepo(t)
+	assertGolden(t, "status-chain", runStatusOK(t, "-chain", "1", "4"))
+}
+
+func TestStatusChainMarkdown(t *testing.T) {
+	setChainRepo(t)
+	assertGolden(t, "status-chain.md", runStatusOK(t, "-md", "-chain", "1", "4"))
+}
+
+func TestStatusChainSearch(t *testing.T) {
+	setChainRepo(t)
+	assertGolden(t, "status-chain-search", runStatusOK(t, "-chain", "-search", "prune", "1"))
+}
+
+func TestStatusChainWatch(t *testing.T) {
+	newRepo(t)
+	setPages(t,
+		repoPage(t, issue(1, blockedBy(ref(2, "OPEN"))), issue(2, blockedBy(ref(3, "OPEN"))), issue(3), issue(5)),
+		repoPage(t, issue(1, blockedBy(ref(2, "OPEN"))), issue(2), issue(5)))
+	setWatchClock(t, 1)
+	assertGolden(t, "status-chain-watch", runStatusOK(t, "-watch", "-chain", "1"))
+}
+
 func TestStatusNumbersWatch(t *testing.T) {
 	newRepo(t)
 	setPages(t,
