@@ -79,6 +79,18 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			return removeLeftover(rec, kill, stdout)
 		}
 	}
+	// A review's processes work in the worktree until it finishes. Without
+	// such a program, the unsaved-work question comes before any wait.
+	if exists && len(otherProcesses(rec)) > 0 {
+		if err := awaitReviews(root, rec.Worktree, stdout); err != nil {
+			release(rec.Worktree)
+			return false, err
+		}
+		// A program found now leaves the session running.
+		if err := checkUnused(rec); err != nil {
+			return false, err
+		}
+	}
 	approved := false
 	// proceed asks about unsaved work once, and reports whether to go on.
 	proceed := func() (bool, error) {
@@ -113,6 +125,10 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			release(rec.Worktree)
 			return false, err
 		}
+		// A program may have started during the question or the wait.
+		if err := checkUnused(rec); err != nil {
+			return false, err
+		}
 		args := []string{"-C", root, "worktree", "remove"}
 		if approved {
 			args = append(args, "--force")
@@ -141,6 +157,9 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 		}
 		return false, fmt.Errorf("%s has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand", rec.Worktree)
 	}
+	if err := checkUnused(rec); err != nil {
+		return false, err
+	}
 	if kill && rec.WrapperPID > 0 {
 		if err := endSession(rec); err != nil {
 			release(rec.Worktree)
@@ -153,6 +172,23 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 	}
 	fmt.Fprintf(stdout, "removed %s\n", rec.Worktree)
 	return true, dropRecord(rec.Worktree)
+}
+
+// checkUnused releases the claim on rec and returns an error that names the
+// programs that work in its worktree, other than the session's own. On
+// Windows, git worktree remove deletes the files of a worktree that such a
+// program works in, and then fails to delete the folder.
+func checkUnused(rec sessionRecord) error {
+	others := otherProcesses(rec)
+	if len(others) == 0 {
+		return nil
+	}
+	release(rec.Worktree)
+	names := make([]string, len(others))
+	for i, p := range others {
+		names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
+	}
+	return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run the command again", rec.Worktree, strings.Join(names, ", "))
 }
 
 // worktreeRegistered reports whether git lists dir as a worktree of root.

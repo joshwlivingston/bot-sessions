@@ -33,3 +33,9 @@ func waitDead(pid int, started time.Time) error {
 	}
 	return nil
 }
+
+// process is a running program that another command may need to name.
+type process struct {
+	pid  int
+	name string
+}

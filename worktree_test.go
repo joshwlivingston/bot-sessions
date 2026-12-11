@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -181,6 +182,12 @@ func TestStartKeepsPlanSession(t *testing.T) {
 		{"inside the plan worktree", []string{"14"}, func(t *testing.T, dir, wt string) {
 			t.Chdir(wt)
 		}, "bot-sessions start: run bot-sessions start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
+		{"another program in the worktree", []string{"14"}, func(t *testing.T, dir, wt string) {
+			if runtime.GOOS != "windows" {
+				t.Skip("git removes a worktree that a process works in outside Windows")
+			}
+			runIn(t, wt)
+		}, "bot-sessions start: <wt> stays, because other programs work in it: " + filepath.Base(os.Args[0]) + " (process "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
