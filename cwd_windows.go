@@ -129,18 +129,32 @@ func readCurrentDir(h syscall.Handle, peb uintptr, l pebLayout) (string, bool) {
 		return "", false
 	}
 	var length uint16
-	if !readMemory(h, params+l.currentDir, unsafe.Pointer(&length), 2) || length == 0 || length > maxCurrentDirectoryLength {
+	if !readMemory(h, params+l.currentDir, unsafe.Pointer(&length), 2) {
+		return "", false
+	}
+	chars := currentDirChars(length)
+	if chars == 0 {
 		return "", false
 	}
 	buffer, ok := readPointer(h, params+l.currentDir+l.buffer, l.pointer)
 	if !ok {
 		return "", false
 	}
-	path := make([]uint16, length/2)
-	if !readMemory(h, buffer, unsafe.Pointer(&path[0]), uintptr(length)) {
+	path := make([]uint16, chars)
+	if !readMemory(h, buffer, unsafe.Pointer(&path[0]), uintptr(chars)*2) {
 		return "", false
 	}
 	return syscall.UTF16ToString(path), true
+}
+
+// currentDirChars is the number of UTF-16 characters to read for a path of
+// length bytes, or 0 when length is unusable. The length comes from another
+// process, which may have set any value.
+func currentDirChars(length uint16) int {
+	if length > maxCurrentDirectoryLength {
+		return 0
+	}
+	return int(length / 2)
 }
 
 func readPointer(h syscall.Handle, addr, size uintptr) (uintptr, bool) {

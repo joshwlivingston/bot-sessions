@@ -61,3 +61,11 @@ func TestProcessesIn(t *testing.T) {
 		t.Errorf("processesIn = %v, want it to hold the 32-bit %v", found, want)
 	}
 }
+
+func TestCurrentDirChars(t *testing.T) {
+	for length, want := range map[uint16]int{0: 0, 1: 0, 3: 1, 8: 4, maxCurrentDirectoryLength: 32767, maxCurrentDirectoryLength + 1: 0} {
+		if got := currentDirChars(length); got != want {
+			t.Errorf("currentDirChars(%d) = %d, want %d", length, got, want)
+		}
+	}
+}
