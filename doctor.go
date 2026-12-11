@@ -13,7 +13,7 @@ import (
 func init() {
 	commands = append(commands, command{
 		name:    "doctor",
-		summary: "report the tools each command needs and how to fix them",
+		summary: "check the tools and repository setup that bot-sessions needs, and how to fix them",
 		usage:   "bot-sessions doctor",
 		run:     runDoctor,
 	})
@@ -25,16 +25,19 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	code := 0
-	for _, t := range tools {
-		usedBy := toolUsers(t.name)
-		if !t.onThisSystem() || len(usedBy) == 0 {
-			continue
+	report := func(c doctorCheck) {
+		fmt.Fprintf(stdout, "%-4s %s: %s\n", c.mark, c.name, c.text)
+		for _, fix := range c.fixes {
+			fmt.Fprintln(stdout, "     -> "+fix)
 		}
-		line := toolLine(t)
-		if line.problem != "" {
+		if c.mark == markFail {
 			code = 1
 		}
-		fmt.Fprintf(stdout, "%s (used by %s): %s%s\n", t.name, strings.Join(usedBy, ", "), line.status, line.problem)
+	}
+	for _, t := range tools {
+		if t.onThisSystem() && toolUsed(t.name) {
+			report(toolCheck(t))
+		}
 	}
 	if paths := pathBinaries("bot-sessions"); len(paths) > 1 {
 		fmt.Fprintf(stdout, "bot-sessions: %d binaries on PATH, and the first one runs. Remove the others, or move the folder of the one you want to the front of PATH:\n", len(paths))
@@ -45,13 +48,31 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "  "+p)
 		}
 	}
-	if line, ok := githubCheckLine(); line != "" {
-		fmt.Fprintln(stdout, "GitHub check: "+line)
-		if !ok {
-			code = 1
-		}
+	if c, ok := githubCheck(); ok {
+		report(c)
 	}
 	return code
+}
+
+const (
+	markOK   = "ok"
+	markWarn = "warn"
+	markFail = "fail"
+)
+
+// doctorCheck is one line of doctor's report. fixes holds the commands to run or
+// pages to read, each printed on its own line under the check.
+type doctorCheck struct {
+	mark, name, text string
+	fixes            []string
+}
+
+func failed(name, text string, p problem) doctorCheck {
+	c := doctorCheck{mark: markFail, name: name, text: text + p.msg}
+	if p.fix != "" {
+		c.fixes = []string{p.fix}
+	}
+	return c
 }
 
 // pathBinaries is a variable so tests can fake what PATH holds.
@@ -81,66 +102,60 @@ func binariesOnPath(name string) []string {
 	return paths
 }
 
-// githubCheckLine says whether the repository's .claude/settings.json holds
-// the current GitHub check. It is empty outside a repository that sync can
+// githubCheck says whether the repository's .claude/settings.json holds the
+// current GitHub check. It reports false outside a repository that sync can
 // update, which is one whose AGENTS.md has a rules block.
-func githubCheckLine() (string, bool) {
+func githubCheck() (doctorCheck, bool) {
 	if _, err := lookPath("git"); err != nil {
-		return "", true
+		return doctorCheck{}, false
 	}
 	root, err := repoRoot()
 	if err != nil {
-		return "", true
+		return doctorCheck{}, false
 	}
 	agents, err := os.ReadFile(filepath.Join(root, agentsFile))
 	if err != nil {
-		return "", true
+		return doctorCheck{}, false
+	}
+	const name = "GitHub check"
+	sync := func(msg string) (doctorCheck, bool) {
+		return failed(name, "", problem{msg: msg, fix: "bot-sessions sync"}), true
 	}
 	if _, err := findRulesBlock(string(agents)); err == errNoRulesBlock {
-		return "", true
+		return doctorCheck{}, false
 	} else if err != nil {
-		return fmt.Sprintf("%s: %v; fix the rules block, then run bot-sessions sync", agentsFile, err), false
+		return sync(fmt.Sprintf("%s: %v; fix the rules block", agentsFile, err))
 	}
+	where := claudeSettingsFile + " in " + filepath.FromSlash(root)
 	w, err := claudeSettingsWrite(root)
 	switch {
 	case err != nil:
-		return fmt.Sprintf("%v; fix the file, then run bot-sessions sync", err), false
+		return sync(fmt.Sprintf("%v; fix the file", err))
 	case w != nil && w.create:
-		return claudeSettingsFile + " is missing; run bot-sessions sync", false
+		return sync(where + " is missing")
 	case w != nil:
-		return claudeSettingsFile + " has an outdated or partial check; run bot-sessions sync", false
+		return sync(where + " has an outdated or partial check")
 	}
-	return "in " + claudeSettingsFile, true
+	return doctorCheck{mark: markOK, name: name, text: where + " is current"}, true
 }
 
-// toolUsers returns the sorted names of the commands that use the tool.
-func toolUsers(name string) []string {
-	var users []string
-	for _, c := range commands {
-		if slices.Contains(c.tools, name) {
-			users = append(users, c.name)
-		}
-	}
-	slices.Sort(users)
-	return users
+// toolUsed says whether any command uses the tool.
+func toolUsed(name string) bool {
+	return slices.ContainsFunc(commands, func(c command) bool { return slices.Contains(c.tools, name) })
 }
 
-type doctorLine struct {
-	status, problem string
-}
-
-func toolLine(t tool) doctorLine {
+func toolCheck(t tool) doctorCheck {
 	if _, err := lookPath(t.name); err != nil {
-		return doctorLine{problem: t.missing().String()}
+		return failed(t.name, "", t.missing())
 	}
 	version := "installed"
 	if t.minVersion != "" {
 		first, p := t.versionCheck()
 		if !p.isZero() {
 			if _, ok := parseVersion(first); ok {
-				return doctorLine{status: first + "; ", problem: p.String()}
+				return failed(t.name, first+"; ", p)
 			}
-			return doctorLine{problem: p.String()}
+			return failed(t.name, "", p)
 		}
 		version = first
 	} else if t.versionArgs != nil {
@@ -151,11 +166,11 @@ func toolLine(t tool) doctorLine {
 		}
 	}
 	if t.status == nil {
-		return doctorLine{status: version}
+		return doctorCheck{mark: markOK, name: t.name, text: version}
 	}
 	status, p := t.status()
 	if !p.isZero() {
-		return doctorLine{status: version + "; ", problem: p.String()}
+		return failed(t.name, version+"; ", p)
 	}
-	return doctorLine{status: version + ", " + status}
+	return doctorCheck{mark: markOK, name: t.name, text: version + ", " + status}
 }

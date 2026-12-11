@@ -45,11 +45,22 @@ func runDoctorCode(t *testing.T) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
+// withoutRepo replaces the repository's folder in doctor's output with
+// <repo>, so goldens match on every machine.
+func withoutRepo(t *testing.T, out string) string {
+	t.Helper()
+	root, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(out, filepath.FromSlash(root), "<repo>")
+}
+
 func TestDoctorGitHubCheck(t *testing.T) {
 	for _, tc := range []struct{ name, settings, want string }{
-		{"missing", "", "GitHub check: .claude/settings.json is missing; run bot-sessions sync\n"},
-		{"stale", `{"permissions": {"ask": ["Bash(gh pr create *)"]}}`, "GitHub check: .claude/settings.json has an outdated or partial check; run bot-sessions sync\n"},
-		{"invalid", `{"hooks": [`, "GitHub check: .claude/settings.json: unexpected EOF; fix the file, then run bot-sessions sync\n"},
+		{"missing", "", "fail GitHub check: .claude/settings.json in <repo> is missing\n     -> bot-sessions sync\n"},
+		{"stale", `{"permissions": {"ask": ["Bash(gh pr create *)"]}}`, "fail GitHub check: .claude/settings.json in <repo> has an outdated or partial check\n     -> bot-sessions sync\n"},
+		{"invalid", `{"hooks": [`, "fail GitHub check: .claude/settings.json: unexpected EOF; fix the file\n     -> bot-sessions sync\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := newRepo(t)
@@ -64,6 +75,7 @@ func TestDoctorGitHubCheck(t *testing.T) {
 				writeFile(t, path, tc.settings)
 			}
 			code, stdout, _ := runDoctorCode(t)
+			stdout = withoutRepo(t, stdout)
 			if code != 1 || !strings.HasSuffix(stdout, tc.want) {
 				t.Errorf("exit code = %d, stdout = %q; want 1 and a last line %q", code, stdout, tc.want)
 			}
@@ -87,7 +99,7 @@ func TestDoctorReportsBrokenRulesBlock(t *testing.T) {
 	fakeStart(t, "linux")
 	runTool = fakeVersions
 	code, stdout, _ := runDoctorCode(t)
-	if code != 1 || !strings.Contains(stdout, "GitHub check: AGENTS.md: ") || !strings.HasSuffix(stdout, "; fix the rules block, then run bot-sessions sync\n") {
+	if code != 1 || !strings.Contains(stdout, "\nfail GitHub check: AGENTS.md: ") || !strings.HasSuffix(stdout, "; fix the rules block\n     -> bot-sessions sync\n") {
 		t.Errorf("exit code = %d, stdout = %q; want 1 and a line about the rules block", code, stdout)
 	}
 }
@@ -100,10 +112,10 @@ func TestDoctorAllTools(t *testing.T) {
 			fakeStart(t, system)
 			runTool = fakeVersions
 			code, stdout, stderr := runDoctorCode(t)
-			if code != 0 || stderr != "" {
-				t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
+			if code != 0 || stderr != "" || strings.Contains(stdout, "->") {
+				t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, no fixes and empty stderr", code, stdout, stderr)
 			}
-			assertGolden(t, "doctor-ok-"+system, stdout)
+			assertGolden(t, "doctor-ok-"+system, withoutRepo(t, stdout))
 		})
 	}
 }
@@ -148,7 +160,7 @@ func TestDoctorOldTools(t *testing.T) {
 			if code != 1 || stderr != "" {
 				t.Fatalf("exit code = %d, stderr = %q, want 1 and empty", code, stderr)
 			}
-			assertGolden(t, "doctor-too-old-"+system, stdout)
+			assertGolden(t, "doctor-too-old-"+system, withoutRepo(t, stdout))
 		})
 	}
 }
@@ -158,7 +170,7 @@ func TestDoctorUnreadableVersion(t *testing.T) {
 	fakeStart(t, "linux")
 	runTool = fakeVersionOutput("roborev", "roborev dev\n", fakeVersions)
 	code, stdout, _ := runDoctorCode(t)
-	want := "roborev (used by start): roborev version printed \"roborev dev\", which lacks a version number\n"
+	want := "fail roborev: roborev version printed \"roborev dev\", which lacks a version number\n     -> roborev update\n"
 	if code != 1 || !strings.Contains(stdout, want) {
 		t.Errorf("exit code = %d, stdout = %q; want 1 and a line %q", code, stdout, want)
 	}
@@ -176,8 +188,8 @@ func TestDoctorMinimumVersions(t *testing.T) {
 	}
 	runTool = fakeOutputs(outputs)
 	code, stdout, stderr := runDoctorCode(t)
-	if code != 0 || stderr != "" {
-		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and empty stderr", code, stdout, stderr)
+	if code != 0 || stderr != "" || strings.Contains(stdout, "->") {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0, no fixes and empty stderr", code, stdout, stderr)
 	}
 }
 
@@ -195,7 +207,7 @@ func TestDoctorOutsideRepository(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
 	}
-	if want := "roborev (used by start): roborev v0.69.0, outside a Git repository\n"; !strings.Contains(stdout, want) {
+	if want := "\nok   roborev: roborev v0.69.0, outside a Git repository\n"; !strings.Contains(stdout, want) {
 		t.Errorf("stdout = %q, want it to contain %q", stdout, want)
 	}
 }
@@ -231,7 +243,7 @@ func TestDoctorWarnsAboutSeveralBinaries(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
 	}
-	assertGolden(t, "doctor-several-binaries", stdout)
+	assertGolden(t, "doctor-several-binaries", withoutRepo(t, stdout))
 }
 
 func TestDoctorOneBinary(t *testing.T) {

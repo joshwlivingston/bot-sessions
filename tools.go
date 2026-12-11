@@ -213,11 +213,15 @@ func (t tool) versionCheck() (string, problem) {
 	first = strings.TrimSpace(first)
 	command := t.name + " " + strings.Join(t.versionArgs, " ")
 	if err != nil && first == "" {
-		return "", problem{msg: fmt.Sprintf("%s failed: %v", command, err)}
+		return "", problem{msg: fmt.Sprintf("%s failed: %v", command, err), fix: fixFor(t.update), verb: "update"}
 	}
 	have, ok := parseVersion(first)
 	if !ok {
-		return first, problem{msg: fmt.Sprintf("%s printed %q, which lacks a version number", command, strings.TrimSpace(out))}
+		return first, problem{
+			msg:  fmt.Sprintf("%s printed %q, which lacks a version number", command, strings.TrimSpace(out)),
+			fix:  fixFor(t.update),
+			verb: "update",
+		}
 	}
 	want, _ := parseVersion(t.minVersion)
 	if !versionAtLeast(have, want) {
@@ -290,6 +294,12 @@ func roborevStatus() (string, problem) {
 	if _, err := lookPath("git"); err != nil {
 		return "repository not checked because git is not installed", problem{}
 	}
+	// A bare repository has no files to review.
+	root, err := repoRoot()
+	if err != nil {
+		return "outside a Git repository", problem{}
+	}
+	root = filepath.FromSlash(root)
 	// --git-path follows core.hooksPath and finds the shared hooks from a
 	// worktree. Its path is relative to the working directory.
 	out, err := exec.Command("git", "rev-parse", "--git-path", "hooks").Output()
@@ -298,7 +308,7 @@ func roborevStatus() (string, problem) {
 	}
 	hook, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(out)), "post-commit"))
 	if err != nil || !strings.Contains(string(hook), "roborev") {
-		return "", problem{msg: "roborev does not review this repository", fix: "roborev init", verb: "run"}
+		return "", problem{msg: "roborev does not review " + root, fix: "roborev init", verb: "run"}
 	}
-	return "reviews this repository", problem{}
+	return "reviews " + root, problem{}
 }

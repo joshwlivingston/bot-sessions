@@ -53,8 +53,9 @@ func TestStartReportsEveryProblem(t *testing.T) {
 	}
 	runTool = ghSignedOut
 	code, stdout, stderr := runStartCode("12")
+	stderr = withoutRepo(t, stderr)
 	want := "bot-sessions start: gh is signed out; run: gh auth login\n" +
-		"bot-sessions start: roborev does not review this repository; run: roborev init\n"
+		"bot-sessions start: roborev does not review <repo>; run: roborev init\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -80,7 +81,7 @@ func TestRoborevStatusFollowsHooksPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(sub)
-	if status, p := roborevStatus(); status != "reviews this repository" || !p.isZero() {
+	if status, p := roborevStatus(); withoutRepo(t, status) != "reviews <repo>" || !p.isZero() {
 		t.Errorf("roborevStatus() = %q, %q, want it to find the hook in custom-hooks", status, p)
 	}
 }
