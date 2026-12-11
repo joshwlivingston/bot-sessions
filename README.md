@@ -22,26 +22,6 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
-To install a named release, such as the pre-release `v0.2.2-alpha`, pass its tag to the script.
-
-Linux or macOS:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh -s -- v0.2.2-alpha
-```
-
-Windows (PowerShell):
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1))) v0.2.2-alpha
-```
-
-To install a branch or a commit, name it after `@`, such as `@main` or `@a2046e7`:
-
-```sh
-go install github.com/joshwlivingston/bot-sessions@main
-```
-
 Check for tools that are missing or too old for bot-sessions:
 
 ```sh
@@ -73,6 +53,28 @@ bot-sessions start N...
 ```
 
 Run `bot-sessions <command> -h` for a command's usage.
+
+## Install a specific version
+
+To install a named release, such as the pre-release `v0.2.2-alpha`, pass its tag to the script.
+
+Linux or macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh -s -- v0.2.2-alpha
+```
+
+Windows (PowerShell):
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1))) v0.2.2-alpha
+```
+
+To install a branch or a commit, name it after `@`, such as `@main` or `@a2046e7`:
+
+```sh
+go install github.com/joshwlivingston/bot-sessions@main
+```
 
 ## License
 
