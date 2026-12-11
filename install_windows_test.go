@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestInstallReportsLockedBinary(t *testing.T) {
@@ -35,6 +36,68 @@ func TestInstallReportsLockedBinary(t *testing.T) {
 	if !strings.HasPrefix(stderr, prefix) || !strings.HasSuffix(stderr, suffix) {
 		t.Errorf("stderr = %q, want %q, the cause, then %q", stderr, prefix, suffix)
 	}
+}
+
+func TestInstallReplacesRunningBinary(t *testing.T) {
+	// PowerShell reads brackets in a -Path argument as a wildcard.
+	dir := filepath.Join(t.TempDir(), "[bin]")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := installedBinary(dir)
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, self, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A running process maps its file, as a session does.
+	cmd := exec.Command(bin)
+	cmd.Env = append(os.Environ(), "BOT_SESSIONS_HELPER=sleep")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	srv := releaseServer(t, true)
+	if _, stderr, err := runInstall(t, srv, dir); err != nil {
+		t.Fatalf("install: %v\n%s", err, stderr)
+	}
+	if got, want := readFile(t, bin), stubBinary("v9.9.9"); got != want {
+		t.Errorf("installed binary = %q, want %q", got, want)
+	}
+	if old := movedAside(t, dir); len(old) != 1 {
+		t.Errorf("moved-aside files = %q, want one", old)
+	}
+	if !processAlive(cmd.Process.Pid, time.Time{}) {
+		t.Error("the running process ended during the install")
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Wait()
+	if _, stderr, err := runInstall(t, srv, dir); err != nil {
+		t.Fatalf("second install: %v\n%s", err, stderr)
+	}
+	if old := movedAside(t, dir); len(old) != 0 {
+		t.Errorf("moved-aside files after the process ended = %q, want none", old)
+	}
+}
+
+// movedAside lists the binaries that an install moved aside in dir.
+func movedAside(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "bot-sessions.exe.") && strings.HasSuffix(e.Name(), ".old") {
+			names = append(names, e.Name())
+		}
+	}
+	return names
 }
 
 func TestInstallThroughIexFails(t *testing.T) {

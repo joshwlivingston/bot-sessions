@@ -30,6 +30,37 @@
         Stop-Install "$releases has only pre-releases. To install the newest, $pre, run:`n  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1))) $pre"
     }
 
+    # Windows refuses to overwrite a running exe but lets it be renamed, so
+    # the running binary moves aside. Sessions that run from it keep going.
+    # The .old suffix keeps moved-aside files off PATH lookup. A unique name
+    # lets an install go ahead while an older moved-aside file still runs.
+    function Install-Binary($source, $bin) {
+        $dir = Split-Path -LiteralPath $bin
+        # A file that still runs fails to delete and waits for a later install.
+        foreach ($old in Get-ChildItem -LiteralPath $dir -Filter 'bot-sessions.exe.*.old') {
+            try { Remove-Item -Force -LiteralPath $old.FullName } catch {}
+        }
+        $moved = $null
+        try {
+            if (Test-Path -LiteralPath $bin) {
+                $moved = "$bin.$([IO.Path]::GetRandomFileName()).old"
+                Rename-Item -LiteralPath $bin -NewName (Split-Path -Leaf $moved)
+            }
+            Copy-Item -Force -LiteralPath $source -Destination $bin
+        } catch {
+            $cause = $_.Exception.Message
+            # A failed copy can leave a partial file in the binary's place.
+            if ($moved -and (Test-Path -LiteralPath $moved)) {
+                try {
+                    if (Test-Path -LiteralPath $bin) { Remove-Item -Force -LiteralPath $bin }
+                    Rename-Item -LiteralPath $moved -NewName (Split-Path -Leaf $bin)
+                } catch {}
+            }
+            Stop-Install "could not replace ${bin}: $cause; close any running bot-sessions and run this again"
+        }
+        if ($moved) { try { Remove-Item -Force -LiteralPath $moved } catch {} }
+    }
+
     function Install-BotSessions {
         $releases = $env:BOT_SESSIONS_RELEASES_URL
         if (-not $releases) { $releases = 'https://github.com/joshwlivingston/bot-sessions/releases' }
@@ -94,11 +125,7 @@
             Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath (Join-Path $tmp 'out')
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
             $bin = Join-Path $dir 'bot-sessions.exe'
-            try {
-                Copy-Item -Force (Join-Path $tmp 'out\bot-sessions.exe') $bin
-            } catch {
-                Stop-Install "could not replace ${bin}: $($_.Exception.Message); close any running bot-sessions and run this again"
-            }
+            Install-Binary (Join-Path $tmp 'out\bot-sessions.exe') $bin
             Write-Output "Installed bot-sessions $tag to $bin"
         } finally {
             # A failed cleanup leaves a folder in the temp folder and keeps the install.
