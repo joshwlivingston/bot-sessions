@@ -31,7 +31,7 @@ func init() {
 		name:    "status",
 		summary: "show which open issues are executing, ready or blocked",
 		tools:   []string{"git", "gh"},
-		usage:   "bot-sessions status [-search TEXT] [-md | -watch [-interval DURATION]]",
+		usage:   "bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]]",
 		flags:   func() *flag.FlagSet { return newStatusFlags(new(statusOptions)) },
 		run:     runStatus,
 	})
@@ -49,6 +49,7 @@ func newStatusFlags(opts *statusOptions) *flag.FlagSet {
 	flags.BoolVar(&opts.watch, "watch", false, "keep the view open and refresh it")
 	flags.DurationVar(&opts.interval, "interval", 30*time.Second, "time between refreshes with -watch")
 	flags.StringVar(&opts.filter.search, "search", "", "list only issues whose title contains this text, ignoring case")
+	flags.StringVar(&opts.filter.label, "label", "", "list only issues with this label, ignoring case")
 	return flags
 }
 
@@ -692,13 +693,24 @@ const noOpenIssues = "This repository has no open issues."
 // statusFilter holds the -search and -label flags. An empty field matches
 // every issue.
 type statusFilter struct {
-	search string
+	search, label string
 }
 
 func (f statusFilter) empty() bool { return f == statusFilter{} }
 
 func (f statusFilter) matches(it *item) bool {
-	return strings.Contains(strings.ToLower(it.Title), strings.ToLower(f.search))
+	if !strings.Contains(strings.ToLower(it.Title), strings.ToLower(f.search)) {
+		return false
+	}
+	if f.label == "" {
+		return true
+	}
+	for _, l := range it.Labels.Nodes {
+		if strings.EqualFold(l.Name, f.label) {
+			return true
+		}
+	}
+	return false
 }
 
 // emptyMessage explains an empty view. With a filter, the repository may
@@ -707,7 +719,13 @@ func emptyMessage(f statusFilter) string {
 	if f.empty() {
 		return noOpenIssues
 	}
-	return fmt.Sprintf("No open issue has a title that contains %q.", f.search)
+	switch {
+	case f.label == "":
+		return fmt.Sprintf("No open issue has a title that contains %q.", f.search)
+	case f.search == "":
+		return fmt.Sprintf("No open issue has the label %q.", f.label)
+	}
+	return fmt.Sprintf("No open issue has the label %q and a title that contains %q.", f.label, f.search)
 }
 
 // filtered lists the issues that match f, and every parent. Parents stay
