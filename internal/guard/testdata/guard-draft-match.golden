@@ -1,4 +1,0 @@
-Action: gh issue comment
-Repository: unknown; gh picks it from the folder <dir>
-Number: #4
-Body (from body.md): matches the draft shown in chat before your last message
