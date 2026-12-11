@@ -399,6 +399,79 @@ func TestStatusSearchNoMatch(t *testing.T) {
 	}
 }
 
+func setLabelRepo(t *testing.T) {
+	newRepo(t)
+	setRepo(t, []ghIssue{
+		issue(1, labeled("bug")),
+		// #2 matches, and its blocker #3 doesn't.
+		issue(2, labeled("Bug"), blockedBy(ref(3, "OPEN"))),
+		issue(3, labeled("feat")),
+		// A label that only contains the name doesn't match.
+		issue(4, labeled("bugfix")),
+		// #6 is the only executing issue, and it doesn't match.
+		issue(6, labeled("docs")),
+		// The parent doesn't match, and only one of its sub-issues does.
+		issue(10, labeled("feat"), subIssues(ref(11, "OPEN"), ref(12, "OPEN"))),
+		issue(11, labeled("docs", "BUG"), parentOf(10)),
+		issue(12, parentOf(10)),
+		// The parent matches, and none of its sub-issues do.
+		issue(20, labeled("bug"), subIssues(ref(21, "OPEN"), ref(22, "OPEN"))),
+		issue(21, parentOf(20)),
+		issue(22, labeled("feat"), parentOf(20)),
+	}, []ghPR{{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}}})
+}
+
+func TestStatusLabel(t *testing.T) {
+	setLabelRepo(t)
+	assertGolden(t, "status-label", runStatusOK(t, "-label", "bug"))
+}
+
+func TestStatusLabelMarkdown(t *testing.T) {
+	setLabelRepo(t)
+	assertGolden(t, "status-label.md", runStatusOK(t, "-label", "bug", "-md"))
+}
+
+func TestStatusLabelWatch(t *testing.T) {
+	newRepo(t)
+	setPages(t,
+		repoPage(t, issue(1, labeled("bug")), issue(2, labeled("feat"))),
+		repoPage(t, issue(1, labeled("bug")), issue(2, labeled("feat", "bug")), issue(3, labeled("docs"))))
+	setWatchClock(t, 1)
+	assertGolden(t, "status-label-watch", runStatusOK(t, "-watch", "-label", "bug"))
+}
+
+func TestStatusLabelAndSearch(t *testing.T) {
+	newRepo(t)
+	setRepo(t, []ghIssue{
+		issue(1, titled("Prune old worktrees"), labeled("bug")),
+		// #2 has only the label, and #3 has only the title.
+		issue(2, titled("Fix the guard"), labeled("bug")),
+		issue(3, titled("Prune closed sessions"), labeled("feat")),
+		issue(4, titled("PRUNE asks first"), labeled("BUG")),
+	}, nil)
+	assertGolden(t, "status-label-search", runStatusOK(t, "-label", "bug", "-search", "prune"))
+}
+
+func TestStatusLabelNoMatch(t *testing.T) {
+	cases := []struct {
+		flags []string
+		want  string
+	}{
+		{[]string{"-label", "zzz"}, "No open issue has the label \"zzz\".\n"},
+		{[]string{"-label", "bug", "-search", "zzz"}, "No open issue has the label \"bug\" and a title that contains \"zzz\".\n"},
+	}
+	for _, c := range cases {
+		for _, args := range [][]string{nil, {"-md"}, {"-watch"}} {
+			newRepo(t)
+			setPages(t, repoPage(t, issue(1, titled("Prune old worktrees"), labeled("bug"))))
+			setWatchClock(t, 0)
+			if got := runStatusOK(t, append(args, c.flags...)...); !strings.HasSuffix(got, c.want) {
+				t.Errorf("status %v %v output = %q, want it to end with %q", args, c.flags, got, c.want)
+			}
+		}
+	}
+}
+
 func TestStatusNoOpenIssues(t *testing.T) {
 	newRepo(t)
 	setPages(t, repoPage(t))
@@ -770,7 +843,7 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 	}
 	setWatchClock(t, 1)
 	var stdout, stderr bytes.Buffer
-	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, ""); code != 0 {
+	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	want := spun + clearScreen + "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\n" +
@@ -800,7 +873,7 @@ func TestStatusWatchStopsWithoutWaitingForAHungRefresh(t *testing.T) {
 	}
 	setWatchClock(t, 1)
 	code := make(chan int, 1)
-	go func() { code <- watchStatus(ctx, io.Discard, io.Discard, 30*time.Second, "") }()
+	go func() { code <- watchStatus(ctx, io.Discard, io.Discard, 30*time.Second, statusFilter{}) }()
 	select {
 	case c := <-code:
 		if c != 0 {
@@ -824,7 +897,7 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringFirstFetch(t *testing.T) {
 	}
 	setWatchClock(t, 0)
 	var stdout, stderr bytes.Buffer
-	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, ""); code != 0 {
+	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	if stdout.String() != spun || stderr.Len() != 0 {
