@@ -37,7 +37,7 @@ func init() {
 	})
 }
 
-const statusUsage = "bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]] [N...]"
+const statusUsage = "bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]] [-expand] [N...]"
 
 type statusOptions struct {
 	md, watch bool
@@ -52,6 +52,7 @@ func newStatusFlags(opts *statusOptions) *flag.FlagSet {
 	flags.DurationVar(&opts.interval, "interval", 30*time.Second, "time between refreshes with -watch")
 	flags.StringVar(&opts.filter.search, "search", "", "list only issues whose title contains this text, ignoring case")
 	flags.StringVar(&opts.filter.label, "label", "", "list only issues with this label, ignoring case")
+	flags.BoolVar(&opts.filter.expand, "expand", false, "with issue numbers, also list each named parent's open sub-issues, at every level")
 	return flags
 }
 
@@ -76,6 +77,10 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 			seen[n] = true
 			opts.filter.numbers = append(opts.filter.numbers, n)
 		}
+	}
+	if opts.filter.expand && len(opts.filter.numbers) == 0 {
+		fmt.Fprintln(stderr, "bot-sessions status: -expand needs issue numbers")
+		return 2
 	}
 	intervalSet := false
 	flags.Visit(func(f *flag.Flag) { intervalSet = intervalSet || f.Name == "interval" })
@@ -761,6 +766,7 @@ const noOpenIssues = "This repository has no open issues."
 type statusFilter struct {
 	search, label string
 	numbers       []int
+	expand        bool
 }
 
 func (f statusFilter) empty() bool {
@@ -768,9 +774,23 @@ func (f statusFilter) empty() bool {
 }
 
 // named reports whether the issue is one of the numbers, or whether the
-// filter lacks numbers.
-func (f statusFilter) named(it *item) bool {
-	return len(f.numbers) == 0 || slices.Contains(f.numbers, it.Number)
+// filter lacks numbers. With expand, an issue under a named open parent at
+// any level counts as named.
+func (f statusFilter) named(it *item, byNum map[int]*item) bool {
+	if len(f.numbers) == 0 || slices.Contains(f.numbers, it.Number) {
+		return true
+	}
+	if !f.expand {
+		return false
+	}
+	visited := map[int]bool{it.Number: true}
+	for p := byNum[it.parentNumber]; p != nil && !visited[p.Number]; p = byNum[p.parentNumber] {
+		if slices.Contains(f.numbers, p.Number) {
+			return true
+		}
+		visited[p.Number] = true
+	}
+	return false
 }
 
 func (f statusFilter) matches(it *item) bool {
@@ -818,11 +838,11 @@ func filtered(items []*item, f statusFilter) []*item {
 	if f.empty() {
 		return items
 	}
-	matches := func(it *item) bool { return f.named(it) && f.matches(it) }
 	byNum := map[int]*item{}
 	for _, it := range items {
 		byNum[it.Number] = it
 	}
+	matches := func(it *item) bool { return f.named(it, byNum) && f.matches(it) }
 	var kept []*item
 	for _, it := range items {
 		switch {

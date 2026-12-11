@@ -834,6 +834,21 @@ func TestStatusNumbersLabelAndSearch(t *testing.T) {
 	assertGolden(t, "status-numbers-label-search", runStatusOK(t, "-label", "bug", "-search", "prune", "1", "6", "10", "21"))
 }
 
+func TestStatusNumbersExpand(t *testing.T) {
+	setNumbersRepo(t)
+	assertGolden(t, "status-numbers-expand", runStatusOK(t, "-expand", "1", "6", "10", "21"))
+}
+
+func TestStatusNumbersExpandMarkdown(t *testing.T) {
+	setNumbersRepo(t)
+	assertGolden(t, "status-numbers-expand.md", runStatusOK(t, "-md", "-expand", "1", "6", "10", "21"))
+}
+
+func TestStatusNumbersExpandSearch(t *testing.T) {
+	setNumbersRepo(t)
+	assertGolden(t, "status-numbers-expand-search", runStatusOK(t, "-expand", "-search", "issue 10", "10"))
+}
+
 func TestStatusNumbersWatch(t *testing.T) {
 	newRepo(t)
 	setPages(t,
@@ -881,6 +896,7 @@ func TestStatusArgumentErrors(t *testing.T) {
 		{[]string{"x"}, "bot-sessions status: \"x\" is not an issue number\n"},
 		{[]string{"0"}, "bot-sessions status: \"0\" is not an issue number\n"},
 		{[]string{"142", "-md"}, "bot-sessions status: put -md before the numbers\n" + statusUsage + "\n"},
+		{[]string{"-expand"}, "bot-sessions status: -expand needs issue numbers\n"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -897,6 +913,13 @@ func TestStatusArgumentErrors(t *testing.T) {
 		newRepo(t)
 		setRepo(t, []ghIssue{issue(142)}, nil)
 		if got, want := runStatusOK(t, "-md", "142"), "## Ready now\n\n- #142 Issue 142 (unplanned)\n"; got != want {
+			t.Errorf("output = %q, want %q", got, want)
+		}
+	})
+	t.Run("-expand 10", func(t *testing.T) {
+		newRepo(t)
+		setRepo(t, []ghIssue{issue(10)}, nil)
+		if got, want := runStatusOK(t, "-expand", "10"), "Ready now\n  #10  unplanned  Issue 10\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
 	})

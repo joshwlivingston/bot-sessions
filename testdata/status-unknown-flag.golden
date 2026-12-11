@@ -1,9 +1,11 @@
 flag provided but not defined: -x
-usage: bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]] [N...]
+usage: bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]] [-expand] [N...]
 
 show which open issues are executing, ready or blocked
 
 flags:
+  -expand
+    	with issue numbers, also list each named parent's open sub-issues, at every level
   -interval duration
     	time between refreshes with -watch (default 30s)
   -label string
