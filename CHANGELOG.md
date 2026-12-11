@@ -4,7 +4,7 @@
 
 ### Features
 
-- Approve several GitHub writes in one prompt ([#150](https://github.com/joshwlivingston/bot-sessions/issues/150)).
+- One `approve` reply in chat covers every GitHub write that the draft shows, and each write runs once without a prompt ([#150](https://github.com/joshwlivingston/bot-sessions/issues/150)).
 
 ## v0.2.1-alpha
 
