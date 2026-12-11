@@ -41,3 +41,7 @@ func killTree(pid int, started time.Time) error {
 	}
 	return waitDead(pid, started)
 }
+
+// processesIn returns nil, because git removes a worktree that a process
+// works in on Linux and macOS.
+func processesIn(dir string) []process { return nil }
