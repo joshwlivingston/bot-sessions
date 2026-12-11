@@ -4,7 +4,7 @@
 
 ### Features
 
-- One `approve` reply in chat covers each issue, comment and pull request write that the draft shows in full, and each one runs once without a prompt ([#150](https://github.com/joshwlivingston/bot-sessions/issues/150)).
+- One `approve` reply in chat runs several issue, comment and pull request writes without a prompt ([#150](https://github.com/joshwlivingston/bot-sessions/issues/150)).
 
 ## v0.2.1-alpha
 
