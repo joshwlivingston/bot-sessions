@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.2-alpha
+
+### Features
+
+- One `approve` reply in chat runs several issue, comment and pull request writes without an additional prompt ([#150](https://github.com/joshwlivingston/bot-sessions/issues/150)).
+
 ## v0.2.1-alpha
 
 ### Fixes
