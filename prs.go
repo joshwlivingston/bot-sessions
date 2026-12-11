@@ -9,6 +9,7 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // fetchNumbers asks GitHub which of the numbers name pull requests, and
@@ -40,6 +41,49 @@ var fetchNumbers = func(root, remote string, numbers []int) (map[int][]int, erro
 		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return nil, perr
+}
+
+// fetchChanged asks GitHub when each issue last changed. Tests replace it.
+var fetchChanged = func(root, remote string, issues []int) (map[int]time.Time, error) {
+	var fields strings.Builder
+	for _, n := range issues {
+		fmt.Fprintf(&fields, " n%d: issue(number: %d) { %s }", n, n, changeFields)
+	}
+	query := `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {` + fields.String() + ` } }`
+	cmd, err := ghAPI(context.Background(), root, remote, "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query="+query)
+	if err != nil {
+		return nil, err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, errors.New("gh is not installed or not on PATH")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return parseChanged(out, issues)
+}
+
+func parseChanged(out []byte, issues []int) (map[int]time.Time, error) {
+	var resp struct {
+		Data struct {
+			Repository map[string]*changeTimes `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("reading the gh api graphql output: %v", err)
+	}
+	changed := map[int]time.Time{}
+	for _, n := range issues {
+		c := resp.Data.Repository[fmt.Sprintf("n%d", n)]
+		if c == nil {
+			return nil, fmt.Errorf("the gh api graphql output lacks #%d", n)
+		}
+		changed[n] = c.changed()
+	}
+	return changed, nil
 }
 
 func parseNumbers(out []byte, numbers []int) (map[int][]int, error) {

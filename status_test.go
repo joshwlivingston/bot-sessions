@@ -230,6 +230,7 @@ func statusLine(t *testing.T, out string, n int) string {
 func TestStatusStates(t *testing.T) {
 	dir := newRepo(t)
 	writeNested(t, filepath.Join(dir, "plans", "4.md"), "plan\n")
+	planSavedAt(t, dir, 7, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	fixture, err := os.ReadFile(filepath.Join(testdataDir, "status-states.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -237,8 +238,51 @@ func TestStatusStates(t *testing.T) {
 	setPages(t, fixture)
 	out := runStatusOK(t)
 	assertGolden(t, "status-states", out)
-	for _, n := range []int{2, 3, 4, 5} {
+	for _, n := range []int{2, 3, 4, 5, 7} {
 		statusLine(t, out, n)
+	}
+}
+
+func TestStatusStalePlan(t *testing.T) {
+	saved := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	before, after := saved.Add(-time.Hour), saved.Add(time.Hour)
+	tests := []struct {
+		name    string
+		changes changeTimes
+		want    string
+	}{
+		{"every change before the plan", changed(before, &before, &before), "#2 planned Issue 2"},
+		{"updatedAt after the plan", changed(after, &before, &before), "#2 stale plan Issue 2"},
+		{"lastEditedAt after the plan", changed(before, &after, &before), "#2 stale plan Issue 2"},
+		{"timeline after the plan", changed(before, &before, &after), "#2 stale plan Issue 2"},
+		{"only updatedAt, before the plan", changed(before, nil, nil), "#2 planned Issue 2"},
+		{"only updatedAt, after the plan", changed(after, nil, nil), "#2 stale plan Issue 2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			planSavedAt(t, dir, 2, saved)
+			setRepo(t, []ghIssue{issue(2, func(is *ghIssue) { is.changeTimes = tt.changes })}, nil)
+			if got := statusLine(t, runStatusOK(t), 2); got != tt.want {
+				t.Errorf("row = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func changed(updated time.Time, edited, timeline *time.Time) changeTimes {
+	c := changeTimes{UpdatedAt: updated, LastEditedAt: edited}
+	c.Timeline.UpdatedAt = timeline
+	return c
+}
+
+// planSavedAt writes the plan file for issue n in dir and sets its time.
+func planSavedAt(t *testing.T, dir string, n int, saved time.Time) {
+	t.Helper()
+	path := filepath.Join(dir, "plans", strconv.Itoa(n)+".md")
+	writeNested(t, path, "plan\n")
+	if err := os.Chtimes(path, saved, saved); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -670,7 +714,9 @@ func TestStatusUnknownFlag(t *testing.T) {
 }
 
 func setGroupsRepo(t *testing.T) {
-	newRepo(t)
+	dir := newRepo(t)
+	saved := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	planSavedAt(t, dir, 7, saved)
 	setRepo(t, []ghIssue{
 		// A chain: #1, then #2, then #3.
 		issue(1, labeled("bug", "docs")),
@@ -681,6 +727,8 @@ func setGroupsRepo(t *testing.T) {
 		// #5 is blocked only by executing #6.
 		issue(5, blockedBy(ref(6, "OPEN"))),
 		issue(6, labeled("bug")),
+		// #7 changed after its plan was saved.
+		issue(7, func(is *ghIssue) { is.UpdatedAt = saved.Add(time.Hour) }),
 		// The parent's blocker #1 blocks both sub-issues.
 		issue(10, blockedBy(ref(1, "OPEN")), subIssues(ref(11, "OPEN"), ref(12, "OPEN"), ref(13, "CLOSED"))),
 		issue(11, parentOf(10)),

@@ -234,16 +234,19 @@ func status(ctx context.Context) ([]*item, error) {
 	if err != nil {
 		return nil, err
 	}
-	planned := func(n int) bool {
+	planSaved := func(n int) (time.Time, bool) {
 		name := strings.ReplaceAll(cfg.PlanFile, "{n}", strconv.Itoa(n))
-		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(name)))
-		return err == nil
+		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			return time.Time{}, false
+		}
+		return info.ModTime(), true
 	}
 	sessions, err := executeSessions(worktrees, cfg.ExecutePrompt)
 	if err != nil {
 		return nil, err
 	}
-	return classify(repo, planned, sessions), nil
+	return classify(repo, planSaved, sessions), nil
 }
 
 // worktreePaths lists the repository's worktrees, the main one first. The
@@ -332,6 +335,31 @@ type ghIssue struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
+	changeTimes
+}
+
+// changeTimes are the GitHub fields that together tell when an issue last
+// changed. updatedAt misses labels, blockers, the parent and sub-issues,
+// which show up only as timeline events.
+type changeTimes struct {
+	UpdatedAt    time.Time  `json:"updatedAt"`
+	LastEditedAt *time.Time `json:"lastEditedAt"`
+	Timeline     struct {
+		UpdatedAt *time.Time `json:"updatedAt"`
+	} `json:"timelineItems"`
+}
+
+// changed returns when the issue last changed.
+func (c changeTimes) changed() time.Time {
+	latest := c.UpdatedAt
+	later := func(t *time.Time) {
+		if t != nil && t.After(latest) {
+			latest = *t
+		}
+	}
+	later(c.LastEditedAt)
+	later(c.Timeline.UpdatedAt)
+	return latest
 }
 
 type ghPR struct {
@@ -365,13 +393,15 @@ type repoResponse struct {
 
 const refFields = `number state repository { nameWithOwner }`
 
+const changeFields = `updatedAt lastEditedAt timelineItems(last: 1) { updatedAt }`
+
 const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     issues(states: OPEN, first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title
+        number title ` + changeFields + `
         parent { ` + refFields + ` }
         blockedBy(first: 50) { nodes { ` + refFields + ` } }
         subIssues(first: 100) { nodes { ` + refFields + ` } }
@@ -547,6 +577,7 @@ const (
 	stateExecuting = "executing"
 	stateBlocked   = "blocked"
 	statePlanned   = "planned"
+	stateStale     = "stale plan"
 	stateUnplanned = "unplanned"
 )
 
@@ -573,7 +604,9 @@ type item struct {
 	hiddenSubs int
 }
 
-func classify(repo repoData, planned func(int) bool, sessions map[int]bool) []*item {
+// classify sorts the issues into states. planSaved returns when the issue's
+// plan file was last saved, and false when the file is missing.
+func classify(repo repoData, planSaved func(int) (time.Time, bool), sessions map[int]bool) []*item {
 	open := map[int]*ghIssue{}
 	for i := range repo.issues {
 		open[repo.issues[i].Number] = &repo.issues[i]
@@ -602,12 +635,15 @@ func classify(repo repoData, planned func(int) bool, sessions map[int]bool) []*i
 			}
 		}
 		it.parent = len(it.subs) > 0
+		saved, planned := planSaved(is.Number)
 		switch {
 		case it.pr != 0 || it.session:
 			it.state = stateExecuting
 		case len(it.blockers) > 0 || it.parent:
 			it.state = stateBlocked
-		case planned(is.Number):
+		case planned && saved.Before(is.changed()):
+			it.state = stateStale
+		case planned:
 			it.state = statePlanned
 		default:
 			it.state = stateUnplanned

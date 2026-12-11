@@ -1,4 +1,5 @@
-AGENTS.md:72: the plan file path "plans/N.md" differs from planFile "docs/plans/{n}.md" in .bot-sessions.json; run bot-sessions sync
-AGENTS.md:75: the plan file path "plans/N.md" differs from planFile "docs/plans/{n}.md" in .bot-sessions.json; run bot-sessions sync
-AGENTS.md:135: the plan file path "plans/N.md" differs from planFile "docs/plans/{n}.md" in .bot-sessions.json; run bot-sessions sync
-AGENTS.md:150: the plan file path "plans/N.md" differs from planFile "docs/plans/{n}.md" in .bot-sessions.json; run bot-sessions sync
+AGENTS.md:66: the plan file path "plans/N.md" differs from planFile "docs/plans/{n}.md" in .bot-sessions.json; run bot-sessions sync
+AGENTS.md:73: the plan file path "plans/N.md" differs from planFile "docs/plans/{n}.md" in .bot-sessions.json; run bot-sessions sync
+AGENTS.md:76: the plan file path "plans/N.md" differs from planFile "docs/plans/{n}.md" in .bot-sessions.json; run bot-sessions sync
+AGENTS.md:136: the plan file path "plans/N.md" differs from planFile "docs/plans/{n}.md" in .bot-sessions.json; run bot-sessions sync
+AGENTS.md:151: the plan file path "plans/N.md" differs from planFile "docs/plans/{n}.md" in .bot-sessions.json; run bot-sessions sync

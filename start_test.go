@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeStart makes start record each command instead of running it. Every
@@ -17,12 +19,14 @@ import (
 func fakeStart(t *testing.T, system string) *[][]string {
 	t.Helper()
 	var argvs [][]string
-	oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries, oldFetch := goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries, fetchNumbers
+	oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries, oldFetch, oldChanged := goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries, fetchNumbers, fetchChanged
 	t.Cleanup(func() {
-		goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries, fetchNumbers = oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries, oldFetch
+		goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries, fetchNumbers, fetchChanged = oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries, oldFetch, oldChanged
 	})
 	// Every number names an issue.
 	fetchNumbers = func(string, string, []int) (map[int][]int, error) { return map[int][]int{}, nil }
+	// Every issue last changed before its plan was saved.
+	fetchChanged = func(string, string, []int) (map[int]time.Time, error) { return map[int]time.Time{}, nil }
 	pathBinaries = func(name string) []string { return []string{filepath.Join("bin", name)} }
 	selfPath = func() (string, error) { return "bot-sessions", nil }
 	writeRoborevHook(t, ".git/hooks")
@@ -280,6 +284,88 @@ func TestStartLookupFails(t *testing.T) {
 	}
 	if records, err := loadSessions(); err != nil || len(records) != 0 {
 		t.Errorf("records = %+v, %v, want none", records, err)
+	}
+}
+
+// setChanged makes fetchChanged report that every issue last changed at
+// changed, and returns the issues of each call.
+func setChanged(t *testing.T, changed time.Time, err error) *[][]int {
+	t.Helper()
+	var calls [][]int
+	fetchChanged = func(_, _ string, issues []int) (map[int]time.Time, error) {
+		calls = append(calls, issues)
+		m := map[int]time.Time{}
+		for _, n := range issues {
+			m[n] = changed
+		}
+		return m, err
+	}
+	return &calls
+}
+
+func TestStartStalePlan(t *testing.T) {
+	tests := []struct {
+		name      string
+		mode      []string
+		changed   time.Duration
+		want      string
+		wantCalls string
+	}{
+		{"issue changed after the plan", nil, time.Hour, "plan 12", "[[12]]"},
+		{"issue changed before the plan", nil, -time.Hour, "execute 12", "[[12]]"},
+		{"mode execute on a stale plan", []string{"-mode", "execute"}, time.Hour, "execute 12", "[]"},
+		{"mode plan on a current plan", []string{"-mode", "plan"}, -time.Hour, "plan 12", "[]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			newStartRepo(t)
+			argvs := fakeStart(t, "windows")
+			calls := setChanged(t, time.Now().Add(tt.changed), nil)
+			if code, _, stderr := runStartCode(append(tt.mode, "12")...); code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if got, want := prompts(*argvs), tt.want; got != want {
+				t.Errorf("prompts = %q, want %q", got, want)
+			}
+			mode := strings.Fields(tt.want)[0]
+			if title := (*argvs)[0][5]; !strings.HasSuffix(title, " ("+mode+")") {
+				t.Errorf("title = %q, want mode %s", title, mode)
+			}
+			if got := fmt.Sprint(*calls); got != tt.wantCalls {
+				t.Errorf("fetchChanged calls = %s, want %s", got, tt.wantCalls)
+			}
+		})
+	}
+}
+
+func TestStartWithoutPlansSkipsChangeLookup(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	calls := setChanged(t, time.Time{}, errors.New("unexpected lookup"))
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("fetchChanged calls = %v, want none", *calls)
+	}
+}
+
+func TestStartChangeLookupFails(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	setChanged(t, time.Time{}, errors.New("gh api graphql: exit status 1: Bad credentials"))
+	code, stdout, stderr := runStartCode("12", "14")
+	if want := "bot-sessions start: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want || stdout != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	if _, err := os.Stat(worktreeOf(t, 12)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("worktree for #12: %v, want none", err)
 	}
 }
 
@@ -609,6 +695,20 @@ func TestStartAll(t *testing.T) {
 	want := "started " + repo + "/12 (execute): execute 12\nstarted " + repo + "/14 (plan): plan 14\nstarted " + repo + "/17 (plan): plan 17\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestStartAllStalePlan(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	changed := time.Now().Add(time.Hour)
+	setRepo(t, []ghIssue{issue(12, func(is *ghIssue) { is.UpdatedAt = changed }), issue(14)}, nil)
+	setChanged(t, changed, nil)
+	if code, _, stderr := runStartCode("-all"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 12, plan 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }
 
