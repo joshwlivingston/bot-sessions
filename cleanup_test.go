@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -157,6 +158,29 @@ func TestCloseSessionWaitsForReviews(t *testing.T) {
 	}
 	if records, err := loadSessions(); err != nil || len(records) != 0 {
 		t.Errorf("records = %+v, %v, want none", records, err)
+	}
+}
+
+func TestCloseSessionWaitsForReviewThatWorksInTheWorktree(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("git removes a worktree that a process works in outside Windows")
+	}
+	wt := startedSession(t)
+	_, reviewEnds := runIn(t, wt)
+	jobs := []reviewJob{{ID: 7, Status: "running", WorktreePath: wt}}
+	fakeReviews(t, &jobs, nil, func([]int) {
+		reviewEnds()
+		jobs[0].Status = "done"
+	})
+	removed, stdout, err := closeStarted(t, wt)
+	if err != nil || !removed {
+		t.Fatalf("closeSession = %v, %v, want true", removed, err)
+	}
+	if want := "waiting for roborev review 7 in " + wt + "\nremoved " + wt + "\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if _, err := os.Stat(wt); err == nil {
+		t.Error("the worktree stays")
 	}
 }
 

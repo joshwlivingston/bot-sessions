@@ -80,6 +80,11 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		}
 	}
 	if exists {
+		// A review's processes work in the worktree until it finishes.
+		if err := awaitReviews(root, rec.Worktree, stdout); err != nil {
+			release(rec.Worktree)
+			return false, err
+		}
 		// A program found now leaves the session running.
 		if err := checkUnused(rec); err != nil {
 			return false, err
