@@ -1,11 +1,15 @@
 # Installs the newest bot-sessions release on Windows.
 # Usage: irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
-# To install a named release, such as a pre-release, set BOT_SESSIONS_VERSION:
-#   $env:BOT_SESSIONS_VERSION='v0.1.0-alpha'; irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
+# To install a named release, such as a pre-release, pass its tag:
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1))) v0.1.0-alpha
 
 # The script block keeps settings, variables and functions out of the
-# caller's session, because iex runs the script in that session.
+# caller's session, because iex runs the script in that session. The param
+# block sits inside the script block because at the top of the script it would
+# overwrite a $Version variable in the caller's session under iex.
 & {
+    param([string]$Version)
+
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
 
@@ -23,7 +27,7 @@
         }
         if ($feed -notmatch '/releases/tag/([^"/]+)"') { Stop-Install "no release found at $releases" }
         $pre = $Matches[1]
-        Stop-Install "$releases has only pre-releases. To install the newest, $pre, run:`n  `$env:BOT_SESSIONS_VERSION='$pre'; irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex"
+        Stop-Install "$releases has only pre-releases. To install the newest, $pre, run:`n  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1))) $pre"
     }
 
     function Install-BotSessions {
@@ -43,7 +47,7 @@
             default { Stop-Install "unsupported architecture: $cpu" }
         }
 
-        $tag = $env:BOT_SESSIONS_VERSION
+        $tag = $Version
         if (-not $tag) {
             # GitHub redirects <releases>/latest to <releases>/tag/<tag>.
             try {
@@ -142,4 +146,4 @@
         # The setting is process-wide and would otherwise outlast the script under iex.
         [Net.ServicePointManager]::SecurityProtocol = $protocols
     }
-}
+} @args

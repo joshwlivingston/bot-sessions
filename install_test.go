@@ -128,18 +128,28 @@ func releaseArchive(t *testing.T, version string) (string, []byte) {
 	return fmt.Sprintf("bot-sessions_%s_%s_%s.tar.gz", number, runtime.GOOS, runtime.GOARCH), buf.Bytes()
 }
 
-// runInstall runs the install script for this system against srv and
-// installs into dir. extraEnv holds more environment entries as KEY=value.
-func runInstall(t *testing.T, srv *httptest.Server, dir string, extraEnv ...string) (string, string, error) {
-	t.Helper()
+// installCmd is the command that runs the install script for this system
+// against srv, installing into dir and passing args to the script.
+func installCmd(srv *httptest.Server, dir string, args ...string) *exec.Cmd {
 	root := filepath.Dir(testdataDir)
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(root, "install.ps1"))
+		cmd = exec.Command("powershell.exe", append([]string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(root, "install.ps1")}, args...)...)
 	} else {
-		cmd = exec.Command("sh", filepath.Join(root, "install.sh"))
+		cmd = exec.Command("sh", append([]string{filepath.Join(root, "install.sh")}, args...)...)
 	}
-	cmd.Env = append(installEnv(srv, dir), extraEnv...)
+	cmd.Env = installEnv(srv, dir)
+	return cmd
+}
+
+// runInstall runs the install script for this system against srv, installs
+// into dir and passes args to the script.
+func runInstall(t *testing.T, srv *httptest.Server, dir string, args ...string) (string, string, error) {
+	t.Helper()
+	return runCmd(installCmd(srv, dir, args...))
+}
+
+func runCmd(cmd *exec.Cmd) (string, string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -185,7 +195,7 @@ func TestInstall(t *testing.T) {
 
 func TestInstallNamedTag(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "bin")
-	stdout, stderr, err := runInstall(t, releaseServer(t, true), dir, "BOT_SESSIONS_VERSION=v10.0.0-beta")
+	stdout, stderr, err := runInstall(t, releaseServer(t, true), dir, "v10.0.0-beta")
 	stdout = strings.ReplaceAll(stdout, "\r\n", "\n")
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, stderr)
@@ -197,6 +207,56 @@ func TestInstallNamedTag(t *testing.T) {
 	want := fmt.Sprintf("Downloading bot-sessions v10.0.0-beta for %s/%s\nInstalled bot-sessions v10.0.0-beta to %s\n", runtime.GOOS, runtime.GOARCH, bin)
 	if !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	}
+}
+
+func TestInstallIgnoresVersionVariable(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "bin")
+	cmd := installCmd(releaseServer(t, true), dir)
+	cmd.Env = append(cmd.Env, "BOT_SESSIONS_VERSION=v10.0.0-beta")
+	if _, stderr, err := runCmd(cmd); err != nil {
+		t.Fatalf("install failed: %v\n%s", err, stderr)
+	}
+	if got, want := readFile(t, installedBinary(dir)), stubBinary("v9.9.9"); got != want {
+		t.Errorf("installed binary = %q, want %q", got, want)
+	}
+}
+
+// TestInstallNamedTagThenNewest runs the documented named-release command and
+// then the newest-release command in one shell, with the local script in place
+// of the URL.
+func TestInstallNamedTagThenNewest(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "bin")
+	root := filepath.Dir(testdataDir)
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		script := strings.ReplaceAll(filepath.Join(root, "install.ps1"), "'", "''")
+		cmd = exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+			fmt.Sprintf("& ([scriptblock]::Create((Get-Content -Raw '%[1]s'))) v10.0.0-beta; Get-Content -Raw '%[1]s' | iex", script))
+	} else {
+		cmd = exec.Command("sh", "-c", `sh -s -- v10.0.0-beta < "$0" && sh < "$0"`, filepath.Join(root, "install.sh"))
+	}
+	cmd.Env = installEnv(releaseServer(t, true), dir)
+	stdout, stderr, err := runCmd(cmd)
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, stderr)
+	}
+	bin := installedBinary(dir)
+	if got, want := readFile(t, bin), stubBinary("v9.9.9"); got != want {
+		t.Errorf("installed binary = %q, want %q", got, want)
+	}
+	var installs []string
+	for _, line := range strings.Split(strings.ReplaceAll(stdout, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(line, "Installed ") {
+			installs = append(installs, line)
+		}
+	}
+	want := []string{
+		"Installed bot-sessions v10.0.0-beta to " + bin,
+		"Installed bot-sessions v9.9.9 to " + bin,
+	}
+	if strings.Join(installs, "\n") != strings.Join(want, "\n") {
+		t.Errorf("installs = %q, want %q", installs, want)
 	}
 }
 
@@ -231,9 +291,9 @@ func TestInstallWithoutRelease(t *testing.T) {
 
 func TestInstallOnlyPreReleases(t *testing.T) {
 	feed := releaseFeed("v9.9.9-beta", "v9.9.8-alpha")
-	command := "curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | BOT_SESSIONS_VERSION=v9.9.9-beta sh"
+	command := "curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh -s -- v9.9.9-beta"
 	if runtime.GOOS == "windows" {
-		command = "$env:BOT_SESSIONS_VERSION='v9.9.9-beta'; irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex"
+		command = "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1))) v9.9.9-beta"
 	}
 	for _, feed := range []string{feed, strings.ReplaceAll(feed, "\n", "")} {
 		srv := preReleaseServer(t, feed)
