@@ -516,10 +516,15 @@ func plannedSessions(root string, cfg Config, issues []int, mode string) ([]sess
 			planned: ok,
 			name:    fmt.Sprintf("%s/%s (%s)", repo, num, m),
 			prompt:  strings.ReplaceAll(prompt, "{n}", num),
-			dir:     filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+num),
+			dir:     sessionDir(root, n),
 		})
 	}
 	return sessions, nil
+}
+
+// sessionDir is the worktree that start opens for issue n.
+func sessionDir(root string, n int) string {
+	return filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+strconv.Itoa(n))
 }
 
 // claudeArgs uses --remote-control=name because the flag's value is optional

@@ -207,6 +207,34 @@ func TestContinueSkipsExecuteAndClosingSessions(t *testing.T) {
 	}
 }
 
+func TestContinueSkipsPlanSessionElsewhere(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	elsewhere := t.TempDir()
+	addRecord(t, sessionRecord{Issue: 12, Mode: "plan", Worktree: elsewhere})
+	code, stdout, stderr := runContinueCode("-all")
+	want := "#12's plan session runs in " + elsewhere + " instead of " + worktreeOf(t, 12) + "; end it, then run bot-sessions start 12\nno plan session is ready to continue\n"
+	if code != 0 || stdout != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+}
+
+func TestContinueMissingConfig(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "windows")
+	calls := setPRs(t, nil, errors.New("unexpected lookup"))
+	code, stdout, stderr := runContinueCode("20")
+	if want := "bot-sessions continue: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want || stdout != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("lookups = %v, want none", *calls)
+	}
+}
+
 func TestContinueKeepsPlanSession(t *testing.T) {
 	tests := []struct {
 		name    string

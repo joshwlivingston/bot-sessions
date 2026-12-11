@@ -87,7 +87,8 @@ func runContinue(args []string, stdout, stderr io.Writer) int {
 // continueIssues resolves numbers to issues. A recorded number is an issue,
 // because issues and pull requests share one sequence of numbers. Every other
 // number goes to GitHub. When that lookup fails, the recorded issues are
-// returned with lookupErr, so they still continue.
+// returned with lookupErr, so they still continue. A missing config is err,
+// because continueSessions needs it too.
 func continueIssues(numbers []int, stdout io.Writer) (issues []int, lookupErr, err error) {
 	records, err := loadSessions()
 	if err != nil {
@@ -101,15 +102,11 @@ func continueIssues(numbers []int, stdout io.Writer) (issues []int, lookupErr, e
 			lookup = append(lookup, n)
 		}
 	}
-	var root, remote string
-	if len(lookup) > 0 {
-		var cfg Config
-		root, cfg, lookupErr = startRoot()
-		remote = cfg.UpstreamRemote
+	root, cfg, err := startRoot()
+	if err != nil {
+		return nil, nil, err
 	}
-	if lookupErr == nil {
-		issues, lookupErr = expandPRs(root, remote, numbers, lookup, stdout)
-	}
+	issues, lookupErr = expandPRs(root, cfg.UpstreamRemote, numbers, lookup, stdout)
 	if lookupErr != nil {
 		// Without a lookup, expandPRs only drops repeated issues.
 		issues, _ = expandPRs("", "", recorded, nil, io.Discard)
@@ -132,16 +129,27 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 	}
 	isCandidate := func(r sessionRecord) bool { return r.Mode == "plan" && !r.closing() }
 	var candidates []int
+	add := func(r sessionRecord) {
+		if slices.Contains(candidates, r.Issue) {
+			return
+		}
+		// start replaces only a plan session in the issue's own worktree.
+		if dir := sessionDir(root, r.Issue); !samePath(r.Worktree, dir) {
+			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run bot-sessions start %d\n", r.Issue, r.Worktree, dir, r.Issue)
+			return
+		}
+		candidates = append(candidates, r.Issue)
+	}
 	if all {
 		for _, r := range records {
-			if isCandidate(r) && !slices.Contains(candidates, r.Issue) {
-				candidates = append(candidates, r.Issue)
+			if isCandidate(r) {
+				add(r)
 			}
 		}
 	}
 	for _, n := range issues {
-		if slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && isCandidate(r) }) {
-			candidates = append(candidates, n)
+		if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == n && isCandidate(r) }); i >= 0 {
+			add(records[i])
 			continue
 		}
 		switch {
