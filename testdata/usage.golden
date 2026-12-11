@@ -5,6 +5,7 @@ commands:
   add-hook add bot-sessions check to the repository's pre-commit hook
   init     adopt the current Git repository
   check    check the plan paths and the rules block in AGENTS.md
+  continue open an execute session for each plan session whose plan is saved, or for every one with -all
   doctor   check the tools and repository setup that bot-sessions needs, and how to fix them
   end      close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees
   issue    file an issue with its labels, blockers and parent

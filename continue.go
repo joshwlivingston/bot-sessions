@@ -1,0 +1,177 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+func init() {
+	commands = append(commands, command{
+		name:    "continue",
+		summary: "open an execute session for each plan session whose plan is saved, or for every one with -all",
+		tools:   []string{"git", "gh", "roborev", "claude", "wt", "tmux"},
+		usage:   continueSynopsis,
+		notes:   numbersHelp,
+		flags:   func() *flag.FlagSet { return newContinueFlags(new(bool)) },
+		run:     runContinue,
+	})
+}
+
+const continueSynopsis = "bot-sessions continue (-all | N...)"
+
+const continueUsage = "usage: " + continueSynopsis + "\n" + numbersHelp
+
+func newContinueFlags(all *bool) *flag.FlagSet {
+	flags := flag.NewFlagSet("continue", flag.ContinueOnError)
+	flags.BoolVar(all, "all", false, "continue every recorded plan session whose plan is saved")
+	return flags
+}
+
+func runContinue(args []string, stdout, stderr io.Writer) int {
+	var all bool
+	flags := newContinueFlags(&all)
+	if code, ok := parseCommandFlags("continue", flags, args, stdout, stderr); !ok {
+		return code
+	}
+	if all && flags.NArg() > 0 {
+		fmt.Fprintf(stderr, "bot-sessions continue: -all can't be used with numbers\n%s\n", continueUsage)
+		return 2
+	}
+	if !all && flags.NArg() == 0 {
+		fmt.Fprintf(stderr, "bot-sessions continue: name at least one issue or pull request number, or use -all\n%s\n", continueUsage)
+		return 2
+	}
+	var numbers []int
+	for _, a := range flags.Args() {
+		n, err := strconv.Atoi(a)
+		switch {
+		case err != nil && strings.HasPrefix(a, "-"):
+			// The flag package stops at the first number.
+			fmt.Fprintf(stderr, "bot-sessions continue: put %s before the numbers\n%s\n", a, continueUsage)
+			return 2
+		case err != nil || n < 1:
+			fmt.Fprintf(stderr, "bot-sessions continue: %q is not an issue or pull request number\n%s\n", a, continueUsage)
+			return 2
+		}
+		numbers = append(numbers, n)
+	}
+	if !preflight("continue", stderr) {
+		return 1
+	}
+	var issues []int
+	var lookupErr error
+	if !all {
+		var err error
+		if issues, lookupErr, err = continueIssues(numbers, stdout); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
+			return 1
+		}
+	}
+	if all || len(issues) > 0 || lookupErr == nil {
+		if err := continueSessions(issues, all, stdout); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
+			return 1
+		}
+	}
+	if lookupErr != nil {
+		fmt.Fprintf(stderr, "bot-sessions continue: %v\n", lookupErr)
+		return 1
+	}
+	return 0
+}
+
+// continueIssues resolves numbers to issues. A recorded number is an issue,
+// because issues and pull requests share one sequence of numbers. Every other
+// number goes to GitHub. When that lookup fails, the recorded issues are
+// returned with lookupErr, so they still continue.
+func continueIssues(numbers []int, stdout io.Writer) (issues []int, lookupErr, err error) {
+	records, err := loadSessions()
+	if err != nil {
+		return nil, nil, err
+	}
+	var recorded, lookup []int
+	for _, n := range numbers {
+		if slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n }) {
+			recorded = append(recorded, n)
+		} else {
+			lookup = append(lookup, n)
+		}
+	}
+	var root, remote string
+	if len(lookup) > 0 {
+		var cfg Config
+		root, cfg, lookupErr = startRoot()
+		remote = cfg.UpstreamRemote
+	}
+	if lookupErr == nil {
+		issues, lookupErr = expandPRs(root, remote, numbers, lookup, stdout)
+	}
+	if lookupErr != nil {
+		// Without a lookup, expandPRs only drops repeated issues.
+		issues, _ = expandPRs("", "", recorded, nil, io.Discard)
+	}
+	return issues, lookupErr, nil
+}
+
+// continueSessions opens an execute session for each recorded plan session
+// whose plan file is saved and current, among the named issues or, with all,
+// among every recorded plan session. A plan session that another process is
+// closing stays as it is.
+func continueSessions(issues []int, all bool, stdout io.Writer) error {
+	root, cfg, err := startRoot()
+	if err != nil {
+		return err
+	}
+	records, err := loadSessions()
+	if err != nil {
+		return err
+	}
+	isCandidate := func(r sessionRecord) bool { return r.Mode == "plan" && !r.closing() }
+	var candidates []int
+	if all {
+		for _, r := range records {
+			if isCandidate(r) && !slices.Contains(candidates, r.Issue) {
+				candidates = append(candidates, r.Issue)
+			}
+		}
+	}
+	for _, n := range issues {
+		if slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && isCandidate(r) }) {
+			candidates = append(candidates, n)
+			continue
+		}
+		switch {
+		case slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.Mode == "execute" }):
+			fmt.Fprintf(stdout, "#%d has an execute session\n", n)
+		case slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.Mode == "plan" }):
+			fmt.Fprintf(stdout, "#%d's plan session is closing\n", n)
+		default:
+			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
+		}
+	}
+	sessions, err := plannedSessions(root, cfg, candidates, "")
+	if err != nil {
+		return err
+	}
+	var ready []int
+	for _, s := range sessions {
+		switch {
+		case s.mode == "execute":
+			ready = append(ready, s.issue)
+		case !s.planned:
+			fmt.Fprintf(stdout, "#%d is still planning: %s is missing\n", s.issue, strings.ReplaceAll(cfg.PlanFile, "{n}", strconv.Itoa(s.issue)))
+		default:
+			fmt.Fprintf(stdout, "#%d is still planning: its plan is older than the issue's last change\n", s.issue)
+		}
+	}
+	if len(ready) == 0 {
+		fmt.Fprintln(stdout, "no plan session is ready to continue")
+		return nil
+	}
+	// The plans were checked, so execute mode skips a second lookup on GitHub.
+	return start(ready, "execute", stdout)
+}
