@@ -1,0 +1,16 @@
+Action: gh issue close
+Repository: o/r
+Number: #4
+Body:
+Done in #5.
+
+Action: gh api
+Repository: o/r
+Number: #6
+Method: POST
+Endpoint: repos/o/r/issues/6/dependencies/blocked_by
+Field issue_id: 123
+
+Action: gh issue close
+Repository: o/r
+Number: #7

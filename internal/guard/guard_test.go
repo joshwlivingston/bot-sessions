@@ -276,6 +276,7 @@ func TestGuardPromptText(t *testing.T) {
 		{"bot-sessions-issue-expanded", "Bash", `bot-sessions issue -repo $R -title T -body-file body.md`, dir},
 		{"bot-sessions-issue-expanded-help", "Bash", `bot-sessions issue -title $X -help`, dir},
 		{"bot-sessions-issue-bad-flags", "Bash", `bot-sessions issue -title T -body-file body.md -parent x`, dir},
+		{"several-writes", "Bash", `gh issue close 4 --repo o/r --comment "Done in #5." && gh api --method POST repos/o/r/issues/6/dependencies/blocked_by -F issue_id=123 && gh issue close 7 --repo o/r`, dir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, tc.cwd))
@@ -578,6 +579,9 @@ func TestGuardApprovedInChat(t *testing.T) {
 	prDraft := draftOf("Repository: o/r\nBase: main\nTitle: **feat: approve in chat**", body)
 	headDraft := draftOf("Repository: o/r\nBase: main\nHead: feat/x\nTitle: **feat: approve in chat**", body)
 	issueDraft := draftOf("Repository: o/r\nTitle: Fix the guard\nLabels: bug\nBlocked by: #3\nParent: #2", body)
+	const issueA = `bot-sessions issue -repo o/r -title "Fix the guard" -label bug -body-file body.md`
+	const issueB = `bot-sessions issue -repo o/r -title "Document the guard" -label docs -body-file bug.md`
+	twoDraft := assistant("m1", text("Repository: o/r\nTitle: Fix the guard\nLabels: bug\n\n```markdown\n"+body+"\n```\n\nRepository: o/r\nTitle: Document the guard\nLabels: docs\n\n```markdown\n"+bugBody+"\n```"))
 	for _, tc := range []struct {
 		name     string
 		messages []map[string]any
@@ -618,10 +622,20 @@ func TestGuardApprovedInChat(t *testing.T) {
 		{"comment without a body", []map[string]any{draft, typed("approve")}, "gh --repo o/r issue comment 4 --delete-last --yes", "ask"},
 		{"the write twice in one command", []map[string]any{draft, typed("approve")}, comment + " && " + comment, "ask"},
 		{"a retry with other spacing", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", comment))}, strings.Replace(comment, " 4", "  4", 1), "ask"},
+		{"the body inline", []map[string]any{draft, typed("approve")}, "gh --repo o/r issue comment 4 --body '" + body + "'", "allow"},
+		{"a retry with another path to the body file", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", comment))}, strings.Replace(comment, "body.md", "./body.md", 1), "ask"},
+		{"a retry with the body inline", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", comment))}, "gh --repo o/r issue comment 4 --body '" + body + "'", "ask"},
+		{"a retry after the body file is deleted", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", strings.Replace(comment, "body.md", "gone.md", 1)))}, comment, "ask"},
+		{"a retry after the body file changes", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", strings.Replace(comment, "body.md", "bug.md", 1)))}, comment, "ask"},
 		{"a read before the write", []map[string]any{draft, typed("approve"), assistant("m2", toolUse("earlier", "gh api --method GET repos/o/r/issues/4"))}, comment, "allow"},
 		{"label only in the body", []map[string]any{draftOf("Repository: o/r\nTitle: Fix the guard\nBlocked by: #3\nParent: #2", bugBody), typed("approve")}, strings.Replace(issue, "body.md", "bug.md", 1), "ask"},
 		{"base only in the body", []map[string]any{draftOf("Repository: o/r\nTitle: **feat: approve in chat**", bugBody), typed("approve")}, strings.Replace(prCreate, "body.md", "bug.md", 1), "ask"},
 		{"followed by a push", []map[string]any{draft, typed("approve")}, comment + " && git -C " + dir + " push origin x", "ask"},
+		{"the first of two writes with the second in the same message", []map[string]any{twoDraft, typed("approve"), assistant("m2", toolUse("current", issueA), toolUse("next", issueB))}, issueA, "allow"},
+		{"the second of two writes after the first", []map[string]any{twoDraft, typed("approve"), assistant("m2", toolUse("earlier", issueA), toolUse("current", issueB))}, issueB, "allow"},
+		{"two writes in one command", []map[string]any{twoDraft, typed("approve")}, issueA + " && " + issueB, "allow"},
+		{"one write's title with another write's body", []map[string]any{twoDraft, typed("approve")}, strings.Replace(issueA, "body.md", "bug.md", 1), "ask"},
+		{"one of two writes again in a later message", []map[string]any{twoDraft, typed("approve"), assistant("m2", toolUse("earlier", issueA), toolUse("e2", issueB)), assistant("m3", toolUse("current", issueA))}, issueA, "ask"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, _ := runGuardInput(t, approvalInput(t, "PreToolUse", writeJSONL(t, tc.messages...), dir, tc.command))
