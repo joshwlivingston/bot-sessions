@@ -1127,12 +1127,15 @@ func TestStatusReportsMissingGh(t *testing.T) {
 func TestStatusReportsUnreadableVersion(t *testing.T) {
 	newRepo(t)
 	setPages(t)
+	oldGOOS := goos
+	t.Cleanup(func() { goos = oldGOOS })
+	goos = "darwin"
 	runTool = fakeVersionOutput("gh", "gh dev\n", fakeVersions)
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
-	if got, want := stderr.String(), "bot-sessions status: gh --version printed \"gh dev\", which lacks a version number\n"; got != want {
+	if got, want := stderr.String(), "bot-sessions status: gh --version printed \"gh dev\", which lacks a version number; update it with: brew upgrade gh\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
 	if stdout.Len() != 0 {

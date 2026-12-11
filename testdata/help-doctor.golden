@@ -1,3 +1,3 @@
 usage: bot-sessions doctor
 
-report the tools each command needs and how to fix them
+check the tools and repository setup that bot-sessions needs, and how to fix them

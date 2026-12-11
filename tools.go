@@ -30,7 +30,32 @@ type tool struct {
 	system string
 	// status checks an installed tool's setup. It returns a short status for
 	// doctor, or a problem.
-	status func() (string, string)
+	status func() (string, problem)
+}
+
+// problem is a check that failed. fix is a command to run or a page to read,
+// without other words, so doctor can print it on its own line.
+type problem struct {
+	msg string
+	fix string
+	// verb names what fix does in String, such as install or update. The
+	// verb run prints the fix after "run:".
+	verb string
+}
+
+func (p problem) isZero() bool { return p.msg == "" }
+
+// String returns the problem and its fix as one sentence.
+func (p problem) String() string {
+	switch {
+	case p.fix == "":
+		return p.msg
+	case strings.HasPrefix(p.fix, "https://"):
+		return p.msg + "; see " + p.fix
+	case p.verb == "run":
+		return p.msg + "; run: " + p.fix
+	}
+	return p.msg + "; " + p.verb + " it with: " + p.fix
 }
 
 const (
@@ -131,21 +156,16 @@ func (t tool) onThisSystem() bool {
 	return t.system == "" || goos == t.system
 }
 
-// fixFor returns this system's entry in a fix or update map, ending a
-// message that the caller starts.
-func fixFor(m map[string]string, verb string) string {
-	fix, ok := m[goos]
-	if !ok {
-		fix = m["linux"]
+// fixFor returns this system's entry in a fix or update map.
+func fixFor(m map[string]string) string {
+	if fix, ok := m[goos]; ok {
+		return fix
 	}
-	if strings.HasPrefix(fix, "https://") {
-		return "; see " + fix
-	}
-	return "; " + verb + " it with: " + fix
+	return m["linux"]
 }
 
-func (t tool) missing() string {
-	return t.name + " is not installed" + fixFor(t.fix, "install")
+func (t tool) missing() problem {
+	return problem{msg: t.name + " is not installed", fix: fixFor(t.fix), verb: "install"}
 }
 
 var versionPattern = regexp.MustCompile(`\d+(\.\d+)+`)
@@ -187,24 +207,32 @@ func versionAtLeast(have, want []int) bool {
 // versionCheck runs the tool's version command. It returns the output's
 // first line, and a problem when the version is unreadable or older than
 // minVersion.
-func (t tool) versionCheck() (string, string) {
+func (t tool) versionCheck() (string, problem) {
 	out, err := runTool(t.name, t.versionArgs...)
 	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
 	first = strings.TrimSpace(first)
 	command := t.name + " " + strings.Join(t.versionArgs, " ")
 	if err != nil && first == "" {
-		return "", fmt.Sprintf("%s failed: %v", command, err)
+		return "", problem{msg: fmt.Sprintf("%s failed: %v", command, err), fix: fixFor(t.update), verb: "update"}
 	}
 	have, ok := parseVersion(first)
 	if !ok {
-		return first, fmt.Sprintf("%s printed %q, which lacks a version number", command, strings.TrimSpace(out))
+		return first, problem{
+			msg:  fmt.Sprintf("%s printed %q, which lacks a version number", command, strings.TrimSpace(out)),
+			fix:  fixFor(t.update),
+			verb: "update",
+		}
 	}
 	want, _ := parseVersion(t.minVersion)
 	if !versionAtLeast(have, want) {
-		return first, fmt.Sprintf("%s %s is older than %s, the oldest version bot-sessions works with%s",
-			t.name, versionPattern.FindString(first), t.minVersion, fixFor(t.update, "update"))
+		return first, problem{
+			msg: fmt.Sprintf("%s %s is older than %s, the oldest version bot-sessions works with",
+				t.name, versionPattern.FindString(first), t.minVersion),
+			fix:  fixFor(t.update),
+			verb: "update",
+		}
 	}
-	return first, ""
+	return first, problem{}
 }
 
 // toolsFor returns the tools that the named command uses on this system.
@@ -231,18 +259,18 @@ func toolsFor(name string) []tool {
 func preflight(name string, stderr io.Writer) bool {
 	ok := true
 	for _, t := range toolsFor(name) {
-		problem := ""
+		var p problem
 		if _, err := lookPath(t.name); err != nil {
-			problem = t.missing()
+			p = t.missing()
 		} else if t.minVersion != "" {
-			_, problem = t.versionCheck()
+			_, p = t.versionCheck()
 		}
 		// An old tool can lack the commands that status runs.
-		if problem == "" && t.status != nil {
-			_, problem = t.status()
+		if p.isZero() && t.status != nil {
+			_, p = t.status()
 		}
-		if problem != "" {
-			fmt.Fprintf(stderr, "bot-sessions %s: %s\n", name, problem)
+		if !p.isZero() {
+			fmt.Fprintf(stderr, "bot-sessions %s: %s\n", name, p)
 			ok = false
 		}
 	}
@@ -251,30 +279,37 @@ func preflight(name string, stderr io.Writer) bool {
 
 // ghStatus uses gh auth token because it needs no network. The token is
 // never printed.
-func ghStatus() (string, string) {
+func ghStatus() (string, problem) {
 	if _, err := runTool("gh", "auth", "token"); err != nil {
-		return "", "gh is signed out; run: gh auth login"
+		return "", problem{msg: "gh is signed out", fix: "gh auth login", verb: "run"}
 	}
-	return "signed in", ""
+	return "signed in", problem{}
 }
 
 // roborevStatus looks for roborev's post-commit hook. Outside a Git
 // repository there is nothing to review, and the command reports that
 // itself.
-func roborevStatus() (string, string) {
+func roborevStatus() (string, problem) {
 	// The git line already gives the fix.
 	if _, err := lookPath("git"); err != nil {
-		return "repository not checked because git is not installed", ""
+		return "repository not checked because git is not installed", problem{}
 	}
+	// Outside a work tree, as in a bare repository or a .git folder, there
+	// are no files to review.
+	root, err := repoRoot()
+	if err != nil {
+		return "outside a Git repository", problem{}
+	}
+	root = filepath.FromSlash(root)
 	// --git-path follows core.hooksPath and finds the shared hooks from a
 	// worktree. Its path is relative to the working directory.
 	out, err := exec.Command("git", "rev-parse", "--git-path", "hooks").Output()
 	if err != nil {
-		return "outside a Git repository", ""
+		return "outside a Git repository", problem{}
 	}
 	hook, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(out)), "post-commit"))
 	if err != nil || !strings.Contains(string(hook), "roborev") {
-		return "", "roborev does not review this repository; run: roborev init"
+		return "", problem{msg: "roborev does not review " + root, fix: "roborev init", verb: "run"}
 	}
-	return "reviews this repository", ""
+	return "reviews " + root, problem{}
 }
