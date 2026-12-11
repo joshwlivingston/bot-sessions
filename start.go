@@ -486,7 +486,8 @@ func plannedSessions(root string, cfg Config, issues []int, mode string) ([]sess
 		withPlan = append(withPlan, n)
 	}
 	changed := map[int]time.Time{}
-	if len(withPlan) > 0 {
+	// An explicit mode needs nothing from GitHub.
+	if len(withPlan) > 0 && mode == "" {
 		var err error
 		if changed, err = fetchChanged(root, cfg.UpstreamRemote, withPlan); err != nil {
 			return nil, err

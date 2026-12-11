@@ -305,14 +305,16 @@ func setChanged(t *testing.T, changed time.Time, err error) *[][]int {
 
 func TestStartStalePlan(t *testing.T) {
 	tests := []struct {
-		name    string
-		mode    []string
-		changed time.Duration
-		want    string
+		name      string
+		mode      []string
+		changed   time.Duration
+		want      string
+		wantCalls string
 	}{
-		{"issue changed after the plan", nil, time.Hour, "plan 12"},
-		{"issue changed before the plan", nil, -time.Hour, "execute 12"},
-		{"mode execute on a stale plan", []string{"-mode", "execute"}, time.Hour, "execute 12"},
+		{"issue changed after the plan", nil, time.Hour, "plan 12", "[[12]]"},
+		{"issue changed before the plan", nil, -time.Hour, "execute 12", "[[12]]"},
+		{"mode execute on a stale plan", []string{"-mode", "execute"}, time.Hour, "execute 12", "[]"},
+		{"mode plan on a current plan", []string{"-mode", "plan"}, -time.Hour, "plan 12", "[]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -329,8 +331,8 @@ func TestStartStalePlan(t *testing.T) {
 			if title := (*argvs)[0][5]; !strings.HasSuffix(title, " ("+mode+")") {
 				t.Errorf("title = %q, want mode %s", title, mode)
 			}
-			if got := fmt.Sprint(*calls); got != "[[12]]" {
-				t.Errorf("fetchChanged calls = %s, want [[12]]", got)
+			if got := fmt.Sprint(*calls); got != tt.wantCalls {
+				t.Errorf("fetchChanged calls = %s, want %s", got, tt.wantCalls)
 			}
 		})
 	}
