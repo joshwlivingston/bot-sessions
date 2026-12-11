@@ -71,7 +71,7 @@ func TestRoborevStatusFollowsHooksPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(dir, "custom-hooks", "post-commit"), "#!/bin/sh\necho committed\n")
-	if _, problem := roborevStatus(); problem == "" {
+	if _, p := roborevStatus(); p.isZero() {
 		t.Error("roborevStatus accepted a post-commit hook without roborev")
 	}
 	writeRoborevHook(t, filepath.Join(dir, "custom-hooks"))
@@ -80,8 +80,8 @@ func TestRoborevStatusFollowsHooksPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(sub)
-	if status, problem := roborevStatus(); status != "reviews this repository" || problem != "" {
-		t.Errorf("roborevStatus() = %q, %q, want it to find the hook in custom-hooks", status, problem)
+	if status, p := roborevStatus(); status != "reviews this repository" || !p.isZero() {
+		t.Errorf("roborevStatus() = %q, %q, want it to find the hook in custom-hooks", status, p)
 	}
 }
 

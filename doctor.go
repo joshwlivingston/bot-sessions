@@ -131,16 +131,16 @@ type doctorLine struct {
 
 func toolLine(t tool) doctorLine {
 	if _, err := lookPath(t.name); err != nil {
-		return doctorLine{problem: t.missing()}
+		return doctorLine{problem: t.missing().String()}
 	}
 	version := "installed"
 	if t.minVersion != "" {
-		first, problem := t.versionCheck()
-		if problem != "" {
+		first, p := t.versionCheck()
+		if !p.isZero() {
 			if _, ok := parseVersion(first); ok {
-				return doctorLine{status: first + "; ", problem: problem}
+				return doctorLine{status: first + "; ", problem: p.String()}
 			}
-			return doctorLine{problem: problem}
+			return doctorLine{problem: p.String()}
 		}
 		version = first
 	} else if t.versionArgs != nil {
@@ -153,9 +153,9 @@ func toolLine(t tool) doctorLine {
 	if t.status == nil {
 		return doctorLine{status: version}
 	}
-	status, problem := t.status()
-	if problem != "" {
-		return doctorLine{status: version + "; ", problem: problem}
+	status, p := t.status()
+	if !p.isZero() {
+		return doctorLine{status: version + "; ", problem: p.String()}
 	}
 	return doctorLine{status: version + ", " + status}
 }
