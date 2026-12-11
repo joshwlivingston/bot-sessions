@@ -88,8 +88,8 @@ func TestDoctorSkipsGitHubCheckWithoutRules(t *testing.T) {
 	fakeStart(t, "linux")
 	runTool = fakeVersions
 	code, stdout, _ := runDoctorCode(t)
-	if code != 0 || strings.Contains(stdout, "GitHub check") {
-		t.Errorf("exit code = %d, stdout = %q; want 0 and no GitHub check line", code, stdout)
+	if code != 0 || strings.Contains(stdout, "GitHub check") || strings.Contains(stdout, "rules:") {
+		t.Errorf("exit code = %d, stdout = %q; want 0 and neither a GitHub check line nor a rules line", code, stdout)
 	}
 }
 
@@ -110,6 +110,7 @@ func TestDoctorAllTools(t *testing.T) {
 		t.Run(system, func(t *testing.T) {
 			newRepo(t)
 			runInitOK(t)
+			runAddCIAndHookOK(t)
 			fakeStart(t, system)
 			runTool = fakeVersions
 			code, stdout, stderr := runDoctorCode(t)
@@ -196,6 +197,7 @@ func TestDoctorFailedVersionCommand(t *testing.T) {
 func TestDoctorMinimumVersions(t *testing.T) {
 	newRepo(t)
 	runInitOK(t)
+	runAddCIAndHookOK(t)
 	fakeStart(t, "linux")
 	outputs := map[string]string{"tmux": "tmux 3.4\n"}
 	for _, tl := range tools {
@@ -294,5 +296,114 @@ func TestDoctorOneBinary(t *testing.T) {
 	code, stdout, _ := runDoctorCode(t)
 	if code != 0 || strings.Contains(stdout, "binaries on PATH") {
 		t.Errorf("exit code = %d, stdout = %q; want 0 and no warning about binaries", code, stdout)
+	}
+}
+
+func setVersion(t *testing.T, v string) {
+	t.Helper()
+	old := version
+	version = v
+	t.Cleanup(func() { version = old })
+}
+
+func TestDoctorRulesVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name, system, binary, block string
+		code                        int
+		want                        string
+	}{
+		{"same", "linux", "v0.2.2-alpha", "v0.2.2-alpha", 0, "ok   rules: AGENTS.md has the rules from v0.2.2-alpha\n"},
+		{"older block", "linux", "v0.2.2-alpha", "v0.2.1-alpha", 1, "fail rules: AGENTS.md has rules from v0.2.1-alpha, and bot-sessions is v0.2.2-alpha\n     -> bot-sessions sync\n"},
+		{"newer block", "linux", "v0.2.2-alpha", "v0.3.0", 1, "fail rules: AGENTS.md has rules from v0.3.0, and bot-sessions is v0.2.2-alpha; update bot-sessions\n     -> curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh\n"},
+		{"newer block windows", "windows", "v0.2.2-alpha", "v0.3.0", 1, "fail rules: AGENTS.md has rules from v0.3.0, and bot-sessions is v0.2.2-alpha; update bot-sessions\n     -> irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex\n"},
+		{"dev binary", "linux", "dev", "v0.2.2-alpha", 0, "warn rules: AGENTS.md has rules from v0.2.2-alpha, and bot-sessions is dev; doctor can't tell which is newer\n     -> bot-sessions sync\n"},
+		{"dev block", "linux", "v0.2.2-alpha", "dev", 0, "warn rules: AGENTS.md has rules from dev, and bot-sessions is v0.2.2-alpha; doctor can't tell which is newer\n     -> bot-sessions sync\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newRepo(t)
+			setVersion(t, "dev")
+			runInitOK(t)
+			fakeStart(t, tc.system)
+			runTool = fakeVersions
+			editAgents(t, dir, beginMarkerPrefix+"dev"+beginMarkerSuffix, beginMarkerPrefix+tc.block+beginMarkerSuffix)
+			setVersion(t, tc.binary)
+			code, stdout, _ := runDoctorCode(t)
+			if code != tc.code || !strings.Contains(stdout, "\n"+tc.want) {
+				t.Errorf("exit code = %d, stdout = %q; want %d and %q", code, stdout, tc.code, tc.want)
+			}
+		})
+	}
+}
+
+func runAddCIAndHookOK(t *testing.T) {
+	t.Helper()
+	if code, _, stderr := runAddCICode(t); code != 0 {
+		t.Fatalf("add-ci: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	runAddHookOK(t)
+}
+
+const (
+	workflowMissing = "warn CI workflow: .github/workflows/bot-sessions.yml is missing\n     -> bot-sessions add-ci\n"
+	workflowOK      = "ok   CI workflow: .github/workflows/bot-sessions.yml exists\n"
+	hookMissing     = "warn pre-commit hook: .git/hooks/pre-commit lacks bot-sessions check\n     -> bot-sessions add-hook\n"
+	hookOK          = "ok   pre-commit hook: .git/hooks/pre-commit runs bot-sessions check\n"
+)
+
+func TestDoctorSetupChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		want  []string
+	}{
+		{"after init", func(*testing.T, string) {}, []string{workflowMissing, hookMissing}},
+		{"after add-ci and add-hook", func(t *testing.T, _ string) { runAddCIAndHookOK(t) }, []string{workflowOK, hookOK}},
+		{"hook without the block", func(t *testing.T, dir string) { writeHook(t, defaultHook(dir), "#!/bin/sh\necho hi\n") }, []string{hookMissing}},
+		{"python hook", func(t *testing.T, dir string) {
+			writeHook(t, defaultHook(dir), "#!/usr/bin/env python3\nprint('hi')\n")
+		}, []string{
+			"warn pre-commit hook: .git/hooks/pre-commit lacks bot-sessions check and is not a sh script; add this line to it by hand\n     -> " + hookCommand() + "\n",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newRepo(t)
+			runInitOK(t)
+			tc.setup(t, dir)
+			fakeStart(t, "linux")
+			runTool = fakeVersions
+			code, stdout, _ := runDoctorCode(t)
+			if code != 0 {
+				t.Errorf("exit code = %d, want 0", code)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(stdout, "\n"+want) {
+					t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+				}
+			}
+		})
+	}
+}
+
+func TestDoctorWarnsAboutHookGitSkips(t *testing.T) {
+	dir := newTrackedHooksRepo(t)
+	runInitOK(t)
+	commitTrackedHook(t, dir, "#!/bin/sh\n"+hookBegin+"\n")
+	fakeStart(t, "linux")
+	writeRoborevHook(t, filepath.Join(dir, "githooks"))
+	runTool = fakeVersions
+	code, stdout, _ := runDoctorCode(t)
+	want := "\nwarn pre-commit hook: githooks/pre-commit is tracked without the executable bit, so Git skips it in other clones\n     -> git update-index --chmod=+x githooks/pre-commit\n"
+	if code != 0 || !strings.Contains(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q; want 0 and %q", code, stdout, want)
+	}
+}
+
+func TestDoctorSkipsSetupChecksWithoutRules(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "linux")
+	runTool = fakeVersions
+	_, stdout, _ := runDoctorCode(t)
+	if strings.Contains(stdout, "CI workflow:") || strings.Contains(stdout, "pre-commit hook:") {
+		t.Errorf("stdout = %q, want neither a CI workflow line nor a pre-commit hook line", stdout)
 	}
 }

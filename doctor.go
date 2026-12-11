@@ -1,13 +1,17 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	releasetag "github.com/joshwlivingston/bot-sessions/internal/release"
 )
 
 func init() {
@@ -42,8 +46,13 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if c, ok := binariesCheck(); ok {
 		report(c)
 	}
-	if c, ok := githubCheck(); ok {
-		report(c)
+	if root, agents, ok := adoptedRepo(); ok {
+		if c, ok := rulesCheck(agents); ok {
+			report(c)
+		}
+		report(workflowCheck(root))
+		report(hookCheck(root))
+		report(githubCheck(root, agents))
 	}
 	return code
 }
@@ -124,28 +133,118 @@ func binariesOnPath(name string) []string {
 	return paths
 }
 
-// githubCheck says whether the repository's .claude/settings.json holds the
-// current GitHub check. It reports false outside a repository that sync can
-// update, which is one whose AGENTS.md has a rules block.
-func githubCheck() (doctorCheck, bool) {
+// adoptedRepo returns the repository's root and its AGENTS.md text. It
+// reports false outside a repository that init adopted, which is one whose
+// AGENTS.md has a rules block. A malformed block counts as adopted.
+func adoptedRepo() (root, agents string, ok bool) {
 	if _, err := lookPath("git"); err != nil {
-		return doctorCheck{}, false
+		return "", "", false
 	}
 	root, err := repoRoot()
 	if err != nil {
-		return doctorCheck{}, false
+		return "", "", false
 	}
-	agents, err := os.ReadFile(filepath.Join(root, agentsFile))
+	data, err := os.ReadFile(filepath.Join(root, agentsFile))
+	if err != nil {
+		return "", "", false
+	}
+	if _, err := findRulesBlock(string(data)); err == errNoRulesBlock {
+		return "", "", false
+	}
+	return root, string(data), true
+}
+
+// updateCommand installs the latest bot-sessions, as the README shows.
+var updateCommand = map[string]string{
+	"linux":   "curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh",
+	"windows": "irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex",
+}
+
+// rulesCheck compares the rules block's version with this binary's. It
+// reports false for a malformed block, which githubCheck reports.
+func rulesCheck(agents string) (doctorCheck, bool) {
+	span, err := findRulesBlock(agents)
 	if err != nil {
 		return doctorCheck{}, false
 	}
-	const name = "GitHub check"
-	sync := func(msg string) (doctorCheck, bool) {
-		return failed(name, "", problem{msg: msg, fix: "bot-sessions sync"}), true
+	const name = "rules"
+	block, binary := span.Version, version
+	if block == binary {
+		return doctorCheck{mark: markOK, name: name, text: agentsFile + " has the rules from " + block}, true
 	}
-	if _, err := findRulesBlock(string(agents)); err == errNoRulesBlock {
-		return doctorCheck{}, false
-	} else if err != nil {
+	text := fmt.Sprintf("%s has rules from %s, and bot-sessions is %s", agentsFile, block, binary)
+	b, okB := releasetag.Parse(block)
+	v, okV := releasetag.Parse(binary)
+	switch {
+	case !okB || !okV:
+		return doctorCheck{mark: markWarn, name: name, text: text + "; doctor can't tell which is newer", fixes: []string{"bot-sessions sync"}}, true
+	case b.Before(v):
+		return failed(name, text, problem{fix: "bot-sessions sync"}), true
+	default:
+		return failed(name, text+"; update bot-sessions", problem{fix: fixFor(updateCommand)}), true
+	}
+}
+
+// workflowCheck warns when the CI workflow is missing. Any file at that path
+// counts, because add-ci leaves an existing file as it is.
+func workflowCheck(root string) doctorCheck {
+	const name = "CI workflow"
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(workflowFile))); err != nil {
+		return doctorCheck{mark: markWarn, name: name, text: workflowFile + " is missing", fixes: []string{"bot-sessions add-ci"}}
+	}
+	return doctorCheck{mark: markOK, name: name, text: workflowFile + " exists"}
+}
+
+// hookCheck warns when the pre-commit hook lacks the bot-sessions block or
+// Git skips the hook. A missing hook lacks the block too.
+func hookCheck(root string) doctorCheck {
+	const name = "pre-commit hook"
+	warn := func(text, fix string) doctorCheck {
+		c := doctorCheck{mark: markWarn, name: name, text: text}
+		if fix != "" {
+			c.fixes = []string{fix}
+		}
+		return c
+	}
+	dir, err := hooksDir(root)
+	if err != nil {
+		return warn(err.Error(), "")
+	}
+	path := filepath.Join(dir, "pre-commit")
+	shown := displayPath(root, path)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return warn(shown+" lacks bot-sessions check", "bot-sessions add-hook")
+	}
+	if err != nil {
+		return warn(err.Error(), "")
+	}
+	_, why, fix, err := skippedHook(root, path)
+	switch {
+	case err != nil:
+		return warn(err.Error(), "")
+	case why != "":
+		return warn(why, fix)
+	}
+	text := string(data)
+	if strings.Contains(text, hookBegin) {
+		return doctorCheck{mark: markOK, name: name, text: shown + " runs bot-sessions check"}
+	}
+	shebang, _, _ := strings.Cut(text, "\n")
+	if !isShellShebang(strings.TrimSuffix(shebang, "\r")) {
+		return warn(shown+" lacks bot-sessions check and is not a sh script; add this line to it by hand", hookCommand())
+	}
+	return warn(shown+" lacks bot-sessions check", "bot-sessions add-hook")
+}
+
+// githubCheck says whether the repository's .claude/settings.json holds the
+// current GitHub check.
+func githubCheck(root, agents string) doctorCheck {
+	const name = "GitHub check"
+	sync := func(msg string) doctorCheck {
+		return failed(name, "", problem{msg: msg, fix: "bot-sessions sync"})
+	}
+	if _, err := findRulesBlock(agents); err != nil {
 		return sync(fmt.Sprintf("%s: %v; fix the rules block in %s", agentsFile, err, filepath.FromSlash(root)))
 	}
 	where := claudeSettingsFile + " in " + filepath.FromSlash(root)
@@ -158,7 +257,7 @@ func githubCheck() (doctorCheck, bool) {
 	case w != nil:
 		return sync(where + " has an outdated or partial check")
 	}
-	return doctorCheck{mark: markOK, name: name, text: where + " is current"}, true
+	return doctorCheck{mark: markOK, name: name, text: where + " is current"}
 }
 
 // toolUsed says whether any command uses the tool.
