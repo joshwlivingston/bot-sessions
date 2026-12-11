@@ -1,4 +1,4 @@
-<!-- bot-sessions:begin version=v0.2.1-alpha -->
+<!-- bot-sessions:begin version=v0.2.2-alpha -->
 # Shared rules
 
 These rules apply to every repository. [This project](#this-project) wins where they differ.
