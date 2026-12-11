@@ -88,8 +88,8 @@ func TestDoctorSkipsGitHubCheckWithoutRules(t *testing.T) {
 	fakeStart(t, "linux")
 	runTool = fakeVersions
 	code, stdout, _ := runDoctorCode(t)
-	if code != 0 || strings.Contains(stdout, "GitHub check") {
-		t.Errorf("exit code = %d, stdout = %q; want 0 and no GitHub check line", code, stdout)
+	if code != 0 || strings.Contains(stdout, "GitHub check") || strings.Contains(stdout, "rules:") {
+		t.Errorf("exit code = %d, stdout = %q; want 0 and neither a GitHub check line nor a rules line", code, stdout)
 	}
 }
 
@@ -294,5 +294,41 @@ func TestDoctorOneBinary(t *testing.T) {
 	code, stdout, _ := runDoctorCode(t)
 	if code != 0 || strings.Contains(stdout, "binaries on PATH") {
 		t.Errorf("exit code = %d, stdout = %q; want 0 and no warning about binaries", code, stdout)
+	}
+}
+
+func setVersion(t *testing.T, v string) {
+	t.Helper()
+	old := version
+	version = v
+	t.Cleanup(func() { version = old })
+}
+
+func TestDoctorRulesVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name, system, binary, block string
+		code                        int
+		want                        string
+	}{
+		{"same", "linux", "v0.2.2-alpha", "v0.2.2-alpha", 0, "ok   rules: AGENTS.md has the rules from v0.2.2-alpha\n"},
+		{"older block", "linux", "v0.2.2-alpha", "v0.2.1-alpha", 1, "fail rules: AGENTS.md has rules from v0.2.1-alpha, and bot-sessions is v0.2.2-alpha\n     -> bot-sessions sync\n"},
+		{"newer block", "linux", "v0.2.2-alpha", "v0.3.0", 1, "fail rules: AGENTS.md has rules from v0.3.0, and bot-sessions is v0.2.2-alpha; update bot-sessions\n     -> curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh\n"},
+		{"newer block windows", "windows", "v0.2.2-alpha", "v0.3.0", 1, "fail rules: AGENTS.md has rules from v0.3.0, and bot-sessions is v0.2.2-alpha; update bot-sessions\n     -> irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex\n"},
+		{"dev binary", "linux", "dev", "v0.2.2-alpha", 0, "warn rules: AGENTS.md has rules from v0.2.2-alpha, and bot-sessions is dev; doctor can't tell which is newer\n     -> bot-sessions sync\n"},
+		{"dev block", "linux", "v0.2.2-alpha", "dev", 0, "warn rules: AGENTS.md has rules from dev, and bot-sessions is v0.2.2-alpha; doctor can't tell which is newer\n     -> bot-sessions sync\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newRepo(t)
+			setVersion(t, "dev")
+			runInitOK(t)
+			fakeStart(t, tc.system)
+			runTool = fakeVersions
+			editAgents(t, dir, beginMarkerPrefix+"dev"+beginMarkerSuffix, beginMarkerPrefix+tc.block+beginMarkerSuffix)
+			setVersion(t, tc.binary)
+			code, stdout, _ := runDoctorCode(t)
+			if code != tc.code || !strings.Contains(stdout, "\n"+tc.want) {
+				t.Errorf("exit code = %d, stdout = %q; want %d and %q", code, stdout, tc.code, tc.want)
+			}
+		})
 	}
 }
