@@ -1,21 +1,24 @@
 Executing
-  #6     PR #30      bug               Issue 6
+  #6     PR #30                 bug               Issue 6
+  #8     PR #31, blocked by #1                    Issue 8
+  #10                                             Issue 10
+    #18  PR #32, blocked by #1                    Issue 18
 Ready now
-  #1     unplanned   bug, docs         Issue 1
-  #7     stale plan                    Issue 7
-  #15                feat              Issue 15
-    #16  unplanned                     Issue 16
+  #1     unplanned              bug, docs         Issue 1
+  #7     stale plan                               Issue 7
+  #15                           feat              Issue 15
+    #16  unplanned                                Issue 16
 Blocked
-  #2     #1                            Issue 2
-  #3     #2                            Issue 3
-  #4     #1                            Issue 4
-  #5     #6                            Issue 5
-  #14    #10                           Issue 14
-  #17    #15                           Issue 17
-  #20    #21                           Issue 20
-  #21    #20                           Issue 21
-  #22    #21                           Issue 22
-  #23    x/y#3       good first issue  Issue 23
-  #10                                  Issue 10
-    #11  #1                            Issue 11
-    #12  #1, #11                       Issue 12
+  #2     #1                                       Issue 2
+  #3     #2                                       Issue 3
+  #4     #1                                       Issue 4
+  #5     #6                                       Issue 5
+  #14    #10                                      Issue 14
+  #17    #15                                      Issue 17
+  #20    #21                                      Issue 20
+  #21    #20                                      Issue 21
+  #22    #21                                      Issue 22
+  #23    x/y#3                  good first issue  Issue 23
+  #10                                             Issue 10
+    #11  #1                                       Issue 11
+    #12  #1, #11                                  Issue 12

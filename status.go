@@ -997,10 +997,15 @@ func (e entry) note() string {
 	switch {
 	case e.heading:
 		return ""
-	case e.pr != 0:
-		return fmt.Sprintf("PR #%d", e.pr)
-	case e.session:
-		return "session"
+	case e.pr != 0 || e.session:
+		label := "session"
+		if e.pr != 0 {
+			label = fmt.Sprintf("PR #%d", e.pr)
+		}
+		if len(e.blockers) == 0 {
+			return label
+		}
+		return label + ", blocked by " + strings.Join(e.blockers, ", ")
 	case e.hiddenSubs > 0:
 		subs := fmt.Sprintf("%d sub-issues", e.hiddenSubs)
 		if e.hiddenSubs == 1 {

@@ -729,10 +729,14 @@ func setGroupsRepo(t *testing.T) {
 		issue(6, labeled("bug")),
 		// #7 changed after its plan was saved.
 		issue(7, func(is *ghIssue) { is.UpdatedAt = saved.Add(time.Hour) }),
+		// #8 is executing and blocked by #1.
+		issue(8, blockedBy(ref(1, "OPEN"))),
 		// The parent's blocker #1 blocks both sub-issues.
-		issue(10, blockedBy(ref(1, "OPEN")), subIssues(ref(11, "OPEN"), ref(12, "OPEN"), ref(13, "CLOSED"))),
+		issue(10, blockedBy(ref(1, "OPEN")), subIssues(ref(11, "OPEN"), ref(12, "OPEN"), ref(13, "CLOSED"), ref(18, "OPEN"))),
 		issue(11, parentOf(10)),
 		issue(12, parentOf(10), blockedBy(ref(11, "OPEN"))),
+		// #18 is executing and gets the blocker of its parent #10.
+		issue(18, parentOf(10)),
 		// #14 is blocked by the parent issue #10.
 		issue(14, blockedBy(ref(10, "OPEN"))),
 		// #17 is blocked by #15, whose sub-issue x/y#1 is in another repository.
@@ -744,7 +748,25 @@ func setGroupsRepo(t *testing.T) {
 		issue(21, blockedBy(ref(20, "OPEN"))),
 		issue(22, blockedBy(ref(21, "OPEN"))),
 		issue(23, labeled("good first issue"), blockedBy(refIn("x/y", 3, "OPEN"))),
-	}, []ghPR{{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}}})
+	}, []ghPR{
+		{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}},
+		{Number: 31, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(8, "OPEN")}}},
+		{Number: 32, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(18, "OPEN")}}},
+	})
+}
+
+func TestStatusExecutingNote(t *testing.T) {
+	for _, tc := range []struct {
+		it   item
+		want string
+	}{
+		{item{session: true, blockers: []string{"#4", "x/y#3"}}, "session, blocked by #4, x/y#3"},
+		{item{session: true}, "session"},
+	} {
+		if got := (entry{item: &tc.it}).note(); got != tc.want {
+			t.Errorf("note() = %q, want %q", got, tc.want)
+		}
+	}
 }
 
 func TestStatusReadsEveryPage(t *testing.T) {
