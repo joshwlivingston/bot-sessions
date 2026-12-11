@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func init() {
@@ -465,19 +466,37 @@ func tmuxCommands(self string, sessions []session, target string, create bool) [
 }
 
 // plannedSessions picks each issue's mode: execute when its plan file exists
-// in root, the main worktree, plan when it is missing, and mode for every
-// issue when mode is set. Each session opens in its own worktree under root.
+// in root, the main worktree, and was saved after the issue last changed,
+// plan otherwise, and mode for every issue when mode is set. Each session
+// opens in its own worktree under root.
 func plannedSessions(root string, cfg Config, issues []int, mode string) ([]session, error) {
 	repo := filepath.Base(root)
+	saved := map[int]time.Time{}
+	var withPlan []int
+	for _, n := range issues {
+		planFile := filepath.Join(root, filepath.FromSlash(strings.ReplaceAll(cfg.PlanFile, "{n}", strconv.Itoa(n))))
+		info, err := os.Stat(planFile)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		saved[n] = info.ModTime()
+		withPlan = append(withPlan, n)
+	}
+	changed := map[int]time.Time{}
+	if len(withPlan) > 0 {
+		var err error
+		if changed, err = fetchChanged(root, cfg.UpstreamRemote, withPlan); err != nil {
+			return nil, err
+		}
+	}
 	var sessions []session
 	for _, n := range issues {
 		num := strconv.Itoa(n)
-		planFile := filepath.Join(root, filepath.FromSlash(strings.ReplaceAll(cfg.PlanFile, "{n}", num)))
-		_, err := os.Stat(planFile)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		planned := err == nil
+		t, ok := saved[n]
+		planned := ok && !t.Before(changed[n])
 		m := mode
 		switch {
 		case m != "":

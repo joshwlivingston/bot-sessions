@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 )
 
 func setPRs(t *testing.T, prs map[int][]int, err error) *[][]int {
@@ -18,6 +19,23 @@ func setPRs(t *testing.T, prs map[int][]int, err error) *[][]int {
 		return prs, err
 	}
 	return &calls
+}
+
+func TestParseChanged(t *testing.T) {
+	out := `{"data":{"repository":{` +
+		`"n12":{"updatedAt":"2026-01-01T00:00:00Z","lastEditedAt":null,"timelineItems":{"updatedAt":"2026-01-03T00:00:00Z"}},` +
+		`"n14":{"updatedAt":"2026-01-02T00:00:00Z","lastEditedAt":null,"timelineItems":{"updatedAt":null}}}}}`
+	got, err := parseChanged([]byte(out), []int{12, 14})
+	want := map[int]time.Time{
+		12: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC),
+		14: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
+	}
+	if err != nil || !maps.EqualFunc(got, want, time.Time.Equal) {
+		t.Errorf("parseChanged = %v, %v, want %v", got, err, want)
+	}
+	if got, err := parseChanged([]byte(out), []int{12, 99}); err == nil || err.Error() != "the gh api graphql output lacks #99" {
+		t.Errorf("parseChanged = %v, %v, want the missing issue error", got, err)
+	}
 }
 
 func TestParseNumbers(t *testing.T) {
