@@ -108,12 +108,40 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
 	}
+	if !reportMissing(stderr, items, opts.filter.numbers) {
+		return 2
+	}
 	if opts.md {
 		writeMarkdown(stdout, items, opts.filter)
 	} else {
 		writeStatus(stdout, items, termWidth(stdout), opts.filter)
 	}
 	return 0
+}
+
+// missingIssues lists the numbers that are not open issues in items.
+func missingIssues(items []*item, numbers []int) []int {
+	open := map[int]bool{}
+	for _, it := range items {
+		open[it.Number] = true
+	}
+	var missing []int
+	for _, n := range numbers {
+		if !open[n] {
+			missing = append(missing, n)
+		}
+	}
+	return missing
+}
+
+// reportMissing prints a line for each number that is not an open issue,
+// and reports whether every number is one.
+func reportMissing(stderr io.Writer, items []*item, numbers []int) bool {
+	missing := missingIssues(items, numbers)
+	for _, n := range missing {
+		fmt.Fprintf(stderr, "bot-sessions status: #%d is not an open issue in this repository\n", n)
+	}
+	return len(missing) == 0
 }
 
 // clearScreen moves the cursor home and clears the terminal.
@@ -155,6 +183,11 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
+	}
+	// Later refreshes skip the check, because a named issue that closes
+	// during the watch only leaves the view.
+	if !reportMissing(stderr, items, f.numbers) {
+		return 2
 	}
 	// The interval runs from the start of each refresh, because a fetch
 	// takes seconds and the header promises the interval.
@@ -820,7 +853,8 @@ func emptyMessage(f statusFilter) string {
 	}
 	switch {
 	case f.label == "" && f.search == "":
-		// Only a named issue that closes during -watch leaves the view empty.
+		// The numbers are checked after the first fetch, so only a named
+		// issue that closes during -watch leaves the view empty.
 		return subject + " is open."
 	case f.label == "":
 		return fmt.Sprintf("%s has a title that contains %q.", subject, f.search)

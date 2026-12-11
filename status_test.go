@@ -888,6 +888,30 @@ func TestStatusNumbersWatchIssueCloses(t *testing.T) {
 	}
 }
 
+func TestStatusNumbersNotOpen(t *testing.T) {
+	const want = "bot-sessions status: #2 is not an open issue in this repository\n" +
+		"bot-sessions status: #9 is not an open issue in this repository\n"
+	for _, args := range [][]string{nil, {"-watch"}} {
+		newRepo(t)
+		setRepo(t, []ghIssue{issue(1, subIssues(ref(2, "CLOSED")))}, nil)
+		setWatchClock(t, 0)
+		setTerminal(t, false)
+		var stdout, stderr bytes.Buffer
+		if code := run(append(append([]string{"status"}, args...), "2", "1", "9"), &stdout, &stderr); code != 2 {
+			t.Fatalf("status %v exit code = %d, want 2", args, code)
+		}
+		if got := stderr.String(); got != want {
+			t.Errorf("status %v stderr = %q, want %q", args, got, want)
+		}
+		if stdout.Len() > 0 {
+			t.Errorf("status %v stdout = %q, want it empty", args, stdout.String())
+		}
+	}
+	newRepo(t)
+	setRepo(t, []ghIssue{issue(1)}, nil)
+	statusLine(t, runStatusOK(t, "1"), 1)
+}
+
 func TestStatusArgumentErrors(t *testing.T) {
 	tests := []struct {
 		args []string
