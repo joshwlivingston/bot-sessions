@@ -58,6 +58,12 @@ Run the same command again to open an execute session:
 bot-sessions start N
 ```
 
+To open an execute session for every plan session whose plan is saved, run `bot-sessions continue -all`. `bot-sessions continue N` does the same for the named issues:
+
+```sh
+bot-sessions continue -all
+```
+
 The session follows the plan and commits each step. roborev reviews each commit, and the agent fixes what it finds. The agent then asks you to push the branch, and opens a pull request after you approve it.
 
 ### 6. Merge the pull request

@@ -1,0 +1,9 @@
+usage: bot-sessions continue (-all | N...)
+
+open an execute session for each plan session whose plan is saved, or for every one with -all
+
+Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes.
+
+flags:
+  -all
+    	continue every recorded plan session whose plan is saved

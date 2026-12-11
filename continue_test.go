@@ -1,0 +1,296 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func runContinueCode(args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := run(append([]string{"continue"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+// continuePlans starts plan sessions for each issue, each with a running
+// wrapper, and saves a plan for each issue in saved. newStartRepo saves the
+// plan for 12.
+func continuePlans(t *testing.T, issues, saved []int) (string, map[int]int, *[][]string) {
+	t.Helper()
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	args := []string{"-mode", "plan"}
+	for _, n := range issues {
+		args = append(args, strconv.Itoa(n))
+	}
+	if code, _, stderr := runStartCode(args...); code != 0 {
+		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	*argvs = nil
+	pids := map[int]int{}
+	for _, n := range issues {
+		pids[n], _ = startHelper(t, "sleep")
+		setWrapper(t, worktreeOf(t, n), pids[n], time.Now())
+	}
+	if !slices.Contains(saved, 12) {
+		if err := os.Remove(filepath.Join(dir, "plans", "12.md")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range saved {
+		writeFile(t, filepath.Join(dir, "plans", strconv.Itoa(n)+".md"), "# Plan\n")
+	}
+	return dir, pids, argvs
+}
+
+func recordedModes(t *testing.T) string {
+	t.Helper()
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modes []string
+	for _, r := range records {
+		modes = append(modes, strconv.Itoa(r.Issue)+" "+r.Mode)
+	}
+	return strings.Join(modes, ", ")
+}
+
+func TestContinueAll(t *testing.T) {
+	dir, pids, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
+	code, stdout, stderr := runContinueCode("-all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	repo := filepath.Base(dir)
+	want := "closing the plan session for #14\nremoved " + worktreeOf(t, 14) + "\n" +
+		"closing the plan session for #16\nremoved " + worktreeOf(t, 16) + "\n" +
+		"started " + repo + "/14 (execute): execute 14\nstarted " + repo + "/16 (execute): execute 16\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	for n, pid := range pids {
+		if processAlive(pid, time.Time{}) {
+			t.Errorf("the plan session for %d still runs", n)
+		}
+	}
+	if got, want := prompts(*argvs), "execute 14, execute 16"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if got, want := recordedModes(t), "14 execute, 16 execute"; got != want {
+		t.Errorf("records = %q, want %q", got, want)
+	}
+}
+
+func TestContinueNamedIssue(t *testing.T) {
+	_, pids, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
+	if code, _, stderr := runContinueCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "execute 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if !processAlive(pids[16], time.Time{}) {
+		t.Error("the plan session for 16 ended")
+	}
+	if got, want := recordedModes(t), "16 plan, 14 execute"; got != want {
+		t.Errorf("records = %q, want %q", got, want)
+	}
+}
+
+func TestContinueByPullRequest(t *testing.T) {
+	_, _, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
+	calls := setPRs(t, map[int][]int{20: {14}}, nil)
+	code, stdout, stderr := runContinueCode("20")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !strings.HasPrefix(stdout, "PR #20 closes #14\n") {
+		t.Errorf("stdout = %q, want the pull request's issues first", stdout)
+	}
+	if got, want := prompts(*argvs), "execute 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if want := [][]int{{20}}; !slices.EqualFunc(*calls, want, slices.Equal) {
+		t.Errorf("lookups = %v, want %v", *calls, want)
+	}
+}
+
+func TestContinueLookupFails(t *testing.T) {
+	_, _, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
+	setPRs(t, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
+	code, _, stderr := runContinueCode("20", "14")
+	if want := "bot-sessions continue: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if got, want := prompts(*argvs), "execute 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestContinueLeavesPlanningSessions(t *testing.T) {
+	tests := []struct {
+		name    string
+		changed time.Duration
+		want    string
+	}{
+		{"missing plan", -time.Hour, "#16 is still planning: plans/16.md is missing\n"},
+		{"stale plan", time.Hour, "#14 is still planning: its plan is older than the issue's last change\n#16 is still planning: plans/16.md is missing\nno plan session is ready to continue\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, pids, argvs := continuePlans(t, []int{14, 16}, []int{14})
+			setChanged(t, time.Now().Add(tt.changed), nil)
+			code, stdout, stderr := runContinueCode("-all")
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if !strings.HasPrefix(stdout, tt.want) {
+				t.Errorf("stdout = %q, want it to start with %q", stdout, tt.want)
+			}
+			if !processAlive(pids[16], time.Time{}) {
+				t.Error("the plan session for 16 ended")
+			}
+			wantPrompts := "execute 14"
+			if tt.changed > 0 {
+				wantPrompts = ""
+				if !processAlive(pids[14], time.Time{}) {
+					t.Error("the plan session for 14 ended")
+				}
+			}
+			if got := prompts(*argvs); got != wantPrompts {
+				t.Errorf("prompts = %q, want %q", got, wantPrompts)
+			}
+		})
+	}
+}
+
+func TestContinueNothingReady(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	code, stdout, stderr := runContinueCode("-all")
+	if want := "no plan session is ready to continue\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+}
+
+func TestContinueSkipsExecuteAndClosingSessions(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+	addRecord(t, sessionRecord{Issue: 12, Mode: "execute", Worktree: worktreeOf(t, 12)})
+	addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, 14), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
+	for _, args := range [][]string{{"-all"}, {"12", "14", "18"}} {
+		code, stdout, stderr := runContinueCode(args...)
+		want := "no plan session is ready to continue\n"
+		if args[0] != "-all" {
+			want = "#12 has an execute session\n#14's plan session is closing\n#18 has no recorded plan session\n" + want
+		}
+		if code != 0 || stdout != want {
+			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", args, code, stdout, stderr, want)
+		}
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	if got, want := recordedModes(t), "12 execute, 14 plan"; got != want {
+		t.Errorf("records = %q, want %q", got, want)
+	}
+}
+
+func TestContinueSkipsPlanSessionElsewhere(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	elsewhere := t.TempDir()
+	addRecord(t, sessionRecord{Issue: 12, Mode: "plan", Worktree: elsewhere})
+	code, stdout, stderr := runContinueCode("-all")
+	want := "#12's plan session runs in " + elsewhere + " instead of " + worktreeOf(t, 12) + "; end it, then run bot-sessions start 12\nno plan session is ready to continue\n"
+	if code != 0 || stdout != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+}
+
+func TestContinueMissingConfig(t *testing.T) {
+	newRepo(t)
+	fakeStart(t, "windows")
+	calls := setPRs(t, nil, errors.New("unexpected lookup"))
+	code, stdout, stderr := runContinueCode("20")
+	if want := "bot-sessions continue: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want || stdout != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("lookups = %v, want none", *calls)
+	}
+}
+
+func TestContinueKeepsPlanSession(t *testing.T) {
+	tests := []struct {
+		name    string
+		setup   func(t *testing.T, wt string)
+		wantErr string
+	}{
+		{"inside the plan worktree", func(t *testing.T, wt string) {
+			t.Chdir(wt)
+		}, "bot-sessions continue: run bot-sessions start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
+		{"removal declined", func(t *testing.T, wt string) {
+			writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
+			setStdin(t, "n\n")
+		}, "bot-sessions continue: <wt> stays, so the execute session for #14 can't start there\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, pids, argvs := continuePlans(t, []int{14}, []int{14})
+			wt := worktreeOf(t, 14)
+			tt.setup(t, wt)
+			code, _, stderr := runContinueCode("-all")
+			if want := strings.ReplaceAll(tt.wantErr, "<wt>", wt); code != 1 || stderr != want {
+				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+			}
+			if !processAlive(pids[14], time.Time{}) {
+				t.Error("the plan session was ended")
+			}
+			if _, err := os.Stat(wt); err != nil {
+				t.Errorf("the plan worktree is gone: %v", err)
+			}
+			if len(*argvs) != 0 {
+				t.Errorf("commands = %q, want none", *argvs)
+			}
+		})
+	}
+}
+
+func TestContinueRejectsArguments(t *testing.T) {
+	for args, want := range map[string]string{
+		"":        "bot-sessions continue: name at least one issue or pull request number, or use -all\n",
+		"-all 14": "bot-sessions continue: -all can't be used with numbers\n",
+		"14 -all": "bot-sessions continue: put -all before the numbers\n",
+		"abc":     "bot-sessions continue: \"abc\" is not an issue or pull request number\n",
+		"0":       "bot-sessions continue: \"0\" is not an issue or pull request number\n",
+		"-mode x": "flag provided but not defined: -mode\nusage: bot-sessions continue (-all | N...)\n",
+	} {
+		code, _, stderr := runContinueCode(strings.Fields(args)...)
+		if code != 2 || !strings.HasPrefix(stderr, want) {
+			t.Errorf("continue %s: exit code = %d, stderr = %q, want 2 and %q", args, code, stderr, want)
+		}
+	}
+}
+
+func TestContinueHelp(t *testing.T) {
+	code, stdout, stderr := runContinueCode("-h")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
+	}
+	assertGolden(t, "help-continue", stdout)
+}
