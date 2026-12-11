@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -181,6 +182,28 @@ func TestCloseSessionWaitsForReviewThatWorksInTheWorktree(t *testing.T) {
 	}
 	if _, err := os.Stat(wt); err == nil {
 		t.Error("the worktree stays")
+	}
+}
+
+func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
+	wt := startedSession(t)
+	writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
+	jobs := []reviewJob{{ID: 7, Status: "running", WorktreePath: wt}}
+	var steps []string
+	fakeReviews(t, &jobs, nil, func([]int) {
+		steps = append(steps, "wait")
+		jobs[0].Status = "done"
+	})
+	root, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirm := func(string) bool { steps = append(steps, "question"); return true }
+	if removed, err := closeSession(root, sessionRecord{Worktree: wt}, false, confirm, io.Discard); err != nil || !removed {
+		t.Fatalf("closeSession = %v, %v, want true", removed, err)
+	}
+	if want := []string{"question", "wait"}; !slices.Equal(steps, want) {
+		t.Errorf("steps = %q, want %q", steps, want)
 	}
 }
 
