@@ -34,7 +34,7 @@ bot-sessions doctor
 bot-sessions init
 ```
 
-Put your own rules outside the `bot-sessions:begin` and `bot-sessions:end` comments in `AGENTS.md`.
+Add your own rules at the bottom of `AGENTS.md`.
 
 ## 3. Work on issues
 
