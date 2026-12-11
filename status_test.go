@@ -770,7 +770,7 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 	}
 	setWatchClock(t, 1)
 	var stdout, stderr bytes.Buffer
-	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, ""); code != 0 {
+	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	want := spun + clearScreen + "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\n" +
@@ -800,7 +800,7 @@ func TestStatusWatchStopsWithoutWaitingForAHungRefresh(t *testing.T) {
 	}
 	setWatchClock(t, 1)
 	code := make(chan int, 1)
-	go func() { code <- watchStatus(ctx, io.Discard, io.Discard, 30*time.Second, "") }()
+	go func() { code <- watchStatus(ctx, io.Discard, io.Discard, 30*time.Second, statusFilter{}) }()
 	select {
 	case c := <-code:
 		if c != 0 {
@@ -824,7 +824,7 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringFirstFetch(t *testing.T) {
 	}
 	setWatchClock(t, 0)
 	var stdout, stderr bytes.Buffer
-	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, ""); code != 0 {
+	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	if stdout.String() != spun || stderr.Len() != 0 {
