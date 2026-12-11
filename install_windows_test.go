@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestInstallReportsLockedBinary(t *testing.T) {
@@ -34,6 +35,49 @@ func TestInstallReportsLockedBinary(t *testing.T) {
 	suffix := "; close any running bot-sessions and run this again\r\n"
 	if !strings.HasPrefix(stderr, prefix) || !strings.HasSuffix(stderr, suffix) {
 		t.Errorf("stderr = %q, want %q, the cause, then %q", stderr, prefix, suffix)
+	}
+}
+
+func TestInstallReplacesRunningBinary(t *testing.T) {
+	dir := t.TempDir()
+	bin := installedBinary(dir)
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, self, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A running process maps its file, as a session does.
+	cmd := exec.Command(bin)
+	cmd.Env = append(os.Environ(), "BOT_SESSIONS_HELPER=sleep")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	srv := releaseServer(t, true)
+	if _, stderr, err := runInstall(t, srv, dir); err != nil {
+		t.Fatalf("install: %v\n%s", err, stderr)
+	}
+	if got, want := readFile(t, bin), stubBinary("v9.9.9"); got != want {
+		t.Errorf("installed binary = %q, want %q", got, want)
+	}
+	pattern := filepath.Join(dir, "bot-sessions.exe.*.old")
+	if old, _ := filepath.Glob(pattern); len(old) != 1 {
+		t.Errorf("moved-aside files = %q, want one", old)
+	}
+	if !processAlive(cmd.Process.Pid, time.Time{}) {
+		t.Error("the running process ended during the install")
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Wait()
+	if _, stderr, err := runInstall(t, srv, dir); err != nil {
+		t.Fatalf("second install: %v\n%s", err, stderr)
+	}
+	if old, _ := filepath.Glob(pattern); len(old) != 0 {
+		t.Errorf("moved-aside files after the process ended = %q, want none", old)
 	}
 }
 
