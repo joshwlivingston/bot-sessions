@@ -22,6 +22,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/release"
 )
 
 const changelogPath = "CHANGELOG.md"
@@ -96,68 +98,38 @@ func cut(heading, ref string) error {
 	return os.WriteFile(changelogPath, []byte(updated), 0o644)
 }
 
-var versionTag = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc))?$`)
-
-// preRank orders pre-release suffixes. A release without a suffix ranks
-// above every pre-release of the same version.
-var preRank = map[string]int{"alpha": 0, "beta": 1, "rc": 2, "": 3}
-
-type version struct {
-	core [3]int
-	pre  string
-}
-
-func parseVersion(tag string) (version, bool) {
-	m := versionTag.FindStringSubmatch(tag)
-	if m == nil {
-		return version{}, false
-	}
-	var v version
-	for i := range v.core {
-		fmt.Sscan(m[i+1], &v.core[i])
-	}
-	v.pre = m[4]
-	return v, true
-}
-
 // nextVersion accepts tag when it follows prev without skipping a version.
 func nextVersion(prev, tag string) error {
-	for _, s := range []string{prev, tag} {
-		if !versionTag.MatchString(s) {
-			return fmt.Errorf("%s lacks the form v<major>.<minor>.<patch>[-alpha|-beta|-rc]", s)
+	p, okP := release.Parse(prev)
+	t, okT := release.Parse(tag)
+	for _, c := range []struct {
+		s  string
+		ok bool
+	}{{prev, okP}, {tag, okT}} {
+		if !c.ok {
+			return fmt.Errorf("%s lacks the form v<major>.<minor>.<patch>[-alpha|-beta|-rc]", c.s)
 		}
 	}
-	p, _ := parseVersion(prev)
-	t, _ := parseVersion(tag)
 	if tag == prev {
 		return fmt.Errorf("%s repeats the previous tag", tag)
 	}
-	if before(t, p) {
+	if t.Before(p) {
 		return fmt.Errorf("%s comes before %s", tag, prev)
 	}
-	if t.core == p.core {
+	if t.Core == p.Core {
 		return nil
 	}
 	bumps := [][3]int{
-		{p.core[0], p.core[1], p.core[2] + 1},
-		{p.core[0], p.core[1] + 1, 0},
-		{p.core[0] + 1, 0, 0},
+		{p.Core[0], p.Core[1], p.Core[2] + 1},
+		{p.Core[0], p.Core[1] + 1, 0},
+		{p.Core[0] + 1, 0, 0},
 	}
 	for _, b := range bumps {
-		if t.core == b {
+		if t.Core == b {
 			return nil
 		}
 	}
 	return fmt.Errorf("%s skips a version after %s", tag, prev)
-}
-
-func before(a, b version) bool {
-	for i := range a.core {
-		if a.core[i] != b.core[i] {
-			return a.core[i] < b.core[i]
-		}
-	}
-	return preRank[a.pre] < preRank[b.pre]
 }
 
 func notes(tag string, stdout io.Writer) error {
