@@ -521,6 +521,35 @@ func TestWorktreePathsBareRepositoryWithoutDefaultBranch(t *testing.T) {
 	}
 }
 
+func TestFreshBaseEmptyRemote(t *testing.T) {
+	dir := newRepo(t)
+	origin := t.TempDir()
+	git(t, origin, "init", "-q", "--bare", "-b", "main")
+	git(t, dir, "remote", "add", "origin", origin)
+	_, err := freshBase(dir, "origin")
+	want := "origin (upstreamRemote in " + configFile + ") has no commits; push the first commit to origin before you start a session"
+	if err == nil || err.Error() != want {
+		t.Fatalf("freshBase() error = %v, want %q", err, want)
+	}
+	if strings.Contains(err.Error(), "set-head") {
+		t.Errorf("error %q names git remote set-head, which fails on an empty remote", err)
+	}
+}
+
+func TestFreshBaseRemoteWithoutMainOrHead(t *testing.T) {
+	dir := newRepo(t)
+	origin := t.TempDir()
+	git(t, origin, "init", "-q", "--bare", "-b", "main")
+	commitAll(t, dir, "init")
+	git(t, dir, "remote", "add", "origin", origin)
+	git(t, dir, "push", "-q", "origin", "HEAD:refs/heads/dev")
+	_, err := freshBase(dir, "origin")
+	want := "origin (upstreamRemote in " + configFile + ") has neither a default branch nor a main branch; run: git remote set-head origin --auto"
+	if err == nil || err.Error() != want {
+		t.Errorf("freshBase() error = %v, want %q", err, want)
+	}
+}
+
 func TestStartBareRepositoryCreatesPlanFolder(t *testing.T) {
 	mainWT, other, argvs := newBareLayout(t)
 	code, stdout, stderr := runStartCode("14")

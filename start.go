@@ -410,7 +410,8 @@ func samePath(a, b string) bool {
 
 // freshBase fetches remote and returns the commit that new worktrees start
 // from: remote's default branch, or <remote>/main when <remote>/HEAD is
-// unset.
+// unset. A remote without branches, such as a new GitHub repository, gets
+// its own error, because git remote set-head fails there too.
 func freshBase(root, remote string) (string, error) {
 	if out, err := exec.Command("git", "-C", root, "fetch", "-q", remote).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git fetch %s (upstreamRemote in %s): %v: %s", remote, configFile, err, strings.TrimSpace(string(out)))
@@ -420,6 +421,15 @@ func freshBase(root, remote string) (string, error) {
 		if err == nil {
 			return strings.TrimSpace(string(out)), nil
 		}
+	}
+	// ls-remote asks the remote itself: a fetch without --prune keeps stale
+	// tracking refs of branches the remote has deleted.
+	out, err := exec.Command("git", "-C", root, "ls-remote", "--heads", remote).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git ls-remote %s (upstreamRemote in %s): %v: %s", remote, configFile, err, strings.TrimSpace(string(out)))
+	}
+	if strings.TrimSpace(string(out)) == "" {
+		return "", fmt.Errorf("%s (upstreamRemote in %s) has no commits; push the first commit to %s before you start a session", remote, configFile, remote)
 	}
 	return "", fmt.Errorf("%s (upstreamRemote in %s) has neither a default branch nor a main branch; run: git remote set-head %s --auto", remote, configFile, remote)
 }
