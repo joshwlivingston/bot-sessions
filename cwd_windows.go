@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"syscall"
 	"unsafe"
 )
@@ -29,6 +30,29 @@ var (
 
 type pebLayout struct {
 	parameters, currentDir, buffer, pointer uintptr
+}
+
+// otherProcesses lists the processes that work in rec's worktree, other than
+// bot-sessions, the session's running wrapper and Claude Code, and the
+// processes those two started. Closing the session ends those.
+func otherProcesses(rec sessionRecord) []process {
+	skip := map[int]bool{os.Getpid(): true}
+	for _, pid := range []int{rec.WrapperPID, rec.ClaudePID} {
+		if !processAlive(pid, rec.Started) {
+			continue
+		}
+		skip[pid] = true
+		for c := range descendants(pid) {
+			skip[c] = true
+		}
+	}
+	var others []process
+	for _, p := range processesIn(rec.Worktree) {
+		if !skip[p.pid] {
+			others = append(others, p)
+		}
+	}
+	return others
 }
 
 // processesIn lists the running processes whose current folder is dir or a

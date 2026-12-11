@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -297,6 +298,92 @@ func TestPruneReadsUpstreamRepository(t *testing.T) {
 
 // unregister leaves the state that git worktree remove leaves when a process
 // holds the folder open: git has unregistered the worktree and emptied it.
+func TestPruneKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("git removes a worktree that a process works in outside Windows")
+	}
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	sub := filepath.Join(wt, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(sub, "notes.txt"), "draft\n")
+	commitAll(t, wt, "notes")
+	git(t, wt, "push", "-q", "origin", "HEAD:refs/heads/notes")
+	setIssueStates(t, map[int]string{14: "CLOSED"})
+	holder, releaseHolder := runIn(t, sub)
+
+	code, _, stderr := runPruneCode(t)
+	if want := "bot-sessions prune: " + otherProgramError(wt, holder); code != 1 || stderr != want {
+		t.Errorf("held: exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	for _, f := range []string{".git", filepath.Join("sub", "notes.txt")} {
+		if _, err := os.Stat(filepath.Join(wt, f)); err != nil {
+			t.Errorf("held: %s is gone: %v", f, err)
+		}
+	}
+	if registered, err := worktreeRegistered(dir, wt); err != nil || !registered {
+		t.Errorf("held: git lists the worktree = %v, %v, want true", registered, err)
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
+		t.Errorf("held: records = %+v, %v, want one record that isn't closing", records, err)
+	}
+
+	releaseHolder()
+	if code, _, stderr := runPruneCode(t); code != 0 {
+		t.Fatalf("released: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("released: worktree still exists: %v", err)
+	}
+	if got := recordedIssues(t); len(got) != 0 {
+		t.Errorf("released: recorded issues = %v, want none", got)
+	}
+}
+
+type readFunc func([]byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestPruneKeepsWorktreeThatAProgramEntersDuringTheQuestion(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("git removes a worktree that a process works in outside Windows")
+	}
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
+	setIssueStates(t, map[int]string{14: "CLOSED"})
+	holder := 0
+	setStdin(t, "")
+	stdin = readFunc(func(p []byte) (int, error) {
+		if holder != 0 {
+			return 0, io.EOF
+		}
+		holder, _ = runIn(t, wt)
+		return copy(p, "y\n"), nil
+	})
+
+	code, _, stderr := runPruneCode(t)
+	if want := "bot-sessions prune: " + otherProgramError(wt, holder); code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "notes.txt")); err != nil {
+		t.Errorf("the work is gone: %v", err)
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
+		t.Errorf("records = %+v, %v, want one record that isn't closing", records, err)
+	}
+}
+
 func unregister(t *testing.T, dir, wt string) {
 	t.Helper()
 	git(t, dir, "worktree", "remove", "--force", wt)
@@ -333,21 +420,34 @@ func TestPruneFinishesUnregisteredWorktree(t *testing.T) {
 	}
 }
 
+// runIn starts a helper whose working directory is dir. It returns the
+// helper's PID and a function that ends it.
+func runIn(t *testing.T, dir string) (int, func()) {
+	t.Helper()
+	holder := helperCommand("sleep")
+	holder.Dir = dir
+	if err := holder.Start(); err != nil {
+		t.Fatal(err)
+	}
+	release := func() {
+		holder.Process.Kill()
+		holder.Wait()
+	}
+	t.Cleanup(release)
+	return holder.Process.Pid, release
+}
+
+// otherProgramError is the error that names the helper pid in wt.
+func otherProgramError(wt string, pid int) string {
+	return fmt.Sprintf("%s stays, because other programs work in it: %s (process %d); close them, then run the command again\n", wt, filepath.Base(os.Args[0]), pid)
+}
+
 // holdFolder keeps wt from being deleted until the returned function runs.
-func holdFolder(t *testing.T, wt string) func() {
+// On Windows, it returns the PID of the helper that holds wt.
+func holdFolder(t *testing.T, wt string) (int, func()) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		holder := helperCommand("sleep")
-		holder.Dir = wt
-		if err := holder.Start(); err != nil {
-			t.Fatal(err)
-		}
-		release := func() {
-			holder.Process.Kill()
-			holder.Wait()
-		}
-		t.Cleanup(release)
-		return release
+		return runIn(t, wt)
 	}
 	if os.Geteuid() == 0 {
 		t.Skip("root deletes folders in a read-only parent")
@@ -358,7 +458,7 @@ func holdFolder(t *testing.T, wt string) func() {
 	}
 	release := func() { os.Chmod(parent, 0o755) }
 	t.Cleanup(release)
-	return release
+	return 0, release
 }
 
 func TestPruneNamesLockedLeftoverFolder(t *testing.T) {
@@ -370,10 +470,14 @@ func TestPruneNamesLockedLeftoverFolder(t *testing.T) {
 	wt := worktreeOf(t, 14)
 	unregister(t, dir, wt)
 	setIssueStates(t, map[int]string{14: "CLOSED"})
-	releaseHold := holdFolder(t, wt)
+	holder, releaseHold := holdFolder(t, wt)
 
 	code, _, stderr := runPruneCode(t)
-	if want := "remove the leftover folder " + wt + ": "; code != 1 || !strings.Contains(stderr, want) {
+	want := "remove the leftover folder " + wt + ": "
+	if runtime.GOOS == "windows" {
+		want = otherProgramError(wt, holder)
+	}
+	if code != 1 || !strings.Contains(stderr, want) {
 		t.Errorf("held: exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {

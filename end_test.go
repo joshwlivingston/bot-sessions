@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -204,6 +205,43 @@ func TestEndEndsSessionInUnregisteredWorktree(t *testing.T) {
 	}
 	if got := recordedIssues(t); len(got) != 0 {
 		t.Errorf("recorded issues = %v, want none", got)
+	}
+}
+
+func TestEndKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("git removes a worktree that a process works in outside Windows")
+	}
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	wrapper, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, wrapper, time.Now())
+	holder, releaseHolder := runIn(t, wt)
+
+	code, _, stderr := runEndCode(t, "14")
+	if want := "bot-sessions end: " + otherProgramError(wt, holder); code != 1 || stderr != want {
+		t.Errorf("held: exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if !processAlive(wrapper, time.Time{}) {
+		t.Error("held: the session was ended")
+	}
+	if _, err := os.Stat(filepath.Join(wt, ".git")); err != nil {
+		t.Errorf("held: the worktree is gone: %v", err)
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
+		t.Errorf("held: records = %+v, %v, want one record that isn't closing", records, err)
+	}
+
+	releaseHolder()
+	if code, _, stderr := runEndCode(t, "14"); code != 0 {
+		t.Fatalf("released: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("released: worktree still exists: %v", err)
 	}
 }
 
