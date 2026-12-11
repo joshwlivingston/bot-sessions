@@ -37,7 +37,7 @@ func init() {
 	})
 }
 
-const statusUsage = "bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]] [-expand] [N...]"
+const statusUsage = "bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]] [-expand] [-chain] [N...]"
 
 type statusOptions struct {
 	md, watch bool
@@ -53,6 +53,7 @@ func newStatusFlags(opts *statusOptions) *flag.FlagSet {
 	flags.StringVar(&opts.filter.search, "search", "", "list only issues whose title contains this text, ignoring case")
 	flags.StringVar(&opts.filter.label, "label", "", "list only issues with this label, ignoring case")
 	flags.BoolVar(&opts.filter.expand, "expand", false, "with issue numbers, also list each named parent's open sub-issues, at every level")
+	flags.BoolVar(&opts.filter.chain, "chain", false, "with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level")
 	return flags
 }
 
@@ -80,6 +81,10 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	}
 	if opts.filter.expand && len(opts.filter.numbers) == 0 {
 		fmt.Fprintln(stderr, "bot-sessions status: -expand needs issue numbers")
+		return 2
+	}
+	if opts.filter.chain && len(opts.filter.numbers) == 0 {
+		fmt.Fprintln(stderr, "bot-sessions status: -chain needs issue numbers")
 		return 2
 	}
 	intervalSet := false
@@ -800,6 +805,7 @@ type statusFilter struct {
 	search, label string
 	numbers       []int
 	expand        bool
+	chain         bool
 }
 
 func (f statusFilter) empty() bool {
@@ -876,6 +882,9 @@ func filtered(items []*item, f statusFilter) []*item {
 	for _, it := range items {
 		byNum[it.Number] = it
 	}
+	if f.chain {
+		f.numbers = chainNumbers(f.numbers, byNum)
+	}
 	matches := func(it *item) bool { return f.named(it, byNum) && f.matches(it) }
 	var kept []*item
 	for _, it := range items {
@@ -890,6 +899,33 @@ func filtered(items []*item, f statusFilter) []*item {
 		}
 	}
 	return kept
+}
+
+// chainNumbers lists the numbers and every open issue they wait on, at every
+// level: each issue in a blocker note and each open sub-issue of a parent.
+// A blocker in another repository stays out, because its blockers are
+// unknown here.
+func chainNumbers(numbers []int, byNum map[int]*item) []int {
+	seen := map[int]bool{}
+	var chain []int
+	queue := slices.Clone(numbers)
+	for len(queue) > 0 {
+		n := queue[0]
+		queue = queue[1:]
+		it := byNum[n]
+		if seen[n] || it == nil {
+			continue
+		}
+		seen[n] = true
+		chain = append(chain, n)
+		for _, b := range it.blockers {
+			if m, err := strconv.Atoi(strings.TrimPrefix(b, "#")); err == nil && strings.HasPrefix(b, "#") {
+				queue = append(queue, m)
+			}
+		}
+		queue = append(queue, it.subs...)
+	}
+	return chain
 }
 
 func anyMatch(numbers []int, byNum map[int]*item, matches func(*item) bool) bool {

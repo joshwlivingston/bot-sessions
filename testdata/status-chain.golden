@@ -1,0 +1,13 @@
+Ready now
+  #21    unplanned     Prune closed sessions
+  #33    unplanned     Issue 33
+  #30                  Issue 30
+    #31  unplanned     Issue 31
+Blocked
+  #1     #2            Issue 1
+  #3     other/repo#9  Prune old worktrees
+  #4     #30           Issue 4
+  #20                  Issue 20
+    #2   #3, #21       Issue 2
+  #30                  Issue 30
+    #32  #33           Issue 32
