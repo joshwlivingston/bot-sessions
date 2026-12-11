@@ -1,16 +1,10 @@
 # bot-sessions
 
-bot-sessions is a workflow for coding with Claude Code. Every change goes through five steps:
+bot-sessions is a workflow for coding with Claude Code. Each change goes from an issue to a plan, then to code and a merged pull request.
 
-1. **Issue:** you describe the change, the agent drafts the issue, you approve it in a permission prompt, and the agent files it.
-2. **Plan:** a new session reads the issue and writes a plan.
-3. **Execute:** another new session follows the plan and commits the code. You push the branch.
-4. **Review:** roborev reviews each commit, and the agent fixes what it finds.
-5. **Pull request:** you review and merge the pull request.
+## Quickstart
 
-Planning and executing each get a new session.
-
-## 1. Install
+### 1. Install
 
 Linux or macOS:
 
@@ -24,43 +18,23 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
-The scripts install the newest stable release. To install a named release, such as the pre-release `v0.1.0-alpha`, pass its tag to the script.
-
-Linux or macOS:
+### 2. Set up a repository
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh -s -- v0.1.0-alpha
+bot-sessions init
 ```
 
-Windows (PowerShell):
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1))) v0.1.0-alpha
-```
-
-To install the newest code on `main`, use Go:
-
-```sh
-go install github.com/joshwlivingston/bot-sessions@main
-```
-
-Check for tools that are missing or too old for bot-sessions. Doctor prints the fix under each check that fails.
+Check the tools and the repository setup:
 
 ```sh
 bot-sessions doctor
 ```
 
-## 2. Set up a repository
+### 3. File an issue
 
-```sh
-bot-sessions init
-git add .bot-sessions.json AGENTS.md .claude/settings.json
-git commit -m "chore: add bot-sessions"
-```
+Open Claude Code in the repository and describe the change. The agent drafts an issue and files it after you approve it.
 
-Put your own rules outside the `bot-sessions:begin` and `bot-sessions:end` comments in `AGENTS.md`.
-
-## 3. Work on issues
+### 4. Plan the issue
 
 See which issues are ready:
 
@@ -68,35 +42,61 @@ See which issues are ready:
 bot-sessions status
 ```
 
-`-search` lists only the issues whose title contains a text, ignoring case:
+Open a plan session for issue N:
 
 ```sh
-bot-sessions status -search prune
+bot-sessions start N
 ```
 
-`-label` lists only the issues with a label, ignoring case. The label's whole name must match. `-label` and `-search` together list only the issues that match both:
+The session reads the issue and shows a plan. After you approve the plan, the session saves it as `plans/N.md`.
+
+### 5. Execute the plan
+
+Run the same command again to open an execute session:
 
 ```sh
-bot-sessions status -label bug
+bot-sessions start N
 ```
 
-Open a plan or execute session for each issue number:
+The session follows the plan and commits each step. roborev reviews each commit, and the agent fixes what it finds. The agent then asks you to push the branch, and opens a pull request after you approve it.
+
+### 6. Merge the pull request
+
+Review pull request P, then squash-merge it. Merging closes issue N:
 
 ```sh
-bot-sessions start N...
+gh pr merge P --squash
 ```
 
-Each N is an issue number or a pull request number. A pull request number names the issues in the repository that the pull request closes. `bot-sessions end N...` accepts the same numbers.
+### 7. Clean up
 
-Open a session for each issue that `bot-sessions status` lists under "Ready now":
+Close the sessions of closed issues and remove their worktrees:
 
 ```sh
-bot-sessions start -all
+bot-sessions prune
 ```
 
-`-all` skips an issue that already has a session. It asks before it opens more than 5 sessions, and `-yes` skips the question.
+## Install a specific version
 
-Run `bot-sessions` to list every command, and `bot-sessions <command> -h` for a command's usage.
+To install a named release, such as the pre-release `v0.2.2-alpha`, pass its tag to the script.
+
+Linux or macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh -s -- v0.2.2-alpha
+```
+
+Windows (PowerShell):
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1))) v0.2.2-alpha
+```
+
+To install a branch or a commit, name it after `@`, such as `@main` or `@a2046e7`:
+
+```sh
+go install github.com/joshwlivingston/bot-sessions@main
+```
 
 ## License
 
