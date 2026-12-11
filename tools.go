@@ -294,7 +294,8 @@ func roborevStatus() (string, problem) {
 	if _, err := lookPath("git"); err != nil {
 		return "repository not checked because git is not installed", problem{}
 	}
-	// A bare repository has no files to review.
+	// Outside a work tree, as in a bare repository or a .git folder, there
+	// are no files to review.
 	root, err := repoRoot()
 	if err != nil {
 		return "outside a Git repository", problem{}
