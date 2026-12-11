@@ -4,26 +4,26 @@
 
 ### Features
 
-- Move finished plan sessions to execute with `bot-sessions` continue ([#93](https://github.com/joshwlivingston/bot-sessions/issues/93)).
-- Mark each `bot-sessions doctor` line as passing or failing and list the fixes at the end ([#109](https://github.com/joshwlivingston/bot-sessions/issues/109)).
-- Show only issues with a given label in `bot-sessions status` ([#125](https://github.com/joshwlivingston/bot-sessions/issues/125)).
-- Show only the named issues in `bot-sessions status` ([#142](https://github.com/joshwlivingston/bot-sessions/issues/142)).
-- Install a named release without setting an environment variable ([#193](https://github.com/joshwlivingston/bot-sessions/issues/193)).
-- Make the permission prompt the only approval for GitHub writes ([#195](https://github.com/joshwlivingston/bot-sessions/issues/195)).
-- Show an issue and every open issue it waits on in `bot-sessions status` ([#209](https://github.com/joshwlivingston/bot-sessions/issues/209)).
-- Report in doctor when the CI workflow, the pre-commit hook or the rules block is missing or out of date ([#210](https://github.com/joshwlivingston/bot-sessions/issues/210)).
+- `bot-sessions continue` replaces each finished plan session with an execute session ([#93](https://github.com/joshwlivingston/bot-sessions/issues/93)).
+- `bot-sessions doctor` marks each check as `ok`, `warn` or `fail`, and prints its fix under it ([#109](https://github.com/joshwlivingston/bot-sessions/issues/109)).
+- `bot-sessions status -label` lists only the issues that carry the label ([#125](https://github.com/joshwlivingston/bot-sessions/issues/125)).
+- `bot-sessions status N...` lists only the named issues ([#142](https://github.com/joshwlivingston/bot-sessions/issues/142)).
+- The install scripts install a named release from the tag passed as their first argument ([#193](https://github.com/joshwlivingston/bot-sessions/issues/193)).
+- Every GitHub write asks in the permission prompt, and the prompt is the only approval ([#195](https://github.com/joshwlivingston/bot-sessions/issues/195)).
+- `bot-sessions status -chain N...` lists the named issues and every open issue they wait on ([#209](https://github.com/joshwlivingston/bot-sessions/issues/209)).
+- `bot-sessions doctor` reports a missing CI workflow or pre-commit hook, and a rules block that differs from the installed version ([#210](https://github.com/joshwlivingston/bot-sessions/issues/210)).
 
 ### Fixes
 
-- Keep escape codes out of `bot-sessions status` -watch output that goes to a file or pipe ([#103](https://github.com/joshwlivingston/bot-sessions/issues/103)).
-- Plans stay marked as ready after their issue's title or body changes ([#148](https://github.com/joshwlivingston/bot-sessions/issues/148)).
-- Install on Windows while a session runs ([#185](https://github.com/joshwlivingston/bot-sessions/issues/185)).
-- prune deletes a worktree's files while an untracked process runs in it ([#188](https://github.com/joshwlivingston/bot-sessions/issues/188)).
-- `bot-sessions status` hides the blockers of an executing issue ([#214](https://github.com/joshwlivingston/bot-sessions/issues/214)).
+- `bot-sessions status -watch` writes plain text to a file or a pipe ([#103](https://github.com/joshwlivingston/bot-sessions/issues/103)).
+- A plan counts as stale after any change to its issue ([#148](https://github.com/joshwlivingston/bot-sessions/issues/148)).
+- On Windows, the install script replaces `bot-sessions` while sessions run from it ([#185](https://github.com/joshwlivingston/bot-sessions/issues/185)).
+- On Windows, `prune`, `end` and `start` keep a worktree that another program works in ([#188](https://github.com/joshwlivingston/bot-sessions/issues/188)).
+- `bot-sessions status` names the open blockers of an executing issue ([#214](https://github.com/joshwlivingston/bot-sessions/issues/214)).
 
 ### Documentation
 
-- Trim the README back to one path from install to a merged pull request ([#192](https://github.com/joshwlivingston/bot-sessions/issues/192)).
+- The README describes one path from install to a merged pull request ([#192](https://github.com/joshwlivingston/bot-sessions/issues/192)).
 
 ## v0.2.2-alpha
 
