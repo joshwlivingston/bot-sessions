@@ -793,14 +793,160 @@ func TestStatusExecutePromptWithoutNumber(t *testing.T) {
 	}
 }
 
-func TestStatusUnexpectedArgument(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"status", "x"}, &stdout, &stderr); code != 2 {
-		t.Fatalf("exit code = %d, want 2", code)
+// setNumbersRepo names #1, #6, #10 and #21 in the tests that use it.
+func setNumbersRepo(t *testing.T) {
+	newRepo(t)
+	setRepo(t, []ghIssue{
+		// Named #1 is blocked by #2, which isn't named.
+		issue(1, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(2, "OPEN"))),
+		issue(2),
+		issue(3, blockedBy(ref(2, "OPEN"))),
+		// Named #6 is executing, and so is #7.
+		issue(6, labeled("bug")),
+		issue(7),
+		// Named parent #10 has two sub-issues, and #12 has its own sub-issue.
+		issue(10, subIssues(ref(11, "OPEN"), ref(12, "OPEN"))),
+		issue(11, labeled("bug"), parentOf(10)),
+		issue(12, parentOf(10), subIssues(ref(13, "OPEN"))),
+		issue(13, titled("Prune the README"), labeled("bug"), parentOf(12)),
+		// Named #21 has a parent that isn't named.
+		issue(20, subIssues(ref(21, "OPEN"), ref(22, "OPEN"))),
+		issue(21, titled("Prune closed sessions"), labeled("bug"), parentOf(20)),
+		issue(22, parentOf(20)),
+	}, []ghPR{
+		{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}},
+		{Number: 31, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(7, "OPEN")}}},
+	})
+}
+
+func TestStatusNumbers(t *testing.T) {
+	setNumbersRepo(t)
+	assertGolden(t, "status-numbers", runStatusOK(t, "21", "10", "1", "6", "1"))
+}
+
+func TestStatusNumbersMarkdown(t *testing.T) {
+	setNumbersRepo(t)
+	assertGolden(t, "status-numbers.md", runStatusOK(t, "-md", "1", "6", "10", "21"))
+}
+
+func TestStatusNumbersLabelAndSearch(t *testing.T) {
+	setNumbersRepo(t)
+	assertGolden(t, "status-numbers-label-search", runStatusOK(t, "-label", "bug", "-search", "prune", "1", "6", "10", "21"))
+}
+
+func TestStatusNumbersExpand(t *testing.T) {
+	setNumbersRepo(t)
+	assertGolden(t, "status-numbers-expand", runStatusOK(t, "-expand", "1", "6", "10", "21"))
+}
+
+func TestStatusNumbersExpandMarkdown(t *testing.T) {
+	setNumbersRepo(t)
+	assertGolden(t, "status-numbers-expand.md", runStatusOK(t, "-md", "-expand", "1", "6", "10", "21"))
+}
+
+func TestStatusNumbersExpandSearch(t *testing.T) {
+	setNumbersRepo(t)
+	assertGolden(t, "status-numbers-expand-search", runStatusOK(t, "-expand", "-search", "issue 10", "10"))
+}
+
+func TestStatusNumbersWatch(t *testing.T) {
+	newRepo(t)
+	setPages(t,
+		repoPage(t, issue(1), issue(2)),
+		repoPage(t, issue(1), issue(2), issue(3)))
+	setWatchClock(t, 1)
+	assertGolden(t, "status-numbers-watch", runStatusOK(t, "-watch", "1"))
+}
+
+func TestStatusNumbersNoMatch(t *testing.T) {
+	cases := []struct {
+		flags []string
+		want  string
+	}{
+		{[]string{"-search", "zzz"}, "No named issue has a title that contains \"zzz\".\n"},
+		{[]string{"-label", "zzz"}, "No named issue has the label \"zzz\".\n"},
+		{[]string{"-label", "bug", "-search", "zzz"}, "No named issue has the label \"bug\" and a title that contains \"zzz\".\n"},
 	}
-	if got, want := stderr.String(), "bot-sessions status: unexpected argument \"x\"\n"; got != want {
-		t.Errorf("stderr = %q, want %q", got, want)
+	for _, c := range cases {
+		for _, args := range [][]string{nil, {"-md"}, {"-watch"}} {
+			newRepo(t)
+			setPages(t, repoPage(t, issue(1, titled("Prune old worktrees"), labeled("bug")), issue(2, titled("zzz"), labeled("zzz"))))
+			setWatchClock(t, 0)
+			if got := runStatusOK(t, append(append(args, c.flags...), "1")...); !strings.HasSuffix(got, c.want) {
+				t.Errorf("status %v %v 1 output = %q, want it to end with %q", args, c.flags, got, c.want)
+			}
+		}
 	}
+}
+
+func TestStatusNumbersWatchIssueCloses(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t, issue(1), issue(2)), repoPage(t, issue(2)))
+	setWatchClock(t, 1)
+	if got, want := runStatusOK(t, "-watch", "1"), "No named issue is open.\n"; !strings.HasSuffix(got, want) {
+		t.Errorf("output = %q, want it to end with %q", got, want)
+	}
+}
+
+func TestStatusNumbersNotOpen(t *testing.T) {
+	const want = "bot-sessions status: #2 is not an open issue in this repository\n" +
+		"bot-sessions status: #9 is not an open issue in this repository\n"
+	for _, args := range [][]string{nil, {"-watch"}} {
+		newRepo(t)
+		setRepo(t, []ghIssue{issue(1, subIssues(ref(2, "CLOSED")))}, nil)
+		setWatchClock(t, 0)
+		setTerminal(t, false)
+		var stdout, stderr bytes.Buffer
+		if code := run(append(append([]string{"status"}, args...), "2", "1", "9"), &stdout, &stderr); code != 2 {
+			t.Fatalf("status %v exit code = %d, want 2", args, code)
+		}
+		if got := stderr.String(); got != want {
+			t.Errorf("status %v stderr = %q, want %q", args, got, want)
+		}
+		if stdout.Len() > 0 {
+			t.Errorf("status %v stdout = %q, want it empty", args, stdout.String())
+		}
+	}
+	newRepo(t)
+	setRepo(t, []ghIssue{issue(1)}, nil)
+	statusLine(t, runStatusOK(t, "1"), 1)
+}
+
+func TestStatusArgumentErrors(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"x"}, "bot-sessions status: \"x\" is not an issue number\n"},
+		{[]string{"0"}, "bot-sessions status: \"0\" is not an issue number\n"},
+		{[]string{"142", "-md"}, "bot-sessions status: put -md before the numbers\n" + statusUsage + "\n"},
+		{[]string{"-expand"}, "bot-sessions status: -expand needs issue numbers\n"},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := run(append([]string{"status"}, tt.args...), &stdout, &stderr); code != 2 {
+				t.Fatalf("exit code = %d, want 2", code)
+			}
+			if got := stderr.String(); got != tt.want {
+				t.Errorf("stderr = %q, want %q", got, tt.want)
+			}
+		})
+	}
+	t.Run("-md 142", func(t *testing.T) {
+		newRepo(t)
+		setRepo(t, []ghIssue{issue(142)}, nil)
+		if got, want := runStatusOK(t, "-md", "142"), "## Ready now\n\n- #142 Issue 142 (unplanned)\n"; got != want {
+			t.Errorf("output = %q, want %q", got, want)
+		}
+	})
+	t.Run("-expand 10", func(t *testing.T) {
+		newRepo(t)
+		setRepo(t, []ghIssue{issue(10)}, nil)
+		if got, want := runStatusOK(t, "-expand", "10"), "Ready now\n  #10  unplanned  Issue 10\n"; got != want {
+			t.Errorf("output = %q, want %q", got, want)
+		}
+	})
 }
 
 // spun is the spinner's output during a refresh that ends before it turns.

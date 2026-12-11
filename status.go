@@ -31,11 +31,13 @@ func init() {
 		name:    "status",
 		summary: "show which open issues are executing, ready or blocked",
 		tools:   []string{"git", "gh"},
-		usage:   "bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]]",
+		usage:   statusUsage,
 		flags:   func() *flag.FlagSet { return newStatusFlags(new(statusOptions)) },
 		run:     runStatus,
 	})
 }
+
+const statusUsage = "bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]] [-expand] [N...]"
 
 type statusOptions struct {
 	md, watch bool
@@ -50,6 +52,7 @@ func newStatusFlags(opts *statusOptions) *flag.FlagSet {
 	flags.DurationVar(&opts.interval, "interval", 30*time.Second, "time between refreshes with -watch")
 	flags.StringVar(&opts.filter.search, "search", "", "list only issues whose title contains this text, ignoring case")
 	flags.StringVar(&opts.filter.label, "label", "", "list only issues with this label, ignoring case")
+	flags.BoolVar(&opts.filter.expand, "expand", false, "with issue numbers, also list each named parent's open sub-issues, at every level")
 	return flags
 }
 
@@ -59,8 +62,24 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	if code, ok := parseCommandFlags("status", flags, args, stdout, stderr); !ok {
 		return code
 	}
-	if flags.NArg() > 0 {
-		fmt.Fprintf(stderr, "bot-sessions status: unexpected argument %q\n", flags.Arg(0))
+	seen := map[int]bool{}
+	for _, a := range flags.Args() {
+		n, err := strconv.Atoi(a)
+		switch {
+		case err != nil && strings.HasPrefix(a, "-"):
+			// The flag package stops at the first number.
+			fmt.Fprintf(stderr, "bot-sessions status: put %s before the numbers\n%s\n", a, statusUsage)
+			return 2
+		case err != nil || n < 1:
+			fmt.Fprintf(stderr, "bot-sessions status: %q is not an issue number\n", a)
+			return 2
+		case !seen[n]:
+			seen[n] = true
+			opts.filter.numbers = append(opts.filter.numbers, n)
+		}
+	}
+	if opts.filter.expand && len(opts.filter.numbers) == 0 {
+		fmt.Fprintln(stderr, "bot-sessions status: -expand needs issue numbers")
 		return 2
 	}
 	intervalSet := false
@@ -89,12 +108,40 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
 	}
+	if !reportMissing(stderr, items, opts.filter.numbers) {
+		return 2
+	}
 	if opts.md {
 		writeMarkdown(stdout, items, opts.filter)
 	} else {
 		writeStatus(stdout, items, termWidth(stdout), opts.filter)
 	}
 	return 0
+}
+
+// missingIssues lists the numbers that are not open issues in items.
+func missingIssues(items []*item, numbers []int) []int {
+	open := map[int]bool{}
+	for _, it := range items {
+		open[it.Number] = true
+	}
+	var missing []int
+	for _, n := range numbers {
+		if !open[n] {
+			missing = append(missing, n)
+		}
+	}
+	return missing
+}
+
+// reportMissing prints a line for each number that is not an open issue,
+// and reports whether every number is one.
+func reportMissing(stderr io.Writer, items []*item, numbers []int) bool {
+	missing := missingIssues(items, numbers)
+	for _, n := range missing {
+		fmt.Fprintf(stderr, "bot-sessions status: #%d is not an open issue in this repository\n", n)
+	}
+	return len(missing) == 0
 }
 
 // clearScreen moves the cursor home and clears the terminal.
@@ -136,6 +183,11 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
+	}
+	// Later refreshes skip the check, because a named issue that closes
+	// during the watch only leaves the view.
+	if !reportMissing(stderr, items, f.numbers) {
+		return 2
 	}
 	// The interval runs from the start of each refresh, because a fetch
 	// takes seconds and the header promises the interval.
@@ -742,13 +794,37 @@ func groups(items []*item) []group {
 // repository and not from a failed run.
 const noOpenIssues = "This repository has no open issues."
 
-// statusFilter holds the -search and -label flags. An empty field matches
-// every issue.
+// statusFilter holds the -search and -label flags and the issue numbers. An
+// empty field matches every issue.
 type statusFilter struct {
 	search, label string
+	numbers       []int
+	expand        bool
 }
 
-func (f statusFilter) empty() bool { return f == statusFilter{} }
+func (f statusFilter) empty() bool {
+	return f.search == "" && f.label == "" && len(f.numbers) == 0
+}
+
+// named reports whether the issue is one of the numbers, or whether the
+// filter lacks numbers. With expand, an issue under a named open parent at
+// any level counts as named.
+func (f statusFilter) named(it *item, byNum map[int]*item) bool {
+	if len(f.numbers) == 0 || slices.Contains(f.numbers, it.Number) {
+		return true
+	}
+	if !f.expand {
+		return false
+	}
+	visited := map[int]bool{it.Number: true}
+	for p := byNum[it.parentNumber]; p != nil && !visited[p.Number]; p = byNum[p.parentNumber] {
+		if slices.Contains(f.numbers, p.Number) {
+			return true
+		}
+		visited[p.Number] = true
+	}
+	return false
+}
 
 func (f statusFilter) matches(it *item) bool {
 	if !strings.Contains(strings.ToLower(it.Title), strings.ToLower(f.search)) {
@@ -771,28 +847,36 @@ func emptyMessage(f statusFilter) string {
 	if f.empty() {
 		return noOpenIssues
 	}
-	switch {
-	case f.label == "":
-		return fmt.Sprintf("No open issue has a title that contains %q.", f.search)
-	case f.search == "":
-		return fmt.Sprintf("No open issue has the label %q.", f.label)
+	subject := "No open issue"
+	if len(f.numbers) > 0 {
+		subject = "No named issue"
 	}
-	return fmt.Sprintf("No open issue has the label %q and a title that contains %q.", f.label, f.search)
+	switch {
+	case f.label == "" && f.search == "":
+		// The numbers are checked after the first fetch, so only a named
+		// issue that closes during -watch leaves the view empty.
+		return subject + " is open."
+	case f.label == "":
+		return fmt.Sprintf("%s has a title that contains %q.", subject, f.search)
+	case f.search == "":
+		return fmt.Sprintf("%s has the label %q.", subject, f.label)
+	}
+	return fmt.Sprintf("%s has the label %q and a title that contains %q.", subject, f.label, f.search)
 }
 
-// filtered lists the issues that match f, and every parent. Parents stay
-// because arrange draws a parent's heading only over sub-issues that remain.
-// A matching parent whose sub-issues all fail to match becomes a row,
-// because its heading would have nothing under it.
+// filtered lists the issues that are named and match f, and every parent.
+// Parents stay because arrange draws a parent's heading only over sub-issues
+// that remain. A matching parent whose sub-issues all fail to match becomes a
+// row, because its heading would have nothing under it.
 func filtered(items []*item, f statusFilter) []*item {
 	if f.empty() {
 		return items
 	}
-	matches := f.matches
 	byNum := map[int]*item{}
 	for _, it := range items {
 		byNum[it.Number] = it
 	}
+	matches := func(it *item) bool { return f.named(it, byNum) && f.matches(it) }
 	var kept []*item
 	for _, it := range items {
 		switch {

@@ -1,0 +1,11 @@
+Executing
+  #6     PR #30     bug  Issue 6
+Ready now
+  #10                    Issue 10
+    #11  unplanned  bug  Issue 11
+  #12                    Issue 12
+    #13  unplanned  bug  Prune the README
+  #20                    Issue 20
+    #21  unplanned  bug  Prune closed sessions
+Blocked
+  #1     #2         bug  Prune old worktrees
