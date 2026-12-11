@@ -496,11 +496,11 @@ func plannedSessions(root string, cfg Config, issues []int, mode string) ([]sess
 	for _, n := range issues {
 		num := strconv.Itoa(n)
 		t, ok := saved[n]
-		planned := ok && !t.Before(changed[n])
+		current := ok && !t.Before(changed[n])
 		m := mode
 		switch {
 		case m != "":
-		case planned:
+		case current:
 			m = "execute"
 		default:
 			m = "plan"
@@ -512,7 +512,7 @@ func plannedSessions(root string, cfg Config, issues []int, mode string) ([]sess
 		sessions = append(sessions, session{
 			issue:   n,
 			mode:    m,
-			planned: planned,
+			planned: ok,
 			name:    fmt.Sprintf("%s/%s (%s)", repo, num, m),
 			prompt:  strings.ReplaceAll(prompt, "{n}", num),
 			dir:     filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+num),

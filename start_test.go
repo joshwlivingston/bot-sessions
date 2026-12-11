@@ -287,14 +287,18 @@ func TestStartLookupFails(t *testing.T) {
 	}
 }
 
-// setChanged makes fetchChanged report that issue 12 last changed at
+// setChanged makes fetchChanged report that every issue last changed at
 // changed, and returns the issues of each call.
 func setChanged(t *testing.T, changed time.Time, err error) *[][]int {
 	t.Helper()
 	var calls [][]int
 	fetchChanged = func(_, _ string, issues []int) (map[int]time.Time, error) {
 		calls = append(calls, issues)
-		return map[int]time.Time{12: changed}, err
+		m := map[int]time.Time{}
+		for _, n := range issues {
+			m[n] = changed
+		}
+		return m, err
 	}
 	return &calls
 }

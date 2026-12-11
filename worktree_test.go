@@ -134,6 +134,31 @@ func TestStartExecuteClosesPlanSession(t *testing.T) {
 	}
 }
 
+func TestStartExecuteModeClosesPlanSessionOfStalePlan(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	planWrapper, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, planWrapper, time.Now())
+	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+	setChanged(t, time.Now().Add(time.Hour), nil)
+
+	code, stdout, stderr := runStartCode("-mode", "execute", "14")
+	if code != 0 {
+		t.Fatalf("execute: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (execute): execute 14\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if processAlive(planWrapper, time.Time{}) {
+		t.Error("the plan session still runs")
+	}
+}
+
 func TestStartKeepsPlanSession(t *testing.T) {
 	tests := []struct {
 		name    string
