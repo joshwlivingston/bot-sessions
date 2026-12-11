@@ -32,8 +32,6 @@ bot-sessions doctor
 
 ```sh
 bot-sessions init
-git add .bot-sessions.json AGENTS.md .claude/settings.json
-git commit -m "chore: add bot-sessions"
 ```
 
 Put your own rules outside the `bot-sessions:begin` and `bot-sessions:end` comments in `AGENTS.md`.
