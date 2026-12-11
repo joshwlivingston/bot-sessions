@@ -1,12 +1,6 @@
 # bot-sessions
 
-bot-sessions is a workflow for coding with Claude Code. Every change goes through five steps:
-
-1. **Issue:** you describe the change, and the agent files the issue after you approve it.
-2. **Plan:** a new session reads the issue and writes a plan.
-3. **Execute:** another new session follows the plan and commits the code.
-4. **Review:** roborev reviews each commit, and the agent fixes what it finds.
-5. **Pull request:** you push the branch, then review and merge the pull request.
+bot-sessions is a workflow for coding with Claude Code. Each change goes from an issue to a plan, then to code and a merged pull request.
 
 ## 1. Install
 
@@ -36,7 +30,11 @@ bot-sessions init
 
 Add your own rules at the bottom of `AGENTS.md`.
 
-## 3. Work on issues
+## 3. File an issue
+
+Open Claude Code in the repository and describe the change. The agent drafts an issue and files it after you approve it.
+
+## 4. Plan the issue
 
 See which issues are ready:
 
@@ -44,10 +42,30 @@ See which issues are ready:
 bot-sessions status
 ```
 
-Open a plan or execute session for each issue number:
+Open a plan session for issue N:
 
 ```sh
-bot-sessions start N...
+bot-sessions start N
+```
+
+The session reads the issue and shows a plan. After you approve the plan, the session saves it as `plans/N.md`.
+
+## 5. Execute the plan
+
+Run the same command again to open an execute session:
+
+```sh
+bot-sessions start N
+```
+
+The session follows the plan and commits each step. roborev reviews each commit, and the agent fixes what it finds. The agent then asks you to push the branch, and opens a pull request after you approve it.
+
+## 6. Merge the pull request
+
+Review and merge the pull request. Merging closes the issue. Then close the sessions of closed issues and remove their worktrees:
+
+```sh
+bot-sessions prune
 ```
 
 Run `bot-sessions <command> -h` for a command's usage.
