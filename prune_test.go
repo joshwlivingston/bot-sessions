@@ -296,8 +296,6 @@ func TestPruneReadsUpstreamRepository(t *testing.T) {
 	}
 }
 
-// unregister leaves the state that git worktree remove leaves when a process
-// holds the folder open: git has unregistered the worktree and emptied it.
 func TestPruneKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("git removes a worktree that a process works in outside Windows")
@@ -384,6 +382,8 @@ func TestPruneKeepsWorktreeThatAProgramEntersDuringTheQuestion(t *testing.T) {
 	}
 }
 
+// unregister leaves the state that git worktree remove leaves when a process
+// holds the folder open: git has unregistered the worktree and emptied it.
 func unregister(t *testing.T, dir, wt string) {
 	t.Helper()
 	git(t, dir, "worktree", "remove", "--force", wt)
