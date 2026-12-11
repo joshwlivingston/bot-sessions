@@ -2,7 +2,9 @@
 
 bot-sessions is a workflow for coding with Claude Code. Each change goes from an issue to a plan, then to code and a merged pull request.
 
-## 1. Install
+## Quickstart
+
+### 1. Install
 
 Linux or macOS:
 
@@ -16,7 +18,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
-## 2. Set up a repository
+### 2. Set up a repository
 
 ```sh
 bot-sessions init
@@ -30,11 +32,11 @@ Check for tools that are missing or too old, and for a repository setup that is 
 bot-sessions doctor
 ```
 
-## 3. File an issue
+### 3. File an issue
 
 Open Claude Code in the repository and describe the change. The agent drafts an issue and files it after you approve it.
 
-## 4. Plan the issue
+### 4. Plan the issue
 
 See which issues are ready:
 
@@ -50,7 +52,7 @@ bot-sessions start N
 
 The session reads the issue and shows a plan. After you approve the plan, the session saves it as `plans/N.md`.
 
-## 5. Execute the plan
+### 5. Execute the plan
 
 Run the same command again to open an execute session:
 
@@ -60,7 +62,7 @@ bot-sessions start N
 
 The session follows the plan and commits each step. roborev reviews each commit, and the agent fixes what it finds. The agent then asks you to push the branch, and opens a pull request after you approve it.
 
-## 6. Merge the pull request
+### 6. Merge the pull request
 
 Review pull request P, then squash-merge it. Merging closes issue N:
 
@@ -68,7 +70,7 @@ Review pull request P, then squash-merge it. Merging closes issue N:
 gh pr merge P --squash
 ```
 
-## 7. Clean up
+### 7. Clean up
 
 Close the sessions of closed issues and remove their worktrees:
 
