@@ -1,6 +1,10 @@
-git (used by add-ci, add-hook, check, end, init, prune, sessions, start, status, sync): git version 2.30.2; git 2.30.2 is older than 2.31.0, the oldest version bot-sessions works with; see https://git-scm.com/install/linux
-gh (used by issue, prune, sessions, start, status): gh version 2.16.1 (2022-09-28); gh 2.16.1 is older than 2.17.0, the oldest version bot-sessions works with; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md
-roborev (used by start): roborev v0.43.0; roborev 0.43.0 is older than 0.44.0, the oldest version bot-sessions works with; update it with: roborev update
-claude (used by start): 2.1.331 (Claude Code); claude 2.1.331 is older than 2.1.332, the oldest version bot-sessions works with; update it with: claude update
-tmux (used by start): tmux 3.4
-GitHub check: in .claude/settings.json
+fail git: git version 2.30.2; git 2.30.2 is older than 2.31.0, the oldest version bot-sessions works with
+     -> https://git-scm.com/install/linux
+fail gh: gh version 2.16.1 (2022-09-28); gh 2.16.1 is older than 2.17.0, the oldest version bot-sessions works with
+     -> https://github.com/cli/cli/blob/trunk/docs/install_linux.md
+fail roborev: roborev v0.43.0; roborev 0.43.0 is older than 0.44.0, the oldest version bot-sessions works with
+     -> roborev update
+fail claude: 2.1.331 (Claude Code); claude 2.1.331 is older than 2.1.332, the oldest version bot-sessions works with
+     -> claude update
+ok   tmux: tmux 3.4
+ok   GitHub check: .claude/settings.json in <repo> is current

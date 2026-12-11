@@ -1,6 +1,6 @@
-git (used by add-ci, add-hook, check, end, init, prune, sessions, start, status, sync): git version 2.49.0.windows.1
-gh (used by issue, prune, sessions, start, status): gh version 2.86.0 (2026-01-21), signed in
-roborev (used by start): roborev v0.69.0, reviews this repository
-claude (used by start): 2.1.332 (Claude Code)
-wt (used by start): installed
-GitHub check: in .claude/settings.json
+ok   git: git version 2.49.0.windows.1
+ok   gh: gh version 2.86.0 (2026-01-21), signed in
+ok   roborev: roborev v0.69.0, reviews <repo>
+ok   claude: 2.1.332 (Claude Code)
+ok   wt: installed
+ok   GitHub check: .claude/settings.json in <repo> is current

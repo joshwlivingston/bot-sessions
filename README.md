@@ -24,7 +24,7 @@ irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.
 bot-sessions init
 ```
 
-Check for tools that are missing or too old, and for a repository setup that is out of date:
+Check for tools that are missing or too old, and for a repository setup that is out of date. Doctor prints the fix under each check that fails.
 
 ```sh
 bot-sessions doctor

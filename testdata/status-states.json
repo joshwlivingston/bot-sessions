@@ -36,6 +36,17 @@
             "parent": null,
             "blockedBy": {"nodes": []},
             "subIssues": {"nodes": []}
+          },
+          {
+            "number": 7,
+            "title": "Count plans as stale",
+            "body": "",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "lastEditedAt": "2026-01-02T00:00:00Z",
+            "timelineItems": {"updatedAt": null},
+            "parent": null,
+            "blockedBy": {"nodes": []},
+            "subIssues": {"nodes": []}
           }
         ]
       },
