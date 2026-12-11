@@ -115,10 +115,18 @@ var sleep = func(ctx context.Context, d time.Duration) bool {
 }
 
 // watchStatus redraws the view every interval until ctx ends. After a failed
-// refresh, the last view stays on screen with the error under it.
+// refresh, the last view stays on screen with the error under it. When stdout
+// isn't a terminal, each view follows the one before it as plain text, and a
+// failed refresh adds only its error.
 func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration, search string) int {
+	terminal := isTerminal(stdout)
+	// A file or pipe would keep every spinner frame and erase code.
+	spin, wipe := io.Discard, ""
+	if terminal {
+		spin, wipe = stdout, clearScreen
+	}
 	start := now()
-	items, err := refresh(ctx, stdout, "")
+	items, err := refresh(ctx, spin, "")
 	// Ctrl+C also stops gh and git, and the error they leave means only that
 	// the watch is ending.
 	if ctx.Err() != nil {
@@ -136,7 +144,7 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	draw := func(note string) {
 		// One write per frame keeps the screen from flickering.
 		var frame bytes.Buffer
-		fmt.Fprintf(&frame, "%sUpdated %s. Refreshes every %v. Press Ctrl+C to stop.\n\n", clearScreen, updated.Format("15:04:05"), interval)
+		fmt.Fprintf(&frame, "%sUpdated %s. Refreshes every %v. Press Ctrl+C to stop.\n\n", wipe, updated.Format("15:04:05"), interval)
 		// The width is read for each frame, so the view follows a resized window.
 		writeStatus(&frame, items, termWidth(stdout), search)
 		if note != "" {
@@ -147,15 +155,23 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	draw("")
 	for wait() {
 		start = now()
-		next, err := refresh(ctx, stdout, "\n")
+		next, err := refresh(ctx, spin, "\n")
 		if ctx.Err() != nil {
 			return 0
 		}
 		if err != nil {
-			draw(fmt.Sprintf("Refresh at %s failed: %v", start.Format("15:04:05"), err))
+			note := fmt.Sprintf("Refresh at %s failed: %v", start.Format("15:04:05"), err)
+			if terminal {
+				draw(note)
+			} else {
+				fmt.Fprintf(stdout, "\n%s\n", note)
+			}
 			continue
 		}
 		items, updated = next, now()
+		if !terminal {
+			fmt.Fprintln(stdout)
+		}
 		draw("")
 	}
 	return 0
@@ -834,6 +850,12 @@ var termWidth = func(w io.Writer) int {
 		return consoleWidth(f)
 	}
 	return 0
+}
+
+// isTerminal reports whether w writes to a terminal. Tests replace it.
+var isTerminal = func(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && consoleWidth(f) > 0
 }
 
 // minTitleWidth is the narrowest title column worth wrapping into. Below it,

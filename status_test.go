@@ -434,6 +434,32 @@ func TestTermWidthWithoutTerminal(t *testing.T) {
 	}
 }
 
+func TestIsTerminalWithoutTerminal(t *testing.T) {
+	r, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer pw.Close()
+	file, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	for name, w := range map[string]io.Writer{"pipe": pw, "file": file, "buffer": &bytes.Buffer{}} {
+		if isTerminal(w) {
+			t.Errorf("isTerminal(%s) = true, want false", name)
+		}
+	}
+}
+
+func setTerminal(t *testing.T, terminal bool) {
+	t.Helper()
+	old := isTerminal
+	isTerminal = func(io.Writer) bool { return terminal }
+	t.Cleanup(func() { isTerminal = old })
+}
+
 func setTermWidth(t *testing.T, width int) {
 	t.Helper()
 	old := termWidth
@@ -659,10 +685,11 @@ func TestStatusUnexpectedArgument(t *testing.T) {
 // spun is the spinner's output during a refresh that ends before it turns.
 const spun = "Refreshing |\r\x1b[K"
 
-// setWatchClock fixes now at 15:04:05, keeps the spinner still and lets the
-// watch loop refresh the given number of times.
+// setWatchClock fixes now at 15:04:05, keeps the spinner still, treats stdout
+// as a terminal and lets the watch loop refresh the given number of times.
 func setWatchClock(t *testing.T, refreshes int) {
 	t.Helper()
+	setTerminal(t, true)
 	oldSpin := spinEvery
 	spinEvery = time.Hour
 	t.Cleanup(func() { spinEvery = oldSpin })
@@ -697,6 +724,59 @@ func TestStatusWatchRefreshes(t *testing.T) {
 	setPages(t, repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN")))), repoPage(t, issue(2)))
 	setWatchClock(t, 1)
 	assertGolden(t, "status-watch", runStatusOK(t, "-watch"))
+}
+
+func TestStatusWatchPlainRefreshes(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN")))), repoPage(t, issue(2)))
+	setWatchClock(t, 1)
+	setTerminal(t, false)
+	out := runStatusOK(t, "-watch")
+	assertGolden(t, "status-watch-plain", out)
+	if strings.ContainsAny(out, "\x1b\r") {
+		t.Errorf("output = %q, want it without escape codes or carriage returns", out)
+	}
+}
+
+func TestStatusWatchPlainFailedRefresh(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t, issue(1)))
+	inner := fetchRepo
+	calls := 0
+	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
+		calls++
+		if calls == 2 {
+			return nil, errors.New("gh api graphql: exit status 1: rate limited")
+		}
+		return inner(ctx, root, remote, cursor)
+	}
+	setWatchClock(t, 1)
+	setTerminal(t, false)
+	out := runStatusOK(t, "-watch", "-interval", "10s")
+	want := "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
+		"Ready now\n  #1  unplanned  Issue 1\n" +
+		"\nRefresh at 15:04:15 failed: gh api graphql: exit status 1: rate limited\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+func TestStatusWatchPlainHidesSpinner(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t, issue(1)))
+	setWatchClock(t, 0)
+	setTerminal(t, false)
+	spinEvery = time.Millisecond
+	inner := fetchRepo
+	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
+		time.Sleep(50 * time.Millisecond)
+		return inner(ctx, root, remote, cursor)
+	}
+	out := runStatusOK(t, "-watch")
+	want := "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\nReady now\n  #1  unplanned  Issue 1\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
 }
 
 func TestStatusWatchNoOpenIssues(t *testing.T) {
