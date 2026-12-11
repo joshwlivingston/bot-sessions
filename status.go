@@ -31,7 +31,7 @@ func init() {
 		name:    "status",
 		summary: "show which open issues are executing, ready or blocked",
 		tools:   []string{"git", "gh"},
-		usage:   "bot-sessions status [-search TEXT] [-md | -watch [-interval DURATION]]",
+		usage:   "bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]]",
 		flags:   func() *flag.FlagSet { return newStatusFlags(new(statusOptions)) },
 		run:     runStatus,
 	})
@@ -40,7 +40,7 @@ func init() {
 type statusOptions struct {
 	md, watch bool
 	interval  time.Duration
-	search    string
+	filter    statusFilter
 }
 
 func newStatusFlags(opts *statusOptions) *flag.FlagSet {
@@ -48,7 +48,8 @@ func newStatusFlags(opts *statusOptions) *flag.FlagSet {
 	flags.BoolVar(&opts.md, "md", false, "print the view as Markdown")
 	flags.BoolVar(&opts.watch, "watch", false, "keep the view open and refresh it")
 	flags.DurationVar(&opts.interval, "interval", 30*time.Second, "time between refreshes with -watch")
-	flags.StringVar(&opts.search, "search", "", "list only issues whose title contains this text, ignoring case")
+	flags.StringVar(&opts.filter.search, "search", "", "list only issues whose title contains this text, ignoring case")
+	flags.StringVar(&opts.filter.label, "label", "", "list only issues with this label, ignoring case")
 	return flags
 }
 
@@ -81,7 +82,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	if opts.watch {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		return watchStatus(ctx, stdout, stderr, opts.interval, opts.search)
+		return watchStatus(ctx, stdout, stderr, opts.interval, opts.filter)
 	}
 	items, err := status(context.Background())
 	if err != nil {
@@ -89,9 +90,9 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if opts.md {
-		writeMarkdown(stdout, items, opts.search)
+		writeMarkdown(stdout, items, opts.filter)
 	} else {
-		writeStatus(stdout, items, termWidth(stdout), opts.search)
+		writeStatus(stdout, items, termWidth(stdout), opts.filter)
 	}
 	return 0
 }
@@ -118,7 +119,7 @@ var sleep = func(ctx context.Context, d time.Duration) bool {
 // refresh, the last view stays on screen with the error under it. When stdout
 // isn't a terminal, each view follows the one before it as plain text, and a
 // failed refresh adds only its error.
-func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration, search string) int {
+func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration, f statusFilter) int {
 	terminal := isTerminal(stdout)
 	// A file or pipe would keep every spinner frame and erase code.
 	spin, wipe := io.Discard, ""
@@ -146,7 +147,7 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 		var frame bytes.Buffer
 		fmt.Fprintf(&frame, "%sUpdated %s. Refreshes every %v. Press Ctrl+C to stop.\n\n", wipe, updated.Format("15:04:05"), interval)
 		// The width is read for each frame, so the view follows a resized window.
-		writeStatus(&frame, items, termWidth(stdout), search)
+		writeStatus(&frame, items, termWidth(stdout), f)
 		if note != "" {
 			fmt.Fprintf(&frame, "\n%s\n", note)
 		}
@@ -567,7 +568,7 @@ type item struct {
 	subs []int
 	// parentNumber is the issue's parent in this repository, or 0.
 	parentNumber int
-	// hiddenSubs counts the open sub-issues that a search left out, when it
+	// hiddenSubs counts the open sub-issues that a filter left out, when it
 	// left out all of them. The parent then shows as a row.
 	hiddenSubs int
 }
@@ -705,25 +706,53 @@ func groups(items []*item) []group {
 // repository and not from a failed run.
 const noOpenIssues = "This repository has no open issues."
 
-// emptyMessage explains an empty view. With a search, the repository may
-// still have open issues that the search left out.
-func emptyMessage(search string) string {
-	if search == "" {
-		return noOpenIssues
-	}
-	return fmt.Sprintf("No open issue has a title that contains %q.", search)
+// statusFilter holds the -search and -label flags. An empty field matches
+// every issue.
+type statusFilter struct {
+	search, label string
 }
 
-// withTitle lists the issues whose title contains text, ignoring case, and
-// every parent. Parents stay because arrange draws a parent's heading only
-// over sub-issues that remain. A matching parent whose sub-issues all fail
-// to match becomes a row, because its heading would have nothing under it.
-func withTitle(items []*item, text string) []*item {
-	if text == "" {
+func (f statusFilter) empty() bool { return f == statusFilter{} }
+
+func (f statusFilter) matches(it *item) bool {
+	if !strings.Contains(strings.ToLower(it.Title), strings.ToLower(f.search)) {
+		return false
+	}
+	if f.label == "" {
+		return true
+	}
+	for _, l := range it.Labels.Nodes {
+		if strings.EqualFold(l.Name, f.label) {
+			return true
+		}
+	}
+	return false
+}
+
+// emptyMessage explains an empty view. With a filter, the repository may
+// still have open issues that the filter left out.
+func emptyMessage(f statusFilter) string {
+	if f.empty() {
+		return noOpenIssues
+	}
+	switch {
+	case f.label == "":
+		return fmt.Sprintf("No open issue has a title that contains %q.", f.search)
+	case f.search == "":
+		return fmt.Sprintf("No open issue has the label %q.", f.label)
+	}
+	return fmt.Sprintf("No open issue has the label %q and a title that contains %q.", f.label, f.search)
+}
+
+// filtered lists the issues that match f, and every parent. Parents stay
+// because arrange draws a parent's heading only over sub-issues that remain.
+// A matching parent whose sub-issues all fail to match becomes a row,
+// because its heading would have nothing under it.
+func filtered(items []*item, f statusFilter) []*item {
+	if f.empty() {
 		return items
 	}
-	text = strings.ToLower(text)
-	matches := func(it *item) bool { return strings.Contains(strings.ToLower(it.Title), text) }
+	matches := f.matches
 	byNum := map[int]*item{}
 	for _, it := range items {
 		byNum[it.Number] = it
@@ -872,10 +901,10 @@ const wrapNoteWidth = 20
 // spaces onto lines under its column. Rows stay one column short of width,
 // because some consoles add a blank line after a row that fills the last
 // column.
-func writeStatus(w io.Writer, items []*item, width int, search string) {
-	gs := groups(withTitle(items, search))
+func writeStatus(w io.Writer, items []*item, width int, f statusFilter) {
+	gs := groups(filtered(items, f))
 	if emptyView(gs) {
-		fmt.Fprintln(w, emptyMessage(search))
+		fmt.Fprintln(w, emptyMessage(f))
 		return
 	}
 	// text/tabwriter would align each group on its own, because the group
@@ -993,10 +1022,10 @@ func escapeTitle(title string) string {
 
 // writeMarkdown prints each group as a heading over a list, with sub-issues
 // nested under their parent. Each row shows the title, then the labels.
-func writeMarkdown(w io.Writer, items []*item, search string) {
-	gs := groups(withTitle(items, search))
+func writeMarkdown(w io.Writer, items []*item, f statusFilter) {
+	gs := groups(filtered(items, f))
 	if emptyView(gs) {
-		fmt.Fprintln(w, emptyMessage(search))
+		fmt.Fprintln(w, emptyMessage(f))
 		return
 	}
 	first := true

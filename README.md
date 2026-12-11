@@ -76,6 +76,12 @@ bot-sessions status
 bot-sessions status -search prune
 ```
 
+`-label` lists only the issues with a label, ignoring case. The label's whole name must match. `-label` and `-search` together list only the issues that match both:
+
+```sh
+bot-sessions status -label bug
+```
+
 Open a plan or execute session for each issue number:
 
 ```sh
