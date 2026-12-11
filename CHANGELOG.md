@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.3.0-alpha
+
+### Features
+
+- Move finished plan sessions to execute with `bot-sessions` continue ([#93](https://github.com/joshwlivingston/bot-sessions/issues/93)).
+- Mark each `bot-sessions doctor` line as passing or failing and list the fixes at the end ([#109](https://github.com/joshwlivingston/bot-sessions/issues/109)).
+- Show only issues with a given label in `bot-sessions status` ([#125](https://github.com/joshwlivingston/bot-sessions/issues/125)).
+- Show only the named issues in `bot-sessions status` ([#142](https://github.com/joshwlivingston/bot-sessions/issues/142)).
+- Install a named release without setting an environment variable ([#193](https://github.com/joshwlivingston/bot-sessions/issues/193)).
+- Make the permission prompt the only approval for GitHub writes ([#195](https://github.com/joshwlivingston/bot-sessions/issues/195)).
+- Show an issue and every open issue it waits on in `bot-sessions status` ([#209](https://github.com/joshwlivingston/bot-sessions/issues/209)).
+- Report in doctor when the CI workflow, the pre-commit hook or the rules block is missing or out of date ([#210](https://github.com/joshwlivingston/bot-sessions/issues/210)).
+
+### Fixes
+
+- Keep escape codes out of `bot-sessions status` -watch output that goes to a file or pipe ([#103](https://github.com/joshwlivingston/bot-sessions/issues/103)).
+- Plans stay marked as ready after their issue's title or body changes ([#148](https://github.com/joshwlivingston/bot-sessions/issues/148)).
+- Install on Windows while a session runs ([#185](https://github.com/joshwlivingston/bot-sessions/issues/185)).
+- prune deletes a worktree's files while an untracked process runs in it ([#188](https://github.com/joshwlivingston/bot-sessions/issues/188)).
+- `bot-sessions status` hides the blockers of an executing issue ([#214](https://github.com/joshwlivingston/bot-sessions/issues/214)).
+
+### Documentation
+
+- Trim the README back to one path from install to a merged pull request ([#192](https://github.com/joshwlivingston/bot-sessions/issues/192)).
+
 ## v0.2.2-alpha
 
 ### Features
