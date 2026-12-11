@@ -31,11 +31,13 @@ func init() {
 		name:    "status",
 		summary: "show which open issues are executing, ready or blocked",
 		tools:   []string{"git", "gh"},
-		usage:   "bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]]",
+		usage:   statusUsage,
 		flags:   func() *flag.FlagSet { return newStatusFlags(new(statusOptions)) },
 		run:     runStatus,
 	})
 }
+
+const statusUsage = "bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]] [N...]"
 
 type statusOptions struct {
 	md, watch bool
@@ -59,9 +61,21 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	if code, ok := parseCommandFlags("status", flags, args, stdout, stderr); !ok {
 		return code
 	}
-	if flags.NArg() > 0 {
-		fmt.Fprintf(stderr, "bot-sessions status: unexpected argument %q\n", flags.Arg(0))
-		return 2
+	seen := map[int]bool{}
+	for _, a := range flags.Args() {
+		n, err := strconv.Atoi(a)
+		switch {
+		case err != nil && strings.HasPrefix(a, "-"):
+			// The flag package stops at the first number.
+			fmt.Fprintf(stderr, "bot-sessions status: put %s before the numbers\n%s\n", a, statusUsage)
+			return 2
+		case err != nil || n < 1:
+			fmt.Fprintf(stderr, "bot-sessions status: %q is not an issue number\n", a)
+			return 2
+		case !seen[n]:
+			seen[n] = true
+			opts.filter.numbers = append(opts.filter.numbers, n)
+		}
 	}
 	intervalSet := false
 	flags.Visit(func(f *flag.Flag) { intervalSet = intervalSet || f.Name == "interval" })
@@ -742,13 +756,22 @@ func groups(items []*item) []group {
 // repository and not from a failed run.
 const noOpenIssues = "This repository has no open issues."
 
-// statusFilter holds the -search and -label flags. An empty field matches
-// every issue.
+// statusFilter holds the -search and -label flags and the issue numbers. An
+// empty field matches every issue.
 type statusFilter struct {
 	search, label string
+	numbers       []int
 }
 
-func (f statusFilter) empty() bool { return f == statusFilter{} }
+func (f statusFilter) empty() bool {
+	return f.search == "" && f.label == "" && len(f.numbers) == 0
+}
+
+// named reports whether the issue is one of the numbers, or whether the
+// filter lacks numbers.
+func (f statusFilter) named(it *item) bool {
+	return len(f.numbers) == 0 || slices.Contains(f.numbers, it.Number)
+}
 
 func (f statusFilter) matches(it *item) bool {
 	if !strings.Contains(strings.ToLower(it.Title), strings.ToLower(f.search)) {
@@ -771,24 +794,31 @@ func emptyMessage(f statusFilter) string {
 	if f.empty() {
 		return noOpenIssues
 	}
-	switch {
-	case f.label == "":
-		return fmt.Sprintf("No open issue has a title that contains %q.", f.search)
-	case f.search == "":
-		return fmt.Sprintf("No open issue has the label %q.", f.label)
+	subject := "No open issue"
+	if len(f.numbers) > 0 {
+		subject = "No named issue"
 	}
-	return fmt.Sprintf("No open issue has the label %q and a title that contains %q.", f.label, f.search)
+	switch {
+	case f.label == "" && f.search == "":
+		// Only a named issue that closes during -watch leaves the view empty.
+		return subject + " is open."
+	case f.label == "":
+		return fmt.Sprintf("%s has a title that contains %q.", subject, f.search)
+	case f.search == "":
+		return fmt.Sprintf("%s has the label %q.", subject, f.label)
+	}
+	return fmt.Sprintf("%s has the label %q and a title that contains %q.", subject, f.label, f.search)
 }
 
-// filtered lists the issues that match f, and every parent. Parents stay
-// because arrange draws a parent's heading only over sub-issues that remain.
-// A matching parent whose sub-issues all fail to match becomes a row,
-// because its heading would have nothing under it.
+// filtered lists the issues that are named and match f, and every parent.
+// Parents stay because arrange draws a parent's heading only over sub-issues
+// that remain. A matching parent whose sub-issues all fail to match becomes a
+// row, because its heading would have nothing under it.
 func filtered(items []*item, f statusFilter) []*item {
 	if f.empty() {
 		return items
 	}
-	matches := f.matches
+	matches := func(it *item) bool { return f.named(it) && f.matches(it) }
 	byNum := map[int]*item{}
 	for _, it := range items {
 		byNum[it.Number] = it
