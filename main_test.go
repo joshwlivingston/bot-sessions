@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
 
@@ -207,6 +208,31 @@ func TestRunVersion(t *testing.T) {
 	}
 }
 
+func TestFlagBeforeSubcommand(t *testing.T) {
+	calls := fakeGh(t, nil, nil)
+	for _, args := range [][]string{
+		{"issue", "--title", "T", "create", "--body-file", "b.md"},
+		{"issue", "--title=T", "create", "--body-file", "b.md"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 2 {
+			t.Errorf("%v: exit code = %d, want 2", args, code)
+		}
+		want := "bot-sessions issue: " + args[1] + " comes before the subcommand; name the subcommand first\n"
+		if got := stderr.String(); !strings.HasPrefix(got, want) {
+			t.Errorf("%v: stderr = %q, want it to start with %q", args, got, want)
+		}
+	}
+	if len(*calls) > 0 {
+		t.Errorf("calls = %q, want none", *calls)
+	}
+}
+
+// commandArgs returns the words that name c, without bot-sessions.
+func commandArgs(c *cobra.Command) []string {
+	return strings.Fields(c.CommandPath())[1:]
+}
+
 // failingReader fails the test that reads it.
 type failingReader struct{ t *testing.T }
 
@@ -223,15 +249,16 @@ func TestCommandHelp(t *testing.T) {
 	old := stdin
 	t.Cleanup(func() { stdin = old })
 	stdin = failingReader{t}
-	for _, c := range newRootCmd(io.Discard, io.Discard).Commands() {
+	for _, c := range allCommands(newRootCmd(io.Discard, io.Discard)) {
+		name := commandArgs(c)
 		for _, flag := range []string{"-h", "--help"} {
 			var stdout, stderr bytes.Buffer
-			if code := run([]string{c.Name(), flag}, &stdout, &stderr); code != 0 {
-				t.Errorf("%s %s: exit code = %d, want 0", c.Name(), flag, code)
+			if code := run(append(name, flag), &stdout, &stderr); code != 0 {
+				t.Errorf("%v %s: exit code = %d, want 0", name, flag, code)
 			}
-			assertGolden(t, "help-"+c.Name(), stdout.String())
+			assertGolden(t, "help-"+strings.Join(name, "-"), stdout.String())
 			if stderr.Len() != 0 {
-				t.Errorf("%s %s: stderr = %q, want empty", c.Name(), flag, stderr.String())
+				t.Errorf("%v %s: stderr = %q, want empty", name, flag, stderr.String())
 			}
 		}
 	}
@@ -245,12 +272,15 @@ func TestCommandHelp(t *testing.T) {
 }
 
 func TestHelpAfterFlag(t *testing.T) {
-	for _, args := range [][]string{{"status", "--md", "-h"}, {"issue", "--title", "x", "-h"}} {
+	for name, args := range map[string][]string{
+		"status":       {"status", "--md", "-h"},
+		"issue-create": {"issue", "create", "--title", "x", "-h"},
+	} {
 		var stdout, stderr bytes.Buffer
 		if code := run(args, &stdout, &stderr); code != 0 {
 			t.Fatalf("%v: exit code = %d, want 0", args, code)
 		}
-		assertGolden(t, "help-"+args[0], stdout.String())
+		assertGolden(t, "help-"+name, stdout.String())
 		if stderr.Len() != 0 {
 			t.Errorf("%v: stderr = %q, want empty", args, stderr.String())
 		}
@@ -258,12 +288,12 @@ func TestHelpAfterFlag(t *testing.T) {
 }
 
 func TestUnknownFlagPrintsUsageToStderr(t *testing.T) {
-	for _, name := range []string{"status", "issue"} {
+	for _, name := range []string{"status", "issue create"} {
 		var stdout, stderr bytes.Buffer
-		if code := run([]string{name, "--x"}, &stdout, &stderr); code != 2 {
+		if code := run(append(strings.Fields(name), "--x"), &stdout, &stderr); code != 2 {
 			t.Fatalf("%s: exit code = %d, want 2", name, code)
 		}
-		assertGolden(t, name+"-unknown-flag", stderr.String())
+		assertGolden(t, strings.ReplaceAll(name, " ", "-")+"-unknown-flag", stderr.String())
 		if stdout.Len() != 0 {
 			t.Errorf("%s: stdout = %q, want empty", name, stdout.String())
 		}
@@ -291,7 +321,7 @@ func TestSingleDashLongFlag(t *testing.T) {
 	}{
 		{[]string{"start", "-mode", "plan", "1"}, "bot-sessions start: unknown flag -mode; long flags take two dashes, as in --mode\n"},
 		{[]string{"status", "-md"}, "bot-sessions status: unknown flag -md; long flags take two dashes, as in --md\n"},
-		{[]string{"issue", "-title", "x"}, "bot-sessions issue: unknown flag -title; long flags take two dashes, as in --title\n"},
+		{[]string{"issue", "create", "-title", "x"}, "bot-sessions issue create: unknown flag -title; long flags take two dashes, as in --title\n"},
 		{[]string{"continue", "-all"}, "bot-sessions continue: unknown flag -all; long flags take two dashes, as in --all\n"},
 		{[]string{"status", "-watch"}, "bot-sessions status: unknown flag -watch; long flags take two dashes, as in --watch\n"},
 		{[]string{"status", "-interval", "5s"}, "bot-sessions status: unknown flag -interval; long flags take two dashes, as in --interval\n"},
@@ -325,14 +355,15 @@ var sampleValues = map[string]string{
 }
 
 func TestLongFlagForms(t *testing.T) {
-	for _, c := range newRootCmd(io.Discard, io.Discard).Commands() {
+	for _, c := range allCommands(newRootCmd(io.Discard, io.Discard)) {
+		name := strings.Join(commandArgs(c), " ")
 		c.Flags().VisitAll(func(f *pflag.Flag) {
 			if f.Name == "help" {
 				return
 			}
 			value, ok := sampleValues[f.Value.Type()]
 			if !ok {
-				t.Errorf("%s --%s: no sample value for type %s", c.Name(), f.Name, f.Value.Type())
+				t.Errorf("%s --%s: no sample value for type %s", name, f.Name, f.Value.Type())
 				return
 			}
 			forms := [][]string{{"--" + f.Name + "=" + value}}
@@ -340,27 +371,19 @@ func TestLongFlagForms(t *testing.T) {
 				forms = append(forms, []string{"--" + f.Name, value})
 			}
 			for _, args := range forms {
-				// A new tree for each parse, so values never carry over.
-				cmd, _, err := newRootCmd(io.Discard, io.Discard).Find([]string{c.Name()})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := cmd.ParseFlags(args); err != nil {
-					t.Errorf("%s %v: %v", c.Name(), args, err)
-					continue
-				}
-				if !cmd.Flags().Changed(f.Name) {
-					t.Errorf("%s %v: --%s is unset", c.Name(), args, f.Name)
+				if !parseFresh(t, name, args...).Changed(f.Name) {
+					t.Errorf("%s %v: --%s is unset", name, args, f.Name)
 				}
 			}
 		})
 	}
 }
 
-// parseFresh parses args with a new copy of the named command.
+// parseFresh parses args with a new copy of the named command, such as
+// "issue create". A new tree for each parse keeps values from carrying over.
 func parseFresh(t *testing.T, name string, args ...string) *pflag.FlagSet {
 	t.Helper()
-	cmd, _, err := newRootCmd(io.Discard, io.Discard).Find([]string{name})
+	cmd, _, err := newRootCmd(io.Discard, io.Discard).Find(strings.Fields(name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,39 +395,40 @@ func parseFresh(t *testing.T, name string, args ...string) *pflag.FlagSet {
 
 func TestShortFlagForms(t *testing.T) {
 	shorthands := map[string]string{}
-	for _, c := range newRootCmd(io.Discard, io.Discard).Commands() {
+	for _, c := range allCommands(newRootCmd(io.Discard, io.Discard)) {
+		name := strings.Join(commandArgs(c), " ")
 		c.Flags().VisitAll(func(f *pflag.Flag) {
 			if f.Shorthand == "" || f.Name == "help" {
 				return
 			}
-			shorthands[c.Name()+" --"+f.Name] = f.Shorthand
+			shorthands[name+" --"+f.Name] = f.Shorthand
 			value := sampleValues[f.Value.Type()]
 			forms := [][]string{{"-" + f.Shorthand}}
 			if f.Value.Type() != "bool" {
 				forms = [][]string{{"-" + f.Shorthand, value}, {"-" + f.Shorthand + value}}
 			}
 			for _, args := range forms {
-				if !parseFresh(t, c.Name(), args...).Changed(f.Name) {
-					t.Errorf("%s %v: --%s is unset", c.Name(), args, f.Name)
+				if !parseFresh(t, name, args...).Changed(f.Name) {
+					t.Errorf("%s %v: --%s is unset", name, args, f.Name)
 				}
 			}
 		})
 	}
 	want := map[string]string{
-		"start --mode":      "m",
-		"start --all":       "a",
-		"start --yes":       "y",
-		"continue --all":    "a",
-		"status --watch":    "w",
-		"status --interval": "i",
-		"status --search":   "S",
-		"status --label":    "l",
-		"status --expand":   "e",
-		"status --chain":    "c",
-		"issue --repo":      "R",
-		"issue --title":     "t",
-		"issue --body-file": "F",
-		"issue --label":     "l",
+		"start --mode":             "m",
+		"start --all":              "a",
+		"start --yes":              "y",
+		"continue --all":           "a",
+		"status --watch":           "w",
+		"status --interval":        "i",
+		"status --search":          "S",
+		"status --label":           "l",
+		"status --expand":          "e",
+		"status --chain":           "c",
+		"issue create --repo":      "R",
+		"issue create --title":     "t",
+		"issue create --body-file": "F",
+		"issue create --label":     "l",
 	}
 	if !reflect.DeepEqual(shorthands, want) {
 		t.Errorf("shorthands = %v, want %v", shorthands, want)

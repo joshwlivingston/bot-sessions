@@ -191,7 +191,7 @@ func oldRulesCheck(root string) (doctorCheck, bool) {
 
 // toolUsed says whether any command uses the tool.
 func toolUsed(name string) bool {
-	return slices.ContainsFunc(newRootCmd(io.Discard, io.Discard).Commands(), func(c *cobra.Command) bool {
+	return slices.ContainsFunc(allCommands(newRootCmd(io.Discard, io.Discard)), func(c *cobra.Command) bool {
 		return slices.Contains(commandTools(c), name)
 	})
 }

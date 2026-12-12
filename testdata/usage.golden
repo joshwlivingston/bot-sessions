@@ -10,7 +10,7 @@ Available Commands:
   end         close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees
   help        Help about any command
   init        adopt the current Git repository
-  issue       file an issue with its labels, blockers and parent
+  issue       file issues
   prune       close the sessions of closed issues and remove their worktrees
   rules       print one part of the shared rules, filled in for the current repository
   sessions    show each session that start opened, its issue's state and its process

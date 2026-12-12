@@ -69,7 +69,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newStatusCmd(),
 		newSyncCmd(),
 	)
-	for _, c := range root.Commands() {
+	for _, c := range allCommands(root) {
 		// Each Use line already names the command's flags.
 		c.DisableFlagsInUseLine = true
 	}
@@ -84,6 +84,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 1 && strings.HasPrefix(args[0], "-") {
 		fmt.Fprintf(stderr, "bot-sessions: %s comes before the command; name the command first\n%s", args[0], root.UsageString())
 		return 2
+	}
+	// Cobra also finds a subcommand after flags, as in bot-sessions issue
+	// --title T create. Guard reads the subcommand from the word after its
+	// parent.
+	if cmd, _, err := root.Find(args); err == nil {
+		var path []*cobra.Command
+		for c := cmd; c.HasParent(); c = c.Parent() {
+			path = append([]*cobra.Command{c}, path...)
+		}
+		for i := 1; i < len(path); i++ {
+			if args[i] != path[i].Name() {
+				parent := path[i-1]
+				parent.InitDefaultHelpFlag()
+				fmt.Fprintf(stderr, "%s: %s comes before the subcommand; name the subcommand first\n%s", parent.CommandPath(), args[i], parent.UsageString())
+				return 2
+			}
+		}
 	}
 	// Windows PowerShell 5.1 shows a completion request's stderr on the
 	// console, and Cobra writes a debug line there. Cobra writes flag parse
@@ -148,13 +165,23 @@ func commandTools(cmd *cobra.Command) []string {
 	return nil
 }
 
-// findCommand returns the named command.
-func findCommand(name string) *cobra.Command {
-	cmd, _, err := newRootCmd(io.Discard, io.Discard).Find([]string{name})
-	if err != nil || cmd.Name() != name {
-		panic("bot-sessions: no command named " + name)
+// findCommand returns the command at path, such as "issue create".
+func findCommand(path string) *cobra.Command {
+	cmd, _, err := newRootCmd(io.Discard, io.Discard).Find(strings.Fields(path))
+	if err != nil || cmd.CommandPath() != "bot-sessions "+path {
+		panic("bot-sessions: no command named " + path)
 	}
 	return cmd
+}
+
+// allCommands returns every command under root, subcommands included.
+func allCommands(root *cobra.Command) []*cobra.Command {
+	var found []*cobra.Command
+	for _, c := range root.Commands() {
+		found = append(found, c)
+		found = append(found, allCommands(c)...)
+	}
+	return found
 }
 
 // toolsAnnotation lists the programs that a command runs.
