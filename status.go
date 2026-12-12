@@ -271,13 +271,7 @@ func status(ctx context.Context) ([]*item, error) {
 	}
 	// Plan files are gitignored, so they live in the main worktree only.
 	root := worktrees[0]
-	cfg, err := loadConfig(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		cfg = defaultConfig
-	} else if err != nil {
-		return nil, err
-	}
-	repo, err := loadRepo(ctx, root, cfg.UpstreamRemote)
+	repo, err := loadRepo(ctx, root, upstreamRemote(root))
 	if err != nil {
 		return nil, err
 	}

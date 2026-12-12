@@ -93,11 +93,7 @@ func issueStates(root string, records []sessionRecord) (map[int]string, error) {
 	if len(numbers) == 0 {
 		return map[int]string{}, nil
 	}
-	remote, err := upstreamRemote(root)
-	if err != nil {
-		return nil, err
-	}
-	return fetchIssueStates(root, remote, numbers)
+	return fetchIssueStates(root, upstreamRemote(root), numbers)
 }
 
 // fetchIssueStates asks GitHub for the issues' states. Tests replace it.

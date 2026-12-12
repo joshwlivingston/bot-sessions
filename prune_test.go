@@ -279,7 +279,7 @@ func TestPruneReadsUpstreamRepository(t *testing.T) {
 	if code, _, stderr := runStartCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	writeFile(t, filepath.Join(dir, configFile), `{"upstreamRemote": "upstream"}`)
+	git(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
 	var remotes []string
 	old := fetchIssueStates
 	t.Cleanup(func() { fetchIssueStates = old })

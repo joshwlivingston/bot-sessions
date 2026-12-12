@@ -92,11 +92,11 @@ func continueIssues(numbers []int, stdout io.Writer) (issues []int, lookupErr, e
 			lookup = append(lookup, n)
 		}
 	}
-	root, cfg, err := startRoot()
+	root, err := startRoot()
 	if err != nil {
 		return nil, nil, err
 	}
-	issues, lookupErr = expandPRs(root, cfg.UpstreamRemote, numbers, lookup, stdout)
+	issues, lookupErr = expandPRs(root, upstreamRemote(root), numbers, lookup, stdout)
 	if lookupErr != nil {
 		// Without a lookup, expandPRs only drops repeated issues.
 		issues, _ = expandPRs("", "", recorded, nil, io.Discard)
@@ -109,7 +109,7 @@ func continueIssues(numbers []int, stdout io.Writer) (issues []int, lookupErr, e
 // among every recorded plan session. A plan session that another process is
 // closing stays as it is.
 func continueSessions(issues []int, all bool, stdout io.Writer) error {
-	root, cfg, err := startRoot()
+	root, err := startRoot()
 	if err != nil {
 		return err
 	}
@@ -151,7 +151,7 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
 		}
 	}
-	sessions, err := plannedSessions(root, cfg, candidates, "")
+	sessions, err := plannedSessions(root, candidates, "")
 	if err != nil {
 		return err
 	}

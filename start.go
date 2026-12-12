@@ -123,22 +123,18 @@ func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// startRoot returns the main worktree and its config.
-func startRoot() (string, Config, error) {
+// startRoot returns the main worktree.
+func startRoot() (string, error) {
 	// Plan files are gitignored, so they live in the main worktree only.
 	worktrees, err := worktreePaths()
 	if err != nil {
-		return "", Config{}, err
+		return "", err
 	}
 	root := filepath.FromSlash(worktrees[0])
 	if !hasManagedHooks(root) {
-		return "", Config{}, fmt.Errorf("%s lacks the bot-sessions hooks; run bot-sessions init", claudeSettingsFile)
+		return "", fmt.Errorf("%s lacks the bot-sessions hooks; run bot-sessions init", claudeSettingsFile)
 	}
-	cfg, err := loadConfig(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return root, defaultConfig, nil
-	}
-	return root, cfg, err
+	return root, nil
 }
 
 // startAll starts every issue that bot-sessions status lists under "Ready
@@ -146,9 +142,9 @@ func startRoot() (string, Config, error) {
 // that start N would replace, because --all only opens new sessions. It asks
 // before it opens more than askAbove sessions, unless yes is set.
 func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) error {
-	// The config check comes first, so a missing config fails before any
-	// call to GitHub.
-	root, cfg, err := startRoot()
+	// The adoption check comes first, so an unadopted repository fails
+	// before any call to GitHub.
+	root, err := startRoot()
 	if err != nil {
 		return err
 	}
@@ -177,7 +173,7 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 		return nil
 	}
 	if len(issues) > askAbove && !yes {
-		sessions, err := plannedSessions(root, cfg, issues, mode)
+		sessions, err := plannedSessions(root, issues, mode)
 		if err != nil {
 			return err
 		}
@@ -192,14 +188,14 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 	return start(issues, mode, stdout)
 }
 
-// startNumbers starts the issues that the numbers name. The config check
-// comes first, so a missing config fails before any call to GitHub.
+// startNumbers starts the issues that the numbers name. The adoption check
+// comes first, so an unadopted repository fails before any call to GitHub.
 func startNumbers(numbers []int, mode string, stdout io.Writer) error {
-	root, cfg, err := startRoot()
+	root, err := startRoot()
 	if err != nil {
 		return err
 	}
-	issues, err := expandPRs(root, cfg.UpstreamRemote, numbers, numbers, stdout)
+	issues, err := expandPRs(root, upstreamRemote(root), numbers, numbers, stdout)
 	if err != nil || len(issues) == 0 {
 		return err
 	}
@@ -207,11 +203,11 @@ func startNumbers(numbers []int, mode string, stdout io.Writer) error {
 }
 
 func start(issues []int, mode string, stdout io.Writer) (err error) {
-	root, cfg, err := startRoot()
+	root, err := startRoot()
 	if err != nil {
 		return err
 	}
-	sessions, err := plannedSessions(root, cfg, issues, mode)
+	sessions, err := plannedSessions(root, issues, mode)
 	if err != nil {
 		return err
 	}
@@ -245,7 +241,7 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	base, err := freshBase(root, cfg.UpstreamRemote)
+	base, err := freshBase(root, upstreamRemote(root))
 	if err != nil {
 		return err
 	}
@@ -407,7 +403,7 @@ func samePath(a, b string) bool {
 // error lists the remote's branches for git remote set-head.
 func freshBase(root, remote string) (string, error) {
 	if out, err := exec.Command("git", "-C", root, "fetch", "-q", remote).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("git fetch %s (upstreamRemote in %s): %v: %s", remote, configFile, err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
 	for _, ref := range []string{"refs/remotes/" + remote + "/HEAD", "refs/remotes/" + remote + "/main"} {
 		out, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "-q", ref+"^{commit}").Output()
@@ -419,7 +415,7 @@ func freshBase(root, remote string) (string, error) {
 	// tracking refs of branches the remote has deleted.
 	out, err := exec.Command("git", "-C", root, "ls-remote", "--heads", remote).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git ls-remote %s (upstreamRemote in %s): %v: %s", remote, configFile, err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("git ls-remote %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
 	var branches []string
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -428,11 +424,11 @@ func freshBase(root, remote string) (string, error) {
 		}
 	}
 	if len(branches) == 0 {
-		return "", fmt.Errorf("%s (upstreamRemote in %s) has no commits; push the first commit to %s before you start a session", remote, configFile, remote)
+		return "", fmt.Errorf("%s has no commits; push the first commit to %s before you start a session", remote, remote)
 	}
 	// set-head --auto fails when the remote's HEAD names a missing branch,
 	// so the advice names a branch that exists.
-	return "", fmt.Errorf("%s (upstreamRemote in %s) has neither a default branch nor a main branch; its branches are %s; run: git remote set-head %s <branch>", remote, configFile, strings.Join(branches, ", "), remote)
+	return "", fmt.Errorf("%s has neither a default branch nor a main branch; its branches are %s; run: git remote set-head %s <branch>", remote, strings.Join(branches, ", "), remote)
 }
 
 // addWorktree creates the session's worktree, detached at base, and records
@@ -480,7 +476,7 @@ func tmuxCommands(self string, sessions []session, target string, create bool) [
 // in root, the main worktree, and was saved after the issue last changed,
 // plan otherwise, and mode for every issue when mode is set. Each session
 // opens in its own worktree under root.
-func plannedSessions(root string, cfg Config, issues []int, mode string) ([]session, error) {
+func plannedSessions(root string, issues []int, mode string) ([]session, error) {
 	repo := filepath.Base(root)
 	saved := map[int]time.Time{}
 	var withPlan []int
@@ -499,7 +495,7 @@ func plannedSessions(root string, cfg Config, issues []int, mode string) ([]sess
 	// An explicit mode needs nothing from GitHub.
 	if len(withPlan) > 0 && mode == "" {
 		var err error
-		if changed, err = fetchChanged(root, cfg.UpstreamRemote, withPlan); err != nil {
+		if changed, err = fetchChanged(root, upstreamRemote(root), withPlan); err != nil {
 			return nil, err
 		}
 	}

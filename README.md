@@ -86,6 +86,7 @@ bot-sessions prune
 
 - `bot-sessions init` adds SessionStart hooks to `.claude/settings.json`. Each hook runs `bot-sessions rules N` for one part of the shared rules.
 - Each Claude Code session in the repository gets the shared rules from the installed bot-sessions. The rules name the repository's remotes, base branch and plan folder.
+- The upstream remote is `upstream` when the clone has one, and `origin` otherwise. Branches push to `fork` when the clone has that remote, and to `origin` otherwise.
 - The hooks run only when bot-sessions is on the PATH. Without it, a session starts without the shared rules.
 - `AGENTS.md` holds the repository's own rules. Where `AGENTS.md` and the shared rules differ, `AGENTS.md` wins.
 - After you update bot-sessions, run `bot-sessions sync` in each repository.

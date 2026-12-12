@@ -97,15 +97,9 @@ func gateReason(jobs []reviewJob) string {
 }
 
 // defaultBranch is the upstream remote's default branch, or main when
-// <remote>/HEAD is unset. The remote comes from the convention file, and is
-// origin when the file is missing or invalid.
+// <remote>/HEAD is unset.
 func defaultBranch(dir string) string {
-	remote := "origin"
-	if root, err := gitOutput(dir, "rev-parse", "--show-toplevel"); err == nil {
-		if cfg, err := loadConfig(root); err == nil {
-			remote = cfg.UpstreamRemote
-		}
-	}
+	remote := upstreamRemote(dir)
 	if b, ok := remoteDefaultBranch(dir, remote); ok {
 		return b
 	}

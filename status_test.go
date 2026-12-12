@@ -1334,7 +1334,7 @@ func TestStatusReportsSignedOutGh(t *testing.T) {
 
 func TestStatusReadsUpstreamRepository(t *testing.T) {
 	dir := newRepo(t)
-	writeFile(t, filepath.Join(dir, configFile), `{"upstreamRemote": "upstream"}`)
+	git(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
 	setPages(t, repoPage(t, issue(1)))
 	var remotes []string
 	inner := fetchRepo

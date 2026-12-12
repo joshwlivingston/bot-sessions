@@ -42,17 +42,18 @@ const unknownRepo = "<owner>/<repo>"
 // rulesParamsFor reads the placeholder values for the repository at root.
 // BaseBranch is base when <remote>/HEAD is unset, which is common: a remote
 // added by hand and many CI checkouts lack it.
-func rulesParamsFor(root string, cfg Config, base string) rulesParams {
-	repo := gitremote.Repo(root, cfg.UpstreamRemote)
+func rulesParamsFor(root, base string) rulesParams {
+	upstream := upstreamRemote(root)
+	repo := gitremote.Repo(root, upstream)
 	if repo == "" {
 		repo = unknownRepo
 	}
-	if b, ok := remoteDefaultBranch(root, cfg.UpstreamRemote); ok {
+	if b, ok := remoteDefaultBranch(root, upstream); ok {
 		base = b
 	}
 	return rulesParams{
-		PushRemote:     cfg.PushRemote,
-		UpstreamRemote: cfg.UpstreamRemote,
+		PushRemote:     pushRemote(root),
+		UpstreamRemote: upstream,
 		BaseBranch:     base,
 		UpstreamRepo:   repo,
 	}

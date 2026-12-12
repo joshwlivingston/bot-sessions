@@ -15,16 +15,21 @@ func TestRenderRules(t *testing.T) {
 func TestRulesParamsFor(t *testing.T) {
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
-	cfg := defaultConfig
-	cfg.UpstreamRemote = "upstream"
-	if got, want := rulesParamsFor(dir, cfg, "main"), (rulesParams{PushRemote: "origin", UpstreamRemote: "upstream", BaseBranch: "main", UpstreamRepo: "<owner>/<repo>"}); got != want {
-		t.Errorf("without the remote: got %+v, want %+v", got, want)
+	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, dir, "remote", "add", "origin", "git@github.com:me/r.git")
+	git(t, dir, "update-ref", "refs/remotes/origin/dev", "HEAD")
+	git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev")
+	if got, want := rulesParamsFor(dir, "main"), (rulesParams{PushRemote: "origin", UpstreamRemote: "origin", BaseBranch: "dev", UpstreamRepo: "me/r"}); got != want {
+		t.Errorf("with origin only: got %+v, want %+v", got, want)
 	}
 	git(t, dir, "remote", "add", "upstream", "git@github.com:o/r.git")
-	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, dir, "remote", "add", "fork", "git@github.com:bot/r.git")
+	if got, want := rulesParamsFor(dir, "main"), (rulesParams{PushRemote: "fork", UpstreamRemote: "upstream", BaseBranch: "main", UpstreamRepo: "o/r"}); got != want {
+		t.Errorf("with upstream and fork, before upstream/HEAD: got %+v, want %+v", got, want)
+	}
 	git(t, dir, "update-ref", "refs/remotes/upstream/trunk", "HEAD")
 	git(t, dir, "symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/trunk")
-	if got := rulesParamsFor(dir, cfg, "main"); got.BaseBranch != "trunk" || got.UpstreamRepo != "o/r" {
-		t.Errorf("with the remote: got %+v, want trunk and o/r", got)
+	if got := rulesParamsFor(dir, "main"); got.BaseBranch != "trunk" {
+		t.Errorf("with upstream/HEAD: got %+v, want trunk", got)
 	}
 }

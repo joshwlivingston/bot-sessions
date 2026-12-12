@@ -60,7 +60,6 @@ func TestStartCreatesWorktreeOnUpstreamMain(t *testing.T) {
 	tip := git(t, other, "rev-parse", "HEAD")
 	commitAll(t, other, "fork only")
 	git(t, other, "push", "-q", strings.TrimSpace(git(t, dir, "remote", "get-url", "origin")), "HEAD:main")
-	writeFile(t, filepath.Join(dir, configFile), `{"upstreamRemote": "upstream"}`)
 	fakeStart(t, "windows")
 	if code, _, stderr := runStartCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -169,7 +168,7 @@ func TestStartKeepsPlanSession(t *testing.T) {
 	}{
 		{"fetch fails", []string{"14"}, func(t *testing.T, dir, wt string) {
 			git(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing"))
-		}, "bot-sessions start: git fetch origin (upstreamRemote in .bot-sessions.json): "},
+		}, "bot-sessions start: git fetch origin: "},
 		{"no plan file", []string{"--mode", "execute", "14"}, func(t *testing.T, dir, wt string) {
 			if err := os.Remove(filepath.Join(dir, "plans", "14.md")); err != nil {
 				t.Fatal(err)
@@ -285,7 +284,7 @@ func TestStartWithoutOrigin(t *testing.T) {
 	commitAll(t, dir, "init")
 	argvs := fakeStart(t, "windows")
 	code, _, stderr := runStartCode("14")
-	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions start: git fetch origin (upstreamRemote in .bot-sessions.json): ") {
+	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions start: git fetch origin: ") {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and a git fetch error", code, stderr)
 	}
 	if len(*argvs) != 0 {

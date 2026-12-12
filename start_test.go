@@ -540,7 +540,7 @@ func TestFreshBaseEmptyRemote(t *testing.T) {
 	git(t, origin, "init", "-q", "--bare", "-b", "main")
 	git(t, dir, "remote", "add", "origin", origin)
 	_, err := freshBase(dir, "origin")
-	want := "origin (upstreamRemote in " + configFile + ") has no commits; push the first commit to origin before you start a session"
+	want := "origin has no commits; push the first commit to origin before you start a session"
 	if err == nil || err.Error() != want {
 		t.Fatalf("freshBase() error = %v, want %q", err, want)
 	}
@@ -557,7 +557,7 @@ func TestFreshBaseRemoteWithoutMainOrHead(t *testing.T) {
 	git(t, dir, "remote", "add", "origin", origin)
 	git(t, dir, "push", "-q", "origin", "HEAD:refs/heads/dev", "HEAD:refs/heads/feature")
 	_, err := freshBase(dir, "origin")
-	want := "origin (upstreamRemote in " + configFile + ") has neither a default branch nor a main branch; its branches are dev, feature; run: git remote set-head origin <branch>"
+	want := "origin has neither a default branch nor a main branch; its branches are dev, feature; run: git remote set-head origin <branch>"
 	if err == nil || err.Error() != want {
 		t.Fatalf("freshBase() error = %v, want %q", err, want)
 	}

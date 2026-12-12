@@ -13,6 +13,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// configFile is the convention file that older versions wrote. init removes
+// it.
+const configFile = ".bot-sessions.json"
+
 func newInitCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         "init",

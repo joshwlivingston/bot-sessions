@@ -147,19 +147,6 @@ func TestEndRejectsArguments(t *testing.T) {
 	}
 }
 
-func TestEndRecordedIssueIgnoresBrokenConfig(t *testing.T) {
-	dir := newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
-	}
-	writeFile(t, filepath.Join(dir, configFile), `{"upstreamRemote": ""}`)
-	code, stdout, stderr := runEndCode(t, "14")
-	if want := "closing the plan session for #14\nremoved " + worktreeOf(t, 14) + "\n"; code != 0 || stdout != want || stderr != "" {
-		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
-	}
-}
-
 func TestEndFinishesUnregisteredWorktree(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")

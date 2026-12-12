@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gitremote"
@@ -52,7 +50,7 @@ var sshHostname = func(alias string) string {
 func ghRepo(root, remote string) (host, repo string, err error) {
 	host, nwo, err := remoteGitHubRepo(root, remote)
 	if err != nil {
-		return "", "", fmt.Errorf("upstreamRemote in %s: %v", configFile, err)
+		return "", "", err
 	}
 	return host, host + "/" + nwo, nil
 }
@@ -71,12 +69,26 @@ func ghAPI(ctx context.Context, root, remote string, args ...string) (*exec.Cmd,
 	return cmd, nil
 }
 
-// upstreamRemote is the configured upstream remote in root, or origin when
-// the convention file is missing.
-func upstreamRemote(root string) (string, error) {
-	cfg, err := loadConfig(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return defaultConfig.UpstreamRemote, nil
+// upstreamRemote is the remote whose repository holds the base branch,
+// issues and pull requests: upstream when the clone in root has that remote,
+// and origin otherwise.
+func upstreamRemote(root string) string {
+	if hasRemote(root, "upstream") {
+		return "upstream"
 	}
-	return cfg.UpstreamRemote, err
+	return "origin"
+}
+
+// pushRemote is the remote that branches are pushed to: fork when the clone
+// in root has that remote, and origin otherwise.
+func pushRemote(root string) string {
+	if hasRemote(root, "fork") {
+		return "fork"
+	}
+	return "origin"
+}
+
+func hasRemote(root, name string) bool {
+	out, err := gitOutput(root, "remote")
+	return err == nil && slices.Contains(strings.Fields(out), name)
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -117,7 +116,7 @@ func TestReviewGateUsesOriginDefaultBranch(t *testing.T) {
 
 func TestReviewGateUsesUpstreamDefaultBranch(t *testing.T) {
 	dir := gateRepo(t, "trunk")
-	writeFile(t, filepath.Join(dir, configFile), `{"upstreamRemote": "upstream"}`)
+	git(t, dir, "remote", "add", "upstream", "https://github.com/o/r.git")
 	git(t, dir, "update-ref", "refs/remotes/upstream/trunk", "HEAD")
 	git(t, dir, "symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/trunk")
 	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
