@@ -6,23 +6,28 @@ import (
 	"io"
 	"io/fs"
 	"strconv"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "rules",
-		summary: "print one part of the shared rules, filled in for the current repository",
-		tools:   []string{"git"},
-		usage:   "bot-sessions rules N",
-		notes:   "N is the part's number, from 1 to " + strconv.Itoa(len(ruleParts())) + ". The SessionStart hooks in .claude/settings.json run this command.",
-		run:     runRules,
-	})
+func newRulesCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:         "rules N",
+		Short:       "print one part of the shared rules, filled in for the current repository",
+		Long:        "print one part of the shared rules, filled in for the current repository\n\n" + rulesNotes(),
+		Annotations: toolsAnnotation("git"),
+		RunE:        runE(runRules),
+	}
+}
+
+func rulesNotes() string {
+	return "N is the part's number, from 1 to " + strconv.Itoa(len(ruleParts())) + ". The SessionStart hooks in .claude/settings.json run this command."
 }
 
 func runRules(args []string, stdout, stderr io.Writer) int {
 	parts := ruleParts()
 	if len(args) != 1 {
-		printCommandUsage(lookupCommand("rules"), stderr)
+		fmt.Fprintf(stderr, "usage: bot-sessions rules N\n%s\n", rulesNotes())
 		return 2
 	}
 	n, err := strconv.Atoi(args[0])

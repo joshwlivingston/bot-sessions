@@ -101,7 +101,7 @@ func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
-	wrapper := helperCommand("main", "session", "-issue", "14", "-mode", "plan", "--", os.Args[0], "sleep")
+	wrapper := helperCommand("main", "session", "--issue", "14", "--mode", "plan", "--", os.Args[0], "sleep")
 	wrapper.Dir = wt
 	wrapper.SysProcAttr = groupAttr()
 	if err := wrapper.Start(); err != nil {

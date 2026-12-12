@@ -12,16 +12,17 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "sync",
-		summary: "update the hooks in .claude/settings.json and remove the rules block and checks that older versions wrote",
-		tools:   []string{"git"},
-		usage:   "bot-sessions sync",
-		run:     runSync,
-	})
+func newSyncCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:         "sync",
+		Short:       "update the hooks in .claude/settings.json and remove the rules block and checks that older versions wrote",
+		Annotations: toolsAnnotation("git"),
+		RunE:        runE(runSync),
+	}
 }
 
 func runSync(args []string, stdout, stderr io.Writer) int {

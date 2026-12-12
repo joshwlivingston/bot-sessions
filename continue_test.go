@@ -25,7 +25,7 @@ func continuePlans(t *testing.T, issues, saved []int) (string, map[int]int, *[][
 	t.Helper()
 	dir := newStartRepo(t)
 	argvs := fakeStart(t, "windows")
-	args := []string{"-mode", "plan"}
+	args := []string{"--mode", "plan"}
 	for _, n := range issues {
 		args = append(args, strconv.Itoa(n))
 	}
@@ -64,7 +64,7 @@ func recordedModes(t *testing.T) string {
 
 func TestContinueAll(t *testing.T) {
 	dir, pids, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
-	code, stdout, stderr := runContinueCode("-all")
+	code, stdout, stderr := runContinueCode("--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -147,7 +147,7 @@ func TestContinueLeavesPlanningSessions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, pids, argvs := continuePlans(t, []int{14, 16}, []int{14})
 			setChanged(t, time.Now().Add(tt.changed), nil)
-			code, stdout, stderr := runContinueCode("-all")
+			code, stdout, stderr := runContinueCode("--all")
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
@@ -174,7 +174,7 @@ func TestContinueLeavesPlanningSessions(t *testing.T) {
 func TestContinueNothingReady(t *testing.T) {
 	newStartRepo(t)
 	argvs := fakeStart(t, "windows")
-	code, stdout, stderr := runContinueCode("-all")
+	code, stdout, stderr := runContinueCode("--all")
 	if want := "no plan session is ready to continue\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
@@ -189,10 +189,10 @@ func TestContinueSkipsExecuteAndClosingSessions(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 	addRecord(t, sessionRecord{Issue: 12, Mode: "execute", Worktree: worktreeOf(t, 12)})
 	addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, 14), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
-	for _, args := range [][]string{{"-all"}, {"12", "14", "18"}} {
+	for _, args := range [][]string{{"--all"}, {"12", "14", "18"}} {
 		code, stdout, stderr := runContinueCode(args...)
 		want := "no plan session is ready to continue\n"
-		if args[0] != "-all" {
+		if args[0] != "--all" {
 			want = "#12 has an execute session\n#14's plan session is closing\n#18 has no recorded plan session\n" + want
 		}
 		if code != 0 || stdout != want {
@@ -212,7 +212,7 @@ func TestContinueSkipsPlanSessionElsewhere(t *testing.T) {
 	argvs := fakeStart(t, "windows")
 	elsewhere := t.TempDir()
 	addRecord(t, sessionRecord{Issue: 12, Mode: "plan", Worktree: elsewhere})
-	code, stdout, stderr := runContinueCode("-all")
+	code, stdout, stderr := runContinueCode("--all")
 	want := "#12's plan session runs in " + elsewhere + " instead of " + worktreeOf(t, 12) + "; end it, then run bot-sessions start 12\nno plan session is ready to continue\n"
 	if code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
@@ -254,7 +254,7 @@ func TestContinueKeepsPlanSession(t *testing.T) {
 			_, pids, argvs := continuePlans(t, []int{14}, []int{14})
 			wt := worktreeOf(t, 14)
 			tt.setup(t, wt)
-			code, _, stderr := runContinueCode("-all")
+			code, _, stderr := runContinueCode("--all")
 			if want := strings.ReplaceAll(tt.wantErr, "<wt>", wt); code != 1 || stderr != want {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 			}
@@ -273,12 +273,12 @@ func TestContinueKeepsPlanSession(t *testing.T) {
 
 func TestContinueRejectsArguments(t *testing.T) {
 	for args, want := range map[string]string{
-		"":        "bot-sessions continue: name at least one issue or pull request number, or use -all\n",
-		"-all 14": "bot-sessions continue: -all can't be used with numbers\n",
-		"14 -all": "bot-sessions continue: put -all before the numbers\n",
-		"abc":     "bot-sessions continue: \"abc\" is not an issue or pull request number\n",
-		"0":       "bot-sessions continue: \"0\" is not an issue or pull request number\n",
-		"-mode x": "flag provided but not defined: -mode\nusage: bot-sessions continue (-all | N...)\n",
+		"":         "bot-sessions continue: name at least one issue or pull request number, or use --all\n",
+		"--all 14": "bot-sessions continue: --all can't be used with numbers\n",
+		"14 --all": "bot-sessions continue: --all can't be used with numbers\n",
+		"abc":      "bot-sessions continue: \"abc\" is not an issue or pull request number\n",
+		"0":        "bot-sessions continue: \"0\" is not an issue or pull request number\n",
+		"--mode x": "bot-sessions continue: unknown flag: --mode\nUsage:\n",
 	} {
 		code, _, stderr := runContinueCode(strings.Fields(args)...)
 		if code != 2 || !strings.HasPrefix(stderr, want) {

@@ -10,16 +10,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "prune",
-		summary: "close the sessions of closed issues and remove their worktrees",
-		tools:   []string{"git", "gh"},
-		usage:   "bot-sessions prune",
-		run:     runPrune,
-	})
+func newPruneCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:         "prune",
+		Short:       "close the sessions of closed issues and remove their worktrees",
+		Annotations: toolsAnnotation("git", "gh"),
+		RunE:        runE(runPrune),
+	}
 }
 
 func runPrune(args []string, stdout, stderr io.Writer) int {

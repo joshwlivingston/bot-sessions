@@ -4,16 +4,18 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "interrupt",
-		summary: "send Ctrl+C to a process's console",
-		hidden:  true,
-		usage:   interruptSynopsis,
-		run:     runInterrupt,
-	})
+func newInterruptCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    strings.TrimPrefix(interruptSynopsis, "bot-sessions "),
+		Short:  "send Ctrl+C to a process's console",
+		Hidden: true,
+		RunE:   runE(runInterrupt),
+	}
 }
 
 const interruptSynopsis = "bot-sessions interrupt PID"

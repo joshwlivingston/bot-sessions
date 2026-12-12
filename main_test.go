@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"strings"
 	"testing"
+
+	"github.com/spf13/pflag"
 )
 
 func TestRunWithoutArgsPrintsUsage(t *testing.T) {
@@ -19,7 +22,7 @@ func TestRunWithoutArgsPrintsUsage(t *testing.T) {
 }
 
 func TestRunHelp(t *testing.T) {
-	for _, flag := range []string{"-h", "-help", "--help"} {
+	for _, flag := range []string{"-h", "--help"} {
 		var stdout, stderr bytes.Buffer
 		if code := run([]string{flag}, &stdout, &stderr); code != 0 {
 			t.Fatalf("%s: exit code = %d, want 0", flag, code)
@@ -28,6 +31,57 @@ func TestRunHelp(t *testing.T) {
 		if stderr.Len() != 0 {
 			t.Errorf("%s: stderr = %q, want empty", flag, stderr.String())
 		}
+	}
+}
+
+func TestUsageLeavesOutHiddenCommands(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-h"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	var hidden int
+	for _, c := range newRootCmd(io.Discard, io.Discard).Commands() {
+		listed := strings.Contains(stdout.String(), "\n  "+c.Name()+" ")
+		if c.Hidden {
+			hidden++
+		}
+		if listed == c.Hidden {
+			t.Errorf("%s: listed = %v, hidden = %v", c.Name(), listed, c.Hidden)
+		}
+	}
+	if hidden == 0 {
+		t.Error("no command is hidden")
+	}
+}
+
+func TestFlagBeforeCommand(t *testing.T) {
+	calls := fakeGh(t, nil, nil)
+	for _, args := range [][]string{
+		{"--title", "T", "--body-file", "b.md", "issue"},
+		{"--title=T", "--body-file=b.md", "issue"},
+		{"-h", "issue"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 2 {
+			t.Errorf("%v: exit code = %d, want 2", args, code)
+		}
+		want := "bot-sessions: " + args[0] + " comes before the command; name the command first\n"
+		if got := stderr.String(); !strings.HasPrefix(got, want) {
+			t.Errorf("%v: stderr = %q, want it to start with %q", args, got, want)
+		}
+	}
+	if len(*calls) > 0 {
+		t.Errorf("calls = %q, want none", *calls)
+	}
+}
+
+func TestCompletion(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"completion", "powershell"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Register-ArgumentCompleter") {
+		t.Errorf("stdout lacks Register-ArgumentCompleter:\n%s", stdout.String())
 	}
 }
 
@@ -46,16 +100,26 @@ func TestRunVersion(t *testing.T) {
 	old := version
 	version = "v1.2.3"
 	t.Cleanup(func() { version = old })
-	for _, flag := range []string{"--version", "-version"} {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--version"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if got := stdout.String(); got != "v1.2.3\n" {
+		t.Errorf("stdout = %q, want %q", got, "v1.2.3\n")
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+	for _, flag := range []string{"-version", "-v"} {
 		var stdout, stderr bytes.Buffer
-		if code := run([]string{flag}, &stdout, &stderr); code != 0 {
-			t.Fatalf("%s: exit code = %d, want 0", flag, code)
+		if code := run([]string{flag}, &stdout, &stderr); code != 2 {
+			t.Errorf("%s: exit code = %d, want 2", flag, code)
 		}
-		if got := stdout.String(); got != "v1.2.3\n" {
-			t.Errorf("%s: stdout = %q, want %q", flag, got, "v1.2.3\n")
+		if !strings.Contains(stderr.String(), flag) {
+			t.Errorf("%s: stderr = %q, want it to name the flag", flag, stderr.String())
 		}
-		if stderr.Len() != 0 {
-			t.Errorf("%s: stderr = %q, want empty", flag, stderr.String())
+		if stdout.Len() != 0 {
+			t.Errorf("%s: stdout = %q, want empty", flag, stdout.String())
 		}
 	}
 }
@@ -76,18 +140,15 @@ func TestCommandHelp(t *testing.T) {
 	old := stdin
 	t.Cleanup(func() { stdin = old })
 	stdin = failingReader{t}
-	for _, c := range commands {
-		if c.usage == "" {
-			t.Errorf("%s: usage is empty", c.name)
-		}
+	for _, c := range newRootCmd(io.Discard, io.Discard).Commands() {
 		for _, flag := range []string{"-h", "--help"} {
 			var stdout, stderr bytes.Buffer
-			if code := run([]string{c.name, flag}, &stdout, &stderr); code != 0 {
-				t.Errorf("%s %s: exit code = %d, want 0", c.name, flag, code)
+			if code := run([]string{c.Name(), flag}, &stdout, &stderr); code != 0 {
+				t.Errorf("%s %s: exit code = %d, want 0", c.Name(), flag, code)
 			}
-			assertGolden(t, "help-"+c.name, stdout.String())
+			assertGolden(t, "help-"+c.Name(), stdout.String())
 			if stderr.Len() != 0 {
-				t.Errorf("%s %s: stderr = %q, want empty", c.name, flag, stderr.String())
+				t.Errorf("%s %s: stderr = %q, want empty", c.Name(), flag, stderr.String())
 			}
 		}
 	}
@@ -101,7 +162,7 @@ func TestCommandHelp(t *testing.T) {
 }
 
 func TestHelpAfterFlag(t *testing.T) {
-	for _, args := range [][]string{{"status", "-md", "-h"}, {"issue", "-title", "x", "-h"}} {
+	for _, args := range [][]string{{"status", "--md", "-h"}, {"issue", "--title", "x", "-h"}} {
 		var stdout, stderr bytes.Buffer
 		if code := run(args, &stdout, &stderr); code != 0 {
 			t.Fatalf("%v: exit code = %d, want 0", args, code)
@@ -116,12 +177,94 @@ func TestHelpAfterFlag(t *testing.T) {
 func TestUnknownFlagPrintsUsageToStderr(t *testing.T) {
 	for _, name := range []string{"status", "issue"} {
 		var stdout, stderr bytes.Buffer
-		if code := run([]string{name, "-x"}, &stdout, &stderr); code != 2 {
+		if code := run([]string{name, "--x"}, &stdout, &stderr); code != 2 {
 			t.Fatalf("%s: exit code = %d, want 2", name, code)
 		}
 		assertGolden(t, name+"-unknown-flag", stderr.String())
 		if stdout.Len() != 0 {
 			t.Errorf("%s: stdout = %q, want empty", name, stdout.String())
 		}
+	}
+}
+
+func TestMissingFlagValuePrintsUsageToStderr(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"start", "--mode"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	want := "bot-sessions start: flag needs an argument: --mode\n"
+	if got := stderr.String(); !strings.HasPrefix(got, want) || !strings.Contains(got, "Usage:") {
+		t.Errorf("stderr = %q, want %q and the usage", got, want)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
+	}
+}
+
+func TestSingleDashLongFlag(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"start", "-mode", "plan", "1"}, "bot-sessions start: unknown flag -mode; long flags take two dashes, as in --mode\n"},
+		{[]string{"status", "-md"}, "bot-sessions status: unknown flag -md; long flags take two dashes, as in --md\n"},
+		{[]string{"issue", "-title", "x"}, "bot-sessions issue: unknown flag -title; long flags take two dashes, as in --title\n"},
+		// pflag reads -h as help before it fails on e.
+		{[]string{"start", "-help"}, "bot-sessions start: unknown flag -help; long flags take two dashes, as in --help\n"},
+	}
+	for _, tt := range tests {
+		var stdout, stderr bytes.Buffer
+		if code := run(tt.args, &stdout, &stderr); code != 2 {
+			t.Errorf("%v: exit code = %d, want 2", tt.args, code)
+		}
+		if got := stderr.String(); !strings.HasPrefix(got, tt.want) {
+			t.Errorf("%v: stderr = %q, want it to start with %q", tt.args, got, tt.want)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("%v: stdout = %q, want empty", tt.args, stdout.String())
+		}
+	}
+}
+
+// sampleValues holds a value that parses for each flag type.
+var sampleValues = map[string]string{
+	"string":      "plan",
+	"bool":        "true",
+	"int":         "14",
+	"duration":    "5s",
+	"stringArray": "bug",
+	"issue":       "84",
+}
+
+func TestLongFlagForms(t *testing.T) {
+	for _, c := range newRootCmd(io.Discard, io.Discard).Commands() {
+		c.Flags().VisitAll(func(f *pflag.Flag) {
+			if f.Name == "help" {
+				return
+			}
+			value, ok := sampleValues[f.Value.Type()]
+			if !ok {
+				t.Errorf("%s --%s: no sample value for type %s", c.Name(), f.Name, f.Value.Type())
+				return
+			}
+			forms := [][]string{{"--" + f.Name + "=" + value}}
+			if f.Value.Type() != "bool" {
+				forms = append(forms, []string{"--" + f.Name, value})
+			}
+			for _, args := range forms {
+				// A new tree for each parse, so values never carry over.
+				cmd, _, err := newRootCmd(io.Discard, io.Discard).Find([]string{c.Name()})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := cmd.ParseFlags(args); err != nil {
+					t.Errorf("%s %v: %v", c.Name(), args, err)
+					continue
+				}
+				if !cmd.Flags().Changed(f.Name) {
+					t.Errorf("%s %v: --%s is unset", c.Name(), args, f.Name)
+				}
+			}
+		})
 	}
 }

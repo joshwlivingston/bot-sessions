@@ -1,3 +1,7 @@
-usage: bot-sessions sync
-
 update the hooks in .claude/settings.json and remove the rules block and checks that older versions wrote
+
+Usage:
+  bot-sessions sync
+
+Flags:
+  -h, --help   help for sync

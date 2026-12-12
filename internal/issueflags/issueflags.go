@@ -3,11 +3,12 @@ package issueflags
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"regexp"
 	"strings"
+
+	"github.com/spf13/pflag"
 )
 
 // Request is what bot-sessions issue files. The guard reads the same
@@ -47,18 +48,15 @@ func ParseRef(s string) (Target, error) {
 	return Target{}, fmt.Errorf("%q names no issue; use a number or owner/repo#number", s)
 }
 
-type stringList []string
-
-func (l *stringList) String() string { return strings.Join(*l, ", ") }
-
-func (l *stringList) Set(v string) error {
-	*l = append(*l, v)
-	return nil
-}
-
 type targetList []Target
 
-func (l *targetList) String() string { return fmt.Sprint(*l) }
+func (l *targetList) String() string {
+	names := make([]string, len(*l))
+	for i, t := range *l {
+		names[i] = t.String()
+	}
+	return strings.Join(names, ", ")
+}
 
 func (l *targetList) Set(v string) error {
 	r, err := ParseRef(v)
@@ -68,42 +66,57 @@ func (l *targetList) Set(v string) error {
 	return err
 }
 
+func (l *targetList) Type() string { return "issue" }
+
 // NewFlagSet returns bot-sessions issue's flags, which fill req.
-func NewFlagSet(req *Request) *flag.FlagSet {
-	flags := flag.NewFlagSet("bot-sessions issue", flag.ContinueOnError)
+func NewFlagSet(req *Request) *pflag.FlagSet {
+	flags := pflag.NewFlagSet("bot-sessions issue", pflag.ContinueOnError)
 	flags.StringVar(&req.Repo, "repo", "", "the repository as owner/repo; gh picks it from the folder when it is left out")
 	flags.StringVar(&req.Title, "title", "", "the issue's title")
 	flags.StringVar(&req.BodyFile, "body-file", "", "the file that holds the issue's body")
-	flags.Var((*stringList)(&req.Labels), "label", "a label to add; repeat it for more")
+	// A string array keeps a comma inside a label, where a slice splits it.
+	flags.StringArrayVar(&req.Labels, "label", nil, "a label to add; repeat it for more")
 	flags.Var((*targetList)(&req.Blockers), "blocked-by", "an open issue that blocks this one, as a number or owner/repo#number; repeat it for more")
 	flags.StringVar(&req.Parent, "parent", "", "the number of the parent issue")
 	return flags
 }
 
-// Parse reads bot-sessions issue's arguments. Flag errors go to output. It
-// returns flag.ErrHelp for a help flag and prints nothing for it.
-func Parse(args []string, output io.Writer) (Request, error) {
+// Parse reads bot-sessions issue's arguments. It returns pflag.ErrHelp when
+// the help flag is true.
+func Parse(args []string) (Request, error) {
 	var req Request
 	flags := NewFlagSet(&req)
-	flags.SetOutput(output)
+	flags.SetOutput(io.Discard)
 	flags.Usage = func() {}
+	// Cobra's help flag is a bool, so --help=false files the issue. Without
+	// this flag, pflag returns ErrHelp for any help flag.
+	help := flags.BoolP("help", "h", false, "")
 	if err := flags.Parse(args); err != nil {
 		return req, err
 	}
+	if *help {
+		return req, pflag.ErrHelp
+	}
+	return req, Validate(&req, flags.Args())
+}
+
+// Validate checks the request that the flags filled and the positional
+// arguments, which bot-sessions issue rejects.
+func Validate(req *Request, args []string) error {
 	req.Parent = strings.TrimPrefix(req.Parent, "#")
 	switch {
-	case flags.NArg() > 0:
-		return req, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	case len(args) > 0:
+		return fmt.Errorf("unexpected argument %q", args[0])
 	case req.Title == "":
-		return req, errors.New("-title is required")
+		return errors.New("--title is required")
 	case req.BodyFile == "":
-		return req, errors.New("-body-file is required")
+		return errors.New("--body-file is required")
 	case req.BodyFile == "-":
-		return req, errors.New("-body-file can't read standard input; write the body to a file")
+		return errors.New("--body-file can't read standard input; write the body to a file")
 	case req.Parent != "" && !isDigits(req.Parent):
-		return req, fmt.Errorf("-parent %q is not a number", req.Parent)
+		return fmt.Errorf("--parent %q is not a number", req.Parent)
 	}
-	return req, nil
+	return nil
 }
 
 func isDigits(s string) bool {

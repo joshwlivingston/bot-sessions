@@ -3,119 +3,149 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"strings"
+
+	"github.com/spf13/cobra"
 )
 
 // version is set at build time.
 var version = "dev"
 
-type command struct {
-	name    string
-	summary string
-	// tools are the programs the command runs. preflight checks them.
-	tools []string
-	run   func(args []string, stdout, stderr io.Writer) int
-	// hidden keeps the command out of the usage text.
-	hidden bool
-	// usage names the command's arguments, e.g. "bot-sessions end N...".
-	usage string
-	// notes explain the arguments or how the command is run.
-	notes string
-	// flags returns a new set of the command's flags, the same set that the
-	// command parses. It is nil for a command without flags.
-	flags func() *flag.FlagSet
-}
-
-var commands []command
-
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
+// newRootCmd builds the command tree. Each call builds a new tree, so the
+// parsed flags of one run never reach the next.
+func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
+	root := &cobra.Command{
+		Use:           "bot-sessions",
+		Short:         "bot-sessions sets up repositories for issue, plan and execute sessions",
+		Version:       version,
+		SilenceErrors: true,
+		SilenceUsage:  true,
+	}
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	root.SetVersionTemplate("{{.Version}}\n")
+	// Cobra adds -v for --version unless the flag already exists.
+	root.Flags().Bool("version", false, "print the version")
+	// Cobra adds the help flag only to the command it runs, and the usage
+	// for an unknown command would leave it out.
+	root.InitDefaultHelpFlag()
+	root.AddCommand(
+		newContinueCmd(),
+		newDoctorCmd(),
+		newEndCmd(),
+		newGuardCmd(),
+		newInitCmd(),
+		newInterruptCmd(),
+		newIssueCmd(),
+		newPruneCmd(),
+		newReviewGateCmd(),
+		newRulesCmd(),
+		newSessionCmd(),
+		newSessionsCmd(),
+		newStartCmd(),
+		newStatusCmd(),
+		newSyncCmd(),
+	)
+	for _, c := range root.Commands() {
+		// Each Use line already names the command's flags.
+		c.DisableFlagsInUseLine = true
+	}
+	return root
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || isHelpFlag(args[0]) {
-		printUsage(stdout)
-		return 0
+	root := newRootCmd(stdout, stderr)
+	// Cobra finds a command after flags, as in bot-sessions --title T issue.
+	// Guard reads the command from the first word, so the command must come
+	// first.
+	if len(args) > 1 && strings.HasPrefix(args[0], "-") {
+		fmt.Fprintf(stderr, "bot-sessions: %s comes before the command; name the command first\n%s", args[0], root.UsageString())
+		return 2
 	}
-	if args[0] == "--version" || args[0] == "-version" {
-		fmt.Fprintln(stdout, version)
-		return 0
-	}
-	for _, c := range commands {
-		if c.name == args[0] {
-			// Help is handled here because some commands read standard input
-			// or start other programs before they look at their arguments.
-			if len(args) > 1 && isHelpFlag(args[1]) {
-				printCommandUsage(c, stdout)
-				return 0
-			}
-			return c.run(args[1:], stdout, stderr)
-		}
-	}
-	fmt.Fprintf(stderr, "unknown command %q\n", args[0])
-	printUsage(stderr)
-	return 2
-}
-
-func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: bot-sessions <command>")
-	if len(commands) == 0 {
-		return
-	}
-	fmt.Fprintln(w, "\ncommands:")
-	for _, c := range commands {
-		if !c.hidden {
-			fmt.Fprintf(w, "  %-8s %s\n", c.name, c.summary)
-		}
-	}
-	fmt.Fprintln(w, "\nRun bot-sessions <command> -h for a command's usage.")
-}
-
-// isHelpFlag accepts -help as well because the flag package does.
-func isHelpFlag(arg string) bool {
-	return arg == "-h" || arg == "-help" || arg == "--help"
-}
-
-func lookupCommand(name string) command {
-	for _, c := range commands {
-		if c.name == name {
-			return c
-		}
-	}
-	panic("bot-sessions: no command named " + name)
-}
-
-func printCommandUsage(c command, w io.Writer) {
-	fmt.Fprintf(w, "usage: %s\n\n%s\n", c.usage, c.summary)
-	if c.notes != "" {
-		fmt.Fprintf(w, "\n%s\n", c.notes)
-	}
-	if c.flags != nil {
-		fmt.Fprintln(w, "\nflags:")
-		flags := c.flags()
-		flags.SetOutput(w)
-		flags.PrintDefaults()
-	}
-}
-
-// parseCommandFlags parses the named command's flags. The flag package
-// stops at -h after other flags, so help is handled here as well. When ok
-// is false, the command returns code.
-func parseCommandFlags(name string, flags *flag.FlagSet, args []string, stdout, stderr io.Writer) (code int, ok bool) {
-	flags.SetOutput(stderr)
-	flags.Usage = func() {}
-	err := flags.Parse(args)
+	// Cobra reads os.Args when the arguments are nil.
+	root.SetArgs(append([]string{}, args...))
+	root.SetFlagErrorFunc(flagError(args))
+	cmd, err := root.ExecuteC()
+	var exit exitCodeError
 	switch {
 	case err == nil:
-		return 0, true
-	case errors.Is(err, flag.ErrHelp):
-		printCommandUsage(lookupCommand(name), stdout)
-		return 0, false
+		return 0
+	case errors.As(err, &exit):
+		return exit.code
 	default:
-		printCommandUsage(lookupCommand(name), stderr)
-		return 2, false
+		fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
+		return 2
 	}
+}
+
+// exitCodeError carries a command's nonzero exit code. The command has
+// already printed its own message.
+type exitCodeError struct{ code int }
+
+func (e exitCodeError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
+
+// runE adapts a command's run function to Cobra. Help is handled by Cobra
+// before it calls the function, because some commands read standard input
+// or start other programs before they look at their arguments.
+func runE(f func(args []string, stdout, stderr io.Writer) int) func(*cobra.Command, []string) error {
+	return func(cmd *cobra.Command, args []string) error {
+		if code := f(args, cmd.OutOrStdout(), cmd.ErrOrStderr()); code != 0 {
+			return exitCodeError{code}
+		}
+		return nil
+	}
+}
+
+var unknownShorthand = regexp.MustCompile(`^unknown shorthand flag: '.' in -(\S+)`)
+
+// flagError names the whole word when a long flag is written with one dash.
+// pflag reads such a word as short flags, and its error names only the
+// letters that are left from the first unknown one.
+func flagError(args []string) func(*cobra.Command, error) error {
+	return func(_ *cobra.Command, err error) error {
+		m := unknownShorthand.FindStringSubmatch(err.Error())
+		if m == nil {
+			return err
+		}
+		for _, a := range args {
+			if a == "--" {
+				break
+			}
+			if len(a) > 2 && a[0] == '-' && a[1] != '-' && strings.HasSuffix(a, m[1]) {
+				return fmt.Errorf("unknown flag %s; long flags take two dashes, as in -%s", a, a)
+			}
+		}
+		return err
+	}
+}
+
+// commandTools returns the programs that a command runs. preflight checks
+// them.
+func commandTools(cmd *cobra.Command) []string {
+	if s := cmd.Annotations["tools"]; s != "" {
+		return strings.Fields(s)
+	}
+	return nil
+}
+
+// findCommand returns the named command.
+func findCommand(name string) *cobra.Command {
+	cmd, _, err := newRootCmd(io.Discard, io.Discard).Find([]string{name})
+	if err != nil || cmd.Name() != name {
+		panic("bot-sessions: no command named " + name)
+	}
+	return cmd
+}
+
+// toolsAnnotation lists the programs that a command runs.
+func toolsAnnotation(names ...string) map[string]string {
+	return map[string]string{"tools": strings.Join(names, " ")}
 }

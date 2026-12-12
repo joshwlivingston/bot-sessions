@@ -9,16 +9,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "init",
-		summary: "adopt the current Git repository",
-		tools:   []string{"git"},
-		usage:   "bot-sessions init",
-		run:     runInit,
-	})
+func newInitCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:         "init",
+		Short:       "adopt the current Git repository",
+		Annotations: toolsAnnotation("git"),
+		RunE:        runE(runInit),
+	}
 }
 
 func runInit(args []string, stdout, stderr io.Writer) int {

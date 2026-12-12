@@ -33,7 +33,7 @@ func runIssueArgs(args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-var issueArgs = []string{"-repo", "o/r", "-title", "Fix it", "-body-file", "body.md", "-label", "bug", "-label", "docs", "-blocked-by", "84", "-blocked-by", "a/b#12", "-parent", "135"}
+var issueArgs = []string{"--repo", "o/r", "--title", "Fix it", "--body-file", "body.md", "--label", "bug", "--label", "docs", "--blocked-by", "84", "--blocked-by", "a/b#12", "--parent", "135"}
 
 func TestIssueFilesAndLinks(t *testing.T) {
 	calls := fakeGh(t, map[string]string{
@@ -70,7 +70,7 @@ func TestIssueWithoutRepoUsesGhDefault(t *testing.T) {
 		"api repos/{owner}/{repo}/issues/84 --jq .id": "1084\n",
 		"issue create --title T --body-file b.md":     "https://github.com/o/r/issues/7\n",
 	}, nil)
-	if code, _, stderr := runIssueArgs("-title", "T", "-body-file", "b.md", "-blocked-by", "84"); code != 0 {
+	if code, _, stderr := runIssueArgs("--title", "T", "--body-file", "b.md", "--blocked-by", "84"); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
 	if want := "api --method POST repos/{owner}/{repo}/issues/7/dependencies/blocked_by -F issue_id=1084"; (*calls)[len(*calls)-1] != want {
@@ -124,12 +124,12 @@ func TestIssueUsageErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"missing title", []string{"-body-file", "b.md"}, "bot-sessions issue: -title is required\n"},
-		{"missing body file", []string{"-title", "T"}, "bot-sessions issue: -body-file is required\n"},
-		{"bad blocker", []string{"-title", "T", "-body-file", "b.md", "-blocked-by", "a/b"}, `invalid value "a/b" for flag -blocked-by: "a/b" names no issue; use a number or owner/repo#number`},
-		{"body from standard input", []string{"-title", "T", "-body-file", "-"}, "bot-sessions issue: -body-file can't read standard input; write the body to a file\n"},
-		{"bad parent", []string{"-title", "T", "-body-file", "b.md", "-parent", "x"}, "bot-sessions issue: -parent \"x\" is not a number\n"},
-		{"extra argument", []string{"-title", "T", "-body-file", "b.md", "extra"}, "bot-sessions issue: unexpected argument \"extra\"\n"},
+		{"missing title", []string{"--body-file", "b.md"}, "bot-sessions issue: --title is required\n"},
+		{"missing body file", []string{"--title", "T"}, "bot-sessions issue: --body-file is required\n"},
+		{"bad blocker", []string{"--title", "T", "--body-file", "b.md", "--blocked-by", "a/b"}, `bot-sessions issue: invalid argument "a/b" for "--blocked-by" flag: "a/b" names no issue; use a number or owner/repo#number`},
+		{"body from standard input", []string{"--title", "T", "--body-file", "-"}, "bot-sessions issue: --body-file can't read standard input; write the body to a file\n"},
+		{"bad parent", []string{"--title", "T", "--body-file", "b.md", "--parent", "x"}, "bot-sessions issue: --parent \"x\" is not a number\n"},
+		{"extra argument", []string{"--title", "T", "--body-file", "b.md", "extra"}, "bot-sessions issue: unexpected argument \"extra\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := fakeGh(t, nil, nil)

@@ -8,15 +8,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "doctor",
-		summary: "check the tools and repository setup that bot-sessions needs, and how to fix them",
-		usage:   "bot-sessions doctor",
-		run:     runDoctor,
-	})
+func newDoctorCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "doctor",
+		Short: "check the tools and repository setup that bot-sessions needs, and how to fix them",
+		RunE:  runE(runDoctor),
+	}
 }
 
 func runDoctor(args []string, stdout, stderr io.Writer) int {
@@ -190,7 +191,9 @@ func oldRulesCheck(root string) (doctorCheck, bool) {
 
 // toolUsed says whether any command uses the tool.
 func toolUsed(name string) bool {
-	return slices.ContainsFunc(commands, func(c command) bool { return slices.Contains(c.tools, name) })
+	return slices.ContainsFunc(newRootCmd(io.Discard, io.Discard).Commands(), func(c *cobra.Command) bool {
+		return slices.Contains(commandTools(c), name)
+	})
 }
 
 func toolCheck(t tool) doctorCheck {
