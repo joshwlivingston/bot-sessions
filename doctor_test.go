@@ -83,6 +83,26 @@ func TestDoctorHooksCheck(t *testing.T) {
 	}
 }
 
+func TestDoctorReportsOldRulesBlock(t *testing.T) {
+	for _, tc := range []struct{ name, agents, want string }{
+		{"block", "notes\n" + oldBlock("rules\n", "v0.3.0-alpha"), "fail rules block: AGENTS.md in <repo> holds the old rules block from v0.3.0-alpha\n     -> bot-sessions sync\n"},
+		{"broken block", beginMarkerPrefix + "v1" + beginMarkerSuffix + "\nrules\n", "fail rules block: AGENTS.md in <repo>: bot-sessions begin marker has no end marker; fix the rules block by hand\n     -> bot-sessions sync\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newRepo(t)
+			runInitOK(t)
+			writeFile(t, filepath.Join(dir, agentsFile), tc.agents)
+			fakeStart(t, "linux")
+			runTool = fakeVersions
+			code, stdout, _ := runDoctorCode(t)
+			stdout = withoutRepo(t, stdout)
+			if code != 1 || !strings.HasSuffix(stdout, tc.want) {
+				t.Errorf("exit code = %d, stdout = %q; want 1 and a last line %q", code, stdout, tc.want)
+			}
+		})
+	}
+}
+
 func TestDoctorSkipsHooksCheckWithoutConfig(t *testing.T) {
 	dir := newRepo(t)
 	writeFile(t, filepath.Join(dir, agentsFile), existingAgents)

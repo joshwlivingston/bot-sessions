@@ -44,6 +44,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	if root, ok := adoptedRepo(); ok {
 		report(hooksCheck(root))
+		if c, ok := oldRulesCheck(root); ok {
+			report(c)
+		}
 	}
 	return code
 }
@@ -158,6 +161,26 @@ func hooksCheck(root string) doctorCheck {
 		return sync(where + " has outdated or partial hooks")
 	}
 	return doctorCheck{mark: markOK, name: name, text: where + " is current"}
+}
+
+// oldRulesCheck fails when AGENTS.md still holds the rules block that older
+// versions wrote. Sessions would load those rules beside the ones the hooks
+// print. It reports false when AGENTS.md lacks a block.
+func oldRulesCheck(root string) (doctorCheck, bool) {
+	const name = "rules block"
+	data, err := os.ReadFile(filepath.Join(root, agentsFile))
+	if err != nil {
+		return doctorCheck{}, false
+	}
+	where := agentsFile + " in " + filepath.FromSlash(root)
+	span, err := findRulesBlock(string(data))
+	switch {
+	case err == errNoRulesBlock:
+		return doctorCheck{}, false
+	case err != nil:
+		return failed(name, "", problem{msg: fmt.Sprintf("%s: %v; fix the rules block by hand", where, err), fix: "bot-sessions sync"}), true
+	}
+	return failed(name, "", problem{msg: where + " holds the old rules block from " + span.Version, fix: "bot-sessions sync"}), true
 }
 
 // toolUsed says whether any command uses the tool.
