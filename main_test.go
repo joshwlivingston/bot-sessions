@@ -215,6 +215,8 @@ func TestSingleDashLongFlag(t *testing.T) {
 		{[]string{"status", "-interval", "5s"}, "bot-sessions status: unknown flag -interval; long flags take two dashes, as in --interval\n"},
 		{[]string{"start", "-yes", "--all"}, "bot-sessions start: unknown flag -yes; long flags take two dashes, as in --yes\n"},
 		{[]string{"start", "-help"}, "bot-sessions start: unknown flag -help; long flags take two dashes, as in --help\n"},
+		// -foo names no long flag, so the hint would point to a flag that doesn't exist.
+		{[]string{"start", "-foo"}, "bot-sessions start: unknown shorthand flag: 'f' in -foo\n"},
 	}
 	for _, tt := range tests {
 		var stdout, stderr bytes.Buffer
