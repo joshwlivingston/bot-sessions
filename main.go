@@ -37,7 +37,6 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	// Cobra adds the help flag only to the command it runs, and the usage
 	// for an unknown command would leave it out.
 	root.InitDefaultHelpFlag()
-	root.CompletionOptions.DisableDefaultCmd = true
 	root.AddCommand(
 		newAddCICmd(),
 		newAddHookCmd(),

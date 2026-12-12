@@ -75,6 +75,16 @@ func TestFlagBeforeCommand(t *testing.T) {
 	}
 }
 
+func TestCompletion(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"completion", "powershell"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Register-ArgumentCompleter") {
+		t.Errorf("stdout lacks Register-ArgumentCompleter:\n%s", stdout.String())
+	}
+}
+
 func TestRunUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"x"}, &stdout, &stderr); code != 2 {

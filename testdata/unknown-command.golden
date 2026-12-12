@@ -6,6 +6,7 @@ Available Commands:
   add-ci      add a GitHub Actions workflow that runs bot-sessions check
   add-hook    add bot-sessions check to the repository's pre-commit hook
   check       check the plan paths and the rules block in AGENTS.md
+  completion  Generate the autocompletion script for the specified shell
   continue    open an execute session for each plan session whose plan is saved, or for every one with --all
   doctor      check the tools and repository setup that bot-sessions needs, and how to fix them
   end         close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees
