@@ -6,7 +6,7 @@ Usage:
   bot-sessions start [--mode plan|execute] [--yes] (--all | N...)
 
 Flags:
-      --all           start every issue that bot-sessions status lists under "Ready now"
+  -a, --all           start every issue that bot-sessions status lists under "Ready now"
   -h, --help          help for start
-      --mode string   start every issue in this mode: plan or execute
-      --yes           with --all, start more than 5 sessions without asking
+  -m, --mode string   start every issue in this mode: plan or execute
+  -y, --yes           with --all, start more than 5 sessions without asking

@@ -72,11 +72,11 @@ func (l *targetList) Type() string { return "issue" }
 // NewFlagSet returns bot-sessions issue's flags, which fill req.
 func NewFlagSet(req *Request) *pflag.FlagSet {
 	flags := pflag.NewFlagSet("bot-sessions issue", pflag.ContinueOnError)
-	flags.StringVar(&req.Repo, "repo", "", "the repository as owner/repo; gh picks it from the folder when it is left out")
-	flags.StringVar(&req.Title, "title", "", "the issue's title")
-	flags.StringVar(&req.BodyFile, "body-file", "", "the file that holds the issue's body")
+	flags.StringVarP(&req.Repo, "repo", "R", "", "the repository as owner/repo; gh picks it from the folder when it is left out")
+	flags.StringVarP(&req.Title, "title", "t", "", "the issue's title")
+	flags.StringVarP(&req.BodyFile, "body-file", "F", "", "the file that holds the issue's body")
 	// A string array keeps a comma inside a label, where a slice splits it.
-	flags.StringArrayVar(&req.Labels, "label", nil, "a label to add; repeat it for more")
+	flags.StringArrayVarP(&req.Labels, "label", "l", nil, "a label to add; repeat it for more")
 	flags.Var((*targetList)(&req.Blockers), "blocked-by", "an open issue that blocks this one, as a number or owner/repo#number; repeat it for more")
 	flags.StringVar(&req.Parent, "parent", "", "the number of the parent issue")
 	return flags

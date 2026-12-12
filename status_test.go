@@ -485,15 +485,22 @@ func TestStatusLabelWatch(t *testing.T) {
 }
 
 func TestStatusLabelAndSearch(t *testing.T) {
-	newRepo(t)
-	setRepo(t, []ghIssue{
-		issue(1, titled("Prune old worktrees"), labeled("bug")),
-		// #2 has only the label, and #3 has only the title.
-		issue(2, titled("Fix the guard"), labeled("bug")),
-		issue(3, titled("Prune closed sessions"), labeled("feat")),
-		issue(4, titled("PRUNE asks first"), labeled("BUG")),
-	}, nil)
-	assertGolden(t, "status-label-search", runStatusOK(t, "--label", "bug", "--search", "prune"))
+	for _, args := range [][]string{
+		{"--label", "bug", "--search", "prune"},
+		{"-l", "bug", "-S", "prune"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			newRepo(t)
+			setRepo(t, []ghIssue{
+				issue(1, titled("Prune old worktrees"), labeled("bug")),
+				// #2 has only the label, and #3 has only the title.
+				issue(2, titled("Fix the guard"), labeled("bug")),
+				issue(3, titled("Prune closed sessions"), labeled("feat")),
+				issue(4, titled("PRUNE asks first"), labeled("BUG")),
+			}, nil)
+			assertGolden(t, "status-label-search", runStatusOK(t, args...))
+		})
+	}
 }
 
 func TestStatusLabelNoMatch(t *testing.T) {

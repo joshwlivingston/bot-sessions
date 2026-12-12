@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -211,6 +212,7 @@ func TestSingleDashLongFlag(t *testing.T) {
 		{[]string{"issue", "-title", "x"}, "bot-sessions issue: unknown flag -title; long flags take two dashes, as in --title\n"},
 		{[]string{"continue", "-all"}, "bot-sessions continue: unknown flag -all; long flags take two dashes, as in --all\n"},
 		{[]string{"status", "-watch"}, "bot-sessions status: unknown flag -watch; long flags take two dashes, as in --watch\n"},
+		{[]string{"status", "-interval", "5s"}, "bot-sessions status: unknown flag -interval; long flags take two dashes, as in --interval\n"},
 		{[]string{"start", "-yes", "--all"}, "bot-sessions start: unknown flag -yes; long flags take two dashes, as in --yes\n"},
 		{[]string{"start", "-help"}, "bot-sessions start: unknown flag -help; long flags take two dashes, as in --help\n"},
 	}
@@ -268,5 +270,73 @@ func TestLongFlagForms(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// parseFresh parses args with a new copy of the named command.
+func parseFresh(t *testing.T, name string, args ...string) *pflag.FlagSet {
+	t.Helper()
+	cmd, _, err := newRootCmd(io.Discard, io.Discard).Find([]string{name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.ParseFlags(args); err != nil {
+		t.Errorf("%s %v: %v", name, args, err)
+	}
+	return cmd.Flags()
+}
+
+func TestShortFlagForms(t *testing.T) {
+	shorthands := map[string]string{}
+	for _, c := range newRootCmd(io.Discard, io.Discard).Commands() {
+		c.Flags().VisitAll(func(f *pflag.Flag) {
+			if f.Shorthand == "" || f.Name == "help" {
+				return
+			}
+			shorthands[c.Name()+" --"+f.Name] = f.Shorthand
+			value := sampleValues[f.Value.Type()]
+			forms := [][]string{{"-" + f.Shorthand}}
+			if f.Value.Type() != "bool" {
+				forms = [][]string{{"-" + f.Shorthand, value}, {"-" + f.Shorthand + value}}
+			}
+			for _, args := range forms {
+				if !parseFresh(t, c.Name(), args...).Changed(f.Name) {
+					t.Errorf("%s %v: --%s is unset", c.Name(), args, f.Name)
+				}
+			}
+		})
+	}
+	want := map[string]string{
+		"start --mode":      "m",
+		"start --all":       "a",
+		"start --yes":       "y",
+		"continue --all":    "a",
+		"status --watch":    "w",
+		"status --interval": "i",
+		"status --search":   "S",
+		"status --label":    "l",
+		"status --expand":   "e",
+		"status --chain":    "c",
+		"issue --repo":      "R",
+		"issue --title":     "t",
+		"issue --body-file": "F",
+		"issue --label":     "l",
+	}
+	if !reflect.DeepEqual(shorthands, want) {
+		t.Errorf("shorthands = %v, want %v", shorthands, want)
+	}
+	for name, args := range map[string][]string{
+		"start":  {"-ay"},
+		"status": {"-wec"},
+	} {
+		flags := parseFresh(t, name, args...)
+		for _, letter := range strings.Split(args[0][1:], "") {
+			if f := flags.ShorthandLookup(letter); !f.Changed {
+				t.Errorf("%s %v: --%s is unset", name, args, f.Name)
+			}
+		}
+	}
+	if f := newRootCmd(io.Discard, io.Discard).Flags().Lookup("version"); f.Shorthand != "" {
+		t.Errorf("--version shorthand = %q, want none", f.Shorthand)
 	}
 }

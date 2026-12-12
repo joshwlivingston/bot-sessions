@@ -4,11 +4,11 @@ Usage:
   bot-sessions status [--search TEXT] [--label LABEL] [--md | --watch [--interval DURATION]] [--expand] [--chain] [N...]
 
 Flags:
-      --chain               with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level
-      --expand              with issue numbers, also list each named parent's open sub-issues, at every level
+  -c, --chain               with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level
+  -e, --expand              with issue numbers, also list each named parent's open sub-issues, at every level
   -h, --help                help for status
-      --interval duration   time between refreshes with --watch (default 30s)
-      --label string        list only issues with this label, ignoring case
+  -i, --interval duration   time between refreshes with --watch (default 30s)
+  -l, --label string        list only issues with this label, ignoring case
       --md                  print the view as Markdown
-      --search string       list only issues whose title contains this text, ignoring case
-      --watch               keep the view open and refresh it
+  -S, --search string       list only issues whose title contains this text, ignoring case
+  -w, --watch               keep the view open and refresh it
