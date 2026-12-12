@@ -542,11 +542,16 @@ func TestFreshBaseRemoteWithoutMainOrHead(t *testing.T) {
 	git(t, origin, "init", "-q", "--bare", "-b", "main")
 	commitAll(t, dir, "init")
 	git(t, dir, "remote", "add", "origin", origin)
-	git(t, dir, "push", "-q", "origin", "HEAD:refs/heads/dev")
+	git(t, dir, "push", "-q", "origin", "HEAD:refs/heads/dev", "HEAD:refs/heads/feature")
 	_, err := freshBase(dir, "origin")
-	want := "origin (upstreamRemote in " + configFile + ") has neither a default branch nor a main branch; run: git remote set-head origin --auto"
+	want := "origin (upstreamRemote in " + configFile + ") has neither a default branch nor a main branch; its branches are dev, feature; run: git remote set-head origin <branch>"
 	if err == nil || err.Error() != want {
-		t.Errorf("freshBase() error = %v, want %q", err, want)
+		t.Fatalf("freshBase() error = %v, want %q", err, want)
+	}
+	git(t, dir, "remote", "set-head", "origin", "dev")
+	base, err := freshBase(dir, "origin")
+	if want := strings.TrimSpace(git(t, dir, "rev-parse", "HEAD")); err != nil || base != want {
+		t.Errorf("after set-head, freshBase() = %q, %v, want %q", base, err, want)
 	}
 }
 
