@@ -173,12 +173,17 @@ func oldRulesCheck(root string) (doctorCheck, bool) {
 		return doctorCheck{}, false
 	}
 	where := agentsFile + " in " + filepath.FromSlash(root)
-	span, err := findRulesBlock(string(data))
+	text := string(data)
+	span, err := findRulesBlock(text)
+	// sync refuses a broken block and one with conflicts, so only the
+	// removable block gets sync as its fix.
 	switch {
 	case err == errNoRulesBlock:
 		return doctorCheck{}, false
 	case err != nil:
-		return failed(name, "", problem{msg: fmt.Sprintf("%s: %v; fix the rules block by hand", where, err), fix: "bot-sessions sync"}), true
+		return failed(name, "", problem{msg: fmt.Sprintf("%s: %v; fix the rules block by hand", where, err)}), true
+	case len(conflictLines(text, span)) > 0:
+		return failed(name, "", problem{msg: fmt.Sprintf("%s holds the old rules block with an unresolved conflict at line %d; resolve it, then run bot-sessions sync", where, conflictLines(text, span)[0])}), true
 	}
 	return failed(name, "", problem{msg: where + " holds the old rules block from " + span.Version, fix: "bot-sessions sync"}), true
 }

@@ -86,7 +86,8 @@ func TestDoctorHooksCheck(t *testing.T) {
 func TestDoctorReportsOldRulesBlock(t *testing.T) {
 	for _, tc := range []struct{ name, agents, want string }{
 		{"block", "notes\n" + oldBlock("rules\n", "v0.3.0-alpha"), "fail rules block: AGENTS.md in <repo> holds the old rules block from v0.3.0-alpha\n     -> bot-sessions sync\n"},
-		{"broken block", beginMarkerPrefix + "v1" + beginMarkerSuffix + "\nrules\n", "fail rules block: AGENTS.md in <repo>: bot-sessions begin marker has no end marker; fix the rules block by hand\n     -> bot-sessions sync\n"},
+		{"broken block", beginMarkerPrefix + "v1" + beginMarkerSuffix + "\nrules\n", "fail rules block: AGENTS.md in <repo>: bot-sessions begin marker has no end marker; fix the rules block by hand\n"},
+		{"conflict", "notes\n" + oldBlock("rules\n<<<<<<< AGENTS.md\nmine\n=======\ntheirs\n>>>>>>> v0.3.0\n", "v0.3.0"), "fail rules block: AGENTS.md in <repo> holds the old rules block with an unresolved conflict at line 4; resolve it, then run bot-sessions sync\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := newRepo(t)
