@@ -120,8 +120,8 @@ func guardLine(command string, powershell bool, cwd string, depth int) []string 
 		if isGh && !isReadOnly(args, c.expands[len(c.words)-len(args):]) {
 			parts = append(parts, g.ghPrompt(c, args, repo, dir))
 		}
-		if sub, repo, ok := botSessionsIssueArgs(c); ok {
-			if text := g.issuePrompt(c, sub, repo, dir); text != "" {
+		if sub, args, repo, ok := botSessionsIssueArgs(c); ok {
+			if text := g.issuePrompt(c, sub, args, repo, dir); text != "" {
 				parts = append(parts, text)
 			}
 		}
@@ -1103,28 +1103,39 @@ func (p *promptLines) String() string {
 	return strings.Join(p.lines, "\n")
 }
 
-// botSessionsIssueArgs finds bot-sessions issue in c and returns the index
-// of the issue word, and the repository that a GH_REPO assignment before it
-// names. A subcommand word that the shell expands may be issue too.
-func botSessionsIssueArgs(c shellCommand) (sub int, repo string, ok bool) {
+// botSessionsIssueArgs finds bot-sessions issue create in c. It returns the
+// index of the issue word, the index of the first argument, and the
+// repository that a GH_REPO assignment before it names. A word that the shell
+// expands may be issue or create too. After an expanded issue word, a literal
+// create is skipped.
+func botSessionsIssueArgs(c shellCommand) (sub, args int, repo string, ok bool) {
 	for i, w := range c.words {
 		if v, found := strings.CutPrefix(w, "GH_REPO="); found {
 			repo = v
 		}
-		if isProgram(w, "bot-sessions") && i+1 < len(c.words) && (c.words[i+1] == "issue" || c.expands[i+1]) {
-			return i + 1, repo, true
+		if !isProgram(w, "bot-sessions") || i+1 >= len(c.words) {
+			continue
+		}
+		create := i+2 < len(c.words) && c.words[i+2] == "create"
+		switch {
+		case c.expands[i+1] && create:
+			return i + 1, i + 3, repo, true
+		case c.expands[i+1]:
+			return i + 1, i + 2, repo, true
+		case c.words[i+1] == "issue" && i+2 < len(c.words) && (create || c.expands[i+2]):
+			return i + 1, i + 3, repo, true
 		}
 	}
-	return 0, "", false
+	return 0, 0, "", false
 }
 
-// issuePrompt describes bot-sessions issue: the repository, then the title,
+// issuePrompt describes bot-sessions issue create: the repository, then the title,
 // labels, body, blockers and parent that it files. It returns "" for --help,
 // which files nothing.
-func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) string {
+func (g *lineGuard) issuePrompt(c shellCommand, sub, first int, envRepo, dir string) string {
 	p := &promptLines{}
-	p.add("Action", "bot-sessions issue")
-	args := c.words[sub+1:]
+	p.add("Action", "bot-sessions issue create")
+	args := c.words[first:]
 	// The shell may split an expanded word into several flags.
 	expanded := slices.Contains(c.expands[sub:], true)
 	if expanded {
