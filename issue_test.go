@@ -29,7 +29,7 @@ func fakeGh(t *testing.T, replies map[string]string, failures map[string]string)
 
 func runIssueArgs(args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"issue"}, args...), &stdout, &stderr)
+	code := run(append([]string{"issue", "create"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -85,7 +85,7 @@ func TestIssueMissingBlockerFilesNothing(t *testing.T) {
 	if code != 1 || stdout != "" {
 		t.Fatalf("exit code = %d, stdout = %q", code, stdout)
 	}
-	if want := "bot-sessions issue: blocker a/b#12: gh: Not Found (HTTP 404)\n"; stderr != want {
+	if want := "bot-sessions issue create: blocker a/b#12: gh: Not Found (HTTP 404)\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 	if slices.ContainsFunc(*calls, func(c string) bool { return strings.HasPrefix(c, "issue create") }) {
@@ -110,7 +110,7 @@ func TestIssueLinkFailureNamesTheLink(t *testing.T) {
 	if want := "created #140 https://github.com/o/r/issues/140\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if want := "bot-sessions issue: created #140, but linking blocker #84 failed: gh: Validation Failed (HTTP 422)\n"; stderr != want {
+	if want := "bot-sessions issue create: created #140, but linking blocker #84 failed: gh: Validation Failed (HTTP 422)\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 	if last := (*calls)[len(*calls)-1]; last != "api --method POST repos/o/r/issues/135/sub_issues -F sub_issue_id=1140" {
@@ -124,12 +124,12 @@ func TestIssueUsageErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"missing title", []string{"--body-file", "b.md"}, "bot-sessions issue: --title is required\n"},
-		{"missing body file", []string{"--title", "T"}, "bot-sessions issue: --body-file is required\n"},
-		{"bad blocker", []string{"--title", "T", "--body-file", "b.md", "--blocked-by", "a/b"}, `bot-sessions issue: invalid argument "a/b" for "--blocked-by" flag: "a/b" names no issue; use a number or owner/repo#number`},
-		{"body from standard input", []string{"--title", "T", "--body-file", "-"}, "bot-sessions issue: --body-file can't read standard input; write the body to a file\n"},
-		{"bad parent", []string{"--title", "T", "--body-file", "b.md", "--parent", "x"}, "bot-sessions issue: --parent \"x\" is not a number\n"},
-		{"extra argument", []string{"--title", "T", "--body-file", "b.md", "extra"}, "bot-sessions issue: unexpected argument \"extra\"\n"},
+		{"missing title", []string{"--body-file", "b.md"}, "bot-sessions issue create: --title is required\n"},
+		{"missing body file", []string{"--title", "T"}, "bot-sessions issue create: --body-file is required\n"},
+		{"bad blocker", []string{"--title", "T", "--body-file", "b.md", "--blocked-by", "a/b"}, `bot-sessions issue create: invalid argument "a/b" for "--blocked-by" flag: "a/b" names no issue; use a number or owner/repo#number`},
+		{"body from standard input", []string{"--title", "T", "--body-file", "-"}, "bot-sessions issue create: --body-file can't read standard input; write the body to a file\n"},
+		{"bad parent", []string{"--title", "T", "--body-file", "b.md", "--parent", "x"}, "bot-sessions issue create: --parent \"x\" is not a number\n"},
+		{"extra argument", []string{"--title", "T", "--body-file", "b.md", "extra"}, "bot-sessions issue create: unexpected argument \"extra\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := fakeGh(t, nil, nil)
@@ -142,4 +142,25 @@ func TestIssueUsageErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestIssueWithoutSubcommandFilesNothing(t *testing.T) {
+	calls := fakeGh(t, nil, nil)
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"issue", "--title", "T", "--body-file", "b.md"}, &stdout, &stderr)
+	want := "bot-sessions issue: name a subcommand before its flags, as in bot-sessions issue create --title ...\n"
+	if code != 2 || !strings.HasPrefix(stderr.String(), want) {
+		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr.String(), want)
+	}
+	if len(*calls) > 0 {
+		t.Errorf("calls = %q, want none", *calls)
+	}
+}
+
+func TestIssueAlonePrintsHelp(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"issue"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+	}
+	assertGolden(t, "help-issue", stdout.String())
 }
