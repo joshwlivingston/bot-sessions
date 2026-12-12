@@ -263,6 +263,7 @@ func parseClosingIssues(out []byte) (string, []issue, error) {
 
 // groups maps labels to headings, in the order the headings appear.
 var groups = []struct{ label, heading string }{
+	{"breaking", "Breaking changes"},
 	{"feat", "Features"},
 	{"bug", "Fixes"},
 	{"docs", "Documentation"},

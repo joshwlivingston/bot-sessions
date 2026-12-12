@@ -97,6 +97,7 @@ func TestRenderSection(t *testing.T) {
 		{Number: 92, Title: "Start a session for every ready issue", Labels: []string{"feat"}},
 		{Number: 60, Title: "An unlabeled issue"},
 		{Number: 61, Title: "A wontfix issue", Labels: []string{"wontfix"}},
+		{Number: 233, Title: "Run bot-sessions commands on Cobra", Labels: []string{"feat", "breaking"}},
 	}
 	assertGolden(t, "section", renderSection("v0.2.0", "https://github.com/o/r", issues))
 }

@@ -1,5 +1,9 @@
 ## v0.2.0
 
+### Breaking changes
+
+- Run `bot-sessions` commands on Cobra ([#233](https://github.com/o/r/issues/233)).
+
 ### Features
 
 - Record dependencies as blockers ([#77](https://github.com/o/r/issues/77)).
