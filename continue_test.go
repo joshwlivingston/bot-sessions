@@ -222,19 +222,6 @@ func TestContinueSkipsPlanSessionElsewhere(t *testing.T) {
 	}
 }
 
-func TestContinueMissingHooks(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "windows")
-	calls := setPRs(t, nil, errors.New("unexpected lookup"))
-	code, stdout, stderr := runContinueCode("20")
-	if want := "bot-sessions continue: .claude/settings.json lacks the bot-sessions hooks; run bot-sessions init\n"; code != 1 || stderr != want || stdout != "" {
-		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
-	}
-	if len(*calls) != 0 {
-		t.Errorf("lookups = %v, want none", *calls)
-	}
-}
-
 func TestContinueKeepsPlanSession(t *testing.T) {
 	tests := []struct {
 		name    string

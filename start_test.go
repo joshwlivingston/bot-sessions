@@ -204,14 +204,6 @@ func TestStartRejectsArguments(t *testing.T) {
 }
 
 func TestStartMissingSetup(t *testing.T) {
-	t.Run("no hooks", func(t *testing.T) {
-		newRepo(t)
-		fakeStart(t, "windows")
-		code, _, stderr := runStartCode("12")
-		if want := "bot-sessions start: .claude/settings.json lacks the bot-sessions hooks; run bot-sessions init\n"; code != 1 || stderr != want {
-			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
-		}
-	})
 	t.Run("no wt", func(t *testing.T) {
 		newStartRepo(t)
 		argvs := fakeStart(t, "windows")
@@ -382,19 +374,6 @@ func TestStartChangeLookupFails(t *testing.T) {
 	}
 }
 
-func TestStartMissingHooksBeforeLookup(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "windows")
-	calls := setPRs(t, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
-	code, _, stderr := runStartCode("20")
-	if want := "bot-sessions start: .claude/settings.json lacks the bot-sessions hooks; run bot-sessions init\n"; code != 1 || stderr != want {
-		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
-	}
-	if len(*calls) != 0 {
-		t.Errorf("lookups = %v, want none", *calls)
-	}
-}
-
 func TestStartStopsAtFailedCommand(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeStart(t, "windows")
@@ -432,42 +411,63 @@ func TestStartStopsAtFailedCommand(t *testing.T) {
 	}
 }
 
-func TestStartCreatesPlanFolder(t *testing.T) {
-	tests := []struct {
-		name, gitignore, want, wantOutput string
-	}{
-		{"no .gitignore", "", "/plans/\n/.claude/worktrees/\n", ", added /plans/ to .gitignore"},
-		{"CRLF without a final newline", "dist/\r\n*.log", "dist/\r\n*.log\r\n/plans/\r\n/.claude/worktrees/\r\n", ", added /plans/ to .gitignore"},
-		{"already ignored", "plans/\n.claude/\n", "plans/\n.claude/\n", ""},
+func TestStartInFreshClone(t *testing.T) {
+	dir := newRepo(t)
+	addOrigin(t, dir)
+	argvs := fakeStart(t, "windows")
+	code, stdout, stderr := runStartCode("14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := newRepo(t)
-			runInitOK(t)
-			addOrigin(t, dir)
-			if tt.gitignore != "" {
-				writeFile(t, filepath.Join(dir, ".gitignore"), tt.gitignore)
-			}
-			fakeStart(t, "windows")
-			code, stdout, stderr := runStartCode("14")
-			if code != 0 {
-				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
-			}
-			root, err := repoRoot()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if want := "created " + filepath.Join(filepath.FromSlash(root), "plans") + tt.wantOutput + "\n"; !strings.HasPrefix(stdout, want) {
-				t.Errorf("stdout = %q, want it to start with %q", stdout, want)
-			}
-			if got := readFile(t, filepath.Join(dir, ".gitignore")); got != tt.want {
-				t.Errorf(".gitignore = %q, want %q", got, tt.want)
-			}
-			if info, err := os.Stat(filepath.Join(dir, "plans")); err != nil || !info.IsDir() {
-				t.Errorf("plans is not a folder: %v", err)
-			}
-			git(t, dir, "check-ignore", "-q", "plans/")
-		})
+	root := strings.TrimSpace(git(t, dir, "rev-parse", "--show-toplevel"))
+	want := "created " + filepath.Join(filepath.FromSlash(root), "plans") + "\ncreated plans/.gitignore\ncreated .claude/worktrees/.gitignore\n"
+	if !strings.HasPrefix(stdout, want) {
+		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	}
+	if len(*argvs) != 1 {
+		t.Errorf("commands = %q, want one", *argvs)
+	}
+	for _, name := range []string{"plans/.gitignore", ".claude/worktrees/.gitignore"} {
+		if got := readFile(t, filepath.Join(dir, filepath.FromSlash(name))); got != "*\n" {
+			t.Errorf("%s = %q, want %q", name, got, "*\n")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".gitignore")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("root .gitignore: err = %v, want it missing", err)
+	}
+	if got := git(t, dir, "status", "--porcelain"); got != "" {
+		t.Errorf("git status = %q, want a clean tree", got)
+	}
+
+	code, stdout, stderr = runStartCode("16")
+	if code != 0 {
+		t.Fatalf("second start: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if strings.Contains(stdout, "created") {
+		t.Errorf("second start: stdout = %q, want nothing created", stdout)
+	}
+}
+
+func TestStartLeavesFolderIgnoredByRootGitignore(t *testing.T) {
+	dir := newRepo(t)
+	writeFile(t, filepath.Join(dir, ".gitignore"), "/plans/\n")
+	addOrigin(t, dir)
+	fakeStart(t, "windows")
+	code, stdout, stderr := runStartCode("14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if strings.Contains(stdout, "plans/.gitignore") {
+		t.Errorf("stdout = %q, want plans/.gitignore left out", stdout)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plans", ".gitignore")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("plans/.gitignore: err = %v, want it missing", err)
+	}
+	if got := readFile(t, filepath.Join(dir, ".claude", "worktrees", ".gitignore")); got != "*\n" {
+		t.Errorf(".claude/worktrees/.gitignore = %q, want %q", got, "*\n")
+	}
+	if got := readFile(t, filepath.Join(dir, ".gitignore")); got != "/plans/\n" {
+		t.Errorf(".gitignore = %q, want it as it was", got)
 	}
 }
 
@@ -575,10 +575,10 @@ func TestStartBareRepositoryCreatesPlanFolder(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	mainWT, other = filepath.FromSlash(mainWT), filepath.FromSlash(other)
-	if want := "created " + filepath.Join(mainWT, "plans") + ", added /plans/ to .gitignore\n"; !strings.HasPrefix(stdout, want) {
+	if want := "created " + filepath.Join(mainWT, "plans") + "\ncreated plans/.gitignore\n"; !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
 	}
-	git(t, mainWT, "check-ignore", "-q", "plans/")
+	git(t, mainWT, "check-ignore", "-q", "plans/.gitignore")
 	if _, err := os.Stat(filepath.Join(other, "plans")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("plans in the other worktree: err = %v, want it missing", err)
 	}
@@ -624,13 +624,13 @@ func TestStartFromWorktreeCreatesPlanFolderInMain(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "created " + filepath.Join(mainWT, "plans") + ", added /plans/ to .gitignore\n"; !strings.HasPrefix(stdout, want) {
+	if want := "created " + filepath.Join(mainWT, "plans") + "\ncreated plans/.gitignore\n"; !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
 	}
 	if info, err := os.Stat(filepath.Join(mainWT, "plans")); err != nil || !info.IsDir() {
 		t.Errorf("plans is not a folder in the main worktree: %v", err)
 	}
-	git(t, mainWT, "check-ignore", "-q", "plans/")
+	git(t, mainWT, "check-ignore", "-q", "plans/.gitignore")
 	for _, name := range []string{"plans", ".gitignore"} {
 		if _, err := os.Stat(filepath.Join(wt, name)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s in the linked worktree: err = %v, want it missing", name, err)
@@ -638,18 +638,15 @@ func TestStartFromWorktreeCreatesPlanFolderInMain(t *testing.T) {
 	}
 }
 
-func TestStartLeavesPlanFolderMissingWhenGitignoreFails(t *testing.T) {
+func TestStartStopsWhenGitignoreFails(t *testing.T) {
 	dir := newRepo(t)
-	runInitOK(t)
-	if err := os.Mkdir(filepath.Join(dir, ".gitignore"), 0o755); err != nil {
+	addOrigin(t, dir)
+	if err := os.MkdirAll(filepath.Join(dir, "plans", ".gitignore"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	argvs := fakeStart(t, "windows")
 	if code, _, stderr := runStartCode("14"); code != 1 || stderr == "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 1 and an error", code, stderr)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "plans")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("plans exists after a failed .gitignore step: %v", err)
 	}
 	if len(*argvs) != 0 {
 		t.Errorf("commands = %q, want none", *argvs)
@@ -790,17 +787,6 @@ func TestStartAllWithMode(t *testing.T) {
 	}
 	if got, want := prompts(*argvs), "plan 12, plan 14, plan 17"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
-	}
-}
-
-func TestStartAllMissingHooks(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "windows")
-	// No page: a call to GitHub fails the test.
-	setPages(t)
-	code, _, stderr := runStartCode("--all")
-	if want := "bot-sessions start: .claude/settings.json lacks the bot-sessions hooks; run bot-sessions init\n"; code != 1 || stderr != want {
-		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 }
 

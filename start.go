@@ -130,11 +130,7 @@ func startRoot() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	root := filepath.FromSlash(worktrees[0])
-	if !hasManagedHooks(root) {
-		return "", fmt.Errorf("%s lacks the bot-sessions hooks; run bot-sessions init", claudeSettingsFile)
-	}
-	return root, nil
+	return filepath.FromSlash(worktrees[0]), nil
 }
 
 // startAll starts every issue that bot-sessions status lists under "Ready
@@ -142,8 +138,6 @@ func startRoot() (string, error) {
 // that start N would replace, because --all only opens new sessions. It asks
 // before it opens more than askAbove sessions, unless yes is set.
 func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) error {
-	// The adoption check comes first, so an unadopted repository fails
-	// before any call to GitHub.
 	root, err := startRoot()
 	if err != nil {
 		return err
@@ -188,8 +182,7 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 	return start(issues, mode, stdout)
 }
 
-// startNumbers starts the issues that the numbers name. The adoption check
-// comes first, so an unadopted repository fails before any call to GitHub.
+// startNumbers starts the issues that the numbers name.
 func startNumbers(numbers []int, mode string, stdout io.Writer) error {
 	root, err := startRoot()
 	if err != nil {
@@ -571,64 +564,44 @@ func planFile(n int) string {
 // plan files stay out of Git.
 func ensurePlanFolder(root, folder string, stdout io.Writer) error {
 	abs := filepath.Join(root, filepath.FromSlash(folder))
-	if _, err := os.Stat(abs); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(abs); errors.Is(err, fs.ErrNotExist) {
+		if err := os.MkdirAll(abs, 0o755); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, "created "+abs)
+	} else if err != nil {
 		return err
 	}
-	// The folder comes last, so a failed .gitignore step runs again next time.
-	added, err := gitignore(root, folder)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(abs, 0o755); err != nil {
-		return err
-	}
-	msg := "created " + abs
-	if added != "" {
-		msg += ", added " + added + " to .gitignore"
-	}
-	fmt.Fprintln(stdout, msg)
-	return nil
+	return ensureIgnored(root, folder, stdout)
 }
 
 // ensureIgnored gitignores folder unless Git already ignores it.
 func ensureIgnored(root, folder string, stdout io.Writer) error {
-	added, err := gitignore(root, folder)
-	if err == nil && added != "" {
-		fmt.Fprintf(stdout, "added %s to .gitignore\n", added)
+	written, err := ignoreFolder(root, folder)
+	if err == nil && written != "" {
+		fmt.Fprintf(stdout, "created %s\n", written)
 	}
 	return err
 }
 
-// gitignore adds folder to the root .gitignore unless Git already ignores
-// it, and returns the entry it added.
-func gitignore(root, folder string) (string, error) {
-	err := exec.Command("git", "-C", root, "check-ignore", "-q", folder+"/").Run()
+// ignoreFolder writes a .gitignore that holds * into folder unless Git
+// already ignores the folder, and returns the file's path relative to root.
+// The file ignores itself as well, so the root .gitignore and every tracked
+// file stay as they are.
+func ignoreFolder(root, folder string) (string, error) {
+	file := folder + "/.gitignore"
+	err := exec.Command("git", "-C", root, "check-ignore", "-q", file).Run()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
 		return "", nil
 	case errors.As(err, &exit) && exit.ExitCode() == 1:
-		entry := "/" + folder + "/"
-		return entry, appendGitignore(filepath.Join(root, ".gitignore"), entry)
+		abs := filepath.Join(root, filepath.FromSlash(folder))
+		if err := os.MkdirAll(abs, 0o755); err != nil {
+			return "", err
+		}
+		return file, os.WriteFile(filepath.Join(abs, ".gitignore"), []byte("*\n"), 0o644)
 	default:
-		return "", fmt.Errorf("git check-ignore %s/: %v", folder, err)
+		return "", fmt.Errorf("git check-ignore %s: %v", file, err)
 	}
-}
-
-// appendGitignore adds entry as the last line and matches the file's line
-// endings.
-func appendGitignore(path, entry string) error {
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	text := string(data)
-	nl := "\n"
-	if strings.Contains(text, "\r\n") {
-		nl = "\r\n"
-	}
-	if text != "" && !strings.HasSuffix(text, "\n") {
-		text += nl
-	}
-	return os.WriteFile(path, []byte(text+entry+nl), 0o644)
 }
