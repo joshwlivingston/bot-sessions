@@ -6,5 +6,5 @@ Usage:
   bot-sessions continue (--all | N...)
 
 Flags:
-      --all    continue every recorded plan session whose plan is saved
+  -a, --all    continue every recorded plan session whose plan is saved
   -h, --help   help for continue

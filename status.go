@@ -39,12 +39,12 @@ func newStatusCmd() *cobra.Command {
 	})
 	flags := cmd.Flags()
 	flags.BoolVar(&opts.md, "md", false, "print the view as Markdown")
-	flags.BoolVar(&opts.watch, "watch", false, "keep the view open and refresh it")
-	flags.DurationVar(&opts.interval, "interval", 30*time.Second, "time between refreshes with --watch")
-	flags.StringVar(&opts.filter.search, "search", "", "list only issues whose title contains this text, ignoring case")
-	flags.StringVar(&opts.filter.label, "label", "", "list only issues with this label, ignoring case")
-	flags.BoolVar(&opts.filter.expand, "expand", false, "with issue numbers, also list each named parent's open sub-issues, at every level")
-	flags.BoolVar(&opts.filter.chain, "chain", false, "with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level")
+	flags.BoolVarP(&opts.watch, "watch", "w", false, "keep the view open and refresh it")
+	flags.DurationVarP(&opts.interval, "interval", "i", 30*time.Second, "time between refreshes with --watch")
+	flags.StringVarP(&opts.filter.search, "search", "S", "", "list only issues whose title contains this text, ignoring case")
+	flags.StringVarP(&opts.filter.label, "label", "l", "", "list only issues with this label, ignoring case")
+	flags.BoolVarP(&opts.filter.expand, "expand", "e", false, "with issue numbers, also list each named parent's open sub-issues, at every level")
+	flags.BoolVarP(&opts.filter.chain, "chain", "c", false, "with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level")
 	return cmd
 }
 
