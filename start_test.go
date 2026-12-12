@@ -635,13 +635,36 @@ func TestStartFromWorktreeCreatesPlanFolderInMain(t *testing.T) {
 	}
 }
 
-func TestStartKeepsTrackedFolderGitignore(t *testing.T) {
+// newRepoWithPlansGitignore is a repository with an origin whose tracked
+// plans/.gitignore holds text.
+func newRepoWithPlansGitignore(t *testing.T, text string) string {
+	t.Helper()
 	dir := newRepo(t)
 	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, "plans", ".gitignore"), "*.tmp\n")
+	writeFile(t, filepath.Join(dir, "plans", ".gitignore"), text)
 	addOrigin(t, dir)
+	return dir
+}
+
+func TestStartRefusesTrackedGitignoreThatLeavesPlansUnignored(t *testing.T) {
+	dir := newRepoWithPlansGitignore(t, "*.tmp\n")
+	argvs := fakeStart(t, "windows")
+	code, _, stderr := runStartCode("14")
+	if want := "bot-sessions start: plans/.gitignore leaves the files in plans/ unignored; add /plans/ to the root .gitignore\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	if got := readFile(t, filepath.Join(dir, "plans", ".gitignore")); got != "*.tmp\n" {
+		t.Errorf("plans/.gitignore = %q, want it as it was", got)
+	}
+}
+
+func TestStartKeepsTrackedGitignoreThatIgnoresPlans(t *testing.T) {
+	dir := newRepoWithPlansGitignore(t, "*\n!.gitignore\n")
 	fakeStart(t, "windows")
 	code, stdout, stderr := runStartCode("14")
 	if code != 0 {
@@ -650,9 +673,10 @@ func TestStartKeepsTrackedFolderGitignore(t *testing.T) {
 	if strings.Contains(stdout, "plans/.gitignore") {
 		t.Errorf("stdout = %q, want plans/.gitignore left out", stdout)
 	}
-	if got := readFile(t, filepath.Join(dir, "plans", ".gitignore")); got != "*.tmp\n" {
+	if got := readFile(t, filepath.Join(dir, "plans", ".gitignore")); got != "*\n!.gitignore\n" {
 		t.Errorf("plans/.gitignore = %q, want it as it was", got)
 	}
+	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 	if got := git(t, dir, "status", "--porcelain"); got != "" {
 		t.Errorf("git status = %q, want a clean tree", got)
 	}

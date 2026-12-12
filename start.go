@@ -587,33 +587,40 @@ func ensureIgnored(root, folder string, stdout io.Writer) error {
 // ignoreFolder writes a .gitignore that holds * into folder unless Git
 // already ignores the folder, and returns the file's path relative to root.
 // The file ignores itself as well, so the root .gitignore and every tracked
-// file stay as they are. A .gitignore already in folder stays as it is,
-// because Git reports a tracked file as not ignored.
+// file stay as they are. A .gitignore already in folder stays as it is, and
+// when it leaves the folder's files unignored, ignoreFolder fails.
 func ignoreFolder(root, folder string) (string, error) {
-	file := folder + "/.gitignore"
-	err := exec.Command("git", "-C", root, "check-ignore", "-q", file).Run()
+	// Git reports a tracked file as not ignored, so it checks a sample
+	// file instead of the .gitignore itself.
+	sample := folder + "/x"
+	err := exec.Command("git", "-C", root, "check-ignore", "-q", sample).Run()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
 		return "", nil
-	case errors.As(err, &exit) && exit.ExitCode() == 1:
-		abs := filepath.Join(root, filepath.FromSlash(folder))
-		if err := os.MkdirAll(abs, 0o755); err != nil {
-			return "", err
-		}
-		f, err := os.OpenFile(filepath.Join(abs, ".gitignore"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-		if errors.Is(err, fs.ErrExist) {
-			return "", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		_, err = f.WriteString("*\n")
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-		return file, err
-	default:
-		return "", fmt.Errorf("git check-ignore %s: %v", file, err)
+	case !errors.As(err, &exit) || exit.ExitCode() != 1:
+		return "", fmt.Errorf("git check-ignore %s: %v", sample, err)
 	}
+	file := folder + "/.gitignore"
+	abs := filepath.Join(root, filepath.FromSlash(file))
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(abs, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		return "", fmt.Errorf("%s leaves the files in %s/ unignored; add /%s/ to the root .gitignore", file, folder, folder)
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString("*\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		// A partial file would pass for the user's own on the next start.
+		os.Remove(abs)
+		return "", err
+	}
+	return file, nil
 }
