@@ -252,11 +252,11 @@ func TestStatusStalePlan(t *testing.T) {
 		want    string
 	}{
 		{"every change before the plan", changed(before, &before, &before), "#2 planned Issue 2"},
-		{"updatedAt after the plan", changed(after, &before, &before), "#2 stale plan Issue 2"},
-		{"lastEditedAt after the plan", changed(before, &after, &before), "#2 stale plan Issue 2"},
-		{"timeline after the plan", changed(before, &before, &after), "#2 stale plan Issue 2"},
+		{"updatedAt after the plan", changed(after, &before, &before), "#2 stale Issue 2"},
+		{"lastEditedAt after the plan", changed(before, &after, &before), "#2 stale Issue 2"},
+		{"timeline after the plan", changed(before, &before, &after), "#2 stale Issue 2"},
 		{"only updatedAt, before the plan", changed(before, nil, nil), "#2 planned Issue 2"},
-		{"only updatedAt, after the plan", changed(after, nil, nil), "#2 stale plan Issue 2"},
+		{"only updatedAt, after the plan", changed(after, nil, nil), "#2 stale Issue 2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

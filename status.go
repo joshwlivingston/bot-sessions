@@ -634,7 +634,7 @@ const (
 	stateExecuting = "executing"
 	stateBlocked   = "blocked"
 	statePlanned   = "planned"
-	stateStale     = "stale plan"
+	stateStale     = "stale"
 	stateUnplanned = "unplanned"
 )
 
