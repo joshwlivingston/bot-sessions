@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/singledash"
@@ -15,6 +16,19 @@ import (
 // version is set at build time.
 var version = "dev"
 
+// versionFrom returns the version set at build time, or else the module
+// version from the build info. A binary from go install has no version set,
+// and its module version names the commit it came from.
+func versionFrom(set string, info *debug.BuildInfo, ok bool) string {
+	if set != "dev" {
+		return set
+	}
+	if ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -22,10 +36,11 @@ func main() {
 // newRootCmd builds the command tree. Each call builds a new tree, so the
 // parsed flags of one run never reach the next.
 func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
+	info, ok := debug.ReadBuildInfo()
 	root := &cobra.Command{
 		Use:           "bot-sessions",
 		Short:         "bot-sessions sets up repositories for issue, plan and execute sessions",
-		Version:       version,
+		Version:       versionFrom(version, info, ok),
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}

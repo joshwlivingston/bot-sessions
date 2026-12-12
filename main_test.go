@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -151,6 +152,30 @@ func TestRunUnknownCommand(t *testing.T) {
 	assertGolden(t, "unknown-command", stderr.String())
 	if stdout.Len() != 0 {
 		t.Errorf("stdout = %q, want empty", stdout.String())
+	}
+}
+
+func TestVersionFrom(t *testing.T) {
+	withVersion := func(v string) *debug.BuildInfo {
+		return &debug.BuildInfo{Main: debug.Module{Version: v}}
+	}
+	pseudo := "v0.3.0-alpha.0.20261212201936-ad304e666b8e"
+	for _, tc := range []struct {
+		name string
+		set  string
+		info *debug.BuildInfo
+		ok   bool
+		want string
+	}{
+		{"set version wins", "v1.2.3", withVersion(pseudo), true, "v1.2.3"},
+		{"pseudo-version", "dev", withVersion(pseudo), true, pseudo},
+		{"devel", "dev", withVersion("(devel)"), true, "dev"},
+		{"empty", "dev", withVersion(""), true, "dev"},
+		{"no build info", "dev", nil, false, "dev"},
+	} {
+		if got := versionFrom(tc.set, tc.info, tc.ok); got != tc.want {
+			t.Errorf("%s: versionFrom = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
