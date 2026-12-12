@@ -14,6 +14,23 @@ import (
 //go:embed rules.md
 var embeddedRules string
 
+//go:embed rules/1.md rules/2.md rules/3.md
+var rulePartFiles embed.FS
+
+// ruleParts returns the parts of the shared rules, before rendering. Each
+// SessionStart hook prints one part, because Claude Code shows a hook's
+// output over 10,000 characters only as a preview.
+func ruleParts() []string {
+	var parts []string
+	for i := 1; ; i++ {
+		data, err := rulePartFiles.ReadFile(fmt.Sprintf("rules/%d.md", i))
+		if err != nil {
+			return parts
+		}
+		parts = append(parts, string(data))
+	}
+}
+
 //go:embed rules
 var rulesFolder embed.FS
 

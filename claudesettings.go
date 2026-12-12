@@ -37,22 +37,42 @@ func managedSettings(command string) map[string]any {
 	}
 }
 
-// isGuardHandler reports whether a hook handler runs bot-sessions guard, in
-// any version of the command.
-func isGuardHandler(h any) bool {
+// repoRulesCommand prints part n of the shared rules when bot-sessions is
+// on the PATH.
+func repoRulesCommand(n int) string {
+	return fmt.Sprintf("if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules %d; fi", n)
+}
+
+// repoSettings returns the hooks that init and sync write into the
+// repository's settings: the guard hooks and one SessionStart hook per part
+// of the shared rules. The SessionStart group has no matcher, so the rules
+// come back after /compact as well.
+func repoSettings() map[string]any {
+	settings := managedSettings(repoGuardCommand)
+	var handlers []any
+	for i := range ruleParts() {
+		handlers = append(handlers, map[string]any{"type": "command", "command": repoRulesCommand(i + 1), "shell": "bash"})
+	}
+	settings["hooks"].(map[string]any)["SessionStart"] = []any{map[string]any{"hooks": handlers}}
+	return settings
+}
+
+// isManagedHandler reports whether a hook handler runs bot-sessions guard
+// or bot-sessions rules, in any version of the command.
+func isManagedHandler(h any) bool {
 	m, ok := h.(map[string]any)
 	if !ok {
 		return false
 	}
 	c, _ := m["command"].(string)
-	return guardCall.MatchString(c)
+	return managedCall.MatchString(c)
 }
 
-// guardCall matches bot-sessions guard, with bot-sessions named by any path
-// and quoted or bare.
-var guardCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+guard\b`)
+// managedCall matches bot-sessions guard and bot-sessions rules, with
+// bot-sessions named by any path and quoted or bare.
+var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard|rules)\b`)
 
-// mergeClaudeSettings replaces the guard hooks in old, the
+// mergeClaudeSettings replaces the hooks from repoSettings in old, the
 // settings file's text, with the current ones and keeps everything else.
 // Empty old starts a new file. changed is false when old already holds the
 // current check.
@@ -72,7 +92,7 @@ func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	managed := managedSettings(repoGuardCommand)
+	managed := repoSettings()
 
 	hooks, err := object(settings, "hooks")
 	if err != nil {
@@ -93,7 +113,7 @@ func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
 			hs, _ := gm["hooks"].([]any)
 			var keptHandlers []any
 			for _, h := range hs {
-				if !isGuardHandler(h) {
+				if !isManagedHandler(h) {
 					keptHandlers = append(keptHandlers, h)
 				}
 			}

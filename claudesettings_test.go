@@ -129,3 +129,30 @@ func settingsPath(t *testing.T, dir string) string {
 	}
 	return filepath.Join(dir, ".claude", "settings.json")
 }
+
+func TestMergeClaudeSettingsReplacesRulesHooks(t *testing.T) {
+	old := `{"hooks": {"SessionStart": [
+		{"hooks": [{"type": "command", "command": "load-env"}]},
+		{"hooks": [{"type": "command", "command": "bot-sessions rules 4"}, {"type": "command", "command": "bot-sessions rules 1"}]}
+	]}}`
+	data, changed, err := mergeClaudeSettings([]byte(old))
+	if err != nil || !changed {
+		t.Fatalf("changed = %v, err = %v", changed, err)
+	}
+	var got struct {
+		Hooks map[string][]struct{ Hooks []struct{ Command string } }
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	var commands []string
+	for _, g := range got.Hooks["SessionStart"] {
+		for _, h := range g.Hooks {
+			commands = append(commands, h.Command)
+		}
+	}
+	want := []string{"load-env", repoRulesCommand(1), repoRulesCommand(2), repoRulesCommand(3)}
+	if !slices.Equal(commands, want) {
+		t.Errorf("SessionStart commands = %q, want %q", commands, want)
+	}
+}

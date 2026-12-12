@@ -239,7 +239,7 @@ func sessionWithRepoSettings(t *testing.T, onPath string, edit func(map[string]a
 			}
 			return "", errors.New("not found")
 		}
-		settings := managedSettings(repoGuardCommand)
+		settings := repoSettings()
 		edit(settings)
 		writeFile(t, settingsPath(t, wt), string(indentJSON(settings)))
 	}))
@@ -282,7 +282,7 @@ func TestPlanSessionAddsNoSettingsWhenRepositoryRunsGuard(t *testing.T) {
 	t.Cleanup(func() { lookPath = old })
 	got := sessionArgvWith(t, "plan", func(wt string) {
 		lookPath = func(string) (string, error) { return sessionSelf, nil }
-		writeFile(t, settingsPath(t, wt), string(indentJSON(managedSettings(repoGuardCommand))))
+		writeFile(t, settingsPath(t, wt), string(indentJSON(repoSettings())))
 	})
 	if want := []string{"--name", "x", "execute 14"}; !slices.Equal(got, want) {
 		t.Errorf("args = %q, want %q", got, want)
@@ -296,6 +296,9 @@ func TestSessionSettingsHoldOnlyHooks(t *testing.T) {
 	}
 	if len(settings) != 1 || len(settings["hooks"]) != 3 {
 		t.Errorf("settings = %s, want only three hook events", sessionSettings("x guard", "x review-gate"))
+	}
+	if _, ok := settings["hooks"]["SessionStart"]; ok {
+		t.Errorf("settings = %s, want the rules hooks left to the repository", sessionSettings("x guard", "x review-gate"))
 	}
 }
 
