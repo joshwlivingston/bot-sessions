@@ -109,12 +109,12 @@ func TestFeaturesOnly(t *testing.T) {
 		{Number: 3, Labels: []string{"feat", "breaking"}},
 		{Number: 4, Labels: []string{"bug", "breaking"}},
 	}
-	var got []int
+	var got []string
 	for _, is := range featuresOnly(issues) {
-		got = append(got, is.Number)
+		got = append(got, fmt.Sprintf("#%d %s", is.Number, groupOf(is)))
 	}
-	if want := []int{1, 3}; !reflect.DeepEqual(got, want) {
-		t.Errorf("featuresOnly kept %v, want %v", got, want)
+	if want := []string{"#1 Features", "#3 Features"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("featuresOnly kept %q, want %q", got, want)
 	}
 }
 
