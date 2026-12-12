@@ -198,11 +198,7 @@ func TestExecuteSessionRunsReviewGate(t *testing.T) {
 func TestSessionsRunGuardAndRules(t *testing.T) {
 	for _, mode := range []string{"plan", "execute"} {
 		t.Run(mode, func(t *testing.T) {
-			s := parseSessionArgv(t, sessionArgvWith(t, mode, func(wt string) {
-				if err := os.Remove(filepath.Join(wt, ".claude", "settings.json")); err != nil && !os.IsNotExist(err) {
-					t.Fatal(err)
-				}
-			}))
+			s := parseSessionArgv(t, sessionArgv(t, mode))
 			for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
 				g := s.Hooks[event]
 				if len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" || g[0].Hooks[0].Shell != "bash" {
@@ -282,6 +278,9 @@ func sessionWithRepoSettings(t *testing.T, mode, onPath, settings string) []stri
 				return onPath, nil
 			}
 			return "", errors.New("not found")
+		}
+		if err := os.MkdirAll(filepath.Join(wt, ".claude"), 0o755); err != nil {
+			t.Fatal(err)
 		}
 		writeFile(t, filepath.Join(wt, ".claude", "settings.json"), settings)
 	})

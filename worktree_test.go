@@ -280,7 +280,6 @@ func TestStartAsksOnceBeforeClosingPlanSessions(t *testing.T) {
 
 func TestStartWithoutOrigin(t *testing.T) {
 	dir := newRepo(t)
-	runInitOK(t)
 	commitAll(t, dir, "init")
 	argvs := fakeStart(t, "windows")
 	code, _, stderr := runStartCode("14")

@@ -93,7 +93,6 @@ func addOrigin(t *testing.T, dir string) string {
 func newStartRepo(t *testing.T) string {
 	t.Helper()
 	dir := newRepo(t)
-	runInitOK(t)
 	writeFile(t, filepath.Join(dir, ".gitignore"), "/plans/\n/.claude/worktrees/\n")
 	addOrigin(t, dir)
 	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0o755); err != nil {
@@ -160,7 +159,7 @@ func TestStartModeOverrides(t *testing.T) {
 
 func TestStartIgnoresOldConfig(t *testing.T) {
 	dir := newStartRepo(t)
-	writeFile(t, filepath.Join(dir, configFile), `{"planPrompt": "/plan issue {n}", "executePrompt": "/go {n}", "planFile": "docs/{n}.md"}`)
+	writeFile(t, filepath.Join(dir, ".bot-sessions.json"), `{"planPrompt": "/plan issue {n}", "executePrompt": "/go {n}", "planFile": "docs/{n}.md"}`)
 	writeNested(t, filepath.Join(dir, "docs", "14.md"), "# Plan\n")
 	argvs := fakeStart(t, "windows")
 	if code, _, stderr := runStartCode("12", "14"); code != 0 {
@@ -477,7 +476,6 @@ func TestStartLeavesFolderIgnoredByRootGitignore(t *testing.T) {
 func newStartWorktree(t *testing.T) (string, string, *[][]string) {
 	t.Helper()
 	dir := newRepo(t)
-	runInitOK(t)
 	addOrigin(t, dir)
 	wt := filepath.Join(dir, "wt")
 	git(t, dir, "worktree", "add", "-q", wt)
@@ -498,7 +496,6 @@ func newStartWorktree(t *testing.T) (string, string, *[][]string) {
 func newBareLayout(t *testing.T) (string, string, *[][]string) {
 	t.Helper()
 	src := newRepo(t)
-	runInitOK(t)
 	origin := addOrigin(t, src)
 	argvs := fakeStart(t, "windows")
 	bare := filepath.Join(t.TempDir(), "repo.git")

@@ -62,7 +62,7 @@ func TestDoctorIgnoresRepositorySettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(dir, ".claude", "settings.json"), `{"hooks": {"PreToolUse": [{"hooks": [{"command": "bot-sessions guard"}`)
-	writeFile(t, filepath.Join(dir, agentsFile), "notes\n"+beginMarkerPrefix+"v1"+beginMarkerSuffix+"\nrules\n")
+	writeFile(t, filepath.Join(dir, "AGENTS.md"), "notes\n<!-- bot-sessions:begin version=v1 -->\nrules\n")
 	fakeStart(t, "linux")
 	runTool = fakeVersions
 	code, stdout, stderr := runDoctorCode(t)
@@ -78,7 +78,6 @@ func TestDoctorAllTools(t *testing.T) {
 	for _, system := range []string{"linux", "windows"} {
 		t.Run(system, func(t *testing.T) {
 			newRepo(t)
-			runInitOK(t)
 			fakeStart(t, system)
 			runTool = fakeVersions
 			code, stdout, stderr := runDoctorCode(t)
@@ -117,7 +116,6 @@ func TestDoctorOldTools(t *testing.T) {
 	for _, system := range []string{"linux", "windows"} {
 		t.Run(system, func(t *testing.T) {
 			newRepo(t)
-			runInitOK(t)
 			fakeStart(t, system)
 			runTool = fakeOutputs(map[string]string{
 				"git":     "git version 2.30.2\n",
@@ -164,7 +162,6 @@ func TestDoctorFailedVersionCommand(t *testing.T) {
 
 func TestDoctorMinimumVersions(t *testing.T) {
 	newRepo(t)
-	runInitOK(t)
 	fakeStart(t, "linux")
 	outputs := map[string]string{"tmux": "tmux 3.4\n"}
 	for _, tl := range tools {
