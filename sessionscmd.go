@@ -88,3 +88,13 @@ func processState(r sessionRecord) string {
 		return "ended"
 	}
 }
+
+// displayPath shows a path inside the repository relative to its root, the
+// way Git prints paths.
+func displayPath(root, path string) string {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(path)
+	}
+	return filepath.ToSlash(rel)
+}

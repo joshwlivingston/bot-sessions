@@ -110,7 +110,6 @@ func TestDoctorAllTools(t *testing.T) {
 		t.Run(system, func(t *testing.T) {
 			newRepo(t)
 			runInitOK(t)
-			runAddCIAndHookOK(t)
 			fakeStart(t, system)
 			runTool = fakeVersions
 			code, stdout, stderr := runDoctorCode(t)
@@ -197,7 +196,6 @@ func TestDoctorFailedVersionCommand(t *testing.T) {
 func TestDoctorMinimumVersions(t *testing.T) {
 	newRepo(t)
 	runInitOK(t)
-	runAddCIAndHookOK(t)
 	fakeStart(t, "linux")
 	outputs := map[string]string{"tmux": "tmux 3.4\n"}
 	for _, tl := range tools {
@@ -335,75 +333,13 @@ func TestDoctorRulesVersion(t *testing.T) {
 	}
 }
 
-func runAddCIAndHookOK(t *testing.T) {
+// editAgents replaces old with new in AGENTS.md exactly once.
+func editAgents(t *testing.T, dir, old, new string) {
 	t.Helper()
-	if code, _, stderr := runAddCICode(t); code != 0 {
-		t.Fatalf("add-ci: exit code = %d, stderr:\n%s", code, stderr)
+	path := filepath.Join(dir, agentsFile)
+	text := readFile(t, path)
+	if strings.Count(text, old) != 1 {
+		t.Fatalf("AGENTS.md has %d copies of %q", strings.Count(text, old), old)
 	}
-	runAddHookOK(t)
-}
-
-const (
-	workflowMissing = "warn CI workflow: .github/workflows/bot-sessions.yml is missing\n     -> bot-sessions add-ci\n"
-	workflowOK      = "ok   CI workflow: .github/workflows/bot-sessions.yml exists\n"
-	hookMissing     = "warn pre-commit hook: .git/hooks/pre-commit lacks bot-sessions check\n     -> bot-sessions add-hook\n"
-	hookOK          = "ok   pre-commit hook: .git/hooks/pre-commit runs bot-sessions check\n"
-)
-
-func TestDoctorSetupChecks(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		setup func(t *testing.T, dir string)
-		want  []string
-	}{
-		{"after init", func(*testing.T, string) {}, []string{workflowMissing, hookMissing}},
-		{"after add-ci and add-hook", func(t *testing.T, _ string) { runAddCIAndHookOK(t) }, []string{workflowOK, hookOK}},
-		{"hook without the block", func(t *testing.T, dir string) { writeHook(t, defaultHook(dir), "#!/bin/sh\necho hi\n") }, []string{hookMissing}},
-		{"python hook", func(t *testing.T, dir string) {
-			writeHook(t, defaultHook(dir), "#!/usr/bin/env python3\nprint('hi')\n")
-		}, []string{
-			"warn pre-commit hook: .git/hooks/pre-commit lacks bot-sessions check and is not a sh script; add this line to it by hand\n     -> " + hookCommand() + "\n",
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := newRepo(t)
-			runInitOK(t)
-			tc.setup(t, dir)
-			fakeStart(t, "linux")
-			runTool = fakeVersions
-			code, stdout, _ := runDoctorCode(t)
-			if code != 0 {
-				t.Errorf("exit code = %d, want 0", code)
-			}
-			for _, want := range tc.want {
-				if !strings.Contains(stdout, "\n"+want) {
-					t.Errorf("stdout = %q, want it to contain %q", stdout, want)
-				}
-			}
-		})
-	}
-}
-
-func TestDoctorWarnsAboutHookGitSkips(t *testing.T) {
-	dir := newTrackedHooksRepo(t)
-	runInitOK(t)
-	commitTrackedHook(t, dir, "#!/bin/sh\n"+hookBegin+"\n")
-	fakeStart(t, "linux")
-	writeRoborevHook(t, filepath.Join(dir, "githooks"))
-	runTool = fakeVersions
-	code, stdout, _ := runDoctorCode(t)
-	want := "\nwarn pre-commit hook: githooks/pre-commit is tracked without the executable bit, so Git skips it in other clones\n     -> git update-index --chmod=+x githooks/pre-commit\n"
-	if code != 0 || !strings.Contains(stdout, want) {
-		t.Errorf("exit code = %d, stdout = %q; want 0 and %q", code, stdout, want)
-	}
-}
-
-func TestDoctorSkipsSetupChecksWithoutRules(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "linux")
-	runTool = fakeVersions
-	_, stdout, _ := runDoctorCode(t)
-	if strings.Contains(stdout, "CI workflow:") || strings.Contains(stdout, "pre-commit hook:") {
-		t.Errorf("stdout = %q, want neither a CI workflow line nor a pre-commit hook line", stdout)
-	}
+	writeFile(t, path, strings.Replace(text, old, new, 1))
 }

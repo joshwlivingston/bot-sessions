@@ -49,6 +49,14 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions sync: %v\n", err)
 		return 1
 	}
+	removed, err := removeOldChecks(root)
+	for _, line := range removed {
+		fmt.Fprintln(stdout, line)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions sync: %v\n", err)
+		return 1
+	}
 	for _, p := range problems {
 		fmt.Fprintln(stderr, p)
 	}
@@ -275,4 +283,71 @@ func syncClaudeSettings(root string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "updated the GitHub check in %s\n", claudeSettingsFile)
 	}
 	return nil
+}
+
+func conflictProblems(text string, span rulesSpan) []string {
+	var problems []string
+	for _, line := range conflictLines(text, span) {
+		problems = append(problems, fmt.Sprintf(
+			"%s:%d: the rules block has an unresolved conflict; resolve it and remove the conflict markers",
+			agentsFile, line))
+	}
+	return problems
+}
+
+// oldWorkflowFile is where bot-sessions add-ci wrote its CI workflow.
+const oldWorkflowFile = ".github/workflows/bot-sessions.yml"
+
+// oldHookBlock matches the block that bot-sessions add-hook put into the
+// pre-commit hook.
+var oldHookBlock = regexp.MustCompile(`(?m)^# bot-sessions:begin\r?\n(?s:.*?)^# bot-sessions:end(\r?\n|$)`)
+
+// removeOldChecks removes the bot-sessions check block from the pre-commit
+// hook and deletes the CI workflow that ran bot-sessions check. Both read
+// the rules block in AGENTS.md. A workflow that doesn't run bot-sessions
+// check stays, because someone else wrote it. It returns one line per
+// change.
+func removeOldChecks(root string) ([]string, error) {
+	var changes []string
+	dir, err := hooksDir(root)
+	if err != nil {
+		return nil, err
+	}
+	hook := filepath.Join(dir, "pre-commit")
+	data, err := os.ReadFile(hook)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if loc := oldHookBlock.FindIndex(data); loc != nil {
+		if err := replaceFile(hook, append(data[:loc[0]:loc[0]], data[loc[1]:]...)); err != nil {
+			return nil, err
+		}
+		changes = append(changes, "removed bot-sessions check from "+displayPath(root, hook))
+	}
+	workflow := filepath.Join(root, filepath.FromSlash(oldWorkflowFile))
+	data, err = os.ReadFile(workflow)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return changes, err
+	}
+	if bytes.Contains(data, []byte("bot-sessions check")) {
+		if err := os.Remove(workflow); err != nil {
+			return changes, err
+		}
+		changes = append(changes, "deleted "+oldWorkflowFile+", which ran bot-sessions check")
+	}
+	return changes, nil
+}
+
+// hooksDir asks Git where it runs hooks from: core.hooksPath when that is
+// set, and the shared folder in a linked worktree.
+func hooksDir(root string) (string, error) {
+	out, err := exec.Command("git", "-C", root, "rev-parse", "--git-path", "hooks").Output()
+	if err != nil {
+		return "", fmt.Errorf("finding the hooks folder: %v", err)
+	}
+	dir := filepath.FromSlash(strings.TrimSpace(string(out)))
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(root, dir)
+	}
+	return dir, nil
 }

@@ -1,10 +1,8 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,8 +48,6 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		if c, ok := rulesCheck(agents); ok {
 			report(c)
 		}
-		report(workflowCheck(root))
-		report(hookCheck(root))
 		report(githubCheck(root, agents))
 	}
 	return code
@@ -183,58 +179,6 @@ func rulesCheck(agents string) (doctorCheck, bool) {
 	default:
 		return failed(name, text+"; update bot-sessions", problem{fix: fixFor(updateCommand)}), true
 	}
-}
-
-// workflowCheck warns when the CI workflow is missing. Any file at that path
-// counts, because add-ci leaves an existing file as it is.
-func workflowCheck(root string) doctorCheck {
-	const name = "CI workflow"
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(workflowFile))); err != nil {
-		return doctorCheck{mark: markWarn, name: name, text: workflowFile + " is missing", fixes: []string{"bot-sessions add-ci"}}
-	}
-	return doctorCheck{mark: markOK, name: name, text: workflowFile + " exists"}
-}
-
-// hookCheck warns when the pre-commit hook lacks the bot-sessions block or
-// Git skips the hook. A missing hook lacks the block too.
-func hookCheck(root string) doctorCheck {
-	const name = "pre-commit hook"
-	warn := func(text, fix string) doctorCheck {
-		c := doctorCheck{mark: markWarn, name: name, text: text}
-		if fix != "" {
-			c.fixes = []string{fix}
-		}
-		return c
-	}
-	dir, err := hooksDir(root)
-	if err != nil {
-		return warn(err.Error(), "")
-	}
-	path := filepath.Join(dir, "pre-commit")
-	shown := displayPath(root, path)
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return warn(shown+" lacks bot-sessions check", "bot-sessions add-hook")
-	}
-	if err != nil {
-		return warn(err.Error(), "")
-	}
-	_, why, fix, err := skippedHook(root, path)
-	switch {
-	case err != nil:
-		return warn(err.Error(), "")
-	case why != "":
-		return warn(why, fix)
-	}
-	text := string(data)
-	if strings.Contains(text, hookBegin) {
-		return doctorCheck{mark: markOK, name: name, text: shown + " runs bot-sessions check"}
-	}
-	shebang, _, _ := strings.Cut(text, "\n")
-	if !isShellShebang(strings.TrimSuffix(shebang, "\r")) {
-		return warn(shown+" lacks bot-sessions check and is not a sh script; add this line to it by hand", hookCommand())
-	}
-	return warn(shown+" lacks bot-sessions check", "bot-sessions add-hook")
 }
 
 // githubCheck says whether the repository's .claude/settings.json holds the

@@ -32,9 +32,6 @@ func TestSyncWritesCustomPlanFile(t *testing.T) {
 	if got := readFile(t, filepath.Join(dir, agentsFile)); !strings.Contains(got, "save the plan as `docs/plans/N.md` in the main worktree") {
 		t.Errorf("AGENTS.md lacks the custom plan path")
 	}
-	if code, _, errOut := runCheckCode(t); code != 0 {
-		t.Errorf("check after sync: exit code = %d, stderr:\n%s", code, errOut)
-	}
 }
 
 func TestSyncReplacesRulesBlock(t *testing.T) {
@@ -234,16 +231,6 @@ func TestSyncConflict(t *testing.T) {
 	}
 	assertGolden(t, "sync-conflict", errOut)
 	assertGolden(t, "sync-conflict.md", readFile(t, filepath.Join(dir, agentsFile)))
-
-	code, _, checkErr := runCheckCode(t)
-	if code != 1 {
-		t.Fatalf("check exit code = %d, want 1", code)
-	}
-	syncLine, _, _ := strings.Cut(errOut, ": a local edit")
-	checkLine, _, _ := strings.Cut(checkErr, ": the rules block")
-	if syncLine != checkLine {
-		t.Errorf("check names %q, sync names %q", checkLine, syncLine)
-	}
 }
 
 func TestSyncRefusesUnresolvedConflict(t *testing.T) {
@@ -313,9 +300,6 @@ func TestSyncPlanFileChangeKeepsEdits(t *testing.T) {
 			if strings.Contains(got, "`"+tt.oldPath+"`") || !strings.Contains(got, "`"+tt.newPath+"`") {
 				t.Errorf("AGENTS.md keeps %q or lacks %q", tt.oldPath, tt.newPath)
 			}
-			if code, _, errOut := runCheckCode(t); code != 0 {
-				t.Errorf("check after sync: exit code = %d, stderr:\n%s", code, errOut)
-			}
 		})
 	}
 }
@@ -381,3 +365,59 @@ func TestSyncRejectsArguments(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+const oldHook = "#!/bin/sh\n# bot-sessions:begin\nif command -v bot-sessions >/dev/null 2>&1; then bot-sessions check || exit 1; fi\n# bot-sessions:end\necho mine\n"
+
+func TestSyncRemovesOldChecks(t *testing.T) {
+	dir := newRepo(t)
+	runInitOK(t)
+	hook := filepath.Join(dir, ".git", "hooks", "pre-commit")
+	workflow := filepath.Join(dir, ".github", "workflows", "bot-sessions.yml")
+	writeFile(t, hook, oldHook)
+	if err := os.MkdirAll(filepath.Dir(workflow), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, workflow, "jobs:\n  check:\n    steps:\n      - run: bot-sessions check\n")
+
+	code, out, errOut := runSyncCmd(t)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+	}
+	want := "removed bot-sessions check from .git/hooks/pre-commit\ndeleted .github/workflows/bot-sessions.yml, which ran bot-sessions check\n"
+	if !strings.HasSuffix(out, want) {
+		t.Errorf("output = %q, want it to end with %q", out, want)
+	}
+	if got := readFile(t, hook); got != "#!/bin/sh\necho mine\n" {
+		t.Errorf("hook = %q, want the other lines kept", got)
+	}
+	if _, err := os.Stat(workflow); !os.IsNotExist(err) {
+		t.Errorf("workflow stat err = %v, want it deleted", err)
+	}
+}
+
+func TestSyncKeepsOtherWorkflow(t *testing.T) {
+	dir := newRepo(t)
+	runInitOK(t)
+	workflow := filepath.Join(dir, ".github", "workflows", "bot-sessions.yml")
+	if err := os.MkdirAll(filepath.Dir(workflow), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const text = "jobs:\n  test:\n    steps:\n      - run: go test ./...\n"
+	writeFile(t, workflow, text)
+	code, out, errOut := runSyncCmd(t)
+	if code != 0 || strings.Contains(out, "bot-sessions.yml") {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and the workflow left alone", code, out, errOut)
+	}
+	if got := readFile(t, workflow); got != text {
+		t.Errorf("workflow = %q, want %q", got, text)
+	}
+}
+
+func TestSyncWithoutOldChecks(t *testing.T) {
+	newRepo(t)
+	runInitOK(t)
+	code, out, errOut := runSyncCmd(t)
+	if code != 0 || strings.Contains(out, "bot-sessions check") {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and nothing removed", code, out, errOut)
+	}
+}
