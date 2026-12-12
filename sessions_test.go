@@ -98,14 +98,3 @@ func TestSessionsConcurrentWriters(t *testing.T) {
 		t.Errorf("got %d records with %d issues, want %d", len(got), len(seen), writers*each)
 	}
 }
-
-func assertNoTempFiles(t *testing.T, dir string) {
-	t.Helper()
-	tmps, err := filepath.Glob(filepath.Join(dir, "*.tmp"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tmps) > 0 {
-		t.Errorf("temporary files left behind: %v", tmps)
-	}
-}
