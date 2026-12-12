@@ -237,12 +237,7 @@ func (t tool) versionCheck() (string, problem) {
 
 // toolsFor returns the tools that the named command uses on this system.
 func toolsFor(name string) []tool {
-	var names []string
-	for _, c := range commands {
-		if c.name == name {
-			names = c.tools
-		}
-	}
+	names := commandTools(findCommand(name))
 	var found []tool
 	for _, t := range tools {
 		for _, n := range names {

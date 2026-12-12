@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
 //go:embed hook.sh
@@ -24,14 +26,13 @@ func hookCommand() string {
 	return strings.Split(strings.TrimSpace(hookBlock), "\n")[1]
 }
 
-func init() {
-	commands = append(commands, command{
-		name:    "add-hook",
-		summary: "add bot-sessions check to the repository's pre-commit hook",
-		tools:   []string{"git"},
-		usage:   "bot-sessions add-hook",
-		run:     runAddHook,
-	})
+func newAddHookCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:         "add-hook",
+		Short:       "add bot-sessions check to the repository's pre-commit hook",
+		Annotations: toolsAnnotation("git"),
+		RunE:        runE(runAddHook),
+	}
 }
 
 func runAddHook(args []string, stdout, stderr io.Writer) int {

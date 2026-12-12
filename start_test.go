@@ -118,12 +118,29 @@ func TestStartWindowsTerminal(t *testing.T) {
 	}
 }
 
+func TestStartFlagAfterNumbers(t *testing.T) {
+	sessions := func(args ...string) string {
+		t.Helper()
+		dir := newStartRepo(t)
+		argvs := fakeStart(t, "windows")
+		if code, _, stderr := runStartCode(args...); code != 0 {
+			t.Fatalf("%v: exit code = %d, stderr:\n%s", args, code, stderr)
+		}
+		// Each run has its own repository, and the tab names it.
+		return strings.ReplaceAll(formatArgvs(t, *argvs), filepath.Base(dir)+"/", "")
+	}
+	before := sessions("--mode", "plan", "118")
+	if after := sessions("118", "--mode", "plan"); after != before {
+		t.Errorf("start 118 --mode plan opens:\n%s\nwant the same as start --mode plan 118:\n%s", after, before)
+	}
+}
+
 func TestStartModeOverrides(t *testing.T) {
 	for _, mode := range []string{"plan", "execute"} {
 		t.Run(mode, func(t *testing.T) {
 			newStartRepo(t)
 			argvs := fakeStart(t, "windows")
-			if code, _, stderr := runStartCode("-mode", mode, "12", "14"); code != 0 {
+			if code, _, stderr := runStartCode("--mode", mode, "12", "14"); code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
 			for _, argv := range *argvs {
@@ -158,19 +175,18 @@ func TestStartCustomConfig(t *testing.T) {
 }
 
 func TestStartRejectsArguments(t *testing.T) {
-	const usage = "usage: bot-sessions start [-mode plan|execute] [-yes] (-all | N...)\n" + numbersHelp + "\n"
+	const usage = "usage: bot-sessions start [--mode plan|execute] [--yes] (--all | N...)\n" + numbersHelp + "\n"
 	tests := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"no numbers", nil, "bot-sessions start: name at least one issue or pull request number, or use -all\n" + usage},
-		{"-all with numbers", []string{"-all", "12"}, "bot-sessions start: -all can't be used with numbers\n" + usage},
-		{"-yes without -all", []string{"-yes", "12"}, "bot-sessions start: -yes needs -all\n" + usage},
+		{"no numbers", nil, "bot-sessions start: name at least one issue or pull request number, or use --all\n" + usage},
+		{"--all with numbers", []string{"--all", "12"}, "bot-sessions start: --all can't be used with numbers\n" + usage},
+		{"--yes without --all", []string{"--yes", "12"}, "bot-sessions start: --yes needs --all\n" + usage},
 		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is not an issue or pull request number\n"},
 		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is not an issue or pull request number\n"},
-		{"unknown mode", []string{"-mode", "unknown", "12"}, "bot-sessions start: -mode is \"unknown\"; use plan or execute\n"},
-		{"flag after a number", []string{"12", "-mode", "plan"}, "bot-sessions start: put -mode before the numbers\n" + usage},
+		{"unknown mode", []string{"--mode", "unknown", "12"}, "bot-sessions start: --mode is \"unknown\"; use plan or execute\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -237,7 +253,7 @@ func TestStartByPullRequest(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeStart(t, "windows")
 	calls := setPRs(t, map[int][]int{20: {12, 14}, 21: {}}, nil)
-	code, stdout, stderr := runStartCode("-mode", "plan", "12", "20", "21")
+	code, stdout, stderr := runStartCode("--mode", "plan", "12", "20", "21")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -313,8 +329,8 @@ func TestStartStalePlan(t *testing.T) {
 	}{
 		{"issue changed after the plan", nil, time.Hour, "plan 12", "[[12]]"},
 		{"issue changed before the plan", nil, -time.Hour, "execute 12", "[[12]]"},
-		{"mode execute on a stale plan", []string{"-mode", "execute"}, time.Hour, "execute 12", "[]"},
-		{"mode plan on a current plan", []string{"-mode", "plan"}, -time.Hour, "plan 12", "[]"},
+		{"mode execute on a stale plan", []string{"--mode", "execute"}, time.Hour, "execute 12", "[]"},
+		{"mode plan on a current plan", []string{"--mode", "plan"}, -time.Hour, "plan 12", "[]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -718,7 +734,7 @@ func TestStartAll(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeStart(t, "windows")
 	setStartAllRepo(t)
-	code, stdout, stderr := runStartCode("-all")
+	code, stdout, stderr := runStartCode("--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -738,7 +754,7 @@ func TestStartAllStalePlan(t *testing.T) {
 	changed := time.Now().Add(time.Hour)
 	setRepo(t, []ghIssue{issue(12, func(is *ghIssue) { is.UpdatedAt = changed }), issue(14)}, nil)
 	setChanged(t, changed, nil)
-	if code, _, stderr := runStartCode("-all"); code != 0 {
+	if code, _, stderr := runStartCode("--all"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := prompts(*argvs), "plan 12, plan 14"; got != want {
@@ -752,7 +768,7 @@ func TestStartAllSkipsRecordedSessions(t *testing.T) {
 	setStartAllRepo(t)
 	addRecord(t, sessionRecord{Issue: 12, Mode: "plan", Worktree: worktreeOf(t, 12)})
 	addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, 14)})
-	code, stdout, stderr := runStartCode("-all")
+	code, stdout, stderr := runStartCode("--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -773,7 +789,7 @@ func TestStartAllNothingReady(t *testing.T) {
 		issue(12, blockedBy(ref(14, "OPEN"))),
 		issue(14, blockedBy(refIn("o/other", 1, "OPEN"))),
 	}, nil)
-	code, stdout, stderr := runStartCode("-all")
+	code, stdout, stderr := runStartCode("--all")
 	if code != 0 || stdout != "no issue is ready\n" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, "no issue is ready\n")
 	}
@@ -786,7 +802,7 @@ func TestStartAllWithMode(t *testing.T) {
 	newStartRepo(t)
 	argvs := fakeStart(t, "windows")
 	setStartAllRepo(t)
-	if code, _, stderr := runStartCode("-mode", "plan", "-all"); code != 0 {
+	if code, _, stderr := runStartCode("--mode", "plan", "--all"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := prompts(*argvs), "plan 12, plan 14, plan 17"; got != want {
@@ -799,15 +815,15 @@ func TestStartAllMissingConfig(t *testing.T) {
 	fakeStart(t, "windows")
 	// No page: a call to GitHub fails the test.
 	setPages(t)
-	code, _, stderr := runStartCode("-all")
+	code, _, stderr := runStartCode("--all")
 	if want := "bot-sessions start: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 }
 
 func TestStartHelp(t *testing.T) {
-	// -yes comes first so that the flag package, not run, sees -h.
-	code, stdout, stderr := runStartCode("-yes", "-h")
+	// Help wins over --yes, which needs --all.
+	code, stdout, stderr := runStartCode("--yes", "-h")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
@@ -824,10 +840,10 @@ func TestStartAllAsksAboveFive(t *testing.T) {
 		started     int
 		wantPrefix  string
 	}{
-		{"no", "n\n", []string{"-all"}, 0, list + question + "started no session\n"},
-		{"empty input", "", []string{"-all"}, 0, list + question + "started no session\n"},
-		{"yes", "y\n", []string{"-all"}, 6, list + question + "started "},
-		{"-yes", "", []string{"-yes", "-all"}, 6, "started "},
+		{"no", "n\n", []string{"--all"}, 0, list + question + "started no session\n"},
+		{"empty input", "", []string{"--all"}, 0, list + question + "started no session\n"},
+		{"yes", "y\n", []string{"--all"}, 6, list + question + "started "},
+		{"--yes", "", []string{"--yes", "--all"}, 6, "started "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -857,7 +873,7 @@ func TestStartAllFiveWithoutAsking(t *testing.T) {
 	argvs := fakeStart(t, "windows")
 	setRepo(t, []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17)}, nil)
 	setStdin(t, "")
-	code, stdout, stderr := runStartCode("-all")
+	code, stdout, stderr := runStartCode("--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}

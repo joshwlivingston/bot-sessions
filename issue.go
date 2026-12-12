@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os/exec"
@@ -11,17 +10,28 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "issue",
-		summary: "file an issue with its labels, blockers and parent",
-		tools:   []string{"gh"},
-		usage:   "bot-sessions issue -title TITLE -body-file FILE [-repo OWNER/REPO] [-label LABEL]... [-blocked-by N]... [-parent N]",
-		flags:   func() *flag.FlagSet { return issueflags.NewFlagSet(new(issueflags.Request)) },
-		run:     runIssue,
-	})
+func newIssueCmd() *cobra.Command {
+	var req issueflags.Request
+	cmd := &cobra.Command{
+		Use:         "issue --title TITLE --body-file FILE [--repo OWNER/REPO] [--label LABEL]... [--blocked-by N]... [--parent N]",
+		Short:       "file an issue with its labels, blockers and parent",
+		Annotations: toolsAnnotation("gh"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			// Guard runs the same checks, so the prompt shows what the
+			// command files.
+			if err := issueflags.Validate(&req, args); err != nil {
+				return err
+			}
+			return runE(func(_ []string, stdout, stderr io.Writer) int {
+				return runIssue(req, stdout, stderr)
+			})(cmd, args)
+		},
+	}
+	cmd.Flags().AddFlagSet(issueflags.NewFlagSet(&req))
+	return cmd
 }
 
 // runGh runs gh and returns its output, or an error that holds what gh
@@ -42,18 +52,7 @@ var createdURL = regexp.MustCompile(`https?://\S+/issues/(\d+)\s*$`)
 // runIssue files an issue, then links each blocker and the parent. The gh
 // calls it makes never reach guard, so the maintainer approves the whole
 // issue in the prompt for this one command.
-func runIssue(args []string, stdout, stderr io.Writer) int {
-	// The returned error repeats what the flag package prints.
-	req, err := issueflags.Parse(args, io.Discard)
-	if errors.Is(err, flag.ErrHelp) {
-		printCommandUsage(lookupCommand("issue"), stdout)
-		return 0
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions issue: %v\n", err)
-		printCommandUsage(lookupCommand("issue"), stderr)
-		return 2
-	}
+func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	if !preflight("issue", stderr) {
 		return 1
 	}

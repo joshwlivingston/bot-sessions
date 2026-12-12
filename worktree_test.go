@@ -147,7 +147,7 @@ func TestStartExecuteModeClosesPlanSessionOfStalePlan(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 	setChanged(t, time.Now().Add(time.Hour), nil)
 
-	code, stdout, stderr := runStartCode("-mode", "execute", "14")
+	code, stdout, stderr := runStartCode("--mode", "execute", "14")
 	if code != 0 {
 		t.Fatalf("execute: exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -170,7 +170,7 @@ func TestStartKeepsPlanSession(t *testing.T) {
 		{"fetch fails", []string{"14"}, func(t *testing.T, dir, wt string) {
 			git(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing"))
 		}, "bot-sessions start: git fetch origin (upstreamRemote in .bot-sessions.json): "},
-		{"no plan file", []string{"-mode", "execute", "14"}, func(t *testing.T, dir, wt string) {
+		{"no plan file", []string{"--mode", "execute", "14"}, func(t *testing.T, dir, wt string) {
 			if err := os.Remove(filepath.Join(dir, "plans", "14.md")); err != nil {
 				t.Fatal(err)
 			}

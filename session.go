@@ -3,55 +3,53 @@ package main
 import (
 	"bufio"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "session",
-		summary: "run Claude Code in a session's tab and clean up when it exits",
-		hidden:  true,
-		usage:   sessionSynopsis,
-		notes:   "Each tab that start opens runs this command.",
-		flags:   func() *flag.FlagSet { return newSessionFlags(new(sessionOptions)) },
-		run:     runSession,
-	})
+func newSessionCmd() *cobra.Command {
+	var opts sessionOptions
+	const summary = "run Claude Code in a session's tab and clean up when it exits"
+	cmd := &cobra.Command{
+		Use:    strings.TrimPrefix(sessionSynopsis, "bot-sessions "),
+		Short:  summary,
+		Long:   summary + "\n\nEach tab that start opens runs this command.",
+		Hidden: true,
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return runSession(opts, args, stdout, stderr)
+		}),
+	}
+	flags := cmd.Flags()
+	// Claude Code's own flags follow its name.
+	flags.SetInterspersed(false)
+	flags.IntVar(&opts.issue, "issue", 0, "the session's issue")
+	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan or execute")
+	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session -issue N -mode plan|execute -- claude ARGS..."
+const sessionSynopsis = "bot-sessions session --issue N --mode plan|execute -- claude ARGS..."
 
 type sessionOptions struct {
 	issue int
 	mode  string
 }
 
-func newSessionFlags(opts *sessionOptions) *flag.FlagSet {
-	flags := flag.NewFlagSet("bot-sessions session", flag.ContinueOnError)
-	flags.IntVar(&opts.issue, "issue", 0, "the session's issue")
-	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan or execute")
-	return flags
-}
-
 // runSession is the program in each tab that start opens. It records its
 // own PID and Claude Code's, waits for Claude Code to exit and cleans up. It
 // exits with status 0 so the terminal closes the tab.
-func runSession(args []string, stdout, stderr io.Writer) int {
-	var opts sessionOptions
-	flags := newSessionFlags(&opts)
-	if code, ok := parseCommandFlags("session", flags, args, stdout, stderr); !ok {
-		return code
-	}
-	if opts.issue < 1 || flags.NArg() == 0 {
+func runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) int {
+	if opts.issue < 1 || len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
 		return 2
 	}
-	if err := wrapSession(opts.issue, opts.mode, flags.Args(), stdout, stderr); err != nil {
+	if err := wrapSession(opts.issue, opts.mode, args, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
 		pause(stdout)
 	}

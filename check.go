@@ -9,16 +9,17 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "check",
-		summary: "check the plan paths and the rules block in AGENTS.md",
-		tools:   []string{"git"},
-		usage:   "bot-sessions check",
-		run:     runCheck,
-	})
+func newCheckCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:         "check",
+		Short:       "check the plan paths and the rules block in AGENTS.md",
+		Annotations: toolsAnnotation("git"),
+		RunE:        runE(runCheck),
+	}
 }
 
 func runCheck(args []string, stdout, stderr io.Writer) int {

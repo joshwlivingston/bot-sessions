@@ -110,7 +110,7 @@ Before a write that sends text, show its draft in chat: the repository as `owner
 
 Run GitHub writes as plain `gh` or `bot-sessions issue` commands in the Bash or PowerShell tool, so the prompt can show them. Don't write to GitHub from a script. When a command with several writes fails, read each target back with `gh issue view` or `gh pr view`, and report which writes ran and which were skipped.
 
-Every `gh issue` and `gh pr` command names the repository with `--repo <owner>/<repo>`, and every `bot-sessions issue` command with `-repo <owner>/<repo>`. Every `gh api` path starts with `repos/<owner>/<repo>`. Every `git push` names the remote `origin`.
+Every `gh issue` and `gh pr` command names the repository with `--repo <owner>/<repo>`, and every `bot-sessions issue` command with `--repo <owner>/<repo>`. Every `gh api` path starts with `repos/<owner>/<repo>`. Every `git push` names the remote `origin`.
 
 The agent writes issues and pull requests. The maintainer pushes and merges.
 
@@ -143,11 +143,11 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 
 ### Issues
 
-- The title is a plain description, without a type or label. After [approval](#who-does-what), run `bot-sessions issue -repo <owner>/<repo> -title "..." -label <label> -body-file <path>`.
+- The title is a plain description, without a type or label. After [approval](#who-does-what), run `bot-sessions issue --repo <owner>/<repo> --title "..." --label <label> --body-file <path>`.
 - The body states the problem and the desired outcome.
 - The body lists acceptance criteria as checkable items. An issue is exempt only when its change leaves every program's behavior and output, and every rule, as they are, such as a fix to a typo, a broken link, a comment or formatting. An exempt issue gets one or two sentences, without headings or criteria.
 - Size the body to the change. An issue as long as its diff is too long.
-- Record each open issue that must close first as a blocker. Pass each blocker to `bot-sessions issue` with `-blocked-by <n>`, and the parent with `-parent <n>`. To add a blocker to an issue that already exists, after the blocker is [approved](#who-does-what), run `gh api --method POST "repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by" -F issue_id=<id>`, where `<id>` comes from `gh api "repos/<owner>/<repo>/issues/<blocker>" --jq .id`. Don't write a dependency only in the body.
+- Record each open issue that must close first as a blocker. Pass each blocker to `bot-sessions issue` with `--blocked-by <n>`, and the parent with `--parent <n>`. To add a blocker to an issue that already exists, after the blocker is [approved](#who-does-what), run `gh api --method POST "repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by" -F issue_id=<id>`, where `<id>` comes from `gh api "repos/<owner>/<repo>/issues/<blocker>" --jq .id`. Don't write a dependency only in the body.
 
 ### Implementation plans
 
@@ -184,7 +184,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 
 ## Incidental findings
 
-Found an unrelated bug, gap or improvement? Draft an issue now, using the checklist in [Checklists](#checklists). Save the draft in a file outside the repository, show it, and file it in the same turn with `bot-sessions issue -repo <owner>/<repo> -title "..." -label <label> -body-file <path>`. The [permission prompt](#who-does-what) is the approval. Keep working. Don't fix it on this branch. Don't save it for the end.
+Found an unrelated bug, gap or improvement? Draft an issue now, using the checklist in [Checklists](#checklists). Save the draft in a file outside the repository, show it, and file it in the same turn with `bot-sessions issue --repo <owner>/<repo> --title "..." --label <label> --body-file <path>`. The [permission prompt](#who-does-what) is the approval. Keep working. Don't fix it on this branch. Don't save it for the end.
 
 - This includes warnings and failing checks already on `main`. Search existing issues first.
 - When CI or a check fails, report the cause and the options first. Don't change pinned versions, dependencies or scope to make it pass. Fix workflow typos and syntax errors directly.

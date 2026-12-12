@@ -6,17 +6,18 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "review-gate",
-		summary: "Claude Code Stop hook that waits for open roborev reviews",
-		hidden:  true,
-		usage:   "bot-sessions review-gate",
-		notes:   "Claude Code runs this command as a Stop hook. It reads the hook's JSON from standard input.",
-		run:     runReviewGate,
-	})
+func newReviewGateCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "review-gate",
+		Short:  "Claude Code Stop hook that waits for open roborev reviews",
+		Long:   "Claude Code Stop hook that waits for open roborev reviews\n\nClaude Code runs this command as a Stop hook. It reads the hook's JSON from standard input.",
+		Hidden: true,
+		RunE:   runE(runReviewGate),
+	}
 }
 
 // listReviews is a variable so tests can supply fixed job lists. args are

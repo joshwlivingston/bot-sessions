@@ -1,3 +1,7 @@
-usage: bot-sessions add-hook
-
 add bot-sessions check to the repository's pre-commit hook
+
+Usage:
+  bot-sessions add-hook
+
+Flags:
+  -h, --help   help for add-hook

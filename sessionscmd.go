@@ -8,16 +8,17 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "sessions",
-		summary: "show each session that start opened, its issue's state and its process",
-		tools:   []string{"git", "gh"},
-		usage:   "bot-sessions sessions",
-		run:     runSessions,
-	})
+func newSessionsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:         "sessions",
+		Short:       "show each session that start opened, its issue's state and its process",
+		Annotations: toolsAnnotation("git", "gh"),
+		RunE:        runE(runSessions),
+	}
 }
 
 func runSessions(args []string, stdout, stderr io.Writer) int {

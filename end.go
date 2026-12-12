@@ -7,17 +7,19 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "end",
-		summary: "close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees",
-		tools:   []string{"git"},
-		usage:   endSynopsis,
-		notes:   numbersHelp,
-		run:     runEnd,
-	})
+func newEndCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:         strings.TrimPrefix(endSynopsis, "bot-sessions "),
+		Short:       "close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees",
+		Long:        "close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees\n\n" + numbersHelp,
+		Annotations: toolsAnnotation("git"),
+		RunE:        runE(runEnd),
+	}
 }
 
 const endSynopsis = "bot-sessions end N..."

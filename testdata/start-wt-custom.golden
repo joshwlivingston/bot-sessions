@@ -9,9 +9,9 @@ new-tab
 --
 bot-sessions
 session
--issue
+--issue
 12
--mode
+--mode
 execute
 --
 claude
@@ -31,9 +31,9 @@ new-tab
 --
 bot-sessions
 session
--issue
+--issue
 14
--mode
+--mode
 plan
 --
 claude

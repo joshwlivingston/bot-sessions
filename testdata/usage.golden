@@ -1,18 +1,27 @@
-usage: bot-sessions <command>
+bot-sessions sets up repositories for issue, plan and execute sessions
 
-commands:
-  add-ci   add a GitHub Actions workflow that runs bot-sessions check
-  add-hook add bot-sessions check to the repository's pre-commit hook
-  init     adopt the current Git repository
-  check    check the plan paths and the rules block in AGENTS.md
-  continue open an execute session for each plan session whose plan is saved, or for every one with -all
-  doctor   check the tools and repository setup that bot-sessions needs, and how to fix them
-  end      close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees
-  issue    file an issue with its labels, blockers and parent
-  prune    close the sessions of closed issues and remove their worktrees
-  sessions show each session that start opened, its issue's state and its process
-  start    open a plan or execute session for each issue, or for the issues a pull request closes
-  status   show which open issues are executing, ready or blocked
-  sync     update the shared rules and the GitHub check
+Usage:
+  bot-sessions [command]
 
-Run bot-sessions <command> -h for a command's usage.
+Available Commands:
+  add-ci      add a GitHub Actions workflow that runs bot-sessions check
+  add-hook    add bot-sessions check to the repository's pre-commit hook
+  check       check the plan paths and the rules block in AGENTS.md
+  completion  Generate the autocompletion script for the specified shell
+  continue    open an execute session for each plan session whose plan is saved, or for every one with --all
+  doctor      check the tools and repository setup that bot-sessions needs, and how to fix them
+  end         close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees
+  help        Help about any command
+  init        adopt the current Git repository
+  issue       file an issue with its labels, blockers and parent
+  prune       close the sessions of closed issues and remove their worktrees
+  sessions    show each session that start opened, its issue's state and its process
+  start       open a plan or execute session for each issue, or for the issues a pull request closes
+  status      show which open issues are executing, ready or blocked
+  sync        update the shared rules and the GitHub check
+
+Flags:
+  -h, --help      help for bot-sessions
+      --version   print the version
+
+Use "bot-sessions [command] --help" for more information about a command.

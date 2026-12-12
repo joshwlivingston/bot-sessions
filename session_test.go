@@ -81,7 +81,7 @@ func runSessionCode(t *testing.T, wt, mode string, args ...string) (int, string,
 	t.Chdir(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", mode)
 	var stdout, stderr strings.Builder
-	argv := append([]string{"session", "-issue", "14", "-mode", "plan", "--", os.Args[0]}, args...)
+	argv := append([]string{"session", "--issue", "14", "--mode", "plan", "--", os.Args[0]}, args...)
 	code := run(argv, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
@@ -146,7 +146,7 @@ func sessionArgvWith(t *testing.T, mode string, setup func(wt string)) []string 
 	t.Cleanup(func() { selfPath = old })
 	selfPath = func() (string, error) { return sessionSelf, nil }
 	var stdout, stderr strings.Builder
-	argv := []string{"session", "-issue", "14", "-mode", mode, "--", os.Args[0], "--name", "x", "execute 14"}
+	argv := []string{"session", "--issue", "14", "--mode", mode, "--", os.Args[0], "--name", "x", "execute 14"}
 	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}

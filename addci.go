@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/spf13/cobra"
 )
 
 //go:embed ci.yml
@@ -15,14 +17,13 @@ var workflowTemplate []byte
 
 const workflowFile = ".github/workflows/bot-sessions.yml"
 
-func init() {
-	commands = append(commands, command{
-		name:    "add-ci",
-		summary: "add a GitHub Actions workflow that runs bot-sessions check",
-		tools:   []string{"git"},
-		usage:   "bot-sessions add-ci",
-		run:     runAddCI,
-	})
+func newAddCICmd() *cobra.Command {
+	return &cobra.Command{
+		Use:         "add-ci",
+		Short:       "add a GitHub Actions workflow that runs bot-sessions check",
+		Annotations: toolsAnnotation("git"),
+		RunE:        runE(runAddCI),
+	}
 }
 
 func runAddCI(args []string, stdout, stderr io.Writer) int {
