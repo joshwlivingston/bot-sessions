@@ -54,6 +54,27 @@ func TestUsageLeavesOutHiddenCommands(t *testing.T) {
 	}
 }
 
+func TestFlagBeforeCommand(t *testing.T) {
+	calls := fakeGh(t, nil, nil)
+	for _, args := range [][]string{
+		{"--title", "T", "--body-file", "b.md", "issue"},
+		{"--title=T", "--body-file=b.md", "issue"},
+		{"-h", "issue"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 2 {
+			t.Errorf("%v: exit code = %d, want 2", args, code)
+		}
+		want := "bot-sessions: " + args[0] + " comes before the command; name the command first\n"
+		if got := stderr.String(); !strings.HasPrefix(got, want) {
+			t.Errorf("%v: stderr = %q, want it to start with %q", args, got, want)
+		}
+	}
+	if len(*calls) > 0 {
+		t.Errorf("calls = %q, want none", *calls)
+	}
+}
+
 func TestRunUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"x"}, &stdout, &stderr); code != 2 {
