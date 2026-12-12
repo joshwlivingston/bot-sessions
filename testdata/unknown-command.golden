@@ -19,6 +19,6 @@ Available Commands:
 
 Flags:
   -h, --help      help for bot-sessions
-      --version   print the version
+  -v, --version   print the version
 
 Use "bot-sessions [command] --help" for more information about a command.

@@ -23,11 +23,12 @@ func TestParse(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Parse = %+v, want %+v", got, want)
 	}
-	got, err = Parse([]string{"-R", "o/r", "-tFix it", "-F", "b.md", "-l", "bug", "-l=a, b", "--blocked-by", "o/r#3", "--parent", "#9"})
+	got, err = Parse([]string{"-R", "o/r", "-tFix it", "-F", "b.md", "-l", "bug", "-l=a, b", "-B", "o/r#3", "-B5", "-P", "#9"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want.Repo = "o/r"
+	want.Blockers = []Target{{Repo: "o/r", Number: "3"}, {Number: "5"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Parse with short flags = %+v, want %+v", got, want)
 	}
