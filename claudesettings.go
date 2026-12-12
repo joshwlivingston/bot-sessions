@@ -71,14 +71,16 @@ func repoSettings() map[string]any {
 	return settings
 }
 
-// repoHooks reports whether dir's .claude/settings.json runs this same
-// bot-sessions as guard on every shell command, and as rules for every part
-// of the shared rules. The repository's hooks run only the bot-sessions on
-// the PATH, so both are false when that is a different build. Git Bash puts
-// its own folders first, so a different build there can still run in place
-// of self.
+// repoHooks reports whether dir's .claude/settings.json runs guard on every
+// shell command, and rules for every part of the shared rules. The
+// repository's hooks run only the bot-sessions on the PATH. guard is false
+// when that is a different build, because a second guard run costs little.
+// rules stays true with any build, because rules printed twice fill the
+// context twice. Git Bash puts its own folders first, so a different build
+// there can still run in place of self.
 func repoHooks(dir, self string) (guard, rules bool) {
-	if !samePrograms(self) {
+	onPath, err := lookPath("bot-sessions")
+	if err != nil {
 		return false, false
 	}
 	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(claudeSettingsFile)))
@@ -104,6 +106,10 @@ func repoHooks(dir, self string) (guard, rules bool) {
 			}
 			for _, h := range g.Hooks {
 				m, _ := h.(map[string]any)
+				// An if filter skips commands that guard reads.
+				if _, filtered := m["if"]; filtered {
+					continue
+				}
 				c, _ := m["command"].(string)
 				for _, call := range managedCall.FindAllStringSubmatch(c, -1) {
 					found[strings.Join(strings.Fields(call[2]), " ")] = true
@@ -112,7 +118,7 @@ func repoHooks(dir, self string) (guard, rules bool) {
 		}
 		return found
 	}
-	guard = true
+	guard = samePrograms(onPath, self)
 	for event, matcher := range guardMatchers {
 		guard = guard && calls(event, matcher)["guard"]
 	}
@@ -124,12 +130,8 @@ func repoHooks(dir, self string) (guard, rules bool) {
 	return guard, rules
 }
 
-// samePrograms reports whether the bot-sessions on the PATH is self.
-func samePrograms(self string) bool {
-	onPath, err := lookPath("bot-sessions")
-	if err != nil {
-		return false
-	}
+// samePrograms reports whether onPath and self name the same file.
+func samePrograms(onPath, self string) bool {
 	if samePath(onPath, self) {
 		return true
 	}

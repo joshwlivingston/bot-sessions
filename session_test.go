@@ -329,15 +329,34 @@ func TestSessionKeepsRulesWhenRepositoryLacksAPart(t *testing.T) {
 	checkSessionRules(t, s)
 }
 
-func TestSessionKeepsHooksWhenRepositoryHookCantRunThem(t *testing.T) {
-	for name, onPath := range map[string]string{"missing from the PATH": "", "another build": `C:\old\bot-sessions.exe`} {
-		t.Run(name, func(t *testing.T) {
-			s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", onPath, oldRepoSettings(true, allParts()...)))
-			if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
-				t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
-			}
-			checkSessionRules(t, s)
-		})
+func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", "", oldRepoSettings(true, allParts()...)))
+	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
+		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
+	}
+	checkSessionRules(t, s)
+}
+
+func TestSessionWithAnotherBuildOnThePathKeepsGuardAndSkipsRules(t *testing.T) {
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", "C:/old/bot-sessions.exe", oldRepoSettings(true, allParts()...)))
+	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
+		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
+	}
+	if s.Hooks["SessionStart"] != nil {
+		t.Errorf("SessionStart hooks = %+v, want the repository's rules hooks only", s.Hooks["SessionStart"])
+	}
+}
+
+func TestSessionKeepsGuardWhenRepositoryGuardHasAnIfFilter(t *testing.T) {
+	settings := strings.Replace(oldRepoSettings(true), `"shell": "bash",`, `"if": "Bash(gh *)", "shell": "bash",`, 1)
+	if !strings.Contains(settings, `"if"`) {
+		t.Fatalf("settings lack the if filter:\n%s", settings)
+	}
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", sessionSelf, settings))
+	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
+			t.Errorf("%s hooks = %+v, want the session's guard", event, g)
+		}
 	}
 }
 
