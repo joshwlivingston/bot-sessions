@@ -190,6 +190,8 @@ func TestGuardDecisions(t *testing.T) {
 		{"bot-sessions issue", "PreToolUse", "Bash", "bot-sessions issue --title T --body-file b.md --blocked-by 84", "ask"},
 		{"bot-sessions issue in PowerShell", "PreToolUse", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue --title T --body-file b.md", "ask"},
 		{"bot-sessions issue help", "PreToolUse", "Bash", "bot-sessions issue --help", "none"},
+		{"bot-sessions issue help false", "PreToolUse", "Bash", "bot-sessions issue --title T --body-file b.md --help=false", "ask"},
+		{"bot-sessions issue short help false", "PreToolUse", "Bash", "bot-sessions issue --title T --body-file b.md -h=false", "ask"},
 		{"bot-sessions issue help after a variable", "PreToolUse", "Bash", "bot-sessions issue --title $X --help", "ask"},
 		{"bot-sessions issue help in a PowerShell splat", "PreToolUse", "PowerShell", "bot-sessions issue @a --help", "ask"},
 		{"bot-sessions expanded subcommand", "PreToolUse", "Bash", "bot-sessions $C --title T --body-file b.md", "ask"},

@@ -81,15 +81,21 @@ func NewFlagSet(req *Request) *pflag.FlagSet {
 	return flags
 }
 
-// Parse reads bot-sessions issue's arguments. It returns pflag.ErrHelp for
-// a help flag.
+// Parse reads bot-sessions issue's arguments. It returns pflag.ErrHelp when
+// the help flag is true.
 func Parse(args []string) (Request, error) {
 	var req Request
 	flags := NewFlagSet(&req)
 	flags.SetOutput(io.Discard)
 	flags.Usage = func() {}
+	// Cobra's help flag is a bool, so --help=false files the issue. Without
+	// this flag, pflag returns ErrHelp for any help flag.
+	help := flags.BoolP("help", "h", false, "")
 	if err := flags.Parse(args); err != nil {
 		return req, err
+	}
+	if *help {
+		return req, pflag.ErrHelp
 	}
 	return req, Validate(&req, flags.Args())
 }

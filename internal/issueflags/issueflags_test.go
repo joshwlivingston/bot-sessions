@@ -37,7 +37,14 @@ func TestParseErrors(t *testing.T) {
 			t.Errorf("Parse(%q) error = %v, want %q", tc.args, err, tc.want)
 		}
 	}
-	if _, err := Parse([]string{"--title", "x", "--help"}); !errors.Is(err, pflag.ErrHelp) {
-		t.Errorf("Parse with --help error = %v, want pflag.ErrHelp", err)
+	for _, help := range []string{"--help", "-h", "--help=true"} {
+		if _, err := Parse([]string{"--title", "x", help}); !errors.Is(err, pflag.ErrHelp) {
+			t.Errorf("Parse with %s error = %v, want pflag.ErrHelp", help, err)
+		}
+	}
+	for _, help := range []string{"--help=false", "-h=false"} {
+		if _, err := Parse([]string{"--title", "x", "--body-file", "b.md", help}); err != nil {
+			t.Errorf("Parse with %s error = %v, want none", help, err)
+		}
 	}
 }
