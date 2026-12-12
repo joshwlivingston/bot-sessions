@@ -1,6 +1,6 @@
 print one part of the shared rules, filled in for the current repository
 
-N is the part's number, from 1 to 3. The SessionStart hooks in .claude/settings.json run this command.
+N is the part's number, from 1 to 3. Sessions that bot-sessions opens run this command when they start.
 
 Usage:
   bot-sessions rules N

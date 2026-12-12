@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
+	"strings"
 )
 
 // claudeSettingsFile is Claude Code's project settings file, which holds the
@@ -31,10 +33,27 @@ func managedSettings(command string) map[string]any {
 	}
 	return map[string]any{
 		"hooks": map[string]any{
-			"PreToolUse":           []any{map[string]any{"matcher": "Bash|PowerShell|Monitor", "hooks": handlers()}},
-			"PreSkillShellCommand": []any{map[string]any{"matcher": "Bash|PowerShell", "hooks": handlers()}},
+			"PreToolUse":           []any{map[string]any{"matcher": guardMatchers["PreToolUse"], "hooks": handlers()}},
+			"PreSkillShellCommand": []any{map[string]any{"matcher": guardMatchers["PreSkillShellCommand"], "hooks": handlers()}},
 		},
 	}
+}
+
+// guardMatchers names the tools whose commands guard reads, by hook event.
+var guardMatchers = map[string]string{
+	"PreToolUse":           "Bash|PowerShell|Monitor",
+	"PreSkillShellCommand": "Bash|PowerShell",
+}
+
+// rulesHooks returns one SessionStart group whose handlers run command(n)
+// for each part n of the shared rules. The group has no matcher, so the
+// rules come back after /compact as well.
+func rulesHooks(command func(n int) string) []any {
+	var handlers []any
+	for i := range ruleParts() {
+		handlers = append(handlers, map[string]any{"type": "command", "command": command(i + 1), "shell": "bash"})
+	}
+	return []any{map[string]any{"hooks": handlers}}
 }
 
 // repoRulesCommand prints part n of the shared rules when bot-sessions is
@@ -45,16 +64,78 @@ func repoRulesCommand(n int) string {
 
 // repoSettings returns the hooks that init and sync write into the
 // repository's settings: the guard hooks and one SessionStart hook per part
-// of the shared rules. The SessionStart group has no matcher, so the rules
-// come back after /compact as well.
+// of the shared rules.
 func repoSettings() map[string]any {
 	settings := managedSettings(repoGuardCommand)
-	var handlers []any
-	for i := range ruleParts() {
-		handlers = append(handlers, map[string]any{"type": "command", "command": repoRulesCommand(i + 1), "shell": "bash"})
-	}
-	settings["hooks"].(map[string]any)["SessionStart"] = []any{map[string]any{"hooks": handlers}}
+	settings["hooks"].(map[string]any)["SessionStart"] = rulesHooks(repoRulesCommand)
 	return settings
+}
+
+// repoHooks reports whether dir's .claude/settings.json runs this same
+// bot-sessions as guard on every shell command, and as rules for every part
+// of the shared rules. The repository's hooks run only the bot-sessions on
+// the PATH, so both are false when that is a different build. Git Bash puts
+// its own folders first, so a different build there can still run in place
+// of self.
+func repoHooks(dir, self string) (guard, rules bool) {
+	if !samePrograms(self) {
+		return false, false
+	}
+	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(claudeSettingsFile)))
+	if err != nil {
+		return false, false
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Matcher string
+			Hooks   []any
+		}
+	}
+	if json.Unmarshal(data, &settings) != nil {
+		return false, false
+	}
+	// calls lists the managed calls that event's groups run, such as
+	// "guard" and "rules 2", for groups whose matcher is matcher.
+	calls := func(event, matcher string) map[string]bool {
+		found := map[string]bool{}
+		for _, g := range settings.Hooks[event] {
+			if g.Matcher != matcher {
+				continue
+			}
+			for _, h := range g.Hooks {
+				m, _ := h.(map[string]any)
+				c, _ := m["command"].(string)
+				for _, call := range managedCall.FindAllStringSubmatch(c, -1) {
+					found[strings.Join(strings.Fields(call[2]), " ")] = true
+				}
+			}
+		}
+		return found
+	}
+	guard = true
+	for event, matcher := range guardMatchers {
+		guard = guard && calls(event, matcher)["guard"]
+	}
+	rules = true
+	started := calls("SessionStart", "")
+	for i := range ruleParts() {
+		rules = rules && started["rules "+strconv.Itoa(i+1)]
+	}
+	return guard, rules
+}
+
+// samePrograms reports whether the bot-sessions on the PATH is self.
+func samePrograms(self string) bool {
+	onPath, err := lookPath("bot-sessions")
+	if err != nil {
+		return false
+	}
+	if samePath(onPath, self) {
+		return true
+	}
+	a, errA := os.Stat(onPath)
+	b, errB := os.Stat(self)
+	return errA == nil && errB == nil && os.SameFile(a, b)
 }
 
 // isManagedHandler reports whether a hook handler runs bot-sessions guard
@@ -70,7 +151,7 @@ func isManagedHandler(h any) bool {
 
 // managedCall matches bot-sessions guard and bot-sessions rules, with
 // bot-sessions named by any path and quoted or bare.
-var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard|rules)\b`)
+var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard\b|rules\b(\s+\d+\b)?)`)
 
 // mergeClaudeSettings replaces the hooks from repoSettings in old, the
 // settings file's text, with the current ones and keeps everything else.
