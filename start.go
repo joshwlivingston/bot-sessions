@@ -587,7 +587,8 @@ func ensureIgnored(root, folder string, stdout io.Writer) error {
 // ignoreFolder writes a .gitignore that holds * into folder unless Git
 // already ignores the folder, and returns the file's path relative to root.
 // The file ignores itself as well, so the root .gitignore and every tracked
-// file stay as they are.
+// file stay as they are. A .gitignore already in folder stays as it is,
+// because Git reports a tracked file as not ignored.
 func ignoreFolder(root, folder string) (string, error) {
 	file := folder + "/.gitignore"
 	err := exec.Command("git", "-C", root, "check-ignore", "-q", file).Run()
@@ -600,7 +601,18 @@ func ignoreFolder(root, folder string) (string, error) {
 		if err := os.MkdirAll(abs, 0o755); err != nil {
 			return "", err
 		}
-		return file, os.WriteFile(filepath.Join(abs, ".gitignore"), []byte("*\n"), 0o644)
+		f, err := os.OpenFile(filepath.Join(abs, ".gitignore"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		_, err = f.WriteString("*\n")
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		return file, err
 	default:
 		return "", fmt.Errorf("git check-ignore %s: %v", file, err)
 	}

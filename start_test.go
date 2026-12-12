@@ -638,12 +638,33 @@ func TestStartFromWorktreeCreatesPlanFolderInMain(t *testing.T) {
 	}
 }
 
+func TestStartKeepsTrackedFolderGitignore(t *testing.T) {
+	dir := newRepo(t)
+	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "plans", ".gitignore"), "*.tmp\n")
+	addOrigin(t, dir)
+	fakeStart(t, "windows")
+	code, stdout, stderr := runStartCode("14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if strings.Contains(stdout, "plans/.gitignore") {
+		t.Errorf("stdout = %q, want plans/.gitignore left out", stdout)
+	}
+	if got := readFile(t, filepath.Join(dir, "plans", ".gitignore")); got != "*.tmp\n" {
+		t.Errorf("plans/.gitignore = %q, want it as it was", got)
+	}
+	if got := git(t, dir, "status", "--porcelain"); got != "" {
+		t.Errorf("git status = %q, want a clean tree", got)
+	}
+}
+
 func TestStartStopsWhenGitignoreFails(t *testing.T) {
 	dir := newRepo(t)
 	addOrigin(t, dir)
-	if err := os.MkdirAll(filepath.Join(dir, "plans", ".gitignore"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(dir, "plans"), "a file in place of the folder\n")
 	argvs := fakeStart(t, "windows")
 	if code, _, stderr := runStartCode("14"); code != 1 || stderr == "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 1 and an error", code, stderr)
