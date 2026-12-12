@@ -18,13 +18,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
-### 2. Set up a repository
-
-```sh
-bot-sessions init
-```
-
-Check the tools and the repository setup:
+### 2. Check the tools
 
 ```sh
 bot-sessions doctor
@@ -32,7 +26,7 @@ bot-sessions doctor
 
 ### 3. File an issue
 
-Open Claude Code in the repository and describe the change. The agent drafts an issue and files it after you approve it.
+Open Claude Code in the repository and describe the change. The agent drafts an issue and files it after you approve it. A Claude Code session that you open yourself lacks the shared rules and the guard. See [Where sessions get the rules](#where-sessions-get-the-rules).
 
 ### 4. Plan the issue
 
@@ -84,12 +78,19 @@ bot-sessions prune
 
 ## Where sessions get the rules
 
-- `bot-sessions init` adds SessionStart hooks to `.claude/settings.json`. Each hook runs `bot-sessions rules N` for one part of the shared rules.
-- Each Claude Code session in the repository gets the shared rules from the installed bot-sessions. The rules name the repository's remotes, base branch and plan folder.
+- Only sessions that `bot-sessions start` and `bot-sessions continue` open get the guard and the shared rules. bot-sessions passes them to Claude Code with `claude --settings` when the session starts.
+- The guard is a hook that runs `bot-sessions guard` before each shell command. It shows each GitHub write in the permission prompt.
+- One SessionStart hook per part of the shared rules runs `bot-sessions rules N`. The rules name the repository's remotes, base branch and plan folder.
 - The upstream remote is `upstream` when the clone has one, and `origin` otherwise. Branches push to `fork` when the clone has that remote, and to `origin` otherwise.
-- The hooks run only when bot-sessions is on the PATH. Without it, a session starts without the shared rules.
 - `AGENTS.md` holds the repository's own rules. Where `AGENTS.md` and the shared rules differ, `AGENTS.md` wins.
-- After you update bot-sessions, run `bot-sessions sync` in each repository.
+- bot-sessions writes nothing into the repository, except a `.gitignore` that holds `*`. `bot-sessions start` writes one into `plans/` and one into `.claude/worktrees/` when Git doesn't already ignore that folder.
+
+## Remove the hooks that older versions wrote
+
+Older versions wrote hooks into `.claude/settings.json` and a rules block into `AGENTS.md`. To remove what older versions wrote:
+
+1. In `.claude/settings.json`, delete each hook whose command runs `bot-sessions guard` or `bot-sessions rules`. Delete each group that has no hooks left. If nothing else is left, delete the file.
+2. In `AGENTS.md`, delete the lines from `<!-- bot-sessions:begin version=...` through `<!-- bot-sessions:end -->`.
 
 ## Install a specific version
 
