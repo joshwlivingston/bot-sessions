@@ -56,11 +56,11 @@ func withoutRepo(t *testing.T, out string) string {
 	return strings.ReplaceAll(out, filepath.FromSlash(root), "<repo>")
 }
 
-func TestDoctorGitHubCheck(t *testing.T) {
+func TestDoctorHooksCheck(t *testing.T) {
 	for _, tc := range []struct{ name, settings, want string }{
-		{"missing", "", "fail GitHub check: .claude/settings.json in <repo> is missing\n     -> bot-sessions sync\n"},
-		{"stale", `{"permissions": {"ask": ["Bash(gh pr create *)"]}}`, "fail GitHub check: .claude/settings.json in <repo> has an outdated or partial check\n     -> bot-sessions sync\n"},
-		{"invalid", `{"hooks": [`, "fail GitHub check: .claude/settings.json: unexpected EOF; fix the file in <repo>\n     -> bot-sessions sync\n"},
+		{"missing", "", "fail hooks: .claude/settings.json in <repo> is missing\n     -> bot-sessions sync\n"},
+		{"stale", `{"permissions": {"ask": ["Bash(gh pr create *)"]}}`, "fail hooks: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions sync\n"},
+		{"invalid", `{"hooks": [`, "fail hooks: .claude/settings.json: unexpected EOF; fix the file in <repo>\n     -> bot-sessions sync\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := newRepo(t)
@@ -83,25 +83,14 @@ func TestDoctorGitHubCheck(t *testing.T) {
 	}
 }
 
-func TestDoctorSkipsGitHubCheckWithoutRules(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "linux")
-	runTool = fakeVersions
-	code, stdout, _ := runDoctorCode(t)
-	if code != 0 || strings.Contains(stdout, "GitHub check") || strings.Contains(stdout, "rules:") {
-		t.Errorf("exit code = %d, stdout = %q; want 0 and neither a GitHub check line nor a rules line", code, stdout)
-	}
-}
-
-func TestDoctorReportsBrokenRulesBlock(t *testing.T) {
+func TestDoctorSkipsHooksCheckWithoutConfig(t *testing.T) {
 	dir := newRepo(t)
-	writeFile(t, filepath.Join(dir, agentsFile), beginMarkerPrefix+"v1"+beginMarkerSuffix+"\nrules\n")
+	writeFile(t, filepath.Join(dir, agentsFile), existingAgents)
 	fakeStart(t, "linux")
 	runTool = fakeVersions
 	code, stdout, _ := runDoctorCode(t)
-	stdout = withoutRepo(t, stdout)
-	if code != 1 || !strings.Contains(stdout, "\nfail GitHub check: AGENTS.md: ") || !strings.HasSuffix(stdout, "; fix the rules block in <repo>\n     -> bot-sessions sync\n") {
-		t.Errorf("exit code = %d, stdout = %q; want 1 and a line about the rules block", code, stdout)
+	if code != 0 || strings.Contains(stdout, "hooks:") {
+		t.Errorf("exit code = %d, stdout = %q; want 0 and no hooks line", code, stdout)
 	}
 }
 
@@ -295,51 +284,4 @@ func TestDoctorOneBinary(t *testing.T) {
 	if code != 0 || strings.Contains(stdout, "binaries on PATH") {
 		t.Errorf("exit code = %d, stdout = %q; want 0 and no warning about binaries", code, stdout)
 	}
-}
-
-func setVersion(t *testing.T, v string) {
-	t.Helper()
-	old := version
-	version = v
-	t.Cleanup(func() { version = old })
-}
-
-func TestDoctorRulesVersion(t *testing.T) {
-	for _, tc := range []struct {
-		name, system, binary, block string
-		code                        int
-		want                        string
-	}{
-		{"same", "linux", "v0.2.2-alpha", "v0.2.2-alpha", 0, "ok   rules: AGENTS.md has the rules from v0.2.2-alpha\n"},
-		{"older block", "linux", "v0.2.2-alpha", "v0.2.1-alpha", 1, "fail rules: AGENTS.md has rules from v0.2.1-alpha, and bot-sessions is v0.2.2-alpha\n     -> bot-sessions sync\n"},
-		{"newer block", "linux", "v0.2.2-alpha", "v0.3.0", 1, "fail rules: AGENTS.md has rules from v0.3.0, and bot-sessions is v0.2.2-alpha; update bot-sessions\n     -> curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh\n"},
-		{"newer block windows", "windows", "v0.2.2-alpha", "v0.3.0", 1, "fail rules: AGENTS.md has rules from v0.3.0, and bot-sessions is v0.2.2-alpha; update bot-sessions\n     -> irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex\n"},
-		{"dev binary", "linux", "dev", "v0.2.2-alpha", 0, "warn rules: AGENTS.md has rules from v0.2.2-alpha, and bot-sessions is dev; doctor can't tell which is newer\n     -> bot-sessions sync\n"},
-		{"dev block", "linux", "v0.2.2-alpha", "dev", 0, "warn rules: AGENTS.md has rules from dev, and bot-sessions is v0.2.2-alpha; doctor can't tell which is newer\n     -> bot-sessions sync\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := newRepo(t)
-			setVersion(t, "dev")
-			runInitOK(t)
-			fakeStart(t, tc.system)
-			runTool = fakeVersions
-			editAgents(t, dir, beginMarkerPrefix+"dev"+beginMarkerSuffix, beginMarkerPrefix+tc.block+beginMarkerSuffix)
-			setVersion(t, tc.binary)
-			code, stdout, _ := runDoctorCode(t)
-			if code != tc.code || !strings.Contains(stdout, "\n"+tc.want) {
-				t.Errorf("exit code = %d, stdout = %q; want %d and %q", code, stdout, tc.code, tc.want)
-			}
-		})
-	}
-}
-
-// editAgents replaces old with new in AGENTS.md exactly once.
-func editAgents(t *testing.T, dir, old, new string) {
-	t.Helper()
-	path := filepath.Join(dir, agentsFile)
-	text := readFile(t, path)
-	if strings.Count(text, old) != 1 {
-		t.Fatalf("AGENTS.md has %d copies of %q", strings.Count(text, old), old)
-	}
-	writeFile(t, path, strings.Replace(text, old, new, 1))
 }

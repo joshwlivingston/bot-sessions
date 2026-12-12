@@ -13,7 +13,7 @@ import (
 )
 
 // claudeSettingsFile is Claude Code's project settings file, which holds the
-// GitHub check.
+// guard and SessionStart hooks.
 const claudeSettingsFile = ".claude/settings.json"
 
 // repoGuardCommand runs guard when bot-sessions is on the PATH. Without it,
@@ -75,7 +75,7 @@ var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard|rules)\
 // mergeClaudeSettings replaces the hooks from repoSettings in old, the
 // settings file's text, with the current ones and keeps everything else.
 // Empty old starts a new file. changed is false when old already holds the
-// current check.
+// current hooks.
 func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
 	settings := map[string]any{}
 	if len(bytes.TrimSpace(old)) > 0 {
@@ -184,8 +184,8 @@ func sameJSON(a, b []byte) bool {
 	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
-// claudeSettingsWrite returns the write that adds the GitHub check to root's
-// .claude/settings.json, or nil when the file already holds it.
+// claudeSettingsWrite returns the write that adds the bot-sessions hooks to
+// root's .claude/settings.json, or nil when the file already holds them.
 func claudeSettingsWrite(root string) (*fileWrite, error) {
 	old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(claudeSettingsFile)))
 	exists := err == nil
@@ -199,5 +199,5 @@ func claudeSettingsWrite(root string) (*fileWrite, error) {
 	if exists && !changed {
 		return nil, nil
 	}
-	return &fileWrite{name: claudeSettingsFile, data: data, create: !exists, verb: "added the GitHub check to"}, nil
+	return &fileWrite{name: claudeSettingsFile, data: data, create: !exists, verb: "added the bot-sessions hooks to"}, nil
 }

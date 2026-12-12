@@ -203,15 +203,15 @@ func assertNoTempFiles(t *testing.T, dir string) {
 func TestReplaceFileKeepsMode(t *testing.T) {
 	dir := newRepo(t)
 	path := filepath.Join(dir, agentsFile)
-	writeFile(t, path, syncBefore+buildRulesBlock("old rules\n", "v0.0.1")+syncAfter)
+	writeFile(t, path, syncBefore+oldBlock("old rules\n", "v0.0.1")+syncAfter)
 	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, errOut := runSyncCmd(t); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 	}
-	if got := readFile(t, path); !strings.Contains(got, rulesBlock(version, testParams(defaultConfig.PlanFile))) {
-		t.Errorf("AGENTS.md lacks the new rules block:\n%s", got)
+	if got := readFile(t, path); got != syncBefore+syncAfter {
+		t.Errorf("AGENTS.md keeps the rules block:\n%s", got)
 	}
 	assertNoTempFiles(t, dir)
 	if runtime.GOOS == "windows" {
@@ -249,7 +249,7 @@ func TestReplaceFileFailedRename(t *testing.T) {
 func TestReplaceFileKeepsSymlink(t *testing.T) {
 	dir := newRepo(t)
 	real := filepath.Join(dir, "rules.md")
-	writeFile(t, real, syncBefore+buildRulesBlock("old rules\n", "v0.0.1")+syncAfter)
+	writeFile(t, real, syncBefore+oldBlock("old rules\n", "v0.0.1")+syncAfter)
 	link := filepath.Join(dir, agentsFile)
 	if err := os.Symlink(real, link); err != nil {
 		t.Skipf("cannot create a symlink: %v", err)
@@ -264,8 +264,8 @@ func TestReplaceFileKeepsSymlink(t *testing.T) {
 	if info.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("AGENTS.md is no longer a symlink")
 	}
-	if got := readFile(t, real); !strings.Contains(got, rulesBlock(version, testParams(defaultConfig.PlanFile))) {
-		t.Errorf("symlink target lacks the new rules block:\n%s", got)
+	if got := readFile(t, real); got != syncBefore+syncAfter {
+		t.Errorf("symlink target keeps the rules block:\n%s", got)
 	}
 	assertNoTempFiles(t, dir)
 }

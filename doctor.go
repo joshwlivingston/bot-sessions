@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	releasetag "github.com/joshwlivingston/bot-sessions/internal/release"
 )
 
 func init() {
@@ -44,11 +42,8 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if c, ok := binariesCheck(); ok {
 		report(c)
 	}
-	if root, agents, ok := adoptedRepo(); ok {
-		if c, ok := rulesCheck(agents); ok {
-			report(c)
-		}
-		report(githubCheck(root, agents))
+	if root, ok := adoptedRepo(); ok {
+		report(hooksCheck(root))
 	}
 	return code
 }
@@ -129,67 +124,28 @@ func binariesOnPath(name string) []string {
 	return paths
 }
 
-// adoptedRepo returns the repository's root and its AGENTS.md text. It
-// reports false outside a repository that init adopted, which is one whose
-// AGENTS.md has a rules block. A malformed block counts as adopted.
-func adoptedRepo() (root, agents string, ok bool) {
+// adoptedRepo returns the repository's root. It reports false outside a
+// repository that init adopted, which is one with .bot-sessions.json.
+func adoptedRepo() (root string, ok bool) {
 	if _, err := lookPath("git"); err != nil {
-		return "", "", false
+		return "", false
 	}
 	root, err := repoRoot()
 	if err != nil {
-		return "", "", false
+		return "", false
 	}
-	data, err := os.ReadFile(filepath.Join(root, agentsFile))
-	if err != nil {
-		return "", "", false
+	if _, err := os.Stat(filepath.Join(root, configFile)); err != nil {
+		return "", false
 	}
-	if _, err := findRulesBlock(string(data)); err == errNoRulesBlock {
-		return "", "", false
-	}
-	return root, string(data), true
+	return root, true
 }
 
-// updateCommand installs the latest bot-sessions, as the README shows.
-var updateCommand = map[string]string{
-	"linux":   "curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh",
-	"windows": "irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex",
-}
-
-// rulesCheck compares the rules block's version with this binary's. It
-// reports false for a malformed block, which githubCheck reports.
-func rulesCheck(agents string) (doctorCheck, bool) {
-	span, err := findRulesBlock(agents)
-	if err != nil {
-		return doctorCheck{}, false
-	}
-	const name = "rules"
-	block, binary := span.Version, version
-	if block == binary {
-		return doctorCheck{mark: markOK, name: name, text: agentsFile + " has the rules from " + block}, true
-	}
-	text := fmt.Sprintf("%s has rules from %s, and bot-sessions is %s", agentsFile, block, binary)
-	b, okB := releasetag.Parse(block)
-	v, okV := releasetag.Parse(binary)
-	switch {
-	case !okB || !okV:
-		return doctorCheck{mark: markWarn, name: name, text: text + "; doctor can't tell which is newer", fixes: []string{"bot-sessions sync"}}, true
-	case b.Before(v):
-		return failed(name, text, problem{fix: "bot-sessions sync"}), true
-	default:
-		return failed(name, text+"; update bot-sessions", problem{fix: fixFor(updateCommand)}), true
-	}
-}
-
-// githubCheck says whether the repository's .claude/settings.json holds the
-// current GitHub check.
-func githubCheck(root, agents string) doctorCheck {
-	const name = "GitHub check"
+// hooksCheck says whether the repository's .claude/settings.json holds the
+// current guard and SessionStart hooks.
+func hooksCheck(root string) doctorCheck {
+	const name = "hooks"
 	sync := func(msg string) doctorCheck {
 		return failed(name, "", problem{msg: msg, fix: "bot-sessions sync"})
-	}
-	if _, err := findRulesBlock(agents); err != nil {
-		return sync(fmt.Sprintf("%s: %v; fix the rules block in %s", agentsFile, err, filepath.FromSlash(root)))
 	}
 	where := claudeSettingsFile + " in " + filepath.FromSlash(root)
 	w, err := claudeSettingsWrite(root)
@@ -199,7 +155,7 @@ func githubCheck(root, agents string) doctorCheck {
 	case w != nil && w.create:
 		return sync(where + " is missing")
 	case w != nil:
-		return sync(where + " has an outdated or partial check")
+		return sync(where + " has outdated or partial hooks")
 	}
 	return doctorCheck{mark: markOK, name: name, text: where + " is current"}
 }

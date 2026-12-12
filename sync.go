@@ -17,7 +17,7 @@ import (
 func init() {
 	commands = append(commands, command{
 		name:    "sync",
-		summary: "update the shared rules and the GitHub check",
+		summary: "update the hooks in .claude/settings.json and remove the rules block and checks that older versions wrote",
 		tools:   []string{"git"},
 		usage:   "bot-sessions sync",
 		run:     runSync,
@@ -37,262 +37,199 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions sync: %v\n", err)
 		return 1
 	}
-	msg, problems, err := syncRules(root)
+	var changes []string
+	change, err := removeRulesBlock(root)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions sync: %v\n", err)
 		return 1
 	}
-	if msg != "" {
-		fmt.Fprintln(stdout, msg)
+	if change != "" {
+		changes = append(changes, change)
 	}
-	if err := syncClaudeSettings(root, stdout); err != nil {
+	change, err = syncClaudeSettings(root)
+	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions sync: %v\n", err)
 		return 1
+	}
+	if change != "" {
+		changes = append(changes, change)
 	}
 	removed, err := removeOldChecks(root)
-	for _, line := range removed {
-		fmt.Fprintln(stdout, line)
+	changes = append(changes, removed...)
+	for _, c := range changes {
+		fmt.Fprintln(stdout, c)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions sync: %v\n", err)
 		return 1
 	}
-	for _, p := range problems {
-		fmt.Fprintln(stderr, p)
-	}
-	if len(problems) > 0 {
-		return 1
+	if len(changes) == 0 {
+		fmt.Fprintln(stdout, "already in sync; nothing changed")
 	}
 	return 0
 }
 
-// syncRules brings the embedded rules into the rules block in root's
-// AGENTS.md and returns a line describing the result. It keeps local edits by
-// merging, with the rules of the block's version as the base. A block at a
-// version without stored rules is replaced, and if its body differed from the
-// new rules, a second line says that any local edits were replaced. Versions are
-// not compared, so an older binary downgrades the rules and the line names
-// both versions.
-//
-// problems names each conflict the merge left in the block. A block that
-// already has conflicts stays as it is, and problems names them.
-func syncRules(root string) (msg string, problems []string, err error) {
-	path := filepath.Join(root, agentsFile)
-	old, err := os.ReadFile(path)
+const agentsFile = "AGENTS.md"
+
+// localSections are the sections of the old rules block that the shared
+// rules dropped. removeRulesBlock keeps them in AGENTS.md as the
+// repository's own rules.
+var localSections = []string{"Least weight", "Verify independently", "Comments", "Spending", "Proofreading"}
+
+// removeRulesBlock replaces the rules block in root's AGENTS.md with the
+// block's local sections, local edits included. The rest of the file stays
+// as it is. A missing file, or one without a block, stays as it is too. It
+// returns a line describing the change, or "" when nothing changed.
+func removeRulesBlock(root string) (string, error) {
+	old, err := os.ReadFile(filepath.Join(root, agentsFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil, fmt.Errorf("%s not found; run bot-sessions init first", agentsFile)
+		return "", nil
 	}
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	text := string(old)
 	span, err := findRulesBlock(text)
 	if err == errNoRulesBlock {
-		return "", nil, fmt.Errorf("%s has no bot-sessions rules block; run bot-sessions init first", agentsFile)
+		return "", nil
 	}
 	if err != nil {
-		return "", nil, fmt.Errorf("%s: %v", agentsFile, err)
+		return "", fmt.Errorf("%s: %v; fix the rules block by hand", agentsFile, err)
 	}
-	if p := conflictProblems(text, span); len(p) > 0 {
-		return "", p, nil
-	}
-	cfg, err := loadConfig(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		cfg = defaultConfig
-	} else if err != nil {
-		return "", nil, err
-	}
-
-	stored, ok := storedRules(span.Version)
-	// Without <remote>/HEAD, the block keeps the base branch it names.
-	// Without stored rules, the current rules may still match its lines.
-	known := stored
-	if !ok {
-		known = embeddedRules
-	}
-	params := rulesParamsFor(root, cfg, blockParams(known, span.Body, rulesParams{BaseBranch: "main"}).BaseBranch)
-	body := rulesBody(params)
-	conflicts := 0
-	replaced := false
-	if !ok {
-		replaced = span.Body != body
-	} else {
-		base := normalizeRules(renderRules(stored, blockParams(stored, span.Body, params))) + "\n"
-		if span.Body != base {
-			body, conflicts, err = mergeRules(span.Body, base, body, span.Version)
-			if err != nil {
-				return "", nil, err
-			}
+	if lines := conflictLines(text, span); len(lines) > 0 {
+		var at []string
+		for _, line := range lines {
+			at = append(at, fmt.Sprintf("%s:%d", agentsFile, line))
 		}
+		return "", fmt.Errorf("the rules block has an unresolved conflict at %s; resolve it and remove the conflict markers", strings.Join(at, ", "))
 	}
-	if !strings.HasSuffix(body, "\n") {
-		body += "\n"
-	}
-	block := beginMarkerPrefix + version + beginMarkerSuffix + "\n" + body + endMarker + "\n"
+	names, kept := keptSections(span.Body)
 	if strings.Contains(text, "\r\n") {
-		block = strings.ReplaceAll(block, "\n", "\r\n")
+		kept = strings.ReplaceAll(kept, "\n", "\r\n")
 	}
-	updated := text[:span.Start] + block + text[span.End:]
-	if updated == text {
-		return fmt.Sprintf("shared rules already at %s; nothing changed", version), nil, nil
+	after := text[span.End:]
+	if kept == "" {
+		// The blank line that followed the block would start the file.
+		after = strings.TrimPrefix(strings.TrimPrefix(after, "\n"), "\r\n")
 	}
-	w := fileWrite{name: agentsFile, data: []byte(updated)}
+	w := fileWrite{name: agentsFile, data: []byte(text[:span.Start] + kept + after)}
 	if err := w.apply(root); err != nil {
-		return "", nil, err
+		return "", err
 	}
-	msg = fmt.Sprintf("updated shared rules in %s from %s to %s", agentsFile, span.Version, version)
-	if replaced {
-		msg += fmt.Sprintf("\nbot-sessions %s stores no rules for %s to merge with; any local edits in the block were replaced", version, span.Version)
+	msg := "removed the shared rules from " + agentsFile
+	if len(names) > 0 {
+		msg += "; kept " + strings.Join(names, ", ") + " as the repository's own rules"
 	}
-	if conflicts == 0 {
-		return msg, nil, nil
-	}
-	newSpan, err := findRulesBlock(updated)
-	if err != nil {
-		return "", nil, fmt.Errorf("%s: %v", agentsFile, err)
-	}
-	for _, line := range conflictLines(updated, newSpan) {
-		problems = append(problems, fmt.Sprintf(
-			"%s:%d: a local edit conflicts with the %s rules; resolve the conflict markers",
-			agentsFile, line, version))
-	}
-	return msg, problems, nil
+	return msg, nil
 }
 
-// blockParams is the placeholder values the block was rendered with. Each
-// value comes from the first block line that matches a line of stored that
-// holds the placeholder. A placeholder that no line matches keeps its value
-// from fallback. Rendering the base with these values makes a changed
-// setting a shared change, which the merge applies.
-func blockParams(stored, body string, fallback rulesParams) rulesParams {
-	values := map[string]string{}
-	blockLines := strings.Split(body, "\n")
-	for _, line := range strings.Split(normalizeRules(stored), "\n") {
-		re, names := placeholderPattern(line)
-		if re == nil || !slices.ContainsFunc(names, func(n string) bool { _, ok := values[n]; return !ok }) {
+// keptSections returns the names of the local sections in body and their
+// text. A section runs from its heading to the next heading of level 1 or 2.
+func keptSections(body string) (names []string, text string) {
+	var sections, current []string
+	flush := func() {
+		if current != nil {
+			sections = append(sections, strings.TrimRight(strings.Join(current, "\n"), "\n"))
+			current = nil
+		}
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "# ") || strings.HasPrefix(line, "## ") {
+			flush()
+			name := strings.TrimSpace(strings.TrimPrefix(line, "## "))
+			if strings.HasPrefix(line, "## ") && slices.Contains(localSections, name) {
+				names = append(names, name)
+				current = []string{line}
+			}
 			continue
 		}
-		for _, b := range blockLines {
-			m := re.FindStringSubmatch(b)
-			if m == nil {
-				continue
-			}
-			for i, name := range names {
-				if _, ok := values[name]; !ok {
-					values[name] = m[i+1]
-				}
-			}
-			break
+		if current != nil {
+			current = append(current, line)
 		}
 	}
-	p := fallback
-	for name, field := range map[string]*string{
-		"planFile":       &p.PlanFile,
-		"pushRemote":     &p.PushRemote,
-		"upstreamRemote": &p.UpstreamRemote,
-		"baseBranch":     &p.BaseBranch,
-		"upstreamRepo":   &p.UpstreamRepo,
-	} {
-		if v, ok := values[name]; ok {
-			*field = v
-		}
+	flush()
+	if len(sections) == 0 {
+		return nil, ""
 	}
-	return p
+	return names, strings.Join(sections, "\n\n") + "\n"
 }
 
-// placeholderPattern matches a rendered line of the stored rules and
-// captures each placeholder's value, in the order of names. A line without a
-// placeholder, or one that starts with a placeholder, gives nil: it could
-// match an unrelated line.
-func placeholderPattern(line string) (*regexp.Regexp, []string) {
-	var pattern strings.Builder
-	var names []string
-	rest := line
-	for {
-		start := -1
-		name := ""
-		for _, n := range placeholders {
-			if i := strings.Index(rest, "{"+n+"}"); i >= 0 && (start < 0 || i < start) {
-				start, name = i, n
-			}
-		}
-		if start < 0 {
-			break
-		}
-		if start == 0 && len(names) == 0 {
-			return nil, nil
-		}
-		pattern.WriteString(regexp.QuoteMeta(rest[:start]) + "(.+?)")
-		names = append(names, name)
-		rest = rest[start+len(name)+2:]
-	}
-	if len(names) == 0 {
-		return nil, nil
-	}
-	return regexp.MustCompile("^" + pattern.String() + regexp.QuoteMeta(rest) + "$"), names
+// The markers delimit the rules block that older versions wrote into
+// AGENTS.md. Only removeRulesBlock looks for them.
+const (
+	beginMarkerPrefix = "<!-- bot-sessions:begin version="
+	beginMarkerSuffix = " -->"
+	endMarker         = "<!-- bot-sessions:end -->"
+)
+
+// rulesSpan is a rules block found in a file. Start and End are byte offsets
+// in the searched text; End is past the end marker's line ending.
+type rulesSpan struct {
+	Version string
+	Body    string
+	Start   int
+	End     int
 }
 
-// mergeRules applies the changes from base to theirs onto ours with
-// git merge-file and returns the result and the number of conflicts.
-func mergeRules(ours, base, theirs, baseVersion string) (string, int, error) {
-	dir, err := os.MkdirTemp("", "bot-sessions-merge-")
-	if err != nil {
-		return "", 0, err
-	}
-	defer os.RemoveAll(dir)
-	names := []string{"ours", "base", "theirs"}
-	for i, text := range []string{ours, base, theirs} {
-		names[i] = filepath.Join(dir, names[i])
-		if err := os.WriteFile(names[i], []byte(text), 0o644); err != nil {
-			return "", 0, err
+var errNoRulesBlock = errors.New("no bot-sessions rules block")
+
+// conflictLines returns the line number in text of each line in the block
+// that starts a merge conflict.
+func conflictLines(text string, span rulesSpan) []int {
+	var lines []int
+	// The body starts on the line after the begin marker.
+	first := strings.Count(text[:span.Start], "\n") + 2
+	for i, line := range strings.Split(span.Body, "\n") {
+		if strings.HasPrefix(line, "<<<<<<<") {
+			lines = append(lines, first+i)
 		}
 	}
-	// merge-file follows merge.conflictStyle, and the conflicts sync writes
-	// stay the same on every machine.
-	cmd := exec.Command("git", "-c", "merge.conflictStyle=merge", "merge-file", "-p",
-		"-L", agentsFile, "-L", baseVersion, "-L", version,
-		names[0], names[1], names[2])
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	var exit *exec.ExitError
-	switch {
-	case err == nil:
-		return string(out), 0, nil
-	// git merge-file exits with the number of conflicts, or 255 on an error.
-	case errors.As(err, &exit) && exit.ExitCode() > 0 && exit.ExitCode() < 255:
-		return string(out), exit.ExitCode(), nil
-	default:
-		return "", 0, fmt.Errorf("git merge-file: %v: %s", err, strings.TrimSpace(stderr.String()))
-	}
+	return lines
 }
 
-// syncClaudeSettings brings the GitHub check in .claude/settings.json up to
-// date.
-func syncClaudeSettings(root string, stdout io.Writer) error {
+func findRulesBlock(text string) (rulesSpan, error) {
+	start := strings.Index(text, beginMarkerPrefix)
+	if start < 0 {
+		return rulesSpan{}, errNoRulesBlock
+	}
+	lineEnd := strings.IndexByte(text[start:], '\n')
+	if lineEnd < 0 {
+		return rulesSpan{}, errors.New("bot-sessions begin marker has no end marker")
+	}
+	beginLine := strings.TrimRight(text[start:start+lineEnd], "\r")
+	if !strings.HasSuffix(beginLine, beginMarkerSuffix) {
+		return rulesSpan{}, fmt.Errorf("malformed bot-sessions begin marker %q", beginLine)
+	}
+	version := strings.TrimSuffix(strings.TrimPrefix(beginLine, beginMarkerPrefix), beginMarkerSuffix)
+	bodyStart := start + lineEnd + 1
+	endRel := strings.Index(text[bodyStart:], endMarker)
+	if endRel < 0 {
+		return rulesSpan{}, errors.New("bot-sessions begin marker has no end marker")
+	}
+	end := bodyStart + endRel + len(endMarker)
+	if strings.HasPrefix(text[end:], "\r\n") {
+		end += 2
+	} else if strings.HasPrefix(text[end:], "\n") {
+		end++
+	}
+	body := strings.ReplaceAll(text[bodyStart:bodyStart+endRel], "\r\n", "\n")
+	return rulesSpan{Version: version, Body: body, Start: start, End: end}, nil
+}
+
+// syncClaudeSettings brings the hooks in .claude/settings.json up to date.
+// It returns a line describing the change, or "" when nothing changed.
+func syncClaudeSettings(root string) (string, error) {
 	w, err := claudeSettingsWrite(root)
 	if err != nil || w == nil {
-		return err
+		return "", err
 	}
 	if err := w.apply(root); err != nil {
-		return err
+		return "", err
 	}
 	if w.create {
-		fmt.Fprintf(stdout, "created %s with the GitHub check\n", claudeSettingsFile)
-	} else {
-		fmt.Fprintf(stdout, "updated the GitHub check in %s\n", claudeSettingsFile)
+		return fmt.Sprintf("created %s with the bot-sessions hooks", claudeSettingsFile), nil
 	}
-	return nil
-}
-
-func conflictProblems(text string, span rulesSpan) []string {
-	var problems []string
-	for _, line := range conflictLines(text, span) {
-		problems = append(problems, fmt.Sprintf(
-			"%s:%d: the rules block has an unresolved conflict; resolve it and remove the conflict markers",
-			agentsFile, line))
-	}
-	return problems
+	return fmt.Sprintf("updated the bot-sessions hooks in %s", claudeSettingsFile), nil
 }
 
 // oldWorkflowFile is where bot-sessions add-ci wrote its CI workflow.

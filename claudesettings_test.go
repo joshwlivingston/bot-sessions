@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const settingsCreated = "created .claude/settings.json with the GitHub check\n"
+const settingsCreated = "created .claude/settings.json with the bot-sessions hooks\n"
 
 func TestInitWritesClaudeSettings(t *testing.T) {
 	dir := newRepo(t)
@@ -37,7 +37,7 @@ func TestInitMergesClaudeSettings(t *testing.T) {
 	dir := newRepo(t)
 	path := settingsPath(t, dir)
 	writeFile(t, path, userSettings)
-	if out := runInitOK(t); !strings.Contains(out, "added the GitHub check to .claude/settings.json\n") {
+	if out := runInitOK(t); !strings.Contains(out, "added the bot-sessions hooks to .claude/settings.json\n") {
 		t.Errorf("output = %q", out)
 	}
 	var got struct {
@@ -89,7 +89,7 @@ func TestSyncUpdatesStaleClaudeSettings(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
 	}
-	if !strings.HasSuffix(out, "updated the GitHub check in .claude/settings.json\n") {
+	if !strings.HasSuffix(out, "updated the bot-sessions hooks in .claude/settings.json\n") {
 		t.Errorf("output = %q", out)
 	}
 	if got := readFile(t, path); strings.Contains(got, "/old/bin/bot-sessions") || !strings.Contains(got, "bot-sessions guard") {

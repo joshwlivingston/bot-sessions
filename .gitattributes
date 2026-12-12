@@ -1,5 +1,4 @@
 # Snapshots compare exact bytes, and some hold CRLF on purpose.
 **/testdata/*.golden -text
 # Embedded files are written and compared as is, whatever the checkout's line endings.
-rules.md text eol=lf
 rules/** text eol=lf

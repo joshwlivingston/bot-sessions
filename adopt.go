@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -61,14 +60,7 @@ func adopt() ([]string, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	w, err := agentsWrite(root, rulesParamsFor(root, cfg, "main"))
-	if err != nil {
-		return nil, err
-	}
-	if w != nil {
-		writes = append(writes, *w)
-	}
-	w, err = claudeSettingsWrite(root)
+	w, err := claudeSettingsWrite(root)
 	if err != nil {
 		return nil, err
 	}
@@ -84,43 +76,6 @@ func adopt() ([]string, error) {
 		changes = append(changes, w.change())
 	}
 	return changes, nil
-}
-
-const agentsFile = "AGENTS.md"
-
-const projectSection = "## This project\n\nRules for this repository go in this section.\n"
-
-// agentsWrite returns nil when AGENTS.md already has a rules block. Updating
-// an existing block is the sync command's job.
-func agentsWrite(root string, p rulesParams) (*fileWrite, error) {
-	old, err := os.ReadFile(filepath.Join(root, agentsFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		data := rulesBlock(version, p) + "\n" + projectSection
-		return &fileWrite{name: agentsFile, data: []byte(data), create: true}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	_, err = findRulesBlock(string(old))
-	if err == nil {
-		return nil, nil
-	}
-	if err != errNoRulesBlock {
-		return nil, fmt.Errorf("%s: %v", agentsFile, err)
-	}
-	block := rulesBlock(version, p) + "\n"
-	if strings.Contains(string(old), "\r\n") {
-		block = strings.ReplaceAll(block, "\n", "\r\n")
-	}
-	// A byte-order mark is only valid at the start of the file.
-	bom := []byte("\xEF\xBB\xBF")
-	rest, hasBOM := bytes.CutPrefix(old, bom)
-	var data []byte
-	if hasBOM {
-		data = append(data, bom...)
-	}
-	data = append(append(data, block...), rest...)
-	return &fileWrite{name: agentsFile, data: data, verb: "added shared rules to"}, nil
 }
 
 // fileWrite is one file in the repository that init creates or rewrites.
