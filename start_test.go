@@ -158,20 +158,17 @@ func TestStartModeOverrides(t *testing.T) {
 	}
 }
 
-func TestStartCustomConfig(t *testing.T) {
-	dir := newRepo(t)
-	runInitOK(t)
-	addOrigin(t, dir)
-	writeFile(t, filepath.Join(dir, configFile), `{"planPrompt": "/plan issue {n}; then stop", "executePrompt": "/go {n}", "planFile": "docs/plans/issue-{n}.md"}`)
-	if err := os.MkdirAll(filepath.Join(dir, "docs", "plans"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(dir, "docs", "plans", "issue-12.md"), "# Plan\n")
+func TestStartIgnoresOldConfig(t *testing.T) {
+	dir := newStartRepo(t)
+	writeFile(t, filepath.Join(dir, configFile), `{"planPrompt": "/plan issue {n}", "executePrompt": "/go {n}", "planFile": "docs/{n}.md"}`)
+	writeNested(t, filepath.Join(dir, "docs", "14.md"), "# Plan\n")
 	argvs := fakeStart(t, "windows")
 	if code, _, stderr := runStartCode("12", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	assertGolden(t, "start-wt-custom", formatArgvs(t, *argvs))
+	if got, want := prompts(*argvs), "execute 12, plan 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
 }
 
 func TestStartRejectsArguments(t *testing.T) {
@@ -656,20 +653,6 @@ func TestStartLeavesPlanFolderMissingWhenGitignoreFails(t *testing.T) {
 	}
 	if len(*argvs) != 0 {
 		t.Errorf("commands = %q, want none", *argvs)
-	}
-}
-
-func TestPlanFolder(t *testing.T) {
-	for planFile, want := range map[string]string{
-		"plans/{n}.md":            "plans",
-		"./plans/{n}.md":          "plans",
-		"docs/plans/issue-{n}.md": "docs/plans",
-		"plans/{n}/plan.md":       "plans",
-		"{n}/plan.md":             "",
-	} {
-		if got := planFolder(planFile); got != want {
-			t.Errorf("planFolder(%q) = %q, want %q", planFile, got, want)
-		}
 	}
 }
 

@@ -77,25 +77,24 @@ func TestStatusExecuteSessions(t *testing.T) {
 		name string
 		// write adds transcripts for the repository at root with the
 		// worktree at wt.
-		write  func(t *testing.T, projects, root, wt string)
-		config string
-		want   string
+		write func(t *testing.T, projects, root, wt string)
+		want  string
 	}{
 		{"execute prompt", func(t *testing.T, p, root, wt string) {
 			writeTranscript(t, p, projectSlug(root), userMessage(root, "execute 9"))
-		}, "", "session"},
+		}, "session"},
 		{"plan prompt", func(t *testing.T, p, root, wt string) {
 			writeTranscript(t, p, projectSlug(root), userMessage(root, "plan 9"))
-		}, "", "unplanned"},
+		}, "unplanned"},
 		{"meta message first", func(t *testing.T, p, root, wt string) {
 			writeTranscript(t, p, projectSlug(root), meta, userMessage(root, []any{map[string]any{"type": "text", "text": "execute 9"}}))
-		}, "", "session"},
+		}, "session"},
 		{"other repository", func(t *testing.T, p, root, wt string) {
 			writeTranscript(t, p, projectSlug(root)+"-other", userMessage(root+"-other", "execute 9"))
-		}, "", "unplanned"},
+		}, "unplanned"},
 		{"worktree", func(t *testing.T, p, root, wt string) {
 			writeTranscript(t, p, projectSlug(wt), userMessage(wt, "execute 9"))
-		}, "", "session"},
+		}, "session"},
 		{"worktree outside the main folder", func(t *testing.T, p, root, wt string) {
 			git(t, root, "worktree", "add", "-q", filepath.Join(t.TempDir(), "outside"))
 			worktrees, err := worktreePaths()
@@ -107,10 +106,10 @@ func TestStatusExecuteSessions(t *testing.T) {
 					writeTranscript(t, p, projectSlug(w), userMessage(w, "execute 9"))
 				}
 			}
-		}, "", "session"},
-		{"custom execute prompt", func(t *testing.T, p, root, wt string) {
+		}, "session"},
+		{"other prompt", func(t *testing.T, p, root, wt string) {
 			writeTranscript(t, p, projectSlug(root), userMessage(root, "go 9"))
-		}, `{"executePrompt": "go {n}"}`, "session"},
+		}, "unplanned"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -120,9 +119,6 @@ func TestStatusExecuteSessions(t *testing.T) {
 			worktrees, err := worktreePaths()
 			if err != nil || len(worktrees) != 2 {
 				t.Fatalf("worktreePaths() = %v, %v", worktrees, err)
-			}
-			if tt.config != "" {
-				writeFile(t, filepath.Join(dir, configFile), tt.config)
 			}
 			setRepo(t, []ghIssue{issue(9)}, nil)
 			projects := t.TempDir()
@@ -347,21 +343,6 @@ func TestStatusIgnoresBodyReference(t *testing.T) {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 	if got, want := statusLine(t, out, 4), "#4 #2 Issue 4"; got != want {
-		t.Errorf("row = %q, want %q", got, want)
-	}
-}
-
-func TestStatusCustomPlanFile(t *testing.T) {
-	dir := newRepo(t)
-	writeFile(t, filepath.Join(dir, configFile), `{"planFile": "docs/plans/{n}.md"}`)
-	writeNested(t, filepath.Join(dir, "docs", "plans", "2.md"), "plan\n")
-	writeNested(t, filepath.Join(dir, "plans", "3.md"), "plan\n")
-	setRepo(t, []ghIssue{issue(2), issue(3)}, nil)
-	out := runStatusOK(t)
-	if got, want := statusLine(t, out, 2), "#2 planned Issue 2"; got != want {
-		t.Errorf("row = %q, want %q", got, want)
-	}
-	if got, want := statusLine(t, out, 3), "#3 unplanned Issue 3"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 }
@@ -792,26 +773,6 @@ func TestStatusReadsEveryPage(t *testing.T) {
 	statusLine(t, out, 2)
 	if got := strings.Join(cursors, ","); got != ",after-1" {
 		t.Errorf("cursors = %q, want %q", got, ",after-1")
-	}
-}
-
-func TestStatusExecutePromptWithoutNumber(t *testing.T) {
-	dir := newRepo(t)
-	writeFile(t, filepath.Join(dir, configFile), `{"executePrompt": "go"}`)
-	setRepo(t, []ghIssue{issue(9)}, nil)
-	projects := t.TempDir()
-	setProjects(t, projects)
-	worktrees, err := worktreePaths()
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTranscript(t, projects, projectSlug(worktrees[0]), userMessage(worktrees[0], "go"))
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
-		t.Fatalf("exit code = %d, want 1", code)
-	}
-	if got, want := stderr.String(), "bot-sessions status: .bot-sessions.json: executePrompt \"go\" does not contain {n}\n"; got != want {
-		t.Errorf("stderr = %q, want %q", got, want)
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -236,7 +235,7 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 		return err
 	}
 
-	if err := ensurePlanFolder(root, planFolder(cfg.PlanFile), stdout); err != nil {
+	if err := ensurePlanFolder(root, planDir, stdout); err != nil {
 		return err
 	}
 	if err := ensureIgnored(root, worktreesFolder, stdout); err != nil {
@@ -486,8 +485,7 @@ func plannedSessions(root string, cfg Config, issues []int, mode string) ([]sess
 	saved := map[int]time.Time{}
 	var withPlan []int
 	for _, n := range issues {
-		planFile := filepath.Join(root, filepath.FromSlash(strings.ReplaceAll(cfg.PlanFile, "{n}", strconv.Itoa(n))))
-		info, err := os.Stat(planFile)
+		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -518,16 +516,12 @@ func plannedSessions(root string, cfg Config, issues []int, mode string) ([]sess
 		default:
 			m = "plan"
 		}
-		prompt := cfg.PlanPrompt
-		if m == "execute" {
-			prompt = cfg.ExecutePrompt
-		}
 		sessions = append(sessions, session{
 			issue:   n,
 			mode:    m,
 			planned: ok,
 			name:    fmt.Sprintf("%s/%s (%s)", repo, num, m),
-			prompt:  strings.ReplaceAll(prompt, "{n}", num),
+			prompt:  m + " " + num,
 			dir:     sessionDir(root, n),
 		})
 	}
@@ -569,25 +563,17 @@ func wtCommands(self string, sessions []session) [][]string {
 	return argvs
 }
 
-// planFolder is the part of planFile before the first segment that contains
-// {n}. It is empty when the first segment contains {n}. Cleaning the path
-// keeps ./ out of the .gitignore entry, where Git would not match it.
-func planFolder(planFile string) string {
-	segments := strings.Split(path.Clean(planFile), "/")
-	for i, s := range segments {
-		if strings.Contains(s, "{n}") {
-			return strings.Join(segments[:i], "/")
-		}
-	}
-	return ""
+// planDir is the folder in the main worktree that holds the plan files.
+const planDir = "plans"
+
+// planFile is issue n's plan file, relative to the main worktree.
+func planFile(n int) string {
+	return planDir + "/" + strconv.Itoa(n) + ".md"
 }
 
 // ensurePlanFolder creates a missing plan folder and gitignores it, because
 // plan files stay out of Git.
 func ensurePlanFolder(root, folder string, stdout io.Writer) error {
-	if folder == "" {
-		return nil
-	}
 	abs := filepath.Join(root, filepath.FromSlash(folder))
 	if _, err := os.Stat(abs); !errors.Is(err, fs.ErrNotExist) {
 		return err

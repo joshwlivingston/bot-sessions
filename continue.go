@@ -161,7 +161,7 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 		case s.mode == "execute":
 			ready = append(ready, s.issue)
 		case !s.planned:
-			fmt.Fprintf(stdout, "#%d is still planning: %s is missing\n", s.issue, strings.ReplaceAll(cfg.PlanFile, "{n}", strconv.Itoa(s.issue)))
+			fmt.Fprintf(stdout, "#%d is still planning: %s is missing\n", s.issue, planFile(s.issue))
 		default:
 			fmt.Fprintf(stdout, "#%d is still planning: its plan is older than the issue's last change\n", s.issue)
 		}
