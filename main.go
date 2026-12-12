@@ -38,9 +38,6 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	// for an unknown command would leave it out.
 	root.InitDefaultHelpFlag()
 	root.AddCommand(
-		newAddCICmd(),
-		newAddHookCmd(),
-		newCheckCmd(),
 		newContinueCmd(),
 		newDoctorCmd(),
 		newEndCmd(),
@@ -50,6 +47,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newIssueCmd(),
 		newPruneCmd(),
 		newReviewGateCmd(),
+		newRulesCmd(),
 		newSessionCmd(),
 		newSessionsCmd(),
 		newStartCmd(),

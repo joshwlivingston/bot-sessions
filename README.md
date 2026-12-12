@@ -82,6 +82,14 @@ Close the sessions of closed issues and remove their worktrees:
 bot-sessions prune
 ```
 
+## Where sessions get the rules
+
+- `bot-sessions init` adds SessionStart hooks to `.claude/settings.json`. Each hook runs `bot-sessions rules N` for one part of the shared rules.
+- Each Claude Code session in the repository gets the shared rules from the installed bot-sessions. The rules name the repository's remotes, base branch and plan folder.
+- The hooks run only when bot-sessions is on the PATH. Without it, a session starts without the shared rules.
+- `AGENTS.md` holds the repository's own rules. Where `AGENTS.md` and the shared rules differ, `AGENTS.md` wins.
+- After you update bot-sessions, run `bot-sessions sync` in each repository.
+
 ## Install a specific version
 
 To install a named release, such as the pre-release `v0.2.2-alpha`, pass its tag to the script.

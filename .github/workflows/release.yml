@@ -19,13 +19,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Store the rules of each release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for tag in "$GITHUB_REF_NAME" $(gh release list --limit 1000 --json tagName --jq '.[].tagName'); do
-            git show "$tag:rules.md" > "rules/$tag.md"
-          done
       - name: Write the tag's CHANGELOG.md section as the release notes
         run: go run ./internal/cmd/changelog notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
       - uses: goreleaser/goreleaser-action@v7

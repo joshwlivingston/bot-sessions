@@ -1,4 +1,4 @@
-update the shared rules and the GitHub check
+update the hooks in .claude/settings.json and remove the rules block and checks that older versions wrote
 
 Usage:
   bot-sessions sync
