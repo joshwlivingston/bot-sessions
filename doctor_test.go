@@ -58,9 +58,7 @@ func withoutRepo(t *testing.T, out string) string {
 
 func TestDoctorHooksCheck(t *testing.T) {
 	for _, tc := range []struct{ name, settings, want string }{
-		{"missing", "", "fail hooks: .claude/settings.json in <repo> is missing\n     -> bot-sessions sync\n"},
-		{"stale", `{"permissions": {"ask": ["Bash(gh pr create *)"]}}`, "fail hooks: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions sync\n"},
-		{"invalid", `{"hooks": [`, "fail hooks: .claude/settings.json: unexpected EOF; fix the file in <repo>\n     -> bot-sessions sync\n"},
+		{"stale", `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "bot-sessions guard"}]}]}}`, "fail hooks: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions sync\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := newRepo(t)
@@ -78,6 +76,30 @@ func TestDoctorHooksCheck(t *testing.T) {
 			stdout = withoutRepo(t, stdout)
 			if code != 1 || !strings.HasSuffix(stdout, tc.want) {
 				t.Errorf("exit code = %d, stdout = %q; want 1 and a last line %q", code, stdout, tc.want)
+			}
+		})
+	}
+}
+
+func TestDoctorSkipsRepoWithoutHooks(t *testing.T) {
+	for _, tc := range []struct{ name, settings string }{
+		{"missing", ""},
+		{"other hooks", `{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "echo hi"}]}]}}`},
+		{"invalid", `{"hooks": [`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newRepo(t)
+			fakeStart(t, "linux")
+			runTool = fakeVersions
+			if tc.settings != "" {
+				if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(dir, ".claude", "settings.json"), tc.settings)
+			}
+			code, stdout, _ := runDoctorCode(t)
+			if code != 0 || strings.Contains(stdout, "hooks:") {
+				t.Errorf("exit code = %d, stdout = %q; want 0 and no hooks check", code, stdout)
 			}
 		})
 	}

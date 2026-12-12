@@ -49,12 +49,14 @@ func readFile(t *testing.T, path string) string {
 	return string(b)
 }
 
-func TestInitWritesConfig(t *testing.T) {
+func TestInitLeavesOutConfig(t *testing.T) {
 	dir := newRepo(t)
-	out := runInitOK(t)
-	assertGolden(t, "bot-sessions.json", readFile(t, filepath.Join(dir, configFile)))
-	if want := "created .bot-sessions.json\n"; !bytes.Contains([]byte(out), []byte(want)) {
-		t.Errorf("output = %q, want it to contain %q", out, want)
+	runInitOK(t)
+	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil {
+		t.Errorf("init wrote %s", configFile)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".claude", "settings.json")); err != nil {
+		t.Errorf("settings: %v", err)
 	}
 }
 
@@ -80,15 +82,14 @@ func TestInitLeavesHooksAlone(t *testing.T) {
 	}
 }
 
-func TestInitKeepsExistingConfig(t *testing.T) {
+func TestInitRemovesExistingConfig(t *testing.T) {
 	dir := newRepo(t)
-	custom := "{\n  \"planPrompt\": \"/plan {n}\"\n}\n"
-	if err := os.WriteFile(filepath.Join(dir, configFile), []byte(custom), 0o644); err != nil {
-		t.Fatal(err)
+	writeFile(t, filepath.Join(dir, configFile), "{\n  \"planPrompt\": \"/plan {n}\"\n}\n")
+	if got, want := runInitOK(t), "removed .bot-sessions.json\ncreated .claude/settings.json\n"; got != want {
+		t.Errorf("output = %q, want %q", got, want)
 	}
-	runInitOK(t)
-	if got := readFile(t, filepath.Join(dir, configFile)); got != custom {
-		t.Errorf("config = %q, want %q", got, custom)
+	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil {
+		t.Errorf("%s is still there", configFile)
 	}
 }
 
@@ -100,11 +101,11 @@ func TestInitFromSubfolderWritesAtRoot(t *testing.T) {
 	}
 	t.Chdir(sub)
 	runInitOK(t)
-	if _, err := os.Stat(filepath.Join(dir, configFile)); err != nil {
-		t.Errorf("config at root: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, ".claude", "settings.json")); err != nil {
+		t.Errorf("settings at root: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(sub, configFile)); err == nil {
-		t.Errorf("config written in subfolder")
+	if _, err := os.Stat(filepath.Join(sub, ".claude")); err == nil {
+		t.Errorf("settings written in subfolder")
 	}
 }
 
@@ -112,7 +113,7 @@ func TestInitTwiceChangesNothing(t *testing.T) {
 	dir := newRepo(t)
 	writeFile(t, filepath.Join(dir, agentsFile), existingAgents)
 	runInitOK(t)
-	files := []string{configFile, agentsFile}
+	files := []string{claudeSettingsFile, agentsFile}
 	type state struct {
 		data    string
 		modTime time.Time
@@ -150,8 +151,8 @@ func TestInitRejectsArguments(t *testing.T) {
 	if got, want := stderr.String(), "bot-sessions init: unexpected argument \"extra\"\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil {
-		t.Errorf("config written despite the error")
+	if _, err := os.Stat(filepath.Join(dir, ".claude")); err == nil {
+		t.Errorf("settings written despite the error")
 	}
 }
 
@@ -168,8 +169,8 @@ func TestInitWithoutGit(t *testing.T) {
 	if got, want := stderr.String(), "bot-sessions init: git is not installed; install it with: brew install git\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil {
-		t.Errorf("config written without git")
+	if _, err := os.Stat(filepath.Join(dir, ".claude")); err == nil {
+		t.Errorf("settings written without git")
 	}
 }
 
@@ -184,8 +185,8 @@ func TestInitOutsideRepository(t *testing.T) {
 	if got, want := stderr.String(), "bot-sessions init: not inside a Git repository\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil {
-		t.Errorf("config written outside a repository")
+	if _, err := os.Stat(filepath.Join(dir, ".claude")); err == nil {
+		t.Errorf("settings written outside a repository")
 	}
 }
 

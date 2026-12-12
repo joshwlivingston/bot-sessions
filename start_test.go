@@ -207,11 +207,11 @@ func TestStartRejectsArguments(t *testing.T) {
 }
 
 func TestStartMissingSetup(t *testing.T) {
-	t.Run("no config", func(t *testing.T) {
+	t.Run("no hooks", func(t *testing.T) {
 		newRepo(t)
 		fakeStart(t, "windows")
 		code, _, stderr := runStartCode("12")
-		if want := "bot-sessions start: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want {
+		if want := "bot-sessions start: .claude/settings.json lacks the bot-sessions hooks; run bot-sessions init\n"; code != 1 || stderr != want {
 			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 		}
 	})
@@ -385,12 +385,12 @@ func TestStartChangeLookupFails(t *testing.T) {
 	}
 }
 
-func TestStartMissingConfigBeforeLookup(t *testing.T) {
+func TestStartMissingHooksBeforeLookup(t *testing.T) {
 	newRepo(t)
 	fakeStart(t, "windows")
 	calls := setPRs(t, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
 	code, _, stderr := runStartCode("20")
-	if want := "bot-sessions start: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want {
+	if want := "bot-sessions start: .claude/settings.json lacks the bot-sessions hooks; run bot-sessions init\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	if len(*calls) != 0 {
@@ -810,13 +810,13 @@ func TestStartAllWithMode(t *testing.T) {
 	}
 }
 
-func TestStartAllMissingConfig(t *testing.T) {
+func TestStartAllMissingHooks(t *testing.T) {
 	newRepo(t)
 	fakeStart(t, "windows")
 	// No page: a call to GitHub fails the test.
 	setPages(t)
 	code, _, stderr := runStartCode("--all")
-	if want := "bot-sessions start: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want {
+	if want := "bot-sessions start: .claude/settings.json lacks the bot-sessions hooks; run bot-sessions init\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 }

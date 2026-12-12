@@ -201,3 +201,33 @@ func claudeSettingsWrite(root string) (*fileWrite, error) {
 	}
 	return &fileWrite{name: claudeSettingsFile, data: data, create: !exists, verb: "added the bot-sessions hooks to"}, nil
 }
+
+// hasManagedHooks reports whether root's .claude/settings.json holds any
+// bot-sessions hook, which marks the repository as adopted. A missing or
+// unreadable file counts as not adopted. The hooks can be outdated, because
+// doctor's hooks check reports that.
+func hasManagedHooks(root string) bool {
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(claudeSettingsFile)))
+	if err != nil {
+		return false
+	}
+	var settings struct {
+		Hooks map[string]any `json:"hooks"`
+	}
+	if json.Unmarshal(data, &settings) != nil {
+		return false
+	}
+	for _, groups := range settings.Hooks {
+		gs, _ := groups.([]any)
+		for _, g := range gs {
+			gm, _ := g.(map[string]any)
+			hs, _ := gm["hooks"].([]any)
+			for _, h := range hs {
+				if isManagedHandler(h) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}

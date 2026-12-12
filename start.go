@@ -132,9 +132,12 @@ func startRoot() (string, Config, error) {
 		return "", Config{}, err
 	}
 	root := filepath.FromSlash(worktrees[0])
+	if !hasManagedHooks(root) {
+		return "", Config{}, fmt.Errorf("%s lacks the bot-sessions hooks; run bot-sessions init", claudeSettingsFile)
+	}
 	cfg, err := loadConfig(root)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", Config{}, fmt.Errorf("%s is missing; run bot-sessions init", configFile)
+		return root, defaultConfig, nil
 	}
 	return root, cfg, err
 }
