@@ -271,25 +271,18 @@ func status(ctx context.Context) ([]*item, error) {
 	}
 	// Plan files are gitignored, so they live in the main worktree only.
 	root := worktrees[0]
-	cfg, err := loadConfig(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		cfg = defaultConfig
-	} else if err != nil {
-		return nil, err
-	}
-	repo, err := loadRepo(ctx, root, cfg.UpstreamRemote)
+	repo, err := loadRepo(ctx, root, upstreamRemote(root))
 	if err != nil {
 		return nil, err
 	}
 	planSaved := func(n int) (time.Time, bool) {
-		name := strings.ReplaceAll(cfg.PlanFile, "{n}", strconv.Itoa(n))
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(name)))
+		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
 		if err != nil {
 			return time.Time{}, false
 		}
 		return info.ModTime(), true
 	}
-	sessions, err := executeSessions(worktrees, cfg.ExecutePrompt)
+	sessions, err := executeSessions(worktrees)
 	if err != nil {
 		return nil, err
 	}
@@ -536,10 +529,8 @@ func projectSlug(dir string) string {
 // executeSessions finds the issues for which a Claude Code session started
 // in one of the worktrees with the execute prompt. A transcript that fails
 // to read is skipped, because sessions only add to what GitHub shows.
-func executeSessions(worktrees []string, executePrompt string) (map[int]bool, error) {
-	// loadConfig requires {n} in executePrompt.
-	pattern := strings.ReplaceAll(regexp.QuoteMeta(executePrompt), `\{n\}`, `(\d+)`)
-	promptRE := regexp.MustCompile("^" + pattern + "$")
+func executeSessions(worktrees []string) (map[int]bool, error) {
+	promptRE := regexp.MustCompile(`^execute (\d+)$`)
 	projects := claudeProjectsDir()
 	if projects == "" {
 		return nil, nil

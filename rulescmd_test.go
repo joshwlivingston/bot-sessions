@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -15,7 +14,6 @@ const hookOutputLimit = 10000
 
 func TestRulePartsFitInHookOutput(t *testing.T) {
 	p := rulesParams{
-		PlanFile:       "docs/plans/{n}.md",
 		PushRemote:     strings.Repeat("p", 30),
 		UpstreamRemote: strings.Repeat("u", 30),
 		BaseBranch:     strings.Repeat("b", 30),
@@ -67,9 +65,8 @@ func runRulesCmd(t *testing.T, args ...string) (int, string, string) {
 func TestRulesFillsInRepository(t *testing.T) {
 	dir := newRepo(t)
 	git(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
-	writeFile(t, filepath.Join(dir, configFile), `{"planFile": "docs/plans/{n}.md"}`)
 	placeholder := regexp.MustCompile(`\{(` + strings.Join(placeholders, "|") + `)\}`)
-	for n, want := range map[string]string{"1": "`docs/plans/N.md`", "2": "--repo o/r", "3": "`origin/main`"} {
+	for n, want := range map[string]string{"1": "`plans/N.md`", "2": "--repo o/r", "3": "`origin/main`"} {
 		code, out, errOut := runRulesCmd(t, n)
 		if code != 0 {
 			t.Fatalf("rules %s: exit code = %d, stderr:\n%s", n, code, errOut)

@@ -53,8 +53,27 @@ func TestGhRepo(t *testing.T) {
 		t.Errorf("ghRepo(upstream) = %q, %q, %v, want ghe.example.com, ghe.example.com/o/n", host, repo, err)
 	}
 	_, _, err := ghRepo(dir, "fork")
-	if want := "upstreamRemote in .bot-sessions.json: git remote get-url fork failed; add the remote or fix its name"; err == nil || err.Error() != want {
+	if want := "git remote get-url fork failed; add the remote or fix its name"; err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
+func TestRemoteNames(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	if up, push := upstreamRemote(dir), pushRemote(dir); up != "origin" || push != "origin" {
+		t.Errorf("without remotes: upstream %q, push %q, want origin and origin", up, push)
+	}
+	git(t, dir, "remote", "add", "origin", "git@github.com:me/n.git")
+	git(t, dir, "remote", "add", "upstreams", "git@github.com:o/x.git")
+	git(t, dir, "remote", "add", "forked", "git@github.com:me/x.git")
+	if up, push := upstreamRemote(dir), pushRemote(dir); up != "origin" || push != "origin" {
+		t.Errorf("with origin only: upstream %q, push %q, want origin and origin", up, push)
+	}
+	git(t, dir, "remote", "add", "upstream", "git@github.com:o/n.git")
+	git(t, dir, "remote", "add", "fork", "git@github.com:bot/n.git")
+	if up, push := upstreamRemote(dir), pushRemote(dir); up != "upstream" || push != "fork" {
+		t.Errorf("with upstream and fork: upstream %q, push %q, want upstream and fork", up, push)
 	}
 }
 

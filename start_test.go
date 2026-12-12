@@ -158,20 +158,17 @@ func TestStartModeOverrides(t *testing.T) {
 	}
 }
 
-func TestStartCustomConfig(t *testing.T) {
-	dir := newRepo(t)
-	runInitOK(t)
-	addOrigin(t, dir)
-	writeFile(t, filepath.Join(dir, configFile), `{"planPrompt": "/plan issue {n}; then stop", "executePrompt": "/go {n}", "planFile": "docs/plans/issue-{n}.md"}`)
-	if err := os.MkdirAll(filepath.Join(dir, "docs", "plans"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(dir, "docs", "plans", "issue-12.md"), "# Plan\n")
+func TestStartIgnoresOldConfig(t *testing.T) {
+	dir := newStartRepo(t)
+	writeFile(t, filepath.Join(dir, configFile), `{"planPrompt": "/plan issue {n}", "executePrompt": "/go {n}", "planFile": "docs/{n}.md"}`)
+	writeNested(t, filepath.Join(dir, "docs", "14.md"), "# Plan\n")
 	argvs := fakeStart(t, "windows")
 	if code, _, stderr := runStartCode("12", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	assertGolden(t, "start-wt-custom", formatArgvs(t, *argvs))
+	if got, want := prompts(*argvs), "execute 12, plan 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
 }
 
 func TestStartRejectsArguments(t *testing.T) {
@@ -207,11 +204,11 @@ func TestStartRejectsArguments(t *testing.T) {
 }
 
 func TestStartMissingSetup(t *testing.T) {
-	t.Run("no config", func(t *testing.T) {
+	t.Run("no hooks", func(t *testing.T) {
 		newRepo(t)
 		fakeStart(t, "windows")
 		code, _, stderr := runStartCode("12")
-		if want := "bot-sessions start: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want {
+		if want := "bot-sessions start: .claude/settings.json lacks the bot-sessions hooks; run bot-sessions init\n"; code != 1 || stderr != want {
 			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 		}
 	})
@@ -385,12 +382,12 @@ func TestStartChangeLookupFails(t *testing.T) {
 	}
 }
 
-func TestStartMissingConfigBeforeLookup(t *testing.T) {
+func TestStartMissingHooksBeforeLookup(t *testing.T) {
 	newRepo(t)
 	fakeStart(t, "windows")
 	calls := setPRs(t, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
 	code, _, stderr := runStartCode("20")
-	if want := "bot-sessions start: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want {
+	if want := "bot-sessions start: .claude/settings.json lacks the bot-sessions hooks; run bot-sessions init\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	if len(*calls) != 0 {
@@ -543,7 +540,7 @@ func TestFreshBaseEmptyRemote(t *testing.T) {
 	git(t, origin, "init", "-q", "--bare", "-b", "main")
 	git(t, dir, "remote", "add", "origin", origin)
 	_, err := freshBase(dir, "origin")
-	want := "origin (upstreamRemote in " + configFile + ") has no commits; push the first commit to origin before you start a session"
+	want := "origin has no commits; push the first commit to origin before you start a session"
 	if err == nil || err.Error() != want {
 		t.Fatalf("freshBase() error = %v, want %q", err, want)
 	}
@@ -560,7 +557,7 @@ func TestFreshBaseRemoteWithoutMainOrHead(t *testing.T) {
 	git(t, dir, "remote", "add", "origin", origin)
 	git(t, dir, "push", "-q", "origin", "HEAD:refs/heads/dev", "HEAD:refs/heads/feature")
 	_, err := freshBase(dir, "origin")
-	want := "origin (upstreamRemote in " + configFile + ") has neither a default branch nor a main branch; its branches are dev, feature; run: git remote set-head origin <branch>"
+	want := "origin has neither a default branch nor a main branch; its branches are dev, feature; run: git remote set-head origin <branch>"
 	if err == nil || err.Error() != want {
 		t.Fatalf("freshBase() error = %v, want %q", err, want)
 	}
@@ -656,20 +653,6 @@ func TestStartLeavesPlanFolderMissingWhenGitignoreFails(t *testing.T) {
 	}
 	if len(*argvs) != 0 {
 		t.Errorf("commands = %q, want none", *argvs)
-	}
-}
-
-func TestPlanFolder(t *testing.T) {
-	for planFile, want := range map[string]string{
-		"plans/{n}.md":            "plans",
-		"./plans/{n}.md":          "plans",
-		"docs/plans/issue-{n}.md": "docs/plans",
-		"plans/{n}/plan.md":       "plans",
-		"{n}/plan.md":             "",
-	} {
-		if got := planFolder(planFile); got != want {
-			t.Errorf("planFolder(%q) = %q, want %q", planFile, got, want)
-		}
 	}
 }
 
@@ -810,13 +793,13 @@ func TestStartAllWithMode(t *testing.T) {
 	}
 }
 
-func TestStartAllMissingConfig(t *testing.T) {
+func TestStartAllMissingHooks(t *testing.T) {
 	newRepo(t)
 	fakeStart(t, "windows")
 	// No page: a call to GitHub fails the test.
 	setPages(t)
 	code, _, stderr := runStartCode("--all")
-	if want := "bot-sessions start: .bot-sessions.json is missing; run bot-sessions init\n"; code != 1 || stderr != want {
+	if want := "bot-sessions start: .claude/settings.json lacks the bot-sessions hooks; run bot-sessions init\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 }

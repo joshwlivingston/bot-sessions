@@ -1,7 +1,0 @@
-{
-  "planPrompt": "plan {n}",
-  "executePrompt": "execute {n}",
-  "planFile": "plans/{n}.md",
-  "pushRemote": "origin",
-  "upstreamRemote": "origin"
-}

@@ -13,6 +13,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// configFile is the convention file that older versions wrote. init removes
+// it.
+const configFile = ".bot-sessions.json"
+
 func newInitCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         "init",
@@ -54,11 +58,10 @@ func adopt() ([]string, error) {
 	// Every write is decided before any is made, so a failed check leaves the
 	// repository as it was.
 	var writes []fileWrite
-	cfg, err := loadConfig(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		cfg = defaultConfig
-		writes = append(writes, fileWrite{name: configFile, data: cfg.marshal(), create: true})
-	} else if err != nil {
+	// Nothing reads the old convention file any more.
+	if _, err := os.Lstat(filepath.Join(root, configFile)); err == nil {
+		writes = append(writes, fileWrite{name: configFile, remove: true})
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	w, err := claudeSettingsWrite(root)
@@ -79,15 +82,20 @@ func adopt() ([]string, error) {
 	return changes, nil
 }
 
-// fileWrite is one file in the repository that init creates or rewrites.
+// fileWrite is one file in the repository that init creates, rewrites or
+// removes.
 type fileWrite struct {
 	name   string
 	data   []byte
 	create bool
+	remove bool
 	verb   string
 }
 
 func (w fileWrite) change() string {
+	if w.remove {
+		return "removed " + w.name
+	}
 	if w.create {
 		return "created " + w.name
 	}
@@ -96,6 +104,9 @@ func (w fileWrite) change() string {
 
 func (w fileWrite) apply(root string) error {
 	path := filepath.Join(root, filepath.FromSlash(w.name))
+	if w.remove {
+		return os.Remove(path)
+	}
 	if !w.create {
 		return replaceFile(path, w.data)
 	}

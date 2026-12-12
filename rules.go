@@ -3,7 +3,6 @@ package main
 import (
 	"embed"
 	"fmt"
-	"path"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gitremote"
@@ -28,7 +27,6 @@ func ruleParts() []string {
 
 // rulesParams holds the values that fill the shared rules' placeholders.
 type rulesParams struct {
-	PlanFile       string
 	PushRemote     string
 	UpstreamRemote string
 	BaseBranch     string
@@ -44,18 +42,18 @@ const unknownRepo = "<owner>/<repo>"
 // rulesParamsFor reads the placeholder values for the repository at root.
 // BaseBranch is base when <remote>/HEAD is unset, which is common: a remote
 // added by hand and many CI checkouts lack it.
-func rulesParamsFor(root string, cfg Config, base string) rulesParams {
-	repo := gitremote.Repo(root, cfg.UpstreamRemote)
+func rulesParamsFor(root, base string) rulesParams {
+	upstream := upstreamRemote(root)
+	repo := gitremote.Repo(root, upstream)
 	if repo == "" {
 		repo = unknownRepo
 	}
-	if b, ok := remoteDefaultBranch(root, cfg.UpstreamRemote); ok {
+	if b, ok := remoteDefaultBranch(root, upstream); ok {
 		base = b
 	}
 	return rulesParams{
-		PlanFile:       cfg.PlanFile,
-		PushRemote:     cfg.PushRemote,
-		UpstreamRemote: cfg.UpstreamRemote,
+		PushRemote:     pushRemote(root),
+		UpstreamRemote: upstream,
 		BaseBranch:     base,
 		UpstreamRepo:   repo,
 	}
@@ -71,17 +69,12 @@ func remoteDefaultBranch(dir, remote string) (string, bool) {
 	return strings.TrimPrefix(ref, remote+"/"), true
 }
 
-// placeholders lists the names that renderRules fills. {planDir} follows
-// from {planFile}.
-var placeholders = []string{"planFile", "planDir", "pushRemote", "upstreamRemote", "baseBranch", "upstreamRepo"}
+// placeholders lists the names that renderRules fills.
+var placeholders = []string{"pushRemote", "upstreamRemote", "baseBranch", "upstreamRepo"}
 
-// renderRules fills the placeholders. The plan file names the issue number
-// {n}, which the rules call N.
+// renderRules fills the placeholders.
 func renderRules(rules string, p rulesParams) string {
-	file := strings.ReplaceAll(p.PlanFile, "{n}", "N")
 	return strings.NewReplacer(
-		"{planFile}", file,
-		"{planDir}", path.Dir(file)+"/",
 		"{pushRemote}", p.PushRemote,
 		"{upstreamRemote}", p.UpstreamRemote,
 		"{baseBranch}", p.BaseBranch,

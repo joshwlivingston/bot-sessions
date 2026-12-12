@@ -97,8 +97,7 @@ func endRemote() (root, remote string, err error) {
 		return "", "", err
 	}
 	root = filepath.FromSlash(worktrees[0])
-	remote, err = upstreamRemote(root)
-	return root, remote, err
+	return root, upstreamRemote(root), nil
 }
 
 func end(issues []int, stdout io.Writer) error {

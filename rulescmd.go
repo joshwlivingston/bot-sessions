@@ -1,10 +1,8 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -43,13 +41,6 @@ func runRules(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions rules: %v\n", err)
 		return 1
 	}
-	cfg, err := loadConfig(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		cfg = defaultConfig
-	} else if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions rules: %v\n", err)
-		return 1
-	}
-	fmt.Fprintln(stdout, normalizeRules(renderRules(parts[n-1], rulesParamsFor(root, cfg, "main"))))
+	fmt.Fprintln(stdout, normalizeRules(renderRules(parts[n-1], rulesParamsFor(root, "main"))))
 	return 0
 }

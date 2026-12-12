@@ -129,7 +129,7 @@ func binariesOnPath(name string) []string {
 }
 
 // adoptedRepo returns the repository's root. It reports false outside a
-// repository that init adopted, which is one with .bot-sessions.json.
+// repository whose .claude/settings.json holds the bot-sessions hooks.
 func adoptedRepo() (root string, ok bool) {
 	if _, err := lookPath("git"); err != nil {
 		return "", false
@@ -138,7 +138,7 @@ func adoptedRepo() (root string, ok bool) {
 	if err != nil {
 		return "", false
 	}
-	if _, err := os.Stat(filepath.Join(root, configFile)); err != nil {
+	if !hasManagedHooks(root) {
 		return "", false
 	}
 	return root, true
