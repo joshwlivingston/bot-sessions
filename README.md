@@ -83,11 +83,11 @@ bot-sessions prune
 - One SessionStart hook per part of the shared rules runs `bot-sessions rules N`. The rules name the repository's remotes, base branch and plan folder.
 - The upstream remote is `upstream` when the clone has one, and `origin` otherwise. Branches push to `fork` when the clone has that remote, and to `origin` otherwise.
 - `AGENTS.md` holds the repository's own rules. Where `AGENTS.md` and the shared rules differ, `AGENTS.md` wins.
-- bot-sessions writes nothing into the repository, except a `.gitignore` that holds `*`. `bot-sessions start` writes one into `plans/` and one into `.claude/worktrees/` when Git doesn't already ignore that folder.
+- bot-sessions changes no tracked file. `bot-sessions start` creates `plans/` and the session worktrees under `.claude/worktrees/`. It writes a `.gitignore` that holds `*` into each folder that Git doesn't already ignore.
 
 ## Remove the hooks that older versions wrote
 
-Older versions wrote hooks into `.claude/settings.json` and a rules block into `AGENTS.md`. To remove what older versions wrote:
+Older versions wrote hooks into `.claude/settings.json` and a rules block into `AGENTS.md`. Until you remove them, every Claude Code session in the repository runs those hooks, including a session that you open yourself. To remove what older versions wrote:
 
 1. In `.claude/settings.json`, delete each hook whose command runs `bot-sessions guard` or `bot-sessions rules`. Delete each group that has no hooks left. If nothing else is left, delete the file.
 2. In `AGENTS.md`, delete the lines from `<!-- bot-sessions:begin version=...` through `<!-- bot-sessions:end -->`.
