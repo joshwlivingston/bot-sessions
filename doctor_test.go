@@ -56,85 +56,21 @@ func withoutRepo(t *testing.T, out string) string {
 	return strings.ReplaceAll(out, filepath.FromSlash(root), "<repo>")
 }
 
-func TestDoctorHooksCheck(t *testing.T) {
-	for _, tc := range []struct{ name, settings, want string }{
-		{"stale", `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "bot-sessions guard"}]}]}}`, "fail hooks: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions sync\n"},
-		{"invalid", `{"hooks": {"PreToolUse": [{"hooks": [{"command": "bot-sessions guard"}`, "fail hooks: .claude/settings.json: unexpected EOF; fix the file in <repo>\n     -> bot-sessions sync\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := newRepo(t)
-			runInitOK(t)
-			fakeStart(t, "linux")
-			runTool = fakeVersions
-			path := filepath.Join(dir, ".claude", "settings.json")
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-			if tc.settings != "" {
-				writeFile(t, path, tc.settings)
-			}
-			code, stdout, _ := runDoctorCode(t)
-			stdout = withoutRepo(t, stdout)
-			if code != 1 || !strings.HasSuffix(stdout, tc.want) {
-				t.Errorf("exit code = %d, stdout = %q; want 1 and a last line %q", code, stdout, tc.want)
-			}
-		})
-	}
-}
-
-func TestDoctorSkipsRepoWithoutHooks(t *testing.T) {
-	for _, tc := range []struct{ name, settings string }{
-		{"missing", ""},
-		{"other hooks", `{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "echo hi"}]}]}}`},
-		{"invalid", `{"hooks": [`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := newRepo(t)
-			fakeStart(t, "linux")
-			runTool = fakeVersions
-			if tc.settings != "" {
-				if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				writeFile(t, filepath.Join(dir, ".claude", "settings.json"), tc.settings)
-			}
-			code, stdout, _ := runDoctorCode(t)
-			if code != 0 || strings.Contains(stdout, "hooks:") {
-				t.Errorf("exit code = %d, stdout = %q; want 0 and no hooks check", code, stdout)
-			}
-		})
-	}
-}
-
-func TestDoctorReportsOldRulesBlock(t *testing.T) {
-	for _, tc := range []struct{ name, agents, want string }{
-		{"block", "notes\n" + oldBlock("rules\n", "v0.3.0-alpha"), "fail rules block: AGENTS.md in <repo> holds the old rules block from v0.3.0-alpha\n     -> bot-sessions sync\n"},
-		{"broken block", beginMarkerPrefix + "v1" + beginMarkerSuffix + "\nrules\n", "fail rules block: AGENTS.md in <repo>: bot-sessions begin marker has no end marker; fix the rules block by hand\n"},
-		{"conflict", "notes\n" + oldBlock("rules\n<<<<<<< AGENTS.md\nmine\n=======\ntheirs\n>>>>>>> v0.3.0\n", "v0.3.0"), "fail rules block: AGENTS.md in <repo> holds the old rules block with an unresolved conflict at line 4; resolve it, then run bot-sessions sync\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := newRepo(t)
-			runInitOK(t)
-			writeFile(t, filepath.Join(dir, agentsFile), tc.agents)
-			fakeStart(t, "linux")
-			runTool = fakeVersions
-			code, stdout, _ := runDoctorCode(t)
-			stdout = withoutRepo(t, stdout)
-			if code != 1 || !strings.HasSuffix(stdout, tc.want) {
-				t.Errorf("exit code = %d, stdout = %q; want 1 and a last line %q", code, stdout, tc.want)
-			}
-		})
-	}
-}
-
-func TestDoctorSkipsHooksCheckWithoutConfig(t *testing.T) {
+func TestDoctorIgnoresRepositorySettings(t *testing.T) {
 	dir := newRepo(t)
-	writeFile(t, filepath.Join(dir, agentsFile), existingAgents)
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, ".claude", "settings.json"), `{"hooks": {"PreToolUse": [{"hooks": [{"command": "bot-sessions guard"}`)
+	writeFile(t, filepath.Join(dir, agentsFile), "notes\n"+beginMarkerPrefix+"v1"+beginMarkerSuffix+"\nrules\n")
 	fakeStart(t, "linux")
 	runTool = fakeVersions
-	code, stdout, _ := runDoctorCode(t)
-	if code != 0 || strings.Contains(stdout, "hooks:") {
-		t.Errorf("exit code = %d, stdout = %q; want 0 and no hooks line", code, stdout)
+	code, stdout, stderr := runDoctorCode(t)
+	if code != 0 || stderr != "" || strings.Contains(stdout, "hooks:") || strings.Contains(stdout, "rules block:") {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and only tool checks", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "ok   git: ") {
+		t.Errorf("stdout = %q, want the git check", stdout)
 	}
 }
 
