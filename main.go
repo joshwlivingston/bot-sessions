@@ -71,9 +71,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	// Windows PowerShell 5.1 shows a completion request's stderr on the
-	// console, and Cobra writes a debug line there.
+	// console, and Cobra writes a debug line there. Cobra writes flag parse
+	// errors to os.Stderr directly, past SetErr.
 	if len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd) {
 		root.SetErr(io.Discard)
+		if null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
+			defer null.Close()
+			saved := os.Stderr
+			os.Stderr = null
+			defer func() { os.Stderr = saved }()
+		}
 	}
 	// Cobra reads os.Args when the arguments are nil.
 	root.SetArgs(append([]string{}, args...))
