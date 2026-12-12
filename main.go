@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/singledash"
 	"github.com/spf13/cobra"
 )
 
@@ -82,9 +82,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 			defer func() { os.Stderr = saved }()
 		}
 	}
+	// pflag reads a long flag with one dash, such as -mode plan, as short
+	// flags without an error when the first letter takes a value.
+	if cmd, rest, err := root.Find(args); err == nil && !cmd.DisableFlagParsing {
+		cmd.InitDefaultHelpFlag()
+		if err := singledash.Check(cmd.Flags(), rest); err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
+			return 2
+		}
+	}
 	// Cobra reads os.Args when the arguments are nil.
 	root.SetArgs(append([]string{}, args...))
-	root.SetFlagErrorFunc(flagError(args))
 	cmd, err := root.ExecuteC()
 	var exit exitCodeError
 	switch {
@@ -113,29 +121,6 @@ func runE(f func(args []string, stdout, stderr io.Writer) int) func(*cobra.Comma
 			return exitCodeError{code}
 		}
 		return nil
-	}
-}
-
-var unknownShorthand = regexp.MustCompile(`^unknown shorthand flag: '.' in -(\S+)`)
-
-// flagError names the whole word when a long flag is written with one dash.
-// pflag reads such a word as short flags, and its error names only the
-// letters that are left from the first unknown one.
-func flagError(args []string) func(*cobra.Command, error) error {
-	return func(_ *cobra.Command, err error) error {
-		m := unknownShorthand.FindStringSubmatch(err.Error())
-		if m == nil {
-			return err
-		}
-		for _, a := range args {
-			if a == "--" {
-				break
-			}
-			if len(a) > 2 && a[0] == '-' && a[1] != '-' && strings.HasSuffix(a, m[1]) {
-				return fmt.Errorf("unknown flag %s; long flags take two dashes, as in -%s", a, a)
-			}
-		}
-		return err
 	}
 }
 

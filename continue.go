@@ -22,7 +22,7 @@ func newContinueCmd() *cobra.Command {
 			return runContinue(all, args, stdout, stderr)
 		}),
 	}
-	cmd.Flags().BoolVar(&all, "all", false, "continue every recorded plan session whose plan is saved")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "continue every recorded plan session whose plan is saved")
 	return cmd
 }
 

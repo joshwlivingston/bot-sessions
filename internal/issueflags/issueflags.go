@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/singledash"
 	"github.com/spf13/pflag"
 )
 
@@ -71,11 +72,11 @@ func (l *targetList) Type() string { return "issue" }
 // NewFlagSet returns bot-sessions issue's flags, which fill req.
 func NewFlagSet(req *Request) *pflag.FlagSet {
 	flags := pflag.NewFlagSet("bot-sessions issue", pflag.ContinueOnError)
-	flags.StringVar(&req.Repo, "repo", "", "the repository as owner/repo; gh picks it from the folder when it is left out")
-	flags.StringVar(&req.Title, "title", "", "the issue's title")
-	flags.StringVar(&req.BodyFile, "body-file", "", "the file that holds the issue's body")
+	flags.StringVarP(&req.Repo, "repo", "R", "", "the repository as owner/repo; gh picks it from the folder when it is left out")
+	flags.StringVarP(&req.Title, "title", "t", "", "the issue's title")
+	flags.StringVarP(&req.BodyFile, "body-file", "F", "", "the file that holds the issue's body")
 	// A string array keeps a comma inside a label, where a slice splits it.
-	flags.StringArrayVar(&req.Labels, "label", nil, "a label to add; repeat it for more")
+	flags.StringArrayVarP(&req.Labels, "label", "l", nil, "a label to add; repeat it for more")
 	flags.Var((*targetList)(&req.Blockers), "blocked-by", "an open issue that blocks this one, as a number or owner/repo#number; repeat it for more")
 	flags.StringVar(&req.Parent, "parent", "", "the number of the parent issue")
 	return flags
@@ -91,6 +92,9 @@ func Parse(args []string) (Request, error) {
 	// Cobra's help flag is a bool, so --help=false files the issue. Without
 	// this flag, pflag returns ErrHelp for any help flag.
 	help := flags.BoolP("help", "h", false, "")
+	if err := singledash.Check(flags, args); err != nil {
+		return req, err
+	}
 	if err := flags.Parse(args); err != nil {
 		return req, err
 	}

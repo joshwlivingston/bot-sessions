@@ -5,9 +5,9 @@ Usage:
 
 Flags:
       --blocked-by issue    an open issue that blocks this one, as a number or owner/repo#number; repeat it for more
-      --body-file string    the file that holds the issue's body
+  -F, --body-file string    the file that holds the issue's body
   -h, --help                help for issue
-      --label stringArray   a label to add; repeat it for more
+  -l, --label stringArray   a label to add; repeat it for more
       --parent string       the number of the parent issue
-      --repo string         the repository as owner/repo; gh picks it from the folder when it is left out
-      --title string        the issue's title
+  -R, --repo string         the repository as owner/repo; gh picks it from the folder when it is left out
+  -t, --title string        the issue's title
