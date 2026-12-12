@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/singledash"
 	"github.com/spf13/cobra"
 )
 
@@ -71,6 +72,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 1 && strings.HasPrefix(args[0], "-") {
 		fmt.Fprintf(stderr, "bot-sessions: %s comes before the command; name the command first\n%s", args[0], root.UsageString())
 		return 2
+	}
+	// pflag reads a long flag with one dash, such as -mode plan, as short
+	// flags without an error when the first letter takes a value.
+	if cmd, rest, err := root.Find(args); err == nil && !cmd.DisableFlagParsing {
+		cmd.InitDefaultHelpFlag()
+		if err := singledash.Check(cmd.Flags(), rest); err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
+			return 2
+		}
 	}
 	// Cobra reads os.Args when the arguments are nil.
 	root.SetArgs(append([]string{}, args...))

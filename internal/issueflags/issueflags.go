@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/singledash"
 	"github.com/spf13/pflag"
 )
 
@@ -91,6 +92,9 @@ func Parse(args []string) (Request, error) {
 	// Cobra's help flag is a bool, so --help=false files the issue. Without
 	// this flag, pflag returns ErrHelp for any help flag.
 	help := flags.BoolP("help", "h", false, "")
+	if err := singledash.Check(flags, args); err != nil {
+		return req, err
+	}
 	if err := flags.Parse(args); err != nil {
 		return req, err
 	}

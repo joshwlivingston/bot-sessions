@@ -209,7 +209,9 @@ func TestSingleDashLongFlag(t *testing.T) {
 		{[]string{"start", "-mode", "plan", "1"}, "bot-sessions start: unknown flag -mode; long flags take two dashes, as in --mode\n"},
 		{[]string{"status", "-md"}, "bot-sessions status: unknown flag -md; long flags take two dashes, as in --md\n"},
 		{[]string{"issue", "-title", "x"}, "bot-sessions issue: unknown flag -title; long flags take two dashes, as in --title\n"},
-		// pflag reads -h as help before it fails on e.
+		{[]string{"continue", "-all"}, "bot-sessions continue: unknown flag -all; long flags take two dashes, as in --all\n"},
+		{[]string{"status", "-watch"}, "bot-sessions status: unknown flag -watch; long flags take two dashes, as in --watch\n"},
+		{[]string{"start", "-yes", "--all"}, "bot-sessions start: unknown flag -yes; long flags take two dashes, as in --yes\n"},
 		{[]string{"start", "-help"}, "bot-sessions start: unknown flag -help; long flags take two dashes, as in --help\n"},
 	}
 	for _, tt := range tests {

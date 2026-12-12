@@ -31,7 +31,8 @@ func TestParseErrors(t *testing.T) {
 		want string
 	}{
 		{[]string{"--body-file", "b.md"}, "--title is required"},
-		{[]string{"-title", "x"}, "unknown shorthand flag: 't' in -title"},
+		{[]string{"-title", "x"}, "unknown flag -title; long flags take two dashes, as in --title"},
+		{[]string{"--title", "x", "--body-file=b.md", "-parent=3"}, "unknown flag -parent=3; long flags take two dashes, as in --parent=3"},
 	} {
 		if _, err := Parse(tc.args); err == nil || err.Error() != tc.want {
 			t.Errorf("Parse(%q) error = %v, want %q", tc.args, err, tc.want)
