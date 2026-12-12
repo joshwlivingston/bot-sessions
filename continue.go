@@ -1,58 +1,48 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "continue",
-		summary: "open an execute session for each plan session whose plan is saved, or for every one with -all",
-		tools:   []string{"git", "gh", "roborev", "claude", "wt", "tmux"},
-		usage:   continueSynopsis,
-		notes:   numbersHelp,
-		flags:   func() *flag.FlagSet { return newContinueFlags(new(bool)) },
-		run:     runContinue,
-	})
+func newContinueCmd() *cobra.Command {
+	var all bool
+	const summary = "open an execute session for each plan session whose plan is saved, or for every one with --all"
+	cmd := &cobra.Command{
+		Use:         strings.TrimPrefix(continueSynopsis, "bot-sessions "),
+		Short:       summary,
+		Long:        summary + "\n\n" + numbersHelp,
+		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return runContinue(all, args, stdout, stderr)
+		}),
+	}
+	cmd.Flags().BoolVar(&all, "all", false, "continue every recorded plan session whose plan is saved")
+	return cmd
 }
 
-const continueSynopsis = "bot-sessions continue (-all | N...)"
+const continueSynopsis = "bot-sessions continue (--all | N...)"
 
 const continueUsage = "usage: " + continueSynopsis + "\n" + numbersHelp
 
-func newContinueFlags(all *bool) *flag.FlagSet {
-	flags := flag.NewFlagSet("continue", flag.ContinueOnError)
-	flags.BoolVar(all, "all", false, "continue every recorded plan session whose plan is saved")
-	return flags
-}
-
-func runContinue(args []string, stdout, stderr io.Writer) int {
-	var all bool
-	flags := newContinueFlags(&all)
-	if code, ok := parseCommandFlags("continue", flags, args, stdout, stderr); !ok {
-		return code
-	}
-	if all && flags.NArg() > 0 {
-		fmt.Fprintf(stderr, "bot-sessions continue: -all can't be used with numbers\n%s\n", continueUsage)
+func runContinue(all bool, args []string, stdout, stderr io.Writer) int {
+	if all && len(args) > 0 {
+		fmt.Fprintf(stderr, "bot-sessions continue: --all can't be used with numbers\n%s\n", continueUsage)
 		return 2
 	}
-	if !all && flags.NArg() == 0 {
-		fmt.Fprintf(stderr, "bot-sessions continue: name at least one issue or pull request number, or use -all\n%s\n", continueUsage)
+	if !all && len(args) == 0 {
+		fmt.Fprintf(stderr, "bot-sessions continue: name at least one issue or pull request number, or use --all\n%s\n", continueUsage)
 		return 2
 	}
 	var numbers []int
-	for _, a := range flags.Args() {
+	for _, a := range args {
 		n, err := strconv.Atoi(a)
 		switch {
-		case err != nil && strings.HasPrefix(a, "-"):
-			// The flag package stops at the first number.
-			fmt.Fprintf(stderr, "bot-sessions continue: put %s before the numbers\n%s\n", a, continueUsage)
-			return 2
 		case err != nil || n < 1:
 			fmt.Fprintf(stderr, "bot-sessions continue: %q is not an issue or pull request number\n%s\n", a, continueUsage)
 			return 2

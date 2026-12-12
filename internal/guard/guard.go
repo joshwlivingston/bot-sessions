@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/gitremote"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
+	"github.com/spf13/pflag"
 )
 
 // goos is runtime.GOOS. Tests replace it to stand in for Windows.
@@ -1119,7 +1119,7 @@ func botSessionsIssueArgs(c shellCommand) (sub int, repo string, ok bool) {
 }
 
 // issuePrompt describes bot-sessions issue: the repository, then the title,
-// labels, body, blockers and parent that it files. It returns "" for -help,
+// labels, body, blockers and parent that it files. It returns "" for --help,
 // which files nothing.
 func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) string {
 	p := &promptLines{}
@@ -1130,11 +1130,11 @@ func (g *lineGuard) issuePrompt(c shellCommand, sub int, envRepo, dir string) st
 	if expanded {
 		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may file something other than this prompt shows")
 	}
-	req, err := issueflags.Parse(args, io.Discard)
+	req, err := issueflags.Parse(args)
 	switch {
-	case errors.Is(err, flag.ErrHelp) && !expanded:
+	case errors.Is(err, pflag.ErrHelp) && !expanded:
 		return ""
-	case errors.Is(err, flag.ErrHelp):
+	case errors.Is(err, pflag.ErrHelp):
 		p.add("Problem", "the arguments as written ask for help, but the expanded command may file an issue")
 		return p.String()
 	case err != nil && expanded:

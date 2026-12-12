@@ -1,3 +1,7 @@
-usage: bot-sessions sync
-
 update the shared rules and the GitHub check
+
+Usage:
+  bot-sessions sync
+
+Flags:
+  -h, --help   help for sync

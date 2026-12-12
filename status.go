@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,53 +23,46 @@ import (
 	"unicode/utf8"
 
 	"github.com/joshwlivingston/bot-sessions/internal/transcript"
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "status",
-		summary: "show which open issues are executing, ready or blocked",
-		tools:   []string{"git", "gh"},
-		usage:   statusUsage,
-		flags:   func() *flag.FlagSet { return newStatusFlags(new(statusOptions)) },
-		run:     runStatus,
+func newStatusCmd() *cobra.Command {
+	var opts statusOptions
+	cmd := &cobra.Command{
+		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
+		Short:       "show which open issues are executing, ready or blocked",
+		Annotations: toolsAnnotation("git", "gh"),
+	}
+	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
+		opts.intervalSet = cmd.Flags().Changed("interval")
+		return runStatus(opts, args, stdout, stderr)
 	})
-}
-
-const statusUsage = "bot-sessions status [-search TEXT] [-label LABEL] [-md | -watch [-interval DURATION]] [-expand] [-chain] [N...]"
-
-type statusOptions struct {
-	md, watch bool
-	interval  time.Duration
-	filter    statusFilter
-}
-
-func newStatusFlags(opts *statusOptions) *flag.FlagSet {
-	flags := flag.NewFlagSet("bot-sessions status", flag.ContinueOnError)
+	flags := cmd.Flags()
 	flags.BoolVar(&opts.md, "md", false, "print the view as Markdown")
 	flags.BoolVar(&opts.watch, "watch", false, "keep the view open and refresh it")
-	flags.DurationVar(&opts.interval, "interval", 30*time.Second, "time between refreshes with -watch")
+	flags.DurationVar(&opts.interval, "interval", 30*time.Second, "time between refreshes with --watch")
 	flags.StringVar(&opts.filter.search, "search", "", "list only issues whose title contains this text, ignoring case")
 	flags.StringVar(&opts.filter.label, "label", "", "list only issues with this label, ignoring case")
 	flags.BoolVar(&opts.filter.expand, "expand", false, "with issue numbers, also list each named parent's open sub-issues, at every level")
 	flags.BoolVar(&opts.filter.chain, "chain", false, "with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level")
-	return flags
+	return cmd
 }
 
-func runStatus(args []string, stdout, stderr io.Writer) int {
-	var opts statusOptions
-	flags := newStatusFlags(&opts)
-	if code, ok := parseCommandFlags("status", flags, args, stdout, stderr); !ok {
-		return code
-	}
+const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--md | --watch [--interval DURATION]] [--expand] [--chain] [N...]"
+
+type statusOptions struct {
+	md, watch bool
+	interval  time.Duration
+	// intervalSet is whether --interval was given.
+	intervalSet bool
+	filter      statusFilter
+}
+
+func runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int {
 	seen := map[int]bool{}
-	for _, a := range flags.Args() {
+	for _, a := range args {
 		n, err := strconv.Atoi(a)
 		switch {
-		case err != nil && strings.HasPrefix(a, "-"):
-			// The flag package stops at the first number.
-			fmt.Fprintf(stderr, "bot-sessions status: put %s before the numbers\n%s\n", a, statusUsage)
-			return 2
 		case err != nil || n < 1:
 			fmt.Fprintf(stderr, "bot-sessions status: %q is not an issue number\n", a)
 			return 2
@@ -80,24 +72,22 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if opts.filter.expand && len(opts.filter.numbers) == 0 {
-		fmt.Fprintln(stderr, "bot-sessions status: -expand needs issue numbers")
+		fmt.Fprintln(stderr, "bot-sessions status: --expand needs issue numbers")
 		return 2
 	}
 	if opts.filter.chain && len(opts.filter.numbers) == 0 {
-		fmt.Fprintln(stderr, "bot-sessions status: -chain needs issue numbers")
+		fmt.Fprintln(stderr, "bot-sessions status: --chain needs issue numbers")
 		return 2
 	}
-	intervalSet := false
-	flags.Visit(func(f *flag.Flag) { intervalSet = intervalSet || f.Name == "interval" })
 	switch {
 	case opts.watch && opts.md:
-		fmt.Fprintln(stderr, "bot-sessions status: -watch can't be used with -md")
+		fmt.Fprintln(stderr, "bot-sessions status: --watch can't be used with --md")
 		return 2
-	case intervalSet && !opts.watch:
-		fmt.Fprintln(stderr, "bot-sessions status: -interval needs -watch")
+	case opts.intervalSet && !opts.watch:
+		fmt.Fprintln(stderr, "bot-sessions status: --interval needs --watch")
 		return 2
 	case opts.interval <= 0:
-		fmt.Fprintf(stderr, "bot-sessions status: -interval must be more than 0, got %v\n", opts.interval)
+		fmt.Fprintf(stderr, "bot-sessions status: --interval must be more than 0, got %v\n", opts.interval)
 		return 2
 	}
 	if !preflight("status", stderr) {
@@ -799,7 +789,7 @@ func groups(items []*item) []group {
 // repository and not from a failed run.
 const noOpenIssues = "This repository has no open issues."
 
-// statusFilter holds the -search and -label flags and the issue numbers. An
+// statusFilter holds the --search and --label flags and the issue numbers. An
 // empty field matches every issue.
 type statusFilter struct {
 	search, label string
@@ -860,7 +850,7 @@ func emptyMessage(f statusFilter) string {
 	switch {
 	case f.label == "" && f.search == "":
 		// The numbers are checked after the first fetch, so only a named
-		// issue that closes during -watch leaves the view empty.
+		// issue that closes during --watch leaves the view empty.
 		return subject + " is open."
 	case f.label == "":
 		return fmt.Sprintf("%s has a title that contains %q.", subject, f.search)
@@ -890,7 +880,7 @@ func filtered(items []*item, f statusFilter) []*item {
 	for _, it := range items {
 		switch {
 		case it.parent && matches(it) && !anyMatch(it.subs, byNum, matches):
-			// A copy, because -watch filters the same items on every frame.
+			// A copy, because --watch filters the same items on every frame.
 			row := *it
 			row.parent, row.hiddenSubs = false, len(it.subs)
 			kept = append(kept, &row)

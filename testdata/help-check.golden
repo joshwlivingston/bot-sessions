@@ -1,3 +1,7 @@
-usage: bot-sessions check
-
 check the plan paths and the rules block in AGENTS.md
+
+Usage:
+  bot-sessions check
+
+Flags:
+  -h, --help   help for check

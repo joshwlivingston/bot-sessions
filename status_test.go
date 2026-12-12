@@ -386,7 +386,7 @@ func TestStatusGroups(t *testing.T) {
 
 func TestStatusMarkdown(t *testing.T) {
 	setGroupsRepo(t)
-	assertGolden(t, "status-groups.md", runStatusOK(t, "-md"))
+	assertGolden(t, "status-groups.md", runStatusOK(t, "--md"))
 }
 
 func setSearchRepo(t *testing.T) {
@@ -414,12 +414,12 @@ func setSearchRepo(t *testing.T) {
 
 func TestStatusSearch(t *testing.T) {
 	setSearchRepo(t)
-	assertGolden(t, "status-search", runStatusOK(t, "-search", "prune"))
+	assertGolden(t, "status-search", runStatusOK(t, "--search", "prune"))
 }
 
 func TestStatusSearchMarkdown(t *testing.T) {
 	setSearchRepo(t)
-	assertGolden(t, "status-search.md", runStatusOK(t, "-search", "prune", "-md"))
+	assertGolden(t, "status-search.md", runStatusOK(t, "--search", "prune", "--md"))
 }
 
 func TestStatusSearchWatch(t *testing.T) {
@@ -428,16 +428,16 @@ func TestStatusSearchWatch(t *testing.T) {
 		repoPage(t, issue(1, titled("Prune old worktrees")), issue(2, titled("Fix the guard"))),
 		repoPage(t, issue(1, titled("Prune old worktrees")), issue(2, titled("Prune the guard")), issue(3, titled("Other work"))))
 	setWatchClock(t, 1)
-	assertGolden(t, "status-search-watch", runStatusOK(t, "-watch", "-search", "prune"))
+	assertGolden(t, "status-search-watch", runStatusOK(t, "--watch", "--search", "prune"))
 }
 
 func TestStatusSearchNoMatch(t *testing.T) {
 	const want = "No open issue has a title that contains \"zzz\".\n"
-	for _, args := range [][]string{nil, {"-md"}, {"-watch"}} {
+	for _, args := range [][]string{nil, {"--md"}, {"--watch"}} {
 		newRepo(t)
 		setPages(t, repoPage(t, issue(1, titled("Prune old worktrees"))))
 		setWatchClock(t, 0)
-		if got := runStatusOK(t, append(args, "-search", "zzz")...); !strings.HasSuffix(got, want) {
+		if got := runStatusOK(t, append(args, "--search", "zzz")...); !strings.HasSuffix(got, want) {
 			t.Errorf("status %v output = %q, want it to end with %q", args, got, want)
 		}
 	}
@@ -467,12 +467,12 @@ func setLabelRepo(t *testing.T) {
 
 func TestStatusLabel(t *testing.T) {
 	setLabelRepo(t)
-	assertGolden(t, "status-label", runStatusOK(t, "-label", "bug"))
+	assertGolden(t, "status-label", runStatusOK(t, "--label", "bug"))
 }
 
 func TestStatusLabelMarkdown(t *testing.T) {
 	setLabelRepo(t)
-	assertGolden(t, "status-label.md", runStatusOK(t, "-label", "bug", "-md"))
+	assertGolden(t, "status-label.md", runStatusOK(t, "--label", "bug", "--md"))
 }
 
 func TestStatusLabelWatch(t *testing.T) {
@@ -481,7 +481,7 @@ func TestStatusLabelWatch(t *testing.T) {
 		repoPage(t, issue(1, labeled("bug")), issue(2, labeled("feat"))),
 		repoPage(t, issue(1, labeled("bug")), issue(2, labeled("feat", "bug")), issue(3, labeled("docs"))))
 	setWatchClock(t, 1)
-	assertGolden(t, "status-label-watch", runStatusOK(t, "-watch", "-label", "bug"))
+	assertGolden(t, "status-label-watch", runStatusOK(t, "--watch", "--label", "bug"))
 }
 
 func TestStatusLabelAndSearch(t *testing.T) {
@@ -493,7 +493,7 @@ func TestStatusLabelAndSearch(t *testing.T) {
 		issue(3, titled("Prune closed sessions"), labeled("feat")),
 		issue(4, titled("PRUNE asks first"), labeled("BUG")),
 	}, nil)
-	assertGolden(t, "status-label-search", runStatusOK(t, "-label", "bug", "-search", "prune"))
+	assertGolden(t, "status-label-search", runStatusOK(t, "--label", "bug", "--search", "prune"))
 }
 
 func TestStatusLabelNoMatch(t *testing.T) {
@@ -501,11 +501,11 @@ func TestStatusLabelNoMatch(t *testing.T) {
 		flags []string
 		want  string
 	}{
-		{[]string{"-label", "zzz"}, "No open issue has the label \"zzz\".\n"},
-		{[]string{"-label", "bug", "-search", "zzz"}, "No open issue has the label \"bug\" and a title that contains \"zzz\".\n"},
+		{[]string{"--label", "zzz"}, "No open issue has the label \"zzz\".\n"},
+		{[]string{"--label", "bug", "--search", "zzz"}, "No open issue has the label \"bug\" and a title that contains \"zzz\".\n"},
 	}
 	for _, c := range cases {
-		for _, args := range [][]string{nil, {"-md"}, {"-watch"}} {
+		for _, args := range [][]string{nil, {"--md"}, {"--watch"}} {
 			newRepo(t)
 			setPages(t, repoPage(t, issue(1, titled("Prune old worktrees"), labeled("bug"))))
 			setWatchClock(t, 0)
@@ -527,7 +527,7 @@ func TestStatusNoOpenIssues(t *testing.T) {
 func TestStatusMarkdownNoOpenIssues(t *testing.T) {
 	newRepo(t)
 	setPages(t, repoPage(t))
-	if got, want := runStatusOK(t, "-md"), "This repository has no open issues.\n"; got != want {
+	if got, want := runStatusOK(t, "--md"), "This repository has no open issues.\n"; got != want {
 		t.Errorf("output = %q, want %q", got, want)
 	}
 }
@@ -663,7 +663,7 @@ func TestStatusMarkdownShowsFullTitles(t *testing.T) {
 	is := issue(2)
 	is.Title = "Show what is planned, executing and ready next in a repository"
 	setRepo(t, []ghIssue{is, issue(3), issue(4, labeled("bug", "good first issue"))}, nil)
-	out := runStatusOK(t, "-md")
+	out := runStatusOK(t, "--md")
 	if want := "- #4 Issue 4 `bug` `good first issue` (unplanned)\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
@@ -680,7 +680,7 @@ func TestStatusMarkdownEscapesTitles(t *testing.T) {
 	is := issue(2)
 	is.Title = "Fix *glob* <details> in [docs] for `run_all`"
 	setRepo(t, []ghIssue{is, issue(3)}, nil)
-	out := runStatusOK(t, "-md")
+	out := runStatusOK(t, "--md")
 	if want := "- #2 Fix \\*glob\\* \\<details\\> in \\[docs\\] for `run_all` (unplanned)\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
@@ -694,7 +694,7 @@ func TestStatusMarkdownEscapesUnpairedBacktick(t *testing.T) {
 	is := issue(2, labeled("bug"))
 	is.Title = "Fix ` parsing"
 	setRepo(t, []ghIssue{is, issue(3, labeled("bug"))}, nil)
-	out := runStatusOK(t, "-md")
+	out := runStatusOK(t, "--md")
 	if want := "- #2 Fix \\` parsing `bug` (unplanned)\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
@@ -705,10 +705,10 @@ func TestStatusMarkdownEscapesUnpairedBacktick(t *testing.T) {
 
 func TestStatusUnknownFlag(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"status", "-x"}, &stdout, &stderr); code != 2 {
+	if code := run([]string{"status", "--x"}, &stdout, &stderr); code != 2 {
 		t.Fatalf("exit code = %d, want 2", code)
 	}
-	if got := stderr.String(); !strings.HasPrefix(got, "flag provided but not defined: -x\n") {
+	if got := stderr.String(); !strings.HasPrefix(got, "bot-sessions status: unknown flag: --x\n") {
 		t.Errorf("stderr = %q", got)
 	}
 }
@@ -848,27 +848,27 @@ func TestStatusNumbers(t *testing.T) {
 
 func TestStatusNumbersMarkdown(t *testing.T) {
 	setNumbersRepo(t)
-	assertGolden(t, "status-numbers.md", runStatusOK(t, "-md", "1", "6", "10", "21"))
+	assertGolden(t, "status-numbers.md", runStatusOK(t, "--md", "1", "6", "10", "21"))
 }
 
 func TestStatusNumbersLabelAndSearch(t *testing.T) {
 	setNumbersRepo(t)
-	assertGolden(t, "status-numbers-label-search", runStatusOK(t, "-label", "bug", "-search", "prune", "1", "6", "10", "21"))
+	assertGolden(t, "status-numbers-label-search", runStatusOK(t, "--label", "bug", "--search", "prune", "1", "6", "10", "21"))
 }
 
 func TestStatusNumbersExpand(t *testing.T) {
 	setNumbersRepo(t)
-	assertGolden(t, "status-numbers-expand", runStatusOK(t, "-expand", "1", "6", "10", "21"))
+	assertGolden(t, "status-numbers-expand", runStatusOK(t, "--expand", "1", "6", "10", "21"))
 }
 
 func TestStatusNumbersExpandMarkdown(t *testing.T) {
 	setNumbersRepo(t)
-	assertGolden(t, "status-numbers-expand.md", runStatusOK(t, "-md", "-expand", "1", "6", "10", "21"))
+	assertGolden(t, "status-numbers-expand.md", runStatusOK(t, "--md", "--expand", "1", "6", "10", "21"))
 }
 
 func TestStatusNumbersExpandSearch(t *testing.T) {
 	setNumbersRepo(t)
-	assertGolden(t, "status-numbers-expand-search", runStatusOK(t, "-expand", "-search", "issue 10", "10"))
+	assertGolden(t, "status-numbers-expand-search", runStatusOK(t, "--expand", "--search", "issue 10", "10"))
 }
 
 func setChainRepo(t *testing.T) {
@@ -893,17 +893,17 @@ func setChainRepo(t *testing.T) {
 
 func TestStatusChain(t *testing.T) {
 	setChainRepo(t)
-	assertGolden(t, "status-chain", runStatusOK(t, "-chain", "1", "4"))
+	assertGolden(t, "status-chain", runStatusOK(t, "--chain", "1", "4"))
 }
 
 func TestStatusChainMarkdown(t *testing.T) {
 	setChainRepo(t)
-	assertGolden(t, "status-chain.md", runStatusOK(t, "-md", "-chain", "1", "4"))
+	assertGolden(t, "status-chain.md", runStatusOK(t, "--md", "--chain", "1", "4"))
 }
 
 func TestStatusChainSearch(t *testing.T) {
 	setChainRepo(t)
-	assertGolden(t, "status-chain-search", runStatusOK(t, "-chain", "-search", "prune", "1"))
+	assertGolden(t, "status-chain-search", runStatusOK(t, "--chain", "--search", "prune", "1"))
 }
 
 func TestStatusChainWatch(t *testing.T) {
@@ -912,7 +912,7 @@ func TestStatusChainWatch(t *testing.T) {
 		repoPage(t, issue(1, blockedBy(ref(2, "OPEN"))), issue(2, blockedBy(ref(3, "OPEN"))), issue(3), issue(5)),
 		repoPage(t, issue(1, blockedBy(ref(2, "OPEN"))), issue(2), issue(5)))
 	setWatchClock(t, 1)
-	assertGolden(t, "status-chain-watch", runStatusOK(t, "-watch", "-chain", "1"))
+	assertGolden(t, "status-chain-watch", runStatusOK(t, "--watch", "--chain", "1"))
 }
 
 func TestStatusNumbersWatch(t *testing.T) {
@@ -921,7 +921,7 @@ func TestStatusNumbersWatch(t *testing.T) {
 		repoPage(t, issue(1), issue(2)),
 		repoPage(t, issue(1), issue(2), issue(3)))
 	setWatchClock(t, 1)
-	assertGolden(t, "status-numbers-watch", runStatusOK(t, "-watch", "1"))
+	assertGolden(t, "status-numbers-watch", runStatusOK(t, "--watch", "1"))
 }
 
 func TestStatusNumbersNoMatch(t *testing.T) {
@@ -929,12 +929,12 @@ func TestStatusNumbersNoMatch(t *testing.T) {
 		flags []string
 		want  string
 	}{
-		{[]string{"-search", "zzz"}, "No named issue has a title that contains \"zzz\".\n"},
-		{[]string{"-label", "zzz"}, "No named issue has the label \"zzz\".\n"},
-		{[]string{"-label", "bug", "-search", "zzz"}, "No named issue has the label \"bug\" and a title that contains \"zzz\".\n"},
+		{[]string{"--search", "zzz"}, "No named issue has a title that contains \"zzz\".\n"},
+		{[]string{"--label", "zzz"}, "No named issue has the label \"zzz\".\n"},
+		{[]string{"--label", "bug", "--search", "zzz"}, "No named issue has the label \"bug\" and a title that contains \"zzz\".\n"},
 	}
 	for _, c := range cases {
-		for _, args := range [][]string{nil, {"-md"}, {"-watch"}} {
+		for _, args := range [][]string{nil, {"--md"}, {"--watch"}} {
 			newRepo(t)
 			setPages(t, repoPage(t, issue(1, titled("Prune old worktrees"), labeled("bug")), issue(2, titled("zzz"), labeled("zzz"))))
 			setWatchClock(t, 0)
@@ -949,7 +949,7 @@ func TestStatusNumbersWatchIssueCloses(t *testing.T) {
 	newRepo(t)
 	setPages(t, repoPage(t, issue(1), issue(2)), repoPage(t, issue(2)))
 	setWatchClock(t, 1)
-	if got, want := runStatusOK(t, "-watch", "1"), "No named issue is open.\n"; !strings.HasSuffix(got, want) {
+	if got, want := runStatusOK(t, "--watch", "1"), "No named issue is open.\n"; !strings.HasSuffix(got, want) {
 		t.Errorf("output = %q, want it to end with %q", got, want)
 	}
 }
@@ -957,7 +957,7 @@ func TestStatusNumbersWatchIssueCloses(t *testing.T) {
 func TestStatusNumbersNotOpen(t *testing.T) {
 	const want = "bot-sessions status: #2 is not an open issue in this repository\n" +
 		"bot-sessions status: #9 is not an open issue in this repository\n"
-	for _, args := range [][]string{nil, {"-watch"}} {
+	for _, args := range [][]string{nil, {"--watch"}} {
 		newRepo(t)
 		setRepo(t, []ghIssue{issue(1, subIssues(ref(2, "CLOSED")))}, nil)
 		setWatchClock(t, 0)
@@ -985,9 +985,8 @@ func TestStatusArgumentErrors(t *testing.T) {
 	}{
 		{[]string{"x"}, "bot-sessions status: \"x\" is not an issue number\n"},
 		{[]string{"0"}, "bot-sessions status: \"0\" is not an issue number\n"},
-		{[]string{"142", "-md"}, "bot-sessions status: put -md before the numbers\n" + statusUsage + "\n"},
-		{[]string{"-expand"}, "bot-sessions status: -expand needs issue numbers\n"},
-		{[]string{"-chain"}, "bot-sessions status: -chain needs issue numbers\n"},
+		{[]string{"--expand"}, "bot-sessions status: --expand needs issue numbers\n"},
+		{[]string{"--chain"}, "bot-sessions status: --chain needs issue numbers\n"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -1000,17 +999,17 @@ func TestStatusArgumentErrors(t *testing.T) {
 			}
 		})
 	}
-	t.Run("-md 142", func(t *testing.T) {
+	t.Run("--md 142", func(t *testing.T) {
 		newRepo(t)
 		setRepo(t, []ghIssue{issue(142)}, nil)
-		if got, want := runStatusOK(t, "-md", "142"), "## Ready now\n\n- #142 Issue 142 (unplanned)\n"; got != want {
+		if got, want := runStatusOK(t, "--md", "142"), "## Ready now\n\n- #142 Issue 142 (unplanned)\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
 	})
-	t.Run("-expand 10", func(t *testing.T) {
+	t.Run("--expand 10", func(t *testing.T) {
 		newRepo(t)
 		setRepo(t, []ghIssue{issue(10)}, nil)
-		if got, want := runStatusOK(t, "-expand", "10"), "Ready now\n  #10  unplanned  Issue 10\n"; got != want {
+		if got, want := runStatusOK(t, "--expand", "10"), "Ready now\n  #10  unplanned  Issue 10\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
 	})
@@ -1057,7 +1056,7 @@ func TestStatusWatchRefreshes(t *testing.T) {
 	newRepo(t)
 	setPages(t, repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN")))), repoPage(t, issue(2)))
 	setWatchClock(t, 1)
-	assertGolden(t, "status-watch", runStatusOK(t, "-watch"))
+	assertGolden(t, "status-watch", runStatusOK(t, "--watch"))
 }
 
 func TestStatusWatchPlainRefreshes(t *testing.T) {
@@ -1065,7 +1064,7 @@ func TestStatusWatchPlainRefreshes(t *testing.T) {
 	setPages(t, repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN")))), repoPage(t, issue(2)))
 	setWatchClock(t, 1)
 	setTerminal(t, false)
-	out := runStatusOK(t, "-watch")
+	out := runStatusOK(t, "--watch")
 	assertGolden(t, "status-watch-plain", out)
 	if strings.ContainsAny(out, "\x1b\r") {
 		t.Errorf("output = %q, want it without escape codes or carriage returns", out)
@@ -1086,7 +1085,7 @@ func TestStatusWatchPlainFailedRefresh(t *testing.T) {
 	}
 	setWatchClock(t, 1)
 	setTerminal(t, false)
-	out := runStatusOK(t, "-watch", "-interval", "10s")
+	out := runStatusOK(t, "--watch", "--interval", "10s")
 	want := "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
 		"Ready now\n  #1  unplanned  Issue 1\n" +
 		"\nRefresh at 15:04:15 failed: gh api graphql: exit status 1: rate limited\n"
@@ -1106,7 +1105,7 @@ func TestStatusWatchPlainHidesSpinner(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		return inner(ctx, root, remote, cursor)
 	}
-	out := runStatusOK(t, "-watch")
+	out := runStatusOK(t, "--watch")
 	want := "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\nReady now\n  #1  unplanned  Issue 1\n"
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
@@ -1117,7 +1116,7 @@ func TestStatusWatchNoOpenIssues(t *testing.T) {
 	newRepo(t)
 	setPages(t, repoPage(t))
 	setWatchClock(t, 0)
-	assertGolden(t, "status-watch-empty", runStatusOK(t, "-watch"))
+	assertGolden(t, "status-watch-empty", runStatusOK(t, "--watch"))
 }
 
 func TestStatusWatchIntervalIncludesFetchTime(t *testing.T) {
@@ -1138,7 +1137,7 @@ func TestStatusWatchIntervalIncludesFetchTime(t *testing.T) {
 		clock = clock.Add(d)
 		return len(waits) < 2
 	}
-	runStatusOK(t, "-watch")
+	runStatusOK(t, "--watch")
 	if got, want := fmt.Sprint(waits), "[27s 27s]"; got != want {
 		t.Errorf("waits = %s, want %s", got, want)
 	}
@@ -1157,7 +1156,7 @@ func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
 		return inner(ctx, root, remote, cursor)
 	}
 	setWatchClock(t, 1)
-	out := runStatusOK(t, "-watch", "-interval", "10s")
+	out := runStatusOK(t, "--watch", "--interval", "10s")
 	frame := clearScreen + "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
 		"Ready now\n  #1  unplanned  Issue 1\n"
 	want := spun + frame + "\n" + spun +
@@ -1256,7 +1255,7 @@ func TestStatusWatchSpinnerTurnsDuringASlowRefresh(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		return inner(ctx, root, remote, cursor)
 	}
-	out := runStatusOK(t, "-watch")
+	out := runStatusOK(t, "--watch")
 	if want := "Refreshing |\rRefreshing /\rRefreshing -\rRefreshing \\"; !strings.HasPrefix(out, want) {
 		t.Errorf("output = %q, want it to start with %q", out, want)
 	}
@@ -1273,7 +1272,7 @@ func TestStatusWatchFirstFetchFails(t *testing.T) {
 	setProjects(t, t.TempDir())
 	setWatchClock(t, 0)
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"status", "-watch"}, &stdout, &stderr); code != 1 {
+	if code := run([]string{"status", "--watch"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
 	if got, want := stderr.String(), "bot-sessions status: gh is not installed or not on PATH\n"; got != want {
@@ -1289,9 +1288,9 @@ func TestStatusWatchFlagErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"-watch", "-md"}, "bot-sessions status: -watch can't be used with -md\n"},
-		{[]string{"-interval", "10s"}, "bot-sessions status: -interval needs -watch\n"},
-		{[]string{"-watch", "-interval", "0"}, "bot-sessions status: -interval must be more than 0, got 0s\n"},
+		{[]string{"--watch", "--md"}, "bot-sessions status: --watch can't be used with --md\n"},
+		{[]string{"--interval", "10s"}, "bot-sessions status: --interval needs --watch\n"},
+		{[]string{"--watch", "--interval", "0"}, "bot-sessions status: --interval must be more than 0, got 0s\n"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -1307,11 +1306,11 @@ func TestStatusWatchFlagErrors(t *testing.T) {
 			}
 		})
 	}
-	t.Run("-watch", func(t *testing.T) {
+	t.Run("--watch", func(t *testing.T) {
 		newRepo(t)
 		setRepo(t, []ghIssue{issue(1)}, nil)
 		setWatchClock(t, 0)
-		if out := runStatusOK(t, "-watch"); !strings.HasPrefix(out, spun+clearScreen+"Updated 15:04:05. Refreshes every 30s.") {
+		if out := runStatusOK(t, "--watch"); !strings.HasPrefix(out, spun+clearScreen+"Updated 15:04:05. Refreshes every 30s.") {
 			t.Errorf("output = %q", out)
 		}
 	})

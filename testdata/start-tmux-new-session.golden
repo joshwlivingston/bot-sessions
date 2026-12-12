@@ -9,9 +9,9 @@ bot-sessions
 <worktrees>/issue-12
 bot-sessions
 session
--issue
+--issue
 12
--mode
+--mode
 execute
 --
 claude
@@ -30,9 +30,9 @@ new-window
 <worktrees>/issue-14
 bot-sessions
 session
--issue
+--issue
 14
--mode
+--mode
 plan
 --
 claude

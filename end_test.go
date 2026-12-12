@@ -57,7 +57,7 @@ func startPlans(t *testing.T) map[int]int {
 	t.Helper()
 	newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("-mode", "plan", "12", "14", "16"); code != 0 {
+	if code, _, stderr := runStartCode("--mode", "plan", "12", "14", "16"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	pids := map[int]int{}

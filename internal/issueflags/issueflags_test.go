@@ -1,0 +1,43 @@
+package issueflags
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/spf13/pflag"
+)
+
+func TestParse(t *testing.T) {
+	got, err := Parse([]string{"--title=Fix it", "--body-file", "b.md", "--label", "bug", "--label=a, b", "--blocked-by", "o/r#3", "--parent", "#9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Request{
+		Title:    "Fix it",
+		BodyFile: "b.md",
+		Labels:   []string{"bug", "a, b"},
+		Blockers: []Target{{Repo: "o/r", Number: "3"}},
+		Parent:   "9",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Parse = %+v, want %+v", got, want)
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--body-file", "b.md"}, "--title is required"},
+		{[]string{"-title", "x"}, "unknown shorthand flag: 't' in -title"},
+	} {
+		if _, err := Parse(tc.args); err == nil || err.Error() != tc.want {
+			t.Errorf("Parse(%q) error = %v, want %q", tc.args, err, tc.want)
+		}
+	}
+	if _, err := Parse([]string{"--title", "x", "--help"}); !errors.Is(err, pflag.ErrHelp) {
+		t.Errorf("Parse with --help error = %v, want pflag.ErrHelp", err)
+	}
+}

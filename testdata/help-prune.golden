@@ -1,3 +1,7 @@
-usage: bot-sessions prune
-
 close the sessions of closed issues and remove their worktrees
+
+Usage:
+  bot-sessions prune
+
+Flags:
+  -h, --help   help for prune

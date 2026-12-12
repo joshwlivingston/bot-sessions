@@ -187,14 +187,14 @@ func TestGuardDecisions(t *testing.T) {
 		{"graphql unknown flag", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -H 'Accept: x'`, "ask"},
 		{"graphql glued method", "PreToolUse", "Bash", `gh api graphql -XPOST --jq .data -fquery='{ x }'`, "none"},
 		{"graphql unterminated string", "PreToolUse", "Bash", `gh api graphql -f 'query={ x(a: "y) }'`, "ask"},
-		{"bot-sessions issue", "PreToolUse", "Bash", "bot-sessions issue -title T -body-file b.md -blocked-by 84", "ask"},
-		{"bot-sessions issue in PowerShell", "PreToolUse", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue -title T -body-file b.md", "ask"},
-		{"bot-sessions issue help", "PreToolUse", "Bash", "bot-sessions issue -help", "none"},
-		{"bot-sessions issue help after a variable", "PreToolUse", "Bash", "bot-sessions issue -title $X -help", "ask"},
-		{"bot-sessions issue help in a PowerShell splat", "PreToolUse", "PowerShell", "bot-sessions issue @a -help", "ask"},
-		{"bot-sessions expanded subcommand", "PreToolUse", "Bash", "bot-sessions $C -title T -body-file b.md", "ask"},
+		{"bot-sessions issue", "PreToolUse", "Bash", "bot-sessions issue --title T --body-file b.md --blocked-by 84", "ask"},
+		{"bot-sessions issue in PowerShell", "PreToolUse", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue --title T --body-file b.md", "ask"},
+		{"bot-sessions issue help", "PreToolUse", "Bash", "bot-sessions issue --help", "none"},
+		{"bot-sessions issue help after a variable", "PreToolUse", "Bash", "bot-sessions issue --title $X --help", "ask"},
+		{"bot-sessions issue help in a PowerShell splat", "PreToolUse", "PowerShell", "bot-sessions issue @a --help", "ask"},
+		{"bot-sessions expanded subcommand", "PreToolUse", "Bash", "bot-sessions $C --title T --body-file b.md", "ask"},
 		{"bot-sessions status", "PreToolUse", "Bash", "bot-sessions status", "none"},
-		{"unparsable bot-sessions issue", "PreToolUse", "Bash", `bot-sessions issue -title "T`, "ask"},
+		{"unparsable bot-sessions issue", "PreToolUse", "Bash", `bot-sessions issue --title "T`, "ask"},
 		{"skill read", "PreSkillShellCommand", "Bash", "gh issue list", "none"},
 		{"skill write", "PreSkillShellCommand", "Bash", "gh issue create -t x -b y", "block"},
 	} {
@@ -254,10 +254,10 @@ func TestGuardPromptText(t *testing.T) {
 		{"label-create", "Bash", `gh label create blocked --description "Waits on another issue" --color FF0000`, dir},
 		{"git-push", "Bash", "git push -u origin feat/x", repo},
 		{"pr-create-head", "Bash", "gh pr create -R o/r -H feat/x -t T -b B", dir},
-		{"bot-sessions-issue", "Bash", `bot-sessions issue -repo o/r -title "Fix the thing" -label bug -label docs -body-file body.md -blocked-by 84 -blocked-by a/b#12 -parent 135`, dir},
-		{"bot-sessions-issue-expanded", "Bash", `bot-sessions issue -repo $R -title T -body-file body.md`, dir},
-		{"bot-sessions-issue-expanded-help", "Bash", `bot-sessions issue -title $X -help`, dir},
-		{"bot-sessions-issue-bad-flags", "Bash", `bot-sessions issue -title T -body-file body.md -parent x`, dir},
+		{"bot-sessions-issue", "Bash", `bot-sessions issue --repo o/r --title "Fix the thing" --label bug --label docs --body-file body.md --blocked-by 84 --blocked-by a/b#12 --parent 135`, dir},
+		{"bot-sessions-issue-expanded", "Bash", `bot-sessions issue --repo $R --title T --body-file body.md`, dir},
+		{"bot-sessions-issue-expanded-help", "Bash", `bot-sessions issue --title $X --help`, dir},
+		{"bot-sessions-issue-bad-flags", "Bash", `bot-sessions issue --title T --body-file body.md --parent x`, dir},
 		{"several-writes", "Bash", `gh issue close 4 --repo o/r --comment "Done in #5." && gh api --method POST repos/o/r/issues/6/dependencies/blocked_by -F issue_id=123 && gh issue close 7 --repo o/r`, dir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -465,7 +465,7 @@ func TestGuardAsksDespiteChatApproval(t *testing.T) {
 		titles  []string
 	}{
 		{"comment", "gh --repo o/r issue comment 4 --body-file body.md", nil},
-		{"two writes", `bot-sessions issue -repo o/r -title "Fix the guard" -body-file body.md && bot-sessions issue -repo o/r -title "Document the guard" -body-file body.md`, []string{"Title: Fix the guard", "Title: Document the guard"}},
+		{"two writes", `bot-sessions issue --repo o/r --title "Fix the guard" --body-file body.md && bot-sessions issue --repo o/r --title "Document the guard" --body-file body.md`, []string{"Title: Fix the guard", "Title: Document the guard"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input, err := json.Marshal(map[string]any{

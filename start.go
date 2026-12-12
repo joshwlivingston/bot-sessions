@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -16,18 +15,26 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/spf13/cobra"
 )
 
-func init() {
-	commands = append(commands, command{
-		name:    "start",
-		summary: "open a plan or execute session for each issue, or for the issues a pull request closes",
-		tools:   []string{"git", "gh", "roborev", "claude", "wt", "tmux"},
-		usage:   startSynopsis,
-		notes:   numbersHelp,
-		flags:   func() *flag.FlagSet { return newStartFlags(new(startOptions)) },
-		run:     runStart,
-	})
+func newStartCmd() *cobra.Command {
+	var opts startOptions
+	cmd := &cobra.Command{
+		Use:         strings.TrimPrefix(startSynopsis, "bot-sessions "),
+		Short:       "open a plan or execute session for each issue, or for the issues a pull request closes",
+		Long:        "open a plan or execute session for each issue, or for the issues a pull request closes\n\n" + numbersHelp,
+		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return runStart(opts, args, stdout, stderr)
+		}),
+	}
+	flags := cmd.Flags()
+	flags.StringVar(&opts.mode, "mode", "", "start every issue in this mode: plan or execute")
+	flags.BoolVar(&opts.all, "all", false, "start every issue that bot-sessions status lists under \"Ready now\"")
+	flags.BoolVar(&opts.yes, "yes", false, fmt.Sprintf("with --all, start more than %d sessions without asking", askAbove))
+	return cmd
 }
 
 // These are variables so tests can run start without opening terminals.
@@ -47,7 +54,7 @@ var (
 	selfPath = os.Executable
 )
 
-const startSynopsis = "bot-sessions start [-mode plan|execute] [-yes] (-all | N...)"
+const startSynopsis = "bot-sessions start [--mode plan|execute] [--yes] (--all | N...)"
 
 const startUsage = "usage: " + startSynopsis + "\n" + numbersHelp
 
@@ -57,15 +64,7 @@ type startOptions struct {
 	yes  bool
 }
 
-func newStartFlags(opts *startOptions) *flag.FlagSet {
-	flags := flag.NewFlagSet("start", flag.ContinueOnError)
-	flags.StringVar(&opts.mode, "mode", "", "start every issue in this mode: plan or execute")
-	flags.BoolVar(&opts.all, "all", false, "start every issue that bot-sessions status lists under \"Ready now\"")
-	flags.BoolVar(&opts.yes, "yes", false, fmt.Sprintf("with -all, start more than %d sessions without asking", askAbove))
-	return flags
-}
-
-// askAbove is the most sessions that start -all opens without asking.
+// askAbove is the most sessions that start --all opens without asking.
 const askAbove = 5
 
 type session struct {
@@ -79,37 +78,28 @@ type session struct {
 	dir string
 }
 
-func runStart(args []string, stdout, stderr io.Writer) int {
-	var opts startOptions
-	flags := newStartFlags(&opts)
-	if code, ok := parseCommandFlags("start", flags, args, stdout, stderr); !ok {
-		return code
-	}
+func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
 	if opts.mode != "" && opts.mode != "plan" && opts.mode != "execute" {
-		fmt.Fprintf(stderr, "bot-sessions start: -mode is %q; use plan or execute\n", opts.mode)
+		fmt.Fprintf(stderr, "bot-sessions start: --mode is %q; use plan or execute\n", opts.mode)
 		return 2
 	}
 	if opts.yes && !opts.all {
-		fmt.Fprintf(stderr, "bot-sessions start: -yes needs -all\n%s\n", startUsage)
+		fmt.Fprintf(stderr, "bot-sessions start: --yes needs --all\n%s\n", startUsage)
 		return 2
 	}
-	if opts.all && flags.NArg() > 0 {
-		fmt.Fprintf(stderr, "bot-sessions start: -all can't be used with numbers\n%s\n", startUsage)
+	if opts.all && len(args) > 0 {
+		fmt.Fprintf(stderr, "bot-sessions start: --all can't be used with numbers\n%s\n", startUsage)
 		return 2
 	}
-	if !opts.all && flags.NArg() == 0 {
-		fmt.Fprintf(stderr, "bot-sessions start: name at least one issue or pull request number, or use -all\n%s\n", startUsage)
+	if !opts.all && len(args) == 0 {
+		fmt.Fprintf(stderr, "bot-sessions start: name at least one issue or pull request number, or use --all\n%s\n", startUsage)
 		return 2
 	}
 	var issues []int
 	seen := map[int]bool{}
-	for _, a := range flags.Args() {
+	for _, a := range args {
 		n, err := strconv.Atoi(a)
 		switch {
-		case err != nil && strings.HasPrefix(a, "-"):
-			// The flag package stops at the first number.
-			fmt.Fprintf(stderr, "bot-sessions start: put %s before the numbers\n%s\n", a, startUsage)
-			return 2
 		case err != nil || n < 1:
 			fmt.Fprintf(stderr, "bot-sessions start: %q is not an issue or pull request number\n", a)
 			return 2
@@ -151,7 +141,7 @@ func startRoot() (string, Config, error) {
 
 // startAll starts every issue that bot-sessions status lists under "Ready
 // now". It skips an issue with a recorded session, including a plan session
-// that start N would replace, because -all only opens new sessions. It asks
+// that start N would replace, because --all only opens new sessions. It asks
 // before it opens more than askAbove sessions, unless yes is set.
 func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) error {
 	// The config check comes first, so a missing config fails before any
@@ -555,7 +545,7 @@ func claudeArgs(s session) []string {
 // sessionArgs runs Claude Code through the session wrapper, which records
 // the session and cleans up after it.
 func sessionArgs(self string, s session) []string {
-	return append([]string{self, "session", "-issue", strconv.Itoa(s.issue), "-mode", s.mode, "--"}, claudeArgs(s)...)
+	return append([]string{self, "session", "--issue", strconv.Itoa(s.issue), "--mode", s.mode, "--"}, claudeArgs(s)...)
 }
 
 // wtWindow names the Windows Terminal window that holds every tab, so a new
