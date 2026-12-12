@@ -59,6 +59,7 @@ func withoutRepo(t *testing.T, out string) string {
 func TestDoctorHooksCheck(t *testing.T) {
 	for _, tc := range []struct{ name, settings, want string }{
 		{"stale", `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "bot-sessions guard"}]}]}}`, "fail hooks: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions sync\n"},
+		{"invalid", `{"hooks": {"PreToolUse": [{"hooks": [{"command": "bot-sessions guard"}`, "fail hooks: .claude/settings.json: unexpected EOF; fix the file in <repo>\n     -> bot-sessions sync\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := newRepo(t)

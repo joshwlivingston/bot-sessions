@@ -215,7 +215,9 @@ func hasManagedHooks(root string) bool {
 		Hooks map[string]any `json:"hooks"`
 	}
 	if json.Unmarshal(data, &settings) != nil {
-		return false
+		// A broken file that names the hooks still marks an adopted
+		// repository, so doctor reports the parse error.
+		return managedCall.Match(data)
 	}
 	for _, groups := range settings.Hooks {
 		gs, _ := groups.([]any)
