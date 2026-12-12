@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -104,6 +105,39 @@ func TestCompleteWritesNothingToStderr(t *testing.T) {
 			}
 			if !strings.HasSuffix(out, ":4\n") {
 				t.Errorf("stdout lacks the directive line :4:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestCompleteFlagErrorWritesNothingToStderr(t *testing.T) {
+	for _, cmd := range []string{"__complete", "__completeNoDesc"} {
+		t.Run(cmd, func(t *testing.T) {
+			f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			saved := os.Stderr
+			os.Stderr = f
+			t.Cleanup(func() { os.Stderr = saved })
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{cmd, "start", "-version", ""}, &stdout, &stderr); code != 0 {
+				t.Fatalf("exit code = %d", code)
+			}
+			os.Stderr = saved
+			if stderr.Len() != 0 {
+				t.Errorf("stderr = %q, want empty", stderr.String())
+			}
+			written, err := os.ReadFile(f.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(written) != 0 {
+				t.Errorf("os.Stderr got %q, want empty", written)
+			}
+			if out := stdout.String(); !strings.HasSuffix(out, ":0\n") {
+				t.Errorf("stdout lacks the directive line :0:\n%s", out)
 			}
 		})
 	}
