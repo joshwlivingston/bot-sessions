@@ -63,18 +63,26 @@ func TestSyncKeepsCRLFAndBOM(t *testing.T) {
 }
 
 func TestSyncRemovesBlockWithoutLocalSections(t *testing.T) {
-	dir := newRepo(t)
-	path := filepath.Join(dir, agentsFile)
-	writeFile(t, path, oldBlock("# Shared rules\n\n## Writing style\n\n- concise\n", "v0.1.0")+"\n## This project\n")
-	code, out, errOut := runSyncCmd(t)
-	if code != 0 {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
-	}
-	if !strings.HasPrefix(out, "removed the shared rules from AGENTS.md\n") {
-		t.Errorf("output = %q", out)
-	}
-	if got, want := readFile(t, path), "## This project\n"; got != want {
-		t.Errorf("AGENTS.md = %q, want %q", got, want)
+	block := oldBlock("# Shared rules\n\n## Writing style\n\n- concise\n", "v0.1.0")
+	for name, tt := range map[string]struct{ before, want string }{
+		"at the start": {"", "## This project\n"},
+		"after notes":  {"notes\n", "notes\n\n## This project\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := newRepo(t)
+			path := filepath.Join(dir, agentsFile)
+			writeFile(t, path, tt.before+block+"\n## This project\n")
+			code, out, errOut := runSyncCmd(t)
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, errOut)
+			}
+			if !strings.HasPrefix(out, "removed the shared rules from AGENTS.md\n") {
+				t.Errorf("output = %q", out)
+			}
+			if got := readFile(t, path); got != tt.want {
+				t.Errorf("AGENTS.md = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

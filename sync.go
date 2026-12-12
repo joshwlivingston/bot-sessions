@@ -108,7 +108,7 @@ func removeRulesBlock(root string) (string, error) {
 		kept = strings.ReplaceAll(kept, "\n", "\r\n")
 	}
 	after := text[span.End:]
-	if kept == "" {
+	if kept == "" && span.Start == 0 {
 		// The blank line that followed the block would start the file.
 		after = strings.TrimPrefix(strings.TrimPrefix(after, "\n"), "\r\n")
 	}
