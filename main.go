@@ -70,6 +70,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions: %s comes before the command; name the command first\n%s", args[0], root.UsageString())
 		return 2
 	}
+	// Windows PowerShell 5.1 shows a completion request's stderr on the
+	// console, and Cobra writes a debug line there.
+	if len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd) {
+		root.SetErr(io.Discard)
+	}
 	// Cobra reads os.Args when the arguments are nil.
 	root.SetArgs(append([]string{}, args...))
 	root.SetFlagErrorFunc(flagError(args))
