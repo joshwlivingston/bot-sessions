@@ -65,8 +65,11 @@ func TestSyncKeepsCRLFAndBOM(t *testing.T) {
 func TestSyncRemovesBlockWithoutLocalSections(t *testing.T) {
 	block := oldBlock("# Shared rules\n\n## Writing style\n\n- concise\n", "v0.1.0")
 	for name, tt := range map[string]struct{ before, want string }{
-		"at the start": {"", "## This project\n"},
-		"after notes":  {"notes\n", "notes\n\n## This project\n"},
+		"at the start":            {"", "## This project\n"},
+		"after a bom":             {"\xEF\xBB\xBF", "\xEF\xBB\xBF## This project\n"},
+		"after notes":             {"notes\n", "notes\n\n## This project\n"},
+		"after a blank line":      {"notes\n\n", "notes\n\n## This project\n"},
+		"after a crlf blank line": {"notes\r\n\r\n", "notes\r\n\r\n## This project\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := newRepo(t)
