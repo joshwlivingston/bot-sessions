@@ -102,6 +102,22 @@ func TestRenderSection(t *testing.T) {
 	assertGolden(t, "section", renderSection("v0.2.0", "https://github.com/o/r", issues))
 }
 
+func TestFeaturesOnly(t *testing.T) {
+	issues := []issue{
+		{Number: 1, Labels: []string{"feat"}},
+		{Number: 2, Labels: []string{"bug"}},
+		{Number: 3, Labels: []string{"feat", "breaking"}},
+		{Number: 4, Labels: []string{"bug", "breaking"}},
+	}
+	var got []int
+	for _, is := range featuresOnly(issues) {
+		got = append(got, is.Number)
+	}
+	if want := []int{1, 3}; !reflect.DeepEqual(got, want) {
+		t.Errorf("featuresOnly kept %v, want %v", got, want)
+	}
+}
+
 const older = "# Changelog\n\n## v0.1.0\n\n### Features\n\n- First ([#1](https://github.com/o/r/issues/1)).\n"
 
 func TestInsertSection(t *testing.T) {

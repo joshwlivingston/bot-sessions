@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -288,12 +289,14 @@ func groupOf(is issue) string {
 	return otherHeading
 }
 
-// featuresOnly keeps the issues grouped under Features. A first release
-// lists only features, because its fixes repair code that was never released.
+// featuresOnly keeps the issues labeled feat. A first release lists only
+// features, because its fixes repair code that was never released. It checks
+// the label instead of groupOf, which files a breaking feature under
+// "Breaking changes".
 func featuresOnly(issues []issue) []issue {
 	var kept []issue
 	for _, is := range issues {
-		if groupOf(is) == "Features" {
+		if slices.Contains(is.Labels, "feat") {
 			kept = append(kept, is)
 		}
 	}
