@@ -97,8 +97,25 @@ func TestRenderSection(t *testing.T) {
 		{Number: 92, Title: "Start a session for every ready issue", Labels: []string{"feat"}},
 		{Number: 60, Title: "An unlabeled issue"},
 		{Number: 61, Title: "A wontfix issue", Labels: []string{"wontfix"}},
+		{Number: 233, Title: "Run bot-sessions commands on Cobra", Labels: []string{"feat", "breaking"}},
 	}
 	assertGolden(t, "section", renderSection("v0.2.0", "https://github.com/o/r", issues))
+}
+
+func TestFeaturesOnly(t *testing.T) {
+	issues := []issue{
+		{Number: 1, Labels: []string{"feat"}},
+		{Number: 2, Labels: []string{"bug"}},
+		{Number: 3, Labels: []string{"feat", "breaking"}},
+		{Number: 4, Labels: []string{"bug", "breaking"}},
+	}
+	var got []string
+	for _, is := range featuresOnly(issues) {
+		got = append(got, fmt.Sprintf("#%d %s", is.Number, groupOf(is)))
+	}
+	if want := []string{"#1 Features", "#3 Features"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("featuresOnly kept %q, want %q", got, want)
+	}
 }
 
 const older = "# Changelog\n\n## v0.1.0\n\n### Features\n\n- First ([#1](https://github.com/o/r/issues/1)).\n"

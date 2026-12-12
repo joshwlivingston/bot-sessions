@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -263,6 +264,7 @@ func parseClosingIssues(out []byte) (string, []issue, error) {
 
 // groups maps labels to headings, in the order the headings appear.
 var groups = []struct{ label, heading string }{
+	{"breaking", "Breaking changes"},
 	{"feat", "Features"},
 	{"bug", "Fixes"},
 	{"docs", "Documentation"},
@@ -287,12 +289,15 @@ func groupOf(is issue) string {
 	return otherHeading
 }
 
-// featuresOnly keeps the issues grouped under Features. A first release
-// lists only features, because its fixes repair code that was never released.
+// featuresOnly keeps the issues labeled feat, with feat as their only label.
+// A first release lists only features, because its fixes repair code that was
+// never released. Its features break nothing either, so none of them belongs
+// under "Breaking changes".
 func featuresOnly(issues []issue) []issue {
 	var kept []issue
 	for _, is := range issues {
-		if groupOf(is) == "Features" {
+		if slices.Contains(is.Labels, "feat") {
+			is.Labels = []string{"feat"}
 			kept = append(kept, is)
 		}
 	}
