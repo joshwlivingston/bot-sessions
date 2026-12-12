@@ -42,4 +42,6 @@ Commands live in `package main`. Code that wraps one external program or forms i
 
 Only the release pull request changes `CHANGELOG.md`. Feature branches leave it as it is.
 
+An issue whose change breaks a command line people already use gets the `breaking` label next to its type label. `changelog cut` lists it under "Breaking changes", before every other heading.
+
 To cut a release, run `/release <tag>` in Claude Code. The [release skill](.claude/skills/release/SKILL.md) lists every step.
