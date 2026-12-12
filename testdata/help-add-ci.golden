@@ -1,7 +1,0 @@
-add a GitHub Actions workflow that runs bot-sessions check
-
-Usage:
-  bot-sessions add-ci
-
-Flags:
-  -h, --help   help for add-ci

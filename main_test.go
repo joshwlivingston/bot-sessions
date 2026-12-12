@@ -86,6 +86,29 @@ func TestCompletion(t *testing.T) {
 	}
 }
 
+func TestCompleteWritesNothingToStderr(t *testing.T) {
+	for _, cmd := range []string{"__complete", "__completeNoDesc"} {
+		t.Run(cmd, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{cmd, "st"}, &stdout, &stderr); code != 0 {
+				t.Fatalf("exit code = %d", code)
+			}
+			if stderr.Len() != 0 {
+				t.Errorf("stderr = %q, want empty", stderr.String())
+			}
+			out := stdout.String()
+			for _, want := range []string{"start", "status"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("stdout lacks %s:\n%s", want, out)
+				}
+			}
+			if !strings.HasSuffix(out, ":4\n") {
+				t.Errorf("stdout lacks the directive line :4:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestRunUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"x"}, &stdout, &stderr); code != 2 {

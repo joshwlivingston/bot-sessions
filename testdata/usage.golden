@@ -4,9 +4,6 @@ Usage:
   bot-sessions [command]
 
 Available Commands:
-  add-ci      add a GitHub Actions workflow that runs bot-sessions check
-  add-hook    add bot-sessions check to the repository's pre-commit hook
-  check       check the plan paths and the rules block in AGENTS.md
   completion  Generate the autocompletion script for the specified shell
   continue    open an execute session for each plan session whose plan is saved, or for every one with --all
   doctor      check the tools and repository setup that bot-sessions needs, and how to fix them
@@ -15,10 +12,11 @@ Available Commands:
   init        adopt the current Git repository
   issue       file an issue with its labels, blockers and parent
   prune       close the sessions of closed issues and remove their worktrees
+  rules       print one part of the shared rules, filled in for the current repository
   sessions    show each session that start opened, its issue's state and its process
   start       open a plan or execute session for each issue, or for the issues a pull request closes
   status      show which open issues are executing, ready or blocked
-  sync        update the shared rules and the GitHub check
+  sync        update the hooks in .claude/settings.json and remove the rules block and checks that older versions wrote
 
 Flags:
   -h, --help      help for bot-sessions

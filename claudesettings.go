@@ -13,7 +13,7 @@ import (
 )
 
 // claudeSettingsFile is Claude Code's project settings file, which holds the
-// GitHub check.
+// guard and SessionStart hooks.
 const claudeSettingsFile = ".claude/settings.json"
 
 // repoGuardCommand runs guard when bot-sessions is on the PATH. Without it,
@@ -37,25 +37,45 @@ func managedSettings(command string) map[string]any {
 	}
 }
 
-// isGuardHandler reports whether a hook handler runs bot-sessions guard, in
-// any version of the command.
-func isGuardHandler(h any) bool {
+// repoRulesCommand prints part n of the shared rules when bot-sessions is
+// on the PATH.
+func repoRulesCommand(n int) string {
+	return fmt.Sprintf("if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules %d; fi", n)
+}
+
+// repoSettings returns the hooks that init and sync write into the
+// repository's settings: the guard hooks and one SessionStart hook per part
+// of the shared rules. The SessionStart group has no matcher, so the rules
+// come back after /compact as well.
+func repoSettings() map[string]any {
+	settings := managedSettings(repoGuardCommand)
+	var handlers []any
+	for i := range ruleParts() {
+		handlers = append(handlers, map[string]any{"type": "command", "command": repoRulesCommand(i + 1), "shell": "bash"})
+	}
+	settings["hooks"].(map[string]any)["SessionStart"] = []any{map[string]any{"hooks": handlers}}
+	return settings
+}
+
+// isManagedHandler reports whether a hook handler runs bot-sessions guard
+// or bot-sessions rules, in any version of the command.
+func isManagedHandler(h any) bool {
 	m, ok := h.(map[string]any)
 	if !ok {
 		return false
 	}
 	c, _ := m["command"].(string)
-	return guardCall.MatchString(c)
+	return managedCall.MatchString(c)
 }
 
-// guardCall matches bot-sessions guard, with bot-sessions named by any path
-// and quoted or bare.
-var guardCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+guard\b`)
+// managedCall matches bot-sessions guard and bot-sessions rules, with
+// bot-sessions named by any path and quoted or bare.
+var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard|rules)\b`)
 
-// mergeClaudeSettings replaces the guard hooks in old, the
+// mergeClaudeSettings replaces the hooks from repoSettings in old, the
 // settings file's text, with the current ones and keeps everything else.
 // Empty old starts a new file. changed is false when old already holds the
-// current check.
+// current hooks.
 func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
 	settings := map[string]any{}
 	if len(bytes.TrimSpace(old)) > 0 {
@@ -72,7 +92,7 @@ func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	managed := managedSettings(repoGuardCommand)
+	managed := repoSettings()
 
 	hooks, err := object(settings, "hooks")
 	if err != nil {
@@ -93,7 +113,7 @@ func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
 			hs, _ := gm["hooks"].([]any)
 			var keptHandlers []any
 			for _, h := range hs {
-				if !isGuardHandler(h) {
+				if !isManagedHandler(h) {
 					keptHandlers = append(keptHandlers, h)
 				}
 			}
@@ -164,8 +184,8 @@ func sameJSON(a, b []byte) bool {
 	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
-// claudeSettingsWrite returns the write that adds the GitHub check to root's
-// .claude/settings.json, or nil when the file already holds it.
+// claudeSettingsWrite returns the write that adds the bot-sessions hooks to
+// root's .claude/settings.json, or nil when the file already holds them.
 func claudeSettingsWrite(root string) (*fileWrite, error) {
 	old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(claudeSettingsFile)))
 	exists := err == nil
@@ -179,5 +199,5 @@ func claudeSettingsWrite(root string) (*fileWrite, error) {
 	if exists && !changed {
 		return nil, nil
 	}
-	return &fileWrite{name: claudeSettingsFile, data: data, create: !exists, verb: "added the GitHub check to"}, nil
+	return &fileWrite{name: claudeSettingsFile, data: data, create: !exists, verb: "added the bot-sessions hooks to"}, nil
 }

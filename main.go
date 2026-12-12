@@ -38,9 +38,6 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	// for an unknown command would leave it out.
 	root.InitDefaultHelpFlag()
 	root.AddCommand(
-		newAddCICmd(),
-		newAddHookCmd(),
-		newCheckCmd(),
 		newContinueCmd(),
 		newDoctorCmd(),
 		newEndCmd(),
@@ -50,6 +47,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newIssueCmd(),
 		newPruneCmd(),
 		newReviewGateCmd(),
+		newRulesCmd(),
 		newSessionCmd(),
 		newSessionsCmd(),
 		newStartCmd(),
@@ -71,6 +69,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 1 && strings.HasPrefix(args[0], "-") {
 		fmt.Fprintf(stderr, "bot-sessions: %s comes before the command; name the command first\n%s", args[0], root.UsageString())
 		return 2
+	}
+	// Windows PowerShell 5.1 shows a completion request's stderr on the
+	// console, and Cobra writes a debug line there.
+	if len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd) {
+		root.SetErr(io.Discard)
 	}
 	// pflag reads a long flag with one dash, such as -mode plan, as short
 	// flags without an error when the first letter takes a value.
