@@ -201,6 +201,23 @@ func TestDraftSessionPassesThePromptLast(t *testing.T) {
 	}
 }
 
+func TestDraftSessionKeepsThePromptWhenClaudeFailsToStart(t *testing.T) {
+	t.Chdir(startedSession(t))
+	old := stdin
+	t.Cleanup(func() { stdin = old })
+	stdin = strings.NewReader("\n")
+	file := filepath.Join(t.TempDir(), "draft-1.md")
+	writeFile(t, file, "the message")
+	var stdout, stderr strings.Builder
+	argv := []string{"session", "--mode", "draft", "--prompt-file", file, "--", filepath.Join(t.TempDir(), "missing-claude")}
+	if code := run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "; the first prompt stays in "+file+"\n") {
+		t.Errorf("exit code = %d, stderr = %q, want the prompt file named", code, stderr.String())
+	}
+	if got := readFile(t, file); got != "the message" {
+		t.Errorf("prompt file = %q, want it kept", got)
+	}
+}
+
 func TestDraftSessionRunsGuardAndRulesWithoutReviewGate(t *testing.T) {
 	args, _, _ := draftSession(t, "p")
 	if len(args) != 6 || args[0] != "--settings" {

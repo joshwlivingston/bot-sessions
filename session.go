@@ -51,9 +51,9 @@ type sessionOptions struct {
 // change it, so guard trusts it.
 const modeEnv = "BOT_SESSIONS_MODE"
 
-// runSession is the program in each tab that start opens. It records its
-// own PID and Claude Code's, waits for Claude Code to exit and cleans up. It
-// exits with status 0 so the terminal closes the tab.
+// runSession is the program in each tab that start or issue draft opens. It
+// records its own PID and Claude Code's, waits for Claude Code to exit and
+// cleans up. It exits with status 0 so the terminal closes the tab.
 func runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) int {
 	valid := opts.issue >= 1 && opts.promptFile == ""
 	if opts.mode == "draft" {
@@ -76,7 +76,6 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 		if err != nil {
 			return err
 		}
-		os.Remove(opts.promptFile)
 		argv = append(argv, string(prompt))
 	}
 	worktree, err := os.Getwd()
@@ -110,7 +109,15 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	cmd.Env = append(os.Environ(), modeEnv+"="+opts.mode)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
+		if opts.promptFile != "" {
+			err = fmt.Errorf("%v; the first prompt stays in %s", err, opts.promptFile)
+		}
 		return err
+	}
+	// The file stays until Claude Code starts, so a failed start keeps the
+	// message.
+	if opts.promptFile != "" {
+		os.Remove(opts.promptFile)
 	}
 	rec := sessionRecord{
 		Issue:      opts.issue,
