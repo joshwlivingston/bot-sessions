@@ -155,8 +155,18 @@ func reportMissing(stderr io.Writer, items []*item, numbers []int) bool {
 	return len(missing) == 0
 }
 
-// clearScreen moves the cursor home and clears the terminal.
-const clearScreen = "\x1b[H\x1b[2J"
+// clearScreen moves the cursor home and clears to the end of the screen.
+// Clearing the whole screen with 2J pushes the old frame into the scrollback
+// on some terminals.
+const clearScreen = "\x1b[H\x1b[J"
+
+// The watch draws on the alternate screen, which lacks a scrollback, and old
+// frames never pile up above the view. Leaving it brings back the shell prompt
+// and the output from before the watch.
+const (
+	enterAltScreen = "\x1b[?1049h"
+	leaveAltScreen = "\x1b[?1049l"
+)
 
 // now lets tests fix the clock.
 var now = time.Now
@@ -215,6 +225,12 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 			fmt.Fprintf(&frame, "\n%s\n", note)
 		}
 		stdout.Write(frame.Bytes())
+	}
+	// Errors from the first refresh are written before the switch, on the
+	// main screen, and stay readable after the command exits.
+	if terminal {
+		fmt.Fprint(stdout, enterAltScreen)
+		defer fmt.Fprint(stdout, leaveAltScreen)
 	}
 	draw("")
 	for wait() {
