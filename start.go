@@ -32,7 +32,7 @@ func newStartCmd() *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVarP(&opts.mode, "mode", "m", "", "start every issue in this mode: plan or execute")
 	flags.BoolVarP(&opts.all, "all", "a", false, "start every issue that bot-sessions status lists under \"Ready now\"")
-	flags.BoolVarP(&opts.yes, "yes", "y", false, fmt.Sprintf("with --all, start more than %d sessions without asking", askAbove))
+	flags.BoolVarP(&opts.yes, "yes", "y", false, fmt.Sprintf("with --all, start more than %d sessions without asking, and skip the opt-in question", askAbove))
 	return cmd
 }
 
