@@ -495,3 +495,42 @@ func TestPruneNamesLockedLeftoverFolder(t *testing.T) {
 		t.Errorf("released: recorded issues = %v, want none", got)
 	}
 }
+
+func TestPruneClosesEndedDraftSessions(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	for range 2 {
+		if code, _, stderr := runIssueDraftCode("x"); code != 0 {
+			t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+		}
+	}
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	drafts := filepath.Dir(worktreeOf(t, 14))
+	running, _ := startHelper(t, "sleep")
+	setWrapper(t, filepath.Join(drafts, "draft-1"), running, time.Now())
+	setWrapper(t, filepath.Join(drafts, "draft-2"), 0, time.Now().Add(-time.Hour))
+	setWrapper(t, worktreeOf(t, 14), running, time.Now())
+	var asked [][]int
+	old := fetchIssueStates
+	t.Cleanup(func() { fetchIssueStates = old })
+	fetchIssueStates = func(_, _ string, numbers []int) (map[int]string, error) {
+		asked = append(asked, numbers)
+		return map[int]string{14: "OPEN"}, nil
+	}
+
+	code, stdout, stderr := runPruneCode(t)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "closing the draft session for draft-2: its process ended\nremoved " + filepath.Join(drafts, "draft-2") + "\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if !slices.EqualFunc(asked, [][]int{{14}}, slices.Equal) {
+		t.Errorf("states asked for %v, want only [[14]]", asked)
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 2 {
+		t.Errorf("records = %+v, %v, want draft-1 and #14", records, err)
+	}
+}

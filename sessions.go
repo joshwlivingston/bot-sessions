@@ -29,6 +29,15 @@ type sessionRecord struct {
 	ClosingStarted time.Time `json:"closingStarted,omitzero"`
 }
 
+// label names the session's issue as #N, or a draft session by its
+// worktree's folder, such as draft-1.
+func (r sessionRecord) label() string {
+	if r.Mode == "draft" {
+		return filepath.Base(r.Worktree)
+	}
+	return fmt.Sprintf("#%d", r.Issue)
+}
+
 // closing reports whether a running process is cleaning up the session.
 func (r sessionRecord) closing() bool {
 	return r.ClosingPID != 0 && processAlive(r.ClosingPID, r.ClosingStarted)

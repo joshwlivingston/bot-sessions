@@ -75,6 +75,8 @@ type session struct {
 	prompt  string
 	// dir is the session's worktree.
 	dir string
+	// promptFile holds a draft session's first prompt, in place of prompt.
+	promptFile string
 }
 
 func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
@@ -195,7 +197,7 @@ func startNumbers(numbers []int, mode string, stdout io.Writer) error {
 	return start(issues, mode, stdout)
 }
 
-func start(issues []int, mode string, stdout io.Writer) (err error) {
+func start(issues []int, mode string, stdout io.Writer) error {
 	root, err := startRoot()
 	if err != nil {
 		return err
@@ -241,8 +243,20 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 	if err := closePlanSessions(root, plans, stdout); err != nil {
 		return err
 	}
+	return launch(root, self, base, sessions, stdout)
+}
+
+// launch creates each session's worktree from base and opens its tab or
+// window. When a tab fails to open, it removes the worktrees and prompt
+// files of the sessions that never opened.
+func launch(root, self, base string, sessions []session, stdout io.Writer) (err error) {
 	created, launched := 0, 0
 	defer func() {
+		for _, s := range sessions[launched:] {
+			if s.promptFile != "" {
+				os.Remove(s.promptFile)
+			}
+		}
 		// A worktree whose tab never opened would block the next start.
 		for _, s := range sessions[launched:created] {
 			// closeSession says why a worktree stays.
@@ -274,7 +288,11 @@ func start(issues []int, mode string, stdout io.Writer) (err error) {
 			return fmt.Errorf("%s: %v", argv[0], err)
 		}
 		launched++
-		fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].name, sessions[i].prompt)
+		if sessions[i].prompt == "" {
+			fmt.Fprintf(stdout, "started %s\n", sessions[i].name)
+		} else {
+			fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].name, sessions[i].prompt)
+		}
 	}
 	if detached {
 		fmt.Fprintf(stdout, "to see the sessions, run: tmux attach -t %s\n", tmuxSession)
@@ -525,13 +543,21 @@ func sessionDir(root string, n int) string {
 // claudeArgs uses --remote-control=name because the flag's value is optional
 // and would otherwise take the prompt.
 func claudeArgs(s session) []string {
-	return []string{"claude", "--remote-control=" + s.name, "--name", s.name, s.prompt}
+	argv := []string{"claude", "--remote-control=" + s.name, "--name", s.name}
+	if s.prompt != "" {
+		argv = append(argv, s.prompt)
+	}
+	return argv
 }
 
 // sessionArgs runs Claude Code through the session wrapper, which records
 // the session and cleans up after it.
 func sessionArgs(self string, s session) []string {
-	return append([]string{self, "session", "--issue", strconv.Itoa(s.issue), "--mode", s.mode, "--"}, claudeArgs(s)...)
+	argv := []string{self, "session", "--issue", strconv.Itoa(s.issue), "--mode", s.mode, "--"}
+	if s.promptFile != "" {
+		argv = []string{self, "session", "--mode", s.mode, "--prompt-file", s.promptFile, "--"}
+	}
+	return append(argv, claudeArgs(s)...)
 }
 
 // wtWindow names the Windows Terminal window that holds every tab, so a new

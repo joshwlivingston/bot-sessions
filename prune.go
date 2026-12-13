@@ -68,7 +68,7 @@ func prune(stdout io.Writer) error {
 			continue
 		}
 		pruned = true
-		fmt.Fprintf(stdout, "closing the %s session for #%d: %s\n", r.Mode, r.Issue, reason)
+		fmt.Fprintf(stdout, "closing the %s session for %s: %s\n", r.Mode, r.label(), reason)
 		if _, err := closeSession(root, r, true, confirm, stdout); err != nil {
 			errs = append(errs, err)
 		}
@@ -85,7 +85,8 @@ func issueStates(root string, records []sessionRecord) (map[int]string, error) {
 	var numbers []int
 	seen := map[int]bool{}
 	for _, r := range records {
-		if !seen[r.Issue] {
+		// A draft session's record has issue 0.
+		if r.Issue >= 1 && !seen[r.Issue] {
 			seen[r.Issue] = true
 			numbers = append(numbers, r.Issue)
 		}

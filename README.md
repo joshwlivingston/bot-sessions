@@ -28,7 +28,13 @@ bot-sessions doctor
 
 ### 3. File an issue
 
-Open Claude Code in the repository and describe the change. The agent drafts an issue. After you approve it in the permission prompt, the agent files it with `bot-sessions issue create`.
+Describe the change:
+
+```sh
+bot-sessions issue draft "The README skips the install step."
+```
+
+For a longer description, write it to a file and run `bot-sessions issue draft --file <path>`. A Claude Code session opens in a new tab and drafts the issue. After you approve it in the permission prompt, the session files it with `bot-sessions issue create`.
 
 ### 4. Plan the issue
 
