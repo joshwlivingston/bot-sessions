@@ -97,7 +97,7 @@ func runIssueDraft(file string, args []string, stdout, stderr io.Writer) int {
 
 // draftPrompt is a draft session's first prompt.
 func draftPrompt(message string) string {
-	return "draft an issue. Search existing issues for one that covers the message. Show the draft, then file it with `bot-sessions issue create`. Stop after filing it, without planning or starting the issue.\n\nMessage:\n\n" + message
+	return "draft an issue\n\nMessage:\n\n" + message
 }
 
 // draftsFolder holds the prompt files, in the Git common directory's
