@@ -1434,8 +1434,12 @@ type screenLog struct {
 }
 
 func newScreenLog() *screenLog {
+	return newScreenLogWidth(0)
+}
+
+func newScreenLogWidth(width int) *screenLog {
 	l := &screenLog{}
-	l.scr = &screen{w: &l.buf, height: func() int { return 6 }}
+	l.scr = &screen{w: &l.buf, width: func() int { return width }, height: func() int { return 6 }}
 	l.scr.enter()
 	l.buf.Reset()
 	return l
@@ -1485,8 +1489,44 @@ func TestScreenRefreshKeepsPosition(t *testing.T) {
 	l.scr.scroll(keys.Down)
 	l.buf.Reset()
 	l.scr.show(strings.ReplaceAll(numberedLines(12), "line", "row"))
-	if got, want := l.buf.String(), clearScreen+"row 3\nrow 4\nrow 5\nrow 6\nrow 7\n"; got != want {
+	if got, want := l.buf.String(), clearScreen+"row 3\nrow 4\nrow 5\nrow 6\nrow 7"; got != want {
 		t.Errorf("redraw = %q, want %q", got, want)
+	}
+}
+
+func TestScreenWrapsWideLines(t *testing.T) {
+	l := newScreenLogWidth(10)
+	l.step("show a 25-character line", func() { l.scr.show("first\n" + strings.Repeat("abcde", 5) + "\nlast 1\nlast 2\nlast 3\n") })
+	l.keys(keys.End, keys.Up)
+	assertGolden(t, "screen-wrap", l.log.String())
+}
+
+func TestStatusWatchScrollRedraws(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t, issue(1), issue(2), issue(3), issue(4)))
+	setWatchClock(t, 0)
+	oldHeight := termHeight
+	termHeight = func(io.Writer) int { return 4 }
+	t.Cleanup(func() { termHeight = oldHeight })
+	ks := make(chan keys.Key)
+	setWatchKeys(t, ks, func() {})
+	var stdout bytes.Buffer
+	sleep = func(ctx context.Context, d time.Duration) bool {
+		ks <- keys.Down
+		ks <- keys.Quit
+		<-ctx.Done()
+		return false
+	}
+	if code := watchStatus(context.Background(), &stdout, io.Discard, 30*time.Second, statusFilter{}); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	header := "Updated 15:04:05. Refreshes every 30s. Scroll with the arrow keys. Press q to stop."
+	want := spun + enterAltScreen + wheelOn +
+		clearScreen + header + "\n\nReady now" +
+		clearScreen + "\nReady now\n  #1  unplanned  Issue 1" +
+		wheelOff + leaveAltScreen
+	if got := stdout.String(); got != want {
+		t.Errorf("output = %q, want %q", got, want)
 	}
 }
 
@@ -1507,12 +1547,12 @@ func TestStatusWatchQuit(t *testing.T) {
 	if code := watchStatus(context.Background(), &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	want := spun + enterAltScreen + clearScreen + "Updated 15:04:05. Refreshes every 30s. Scroll with the arrow keys. Press q to stop.\n\n" +
-		"Ready now\n  #1  unplanned  Issue 1\n" + leaveAltScreen
+	want := spun + enterAltScreen + wheelOn + clearScreen + "Updated 15:04:05. Refreshes every 30s. Scroll with the arrow keys. Press q to stop.\n\n" +
+		"Ready now\n  #1  unplanned  Issue 1\n" + wheelOff + leaveAltScreen
 	if got := stdout.String(); got != want {
 		t.Errorf("output = %q, want %q", got, want)
 	}
-	if want := strings.TrimSuffix(want, leaveAltScreen); atRestore != want {
+	if want := strings.TrimSuffix(want, wheelOff+leaveAltScreen); atRestore != want {
 		t.Errorf("output at restore = %q, want %q", atRestore, want)
 	}
 }
