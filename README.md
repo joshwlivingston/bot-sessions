@@ -28,7 +28,7 @@ bot-sessions doctor
 
 ### 3. File an issue
 
-Open Claude Code in the repository and describe the change. The agent drafts an issue and files it after you approve it.
+Open Claude Code in the repository and describe the change. The agent drafts an issue. After you approve it in the permission prompt, the agent files it with `bot-sessions issue create`.
 
 ### 4. Plan the issue
 

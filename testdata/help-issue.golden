@@ -1,13 +1,13 @@
-file an issue with its labels, blockers and parent
+file issues
 
 Usage:
-  bot-sessions issue --title TITLE --body-file FILE [--repo OWNER/REPO] [--label LABEL]... [--blocked-by N]... [--parent N]
+  bot-sessions issue
+  bot-sessions issue [command]
+
+Available Commands:
+  create      file an issue with its labels, blockers and parent
 
 Flags:
-      --blocked-by issue    an open issue that blocks this one, as a number or owner/repo#number; repeat it for more
-  -F, --body-file string    the file that holds the issue's body
-  -h, --help                help for issue
-  -l, --label stringArray   a label to add; repeat it for more
-      --parent string       the number of the parent issue
-  -R, --repo string         the repository as owner/repo; gh picks it from the folder when it is left out
-  -t, --title string        the issue's title
+  -h, --help   help for issue
+
+Use "bot-sessions issue [command] --help" for more information about a command.

@@ -1,4 +1,4 @@
-Action: bot-sessions issue
+Action: bot-sessions issue create
 Repository: o/r
 Title: Fix the thing
 Labels: bug, docs
@@ -6,5 +6,5 @@ Body (from body.md):
 Line one.
 
 - item
-Blocked by: #84
+Blocked by: #84, a/b#12
 Parent: #135

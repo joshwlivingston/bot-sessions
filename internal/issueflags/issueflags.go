@@ -1,4 +1,4 @@
-// Package issueflags parses the flags of bot-sessions issue.
+// Package issueflags parses the flags of bot-sessions issue create.
 package issueflags
 
 import (
@@ -12,7 +12,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// Request is what bot-sessions issue files. The guard reads the same
+// Request is what bot-sessions issue create files. The guard reads the same
 // flags to show it in the permission prompt.
 type Request struct {
 	Repo     string
@@ -69,20 +69,20 @@ func (l *targetList) Set(v string) error {
 
 func (l *targetList) Type() string { return "issue" }
 
-// NewFlagSet returns bot-sessions issue's flags, which fill req.
+// NewFlagSet returns bot-sessions issue create's flags, which fill req.
 func NewFlagSet(req *Request) *pflag.FlagSet {
-	flags := pflag.NewFlagSet("bot-sessions issue", pflag.ContinueOnError)
+	flags := pflag.NewFlagSet("bot-sessions issue create", pflag.ContinueOnError)
 	flags.StringVarP(&req.Repo, "repo", "R", "", "the repository as owner/repo; gh picks it from the folder when it is left out")
 	flags.StringVarP(&req.Title, "title", "t", "", "the issue's title")
 	flags.StringVarP(&req.BodyFile, "body-file", "F", "", "the file that holds the issue's body")
 	// A string array keeps a comma inside a label, where a slice splits it.
 	flags.StringArrayVarP(&req.Labels, "label", "l", nil, "a label to add; repeat it for more")
-	flags.Var((*targetList)(&req.Blockers), "blocked-by", "an open issue that blocks this one, as a number or owner/repo#number; repeat it for more")
-	flags.StringVar(&req.Parent, "parent", "", "the number of the parent issue")
+	flags.VarP((*targetList)(&req.Blockers), "blocked-by", "B", "an open issue that blocks this one, as a number or owner/repo#number; repeat it for more")
+	flags.StringVarP(&req.Parent, "parent", "P", "", "the number of the parent issue")
 	return flags
 }
 
-// Parse reads bot-sessions issue's arguments. It returns pflag.ErrHelp when
+// Parse reads bot-sessions issue create's arguments. It returns pflag.ErrHelp when
 // the help flag is true.
 func Parse(args []string) (Request, error) {
 	var req Request
@@ -105,7 +105,7 @@ func Parse(args []string) (Request, error) {
 }
 
 // Validate checks the request that the flags filled and the positional
-// arguments, which bot-sessions issue rejects.
+// arguments, which bot-sessions issue create rejects.
 func Validate(req *Request, args []string) error {
 	req.Parent = strings.TrimPrefix(req.Parent, "#")
 	switch {

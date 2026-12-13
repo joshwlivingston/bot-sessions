@@ -13,10 +13,30 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// newIssueCmd groups the issue commands. A flag before the subcommand would
+// let Cobra find create after it, so the parent parses nothing itself.
 func newIssueCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:                "issue",
+		Short:              "file issues",
+		DisableFlagParsing: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			for _, a := range args {
+				if a != "-h" && a != "--help" {
+					return errors.New("name a subcommand before its flags, as in bot-sessions issue create --title ...")
+				}
+			}
+			return cmd.Help()
+		},
+	}
+	cmd.AddCommand(newIssueCreateCmd())
+	return cmd
+}
+
+func newIssueCreateCmd() *cobra.Command {
 	var req issueflags.Request
 	cmd := &cobra.Command{
-		Use:         "issue --title TITLE --body-file FILE [--repo OWNER/REPO] [--label LABEL]... [--blocked-by N]... [--parent N]",
+		Use:         "create --title TITLE --body-file FILE [--repo OWNER/REPO] [--label LABEL]... [--blocked-by N]... [--parent N]",
 		Short:       "file an issue with its labels, blockers and parent",
 		Annotations: toolsAnnotation("gh"),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -53,7 +73,7 @@ var createdURL = regexp.MustCompile(`https?://\S+/issues/(\d+)\s*$`)
 // calls it makes never reach guard, so the maintainer approves the whole
 // issue in the prompt for this one command.
 func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
-	if !preflight("issue", stderr) {
+	if !preflight("issue create", stderr) {
 		return 1
 	}
 	repo := req.Repo
@@ -71,7 +91,7 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	for i, b := range req.Blockers {
 		out, err := runGh("api", endpoint(b), "--jq", ".id")
 		if err != nil {
-			fmt.Fprintf(stderr, "bot-sessions issue: blocker %s: %v\n", b, err)
+			fmt.Fprintf(stderr, "bot-sessions issue create: blocker %s: %v\n", b, err)
 			return 1
 		}
 		blockerIDs[i] = strings.TrimSpace(string(out))
@@ -79,7 +99,7 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	parent := issueflags.Target{Number: req.Parent}
 	if req.Parent != "" {
 		if _, err := runGh("api", endpoint(parent), "--jq", ".number"); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions issue: parent %s: %v\n", parent, err)
+			fmt.Fprintf(stderr, "bot-sessions issue create: parent %s: %v\n", parent, err)
 			return 1
 		}
 	}
@@ -93,19 +113,19 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	}
 	out, err := runGh(create...)
 	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions issue: gh issue create: %v\n", err)
+		fmt.Fprintf(stderr, "bot-sessions issue create: gh issue create: %v\n", err)
 		return 1
 	}
 	m := createdURL.FindStringSubmatch(strings.TrimSpace(string(out)))
 	if m == nil {
-		fmt.Fprintf(stderr, "bot-sessions issue: gh issue create printed no issue URL, so nothing was linked: %s\n", strings.TrimSpace(string(out)))
+		fmt.Fprintf(stderr, "bot-sessions issue create: gh issue create printed no issue URL, so nothing was linked: %s\n", strings.TrimSpace(string(out)))
 		return 1
 	}
 	created := issueflags.Target{Number: m[1]}
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, m[0])
 	code := 0
 	failed := func(link string, err error) {
-		fmt.Fprintf(stderr, "bot-sessions issue: created #%s, but linking %s failed: %v\n", created.Number, link, err)
+		fmt.Fprintf(stderr, "bot-sessions issue create: created #%s, but linking %s failed: %v\n", created.Number, link, err)
 		code = 1
 	}
 	for i, b := range req.Blockers {
