@@ -976,3 +976,39 @@ func TestStartSkipsOptInQuestionWhenOptedIn(t *testing.T) {
 		t.Errorf("stdout = %q, want no question", stdout)
 	}
 }
+
+func TestStartAllYesSkipsOptInQuestion(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	askOptIn = offerOptIn
+	setRepo(t, []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}, nil)
+	setStdin(t, "")
+	code, stdout, stderr := runStartCode("--yes", "--all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if strings.Contains(stdout, optInQuestion) {
+		t.Errorf("stdout = %q, want no question", stdout)
+	}
+	if settings, declined := optInState(t, dir); settings || declined {
+		t.Errorf("settings written = %v, declined = %v, want false, false", settings, declined)
+	}
+}
+
+func TestStartAllOptInQuestionGetsTheSecondAnswer(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	askOptIn = offerOptIn
+	setRepo(t, []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}, nil)
+	setStdin(t, "y\nn\n")
+	code, stdout, stderr := runStartCode("--all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if len(*argvs) != 6 || !strings.Contains(stdout, "[y/N] "+optInQuestion+"started ") {
+		t.Errorf("started %d sessions, stdout = %q, want 6 after both questions", len(*argvs), stdout)
+	}
+	if settings, declined := optInState(t, dir); settings || !declined {
+		t.Errorf("settings written = %v, declined = %v, want false, true", settings, declined)
+	}
+}

@@ -183,7 +183,7 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 			return nil
 		}
 	}
-	return start(issues, mode, stdout)
+	return start(issues, mode, !yes, stdout)
 }
 
 // startNumbers starts the issues that the numbers name.
@@ -196,10 +196,12 @@ func startNumbers(numbers []int, mode string, stdout io.Writer) error {
 	if err != nil || len(issues) == 0 {
 		return err
 	}
-	return start(issues, mode, stdout)
+	return start(issues, mode, true, stdout)
 }
 
-func start(issues []int, mode string, stdout io.Writer) error {
+// start opens a session for each issue. With ask false, as under --yes, it
+// skips the opt-in question.
+func start(issues []int, mode string, ask bool, stdout io.Writer) error {
 	root, err := startRoot()
 	if err != nil {
 		return err
@@ -227,8 +229,10 @@ func start(issues []int, mode string, stdout io.Writer) error {
 	if err := checkOutside(plans); err != nil {
 		return err
 	}
-	if err := askOptIn(root, stdout); err != nil {
-		return err
+	if ask {
+		if err := askOptIn(root, stdout); err != nil {
+			return err
+		}
 	}
 
 	if err := ensurePlanFolder(root, planDir, stdout); err != nil {
