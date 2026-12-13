@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/guard"
 	"github.com/spf13/cobra"
 )
 
@@ -46,10 +47,8 @@ type sessionOptions struct {
 	promptFile string
 }
 
-// modeEnv names the environment variable that holds the session's mode.
-// Hooks inherit Claude Code's environment, and the agent's shell can't
-// change it, so guard trusts it.
-const modeEnv = "BOT_SESSIONS_MODE"
+// modeEnv holds the session's mode, which guard reads.
+const modeEnv = guard.ModeEnv
 
 // runSession is the program in each tab that start or issue draft opens. It
 // records its own PID and Claude Code's, waits for Claude Code to exit and

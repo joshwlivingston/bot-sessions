@@ -24,6 +24,16 @@ import (
 // goos is runtime.GOOS. Tests replace it to stand in for Windows.
 var goos = runtime.GOOS
 
+// ModeEnv names the environment variable that holds the session's mode:
+// plan, execute or draft. The session wrapper sets it on Claude Code, and
+// hooks inherit Claude Code's environment, which the agent's shell can't
+// change.
+const ModeEnv = "BOT_SESSIONS_MODE"
+
+// denyCreate is guard's message when a session other than a draft session
+// tries to file an issue.
+const denyCreate = `Only a session that bot-sessions issue draft opens can file an issue. Run bot-sessions issue draft "<the finding>", or bot-sessions issue draft --file <path>, and keep working.`
+
 type guardInput struct {
 	HookEventName string          `json:"hook_event_name"`
 	ToolName      string          `json:"tool_name"`
@@ -52,11 +62,31 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	if !ok {
 		return guardAsk(in, "bot-sessions guard found no command in the tool input, so it asks.\n\nTool input:\n"+string(in.ToolInput), stdout, stderr)
 	}
-	reason := guardReason(command, in.ToolName == "PowerShell", in.Cwd)
+	reason, creates := guardReason(command, in.ToolName == "PowerShell", in.Cwd)
+	if creates && os.Getenv(ModeEnv) != "draft" {
+		return guardDeny(in, denyCreate, stdout, stderr)
+	}
 	if reason == "" {
 		return 0
 	}
 	return guardAsk(in, reason, stdout, stderr)
+}
+
+// guardDeny writes a deny as the hook's output. A skill's shell command is
+// blocked with the same reason.
+func guardDeny(in guardInput, reason string, stdout, stderr io.Writer) int {
+	if in.HookEventName == "PreSkillShellCommand" {
+		fmt.Fprintln(stderr, "bot-sessions guard blocked this command. "+reason)
+		return 2
+	}
+	json.NewEncoder(stdout).Encode(map[string]any{
+		"hookSpecificOutput": map[string]string{
+			"hookEventName":            "PreToolUse",
+			"permissionDecision":       "deny",
+			"permissionDecisionReason": reason,
+		},
+	})
+	return 0
 }
 
 func (in guardInput) command() (string, bool) {
@@ -90,9 +120,10 @@ func guardAsk(in guardInput, reason string, stdout, stderr io.Writer) int {
 }
 
 // guardReason describes each GitHub write in command, or returns "" when
-// command makes none.
-func guardReason(command string, powershell bool, cwd string) string {
-	return strings.Join(guardLine(command, powershell, cwd, 0), "\n\n")
+// command makes none. creates reports whether command files an issue.
+func guardReason(command string, powershell bool, cwd string) (reason string, creates bool) {
+	parts, creates := guardLine(command, powershell, cwd, 0)
+	return strings.Join(parts, "\n\n"), creates
 }
 
 // maxNesting limits how deep guard follows scripts inside scripts, such as
@@ -100,17 +131,17 @@ func guardReason(command string, powershell bool, cwd string) string {
 const maxNesting = 4
 
 // guardLine describes each GitHub write in command, one prompt text per
-// write.
-func guardLine(command string, powershell bool, cwd string, depth int) []string {
+// write. creates reports whether a gh issue create or a bot-sessions issue
+// create in command, or in a script it runs, files an issue.
+func guardLine(command string, powershell bool, cwd string, depth int) (parts []string, creates bool) {
 	line, err := splitCommands(command, powershell)
 	if err != nil {
 		if mayWrite(command) {
-			return []string{fmt.Sprintf("bot-sessions guard couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)}
+			return []string{fmt.Sprintf("bot-sessions guard couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)}, false
 		}
-		return nil
+		return nil, false
 	}
 	g := &lineGuard{ps: powershell, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
-	var parts []string
 	for _, c := range line.cmds {
 		if g.changeDir(c) {
 			continue
@@ -119,10 +150,12 @@ func guardLine(command string, powershell bool, cwd string, depth int) []string 
 		args, repo, isGh := ghArgs(c.words)
 		if isGh && !isReadOnly(args, c.expands[len(c.words)-len(args):]) {
 			parts = append(parts, g.ghPrompt(c, args, repo, dir))
+			creates = creates || len(args) > 1 && args[0] == "issue" && args[1] == "create"
 		}
 		if sub, args, repo, ok := botSessionsIssueArgs(c); ok {
 			if text := g.issuePrompt(c, sub, args, repo, dir); text != "" {
 				parts = append(parts, text)
+				creates = true
 			}
 		}
 		// An assignment before gh lasts for that command only.
@@ -142,7 +175,9 @@ func guardLine(command string, powershell bool, cwd string, depth int) []string 
 		case ok && depth >= maxNesting:
 			parts = append(parts, "bot-sessions guard stops reading scripts nested this deep:\n\n"+c.text)
 		case ok:
-			parts = append(parts, guardLine(script, inner, dir, depth+1)...)
+			inParts, inCreates := guardLine(script, inner, dir, depth+1)
+			parts = append(parts, inParts...)
+			creates = creates || inCreates
 		}
 		g.recordWrites(c, dir)
 	}
@@ -151,7 +186,7 @@ func guardLine(command string, powershell bool, cwd string, depth int) []string 
 			parts = append(parts, "bot-sessions guard doesn't read the commands that the shell expands in this text, and it may write to GitHub:\n\n"+text)
 		}
 	}
-	return parts
+	return parts, creates
 }
 
 // setsGhRepo reports whether words may set GH_REPO for the rest of the

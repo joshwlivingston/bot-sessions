@@ -16,6 +16,13 @@ import (
 
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 
+// TestMain runs the tests as a draft session, where guard asks before an
+// issue is filed. Tests of other sessions set ModeEnv themselves.
+func TestMain(m *testing.M) {
+	os.Setenv(ModeEnv, "draft")
+	os.Exit(m.Run())
+}
+
 // testdataDir is absolute because tests change the working directory.
 var testdataDir = func() string {
 	wd, err := os.Getwd()
@@ -220,6 +227,73 @@ func TestGuardDecisions(t *testing.T) {
 				t.Errorf("decision = %s, want %s; stdout = %q, stderr = %q", got, tc.want, stdout, stderr)
 			}
 		})
+	}
+}
+
+// denyReason returns the reason when stdout denies, and fails otherwise.
+func denyReason(t *testing.T, stdout string) string {
+	t.Helper()
+	var out struct {
+		HookSpecificOutput struct {
+			HookEventName, PermissionDecision, PermissionDecisionReason string
+		}
+	}
+	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+		t.Fatalf("stdout %q: %v", stdout, err)
+	}
+	h := out.HookSpecificOutput
+	if h.HookEventName != "PreToolUse" || h.PermissionDecision != "deny" {
+		t.Fatalf("output = %+v, want a PreToolUse deny", h)
+	}
+	return h.PermissionDecisionReason
+}
+
+func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
+	dir := t.TempDir()
+	for _, mode := range []string{"", "plan", "execute"} {
+		for _, tc := range []struct{ name, tool, command string }{
+			{"gh issue create", "Bash", `gh issue create --title T --body-file f.md`},
+			{"bot-sessions issue create", "Bash", "bot-sessions issue create --title T --body-file b.md"},
+			{"PowerShell", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue create --title T --body-file b.md"},
+			{"bash -c", "Bash", `bash -c "gh issue create -t T -b B"`},
+			{"after a read", "Bash", "gh issue view 1 && gh issue create -t T -b B"},
+		} {
+			t.Run(mode+" "+tc.name, func(t *testing.T) {
+				t.Setenv(ModeEnv, mode)
+				code, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, dir))
+				if code != 0 || stderr != "" {
+					t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+				}
+				assertGolden(t, "guard-issue-create-denied", denyReason(t, stdout))
+			})
+		}
+	}
+	t.Run("skill", func(t *testing.T) {
+		t.Setenv(ModeEnv, "")
+		code, stdout, stderr := runGuardInput(t, hookInput("PreSkillShellCommand", "Bash", "gh issue create -t T -b B", dir))
+		if code != 2 || stdout != "" || !strings.Contains(stderr, "bot-sessions issue draft") {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+		}
+	})
+	t.Run("other writes still ask", func(t *testing.T) {
+		t.Setenv(ModeEnv, "execute")
+		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue edit 1 --title T", dir))
+		askReason(t, stdout)
+	})
+}
+
+func TestGuardLetsIssueDraftRun(t *testing.T) {
+	dir := t.TempDir()
+	for _, mode := range []string{"", "execute", "draft"} {
+		for _, command := range []string{`bot-sessions issue draft "The README skips install."`, "bot-sessions issue draft --file x.md"} {
+			t.Run(mode+" "+command, func(t *testing.T) {
+				t.Setenv(ModeEnv, mode)
+				code, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", "Bash", command, dir))
+				if code != 0 || stdout != "" || stderr != "" {
+					t.Errorf("exit code = %d, stdout = %q, stderr = %q, want no output", code, stdout, stderr)
+				}
+			})
+		}
 	}
 }
 
