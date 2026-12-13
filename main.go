@@ -126,7 +126,10 @@ func enterDir(dirs []string) error {
 		}
 	}
 	named := dirs[len(dirs)-1]
-	out, err := exec.Command("git", "rev-parse", "--git-dir").CombinedOutput()
+	cmd := exec.Command("git", "rev-parse", "--git-dir")
+	// The message check reads git's English text.
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=C")
+	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
