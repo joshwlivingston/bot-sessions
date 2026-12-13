@@ -349,7 +349,7 @@ func TestDashCErrors(t *testing.T) {
 		want string
 	}{
 		{[]string{"-C", missing, "status"}, "bot-sessions: -C " + missing + ": "},
-		{[]string{"-C", file, "status"}, "bot-sessions: -C " + file + ": "},
+		{[]string{"-C", file, "status"}, "bot-sessions: -C " + file + ": the path is a file, not a folder\n"},
 		{[]string{"-C", other, "status"}, "bot-sessions: -C " + other + ": the folder is outside a Git repository\n"},
 		{[]string{"status", "-C", dir}, "bot-sessions status: -C comes before the command\n"},
 		{[]string{"-C" + dir, "status"}, "bot-sessions: -C" + dir + " comes before the command"},

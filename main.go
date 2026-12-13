@@ -112,7 +112,12 @@ func cutDirs(args []string) (dirs, rest []string) {
 func enterDir(dirs []string) error {
 	for _, d := range dirs {
 		if err := os.Chdir(d); err != nil {
+			// Windows says "The directory name is invalid." for a file.
+			info, statErr := os.Stat(d)
 			os.Chdir(callerDir)
+			if statErr == nil && !info.IsDir() {
+				return fmt.Errorf("-C %s: the path is a file, not a folder", d)
+			}
 			var pathErr *fs.PathError
 			if errors.As(err, &pathErr) {
 				err = pathErr.Err
