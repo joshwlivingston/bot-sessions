@@ -1,0 +1,20 @@
+wt
+-w
+bot-sessions
+new-tab
+--title
+001/draft-1 (draft)
+-d
+<worktrees>/draft-1
+--
+bot-sessions
+session
+--mode
+draft
+--prompt-file
+<root>/.git/bot-sessions/drafts/draft-1.md
+--
+claude
+--remote-control=001/draft-1 (draft)
+--name
+001/draft-1 (draft)

@@ -5,8 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
@@ -18,7 +23,7 @@ import (
 func newIssueCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:                "issue",
-		Short:              "file issues",
+		Short:              "draft and file issues",
 		DisableFlagParsing: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			for _, a := range args {
@@ -29,8 +34,139 @@ func newIssueCmd() *cobra.Command {
 			return cmd.Help()
 		},
 	}
-	cmd.AddCommand(newIssueCreateCmd())
+	cmd.AddCommand(newIssueCreateCmd(), newIssueDraftCmd())
 	return cmd
+}
+
+const issueDraftUsage = `usage: bot-sessions issue draft "MESSAGE"
+       bot-sessions issue draft --file PATH`
+
+func newIssueDraftCmd() *cobra.Command {
+	var file string
+	cmd := &cobra.Command{
+		Use:         `draft ("MESSAGE" | --file PATH)`,
+		Short:       "open a session that drafts one issue from a message and files it",
+		Long:        "open a session that drafts one issue from a message and files it\n\nThe session opens in a new tab and worktree, as bot-sessions start does. Guard lets only such a session file an issue.",
+		Annotations: toolsAnnotation("git", "claude", "wt", "tmux"),
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return runIssueDraft(file, args, stdout, stderr)
+		}),
+	}
+	cmd.Flags().StringVar(&file, "file", "", "read the message from this file")
+	return cmd
+}
+
+// runIssueDraft reads the message before it opens anything, so a bad
+// argument leaves no worktree.
+func runIssueDraft(file string, args []string, stdout, stderr io.Writer) int {
+	fail := func(msg string) int {
+		fmt.Fprintf(stderr, "bot-sessions issue draft: %s\n%s\n", msg, issueDraftUsage)
+		return 2
+	}
+	var message string
+	switch {
+	case file != "" && len(args) > 0:
+		return fail("give a message or --file, not both")
+	case file == "" && len(args) == 0:
+		return fail("give a message or --file")
+	case len(args) > 1:
+		return fail("quote the message, so it is one argument")
+	case file != "":
+		data, err := os.ReadFile(file)
+		if err != nil {
+			fmt.Fprintf(stderr, "bot-sessions issue draft: %v\n", err)
+			return 1
+		}
+		message = string(data)
+	default:
+		message = args[0]
+	}
+	message = strings.TrimSpace(message)
+	if message == "" {
+		return fail("the message is empty")
+	}
+	if !preflight("issue draft", stderr) {
+		return 1
+	}
+	if err := draft(message, stdout); err != nil {
+		fmt.Fprintf(stderr, "bot-sessions issue draft: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// draftPrompt is a draft session's first prompt.
+func draftPrompt(message string) string {
+	return "draft an issue. Search existing issues for one that covers the message. Show the draft, then file it with `bot-sessions issue create`. Stop after filing it, without planning or starting the issue.\n\nMessage:\n\n" + message
+}
+
+// draftsFolder holds the prompt files, in the Git common directory's
+// bot-sessions folder. The session wrapper deletes each one after Claude
+// Code starts.
+const draftsFolder = "drafts"
+
+// draft opens a draft session for message in a new worktree.
+func draft(message string, stdout io.Writer) error {
+	root, err := startRoot()
+	if err != nil {
+		return err
+	}
+	if err := ensureIgnored(root, worktreesFolder, stdout); err != nil {
+		return err
+	}
+	self, err := selfPath()
+	if err != nil {
+		return err
+	}
+	base, err := freshBase(root, upstreamRemote(root))
+	if err != nil {
+		return err
+	}
+	records, err := loadSessions()
+	if err != nil {
+		return err
+	}
+	dir, err := sessionsDir()
+	if err != nil {
+		return err
+	}
+	prompts := filepath.Join(dir, draftsFolder)
+	if err := os.MkdirAll(prompts, 0o755); err != nil {
+		return err
+	}
+	n, err := nextDraft(root, records)
+	if err != nil {
+		return err
+	}
+	name := "draft-" + strconv.Itoa(n)
+	s := session{
+		mode:       "draft",
+		name:       fmt.Sprintf("%s/%s (draft)", filepath.Base(root), name),
+		dir:        filepath.Join(root, filepath.FromSlash(worktreesFolder), name),
+		promptFile: filepath.Join(prompts, name+".md"),
+	}
+	if err := os.WriteFile(s.promptFile, []byte(draftPrompt(message)), 0o644); err != nil {
+		return err
+	}
+	return launch(root, self, base, []session{s}, stdout)
+}
+
+// nextDraft returns the lowest n whose worktree folder draft-n is missing
+// and has no record.
+func nextDraft(root string, records []sessionRecord) (int, error) {
+	for n := 1; ; n++ {
+		dir := filepath.Join(root, filepath.FromSlash(worktreesFolder), "draft-"+strconv.Itoa(n))
+		if slices.ContainsFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, dir) }) {
+			continue
+		}
+		_, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			return n, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
 }
 
 func newIssueCreateCmd() *cobra.Command {

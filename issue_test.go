@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -163,4 +166,110 @@ func TestIssueAlonePrintsHelp(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
 	}
 	assertGolden(t, "help-issue", stdout.String())
+}
+
+func runIssueDraftCode(args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := run(append([]string{"issue", "draft"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+// draftPromptFile is the prompt file of draft n in the repository at root.
+func draftPromptFile(root string, n int) string {
+	return filepath.Join(root, ".git", "bot-sessions", "drafts", "draft-"+strconv.Itoa(n)+".md")
+}
+
+func TestIssueDraftOpensASession(t *testing.T) {
+	message := "The README skips install.\nIt needs a section."
+	for name, args := range map[string]func(t *testing.T) []string{
+		"message": func(*testing.T) []string { return []string{message} },
+		"file": func(t *testing.T) []string {
+			file := filepath.Join(t.TempDir(), "finding.md")
+			writeFile(t, file, message+"\n")
+			return []string{"--file", file}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			argvs := fakeStart(t, "windows")
+			code, stdout, stderr := runIssueDraftCode(args(t)...)
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if want := "started " + filepath.Base(dir) + "/draft-1 (draft)\n"; stdout != want {
+				t.Errorf("stdout = %q, want %q", stdout, want)
+			}
+			// The prompt file sits outside the worktrees folder, so its separators
+			// vary by system.
+			assertGolden(t, "issue-draft-wt", strings.ReplaceAll(formatArgvs(t, *argvs), `\`, "/"))
+			assertGolden(t, "issue-draft-prompt", readFile(t, draftPromptFile(dir, 1)))
+			records, err := loadSessions()
+			if err != nil || len(records) != 1 || records[0].Issue != 0 || records[0].Mode != "draft" || filepath.Base(records[0].Worktree) != "draft-1" {
+				t.Errorf("records = %+v, %v, want one draft record in draft-1", records, err)
+			}
+		})
+	}
+}
+
+func TestIssueDraftTakesTheNextFreeNumber(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	for _, want := range []string{"draft-1", "draft-2"} {
+		if code, stdout, stderr := runIssueDraftCode("x"); code != 0 || !strings.Contains(stdout, "/"+want+" (draft)") {
+			t.Fatalf("exit code = %d, stdout = %q, stderr:\n%s", code, stdout, stderr)
+		}
+	}
+	if len(*argvs) != 2 || filepath.Base((*argvs)[1][7]) != "draft-2" {
+		t.Errorf("second command = %q, want it in draft-2", (*argvs)[1])
+	}
+}
+
+func TestIssueDraftRefusesBadArguments(t *testing.T) {
+	const usage = "usage: bot-sessions issue draft \"MESSAGE\"\n       bot-sessions issue draft --file PATH\n"
+	empty := filepath.Join(t.TempDir(), "empty.md")
+	writeFile(t, empty, " \n")
+	for name, c := range map[string]struct {
+		args []string
+		msg  string
+	}{
+		"both":       {[]string{"--file", empty, "x"}, "give a message or --file, not both"},
+		"neither":    {nil, "give a message or --file"},
+		"two words":  {[]string{"a", "b"}, "quote the message, so it is one argument"},
+		"empty":      {[]string{" "}, "the message is empty"},
+		"empty file": {[]string{"--file", empty}, "the message is empty"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newStartRepo(t)
+			argvs := fakeStart(t, "windows")
+			code, _, stderr := runIssueDraftCode(c.args...)
+			if want := "bot-sessions issue draft: " + c.msg + "\n" + usage; code != 2 || stderr != want {
+				t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, want)
+			}
+			if len(*argvs) != 0 {
+				t.Errorf("ran %q, want nothing", *argvs)
+			}
+		})
+	}
+	t.Run("missing file", func(t *testing.T) {
+		newStartRepo(t)
+		argvs := fakeStart(t, "windows")
+		code, _, stderr := runIssueDraftCode("--file", filepath.Join(t.TempDir(), "missing.md"))
+		if code != 1 || !strings.Contains(stderr, "missing.md") || len(*argvs) != 0 {
+			t.Errorf("exit code = %d, stderr = %q, ran %q", code, stderr, *argvs)
+		}
+	})
+}
+
+func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	startCommand = func([]string) error { return errors.New("exit status 1") }
+	if code, _, stderr := runIssueDraftCode("x"); code != 1 || stderr != "bot-sessions issue draft: wt: exit status 1\n" {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	}
+	for _, path := range []string{draftPromptFile(dir, 1), filepath.Join(dir, ".claude", "worktrees", "draft-1")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s stays after the tab failed: %v", path, err)
+		}
+	}
 }

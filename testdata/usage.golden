@@ -9,7 +9,7 @@ Available Commands:
   doctor      check the tools that bot-sessions needs, and how to fix them
   end         close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees
   help        Help about any command
-  issue       file issues
+  issue       draft and file issues
   prune       close the sessions of closed issues and remove their worktrees
   rules       print one part of the shared rules, filled in for the current repository
   sessions    show each session that start opened, its issue's state and its process

@@ -1,0 +1,10 @@
+open a session that drafts one issue from a message and files it
+
+The session opens in a new tab and worktree, as bot-sessions start does. Guard lets only such a session file an issue.
+
+Usage:
+  bot-sessions issue draft ("MESSAGE" | --file PATH)
+
+Flags:
+      --file string   read the message from this file
+  -h, --help          help for draft
