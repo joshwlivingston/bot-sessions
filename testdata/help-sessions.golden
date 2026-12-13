@@ -5,3 +5,6 @@ Usage:
 
 Flags:
   -h, --help   help for sessions
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

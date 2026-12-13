@@ -254,6 +254,9 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 		for _, tc := range []struct{ name, tool, command string }{
 			{"gh issue create", "Bash", `gh issue create --title T --body-file f.md`},
 			{"bot-sessions issue create", "Bash", "bot-sessions issue create --title T --body-file b.md"},
+			{"bot-sessions -C", "Bash", "bot-sessions -C /x -C y issue create --title T --body-file b.md"},
+			{"unparsable bot-sessions -C", "Bash", `bot-sessions -C x issue create --title "T`},
+			{"unparsable bot-sessions -C with a space", "Bash", `bot-sessions -C "C:/My Projects/app" -C 'b c' issue create --title "T`},
 			{"PowerShell", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue create --title T --body-file b.md"},
 			{"bash -c", "Bash", `bash -c "gh issue create -t T -b B"`},
 			{"after a read", "Bash", "gh issue view 1 && gh issue create -t T -b B"},
@@ -369,6 +372,54 @@ func TestGuardPromptText(t *testing.T) {
 			assertGolden(t, "guard-"+tc.name, reason)
 		})
 	}
+}
+
+func TestGuardBotSessionsDashC(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	repo := branchRepo(t, "main")
+	git(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	writeFile(t, filepath.Join(repo, "body.md"), "Body from the repository.\n")
+	other := t.TempDir()
+	writeFile(t, filepath.Join(other, "body.md"), "Body from the other folder.\n")
+	parent, name := filepath.Dir(repo), filepath.Base(repo)
+	prompt := func(tool, command, cwd string) string {
+		t.Helper()
+		_, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", tool, command, cwd))
+		if stderr != "" {
+			t.Errorf("stderr = %q", stderr)
+		}
+		return askReason(t, stdout)
+	}
+	control := prompt("Bash", "bot-sessions issue create --title T --body-file body.md", repo)
+	assertGolden(t, "guard-bot-sessions-issue-dash-c", control)
+	slash := filepath.ToSlash(repo)
+	for _, tc := range []struct{ name, tool, command string }{
+		{"Bash", "Bash", "bot-sessions -C " + slash + " issue create --title T --body-file body.md"},
+		{"PowerShell", "PowerShell", "bot-sessions -C '" + repo + "' issue create --title T --body-file body.md"},
+		{"repeated", "Bash", "bot-sessions -C " + filepath.ToSlash(parent) + " -C " + name + " issue create --title T --body-file body.md"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := prompt(tc.tool, tc.command, other); got != control {
+				t.Errorf("prompt from another folder =\n%s\nwant\n%s", got, control)
+			}
+		})
+	}
+	t.Run("expanded folder", func(t *testing.T) {
+		got := prompt("Bash", "bot-sessions -C $D issue create --title T --body-file body.md", other)
+		if !strings.Contains(got, "Warning: the shell expands some of the arguments") {
+			t.Errorf("prompt = %q, want the expansion warning", got)
+		}
+	})
+	t.Run("unconverted folder", func(t *testing.T) {
+		oldGoos, oldCygpath := goos, cygpath
+		t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })
+		goos = "windows"
+		cygpath = func(string) (string, error) { return "", errors.New("no cygpath") }
+		got := prompt("Bash", "bot-sessions -C /tmp/x issue create --title T --body-file body.md", other)
+		if want := "Warning: guard can't find the folder -C /tmp/x, because cygpath couldn't convert the path"; !strings.Contains(got, want) {
+			t.Errorf("prompt = %q, want %q", got, want)
+		}
+	})
 }
 
 func TestGuardPushPromptNamesForkRemote(t *testing.T) {
@@ -519,6 +570,35 @@ func TestGuardTarget(t *testing.T) {
 			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
 		}
 	})
+}
+
+func TestGuardMergePrompt(t *testing.T) {
+	repo := branchRepo(t, "main")
+	git(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	fork := branchRepo(t, "main")
+	git(t, fork, "remote", "add", "origin", "https://github.com/me/r.git")
+	git(t, fork, "remote", "add", "upstream", "https://github.com/them/r.git")
+	for _, tc := range []struct{ name, tool, command, cwd, want string }{
+		{"issue number", "Bash", "bot-sessions merge 3", repo, "Action: bot-sessions merge\nRepository: o/r (from the origin remote)\nNumbers: #3"},
+		{"several numbers", "PowerShell", "& 'C:/bin/bot-sessions.exe' merge 3 4", repo, "Numbers: #3, #4"},
+		{"upstream remote", "Bash", "bot-sessions merge 3", fork, "Repository: them/r (from the upstream remote)"},
+		{"expanded number", "Bash", "bot-sessions merge $N", repo, "Warning: the shell expands some of the arguments"},
+		{"expanded help", "Bash", "bot-sessions merge $N --help", repo, "Numbers: $N, --help"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, tc.cwd))
+			if reason := askReason(t, stdout); !strings.Contains(reason, tc.want) {
+				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
+			}
+		})
+	}
+	for _, command := range []string{"bot-sessions merge -h", "bot-sessions merge --help", "bot-sessions status"} {
+		t.Run(command, func(t *testing.T) {
+			if _, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo)); stdout != "" {
+				t.Errorf("stdout = %q, want no prompt", stdout)
+			}
+		})
+	}
 }
 
 func TestGuardWithoutCygpath(t *testing.T) {

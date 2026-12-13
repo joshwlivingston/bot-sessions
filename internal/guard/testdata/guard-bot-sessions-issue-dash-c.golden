@@ -1,0 +1,5 @@
+Action: bot-sessions issue create
+Repository: o/r (from the origin remote)
+Title: T
+Body (from body.md):
+Body from the repository.

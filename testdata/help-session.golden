@@ -10,3 +10,6 @@ Flags:
       --issue int            the session's issue
       --mode string          the session's mode: plan, execute or draft
       --prompt-file string   in draft mode, the file that holds the first prompt
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR
