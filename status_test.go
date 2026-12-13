@@ -883,6 +883,102 @@ func TestStatusChainWatch(t *testing.T) {
 	assertGolden(t, "status-chain-watch", runStatusOK(t, "--watch", "--chain", "1"))
 }
 
+func setBlockedByRepo(t *testing.T) {
+	newRepo(t)
+	setRepo(t, []ghIssue{
+		issue(1),
+		issue(2, blockedBy(ref(1, "OPEN"))),
+		// #3 keeps its whole blocker note.
+		issue(3, blockedBy(ref(1, "OPEN"), ref(4, "OPEN"))),
+		issue(4),
+		issue(5, blockedBy(ref(4, "OPEN"))),
+		issue(6, blockedBy(ref(1, "OPEN"))),
+		// #1 in another repository is a different issue.
+		issue(7, blockedBy(refIn("o/x", 1, "OPEN"))),
+		// The parent stays unblocked, and only one of its sub-issues is blocked.
+		issue(10, subIssues(ref(11, "OPEN"), ref(12, "OPEN"))),
+		issue(11, parentOf(10), blockedBy(ref(1, "OPEN"))),
+		issue(12, parentOf(10)),
+		// The parent is blocked, and its sub-issues only through the parent.
+		issue(20, blockedBy(ref(1, "OPEN")), subIssues(ref(21, "OPEN"), ref(22, "OPEN"))),
+		issue(21, parentOf(20)),
+		issue(22, parentOf(20)),
+	}, []ghPR{{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}}})
+}
+
+func TestStatusBlockedBy(t *testing.T) {
+	for _, flag := range []string{"--blocked-by", "-B"} {
+		t.Run(flag, func(t *testing.T) {
+			setBlockedByRepo(t)
+			assertGolden(t, "status-blocked-by", runStatusOK(t, flag, "1"))
+		})
+	}
+}
+
+func TestStatusBlockedByMarkdown(t *testing.T) {
+	setBlockedByRepo(t)
+	assertGolden(t, "status-blocked-by.md", runStatusOK(t, "--blocked-by", "1", "--md"))
+}
+
+func TestStatusBlockedByWatch(t *testing.T) {
+	newRepo(t)
+	setPages(t,
+		repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN"))), issue(3)),
+		repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN"))), issue(3, blockedBy(ref(1, "OPEN")))))
+	setWatchClock(t, 1)
+	assertGolden(t, "status-blocked-by-watch", runStatusOK(t, "--watch", "--blocked-by", "1"))
+}
+
+func setBlockedBySearchRepo(t *testing.T) {
+	newRepo(t)
+	setRepo(t, []ghIssue{
+		issue(1),
+		issue(2, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
+		// #3 lacks the label, #4 the title and #5 the blocker.
+		issue(3, titled("Prune closed sessions"), labeled("feat"), blockedBy(ref(1, "OPEN"))),
+		issue(4, titled("Fix the guard"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
+		issue(5, titled("Prune plans"), labeled("bug"), blockedBy(ref(9, "OPEN"))),
+		issue(6, titled("Prune branches"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
+		issue(9),
+	}, nil)
+}
+
+func TestStatusBlockedByLabelAndSearch(t *testing.T) {
+	setBlockedBySearchRepo(t)
+	assertGolden(t, "status-blocked-by-label-search", runStatusOK(t, "--blocked-by", "1", "--label", "bug", "--search", "prune"))
+	setBlockedBySearchRepo(t)
+	got := runStatusOK(t, "--blocked-by", "1", "--label", "bug", "--search", "prune", "2", "5")
+	if want := "Blocked\n  #2  #1  bug  Prune old worktrees\n"; got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
+func TestStatusBlockedByNoMatch(t *testing.T) {
+	cases := []struct {
+		flags []string
+		want  string
+	}{
+		{[]string{"--blocked-by", "3"}, "No open issue is blocked by #3.\n"},
+		// #3's blocker #4 is closed.
+		{[]string{"--blocked-by", "4"}, "No open issue is blocked by #4.\n"},
+		{[]string{"--blocked-by", "1", "--label", "zzz"}, "No open issue has the label \"zzz\" and is blocked by #1.\n"},
+		{[]string{"--blocked-by", "1", "--search", "zzz"}, "No open issue has a title that contains \"zzz\" and is blocked by #1.\n"},
+	}
+	for _, c := range cases {
+		for _, args := range [][]string{nil, {"--md"}, {"--watch"}} {
+			newRepo(t)
+			setPages(t, repoPage(t,
+				issue(1),
+				issue(2, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
+				issue(3, blockedBy(ref(4, "CLOSED")))))
+			setWatchClock(t, 0)
+			if got := runStatusOK(t, append(args, c.flags...)...); !strings.HasSuffix(got, c.want) {
+				t.Errorf("status %v %v output = %q, want it to end with %q", args, c.flags, got, c.want)
+			}
+		}
+	}
+}
+
 func TestStatusNumbersWatch(t *testing.T) {
 	newRepo(t)
 	setPages(t,
@@ -955,6 +1051,9 @@ func TestStatusArgumentErrors(t *testing.T) {
 		{[]string{"0"}, "bot-sessions status: \"0\" is not an issue number\n"},
 		{[]string{"--expand"}, "bot-sessions status: --expand needs issue numbers\n"},
 		{[]string{"--chain"}, "bot-sessions status: --chain needs issue numbers\n"},
+		{[]string{"--blocked-by", "x"}, "bot-sessions status: --blocked-by: \"x\" is not an issue number\n"},
+		{[]string{"--blocked-by", "0"}, "bot-sessions status: --blocked-by: \"0\" is not an issue number\n"},
+		{[]string{"--blocked-by", "#3"}, "bot-sessions status: --blocked-by: \"#3\" is not an issue number\n"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -971,6 +1070,13 @@ func TestStatusArgumentErrors(t *testing.T) {
 		newRepo(t)
 		setRepo(t, []ghIssue{issue(142)}, nil)
 		if got, want := runStatusOK(t, "--md", "142"), "## Ready now\n\n- #142 Issue 142 (unplanned)\n"; got != want {
+			t.Errorf("output = %q, want %q", got, want)
+		}
+	})
+	t.Run("--blocked-by 1", func(t *testing.T) {
+		newRepo(t)
+		setRepo(t, []ghIssue{issue(1), issue(2, blockedBy(ref(1, "OPEN")))}, nil)
+		if got, want := runStatusOK(t, "--blocked-by", "1"), "Blocked\n  #2  #1  Issue 2\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
 	})
