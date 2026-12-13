@@ -354,3 +354,22 @@ func TestContinueKeepsUnsavedApproval(t *testing.T) {
 		})
 	}
 }
+
+func TestContinueRemovesApprovalWithoutDraft(t *testing.T) {
+	dir, _, _ := continuePlans(t, []int{14}, nil)
+	draft := filepath.Join(dir, "plans", "14.draft.md")
+	writeFile(t, draft, "# Plan\n")
+	if code, _, stderr := runApproveCode("14"); code != 0 {
+		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if err := os.Remove(draft); err != nil {
+		t.Fatal(err)
+	}
+	want := "#14's approved plan is gone: plans/14.draft.md is missing; removed plans/14.approved\n#14 is still planning: plans/14.md is missing\n"
+	if code, stdout, stderr := runContinueCode("14"); code != 0 || !strings.HasPrefix(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if got := planFiles(t, dir); got != "" {
+		t.Errorf("plan files = %q, want none", got)
+	}
+}
