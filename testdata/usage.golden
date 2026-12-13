@@ -17,6 +17,7 @@ Available Commands:
   status      show which open issues are executing, ready or blocked
 
 Flags:
+  -C DIR          run as if bot-sessions started in DIR
   -h, --help      help for bot-sessions
   -v, --version   print the version
 

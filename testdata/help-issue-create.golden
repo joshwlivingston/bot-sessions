@@ -11,3 +11,6 @@ Flags:
   -P, --parent string       the number of the parent issue
   -R, --repo string         the repository as owner/repo; gh picks it from the folder when it is left out
   -t, --title string        the issue's title
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

@@ -314,11 +314,15 @@ func planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
 
 // checkOutside refuses to close a plan session that start runs inside,
 // because ending the session would end start too. It compares only the
-// working directory.
+// working directory that start began in. With -C, start runs in another
+// folder, but its process still belongs to the session it began in.
 func checkOutside(plans []sessionRecord) error {
-	wd, err := os.Getwd()
-	if err != nil {
-		return err
+	wd := callerDir
+	if wd == "" {
+		var err error
+		if wd, err = os.Getwd(); err != nil {
+			return err
+		}
 	}
 	for _, r := range plans {
 		if within(r.Worktree, wd) {

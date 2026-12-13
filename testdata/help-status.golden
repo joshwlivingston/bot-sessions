@@ -13,3 +13,6 @@ Flags:
   -M, --md                  print the view as Markdown
   -S, --search string       list only issues whose title contains this text, ignoring case
   -w, --watch               keep the view open and refresh it
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

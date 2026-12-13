@@ -8,3 +8,6 @@ Usage:
 Flags:
   -a, --all    continue every recorded plan session whose plan is saved
   -h, --help   help for continue
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

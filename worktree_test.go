@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -181,6 +183,9 @@ func TestStartKeepsPlanSession(t *testing.T) {
 		{"inside the plan worktree", []string{"14"}, func(t *testing.T, dir, wt string) {
 			t.Chdir(wt)
 		}, "bot-sessions start: run bot-sessions start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
+		{"inside the plan worktree with -C", []string{"-C", "<dir>", "start", "14"}, func(t *testing.T, dir, wt string) {
+			t.Chdir(wt)
+		}, "bot-sessions start: run bot-sessions start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
 		{"another program in the worktree", []string{"14"}, func(t *testing.T, dir, wt string) {
 			if runtime.GOOS != "windows" {
 				t.Skip("git removes a worktree that a process works in outside Windows")
@@ -201,7 +206,15 @@ func TestStartKeepsPlanSession(t *testing.T) {
 			writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 			tt.setup(t, dir, wt)
 
-			code, _, stderr := runStartCode(tt.args...)
+			args := slices.Clone(tt.args)
+			if args[0] == "-C" {
+				args[1] = dir
+			} else {
+				args = append([]string{"start"}, args...)
+			}
+			var stdout, errOut bytes.Buffer
+			code := run(args, &stdout, &errOut)
+			stderr := errOut.String()
 			if want := strings.ReplaceAll(tt.wantErr, "<wt>", wt); code != 1 || !strings.HasPrefix(stderr, want) {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 			}

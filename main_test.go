@@ -276,6 +276,89 @@ func TestCommandHelp(t *testing.T) {
 	}
 }
 
+// runFrom runs bot-sessions from the folder dir and checks that run leaves the
+// working directory as it was.
+func runFrom(t *testing.T, dir string, args ...string) (int, string, string) {
+	t.Helper()
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	code := run(args, &stdout, &stderr)
+	if wd, err := os.Getwd(); err != nil || !samePath(wd, dir) {
+		t.Errorf("working directory after run = %q, %v, want %q", wd, err, dir)
+	}
+	return code, stdout.String(), stderr.String()
+}
+
+func TestDashCStatus(t *testing.T) {
+	dir := newRepo(t)
+	fixture, err := os.ReadFile(filepath.Join(testdataDir, "status-states.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setPages(t, fixture, fixture, fixture)
+	control := runStatusOK(t)
+	other := t.TempDir()
+	parent, name := filepath.Dir(dir), filepath.Base(dir)
+	for _, args := range [][]string{
+		{"-C", dir, "status"},
+		{"-C", parent, "-C", name, "status"},
+	} {
+		code, stdout, stderr := runFrom(t, other, args...)
+		if code != 0 || stdout != control {
+			t.Errorf("%q: exit code = %d, stdout =\n%s\nstderr = %q, want the output from inside the repository:\n%s", args, code, stdout, stderr, control)
+		}
+	}
+}
+
+func TestDashCStart(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "start", "12", "14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	t.Chdir(dir)
+	assertGolden(t, "start-wt", formatArgvs(t, *argvs))
+}
+
+func TestDashCIssueDraftReadsFileFromDir(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	writeFile(t, filepath.Join(dir, "finding.md"), "The README skips install.\nIt needs a section.\n")
+	other := t.TempDir()
+	writeFile(t, filepath.Join(other, "finding.md"), "The wrong finding.\n")
+	code, _, stderr := runFrom(t, other, "-C", dir, "issue", "draft", "--file", "finding.md")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	t.Chdir(dir)
+	assertGolden(t, "issue-draft-wt", strings.ReplaceAll(formatArgvs(t, *argvs), `\`, "/"))
+	assertGolden(t, "issue-draft-prompt", readFile(t, draftPromptFile(dir, 1)))
+}
+
+func TestDashCErrors(t *testing.T) {
+	dir := newRepo(t)
+	other := t.TempDir()
+	missing := filepath.Join(other, "missing")
+	file := filepath.Join(other, "file.txt")
+	writeFile(t, file, "x\n")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-C", missing, "status"}, "bot-sessions: -C " + missing + ": "},
+		{[]string{"-C", file, "status"}, "bot-sessions: -C " + file + ": the path is a file, not a folder\n"},
+		{[]string{"-C", other, "status"}, "bot-sessions: -C " + other + ": the folder is outside a Git repository\n"},
+		{[]string{"status", "-C", dir}, "bot-sessions status: -C comes before the command\n"},
+		{[]string{"-C" + dir, "status"}, "bot-sessions: -C" + dir + " comes before the command"},
+	} {
+		code, stdout, stderr := runFrom(t, other, tc.args...)
+		if code != 2 || stdout != "" || !strings.HasPrefix(stderr, tc.want) {
+			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q, want 2 and %q", tc.args, code, stdout, stderr, tc.want)
+		}
+	}
+}
+
 func TestHelpAfterFlag(t *testing.T) {
 	for name, args := range map[string][]string{
 		"status":       {"status", "--md", "-h"},
