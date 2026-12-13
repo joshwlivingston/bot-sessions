@@ -9,6 +9,6 @@ Flags:
   -h, --help                help for status
   -i, --interval duration   time between refreshes with --watch (default 30s)
   -l, --label string        list only issues with this label, ignoring case
-      --md                  print the view as Markdown
+  -M, --md                  print the view as Markdown
   -S, --search string       list only issues whose title contains this text, ignoring case
   -w, --watch               keep the view open and refresh it

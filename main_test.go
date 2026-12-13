@@ -194,17 +194,22 @@ func TestRunVersion(t *testing.T) {
 	if stderr.Len() != 0 {
 		t.Errorf("stderr = %q, want empty", stderr.String())
 	}
-	for _, flag := range []string{"-version", "-v"} {
-		var stdout, stderr bytes.Buffer
-		if code := run([]string{flag}, &stdout, &stderr); code != 2 {
-			t.Errorf("%s: exit code = %d, want 2", flag, code)
-		}
-		if !strings.Contains(stderr.String(), flag) {
-			t.Errorf("%s: stderr = %q, want it to name the flag", flag, stderr.String())
-		}
-		if stdout.Len() != 0 {
-			t.Errorf("%s: stdout = %q, want empty", flag, stdout.String())
-		}
+	stdout.Reset()
+	if code := run([]string{"-v"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("-v: exit code = %d, want 0", code)
+	}
+	if got := stdout.String(); got != "v1.2.3\n" {
+		t.Errorf("-v: stdout = %q, want %q", got, "v1.2.3\n")
+	}
+	stdout.Reset()
+	if code := run([]string{"-version"}, &stdout, &stderr); code != 2 {
+		t.Errorf("-version: exit code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr.String(), "-version") {
+		t.Errorf("-version: stderr = %q, want it to name the flag", stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("-version: stdout = %q, want empty", stdout.String())
 	}
 }
 
@@ -415,28 +420,36 @@ func TestShortFlagForms(t *testing.T) {
 		})
 	}
 	want := map[string]string{
-		"start --mode":             "m",
-		"start --all":              "a",
-		"start --yes":              "y",
-		"continue --all":           "a",
-		"status --watch":           "w",
-		"status --interval":        "i",
-		"status --search":          "S",
-		"status --label":           "l",
-		"status --expand":          "e",
-		"status --chain":           "c",
-		"issue create --repo":      "R",
-		"issue create --title":     "t",
-		"issue create --body-file": "F",
-		"issue create --label":     "l",
+		"start --mode":              "m",
+		"start --all":               "a",
+		"start --yes":               "y",
+		"continue --all":            "a",
+		"status --watch":            "w",
+		"status --interval":         "i",
+		"status --search":           "S",
+		"status --label":            "l",
+		"status --expand":           "e",
+		"status --chain":            "c",
+		"status --md":               "M",
+		"issue create --repo":       "R",
+		"issue create --title":      "t",
+		"issue create --body-file":  "F",
+		"issue create --label":      "l",
+		"issue create --blocked-by": "B",
+		"issue create --parent":     "P",
 	}
 	if !reflect.DeepEqual(shorthands, want) {
 		t.Errorf("shorthands = %v, want %v", shorthands, want)
 	}
-	for name, args := range map[string][]string{
-		"start":  {"-ay"},
-		"status": {"-wec"},
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"start", []string{"-ay"}},
+		{"status", []string{"-wec"}},
+		{"status", []string{"-Mec"}},
 	} {
+		name, args := tc.name, tc.args
 		flags := parseFresh(t, name, args...)
 		for _, letter := range strings.Split(args[0][1:], "") {
 			if f := flags.ShorthandLookup(letter); !f.Changed {
@@ -444,7 +457,7 @@ func TestShortFlagForms(t *testing.T) {
 			}
 		}
 	}
-	if f := newRootCmd(io.Discard, io.Discard).Flags().Lookup("version"); f.Shorthand != "" {
-		t.Errorf("--version shorthand = %q, want none", f.Shorthand)
+	if f := newRootCmd(io.Discard, io.Discard).Flags().Lookup("version"); f.Shorthand != "v" {
+		t.Errorf("--version shorthand = %q, want v", f.Shorthand)
 	}
 }

@@ -38,7 +38,7 @@ func newStatusCmd() *cobra.Command {
 		return runStatus(opts, args, stdout, stderr)
 	})
 	flags := cmd.Flags()
-	flags.BoolVar(&opts.md, "md", false, "print the view as Markdown")
+	flags.BoolVarP(&opts.md, "md", "M", false, "print the view as Markdown")
 	flags.BoolVarP(&opts.watch, "watch", "w", false, "keep the view open and refresh it")
 	flags.DurationVarP(&opts.interval, "interval", "i", 30*time.Second, "time between refreshes with --watch")
 	flags.StringVarP(&opts.filter.search, "search", "S", "", "list only issues whose title contains this text, ignoring case")

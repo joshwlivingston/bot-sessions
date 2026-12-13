@@ -47,8 +47,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 	root.SetVersionTemplate("{{.Version}}\n")
-	// Cobra adds -v for --version unless the flag already exists.
-	root.Flags().Bool("version", false, "print the version")
+	root.Flags().BoolP("version", "v", false, "print the version")
 	// Cobra adds the help flag only to the command it runs, and the usage
 	// for an unknown command would leave it out.
 	root.InitDefaultHelpFlag()
