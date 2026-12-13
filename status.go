@@ -43,22 +43,33 @@ func newStatusCmd() *cobra.Command {
 	flags.DurationVarP(&opts.interval, "interval", "i", 30*time.Second, "time between refreshes with --watch")
 	flags.StringVarP(&opts.filter.search, "search", "S", "", "list only issues whose title contains this text, ignoring case")
 	flags.StringVarP(&opts.filter.label, "label", "l", "", "list only issues with this label, ignoring case")
+	flags.StringVarP(&opts.blockedBy, "blocked-by", "B", "", "list only issues that this issue blocks directly")
 	flags.BoolVarP(&opts.filter.expand, "expand", "e", false, "with issue numbers, also list each named parent's open sub-issues, at every level")
 	flags.BoolVarP(&opts.filter.chain, "chain", "c", false, "with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level")
 	return cmd
 }
 
-const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--md | --watch [--interval DURATION]] [--expand] [--chain] [N...]"
+const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--md | --watch [--interval DURATION]] [--expand] [--chain] [N...]"
 
 type statusOptions struct {
 	md, watch bool
 	interval  time.Duration
 	// intervalSet is whether --interval was given.
 	intervalSet bool
-	filter      statusFilter
+	// blockedBy is the --blocked-by value as typed.
+	blockedBy string
+	filter    statusFilter
 }
 
 func runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int {
+	if opts.blockedBy != "" {
+		n, err := strconv.Atoi(opts.blockedBy)
+		if err != nil || n < 1 {
+			fmt.Fprintf(stderr, "bot-sessions status: --blocked-by: %q is not an issue number\n", opts.blockedBy)
+			return 2
+		}
+		opts.filter.blockedBy = n
+	}
 	seen := map[int]bool{}
 	for _, a := range args {
 		n, err := strconv.Atoi(a)
@@ -637,6 +648,9 @@ type item struct {
 	subs []int
 	// parentNumber is the issue's parent in this repository, or 0.
 	parentNumber int
+	// directBlockers are the issue's own open blockers in this repository,
+	// without those it gets from its parents.
+	directBlockers []int
 	// hiddenSubs counts the open sub-issues that a filter left out, when it
 	// left out all of them. The parent then shows as a row.
 	hiddenSubs int
@@ -664,6 +678,11 @@ func classify(repo repoData, planSaved func(int) (time.Time, bool), sessions map
 	for _, is := range repo.issues {
 		it := &item{ghIssue: is, pr: prs[is.Number], session: sessions[is.Number]}
 		it.blockers = blockers(repo.name, open, &is)
+		for _, ref := range is.BlockedBy.Nodes {
+			if ref.State == "OPEN" && ref.Repository.NameWithOwner == repo.name {
+				it.directBlockers = append(it.directBlockers, ref.Number)
+			}
+		}
 		if is.Parent != nil && is.Parent.Repository.NameWithOwner == repo.name {
 			it.parentNumber = is.Parent.Number
 		}
@@ -780,17 +799,20 @@ func groups(items []*item) []group {
 // repository and not from a failed run.
 const noOpenIssues = "This repository has no open issues."
 
-// statusFilter holds the --search and --label flags and the issue numbers. An
-// empty field matches every issue.
+// statusFilter holds the --search, --label and --blocked-by flags and the
+// issue numbers. An empty field matches every issue.
 type statusFilter struct {
 	search, label string
-	numbers       []int
-	expand        bool
-	chain         bool
+	// blockedBy is the issue that each listed issue must name as its own open
+	// blocker, or 0.
+	blockedBy int
+	numbers   []int
+	expand    bool
+	chain     bool
 }
 
 func (f statusFilter) empty() bool {
-	return f.search == "" && f.label == "" && len(f.numbers) == 0
+	return f.search == "" && f.label == "" && f.blockedBy == 0 && len(f.numbers) == 0
 }
 
 // named reports whether the issue is one of the numbers, or whether the
@@ -817,6 +839,9 @@ func (f statusFilter) matches(it *item) bool {
 	if !strings.Contains(strings.ToLower(it.Title), strings.ToLower(f.search)) {
 		return false
 	}
+	if f.blockedBy != 0 && !slices.Contains(it.directBlockers, f.blockedBy) {
+		return false
+	}
 	if f.label == "" {
 		return true
 	}
@@ -838,17 +863,27 @@ func emptyMessage(f statusFilter) string {
 	if len(f.numbers) > 0 {
 		subject = "No named issue"
 	}
-	switch {
-	case f.label == "" && f.search == "":
+	var conditions []string
+	if f.label != "" {
+		conditions = append(conditions, fmt.Sprintf("has the label %q", f.label))
+	}
+	if f.search != "" {
+		conditions = append(conditions, fmt.Sprintf("has a title that contains %q", f.search))
+	}
+	if f.blockedBy != 0 {
+		conditions = append(conditions, fmt.Sprintf("is blocked by #%d", f.blockedBy))
+	}
+	if len(conditions) == 0 {
 		// The numbers are checked after the first fetch, so only a named
 		// issue that closes during --watch leaves the view empty.
 		return subject + " is open."
-	case f.label == "":
-		return fmt.Sprintf("%s has a title that contains %q.", subject, f.search)
-	case f.search == "":
-		return fmt.Sprintf("%s has the label %q.", subject, f.label)
 	}
-	return fmt.Sprintf("%s has the label %q and a title that contains %q.", subject, f.label, f.search)
+	// Two "has" conditions share the verb, as in "has the label "bug" and a
+	// title that contains "x"".
+	if f.label != "" && f.search != "" {
+		conditions[1] = strings.TrimPrefix(conditions[1], "has ")
+	}
+	return subject + " " + strings.Join(conditions, " and ") + "."
 }
 
 // filtered lists the issues that are named and match f, and every parent.
