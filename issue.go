@@ -134,7 +134,7 @@ func draft(message string, stdout io.Writer) error {
 	if err := os.MkdirAll(prompts, 0o755); err != nil {
 		return err
 	}
-	n, err := nextDraft(root, records)
+	n, err := reserveDraft(root, prompts, records, draftPrompt(message))
 	if err != nil {
 		return err
 	}
@@ -145,27 +145,44 @@ func draft(message string, stdout io.Writer) error {
 		dir:        filepath.Join(root, filepath.FromSlash(worktreesFolder), name),
 		promptFile: filepath.Join(prompts, name+".md"),
 	}
-	if err := os.WriteFile(s.promptFile, []byte(draftPrompt(message)), 0o644); err != nil {
-		return err
-	}
 	return launch(root, self, base, []session{s}, stdout)
 }
 
-// nextDraft returns the lowest n whose worktree folder draft-n is missing
-// and has no record.
-func nextDraft(root string, records []sessionRecord) (int, error) {
+// reserveDraft writes prompt to the prompt file of the lowest free draft-n
+// in the prompts folder, and returns n. A number is free when its worktree
+// folder and prompt file are missing and it has no record. The file is
+// created only when missing, so two drafts at once get different numbers,
+// and a prompt kept from a failed start stays as it is.
+func reserveDraft(root, prompts string, records []sessionRecord, prompt string) (int, error) {
 	for n := 1; ; n++ {
-		dir := filepath.Join(root, filepath.FromSlash(worktreesFolder), "draft-"+strconv.Itoa(n))
+		name := "draft-" + strconv.Itoa(n)
+		dir := filepath.Join(root, filepath.FromSlash(worktreesFolder), name)
 		if slices.ContainsFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, dir) }) {
 			continue
 		}
-		_, err := os.Lstat(dir)
-		if errors.Is(err, fs.ErrNotExist) {
-			return n, nil
+		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+			if err != nil {
+				return 0, err
+			}
+			continue
+		}
+		path := filepath.Join(prompts, name+".md")
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			continue
 		}
 		if err != nil {
 			return 0, err
 		}
+		_, err = f.WriteString(prompt)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			os.Remove(path)
+			return 0, err
+		}
+		return n, nil
 	}
 }
 

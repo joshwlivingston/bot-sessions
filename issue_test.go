@@ -224,6 +224,25 @@ func TestIssueDraftTakesTheNextFreeNumber(t *testing.T) {
 	}
 }
 
+func TestIssueDraftKeepsAPromptFileLeftFromAFailedStart(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	kept := draftPromptFile(dir, 1)
+	if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, kept, "kept message")
+	if code, _, stderr := runIssueDraftCode("x"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got := readFile(t, kept); got != "kept message" {
+		t.Errorf("draft-1.md = %q, want it kept", got)
+	}
+	if len(*argvs) != 1 || filepath.Base((*argvs)[0][7]) != "draft-2" {
+		t.Errorf("commands = %q, want one in draft-2", *argvs)
+	}
+}
+
 func TestIssueDraftRefusesBadArguments(t *testing.T) {
 	const usage = "usage: bot-sessions issue draft \"MESSAGE\"\n       bot-sessions issue draft --file PATH\n"
 	empty := filepath.Join(t.TempDir(), "empty.md")
