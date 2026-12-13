@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +42,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 			report(toolCheck(t))
 		}
 	}
+	if c, ok := optInCheck(); ok {
+		report(c)
+	}
 	if c, ok := binariesCheck(); ok {
 		report(c)
 	}
@@ -65,6 +70,38 @@ func failed(name, text string, p problem) doctorCheck {
 		c.fixes = []string{p.fix}
 	}
 	return c
+}
+
+// optInCheck warns when the repository's .claude/settings.json lacks the
+// current opt-in hooks. It reports false outside a Git repository, and
+// when git is missing, because the git line already gives the fix.
+func optInCheck() (doctorCheck, bool) {
+	const name = "opt-in"
+	if _, err := lookPath("git"); err != nil {
+		return doctorCheck{}, false
+	}
+	root, err := repoRoot()
+	if err != nil {
+		return doctorCheck{}, false
+	}
+	root = filepath.FromSlash(root)
+	where := claudeSettingsFile + " in " + root
+	warn := func(text string) (doctorCheck, bool) {
+		return doctorCheck{mark: markWarn, name: name, text: text, fixes: []string{"bot-sessions opt-in"}}, true
+	}
+	old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(claudeSettingsFile)))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v", err)}, true
+	}
+	switch _, changed, err := mergeClaudeSettings(old); {
+	case err != nil:
+		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v; fix the file in %s", err, root)}, true
+	case !hasManagedHooks(root):
+		return warn(where + " lacks the hooks that give every Claude session the rules and the guard")
+	case changed:
+		return warn(where + " has outdated or partial hooks")
+	}
+	return doctorCheck{mark: markOK, name: name, text: where + " is current"}, true
 }
 
 // binariesCheck warns when PATH holds several bot-sessions binaries. A
