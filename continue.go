@@ -151,7 +151,7 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
 		}
 	}
-	sessions, err := plannedSessions(root, candidates, "")
+	sessions, err := plannedSessions(root, candidates, "", stdout)
 	if err != nil {
 		return err
 	}

@@ -281,3 +281,76 @@ func TestContinueHelp(t *testing.T) {
 	}
 	assertGolden(t, "help-continue", stdout)
 }
+
+func TestContinueSavesApprovedDraft(t *testing.T) {
+	dir, _, argvs := continuePlans(t, []int{14}, nil)
+	draft := filepath.Join(dir, "plans", "14.draft.md")
+	writeFile(t, draft, "# Plan\r\n\r\n- Step one\r\n")
+	if code, _, stderr := runApproveCode("14"); code != 0 {
+		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	approved, err := os.Stat(filepath.Join(dir, "plans", "14.approved"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runContinueCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "execute 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	plan := filepath.Join(dir, "plans", "14.md")
+	if got, err := os.ReadFile(plan); err != nil || string(got) != "# Plan\r\n\r\n- Step one\r\n" {
+		t.Errorf("plans/14.md = %q, %v, want the draft's bytes", got, err)
+	}
+	if info, err := os.Stat(plan); err != nil || !info.ModTime().Equal(approved.ModTime()) {
+		t.Errorf("plans/14.md's time = %v, %v, want the approval's time %v", info.ModTime(), err, approved.ModTime())
+	}
+	if got, want := planFiles(t, dir), "14.md"; got != want {
+		t.Errorf("plan files = %q, want %q", got, want)
+	}
+}
+
+func TestContinueKeepsUnsavedApproval(t *testing.T) {
+	tests := []struct {
+		name    string
+		edit    bool
+		changed time.Duration
+		want    string
+		files   string
+	}{
+		{"draft edited after approval", true, -time.Hour, "#14's plan changed after approval: approved <a>, now <b>; run bot-sessions approve 14 again\n#14 is still planning: plans/14.md is missing\n", "14.approved, 14.draft.md"},
+		{"issue changed after approval", false, time.Hour, "#14 is still planning: its plan is older than the issue's last change\n", "14.md"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, pids, argvs := continuePlans(t, []int{14}, nil)
+			draft := filepath.Join(dir, "plans", "14.draft.md")
+			writeFile(t, draft, "# Plan\n")
+			if code, _, stderr := runApproveCode("14"); code != 0 {
+				t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
+			}
+			a := hashObject(t, draft)
+			b := a
+			if tt.edit {
+				writeFile(t, draft, "# Plan, revised\n")
+				b = hashObject(t, draft)
+			}
+			setChanged(t, time.Now().Add(tt.changed), nil)
+			code, stdout, stderr := runContinueCode("14")
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			want := strings.NewReplacer("<a>", a, "<b>", b).Replace(tt.want)
+			if !strings.HasPrefix(stdout, want) {
+				t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+			}
+			if got := planFiles(t, dir); got != tt.files {
+				t.Errorf("plan files = %q, want %q", got, tt.files)
+			}
+			if len(*argvs) != 0 || !processAlive(pids[14], time.Time{}) {
+				t.Errorf("commands = %q, want none and a running plan session", *argvs)
+			}
+		})
+	}
+}
