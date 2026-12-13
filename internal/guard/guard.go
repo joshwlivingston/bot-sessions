@@ -137,9 +137,9 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 	line, err := splitCommands(command, powershell)
 	if err != nil {
 		if mayWrite(command) {
-			return []string{fmt.Sprintf("bot-sessions guard couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)}, false
+			return []string{fmt.Sprintf("bot-sessions guard couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)}, mayCreate(command)
 		}
-		return nil, false
+		return nil, mayCreate(command)
 	}
 	g := &lineGuard{ps: powershell, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
 	for _, c := range line.cmds {
@@ -150,7 +150,7 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 		args, repo, isGh := ghArgs(c.words)
 		if isGh && !isReadOnly(args, c.expands[len(c.words)-len(args):]) {
 			parts = append(parts, g.ghPrompt(c, args, repo, dir))
-			creates = creates || len(args) > 1 && args[0] == "issue" && args[1] == "create"
+			creates = creates || createsIssue(args)
 		}
 		if sub, args, repo, ok := botSessionsIssueArgs(c); ok {
 			if text := g.issuePrompt(c, sub, args, repo, dir); text != "" {
@@ -182,6 +182,7 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 		g.recordWrites(c, dir)
 	}
 	for _, text := range line.unparsed {
+		creates = creates || mayCreate(text)
 		if mayWrite(text) {
 			parts = append(parts, "bot-sessions guard doesn't read the commands that the shell expands in this text, and it may write to GitHub:\n\n"+text)
 		}
@@ -560,6 +561,39 @@ var (
 	gitPush   = regexp.MustCompile(`\bgit\b[^\n]*\bpush\b`)
 	botIssue  = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\bissue\b`)
 )
+
+// createWord matches the words that file an issue: gh issue create and its
+// alias gh issue new, bot-sessions issue create, and the GraphQL mutation.
+var createWord = regexp.MustCompile(`\bissue\s+(create|new)\b|\bcreateIssue\b`)
+
+// mayCreate guesses whether text that guard can't parse files an issue.
+func mayCreate(text string) bool {
+	return createWord.MatchString(text) && (ghWord.MatchString(text) || botIssue.MatchString(text))
+}
+
+// issuesEndpoint matches the REST endpoint whose POST files an issue.
+var issuesEndpoint = regexp.MustCompile(`^/?repos/[^/]+/[^/]+/issues/?$`)
+
+// createsIssue reports whether gh args, which write to GitHub, file an
+// issue: gh issue create or new, a write to a repository's issues
+// endpoint, or a GraphQL createIssue mutation.
+func createsIssue(args []string) bool {
+	if len(args) > 1 && args[0] == "issue" {
+		return args[1] == "create" || args[1] == "new"
+	}
+	if len(args) == 0 || args[0] != "api" {
+		return false
+	}
+	endpoint := positionals(args[1:], apiBoolFlags...)
+	if len(endpoint) == 0 {
+		return false
+	}
+	if endpoint[0] == "graphql" {
+		return slices.ContainsFunc(args[1:], createWord.MatchString)
+	}
+	path, _, _ := strings.Cut(endpoint[0], "?")
+	return issuesEndpoint.MatchString(path)
+}
 
 // mayWrite guesses whether text that guard can't parse writes to GitHub.
 func mayWrite(text string) bool {

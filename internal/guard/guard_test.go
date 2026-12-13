@@ -257,6 +257,13 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 			{"PowerShell", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue create --title T --body-file b.md"},
 			{"bash -c", "Bash", `bash -c "gh issue create -t T -b B"`},
 			{"after a read", "Bash", "gh issue view 1 && gh issue create -t T -b B"},
+			{"gh issue new", "Bash", "gh issue new -t T -b B"},
+			{"REST", "Bash", "gh api repos/o/r/issues -f title=T"},
+			{"REST with leading slash", "Bash", "gh api -X POST /repos/o/r/issues --input i.json"},
+			{"GraphQL", "Bash", `gh api graphql -f query='mutation { createIssue(input: {repositoryId: "x", title: "T"}) { issue { number } } }'`},
+			{"substitution", "Bash", "x=$(gh issue create -t T -b B)"},
+			{"unquoted heredoc", "Bash", "cat <<EOF\n$(gh issue create -t T -b B)\nEOF"},
+			{"unparsable", "Bash", `gh issue create --title "x`},
 		} {
 			t.Run(mode+" "+tc.name, func(t *testing.T) {
 				t.Setenv(ModeEnv, mode)
@@ -275,11 +282,13 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 		}
 	})
-	t.Run("other writes still ask", func(t *testing.T) {
-		t.Setenv(ModeEnv, "execute")
-		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue edit 1 --title T", dir))
-		askReason(t, stdout)
-	})
+	for _, command := range []string{"gh issue edit 1 --title T", "gh api repos/o/r/issues/1/comments -f body=B", "gh api -X PATCH repos/o/r/issues/1 -f state=closed"} {
+		t.Run("other write "+command, func(t *testing.T) {
+			t.Setenv(ModeEnv, "execute")
+			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, dir))
+			askReason(t, stdout)
+		})
+	}
 }
 
 func TestGuardLetsIssueDraftRun(t *testing.T) {
