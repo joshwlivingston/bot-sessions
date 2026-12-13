@@ -20,7 +20,7 @@ irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.
 
 ### 2. Check the tools
 
-Run doctor in the repository. It checks the tools, and whether roborev reviews the repository:
+Run doctor in the repository. It checks the tools, whether roborev reviews the repository, and whether the repository [covers every Claude session](#cover-every-claude-session):
 
 ```sh
 bot-sessions doctor
