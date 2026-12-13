@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -584,6 +586,33 @@ const planDir = "plans"
 // planFile is issue n's plan file, relative to the main worktree.
 func planFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".md"
+}
+
+// draftFile is the plan that issue n's plan session showed last, relative
+// to the main worktree.
+func draftFile(n int) string {
+	return planDir + "/" + strconv.Itoa(n) + ".draft.md"
+}
+
+// approvalFile records the hash of the draft that bot-sessions approve
+// approved, relative to the main worktree.
+func approvalFile(n int) string {
+	return planDir + "/" + strconv.Itoa(n) + ".approved"
+}
+
+// blobHash is Git's blob hash of the file at path, the value that git
+// hash-object --no-filters prints. Computing it in Go keeps it the same on
+// every platform, whatever Git's line ending settings are.
+func blobHash(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	h := sha1.New()
+	fmt.Fprintf(h, "blob %d", len(data))
+	h.Write([]byte{0})
+	h.Write(data)
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // ensurePlanFolder creates a missing plan folder and gitignores it, because

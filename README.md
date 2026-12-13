@@ -52,6 +52,14 @@ bot-sessions start N
 
 The session reads the issue and shows a plan. After you approve the plan, the session saves it as `plans/N.md`.
 
+To approve the plan from another terminal, run `bot-sessions approve N`. The session writes each plan it shows to `plans/N.draft.md`, with the plan's hash under it in chat. `approve` prints the hash it approved, so you can check it against the plan you read. `bot-sessions approve --all` approves every plan session's plan:
+
+```sh
+bot-sessions approve N
+```
+
+The next `bot-sessions continue` or `bot-sessions start` saves the approved draft as `plans/N.md`. If the draft changed after approval, it prints both hashes and leaves the issue in planning.
+
 ### 5. Execute the plan
 
 Run the same command again to open an execute session:
