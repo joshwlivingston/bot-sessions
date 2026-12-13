@@ -51,6 +51,8 @@ var (
 	}
 	// selfPath is the bot-sessions program that each tab runs.
 	selfPath = os.Executable
+	// askOptIn would print its question in every test of start.
+	askOptIn = offerOptIn
 )
 
 const startSynopsis = "bot-sessions start [--mode plan|execute] [--yes] (--all | N...)"
@@ -223,6 +225,9 @@ func start(issues []int, mode string, stdout io.Writer) error {
 		}
 	}
 	if err := checkOutside(plans); err != nil {
+		return err
+	}
+	if err := askOptIn(root, stdout); err != nil {
 		return err
 	}
 
@@ -649,4 +654,63 @@ func ignoreFolder(root, folder string) (string, error) {
 		return "", err
 	}
 	return file, nil
+}
+
+// optInDeclined is the file in sessionsDir that records a no to the opt-in
+// question, so start asks only once in each repository.
+const optInDeclined = "opt-in-declined"
+
+// offerOptIn asks once whether to write the opt-in hooks into root's
+// .claude/settings.json. A yes writes them, and an empty line or any other
+// answer records a no. When input ends before an answer, as in a script,
+// nothing is written or recorded, so the question comes back in a terminal.
+func offerOptIn(root string, stdout io.Writer) error {
+	if hasManagedHooks(root) {
+		return nil
+	}
+	dir, err := sessionsDir()
+	if err != nil {
+		return err
+	}
+	marker := filepath.Join(dir, optInDeclined)
+	if _, err := os.Stat(marker); err == nil {
+		return nil
+	}
+	fmt.Fprint(stdout, "Cover every Claude session in this repo? This writes .claude/settings.json. [y/N] ")
+	answer, ok := readLine(stdin)
+	if !ok {
+		fmt.Fprintln(stdout)
+		return nil
+	}
+	if a := strings.ToLower(strings.TrimSpace(answer)); a == "y" || a == "yes" {
+		if _, err := writeOptIn(root); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "wrote %s; review and commit it\n", claudeSettingsFile)
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(marker, nil, 0o644)
+}
+
+// readLine reads one line a byte at a time, so the questions that start
+// asks later still get the input that follows it. ok is false when input
+// ends before a line does.
+func readLine(r io.Reader) (line string, ok bool) {
+	var b strings.Builder
+	buf := make([]byte, 1)
+	for {
+		n, err := r.Read(buf)
+		if n == 1 {
+			if buf[0] == '\n' {
+				return b.String(), true
+			}
+			b.WriteByte(buf[0])
+		}
+		if err != nil {
+			return b.String(), b.Len() > 0
+		}
+	}
 }
