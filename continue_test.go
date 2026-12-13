@@ -355,6 +355,23 @@ func TestContinueKeepsUnsavedApproval(t *testing.T) {
 	}
 }
 
+func TestStartSavesApprovedDraft(t *testing.T) {
+	dir, _, argvs := continuePlans(t, []int{14}, nil)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	if code, _, stderr := runApproveCode("14"); code != 0 {
+		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if code, _, stderr := runStartCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "execute 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if got, want := planFiles(t, dir), "14.md"; got != want {
+		t.Errorf("plan files = %q, want %q", got, want)
+	}
+}
+
 func TestContinueRemovesApprovalWithoutDraft(t *testing.T) {
 	dir, _, _ := continuePlans(t, []int{14}, nil)
 	draft := filepath.Join(dir, "plans", "14.draft.md")
