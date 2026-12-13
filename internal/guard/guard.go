@@ -562,13 +562,18 @@ var (
 	botIssue  = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\bissue\b`)
 )
 
-// createWord matches the words that file an issue: gh issue create and its
-// alias gh issue new, bot-sessions issue create, and the GraphQL mutation.
-var createWord = regexp.MustCompile(`\bissue\s+(create|new)\b|\bcreateIssue\b`)
+// createCall matches the commands that file an issue: gh issue create and
+// its alias gh issue new, bot-sessions issue create, and the GraphQL
+// mutation. Each needs its program word, so text that only mentions issue
+// creation, such as a comment's body, stays unmatched.
+var (
+	createCall     = regexp.MustCompile(`\b(gh|bot-sessions)(\.exe)?["']?\s+issue\s+(create|new)\b|` + createMutation.String())
+	createMutation = regexp.MustCompile(`\bcreateIssue\s*\(`)
+)
 
 // mayCreate guesses whether text that guard can't parse files an issue.
 func mayCreate(text string) bool {
-	return createWord.MatchString(text) && (ghWord.MatchString(text) || botIssue.MatchString(text))
+	return createCall.MatchString(text)
 }
 
 // issuesEndpoint matches the REST endpoint whose POST files an issue.
@@ -589,7 +594,11 @@ func createsIssue(args []string) bool {
 		return false
 	}
 	if endpoint[0] == "graphql" {
-		return slices.ContainsFunc(args[1:], createWord.MatchString)
+		_, fields, _ := apiFlags(args[1:])
+		return slices.ContainsFunc(fields, func(f apiField) bool {
+			query, ok := strings.CutPrefix(f.value, "query=")
+			return ok && createMutation.MatchString(query)
+		})
 	}
 	path, _, _ := strings.Cut(endpoint[0], "?")
 	return issuesEndpoint.MatchString(path)

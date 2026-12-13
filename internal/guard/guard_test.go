@@ -282,7 +282,13 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 		}
 	})
-	for _, command := range []string{"gh issue edit 1 --title T", "gh api repos/o/r/issues/1/comments -f body=B", "gh api -X PATCH repos/o/r/issues/1 -f state=closed"} {
+	for _, command := range []string{
+		"gh issue edit 1 --title T",
+		"gh api repos/o/r/issues/1/comments -f body=B",
+		"gh api -X PATCH repos/o/r/issues/1 -f state=closed",
+		"gh pr comment 1 -b \"$(cat <<EOF\nRun the issue create step, then file it.\nEOF\n)\"",
+		`gh api graphql -f query='mutation($b: String!) { addComment(input: {subjectId: "x", body: $b}) { clientMutationId } }' -f b='Run gh issue new.'`,
+	} {
 		t.Run("other write "+command, func(t *testing.T) {
 			t.Setenv(ModeEnv, "execute")
 			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, dir))
