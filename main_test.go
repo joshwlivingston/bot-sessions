@@ -359,6 +359,19 @@ func TestDashCErrors(t *testing.T) {
 			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q, want 2 and %q", tc.args, code, stdout, stderr, tc.want)
 		}
 	}
+	t.Run("git fails", func(t *testing.T) {
+		bin := t.TempDir()
+		writeFile(t, filepath.Join(bin, "git.bat"), "@echo fatal: unsafe repository 1>&2\r\n@exit /b 128\r\n")
+		writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\necho 'fatal: unsafe repository' >&2\nexit 128\n")
+		if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+		code, _, stderr := runFrom(t, other, "-C", dir, "status")
+		if want := "bot-sessions: -C " + dir + ": git rev-parse: fatal: unsafe repository\n"; code != 2 || stderr != want {
+			t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, want)
+		}
+	})
 	t.Run("git missing", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
 		code, _, stderr := runFrom(t, other, "-C", dir, "status")
