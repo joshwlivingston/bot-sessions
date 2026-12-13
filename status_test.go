@@ -883,6 +883,54 @@ func TestStatusChainWatch(t *testing.T) {
 	assertGolden(t, "status-chain-watch", runStatusOK(t, "--watch", "--chain", "1"))
 }
 
+func setAroundRepo(t *testing.T) {
+	newRepo(t)
+	setRepo(t, []ghIssue{
+		issue(2, blockedBy(ref(3, "OPEN"))),
+		issue(3, blockedBy(ref(4, "OPEN"))),
+		issue(4),
+		issue(5, blockedBy(ref(2, "OPEN"))),
+		// #6 is blocked by an issue that #2 blocks.
+		issue(6, blockedBy(ref(5, "OPEN"))),
+		// #7 keeps its whole blocker note and its place under #10.
+		issue(7, parentOf(10), blockedBy(ref(2, "OPEN"), ref(8, "OPEN"))),
+		issue(8),
+		issue(9),
+		issue(10, subIssues(ref(7, "OPEN"))),
+	}, nil)
+}
+
+func TestStatusAround(t *testing.T) {
+	for _, flag := range []string{"--around", "-a"} {
+		t.Run(flag, func(t *testing.T) {
+			setAroundRepo(t)
+			assertGolden(t, "status-around", runStatusOK(t, flag, "2"))
+		})
+	}
+}
+
+func TestStatusAroundOnlyBlocks(t *testing.T) {
+	setAroundRepo(t)
+	got := runStatusOK(t, "--around", "4")
+	if want := "Ready now\n  #4  unplanned  Issue 4\nBlocked\n  #3  #4         Issue 3\n"; got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
+func TestStatusAroundMarkdown(t *testing.T) {
+	setAroundRepo(t)
+	assertGolden(t, "status-around.md", runStatusOK(t, "--md", "--around", "2"))
+}
+
+func TestStatusAroundWatch(t *testing.T) {
+	newRepo(t)
+	setPages(t,
+		repoPage(t, issue(1, blockedBy(ref(2, "OPEN"))), issue(2), issue(3), issue(4)),
+		repoPage(t, issue(1, blockedBy(ref(2, "OPEN"))), issue(2), issue(3, blockedBy(ref(1, "OPEN"))), issue(4)))
+	setWatchClock(t, 1)
+	assertGolden(t, "status-around-watch", runStatusOK(t, "--watch", "--around", "1"))
+}
+
 func setBlockedByRepo(t *testing.T) {
 	newRepo(t)
 	setRepo(t, []ghIssue{
@@ -1051,6 +1099,7 @@ func TestStatusArgumentErrors(t *testing.T) {
 		{[]string{"0"}, "bot-sessions status: \"0\" is not an issue number\n"},
 		{[]string{"--expand"}, "bot-sessions status: --expand needs issue numbers\n"},
 		{[]string{"--chain"}, "bot-sessions status: --chain needs issue numbers\n"},
+		{[]string{"--around"}, "bot-sessions status: --around needs issue numbers\n"},
 		{[]string{"--blocked-by", "x"}, "bot-sessions status: --blocked-by: \"x\" is not an issue number\n"},
 		{[]string{"--blocked-by", "0"}, "bot-sessions status: --blocked-by: \"0\" is not an issue number\n"},
 		{[]string{"--blocked-by", "#3"}, "bot-sessions status: --blocked-by: \"#3\" is not an issue number\n"},

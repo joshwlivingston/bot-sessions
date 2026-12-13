@@ -46,10 +46,11 @@ func newStatusCmd() *cobra.Command {
 	flags.StringVarP(&opts.blockedBy, "blocked-by", "B", "", "list only issues that this issue blocks directly")
 	flags.BoolVarP(&opts.filter.expand, "expand", "e", false, "with issue numbers, also list each named parent's open sub-issues, at every level")
 	flags.BoolVarP(&opts.filter.chain, "chain", "c", false, "with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level")
+	flags.BoolVarP(&opts.filter.around, "around", "a", false, "with issue numbers, also list every open issue they wait on, as --chain does, and every open issue they block directly")
 	return cmd
 }
 
-const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--md | --watch [--interval DURATION]] [--expand] [--chain] [N...]"
+const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [N...]"
 
 type statusOptions struct {
 	md, watch bool
@@ -88,6 +89,10 @@ func runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int 
 	}
 	if opts.filter.chain && len(opts.filter.numbers) == 0 {
 		fmt.Fprintln(stderr, "bot-sessions status: --chain needs issue numbers")
+		return 2
+	}
+	if opts.filter.around && len(opts.filter.numbers) == 0 {
+		fmt.Fprintln(stderr, "bot-sessions status: --around needs issue numbers")
 		return 2
 	}
 	switch {
@@ -799,8 +804,9 @@ func groups(items []*item) []group {
 // repository and not from a failed run.
 const noOpenIssues = "This repository has no open issues."
 
-// statusFilter holds the --search, --label and --blocked-by flags and the
-// issue numbers. An empty field matches every issue.
+// statusFilter holds the --search, --label, --blocked-by, --expand, --chain
+// and --around flags and the issue numbers. An empty field matches every
+// issue.
 type statusFilter struct {
 	search, label string
 	// blockedBy is the issue that each listed issue must name as its own open
@@ -809,6 +815,7 @@ type statusFilter struct {
 	numbers   []int
 	expand    bool
 	chain     bool
+	around    bool
 }
 
 func (f statusFilter) empty() bool {
@@ -898,8 +905,12 @@ func filtered(items []*item, f statusFilter) []*item {
 	for _, it := range items {
 		byNum[it.Number] = it
 	}
-	if f.chain {
-		f.numbers = chainNumbers(f.numbers, byNum)
+	if f.chain || f.around {
+		named := f.numbers
+		f.numbers = chainNumbers(named, byNum)
+		if f.around {
+			f.numbers = append(f.numbers, blockedNumbers(named, items)...)
+		}
 	}
 	matches := func(it *item) bool { return f.named(it, byNum) && f.matches(it) }
 	var kept []*item
@@ -942,6 +953,19 @@ func chainNumbers(numbers []int, byNum map[int]*item) []int {
 		queue = append(queue, it.subs...)
 	}
 	return chain
+}
+
+// blockedNumbers lists the open issues that name one of the numbers as their
+// own blocker. An issue blocked only through its parent stays out, as it does
+// with --blocked-by.
+func blockedNumbers(numbers []int, items []*item) []int {
+	var blocked []int
+	for _, it := range items {
+		if slices.ContainsFunc(it.directBlockers, func(b int) bool { return slices.Contains(numbers, b) }) {
+			blocked = append(blocked, it.Number)
+		}
+	}
+	return blocked
 }
 
 func anyMatch(numbers []int, byNum map[int]*item, matches func(*item) bool) bool {

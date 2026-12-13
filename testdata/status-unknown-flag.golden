@@ -1,8 +1,9 @@
 bot-sessions status: unknown flag: --x
 Usage:
-  bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--md | --watch [--interval DURATION]] [--expand] [--chain] [N...]
+  bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [N...]
 
 Flags:
+  -a, --around              with issue numbers, also list every open issue they wait on, as --chain does, and every open issue they block directly
   -B, --blocked-by string   list only issues that this issue blocks directly
   -c, --chain               with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level
   -e, --expand              with issue numbers, also list each named parent's open sub-issues, at every level
