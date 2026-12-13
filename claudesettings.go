@@ -1,17 +1,40 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
 )
 
-// claudeSettingsFile is Claude Code's project settings file. Older versions
-// wrote the guard and SessionStart hooks into it.
+// claudeSettingsFile is Claude Code's project settings file. A repository
+// opts in by committing the guard and SessionStart hooks in it.
 const claudeSettingsFile = ".claude/settings.json"
+
+// repoGuardCommand runs guard when bot-sessions is on the PATH. Without it,
+// the hook does nothing, so people who lack bot-sessions can still work in
+// an opted-in repository.
+const repoGuardCommand = "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions guard; fi"
+
+// repoRulesCommand prints part n of the shared rules when bot-sessions is
+// on the PATH.
+func repoRulesCommand(n int) string {
+	return fmt.Sprintf("if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules %d; fi", n)
+}
+
+// optInSettings returns the hooks that bot-sessions opt-in writes into the
+// repository's settings: the guard hooks and one SessionStart hook per part
+// of the shared rules.
+func optInSettings() map[string]any {
+	settings := managedSettings(repoGuardCommand)
+	settings["hooks"].(map[string]any)["SessionStart"] = rulesHooks(repoRulesCommand)
+	return settings
+}
 
 // managedSettings returns the guard hooks, whose handlers run command. The
 // check adds no ask rules, because Claude Code shows a matching rule in the
@@ -119,3 +142,155 @@ func samePrograms(onPath, self string) bool {
 // managedCall matches bot-sessions guard and bot-sessions rules, with
 // bot-sessions named by any path and quoted or bare.
 var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard\b|rules\b(\s+\d+\b)?)`)
+
+// isManagedHandler reports whether a hook handler runs bot-sessions guard
+// or bot-sessions rules, in any version of the command.
+func isManagedHandler(h any) bool {
+	m, ok := h.(map[string]any)
+	if !ok {
+		return false
+	}
+	c, _ := m["command"].(string)
+	return managedCall.MatchString(c)
+}
+
+// mergeClaudeSettings replaces the bot-sessions hooks in old, the settings
+// file's text, with the ones from optInSettings and keeps everything else.
+// Empty old starts a new file. changed is false when old already holds the
+// current hooks.
+func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
+	settings := map[string]any{}
+	if len(bytes.TrimSpace(old)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(old))
+		dec.UseNumber()
+		if err := dec.Decode(&settings); err != nil {
+			return nil, false, fmt.Errorf("%s: %v", claudeSettingsFile, err)
+		}
+		if settings == nil {
+			return nil, false, fmt.Errorf("%s: the file holds null instead of an object", claudeSettingsFile)
+		}
+	}
+	before, err := json.Marshal(settings)
+	if err != nil {
+		return nil, false, err
+	}
+	hooks, err := object(settings, "hooks")
+	if err != nil {
+		return nil, false, err
+	}
+	for event, groups := range optInSettings()["hooks"].(map[string]any) {
+		existing, err := array(hooks, event, "hooks.")
+		if err != nil {
+			return nil, false, err
+		}
+		var keptGroups []any
+		for _, g := range existing {
+			gm, ok := g.(map[string]any)
+			if !ok {
+				keptGroups = append(keptGroups, g)
+				continue
+			}
+			hs, _ := gm["hooks"].([]any)
+			var keptHandlers []any
+			for _, h := range hs {
+				if !isManagedHandler(h) {
+					keptHandlers = append(keptHandlers, h)
+				}
+			}
+			if len(keptHandlers) == 0 && len(hs) > 0 {
+				continue
+			}
+			if len(keptHandlers) != len(hs) {
+				gm["hooks"] = keptHandlers
+			}
+			keptGroups = append(keptGroups, gm)
+		}
+		hooks[event] = append(keptGroups, groups.([]any)...)
+	}
+	after, err := json.Marshal(settings)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(bytes.TrimSpace(old)) > 0 && sameJSON(before, after) {
+		return old, false, nil
+	}
+	return indentJSON(settings), true, nil
+}
+
+// indentJSON keeps > and & as they are, because people read the hook
+// commands.
+func indentJSON(v any) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		panic(err)
+	}
+	return b.Bytes()
+}
+
+// object returns parent[key] as an object, adding an empty one when it is
+// missing.
+func object(parent map[string]any, key string) (map[string]any, error) {
+	v, ok := parent[key]
+	if !ok || v == nil {
+		m := map[string]any{}
+		parent[key] = m
+		return m, nil
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: %s is %T instead of an object", claudeSettingsFile, key, v)
+	}
+	return m, nil
+}
+
+func array(parent map[string]any, key, prefix string) ([]any, error) {
+	v, ok := parent[key]
+	if !ok || v == nil {
+		return nil, nil
+	}
+	a, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: %s%s is %T instead of a list", claudeSettingsFile, prefix, key, v)
+	}
+	return a, nil
+}
+
+func sameJSON(a, b []byte) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
+// hasManagedHooks reports whether root's .claude/settings.json holds any
+// bot-sessions hook, which marks the repository as opted in. A missing or
+// unreadable file counts as not opted in. The hooks can be outdated,
+// because doctor reports that.
+func hasManagedHooks(root string) bool {
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(claudeSettingsFile)))
+	if err != nil {
+		return false
+	}
+	var settings struct {
+		Hooks map[string]any `json:"hooks"`
+	}
+	if json.Unmarshal(data, &settings) != nil {
+		// A broken file that names the hooks still counts, so doctor
+		// reports the parse error instead of start asking again.
+		return managedCall.Match(data)
+	}
+	for _, groups := range settings.Hooks {
+		gs, _ := groups.([]any)
+		for _, g := range gs {
+			gm, _ := g.(map[string]any)
+			hs, _ := gm["hooks"].([]any)
+			for _, h := range hs {
+				if isManagedHandler(h) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}

@@ -10,6 +10,7 @@ Available Commands:
   end         close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees
   help        Help about any command
   issue       draft and file issues
+  opt-in      write the hooks that give every Claude session in this repository the rules and the guard
   prune       close the sessions of closed issues and remove their worktrees
   rules       print one part of the shared rules, filled in for the current repository
   sessions    show each session that start opened, its issue's state and its process

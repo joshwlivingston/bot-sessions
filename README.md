@@ -84,6 +84,10 @@ Close the sessions of closed issues and remove their worktrees:
 bot-sessions prune
 ```
 
+## Cover every Claude session
+
+To give every Claude session in a repository the shared rules and the guard, including sessions you open yourself, run `bot-sessions opt-in`, then review and commit `.claude/settings.json`.
+
 ## Install a specific version
 
 To install a named release, such as the pre-release `v0.2.2-alpha`, pass its tag to the script.
