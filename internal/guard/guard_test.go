@@ -410,6 +410,16 @@ func TestGuardBotSessionsDashC(t *testing.T) {
 			t.Errorf("prompt = %q, want the expansion warning", got)
 		}
 	})
+	t.Run("unconverted folder", func(t *testing.T) {
+		oldGoos, oldCygpath := goos, cygpath
+		t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })
+		goos = "windows"
+		cygpath = func(string) (string, error) { return "", errors.New("no cygpath") }
+		got := prompt("Bash", "bot-sessions -C /tmp/x issue create --title T --body-file body.md", other)
+		if want := "Warning: guard can't find the folder -C /tmp/x, because cygpath couldn't convert the path"; !strings.Contains(got, want) {
+			t.Errorf("prompt = %q, want %q", got, want)
+		}
+	})
 }
 
 func TestGuardPushPromptNamesForkRemote(t *testing.T) {

@@ -1193,6 +1193,8 @@ type botIssueCall struct {
 	dir string
 	// dirExpands reports whether the shell expands a -C folder.
 	dirExpands bool
+	// unresolved is a -C folder that cygpath couldn't convert.
+	unresolved string
 }
 
 // botSessionsIssueArgs finds bot-sessions issue create in c, run from dir. It
@@ -1211,7 +1213,10 @@ func botSessionsIssueArgs(c shellCommand, dir string, posix bool) (botIssueCall,
 		call := botIssueCall{repo: repo, dir: dir}
 		j := i + 1
 		for j+1 < len(c.words) && c.words[j] == "-C" && !c.expands[j] {
-			call.dir, _ = resolvePath(call.dir, c.words[j+1], posix)
+			var ok bool
+			if call.dir, ok = resolvePath(call.dir, c.words[j+1], posix); !ok && call.unresolved == "" {
+				call.unresolved = c.words[j+1]
+			}
 			call.dirExpands = call.dirExpands || c.expands[j+1]
 			j += 2
 		}
@@ -1246,6 +1251,9 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) string {
 	expanded := call.dirExpands || slices.Contains(c.expands[call.sub:], true)
 	if expanded {
 		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may file something other than this prompt shows")
+	}
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the repository and body may differ from this prompt", call.unresolved))
 	}
 	req, err := issueflags.Parse(args)
 	switch {
