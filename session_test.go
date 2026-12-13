@@ -218,6 +218,19 @@ func TestDraftSessionKeepsThePromptWhenClaudeFailsToStart(t *testing.T) {
 	}
 }
 
+func TestDraftSessionOutsideARepositoryNamesThePrompt(t *testing.T) {
+	t.Chdir(t.TempDir())
+	old := stdin
+	t.Cleanup(func() { stdin = old })
+	stdin = strings.NewReader("\n")
+	file := filepath.Join(t.TempDir(), "draft-1.md")
+	writeFile(t, file, "the message")
+	var stdout, stderr strings.Builder
+	if code := run([]string{"session", "--mode", "draft", "--prompt-file", file, "--", "claude"}, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; the first prompt stays in "+file+"\n") {
+		t.Errorf("exit code = %d, stderr = %q, want the prompt file named", code, stderr.String())
+	}
+}
+
 func TestDraftSessionRunsGuardAndRulesWithoutReviewGate(t *testing.T) {
 	args, _, _ := draftSession(t, "p")
 	if len(args) != 6 || args[0] != "--settings" {

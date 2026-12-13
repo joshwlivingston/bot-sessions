@@ -64,6 +64,9 @@ func runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) in
 		return 2
 	}
 	if err := wrapSession(opts, args, stdout, stderr); err != nil {
+		if _, serr := os.Stat(opts.promptFile); opts.promptFile != "" && serr == nil {
+			err = fmt.Errorf("%v; the first prompt stays in %s", err, opts.promptFile)
+		}
 		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
 		pause(stdout)
 	}
@@ -109,9 +112,6 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	cmd.Env = append(os.Environ(), modeEnv+"="+opts.mode)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
-		if opts.promptFile != "" {
-			err = fmt.Errorf("%v; the first prompt stays in %s", err, opts.promptFile)
-		}
 		return err
 	}
 	// The file stays until Claude Code starts, so a failed start keeps the
