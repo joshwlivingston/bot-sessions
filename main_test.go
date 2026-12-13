@@ -295,13 +295,15 @@ func TestDashCStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setPages(t, fixture, fixture, fixture)
+	setPages(t, fixture, fixture, fixture, fixture)
 	control := runStatusOK(t)
 	other := t.TempDir()
 	parent, name := filepath.Dir(dir), filepath.Base(dir)
 	for _, args := range [][]string{
 		{"-C", dir, "status"},
 		{"-C", parent, "-C", name, "status"},
+		// A root-relative path, which Windows resolves against the current drive.
+		{"-C", strings.TrimPrefix(dir, filepath.VolumeName(dir)), "status"},
 	} {
 		code, stdout, stderr := runFrom(t, other, args...)
 		if code != 0 || stdout != control {
@@ -347,7 +349,7 @@ func TestDashCErrors(t *testing.T) {
 		want string
 	}{
 		{[]string{"-C", missing, "status"}, "bot-sessions: -C " + missing + ": "},
-		{[]string{"-C", file, "status"}, "bot-sessions: -C " + file + ": the path is a file, not a folder\n"},
+		{[]string{"-C", file, "status"}, "bot-sessions: -C " + file + ": "},
 		{[]string{"-C", other, "status"}, "bot-sessions: -C " + other + ": the folder is outside a Git repository\n"},
 		{[]string{"status", "-C", dir}, "bot-sessions status: -C comes before the command\n"},
 		{[]string{"-C" + dir, "status"}, "bot-sessions: -C" + dir + " comes before the command"},

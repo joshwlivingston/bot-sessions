@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime/debug"
 	"strings"
 
@@ -105,35 +104,29 @@ func cutDirs(args []string) (dirs, rest []string) {
 	return dirs, args
 }
 
-// enterDir changes into the folder that dirs name. Each folder is relative
-// to the one before, as with git -C. The folder must be inside a Git
-// repository.
+// enterDir changes into each folder that dirs name in turn, as git -C does.
+// Changing folder one at a time lets the system resolve paths such as
+// \projects\app on Windows, which filepath.IsAbs calls relative. The last
+// folder must be inside a Git repository. On an error, the working directory
+// stays callerDir.
 func enterDir(dirs []string) error {
-	dir := callerDir
 	for _, d := range dirs {
-		if !filepath.IsAbs(d) {
-			d = filepath.Join(dir, d)
+		if err := os.Chdir(d); err != nil {
+			os.Chdir(callerDir)
+			var pathErr *fs.PathError
+			if errors.As(err, &pathErr) {
+				err = pathErr.Err
+			}
+			return fmt.Errorf("-C %s: %v", d, err)
 		}
-		dir = d
 	}
 	named := dirs[len(dirs)-1]
-	info, err := os.Stat(dir)
-	if err != nil {
-		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) {
-			err = pathErr.Err
-		}
-		return fmt.Errorf("-C %s: %v", named, err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("-C %s: the path is a file, not a folder", named)
-	}
 	cmd := exec.Command("git", "rev-parse", "--git-dir")
-	cmd.Dir = dir
 	if err := cmd.Run(); err != nil {
+		os.Chdir(callerDir)
 		return fmt.Errorf("-C %s: the folder is outside a Git repository", named)
 	}
-	return os.Chdir(dir)
+	return nil
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
