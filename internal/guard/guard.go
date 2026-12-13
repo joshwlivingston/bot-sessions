@@ -158,6 +158,11 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 				creates = true
 			}
 		}
+		if first, ok := botSessionsMergeArgs(c); ok {
+			if text := mergePrompt(c, first, dir); text != "" {
+				parts = append(parts, text)
+			}
+		}
 		// An assignment before gh lasts for that command only.
 		if !isGh && setsGhRepo(c.words) {
 			g.ghRepoSet = true
@@ -1290,6 +1295,59 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) string {
 	if req.Parent != "" {
 		p.add("Parent", "#"+req.Parent)
 	}
+	return p.String()
+}
+
+// botSessionsMergeArgs finds bot-sessions merge in c and returns the index of
+// the first argument. botSessionsIssueArgs already asks when the shell
+// expands the subcommand word.
+func botSessionsMergeArgs(c shellCommand) (first int, ok bool) {
+	for i, w := range c.words {
+		if isProgram(w, "bot-sessions") && i+1 < len(c.words) && !c.expands[i+1] && c.words[i+1] == "merge" {
+			return i + 2, true
+		}
+	}
+	return 0, false
+}
+
+// mergePrompt describes bot-sessions merge: the repository and each number
+// that it merges. It returns "" for --help, which merges nothing.
+func mergePrompt(c shellCommand, first int, dir string) string {
+	p := &promptLines{}
+	p.add("Action", "bot-sessions merge")
+	args := c.words[first:]
+	expanded := slices.Contains(c.expands[first:], true)
+	if expanded {
+		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may merge something other than this prompt shows")
+	}
+	// Cobra parses the help flag with pflag too.
+	flags := pflag.NewFlagSet("merge", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	help := flags.BoolP("help", "h", false, "")
+	if flags.Parse(args) == nil && *help && !expanded {
+		return ""
+	}
+	// The command uses the upstream remote when it exists, and origin
+	// otherwise. It sets GH_REPO itself.
+	remote := "origin"
+	cmd := exec.Command("git", "remote")
+	cmd.Dir = dir
+	if out, err := cmd.Output(); err == nil && slices.Contains(strings.Fields(string(out)), "upstream") {
+		remote = "upstream"
+	}
+	repo := "unknown; the " + remote + " remote in " + dir + " names no GitHub repository"
+	if r := gitremote.Repo(dir, remote); r != "" {
+		repo = r + " (from the " + remote + " remote)"
+	}
+	p.add("Repository", repo)
+	var numbers []string
+	for _, a := range args {
+		if isDigits(a) {
+			a = "#" + a
+		}
+		numbers = append(numbers, a)
+	}
+	p.add("Numbers", strings.Join(numbers, ", "))
 	return p.String()
 }
 

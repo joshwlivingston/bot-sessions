@@ -572,6 +572,35 @@ func TestGuardTarget(t *testing.T) {
 	})
 }
 
+func TestGuardMergePrompt(t *testing.T) {
+	repo := branchRepo(t, "main")
+	git(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	fork := branchRepo(t, "main")
+	git(t, fork, "remote", "add", "origin", "https://github.com/me/r.git")
+	git(t, fork, "remote", "add", "upstream", "https://github.com/them/r.git")
+	for _, tc := range []struct{ name, tool, command, cwd, want string }{
+		{"issue number", "Bash", "bot-sessions merge 3", repo, "Action: bot-sessions merge\nRepository: o/r (from the origin remote)\nNumbers: #3"},
+		{"several numbers", "PowerShell", "& 'C:/bin/bot-sessions.exe' merge 3 4", repo, "Numbers: #3, #4"},
+		{"upstream remote", "Bash", "bot-sessions merge 3", fork, "Repository: them/r (from the upstream remote)"},
+		{"expanded number", "Bash", "bot-sessions merge $N", repo, "Warning: the shell expands some of the arguments"},
+		{"expanded help", "Bash", "bot-sessions merge $N --help", repo, "Numbers: $N, --help"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, tc.cwd))
+			if reason := askReason(t, stdout); !strings.Contains(reason, tc.want) {
+				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
+			}
+		})
+	}
+	for _, command := range []string{"bot-sessions merge -h", "bot-sessions merge --help", "bot-sessions status"} {
+		t.Run(command, func(t *testing.T) {
+			if _, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo)); stdout != "" {
+				t.Errorf("stdout = %q, want no prompt", stdout)
+			}
+		})
+	}
+}
+
 func TestGuardWithoutCygpath(t *testing.T) {
 	oldGoos, oldCygpath := goos, cygpath
 	t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })

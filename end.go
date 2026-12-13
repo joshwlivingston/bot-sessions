@@ -32,18 +32,9 @@ const numbersHelp = "Each N is an issue number or a pull request number. A pull 
 // runEnd closes sessions on request. Claude Code records nothing when a
 // session is archived, so after an archive you run end.
 func runEnd(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprintf(stderr, "bot-sessions end: name at least one issue or pull request number\n%s\n", endUsage)
+	numbers, ok := parseNumberArgs("end", endUsage, args, stderr)
+	if !ok {
 		return 2
-	}
-	var numbers []int
-	for _, a := range args {
-		n, err := strconv.Atoi(a)
-		if err != nil || n < 1 {
-			fmt.Fprintf(stderr, "bot-sessions end: %q is not an issue or pull request number\n", a)
-			return 2
-		}
-		numbers = append(numbers, n)
 	}
 	if !preflight("end", stderr) {
 		return 1
@@ -87,6 +78,26 @@ func runEnd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// parseNumberArgs reads the issue and pull request numbers that the named
+// command takes. It prints the problem and returns false when args names none
+// or holds a word that isn't a number.
+func parseNumberArgs(name, usage string, args []string, stderr io.Writer) ([]int, bool) {
+	if len(args) == 0 {
+		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue or pull request number\n%s\n", name, usage)
+		return nil, false
+	}
+	var numbers []int
+	for _, a := range args {
+		n, err := strconv.Atoi(a)
+		if err != nil || n < 1 {
+			fmt.Fprintf(stderr, "bot-sessions %s: %q is not an issue or pull request number\n", name, a)
+			return nil, false
+		}
+		numbers = append(numbers, n)
+	}
+	return numbers, true
 }
 
 // endRemote is the main worktree and its upstream remote, which the pull
