@@ -37,6 +37,7 @@ func TestSessionsCommand(t *testing.T) {
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
 	addRecord(t, sessionRecord{Issue: 20, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: elsewhere})
 	addRecord(t, sessionRecord{Issue: 22, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: worktreeOf(t, 22), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
+	addRecord(t, sessionRecord{Mode: "draft", WrapperPID: running, Started: time.Now(), Worktree: filepath.Join(filepath.Dir(worktreeOf(t, 12)), "draft-1")})
 	setIssueStates(t, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "OPEN", 22: "CLOSED"})
 	code, stdout, stderr := runSessionsCode(t)
 	if code != 0 || stderr != "" {

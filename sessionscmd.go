@@ -69,10 +69,13 @@ func writeSessionsTable(w io.Writer, root string, records []sessionRecord, state
 	fmt.Fprintln(tw, "ISSUE\tMODE\tISSUE STATE\tPROCESS\tWORKTREE")
 	for _, r := range records {
 		state := strings.ToLower(states[r.Issue])
-		if state == "" {
+		switch {
+		case r.Mode == "draft":
+			state = "-"
+		case state == "":
 			state = "unknown"
 		}
-		fmt.Fprintf(tw, "#%d\t%s\t%s\t%s\t%s\n", r.Issue, r.Mode, state, processState(r), displayPath(root, r.Worktree))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.label(), r.Mode, state, processState(r), displayPath(root, r.Worktree))
 	}
 	tw.Flush()
 }
