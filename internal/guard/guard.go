@@ -567,7 +567,7 @@ var (
 // mutation. Each needs its program word, so text that only mentions issue
 // creation, such as a comment's body, stays unmatched.
 var (
-	createCall     = regexp.MustCompile(`\b(gh|bot-sessions)(\.exe)?["']?(\s+-C\s+\S+)*\s+issue\s+(create|new)\b|` + createMutation.String())
+	createCall     = regexp.MustCompile(`\b(gh|bot-sessions)(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+issue\s+(create|new)\b|` + createMutation.String())
 	createMutation = regexp.MustCompile(`\bcreateIssue\s*\(`)
 )
 

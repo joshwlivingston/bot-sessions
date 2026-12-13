@@ -256,6 +256,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 			{"bot-sessions issue create", "Bash", "bot-sessions issue create --title T --body-file b.md"},
 			{"bot-sessions -C", "Bash", "bot-sessions -C /x -C y issue create --title T --body-file b.md"},
 			{"unparsable bot-sessions -C", "Bash", `bot-sessions -C x issue create --title "T`},
+			{"unparsable bot-sessions -C with a space", "Bash", `bot-sessions -C "C:/My Projects/app" -C 'b c' issue create --title "T`},
 			{"PowerShell", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue create --title T --body-file b.md"},
 			{"bash -c", "Bash", `bash -c "gh issue create -t T -b B"`},
 			{"after a read", "Bash", "gh issue view 1 && gh issue create -t T -b B"},
