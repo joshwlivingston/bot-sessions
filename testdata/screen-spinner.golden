@@ -1,0 +1,18 @@
+--- show 12 lines
+^[[H^[[Jline 1
+line 2
+line 3
+line 4
+line 5
+
+--- spin
+^[[6;1H^[[KRefreshing |
+--- Down
+^[[H^[[Jline 2
+line 3
+line 4
+line 5
+line 6
+^[[6;1HRefreshing |
+--- stop spinning
+^[[6;1H^[[K

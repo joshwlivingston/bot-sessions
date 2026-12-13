@@ -1,0 +1,30 @@
+--- show 3 lines
+^[[H^[[Jline 1
+line 2
+line 3
+
+--- Down
+^[[H^[[Jline 1
+line 2
+line 3
+
+--- Page Down
+^[[H^[[Jline 1
+line 2
+line 3
+
+--- End
+^[[H^[[Jline 1
+line 2
+line 3
+
+--- Up
+^[[H^[[Jline 1
+line 2
+line 3
+
+--- Home
+^[[H^[[Jline 1
+line 2
+line 3
+

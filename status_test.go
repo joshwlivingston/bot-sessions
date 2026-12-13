@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/keys"
 )
 
 // fakeStatusTools makes every tool look installed and gh signed in.
@@ -1138,6 +1140,13 @@ func TestStatusArgumentErrors(t *testing.T) {
 	})
 }
 
+func setWatchKeys(t *testing.T, ks <-chan keys.Key, restore func()) {
+	t.Helper()
+	old := watchKeys
+	watchKeys = func() (<-chan keys.Key, func()) { return ks, restore }
+	t.Cleanup(func() { watchKeys = old })
+}
+
 // spun is the spinner's output during a refresh that ends before it turns.
 const spun = "Refreshing |\r\x1b[K"
 
@@ -1146,6 +1155,7 @@ const spun = "Refreshing |\r\x1b[K"
 func setWatchClock(t *testing.T, refreshes int) {
 	t.Helper()
 	setTerminal(t, true)
+	setWatchKeys(t, nil, func() {})
 	oldSpin := spinEvery
 	spinEvery = time.Hour
 	t.Cleanup(func() { spinEvery = oldSpin })
@@ -1403,6 +1413,107 @@ func TestStatusWatchFirstFetchFails(t *testing.T) {
 	}
 	if got := stdout.String(); got != spun {
 		t.Errorf("stdout = %q, want %q", got, spun)
+	}
+}
+
+// numberedLines returns a frame of n lines named line 1 to line n.
+func numberedLines(n int) string {
+	var b strings.Builder
+	for i := 1; i <= n; i++ {
+		fmt.Fprintf(&b, "line %d\n", i)
+	}
+	return b.String()
+}
+
+// screenLog records what a 6-row screen draws after each step, with ESC
+// written as ^[.
+type screenLog struct {
+	buf bytes.Buffer
+	scr *screen
+	log strings.Builder
+}
+
+func newScreenLog() *screenLog {
+	l := &screenLog{}
+	l.scr = &screen{w: &l.buf, height: func() int { return 6 }}
+	l.scr.enter()
+	l.buf.Reset()
+	return l
+}
+
+func (l *screenLog) step(name string, do func()) {
+	do()
+	fmt.Fprintf(&l.log, "--- %s\n%s\n", name, strings.ReplaceAll(l.buf.String(), "\x1b", "^["))
+	l.buf.Reset()
+}
+
+func (l *screenLog) keys(ks ...keys.Key) {
+	names := map[keys.Key]string{keys.Up: "Up", keys.Down: "Down", keys.PageUp: "Page Up", keys.PageDown: "Page Down", keys.Home: "Home", keys.End: "End"}
+	for _, k := range ks {
+		l.step(names[k], func() { l.scr.scroll(k) })
+	}
+}
+
+func TestScreenScroll(t *testing.T) {
+	l := newScreenLog()
+	l.step("show 12 lines", func() { l.scr.show(numberedLines(12)) })
+	l.keys(keys.Down, keys.Up, keys.Up, keys.PageDown, keys.PageDown, keys.Down, keys.PageUp, keys.Home, keys.End)
+	l.step("show 8 lines", func() { l.scr.show(numberedLines(8)) })
+	assertGolden(t, "screen-scroll", l.log.String())
+}
+
+func TestScreenShortFrameStaysPut(t *testing.T) {
+	l := newScreenLog()
+	l.step("show 3 lines", func() { l.scr.show(numberedLines(3)) })
+	l.keys(keys.Down, keys.PageDown, keys.End, keys.Up, keys.Home)
+	assertGolden(t, "screen-short", l.log.String())
+}
+
+func TestScreenSpinnerOnLastRow(t *testing.T) {
+	l := newScreenLog()
+	l.step("show 12 lines", func() { l.scr.show(numberedLines(12)) })
+	l.step("spin", func() { l.scr.spin("Refreshing |") })
+	l.keys(keys.Down)
+	l.step("stop spinning", func() { l.scr.spin("") })
+	assertGolden(t, "screen-spinner", l.log.String())
+}
+
+func TestScreenRefreshKeepsPosition(t *testing.T) {
+	l := newScreenLog()
+	l.scr.show(numberedLines(12))
+	l.scr.scroll(keys.Down)
+	l.scr.scroll(keys.Down)
+	l.buf.Reset()
+	l.scr.show(strings.ReplaceAll(numberedLines(12), "line", "row"))
+	if got, want := l.buf.String(), clearScreen+"row 3\nrow 4\nrow 5\nrow 6\nrow 7\n"; got != want {
+		t.Errorf("redraw = %q, want %q", got, want)
+	}
+}
+
+func TestStatusWatchQuit(t *testing.T) {
+	newRepo(t)
+	setPages(t, repoPage(t, issue(1)))
+	setWatchClock(t, 0)
+	ks := make(chan keys.Key, 1)
+	var stdout bytes.Buffer
+	var atRestore string
+	setWatchKeys(t, ks, func() { atRestore = stdout.String() })
+	sleep = func(ctx context.Context, d time.Duration) bool {
+		ks <- keys.Quit
+		<-ctx.Done()
+		return false
+	}
+	var stderr bytes.Buffer
+	if code := watchStatus(context.Background(), &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	want := spun + enterAltScreen + clearScreen + "Updated 15:04:05. Refreshes every 30s. Scroll with the arrow keys. Press q to stop.\n\n" +
+		"Ready now\n  #1  unplanned  Issue 1\n" + leaveAltScreen
+	if got := stdout.String(); got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+	if want := strings.TrimSuffix(want, leaveAltScreen); atRestore != want {
+		t.Errorf("output at restore = %q, want %q", atRestore, want)
 	}
 }
 

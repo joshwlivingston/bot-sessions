@@ -1,4 +1,4 @@
-Refreshing |[K[?1049h[H[JUpdated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.
+Refreshing |[K[?1049h[?1007h[H[JUpdated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.
 
 Ready now
   #3  unplanned  Issue 3
@@ -12,4 +12,4 @@ Ready now
   #2  unplanned  Issue 2
 Blocked
   #1  #2         Issue 1
-[?1049l
+[?1007l[?1049l
