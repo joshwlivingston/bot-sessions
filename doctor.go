@@ -15,7 +15,7 @@ import (
 func newDoctorCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
-		Short: "check the tools and repository setup that bot-sessions needs, and how to fix them",
+		Short: "check the tools that bot-sessions needs, and how to fix them",
 		RunE:  runE(runDoctor),
 	}
 }
@@ -42,12 +42,6 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	if c, ok := binariesCheck(); ok {
 		report(c)
-	}
-	if root, ok := adoptedRepo(); ok {
-		report(hooksCheck(root))
-		if c, ok := oldRulesCheck(root); ok {
-			report(c)
-		}
 	}
 	return code
 }
@@ -126,67 +120,6 @@ func binariesOnPath(name string) []string {
 		paths = append(paths, path)
 	}
 	return paths
-}
-
-// adoptedRepo returns the repository's root. It reports false outside a
-// repository whose .claude/settings.json holds the bot-sessions hooks.
-func adoptedRepo() (root string, ok bool) {
-	if _, err := lookPath("git"); err != nil {
-		return "", false
-	}
-	root, err := repoRoot()
-	if err != nil {
-		return "", false
-	}
-	if !hasManagedHooks(root) {
-		return "", false
-	}
-	return root, true
-}
-
-// hooksCheck says whether the repository's .claude/settings.json holds the
-// current guard and SessionStart hooks.
-func hooksCheck(root string) doctorCheck {
-	const name = "hooks"
-	sync := func(msg string) doctorCheck {
-		return failed(name, "", problem{msg: msg, fix: "bot-sessions sync"})
-	}
-	where := claudeSettingsFile + " in " + filepath.FromSlash(root)
-	w, err := claudeSettingsWrite(root)
-	switch {
-	case err != nil:
-		return sync(fmt.Sprintf("%v; fix the file in %s", err, filepath.FromSlash(root)))
-	case w != nil && w.create:
-		return sync(where + " is missing")
-	case w != nil:
-		return sync(where + " has outdated or partial hooks")
-	}
-	return doctorCheck{mark: markOK, name: name, text: where + " is current"}
-}
-
-// oldRulesCheck fails when AGENTS.md still holds the rules block that older
-// versions wrote. Sessions would load those rules beside the ones the hooks
-// print. It reports false when AGENTS.md lacks a block.
-func oldRulesCheck(root string) (doctorCheck, bool) {
-	const name = "rules block"
-	data, err := os.ReadFile(filepath.Join(root, agentsFile))
-	if err != nil {
-		return doctorCheck{}, false
-	}
-	where := agentsFile + " in " + filepath.FromSlash(root)
-	text := string(data)
-	span, err := findRulesBlock(text)
-	// sync refuses a broken block and one with conflicts, so only the
-	// removable block gets sync as its fix.
-	switch {
-	case err == errNoRulesBlock:
-		return doctorCheck{}, false
-	case err != nil:
-		return failed(name, "", problem{msg: fmt.Sprintf("%s: %v; fix the rules block by hand", where, err)}), true
-	case len(conflictLines(text, span)) > 0:
-		return failed(name, "", problem{msg: fmt.Sprintf("%s holds the old rules block with an unresolved conflict at line %d; resolve it, then run bot-sessions sync", where, conflictLines(text, span)[0])}), true
-	}
-	return failed(name, "", problem{msg: where + " holds the old rules block from " + span.Version, fix: "bot-sessions sync"}), true
 }
 
 // toolUsed says whether any command uses the tool.

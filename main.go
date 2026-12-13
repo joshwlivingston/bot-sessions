@@ -56,7 +56,6 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newDoctorCmd(),
 		newEndCmd(),
 		newGuardCmd(),
-		newInitCmd(),
 		newInterruptCmd(),
 		newIssueCmd(),
 		newPruneCmd(),
@@ -66,7 +65,6 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newSessionsCmd(),
 		newStartCmd(),
 		newStatusCmd(),
-		newSyncCmd(),
 	)
 	for _, c := range allCommands(root) {
 		// Each Use line already names the command's flags.

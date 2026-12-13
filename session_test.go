@@ -195,20 +195,17 @@ func TestExecuteSessionRunsReviewGate(t *testing.T) {
 	}
 }
 
-func TestSessionsRunGuard(t *testing.T) {
+func TestSessionsRunGuardAndRules(t *testing.T) {
 	for _, mode := range []string{"plan", "execute"} {
 		t.Run(mode, func(t *testing.T) {
-			s := parseSessionArgv(t, sessionArgvWith(t, mode, func(wt string) {
-				if err := os.Remove(filepath.Join(wt, ".claude", "settings.json")); err != nil && !os.IsNotExist(err) {
-					t.Fatal(err)
-				}
-			}))
+			s := parseSessionArgv(t, sessionArgv(t, mode))
 			for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
 				g := s.Hooks[event]
 				if len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" || g[0].Hooks[0].Shell != "bash" {
 					t.Errorf("%s hooks = %+v, want guard by its absolute path", event, g)
 				}
 			}
+			checkSessionRules(t, s)
 			if s.Permissions.Ask != nil {
 				t.Errorf("ask rules = %q, want none", s.Permissions.Ask)
 			}
@@ -219,36 +216,84 @@ func TestSessionsRunGuard(t *testing.T) {
 	}
 }
 
-// sessionWithRepoCheck runs an execute session in a worktree that holds the
-// current GitHub check, with lookPath finding bot-sessions at onPath.
-func sessionWithRepoCheck(t *testing.T, onPath string) sessionHooks {
+// checkSessionRules checks that s holds one SessionStart group without a
+// matcher, with one handler per part of the shared rules.
+func checkSessionRules(t *testing.T, s sessionHooks) {
 	t.Helper()
-	return sessionWithRepoSettings(t, onPath, func(map[string]any) {})
+	g := s.Hooks["SessionStart"]
+	if len(g) != 1 || g[0].Matcher != "" || len(g[0].Hooks) != len(ruleParts()) {
+		t.Fatalf("SessionStart hooks = %+v, want one group with %d handlers", g, len(ruleParts()))
+	}
+	for i, h := range g[0].Hooks {
+		if want := fmt.Sprintf("%s rules %d", sessionProgram, i+1); h.Command != want || h.Shell != "bash" {
+			t.Errorf("SessionStart handler %d = %+v, want %q in bash", i+1, h, want)
+		}
+	}
 }
 
-// sessionWithRepoSettings is sessionWithRepoCheck with edit applied to the
-// worktree's settings first.
-func sessionWithRepoSettings(t *testing.T, onPath string, edit func(map[string]any)) sessionHooks {
+// oldRepoSettings is a .claude/settings.json that an older bot-sessions
+// wrote. It runs guard when guard is true, and rules for each part in parts.
+func oldRepoSettings(guard bool, parts ...int) string {
+	handler := func(command string) []any {
+		return []any{map[string]any{"type": "command", "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions " + command + "; fi", "shell": "bash"}}
+	}
+	hooks := map[string]any{}
+	if guard {
+		hooks["PreToolUse"] = []any{map[string]any{"matcher": "Bash|PowerShell|Monitor", "hooks": handler("guard")}}
+		hooks["PreSkillShellCommand"] = []any{map[string]any{"matcher": "Bash|PowerShell", "hooks": handler("guard")}}
+	}
+	var rules []any
+	for _, n := range parts {
+		rules = append(rules, handler(fmt.Sprintf("rules %d", n))...)
+	}
+	if rules != nil {
+		hooks["SessionStart"] = []any{map[string]any{"hooks": rules}}
+	}
+	data, err := json.MarshalIndent(map[string]any{"hooks": hooks}, "", "  ")
+	if err != nil {
+		panic(err)
+	}
+	return string(data)
+}
+
+// allParts lists every part of the shared rules.
+func allParts() []int {
+	var parts []int
+	for i := range ruleParts() {
+		parts = append(parts, i+1)
+	}
+	return parts
+}
+
+// sessionWithRepoSettings runs a session in mode in a worktree whose
+// .claude/settings.json holds settings, with lookPath finding bot-sessions at
+// onPath.
+func sessionWithRepoSettings(t *testing.T, mode, onPath, settings string) []string {
 	t.Helper()
 	old := lookPath
 	t.Cleanup(func() { lookPath = old })
-	return parseSessionArgv(t, sessionArgvWith(t, "execute", func(wt string) {
+	return sessionArgvWith(t, mode, func(wt string) {
 		lookPath = func(file string) (string, error) {
 			if file == "bot-sessions" && onPath != "" {
 				return onPath, nil
 			}
 			return "", errors.New("not found")
 		}
-		settings := repoSettings()
-		edit(settings)
-		writeFile(t, settingsPath(t, wt), string(indentJSON(settings)))
-	}))
+		if err := os.MkdirAll(filepath.Join(wt, ".claude"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(wt, ".claude", "settings.json"), settings)
+	})
 }
 
 func TestSessionKeepsGuardWhenRepositoryCheckIsPartial(t *testing.T) {
-	s := sessionWithRepoSettings(t, sessionSelf, func(settings map[string]any) {
-		delete(settings["hooks"].(map[string]any), "PreSkillShellCommand")
-	})
+	var settings map[string]map[string]any
+	if err := json.Unmarshal([]byte(oldRepoSettings(true)), &settings); err != nil {
+		t.Fatal(err)
+	}
+	delete(settings["hooks"], "PreSkillShellCommand")
+	data, _ := json.Marshal(settings)
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", sessionSelf, string(data)))
 	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
 		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 			t.Errorf("%s hooks = %+v, want the session's guard", event, g)
@@ -257,48 +302,78 @@ func TestSessionKeepsGuardWhenRepositoryCheckIsPartial(t *testing.T) {
 }
 
 func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
-	s := sessionWithRepoCheck(t, sessionSelf)
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", sessionSelf, oldRepoSettings(true)))
 	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
 		t.Errorf("hooks = %+v, want the repository's guard hooks only", s.Hooks)
 	}
+	checkSessionRules(t, s)
 	if len(s.Hooks["Stop"]) != 1 {
 		t.Errorf("settings = %+v, want the Stop hook kept", s)
 	}
 }
 
-func TestSessionKeepsGuardWhenRepositoryHookCantRunIt(t *testing.T) {
-	for name, onPath := range map[string]string{"missing from the PATH": "", "another build": `C:\old\bot-sessions.exe`} {
-		t.Run(name, func(t *testing.T) {
-			s := sessionWithRepoCheck(t, onPath)
-			if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
-				t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
-			}
-		})
+func TestSessionSkipsRulesWhenRepositoryRunsThem(t *testing.T) {
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(false, allParts()...)))
+	if s.Hooks["SessionStart"] != nil {
+		t.Errorf("SessionStart hooks = %+v, want the repository's rules hooks only", s.Hooks["SessionStart"])
+	}
+	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
+		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
 	}
 }
 
-func TestPlanSessionAddsNoSettingsWhenRepositoryRunsGuard(t *testing.T) {
-	old := lookPath
-	t.Cleanup(func() { lookPath = old })
-	got := sessionArgvWith(t, "plan", func(wt string) {
-		lookPath = func(string) (string, error) { return sessionSelf, nil }
-		writeFile(t, settingsPath(t, wt), string(indentJSON(repoSettings())))
-	})
+func TestSessionKeepsRulesWhenRepositoryLacksAPart(t *testing.T) {
+	parts := allParts()
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, parts[:len(parts)-1]...)))
+	checkSessionRules(t, s)
+}
+
+func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", "", oldRepoSettings(true, allParts()...)))
+	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
+		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
+	}
+	checkSessionRules(t, s)
+}
+
+func TestSessionWithAnotherBuildOnThePathKeepsGuardAndSkipsRules(t *testing.T) {
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", "C:/old/bot-sessions.exe", oldRepoSettings(true, allParts()...)))
+	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
+		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
+	}
+	if s.Hooks["SessionStart"] != nil {
+		t.Errorf("SessionStart hooks = %+v, want the repository's rules hooks only", s.Hooks["SessionStart"])
+	}
+}
+
+func TestSessionKeepsGuardWhenRepositoryGuardHasAnIfFilter(t *testing.T) {
+	settings := strings.Replace(oldRepoSettings(true), `"shell": "bash",`, `"if": "Bash(gh *)", "shell": "bash",`, 1)
+	if !strings.Contains(settings, `"if"`) {
+		t.Fatalf("settings lack the if filter:\n%s", settings)
+	}
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", sessionSelf, settings))
+	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
+			t.Errorf("%s hooks = %+v, want the session's guard", event, g)
+		}
+	}
+}
+
+func TestPlanSessionAddsNoSettingsWhenRepositoryRunsEveryHook(t *testing.T) {
+	got := sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, allParts()...))
 	if want := []string{"--name", "x", "execute 14"}; !slices.Equal(got, want) {
 		t.Errorf("args = %q, want %q", got, want)
 	}
 }
 
 func TestSessionSettingsHoldOnlyHooks(t *testing.T) {
+	got := sessionSettings("x guard", "x", "x review-gate")
 	var settings map[string]map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(sessionSettings("x guard", "x review-gate")), &settings); err != nil {
+	if err := json.Unmarshal([]byte(got), &settings); err != nil {
 		t.Fatal(err)
 	}
-	if len(settings) != 1 || len(settings["hooks"]) != 3 {
-		t.Errorf("settings = %s, want only three hook events", sessionSettings("x guard", "x review-gate"))
-	}
-	if _, ok := settings["hooks"]["SessionStart"]; ok {
-		t.Errorf("settings = %s, want the rules hooks left to the repository", sessionSettings("x guard", "x review-gate"))
+	if len(settings) != 1 || len(settings["hooks"]) != 4 {
+		t.Errorf("settings = %s, want only four hook events", got)
 	}
 }
 
@@ -413,7 +488,7 @@ func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	// own timeout panics past it.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", sessionSettings(markCommand("guard"), markCommand("gate")))
+	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", sessionSettings(markCommand("guard"), "", markCommand("gate")))
 	cmd.Dir = repo
 	// An npm shim's node child can outlive the kill and hold the pipes open.
 	cmd.WaitDelay = 10 * time.Second

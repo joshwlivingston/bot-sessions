@@ -5,17 +5,15 @@ Usage:
 Available Commands:
   completion  Generate the autocompletion script for the specified shell
   continue    open an execute session for each plan session whose plan is saved, or for every one with --all
-  doctor      check the tools and repository setup that bot-sessions needs, and how to fix them
+  doctor      check the tools that bot-sessions needs, and how to fix them
   end         close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees
   help        Help about any command
-  init        adopt the current Git repository
   issue       file issues
   prune       close the sessions of closed issues and remove their worktrees
   rules       print one part of the shared rules, filled in for the current repository
   sessions    show each session that start opened, its issue's state and its process
   start       open a plan or execute session for each issue, or for the issues a pull request closes
   status      show which open issues are executing, ready or blocked
-  sync        update the hooks in .claude/settings.json and remove the rules block and checks that older versions wrote
 
 Flags:
   -h, --help      help for bot-sessions

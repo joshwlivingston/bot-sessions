@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"slices"
@@ -91,4 +92,15 @@ func pushRemote(root string) string {
 func hasRemote(root, name string) bool {
 	out, err := gitOutput(root, "remote")
 	return err == nil && slices.Contains(strings.Fields(out), name)
+}
+
+func repoRoot() (string, error) {
+	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", errors.New("git is not installed or not on PATH")
+	}
+	if err != nil {
+		return "", errors.New("not inside a Git repository")
+	}
+	return strings.TrimSpace(string(out)), nil
 }

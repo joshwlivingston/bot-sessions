@@ -1,7 +1,0 @@
-adopt the current Git repository
-
-Usage:
-  bot-sessions init
-
-Flags:
-  -h, --help   help for init

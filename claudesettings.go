@@ -1,24 +1,17 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
+	"strconv"
+	"strings"
 )
 
-// claudeSettingsFile is Claude Code's project settings file, which holds the
-// guard and SessionStart hooks.
+// claudeSettingsFile is Claude Code's project settings file. Older versions
+// wrote the guard and SessionStart hooks into it.
 const claudeSettingsFile = ".claude/settings.json"
-
-// repoGuardCommand runs guard when bot-sessions is on the PATH. Without it,
-// the hook does nothing.
-const repoGuardCommand = "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions guard; fi"
 
 // managedSettings returns the guard hooks, whose handlers run command. The
 // check adds no ask rules, because Claude Code shows a matching rule in the
@@ -31,205 +24,98 @@ func managedSettings(command string) map[string]any {
 	}
 	return map[string]any{
 		"hooks": map[string]any{
-			"PreToolUse":           []any{map[string]any{"matcher": "Bash|PowerShell|Monitor", "hooks": handlers()}},
-			"PreSkillShellCommand": []any{map[string]any{"matcher": "Bash|PowerShell", "hooks": handlers()}},
+			"PreToolUse":           []any{map[string]any{"matcher": guardMatchers["PreToolUse"], "hooks": handlers()}},
+			"PreSkillShellCommand": []any{map[string]any{"matcher": guardMatchers["PreSkillShellCommand"], "hooks": handlers()}},
 		},
 	}
 }
 
-// repoRulesCommand prints part n of the shared rules when bot-sessions is
-// on the PATH.
-func repoRulesCommand(n int) string {
-	return fmt.Sprintf("if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules %d; fi", n)
+// guardMatchers names the tools whose commands guard reads, by hook event.
+var guardMatchers = map[string]string{
+	"PreToolUse":           "Bash|PowerShell|Monitor",
+	"PreSkillShellCommand": "Bash|PowerShell",
 }
 
-// repoSettings returns the hooks that init and sync write into the
-// repository's settings: the guard hooks and one SessionStart hook per part
-// of the shared rules. The SessionStart group has no matcher, so the rules
-// come back after /compact as well.
-func repoSettings() map[string]any {
-	settings := managedSettings(repoGuardCommand)
+// rulesHooks returns one SessionStart group whose handlers run command(n)
+// for each part n of the shared rules. The group has no matcher, so the
+// rules come back after /compact as well.
+func rulesHooks(command func(n int) string) []any {
 	var handlers []any
 	for i := range ruleParts() {
-		handlers = append(handlers, map[string]any{"type": "command", "command": repoRulesCommand(i + 1), "shell": "bash"})
+		handlers = append(handlers, map[string]any{"type": "command", "command": command(i + 1), "shell": "bash"})
 	}
-	settings["hooks"].(map[string]any)["SessionStart"] = []any{map[string]any{"hooks": handlers}}
-	return settings
+	return []any{map[string]any{"hooks": handlers}}
 }
 
-// isManagedHandler reports whether a hook handler runs bot-sessions guard
-// or bot-sessions rules, in any version of the command.
-func isManagedHandler(h any) bool {
-	m, ok := h.(map[string]any)
-	if !ok {
-		return false
+// repoHooks reports whether dir's .claude/settings.json runs guard on every
+// shell command, and rules for every part of the shared rules. The
+// repository's hooks run only the bot-sessions on the PATH. guard is false
+// when that is a different build, because a second guard run costs little.
+// rules stays true with any build, because rules printed twice fill the
+// context twice. Git Bash puts its own folders first, so a different build
+// there can still run in place of self.
+func repoHooks(dir, self string) (guard, rules bool) {
+	onPath, err := lookPath("bot-sessions")
+	if err != nil {
+		return false, false
 	}
-	c, _ := m["command"].(string)
-	return managedCall.MatchString(c)
+	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(claudeSettingsFile)))
+	if err != nil {
+		return false, false
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Matcher string
+			Hooks   []any
+		}
+	}
+	if json.Unmarshal(data, &settings) != nil {
+		return false, false
+	}
+	// calls lists the managed calls that event's groups run, such as
+	// "guard" and "rules 2", for groups whose matcher is matcher.
+	calls := func(event, matcher string) map[string]bool {
+		found := map[string]bool{}
+		for _, g := range settings.Hooks[event] {
+			if g.Matcher != matcher {
+				continue
+			}
+			for _, h := range g.Hooks {
+				m, _ := h.(map[string]any)
+				// An if filter skips commands that guard reads.
+				if _, filtered := m["if"]; filtered {
+					continue
+				}
+				c, _ := m["command"].(string)
+				for _, call := range managedCall.FindAllStringSubmatch(c, -1) {
+					found[strings.Join(strings.Fields(call[2]), " ")] = true
+				}
+			}
+		}
+		return found
+	}
+	guard = samePrograms(onPath, self)
+	for event, matcher := range guardMatchers {
+		guard = guard && calls(event, matcher)["guard"]
+	}
+	rules = true
+	started := calls("SessionStart", "")
+	for i := range ruleParts() {
+		rules = rules && started["rules "+strconv.Itoa(i+1)]
+	}
+	return guard, rules
+}
+
+// samePrograms reports whether onPath and self name the same file.
+func samePrograms(onPath, self string) bool {
+	if samePath(onPath, self) {
+		return true
+	}
+	a, errA := os.Stat(onPath)
+	b, errB := os.Stat(self)
+	return errA == nil && errB == nil && os.SameFile(a, b)
 }
 
 // managedCall matches bot-sessions guard and bot-sessions rules, with
 // bot-sessions named by any path and quoted or bare.
-var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard|rules)\b`)
-
-// mergeClaudeSettings replaces the hooks from repoSettings in old, the
-// settings file's text, with the current ones and keeps everything else.
-// Empty old starts a new file. changed is false when old already holds the
-// current hooks.
-func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
-	settings := map[string]any{}
-	if len(bytes.TrimSpace(old)) > 0 {
-		dec := json.NewDecoder(bytes.NewReader(old))
-		dec.UseNumber()
-		if err := dec.Decode(&settings); err != nil {
-			return nil, false, fmt.Errorf("%s: %v", claudeSettingsFile, err)
-		}
-		if settings == nil {
-			return nil, false, fmt.Errorf("%s: the file holds null instead of an object", claudeSettingsFile)
-		}
-	}
-	before, err := json.Marshal(settings)
-	if err != nil {
-		return nil, false, err
-	}
-	managed := repoSettings()
-
-	hooks, err := object(settings, "hooks")
-	if err != nil {
-		return nil, false, err
-	}
-	for event, groups := range managed["hooks"].(map[string]any) {
-		existing, err := array(hooks, event, "hooks.")
-		if err != nil {
-			return nil, false, err
-		}
-		var keptGroups []any
-		for _, g := range existing {
-			gm, ok := g.(map[string]any)
-			if !ok {
-				keptGroups = append(keptGroups, g)
-				continue
-			}
-			hs, _ := gm["hooks"].([]any)
-			var keptHandlers []any
-			for _, h := range hs {
-				if !isManagedHandler(h) {
-					keptHandlers = append(keptHandlers, h)
-				}
-			}
-			if len(keptHandlers) == 0 && len(hs) > 0 {
-				continue
-			}
-			if len(keptHandlers) != len(hs) {
-				gm["hooks"] = keptHandlers
-			}
-			keptGroups = append(keptGroups, gm)
-		}
-		hooks[event] = append(keptGroups, groups.([]any)...)
-	}
-
-	after, err := json.Marshal(settings)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(bytes.TrimSpace(old)) > 0 && sameJSON(before, after) {
-		return old, false, nil
-	}
-	return indentJSON(settings), true, nil
-}
-
-// indentJSON keeps > and & as they are, because the hook command is read
-// by people.
-func indentJSON(v any) []byte {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		panic(err)
-	}
-	return b.Bytes()
-}
-
-// object returns parent[key] as an object, adding an empty one when it is
-// missing.
-func object(parent map[string]any, key string) (map[string]any, error) {
-	v, ok := parent[key]
-	if !ok || v == nil {
-		m := map[string]any{}
-		parent[key] = m
-		return m, nil
-	}
-	m, ok := v.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("%s: %s is %T instead of an object", claudeSettingsFile, key, v)
-	}
-	return m, nil
-}
-
-func array(parent map[string]any, key, prefix string) ([]any, error) {
-	v, ok := parent[key]
-	if !ok || v == nil {
-		return nil, nil
-	}
-	a, ok := v.([]any)
-	if !ok {
-		return nil, fmt.Errorf("%s: %s%s is %T instead of a list", claudeSettingsFile, prefix, key, v)
-	}
-	return a, nil
-}
-
-func sameJSON(a, b []byte) bool {
-	var x, y any
-	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
-}
-
-// claudeSettingsWrite returns the write that adds the bot-sessions hooks to
-// root's .claude/settings.json, or nil when the file already holds them.
-func claudeSettingsWrite(root string) (*fileWrite, error) {
-	old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(claudeSettingsFile)))
-	exists := err == nil
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	data, changed, err := mergeClaudeSettings(old)
-	if err != nil {
-		return nil, err
-	}
-	if exists && !changed {
-		return nil, nil
-	}
-	return &fileWrite{name: claudeSettingsFile, data: data, create: !exists, verb: "added the bot-sessions hooks to"}, nil
-}
-
-// hasManagedHooks reports whether root's .claude/settings.json holds any
-// bot-sessions hook, which marks the repository as adopted. A missing or
-// unreadable file counts as not adopted. The hooks can be outdated, because
-// doctor's hooks check reports that.
-func hasManagedHooks(root string) bool {
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(claudeSettingsFile)))
-	if err != nil {
-		return false
-	}
-	var settings struct {
-		Hooks map[string]any `json:"hooks"`
-	}
-	if json.Unmarshal(data, &settings) != nil {
-		// A broken file that names the hooks still marks an adopted
-		// repository, so doctor reports the parse error.
-		return managedCall.Match(data)
-	}
-	for _, groups := range settings.Hooks {
-		gs, _ := groups.([]any)
-		for _, g := range gs {
-			gm, _ := g.(map[string]any)
-			hs, _ := gm["hooks"].([]any)
-			for _, h := range hs {
-				if isManagedHandler(h) {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
+var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard\b|rules\b(\s+\d+\b)?)`)

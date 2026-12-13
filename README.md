@@ -18,13 +18,9 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
-### 2. Set up a repository
+### 2. Check the tools
 
-```sh
-bot-sessions init
-```
-
-Check the tools and the repository setup:
+Run doctor in the repository. It checks the tools, and whether roborev reviews the repository:
 
 ```sh
 bot-sessions doctor
@@ -81,15 +77,6 @@ Close the sessions of closed issues and remove their worktrees:
 ```sh
 bot-sessions prune
 ```
-
-## Where sessions get the rules
-
-- `bot-sessions init` adds SessionStart hooks to `.claude/settings.json`. Each hook runs `bot-sessions rules N` for one part of the shared rules.
-- Each Claude Code session in the repository gets the shared rules from the installed bot-sessions. The rules name the repository's remotes, base branch and plan folder.
-- The upstream remote is `upstream` when the clone has one, and `origin` otherwise. Branches push to `fork` when the clone has that remote, and to `origin` otherwise.
-- The hooks run only when bot-sessions is on the PATH. Without it, a session starts without the shared rules.
-- `AGENTS.md` holds the repository's own rules. Where `AGENTS.md` and the shared rules differ, `AGENTS.md` wins.
-- After you update bot-sessions, run `bot-sessions sync` in each repository.
 
 ## Install a specific version
 
