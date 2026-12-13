@@ -418,7 +418,7 @@ func TestStatusSearchNoMatch(t *testing.T) {
 		newRepo(t)
 		setPages(t, repoPage(t, issue(1, titled("Prune old worktrees"))))
 		setWatchClock(t, 0)
-		if got := runStatusOK(t, append(args, "--search", "zzz")...); !strings.HasSuffix(got, want) {
+		if got := strings.TrimSuffix(runStatusOK(t, append(args, "--search", "zzz")...), leaveAltScreen); !strings.HasSuffix(got, want) {
 			t.Errorf("status %v output = %q, want it to end with %q", args, got, want)
 		}
 	}
@@ -497,7 +497,7 @@ func TestStatusLabelNoMatch(t *testing.T) {
 			newRepo(t)
 			setPages(t, repoPage(t, issue(1, titled("Prune old worktrees"), labeled("bug"))))
 			setWatchClock(t, 0)
-			if got := runStatusOK(t, append(args, c.flags...)...); !strings.HasSuffix(got, c.want) {
+			if got := strings.TrimSuffix(runStatusOK(t, append(args, c.flags...)...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
 				t.Errorf("status %v %v output = %q, want it to end with %q", args, c.flags, got, c.want)
 			}
 		}
@@ -1020,7 +1020,7 @@ func TestStatusBlockedByNoMatch(t *testing.T) {
 				issue(2, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
 				issue(3, blockedBy(ref(4, "CLOSED")))))
 			setWatchClock(t, 0)
-			if got := runStatusOK(t, append(args, c.flags...)...); !strings.HasSuffix(got, c.want) {
+			if got := strings.TrimSuffix(runStatusOK(t, append(args, c.flags...)...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
 				t.Errorf("status %v %v output = %q, want it to end with %q", args, c.flags, got, c.want)
 			}
 		}
@@ -1050,7 +1050,7 @@ func TestStatusNumbersNoMatch(t *testing.T) {
 			newRepo(t)
 			setPages(t, repoPage(t, issue(1, titled("Prune old worktrees"), labeled("bug")), issue(2, titled("zzz"), labeled("zzz"))))
 			setWatchClock(t, 0)
-			if got := runStatusOK(t, append(append(args, c.flags...), "1")...); !strings.HasSuffix(got, c.want) {
+			if got := strings.TrimSuffix(runStatusOK(t, append(append(args, c.flags...), "1")...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
 				t.Errorf("status %v %v 1 output = %q, want it to end with %q", args, c.flags, got, c.want)
 			}
 		}
@@ -1061,7 +1061,7 @@ func TestStatusNumbersWatchIssueCloses(t *testing.T) {
 	newRepo(t)
 	setPages(t, repoPage(t, issue(1), issue(2)), repoPage(t, issue(2)))
 	setWatchClock(t, 1)
-	if got, want := runStatusOK(t, "--watch", "1"), "No named issue is open.\n"; !strings.HasSuffix(got, want) {
+	if got, want := runStatusOK(t, "--watch", "1"), "No named issue is open.\n"+leaveAltScreen; !strings.HasSuffix(got, want) {
 		t.Errorf("output = %q, want it to end with %q", got, want)
 	}
 }
@@ -1282,8 +1282,8 @@ func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
 	out := runStatusOK(t, "--watch", "--interval", "10s")
 	frame := clearScreen + "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
 		"Ready now\n  #1  unplanned  Issue 1\n"
-	want := spun + frame + "\n" + spun +
-		frame + "\nRefresh at 15:04:15 failed: gh api graphql: exit status 1: rate limited\n"
+	want := spun + enterAltScreen + frame + "\n" + spun +
+		frame + "\nRefresh at 15:04:15 failed: gh api graphql: exit status 1: rate limited\n" + leaveAltScreen
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
@@ -1309,9 +1309,9 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	want := spun + clearScreen + "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\n" +
+	want := spun + enterAltScreen + clearScreen + "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\n" +
 		"Ready now\n  #1  unplanned  Issue 1\n" +
-		"\n" + spun
+		"\n" + spun + leaveAltScreen
 	if got := stdout.String(); got != want {
 		t.Errorf("output = %q, want %q", got, want)
 	}
@@ -1433,7 +1433,7 @@ func TestStatusWatchFlagErrors(t *testing.T) {
 		newRepo(t)
 		setRepo(t, []ghIssue{issue(1)}, nil)
 		setWatchClock(t, 0)
-		if out := runStatusOK(t, "--watch"); !strings.HasPrefix(out, spun+clearScreen+"Updated 15:04:05. Refreshes every 30s.") {
+		if out := runStatusOK(t, "--watch"); !strings.HasPrefix(out, spun+enterAltScreen+clearScreen+"Updated 15:04:05. Refreshes every 30s.") || !strings.HasSuffix(out, leaveAltScreen) {
 			t.Errorf("output = %q", out)
 		}
 	})
