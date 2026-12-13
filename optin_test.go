@@ -93,6 +93,26 @@ func TestOptInTwiceChangesNothing(t *testing.T) {
 	}
 }
 
+func TestOptInKeepsCurrentHooksBeforeOtherGroups(t *testing.T) {
+	dir := newRepo(t)
+	runOptInCode(t)
+	path := filepath.Join(dir, ".claude", "settings.json")
+	var settings map[string]any
+	json.Unmarshal([]byte(readFile(t, path)), &settings)
+	hooks := settings["hooks"].(map[string]any)
+	own := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "echo hi"}}}
+	hooks["SessionStart"] = append(hooks["SessionStart"].([]any), own)
+	data, _ := json.Marshal(settings)
+	writeFile(t, path, string(data))
+	code, stdout, _ := runOptInCode(t)
+	if code != 0 || stdout != ".claude/settings.json already holds the current hooks; nothing changed\n" {
+		t.Errorf("exit code = %d, stdout = %q, want nothing changed", code, stdout)
+	}
+	if got := readFile(t, path); got != string(data) {
+		t.Errorf("file =\n%s\nwant it left as it was", got)
+	}
+}
+
 func TestOptInRefusesBrokenSettings(t *testing.T) {
 	dir := newRepo(t)
 	os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)

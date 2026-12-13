@@ -178,12 +178,16 @@ func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
+	// current stays true while every event's bot-sessions groups match the
+	// wanted ones, wherever they sit among the repository's own groups.
+	current := true
 	for event, groups := range optInSettings()["hooks"].(map[string]any) {
 		existing, err := array(hooks, event, "hooks.")
 		if err != nil {
 			return nil, false, err
 		}
 		var keptGroups []any
+		var managedGroups []json.RawMessage
 		for _, g := range existing {
 			gm, ok := g.(map[string]any)
 			if !ok {
@@ -197,6 +201,13 @@ func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
 					keptHandlers = append(keptHandlers, h)
 				}
 			}
+			if len(keptHandlers) != len(hs) {
+				data, err := json.Marshal(g)
+				if err != nil {
+					return nil, false, err
+				}
+				managedGroups = append(managedGroups, data)
+			}
 			if len(keptHandlers) == 0 && len(hs) > 0 {
 				continue
 			}
@@ -206,12 +217,21 @@ func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
 			keptGroups = append(keptGroups, gm)
 		}
 		hooks[event] = append(keptGroups, groups.([]any)...)
+		got, err := json.Marshal(managedGroups)
+		if err != nil {
+			return nil, false, err
+		}
+		want, err := json.Marshal(groups)
+		if err != nil {
+			return nil, false, err
+		}
+		current = current && sameJSON(got, want)
 	}
 	after, err := json.Marshal(settings)
 	if err != nil {
 		return nil, false, err
 	}
-	if len(bytes.TrimSpace(old)) > 0 && sameJSON(before, after) {
+	if len(bytes.TrimSpace(old)) > 0 && (current || sameJSON(before, after)) {
 		return old, false, nil
 	}
 	return indentJSON(settings), true, nil
