@@ -20,6 +20,8 @@ irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.
 
 ### 2. Check the tools
 
+Run doctor in the repository. It checks the tools, and whether roborev reviews the repository:
+
 ```sh
 bot-sessions doctor
 ```
