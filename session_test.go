@@ -136,17 +136,27 @@ func sessionArgv(t *testing.T, mode string) []string {
 // starts.
 func sessionArgvWith(t *testing.T, mode string, setup func(wt string)) []string {
 	t.Helper()
+	got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, setup)
+	return got
+}
+
+// runWrappedSession runs the session wrapper with flags and returns the
+// arguments Claude Code received and its mode variable. An outer session's
+// mode variable is set to draft, which the wrapper must replace.
+func runWrappedSession(t *testing.T, flags []string, setup func(wt string)) ([]string, string) {
+	t.Helper()
 	wt := startedSession(t)
 	setup(wt)
 	t.Chdir(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-args")
+	t.Setenv(modeEnv, "draft")
 	file := filepath.Join(t.TempDir(), "args.json")
 	t.Setenv("BOT_SESSIONS_ARGS", file)
 	old := selfPath
 	t.Cleanup(func() { selfPath = old })
 	selfPath = func() (string, error) { return sessionSelf, nil }
 	var stdout, stderr strings.Builder
-	argv := []string{"session", "--issue", "14", "--mode", mode, "--", os.Args[0], "--name", "x", "execute 14"}
+	argv := append(append([]string{"session"}, flags...), "--", os.Args[0], "--name", "x", "execute 14")
 	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
@@ -154,7 +164,76 @@ func sessionArgvWith(t *testing.T, mode string, setup func(wt string)) []string 
 	if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil {
 		t.Fatal(err)
 	}
-	return got
+	return got, readFile(t, file+".mode")
+}
+
+func TestSessionSetsModeVariable(t *testing.T) {
+	for _, mode := range []string{"plan", "execute"} {
+		t.Run(mode, func(t *testing.T) {
+			if _, got := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, func(string) {}); got != mode {
+				t.Errorf("%s = %q, want %q", modeEnv, got, mode)
+			}
+		})
+	}
+}
+
+// draftSession runs a draft session whose prompt file holds prompt, and
+// returns Claude Code's arguments, its mode variable and the prompt file.
+func draftSession(t *testing.T, prompt string) ([]string, string, string) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "draft-1.md")
+	writeFile(t, file, prompt)
+	args, mode := runWrappedSession(t, []string{"--mode", "draft", "--prompt-file", file}, func(string) {})
+	return args, mode, file
+}
+
+func TestDraftSessionPassesThePromptLast(t *testing.T) {
+	prompt := "draft an issue.\n\nMessage:\n\nline one\nline two"
+	args, mode, file := draftSession(t, prompt)
+	if mode != "draft" {
+		t.Errorf("%s = %q, want draft", modeEnv, mode)
+	}
+	if want := []string{"--name", "x", "execute 14", prompt}; len(args) < 4 || !slices.Equal(args[len(args)-4:], want) {
+		t.Errorf("args = %q, want them to end with %q", args, want)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Errorf("prompt file still exists: %v", err)
+	}
+}
+
+func TestDraftSessionRunsGuardAndRulesWithoutReviewGate(t *testing.T) {
+	args, _, _ := draftSession(t, "p")
+	if len(args) != 6 || args[0] != "--settings" {
+		t.Fatalf("args = %q, want --settings JSON first", args)
+	}
+	var s sessionHooks
+	if err := json.Unmarshal([]byte(args[1]), &s); err != nil {
+		t.Fatal(err)
+	}
+	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
+		t.Errorf("PreToolUse hooks = %+v, want guard", g)
+	}
+	checkSessionRules(t, s)
+	if s.Hooks["Stop"] != nil {
+		t.Errorf("draft session has a Stop hook: %+v", s.Hooks["Stop"])
+	}
+}
+
+func TestSessionRefusesMismatchedFlags(t *testing.T) {
+	for name, flags := range map[string][]string{
+		"draft without prompt file": {"--mode", "draft"},
+		"draft with issue":          {"--issue", "14", "--mode", "draft", "--prompt-file", "p.md"},
+		"plan without issue":        {"--mode", "plan"},
+		"plan with prompt file":     {"--issue", "14", "--mode", "plan", "--prompt-file", "p.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stdout, stderr strings.Builder
+			argv := append(append([]string{"session"}, flags...), "--", "claude")
+			if code := run(argv, &stdout, &stderr); code != 2 || stderr.String() != "usage: "+sessionSynopsis+"\n" {
+				t.Errorf("exit code = %d, stderr = %q, want usage", code, stderr.String())
+			}
+		})
+	}
 }
 
 type sessionHooks struct {

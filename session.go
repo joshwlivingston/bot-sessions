@@ -20,7 +20,7 @@ func newSessionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:    strings.TrimPrefix(sessionSynopsis, "bot-sessions "),
 		Short:  summary,
-		Long:   summary + "\n\nEach tab that start opens runs this command.",
+		Long:   summary + "\n\nEach tab that start or issue draft opens runs this command.",
 		Hidden: true,
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return runSession(opts, args, stdout, stderr)
@@ -30,33 +30,55 @@ func newSessionCmd() *cobra.Command {
 	// Claude Code's own flags follow its name.
 	flags.SetInterspersed(false)
 	flags.IntVar(&opts.issue, "issue", 0, "the session's issue")
-	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan or execute")
+	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, execute or draft")
+	flags.StringVar(&opts.promptFile, "prompt-file", "", "in draft mode, the file that holds the first prompt")
 	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session --issue N --mode plan|execute -- claude ARGS..."
+const sessionSynopsis = "bot-sessions session (--issue N --mode plan|execute | --mode draft --prompt-file PATH) -- claude ARGS..."
 
 type sessionOptions struct {
 	issue int
 	mode  string
+	// promptFile holds a draft session's first prompt. The wrapper reads
+	// it, instead of taking the prompt as an argument, so a message with
+	// newlines skips the quoting that wt and tmux do.
+	promptFile string
 }
+
+// modeEnv names the environment variable that holds the session's mode.
+// Hooks inherit Claude Code's environment, and the agent's shell can't
+// change it, so guard trusts it.
+const modeEnv = "BOT_SESSIONS_MODE"
 
 // runSession is the program in each tab that start opens. It records its
 // own PID and Claude Code's, waits for Claude Code to exit and cleans up. It
 // exits with status 0 so the terminal closes the tab.
 func runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) int {
-	if opts.issue < 1 || len(args) == 0 {
+	valid := opts.issue >= 1 && opts.promptFile == ""
+	if opts.mode == "draft" {
+		valid = opts.issue == 0 && opts.promptFile != ""
+	}
+	if !valid || len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
 		return 2
 	}
-	if err := wrapSession(opts.issue, opts.mode, args, stdout, stderr); err != nil {
+	if err := wrapSession(opts, args, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
 		pause(stdout)
 	}
 	return 0
 }
 
-func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer) error {
+func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) error {
+	if opts.promptFile != "" {
+		prompt, err := os.ReadFile(opts.promptFile)
+		if err != nil {
+			return err
+		}
+		os.Remove(opts.promptFile)
+		argv = append(argv, string(prompt))
+	}
 	worktree, err := os.Getwd()
 	if err != nil {
 		return err
@@ -80,16 +102,19 @@ func wrapSession(issue int, mode string, argv []string, stdout, stderr io.Writer
 		return err
 	}
 	repoGuard, repoRules := repoHooks(worktree, self)
-	argv = withSessionSettings(argv, self, mode == "execute", repoGuard, repoRules)
+	argv = withSessionSettings(argv, self, opts.mode == "execute", repoGuard, repoRules)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = worktree
+	// A later value wins, so a mode inherited from an outer session is
+	// replaced.
+	cmd.Env = append(os.Environ(), modeEnv+"="+opts.mode)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	rec := sessionRecord{
-		Issue:      issue,
-		Mode:       mode,
+		Issue:      opts.issue,
+		Mode:       opts.mode,
 		WrapperPID: os.Getpid(),
 		ClaudePID:  cmd.Process.Pid,
 		Worktree:   worktree,
