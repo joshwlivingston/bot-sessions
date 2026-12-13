@@ -563,9 +563,12 @@ func saveApproved(root string, n int, stdout io.Writer) error {
 	approved := strings.TrimSpace(string(data))
 	current, err := blobHash(path(draftFile(n)))
 	if errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(stdout, "#%d's approved plan is gone: %s is missing; removed %s\n", n, draftFile(n), approvalFile(n))
 		// Without the draft, the approval can never apply.
-		return os.Remove(approval)
+		if err := os.Remove(approval); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "#%d's approved plan is gone: %s is missing; removed %s\n", n, draftFile(n), approvalFile(n))
+		return nil
 	}
 	if err != nil {
 		return err
