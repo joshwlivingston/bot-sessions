@@ -26,7 +26,8 @@ var finals = map[byte]Key{'A': Up, 'B': Down, 'H': Home, 'F': End}
 var tildes = map[string]Key{"1": Home, "7": Home, "4": End, "8": End, "5": PageUp, "6": PageDown}
 
 // Read decodes keys from r and drops other input. The channel closes when r
-// ends or fails.
+// ends or fails. Read owns r for the life of the process, because a blocked
+// read can't be stopped.
 func Read(r io.Reader) <-chan Key {
 	out := make(chan Key)
 	go func() {
@@ -83,8 +84,12 @@ func escape(br *bufio.Reader) (Key, error) {
 		if err != nil {
 			return 0, err
 		}
-		// Final bytes of a control sequence are 0x40 to 0x7E.
-		if c >= 0x40 && c <= 0x7e {
+		// Parameter bytes are 0x20 to 0x3F. Any other byte that isn't a
+		// final byte ends a broken sequence and is read again as a key.
+		if c < 0x20 || c > 0x7e {
+			return 0, br.UnreadByte()
+		}
+		if c >= 0x40 {
 			if c == '~' {
 				return tildes[string(params)], nil
 			}
