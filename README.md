@@ -70,11 +70,13 @@ The session follows the plan and commits each step. roborev reviews each commit,
 
 ### 6. Merge the pull request
 
-Review pull request P, then squash-merge it. Merging closes issue N:
+Review the pull request that closes issue N, then squash-merge it. Merging closes issue N:
 
 ```sh
-gh pr merge P --squash
+bot-sessions merge N
 ```
+
+The command also accepts the pull request's number.
 
 ### 7. Clean up
 

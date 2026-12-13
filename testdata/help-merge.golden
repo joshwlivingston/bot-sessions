@@ -1,0 +1,9 @@
+squash-merge each pull request, or the open pull request that closes each issue
+
+Each N is an issue number or a pull request number. An issue number names the open pull request in this repository that closes the issue.
+
+Usage:
+  bot-sessions merge N...
+
+Flags:
+  -h, --help   help for merge
