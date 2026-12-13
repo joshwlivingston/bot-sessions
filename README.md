@@ -28,7 +28,7 @@ bot-sessions doctor
 
 ### 3. File an issue
 
-Open Claude Code in the repository and describe the change. The agent drafts an issue and files it after you approve it. A Claude Code session that you open yourself lacks the shared rules and the guard. See [Where sessions get the rules](#where-sessions-get-the-rules).
+Open Claude Code in the repository and describe the change. The agent drafts an issue and files it after you approve it. A Claude Code session that you open yourself lacks the shared rules and the guard.
 
 ### 4. Plan the issue
 
@@ -77,22 +77,6 @@ Close the sessions of closed issues and remove their worktrees:
 ```sh
 bot-sessions prune
 ```
-
-## Where sessions get the rules
-
-- Only sessions that `bot-sessions start` and `bot-sessions continue` open get the guard and the shared rules. bot-sessions passes them to Claude Code with `claude --settings` when the session starts.
-- The guard is a hook that runs `bot-sessions guard` before each shell command. It shows each GitHub write in the permission prompt.
-- One SessionStart hook per part of the shared rules runs `bot-sessions rules N`. The rules name the repository's remotes, base branch and plan folder.
-- The upstream remote is `upstream` when the clone has one, and `origin` otherwise. Branches push to `fork` when the clone has that remote, and to `origin` otherwise.
-- `AGENTS.md` holds the repository's own rules. Where `AGENTS.md` and the shared rules differ, `AGENTS.md` wins.
-- bot-sessions changes no tracked file. `bot-sessions start` creates `plans/` and the session worktrees under `.claude/worktrees/`. It writes a `.gitignore` that holds `*` into each folder that Git doesn't already ignore.
-
-## Remove the hooks that older versions wrote
-
-Older versions wrote hooks into `.claude/settings.json` and a rules block into `AGENTS.md`. Until you remove them, every Claude Code session in the repository runs those hooks, including a session that you open yourself. To remove what older versions wrote:
-
-1. In `.claude/settings.json`, delete each hook whose command runs `bot-sessions guard` or `bot-sessions rules`. Delete each group that has no hooks left. If nothing else is left, delete the file.
-2. In `AGENTS.md`, delete the lines from `<!-- bot-sessions:begin version=...` through `<!-- bot-sessions:end -->`.
 
 ## Install a specific version
 
