@@ -121,12 +121,19 @@ func enterDir(dirs []string) error {
 		}
 	}
 	named := dirs[len(dirs)-1]
-	cmd := exec.Command("git", "rev-parse", "--git-dir")
-	if err := cmd.Run(); err != nil {
-		os.Chdir(callerDir)
-		return fmt.Errorf("-C %s: the folder is outside a Git repository", named)
+	out, err := exec.Command("git", "rev-parse", "--git-dir").CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &exit) && strings.Contains(string(out), "not a git repository"):
+		err = errors.New("the folder is outside a Git repository")
+	case errors.As(err, &exit):
+		// Such as a repository that safe.directory leaves out.
+		err = fmt.Errorf("git rev-parse: %s", strings.TrimSpace(string(out)))
 	}
-	return nil
+	os.Chdir(callerDir)
+	return fmt.Errorf("-C %s: %v", named, err)
 }
 
 func run(args []string, stdout, stderr io.Writer) int {

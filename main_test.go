@@ -359,6 +359,13 @@ func TestDashCErrors(t *testing.T) {
 			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q, want 2 and %q", tc.args, code, stdout, stderr, tc.want)
 		}
 	}
+	t.Run("git missing", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		code, _, stderr := runFrom(t, other, "-C", dir, "status")
+		if want := "bot-sessions: -C " + dir + ": exec: "; code != 2 || !strings.HasPrefix(stderr, want) || !strings.Contains(stderr, "git") {
+			t.Errorf("exit code = %d, stderr = %q, want 2 and %q naming git", code, stderr, want)
+		}
+	})
 }
 
 func TestHelpAfterFlag(t *testing.T) {
