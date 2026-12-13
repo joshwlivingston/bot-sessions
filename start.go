@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -169,7 +171,8 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 		return nil
 	}
 	if len(issues) > askAbove && !yes {
-		sessions, err := plannedSessions(root, issues, mode)
+		// The preview leaves the messages to the start that follows.
+		sessions, err := plannedSessions(root, issues, mode, io.Discard)
 		if err != nil {
 			return err
 		}
@@ -202,7 +205,7 @@ func start(issues []int, mode string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	sessions, err := plannedSessions(root, issues, mode)
+	sessions, err := plannedSessions(root, issues, mode, stdout)
 	if err != nil {
 		return err
 	}
@@ -486,12 +489,16 @@ func tmuxCommands(self string, sessions []session, target string, create bool) [
 // plannedSessions picks each issue's mode: execute when its plan file exists
 // in root, the main worktree, and was saved after the issue last changed,
 // plan otherwise, and mode for every issue when mode is set. Each session
-// opens in its own worktree under root.
-func plannedSessions(root string, issues []int, mode string) ([]session, error) {
+// opens in its own worktree under root. An approved draft becomes the plan
+// file first.
+func plannedSessions(root string, issues []int, mode string, stdout io.Writer) ([]session, error) {
 	repo := filepath.Base(root)
 	saved := map[int]time.Time{}
 	var withPlan []int
 	for _, n := range issues {
+		if err := saveApproved(root, n, stdout); err != nil {
+			return nil, err
+		}
 		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -533,6 +540,51 @@ func plannedSessions(root string, issues []int, mode string) ([]session, error) 
 		})
 	}
 	return sessions, nil
+}
+
+// saveApproved renames issue n's draft to its plan file when bot-sessions
+// approve recorded the draft's current hash. The plan file takes the
+// approval's time, so an issue that changed after approval goes back to
+// planning. A draft that changed after approval stays as it is.
+func saveApproved(root string, n int, stdout io.Writer) error {
+	path := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
+	approval := path(approvalFile(n))
+	data, err := os.ReadFile(approval)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(approval)
+	if err != nil {
+		return err
+	}
+	approved := strings.TrimSpace(string(data))
+	current, err := blobHash(path(draftFile(n)))
+	if errors.Is(err, fs.ErrNotExist) {
+		// Without the draft, the approval can never apply.
+		if err := os.Remove(approval); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "#%d's approved plan is gone: %s is missing; removed %s\n", n, draftFile(n), approvalFile(n))
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if current != approved {
+		fmt.Fprintf(stdout, "#%d's plan changed after approval: approved %s, now %s; run bot-sessions approve %d again\n", n, approved, current, n)
+		return nil
+	}
+	plan := path(planFile(n))
+	if err := os.Rename(path(draftFile(n)), plan); err != nil {
+		return err
+	}
+	if err := os.Chtimes(plan, info.ModTime(), info.ModTime()); err != nil {
+		return err
+	}
+	return os.Remove(approval)
 }
 
 // sessionDir is the worktree that start opens for issue n.
@@ -584,6 +636,33 @@ const planDir = "plans"
 // planFile is issue n's plan file, relative to the main worktree.
 func planFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".md"
+}
+
+// draftFile is the plan that issue n's plan session showed last, relative
+// to the main worktree.
+func draftFile(n int) string {
+	return planDir + "/" + strconv.Itoa(n) + ".draft.md"
+}
+
+// approvalFile records the hash of the draft that bot-sessions approve
+// approved, relative to the main worktree.
+func approvalFile(n int) string {
+	return planDir + "/" + strconv.Itoa(n) + ".approved"
+}
+
+// blobHash is Git's blob hash of the file at path, the value that git
+// hash-object --no-filters prints. Computing it in Go keeps it the same on
+// every platform, whatever Git's line ending settings are.
+func blobHash(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	h := sha1.New()
+	fmt.Fprintf(h, "blob %d", len(data))
+	h.Write([]byte{0})
+	h.Write(data)
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // ensurePlanFolder creates a missing plan folder and gitignores it, because

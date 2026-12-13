@@ -423,6 +423,7 @@ func TestShortFlagForms(t *testing.T) {
 		"start --mode":              "m",
 		"start --all":               "a",
 		"start --yes":               "y",
+		"approve --all":             "a",
 		"continue --all":            "a",
 		"status --watch":            "w",
 		"status --interval":         "i",
