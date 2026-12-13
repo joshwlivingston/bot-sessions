@@ -7,3 +7,6 @@ Usage:
 
 Flags:
   -h, --help   help for review-gate
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

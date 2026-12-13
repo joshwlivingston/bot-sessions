@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/exec"
 	"runtime/debug"
 	"strings"
 
@@ -48,6 +50,17 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	root.SetErr(stderr)
 	root.SetVersionTemplate("{{.Version}}\n")
 	root.Flags().BoolP("version", "v", false, "print the version")
+	// run handles -C before Cobra parses. The flag is declared so that each
+	// command's help lists it, and so that -C after the command fails here.
+	root.PersistentFlags().StringP("C", "C", "", "run as if bot-sessions started in `DIR`")
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		if cmd.Flags().Changed("C") {
+			return errors.New("-C comes before the command")
+		}
+		return nil
+	}
+	// pflag has no flag with only a short name, and -C has no long form.
+	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(), "FlagUsages |", "FlagUsages | shortOnlyC |"))
 	// Cobra adds the help flag only to the command it runs, and the usage
 	// for an unknown command would leave it out.
 	root.InitDefaultHelpFlag()
@@ -74,8 +87,82 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	return root
 }
 
+func init() {
+	cobra.AddTemplateFunc("shortOnlyC", func(usages string) string {
+		return strings.Replace(usages, "-C, --C DIR", "-C DIR     ", 1)
+	})
+}
+
+// callerDir is the folder bot-sessions started in, before any -C option.
+var callerDir string
+
+// cutDirs removes the -C DIR pairs that come before the command.
+func cutDirs(args []string) (dirs, rest []string) {
+	for len(args) > 1 && args[0] == "-C" {
+		dirs = append(dirs, args[1])
+		args = args[2:]
+	}
+	return dirs, args
+}
+
+// enterDir changes into each folder that dirs name in turn, as git -C does.
+// Changing folder one at a time lets the system resolve paths such as
+// \projects\app on Windows, which filepath.IsAbs calls relative. The last
+// folder must be inside a Git repository. On an error, the working directory
+// stays callerDir.
+func enterDir(dirs []string) error {
+	for _, d := range dirs {
+		if err := os.Chdir(d); err != nil {
+			// Windows says "The directory name is invalid." for a file.
+			info, statErr := os.Stat(d)
+			os.Chdir(callerDir)
+			if statErr == nil && !info.IsDir() {
+				return fmt.Errorf("-C %s: the path is a file, not a folder", d)
+			}
+			var pathErr *fs.PathError
+			if errors.As(err, &pathErr) {
+				err = pathErr.Err
+			}
+			return fmt.Errorf("-C %s: %v", d, err)
+		}
+	}
+	named := dirs[len(dirs)-1]
+	cmd := exec.Command("git", "rev-parse", "--git-dir")
+	// The message check reads git's English text.
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=C")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &exit) && strings.Contains(string(out), "not a git repository"):
+		err = errors.New("the folder is outside a Git repository")
+	case errors.As(err, &exit):
+		// Such as a repository that safe.directory leaves out.
+		err = fmt.Errorf("git rev-parse: %s", strings.TrimSpace(string(out)))
+	}
+	os.Chdir(callerDir)
+	return fmt.Errorf("-C %s: %v", named, err)
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	root := newRootCmd(stdout, stderr)
+	wd, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
+		return 1
+	}
+	callerDir = wd
+	defer func() { callerDir = "" }()
+	dirs, args := cutDirs(args)
+	if len(dirs) > 0 {
+		if err := enterDir(dirs); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
+			return 2
+		}
+		// Tests call run in one process, and the next test starts in wd.
+		defer os.Chdir(wd)
+	}
 	// Cobra finds a command after flags, as in bot-sessions --title T issue.
 	// Guard reads the command from the first word, so the command must come
 	// first.

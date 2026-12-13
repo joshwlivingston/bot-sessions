@@ -5,3 +5,6 @@ Usage:
 
 Flags:
   -h, --help   help for interrupt
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

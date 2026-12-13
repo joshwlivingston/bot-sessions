@@ -152,8 +152,8 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 			parts = append(parts, g.ghPrompt(c, args, repo, dir))
 			creates = creates || createsIssue(args)
 		}
-		if sub, args, repo, ok := botSessionsIssueArgs(c); ok {
-			if text := g.issuePrompt(c, sub, args, repo, dir); text != "" {
+		if call, ok := botSessionsIssueArgs(c, dir, !powershell); ok {
+			if text := g.issuePrompt(c, call); text != "" {
 				parts = append(parts, text)
 				creates = true
 			}
@@ -567,7 +567,7 @@ var (
 // mutation. Each needs its program word, so text that only mentions issue
 // creation, such as a comment's body, stays unmatched.
 var (
-	createCall     = regexp.MustCompile(`\b(gh|bot-sessions)(\.exe)?["']?\s+issue\s+(create|new)\b|` + createMutation.String())
+	createCall     = regexp.MustCompile(`\b(gh|bot-sessions)(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+issue\s+(create|new)\b|` + createMutation.String())
 	createMutation = regexp.MustCompile(`\bcreateIssue\s*\(`)
 )
 
@@ -1181,43 +1181,79 @@ func (p *promptLines) String() string {
 	return strings.Join(p.lines, "\n")
 }
 
-// botSessionsIssueArgs finds bot-sessions issue create in c. It returns the
-// index of the issue word, the index of the first argument, and the
-// repository that a GH_REPO assignment before it names. A word that the shell
-// expands may be issue or create too. After an expanded issue word, a literal
-// create is skipped.
-func botSessionsIssueArgs(c shellCommand) (sub, args int, repo string, ok bool) {
+// botIssueCall is a bot-sessions issue create command that botSessionsIssueArgs
+// finds.
+type botIssueCall struct {
+	// sub is the index of the issue word, and first the index of the first
+	// argument.
+	sub, first int
+	// repo is the repository that a GH_REPO assignment before the command names.
+	repo string
+	// dir is the folder that bot-sessions runs in, after its -C options.
+	dir string
+	// dirExpands reports whether the shell expands a -C folder.
+	dirExpands bool
+	// unresolved is a -C folder that cygpath couldn't convert.
+	unresolved string
+}
+
+// botSessionsIssueArgs finds bot-sessions issue create in c, run from dir. It
+// skips -C DIR pairs after bot-sessions, as bot-sessions itself does. A word
+// that the shell expands may be issue or create too. After an expanded issue
+// word, a literal create is skipped.
+func botSessionsIssueArgs(c shellCommand, dir string, posix bool) (botIssueCall, bool) {
+	repo := ""
 	for i, w := range c.words {
 		if v, found := strings.CutPrefix(w, "GH_REPO="); found {
 			repo = v
 		}
-		if !isProgram(w, "bot-sessions") || i+1 >= len(c.words) {
+		if !isProgram(w, "bot-sessions") {
 			continue
 		}
-		create := i+2 < len(c.words) && c.words[i+2] == "create"
-		switch {
-		case c.expands[i+1] && create:
-			return i + 1, i + 3, repo, true
-		case c.expands[i+1]:
-			return i + 1, i + 2, repo, true
-		case c.words[i+1] == "issue" && i+2 < len(c.words) && (create || c.expands[i+2]):
-			return i + 1, i + 3, repo, true
+		call := botIssueCall{repo: repo, dir: dir}
+		j := i + 1
+		for j+1 < len(c.words) && c.words[j] == "-C" && !c.expands[j] {
+			var ok bool
+			if call.dir, ok = resolvePath(call.dir, c.words[j+1], posix); !ok && call.unresolved == "" {
+				call.unresolved = c.words[j+1]
+			}
+			call.dirExpands = call.dirExpands || c.expands[j+1]
+			j += 2
 		}
+		if j >= len(c.words) {
+			continue
+		}
+		create := j+1 < len(c.words) && c.words[j+1] == "create"
+		switch {
+		case c.expands[j] && create:
+			call.sub, call.first = j, j+2
+		case c.expands[j]:
+			call.sub, call.first = j, j+1
+		case c.words[j] == "issue" && j+1 < len(c.words) && (create || c.expands[j+1]):
+			call.sub, call.first = j, j+2
+		default:
+			continue
+		}
+		return call, true
 	}
-	return 0, 0, "", false
+	return botIssueCall{}, false
 }
 
 // issuePrompt describes bot-sessions issue create: the repository, then the title,
 // labels, body, blockers and parent that it files. It returns "" for --help,
 // which files nothing.
-func (g *lineGuard) issuePrompt(c shellCommand, sub, first int, envRepo, dir string) string {
+func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) string {
 	p := &promptLines{}
 	p.add("Action", "bot-sessions issue create")
-	args := c.words[first:]
+	args := c.words[call.first:]
+	envRepo, dir := call.repo, call.dir
 	// The shell may split an expanded word into several flags.
-	expanded := slices.Contains(c.expands[sub:], true)
+	expanded := call.dirExpands || slices.Contains(c.expands[call.sub:], true)
 	if expanded {
 		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may file something other than this prompt shows")
+	}
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the repository and body may differ from this prompt", call.unresolved))
 	}
 	req, err := issueflags.Parse(args)
 	switch {
