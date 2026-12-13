@@ -84,9 +84,9 @@ func escape(br *bufio.Reader) (Key, error) {
 		if err != nil {
 			return 0, err
 		}
-		// Parameter bytes are 0x20 to 0x3F. Any other byte that isn't a
-		// final byte ends a broken sequence and is read again as a key.
-		if c < 0x20 || c > 0x7e {
+		// Parameter bytes are 0x20 to 0x3F, and final bytes 0x40 to 0x7E. A
+		// control byte ends a broken sequence and is read again as a key.
+		if c < 0x20 {
 			return 0, br.UnreadByte()
 		}
 		if c >= 0x40 {

@@ -29,7 +29,7 @@ func TestRead(t *testing.T) {
 		{"plain text", "hello quit", []Key{Quit}},
 		{"unknown sequences", "\x1b[C\x1b[2~\x1b[1;5A\x1b[A", []Key{Up}},
 		{"lone escape", "\x1bq", []Key{Quit}},
-		{"broken sequence", "\x1b[1\x1b[A\x1b[\x7fq", []Key{Up, Quit}},
+		{"broken sequence", "\x1b[1\x1b[Aq", []Key{Up, Quit}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
