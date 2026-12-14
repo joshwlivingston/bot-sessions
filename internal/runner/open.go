@@ -1,11 +1,18 @@
 package runner
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
 )
+
+// Tmux builds a tmux command, such as the one that doctor runs for tmux's
+// version.
+func Tmux(ctx context.Context, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, "tmux", args...)
+}
 
 // Window is one session's tab or window: its title, its working folder and
 // the command line it runs.
