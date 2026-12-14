@@ -75,7 +75,8 @@ var runGhIn = func(dir string, args ...string) ([]byte, error) {
 // back without a question. A missing message counts as unknown, so the
 // session stays not ready.
 func turnEndsDone(last string) bool {
-	last = strings.TrimSpace(last)
+	// Markdown and quotes can close a question, as in **Proceed?**.
+	last = strings.TrimRight(strings.TrimSpace(last), "*_`)]\"'")
 	return last != "" && !strings.HasSuffix(last, "?")
 }
 
@@ -110,19 +111,27 @@ func stepDone(rec sessionRecord, stderr io.Writer) bool {
 		if err != nil || branch == defaultBranch(dir) {
 			return false
 		}
-		if rec.Mode == "review" {
-			out, err := runGhIn(dir, "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--jq", "length")
-			if err != nil {
-				return warn(fmt.Errorf("gh pr list: %v", err))
-			}
-			n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-			return n > 0
-		}
+		// The review-gate hook can keep the turn going, so its checks
+		// come first.
 		jobs, err := branchJobs(dir)
 		if err != nil {
 			return warn(fmt.Errorf("roborev list: %v", err))
 		}
-		return len(jobs) > 0 && gateReason(jobs) == ""
+		if len(jobs) == 0 || gateReason(jobs) != "" {
+			return false
+		}
+		if rec.Mode == "build" {
+			return true
+		}
+		if branchGate(dir, jobs, stderr) != "" {
+			return false
+		}
+		out, err := runGhIn(dir, "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--jq", "length")
+		if err != nil {
+			return warn(fmt.Errorf("gh pr list: %v", err))
+		}
+		n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+		return n > 0
 	}
 	return false
 }
