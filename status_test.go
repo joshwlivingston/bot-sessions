@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 )
@@ -84,19 +85,19 @@ func TestStatusExecuteSessions(t *testing.T) {
 		want  string
 	}{
 		{"execute prompt", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(root), userMessage(root, "execute 9"))
+			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "execute 9"))
 		}, "session"},
 		{"plan prompt", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(root), userMessage(root, "plan 9"))
+			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "plan 9"))
 		}, "unplanned"},
 		{"meta message first", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(root), meta, userMessage(root, []any{map[string]any{"type": "text", "text": "execute 9"}}))
+			writeTranscript(t, p, claude.ProjectSlug(root), meta, userMessage(root, []any{map[string]any{"type": "text", "text": "execute 9"}}))
 		}, "session"},
 		{"other repository", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(root)+"-other", userMessage(root+"-other", "execute 9"))
+			writeTranscript(t, p, claude.ProjectSlug(root)+"-other", userMessage(root+"-other", "execute 9"))
 		}, "unplanned"},
 		{"worktree", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(wt), userMessage(wt, "execute 9"))
+			writeTranscript(t, p, claude.ProjectSlug(wt), userMessage(wt, "execute 9"))
 		}, "session"},
 		{"worktree outside the main folder", func(t *testing.T, p, root, wt string) {
 			mustGit(t, root, "worktree", "add", "-q", filepath.Join(t.TempDir(), "outside"))
@@ -106,12 +107,12 @@ func TestStatusExecuteSessions(t *testing.T) {
 			}
 			for _, w := range worktrees {
 				if strings.HasSuffix(w, "/outside") {
-					writeTranscript(t, p, projectSlug(w), userMessage(w, "execute 9"))
+					writeTranscript(t, p, claude.ProjectSlug(w), userMessage(w, "execute 9"))
 				}
 			}
 		}, "session"},
 		{"other prompt", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(root), userMessage(root, "go 9"))
+			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "go 9"))
 		}, "unplanned"},
 	}
 	for _, tt := range tests {

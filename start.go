@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
@@ -623,14 +624,9 @@ func sessionDir(root string, n int) string {
 	return filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+strconv.Itoa(n))
 }
 
-// claudeArgs uses --remote-control=name because the flag's value is optional
-// and would otherwise take the prompt.
+// claudeArgs starts Claude Code for session s.
 func claudeArgs(s session) []string {
-	argv := []string{"claude", "--remote-control=" + s.name, "--name", s.name}
-	if s.prompt != "" {
-		argv = append(argv, s.prompt)
-	}
-	return argv
+	return claude.Args(s.name, s.prompt)
 }
 
 // sessionArgs runs Claude Code through the session wrapper, which records

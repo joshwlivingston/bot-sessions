@@ -24,6 +24,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
@@ -690,27 +691,7 @@ func loadRepo(ctx context.Context, root, remote string) (repoData, error) {
 
 // claudeProjectsDir returns the folder where Claude Code keeps one folder of
 // session transcripts per working directory. Tests replace it.
-var claudeProjectsDir = func() string {
-	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		return filepath.Join(dir, "projects")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".claude", "projects")
-}
-
-// projectSlug is the name Claude Code gives the transcript folder of a
-// working directory.
-func projectSlug(dir string) string {
-	return strings.Map(func(r rune) rune {
-		if r < utf8.RuneSelf && isAlnum(byte(r)) {
-			return r
-		}
-		return '-'
-	}, dir)
-}
+var claudeProjectsDir = claude.ProjectsDir
 
 // executeSessions finds the issues for which a Claude Code session started
 // in one of the worktrees with the execute prompt. A transcript that fails
@@ -732,7 +713,7 @@ func executeSessions(worktrees []string) (map[int]bool, error) {
 	// directory. Drive letters can differ in case.
 	slugs := map[string]bool{}
 	for _, w := range worktrees {
-		slugs[strings.ToLower(projectSlug(w))] = true
+		slugs[strings.ToLower(claude.ProjectSlug(w))] = true
 	}
 	sessions := map[int]bool{}
 	for _, d := range dirs {
