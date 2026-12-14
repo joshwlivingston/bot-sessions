@@ -1,8 +1,9 @@
 ## Writing style
 
 - Be concise. Put the point first. Cut filler, hedging and preamble.
-- Use bullets instead of paragraphs. Don't repeat what is written elsewhere. Link to it.
-- Each message to the maintainer is complete on its own. Show every draft, command or question in full. Never write "from earlier" or "above".
+- Use bullets instead of paragraphs.
+- State each fact once. Link to where it is written instead of repeating it.
+- Each message to the maintainer and each sentence in a document makes sense alone. Show every draft, command or question in full. Don't write "from earlier", "above", "below", "here", "the same" or "the former".
 - Say where each thing is kept: the environment variable, the full path, or the record's date, amount and id.
 - Name a secret by the environment variable that holds it or its path. Never give the path itself.
 - Use sentence case for headings.
