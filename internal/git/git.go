@@ -26,7 +26,7 @@ var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 var ErrNotInstalled = errors.New("git is not installed or not on PATH")
 
 // Output runs git in dir and returns its output, trimmed. The error leaves
-// out git's stderr, because the commands print it to the maintainer.
+// out git's stderr, because the commands that print it add their own message.
 func Output(dir string, args ...string) (string, error) {
 	out, err := Command(context.Background(), dir, args...).Output()
 	if errors.Is(err, exec.ErrNotFound) {
