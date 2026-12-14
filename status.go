@@ -42,7 +42,7 @@ func newStatusCmd() *cobra.Command {
 	})
 	flags := cmd.Flags()
 	flags.BoolVarP(&opts.md, "md", "M", false, "print the view as Markdown")
-	flags.BoolVarP(&opts.watch, "watch", "w", false, "keep the view open and refresh it. Arrow keys, Page Up, Page Down, Home and End scroll it, and q stops it")
+	flags.BoolVarP(&opts.watch, "watch", "w", false, "keep the view open and refresh it; arrow keys, Page Up, Page Down, Home and End scroll it, and q stops it")
 	flags.DurationVarP(&opts.interval, "interval", "i", 30*time.Second, "time between refreshes with --watch")
 	flags.StringVarP(&opts.filter.search, "search", "S", "", "list only issues whose title contains this text, ignoring case")
 	flags.StringVarP(&opts.filter.label, "label", "l", "", "list only issues with this label, ignoring case")
