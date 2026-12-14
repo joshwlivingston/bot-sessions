@@ -230,6 +230,25 @@ func TestRemotes(t *testing.T) {
 	}
 }
 
+func TestConfigMatches(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q")
+	pattern := `^remote\..*\.gh-resolved$`
+	if got, _ := ConfigMatches(dir, pattern); len(got) != 0 {
+		t.Errorf("ConfigMatches without a match = %q, want none", got)
+	}
+	mustGit(t, dir, "config", "remote.origin.gh-resolved", "base")
+	mustGit(t, dir, "config", "remote.upstream.url", "https://github.com/o/n.git")
+	mustGit(t, dir, "config", "remote.upstream.gh-resolved", "o/n")
+	want := []ConfigEntry{
+		{Key: "remote.origin.gh-resolved", Value: "base"},
+		{Key: "remote.upstream.gh-resolved", Value: "o/n"},
+	}
+	if got, err := ConfigMatches(dir, pattern); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("ConfigMatches = %q, %v, want %q", got, err, want)
+	}
+}
+
 func TestCheckRepo(t *testing.T) {
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")

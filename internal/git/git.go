@@ -252,6 +252,25 @@ func Remotes(dir string) ([]string, error) {
 	return strings.Fields(out), err
 }
 
+// ConfigEntry is one key and its value from git config.
+type ConfigEntry struct {
+	Key, Value string
+}
+
+// ConfigMatches lists the config entries in dir whose keys match the
+// regular expression pattern, in git's order. git exits with an error when
+// no key matches.
+func ConfigMatches(dir, pattern string) ([]ConfigEntry, error) {
+	out, err := Output(dir, "config", "--get-regexp", pattern)
+	var entries []ConfigEntry
+	for _, line := range strings.Split(out, "\n") {
+		if key, value, ok := strings.Cut(line, " "); ok {
+			entries = append(entries, ConfigEntry{Key: key, Value: value})
+		}
+	}
+	return entries, err
+}
+
 // ErrNotRepository is CheckRepo's error for a folder outside a Git
 // repository.
 var ErrNotRepository = errors.New("the folder is outside a Git repository")
