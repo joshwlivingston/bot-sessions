@@ -2,6 +2,7 @@ package roborev
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -69,5 +70,23 @@ func TestParseRunReceipt(t *testing.T) {
 				t.Errorf("parseRunReceipt = %d, %q, want %d, %q", id, got, tc.id, tc.err)
 			}
 		})
+	}
+}
+
+func TestList(t *testing.T) {
+	stubRoborev(t)
+	out, err := List("", "--all-branches")
+	if want := `{"job_id":0}`; err != nil || string(out) != want {
+		t.Errorf("List = %q, %v, want %q", out, err, want)
+	}
+	_, err = List("", "fail")
+	if want := "exit status 1: daemon is not running"; err == nil || err.Error() != want {
+		t.Errorf("List error = %v, want %q", err, want)
+	}
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "roborev-does-not-exist", args...)
+	}
+	if _, err := List(""); !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("List without roborev = %v, want %v", err, ErrNotInstalled)
 	}
 }
