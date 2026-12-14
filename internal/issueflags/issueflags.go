@@ -78,7 +78,7 @@ func NewFlagSet(req *Request) *pflag.FlagSet {
 	// A string array keeps a comma inside a label, where a slice splits it.
 	flags.StringArrayVarP(&req.Labels, "label", "l", nil, "a label to add; repeat it for more")
 	flags.VarP((*targetList)(&req.Blockers), "blocked-by", "B", "an open issue that blocks this one, as a number or owner/repo#number; repeat it for more")
-	flags.StringVarP(&req.Parent, "parent", "P", "", "the number of the parent issue")
+	flags.StringVarP(&req.Parent, "parent", "P", "", "the parent issue's number")
 	return flags
 }
 

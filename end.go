@@ -15,8 +15,8 @@ import (
 func newEndCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         strings.TrimPrefix(endSynopsis, "bot-sessions "),
-		Short:       "close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees",
-		Long:        "close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees\n\n" + numbersHelp,
+		Short:       "close each issue's recorded sessions and remove their worktrees",
+		Long:        "close each issue's recorded sessions and remove their worktrees\n\n" + numbersHelp,
 		Annotations: toolsAnnotation("git"),
 		RunE:        runE(runEnd),
 	}

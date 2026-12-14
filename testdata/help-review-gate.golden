@@ -1,4 +1,4 @@
-Claude Code Stop hook that waits for open roborev reviews
+wait for open roborev reviews before a Claude Code session stops
 
 Claude Code runs this command as a Stop hook. It reads the hook's JSON from standard input.
 

@@ -29,7 +29,7 @@ const reviewSynopsis = "bot-sessions review N"
 const reviewUsage = "usage: " + reviewSynopsis + "\n" + reviewNumbersHelp
 
 // reviewNumbersHelp explains the number that review accepts.
-const reviewNumbersHelp = "N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes, and the review checks the branch against each of them. An issue number names the issue and its open pull request, when it has one."
+const reviewNumbersHelp = "N is an issue number or a pull request number. An issue number names the issue and its open pull request, when it has one. A pull request number names the pull request and each issue in this repository that it closes. The review checks the branch against each issue that its pull request closes, or against the named issue when the branch lacks a pull request."
 
 // prHead is the branch that a pull request merges.
 type prHead struct {

@@ -15,7 +15,7 @@ import (
 
 func newRestartCmd() *cobra.Command {
 	var mode string
-	const summary = "close each issue's session and open a new one in the same worktree and mode"
+	const summary = "close each issue's session and open a new one in its worktree and mode"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(restartSynopsis, "bot-sessions "),
 		Short:       summary,

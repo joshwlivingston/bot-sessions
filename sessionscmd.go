@@ -15,7 +15,7 @@ import (
 func newSessionsCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         "sessions",
-		Short:       "show each session that start opened, its issue's state and its process",
+		Short:       "show each session that bot-sessions start opened, its issue's state and its process",
 		Annotations: toolsAnnotation("git", "gh"),
 		RunE:        runE(runSessions),
 	}

@@ -13,7 +13,7 @@ Flags:
   -M, --md                  print the view as Markdown
   -S, --search string       list only issues whose title contains this text, ignoring case
   -u, --unblocked-by        list only issues whose blockers have all closed
-  -w, --watch               keep the view open and refresh it. Arrow keys, Page Up, Page Down, Home and End scroll it, and q stops it
+  -w, --watch               keep the view open and refresh it; arrow keys, Page Up, Page Down, Home and End scroll it, and q stops it
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

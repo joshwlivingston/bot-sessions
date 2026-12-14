@@ -31,7 +31,7 @@ func newRulesListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         "list",
 		Short:       "list each rules topic and where its text comes from",
-		Long:        "list each rules topic and where its text comes from\n\nKIND is built-in or added. FROM is the level whose file wins, or default for the built-in text. STATE is loaded, off for an empty file, or not loaded for an added topic past the tenth.",
+		Long:        "list each rules topic and where its text comes from\n\nKIND is built-in or added. FROM is the level whose file wins, or default for the built-in text. STATE is \"loaded\", \"off\" for an empty file, or \"not loaded\" for an added topic past the 10th.",
 		Annotations: toolsAnnotation("git"),
 		RunE:        runE(runRulesList),
 	}
@@ -193,7 +193,7 @@ func rulesNotes() string {
 A file at one of three levels replaces a topic. The first level that holds override/TOPIC.md wins:
 
   repo     .bot-sessions/rules in the repository
-  user     bot-sessions/rules in the user's config folder, such as %AppData% on Windows and ~/.config on Linux
+  user     bot-sessions/rules in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
   machine  %ProgramData%\bot-sessions\rules on Windows, /etc/bot-sessions/rules elsewhere
 
 An empty file turns the topic off. Placeholders such as {upstreamRepo} are filled in for override and added topics. Adding or removing a topic leaves .claude/settings.json as it is.`
