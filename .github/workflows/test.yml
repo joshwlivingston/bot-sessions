@@ -1,14 +1,42 @@
 name: test
 
+# Scheduled workflows run on the default branch, main.
 on:
-  push:
-  pull_request:
+  schedule:
+    - cron: "*/30 * * * *"
+
+concurrency:
+  group: test
+  cancel-in-progress: false
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+      run: ${{ steps.pick.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run list --workflow test.yml --event schedule --branch main --status completed --limit 1000 --json headSha,conclusion --jq '.[] | "\(.headSha) \(.conclusion)"' > "$RUNNER_TEMP/runs.txt"
+          go run ./internal/cmd/citest pick < "$RUNNER_TEMP/runs.txt" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: pick
+    if: needs.pick.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -16,8 +44,31 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.pick.outputs.sha }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false
       - run: go test ./...
+
+  report:
+    needs: [pick, test]
+    if: always() && needs.test.result == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      # bash with pipefail keeps a citest failure from passing through tee.
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.pick.outputs.sha }}
+        run: |
+          gh run list --workflow test.yml --event schedule --branch main --status completed --limit 1000 --json headSha,conclusion --jq '.[] | "\(.headSha) \(.conclusion)"' > "$RUNNER_TEMP/runs.txt"
+          go run ./internal/cmd/citest changes "$SHA" < "$RUNNER_TEMP/runs.txt" | tee -a "$GITHUB_STEP_SUMMARY"
