@@ -40,6 +40,19 @@ func List(dir string, args ...string) ([]byte, error) {
 	return out, err
 }
 
+// ErrorLine joins the lines of a job's error with spaces. roborev's error
+// for a usage limit spans two lines, and a gate message or a permission
+// prompt shows it on one.
+func ErrorLine(s string) string {
+	var lines []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return strings.Join(lines, " ")
+}
+
 // Wait runs roborev wait in dir until each job in ids finishes or ctx ends.
 // roborev wait also exits 1 on a FAIL verdict, so its status says nothing
 // about whether the jobs finished, and Wait ignores it.

@@ -51,7 +51,8 @@ func TestReviewGateBlocks(t *testing.T) {
 		{"running", `[{"id":7,"status":"running","closed":false},{"id":6,"status":"done","closed":true}]`},
 		{"queued", `[{"id":8,"status":"queued"}]`},
 		{"done-open", `[{"id":5,"status":"done","closed":false}]`},
-		{"failed-open", `[{"id":4,"status":"failed","closed":false}]`},
+		{"failed-open", `[{"id":4,"status":"failed","closed":false,"git_ref":"dba83c31e77cf9bd0c8b929ca90e55655523c0a3","error":"agent: claude exited: exit status 1 (stderr: )"}]`},
+		{"failed-branch-open", `[{"id":3,"status":"failed","closed":false,"git_ref":"branch-review:74a9673","error":"agent: claude-code failed stream: stream errors: You've hit your 5-hour limit\n: exit status 1"}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stdout, stderr := runGate(t, dir, tc.jobs)
@@ -72,12 +73,14 @@ func TestReviewGateBlocks(t *testing.T) {
 
 func TestReviewGateAllows(t *testing.T) {
 	closed := `[{"id":6,"status":"done","closed":true},{"id":3,"status":"failed","closed":true}]`
+	reviewedAgain := `[{"id":5,"status":"done","closed":true,"git_ref":"abc"},{"id":4,"status":"failed","closed":false,"git_ref":"abc"}]`
 	open := `[{"id":5,"status":"done","closed":false}]`
 	detached := gateRepo(t, "main")
 	mustGit(t, detached, "checkout", "-q", "--detach")
 	for _, tc := range []struct{ name, dir, jobs string }{
 		{"every job closed", gateRepo(t, "feat/x"), closed},
 		{"no jobs", gateRepo(t, "feat/x"), `[]`},
+		{"failed job reviewed again", gateRepo(t, "feat/x"), reviewedAgain},
 		{"default branch", gateRepo(t, "main"), open},
 		{"detached HEAD", detached, open},
 	} {
@@ -85,6 +88,23 @@ func TestReviewGateAllows(t *testing.T) {
 			stdout, stderr := runGate(t, tc.dir, tc.jobs)
 			if stdout != "" || stderr != "" {
 				t.Errorf("stdout = %q, stderr = %q, want both empty", stdout, stderr)
+			}
+		})
+	}
+}
+
+func TestReviewGateKeepsFailedJobs(t *testing.T) {
+	dir := gateRepo(t, "feat/x")
+	failed := `{"id":4,"status":"failed","closed":false,"git_ref":"abc"}`
+	for _, tc := range []struct{ name, later string }{
+		{"later job on another ref", `{"id":5,"status":"done","closed":true,"git_ref":"def"}`},
+		{"later job failed too", `{"id":5,"status":"failed","closed":true,"git_ref":"abc"}`},
+		{"later job still running", `{"id":5,"status":"running","closed":false,"git_ref":"abc"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, _ := runGate(t, dir, "["+tc.later+","+failed+"]")
+			if want := "- Job 4 failed without a review."; !strings.Contains(stdout, want) {
+				t.Errorf("stdout = %q, want one with %q", stdout, want)
 			}
 		})
 	}

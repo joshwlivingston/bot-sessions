@@ -90,3 +90,15 @@ func TestList(t *testing.T) {
 		t.Errorf("List without roborev = %v, want %v", err, ErrNotInstalled)
 	}
 }
+
+func TestErrorLine(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"agent: claude exited: exit status 1 (stderr: )", "agent: claude exited: exit status 1 (stderr: )"},
+		{"stream errors: You've hit your 5-hour limit\n: exit status 1\n", "stream errors: You've hit your 5-hour limit : exit status 1"},
+		{"", ""},
+	} {
+		if got := ErrorLine(tc.in); got != tc.want {
+			t.Errorf("ErrorLine(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

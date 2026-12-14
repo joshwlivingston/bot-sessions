@@ -36,6 +36,7 @@ type reviewJob struct {
 	Closed       bool   `json:"closed"`
 	WorktreePath string `json:"worktree_path"`
 	GitRef       string `json:"git_ref"`
+	Error        string `json:"error"`
 }
 
 // runReviewGate blocks the end of a turn while a roborev review on the
@@ -70,7 +71,7 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: roborev list: %v\n", err)
 		return 0
 	}
-	reason := gateReason(jobs)
+	reason := gateReason(jobs, nil)
 	if branchReview {
 		reason = joinReasons(reason, branchGate(input.Cwd, jobs, stderr))
 	}
@@ -82,21 +83,50 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 }
 
 // gateReason lists the jobs that keep the turn going, with the command to
-// run next for each. It is empty when every job is handled.
-func gateReason(jobs []reviewJob) string {
+// run next for each. It is empty when every job is handled. A failed job
+// stops blocking once a later job on its git_ref is done, or once its id is
+// in skipped.
+func gateReason(jobs []reviewJob, skipped map[int]bool) string {
 	var lines []string
 	for _, j := range jobs {
 		switch {
 		case j.Status == "queued" || j.Status == "running":
 			lines = append(lines, fmt.Sprintf("- Job %d is %s. Run `roborev wait --job %d`, then handle the review.", j.ID, j.Status, j.ID))
-		case (j.Status == "done" || j.Status == "failed") && !j.Closed:
-			lines = append(lines, fmt.Sprintf("- Job %d is %s and open. Run `roborev show --job %d`, handle the findings, then run `roborev comment %d \"<reply>\"` and `roborev close %d`.", j.ID, j.Status, j.ID, j.ID, j.ID))
+		case j.Status == "done" && !j.Closed:
+			lines = append(lines, fmt.Sprintf("- Job %d is done and open. Run `roborev show --job %d`, handle the findings, then run `roborev comment %d \"<reply>\"` and `roborev close %d`.", j.ID, j.ID, j.ID, j.ID))
+		case j.Status == "failed" && !j.Closed && !skipped[j.ID] && !reviewedLater(jobs, j):
+			lines = append(lines, failedJobLine(j))
 		}
 	}
 	if len(lines) == 0 {
 		return ""
 	}
 	return "roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed. Ask a question about a finding or a denied prompt with a question tool that keeps the turn going, such as `AskUserQuestion`. Send an incidental finding to `bot-sessions issue draft \"<finding>\"`, or to `bot-sessions issue draft --file <path>`, and keep working.\n" + strings.Join(lines, "\n")
+}
+
+// reviewedLater reports whether a job with a higher id than failed is done
+// on the same git_ref.
+func reviewedLater(jobs []reviewJob, failed reviewJob) bool {
+	for _, j := range jobs {
+		if j.ID > failed.ID && j.GitRef == failed.GitRef && j.Status == "done" {
+			return true
+		}
+	}
+	return false
+}
+
+// failedJobLine tells the agent to review the failed job's ref again, and to
+// skip the job when the new review fails too.
+func failedJobLine(j reviewJob) string {
+	line := fmt.Sprintf("- Job %d failed without a review", j.ID)
+	if e := strings.TrimSuffix(roborev.ErrorLine(j.Error), "."); e != "" {
+		line += ": " + e
+	}
+	skip := fmt.Sprintf("run `bot-sessions review-gate --skip %d`, which asks the maintainer to approve the skip.", j.ID)
+	if strings.HasPrefix(j.GitRef, branchReviewPrefix) {
+		return line + ". Run `bot-sessions review-branch`, then `roborev wait --job <id>` with the new job's id. If the new review fails too, or it reviews a different commit, " + skip
+	}
+	return line + fmt.Sprintf(". Run `roborev review %s`, then `roborev wait --job <id>` with the new job's id. If the new review fails too, ", j.GitRef) + skip
 }
 
 // branchGate reads HEAD and the worktree's status for branchGateReason. A
