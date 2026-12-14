@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/spf13/cobra"
 )
 
@@ -274,12 +275,11 @@ var mergePR = func(root, remote string, pr int, head string, stdout, stderr io.W
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("gh", "pr", "merge", fmt.Sprint(pr), "--squash", "--match-head-commit", head)
-	cmd.Dir = root
+	cmd := gh.Command(context.Background(), root, "pr", "merge", fmt.Sprint(pr), "--squash", "--match-head-commit", head)
 	cmd.Env = append(os.Environ(), "GH_REPO="+repo)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); errors.Is(err, exec.ErrNotFound) {
-		return errors.New("gh is not installed or not on PATH")
+		return gh.ErrNotInstalled
 	} else if err != nil {
 		return fmt.Errorf("gh pr merge: %v", err)
 	}

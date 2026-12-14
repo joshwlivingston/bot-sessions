@@ -2,11 +2,11 @@ package main
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
@@ -56,17 +56,13 @@ func ghRepo(root, remote string) (host, repo string, err error) {
 }
 
 // ghAPI builds a gh api command that acts on the upstream remote's
-// repository. Without GH_REPO, gh picks a repository with its own rules,
-// which can pick the fork. gh api sends the request to its default host
-// unless --hostname names one, so a GitHub Enterprise upstream needs both.
+// repository.
 func ghAPI(ctx context.Context, root, remote string, args ...string) (*exec.Cmd, error) {
 	host, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, "gh", append([]string{"api", "--hostname", host}, args...)...)
-	cmd.Env = append(os.Environ(), "GH_REPO="+repo)
-	return cmd, nil
+	return gh.API(ctx, host, repo, args...), nil
 }
 
 // upstreamRemote is the remote whose repository holds the base branch,

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
@@ -175,17 +176,12 @@ func ghJSON(root, remote string, v any, args ...string) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("gh", args...)
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "GH_REPO="+repo)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return errors.New("gh is not installed or not on PATH")
+	out, err := gh.Output(root, []string{"GH_REPO=" + repo}, args...)
+	if errors.Is(err, gh.ErrNotInstalled) {
+		return err
 	}
 	if err != nil {
-		return fmt.Errorf("gh %s %s: %v: %s", args[0], args[1], err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("gh %s %s: %v", args[0], args[1], err)
 	}
 	if err := json.Unmarshal(out, v); err != nil {
 		return fmt.Errorf("reading the gh %s %s output: %v", args[0], args[1], err)

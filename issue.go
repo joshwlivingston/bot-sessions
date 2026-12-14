@@ -1,19 +1,18 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
 	"github.com/spf13/cobra"
 )
@@ -210,14 +209,7 @@ func newIssueCreateCmd() *cobra.Command {
 // runGh runs gh and returns its output, or an error that holds what gh
 // printed to stderr. Tests replace it.
 var runGh = func(args ...string) ([]byte, error) {
-	cmd := exec.Command("gh", args...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if msg := strings.TrimSpace(stderr.String()); err != nil && msg != "" {
-		err = errors.New(msg)
-	}
-	return out, err
+	return gh.Output("", nil, args...)
 }
 
 var createdURL = regexp.MustCompile(`https?://\S+/issues/(\d+)\s*$`)
