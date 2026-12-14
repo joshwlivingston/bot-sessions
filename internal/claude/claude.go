@@ -14,9 +14,8 @@ import (
 const Program = "claude"
 
 // Command builds a Claude Code command that runs in the current folder.
-// The tool checks start Claude Code through it. bot-sessions session
-// starts the program that its arguments name, which is the command line
-// that Args builds. Tests replace Command to stub Claude Code.
+// The tool checks and bot-sessions session start Claude Code through it.
+// Tests replace it to stub Claude Code.
 var Command = func(ctx context.Context, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, Program, args...)
 }

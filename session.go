@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/guard"
 	"github.com/spf13/cobra"
@@ -110,7 +112,7 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	}
 	repoGuard, repoRules := repoHooks(worktree, self)
 	argv = withSessionSettings(argv, self, opts.mode, repoGuard, repoRules)
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := sessionCommand(argv)
 	cmd.Dir = worktree
 	// A later value wins, so a mode inherited from an outer session is
 	// replaced.
@@ -138,6 +140,15 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	cmd.Wait()
 	_, err = closeSession(root, rec, false, newConfirm(stdin, stdout), stdout)
 	return err
+}
+
+// sessionCommand builds the command that runs argv. Claude Code starts
+// through internal/claude. Tests put a fake Claude Code in argv[0].
+func sessionCommand(argv []string) *exec.Cmd {
+	if argv[0] == claude.Program {
+		return claude.Command(context.Background(), argv[1:]...)
+	}
+	return exec.Command(argv[0], argv[1:]...)
 }
 
 // withSessionSettings adds the session's settings right after argv[0]: the

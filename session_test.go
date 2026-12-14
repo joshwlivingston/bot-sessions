@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
 
 // fakeClaude stands in for Claude Code in a session's tab. It waits until
@@ -703,4 +705,20 @@ func levelSettings(level string, managedOnly bool) string {
 	}
 	data, _ := json.Marshal(settings)
 	return string(data)
+}
+
+func TestSessionCommandUsesClaudeAdapter(t *testing.T) {
+	old := claude.Command
+	t.Cleanup(func() { claude.Command = old })
+	claude.Command = func(ctx context.Context, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "adapter-claude", args...)
+	}
+	for _, tc := range []struct{ argv, want []string }{
+		{argv: []string{"claude", "--name", "x"}, want: []string{"adapter-claude", "--name", "x"}},
+		{argv: []string{"fake", "--name", "x"}, want: []string{"fake", "--name", "x"}},
+	} {
+		if got := sessionCommand(tc.argv).Args; !slices.Equal(got, tc.want) {
+			t.Errorf("sessionCommand(%q) args = %q, want %q", tc.argv, got, tc.want)
+		}
+	}
 }
