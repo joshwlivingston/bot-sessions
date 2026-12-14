@@ -95,12 +95,12 @@ func branchGate(dir string, jobs []roborev.Job, stderr io.Writer) string {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: git rev-parse HEAD: %v\n", err)
 		return ""
 	}
-	status, err := git.Output(dir, "status", "--porcelain")
+	dirty, err := git.Dirty(dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: git status: %v\n", err)
 		return ""
 	}
-	return branchGateReason(jobs, head, status != "")
+	return branchGateReason(jobs, head, dirty)
 }
 
 // branchGateReason says what keeps a review session's turn going: changes

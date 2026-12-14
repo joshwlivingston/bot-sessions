@@ -97,11 +97,11 @@ func reviewBranch(stdout io.Writer) error {
 	if err != nil {
 		return errors.New("HEAD is detached; check out the issue's branch, because roborev files each review under a branch")
 	}
-	status, err := git.Output(dir, "status", "--porcelain")
+	dirty, err := git.Dirty(dir)
 	if err != nil {
 		return fmt.Errorf("git status: %v", err)
 	}
-	if status != "" {
+	if dirty {
 		return errors.New("the worktree has uncommitted changes; commit each fix first, because the review covers commits only")
 	}
 	worktrees, err := git.WorktreePaths("")
