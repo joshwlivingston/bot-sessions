@@ -114,6 +114,21 @@ func selfCommand(args ...string) string {
 	return strings.Join(append(words, args...), " ")
 }
 
+// selfCommandElsewhere returns the bot-sessions command line that runs args
+// in this run's folder, for a hint that tells the caller to change folders
+// first. A relative -C value would resolve against the new folder, so the
+// line names the folder that the -C options led to.
+func selfCommandElsewhere(args ...string) (string, error) {
+	if len(callerDirs) == 0 {
+		return selfCommand(args...), nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(append([]string{"bot-sessions", "-C", shellQuote(wd)}, args...), " "), nil
+}
+
 // shellQuote wraps s in double quotes when a shell would split it or read a
 // character specially. Double quotes work the same in PowerShell, cmd and
 // POSIX shells for a path with spaces. They leave $, backticks and % to the

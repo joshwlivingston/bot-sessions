@@ -355,7 +355,11 @@ func checkOutside(plans []sessionRecord) error {
 	}
 	for _, r := range plans {
 		if within(r.Worktree, wd) {
-			return fmt.Errorf("run %s outside %s, because starting the execute session for #%d ends the plan session there", selfCommand("start"), r.Worktree, r.Issue)
+			hint, err := selfCommandElsewhere("start")
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("run %s outside %s, because starting the execute session for #%d ends the plan session there", hint, r.Worktree, r.Issue)
 		}
 	}
 	return nil

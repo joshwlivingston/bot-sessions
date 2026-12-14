@@ -196,6 +196,9 @@ func TestStartKeepsPlanSession(t *testing.T) {
 		{"inside the plan worktree with -C", []string{"-C", "<dir>", "start", "14"}, func(t *testing.T, dir, wt string) {
 			t.Chdir(wt)
 		}, "bot-sessions start: run bot-sessions -C <dir> start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
+		{"inside the plan worktree with a relative -C", []string{"-C", "../../..", "start", "14"}, func(t *testing.T, dir, wt string) {
+			t.Chdir(wt)
+		}, "bot-sessions start: run bot-sessions -C <root> start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
 		{"another program in the worktree", []string{"14"}, func(t *testing.T, dir, wt string) {
 			if runtime.GOOS != "windows" {
 				t.Skip("git removes a worktree that a process works in outside Windows")
@@ -218,14 +221,17 @@ func TestStartKeepsPlanSession(t *testing.T) {
 
 			args := slices.Clone(tt.args)
 			if args[0] == "-C" {
-				args[1] = dir
+				if args[1] == "<dir>" {
+					args[1] = dir
+				}
 			} else {
 				args = append([]string{"start"}, args...)
 			}
 			var stdout, errOut bytes.Buffer
 			code := run(args, &stdout, &errOut)
 			stderr := errOut.String()
-			want := strings.NewReplacer("<wt>", wt, "<dir>", shellQuote(dir)).Replace(tt.wantErr)
+			root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
+			want := strings.NewReplacer("<root>", shellQuote(root), "<wt>", wt, "<dir>", shellQuote(dir)).Replace(tt.wantErr)
 			if code != 1 || !strings.HasPrefix(stderr, want) {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 			}
