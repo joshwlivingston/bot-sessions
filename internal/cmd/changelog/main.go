@@ -12,8 +12,6 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -65,8 +63,7 @@ func cut(heading, ref string) error {
 	logRange := ref
 	// Without a previous tag, git describe fails and the range starts at
 	// the root commit.
-	prev, err := runGit("describe", "--tags", "--abbrev=0", "--exclude", heading, ref)
-	prev = strings.TrimSpace(prev)
+	prev, err := git.Output("", "describe", "--tags", "--abbrev=0", "--exclude", heading, ref)
 	first := err != nil
 	if !first {
 		logRange = prev + ".." + ref
@@ -150,18 +147,6 @@ func notes(tag string, stdout io.Writer) error {
 func readChangelog() (string, error) {
 	b, err := os.ReadFile(changelogPath)
 	return strings.ReplaceAll(string(b), "\r\n", "\n"), err
-}
-
-// runGit runs git with args and returns its output.
-func runGit(args ...string) (string, error) {
-	cmd := git.Command(context.Background(), "", args...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
-	}
-	return string(out), nil
 }
 
 var prSuffix = regexp.MustCompile(`\(#(\d+)\)$`)
