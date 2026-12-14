@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,6 +131,10 @@ func TestClaudeFormats(t *testing.T) {
 			value, err := strconv.Unquote(lit.Value)
 			if err != nil {
 				return true
+			}
+			// A struct tag decodes a field by its JSON name.
+			if name, _, _ := strings.Cut(reflect.StructTag(value).Get("json"), ","); name != "" {
+				value = name
 			}
 			if slices.Contains(claudeFormats, value) || strings.HasPrefix(value, "--remote-control") {
 				t.Errorf("%s: %q is Claude Code's format; move the code into internal/claude", fset.Position(lit.Pos()), value)
