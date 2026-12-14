@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,6 +122,11 @@ func TestMain(m *testing.M) {
 		allowCtrlC()
 		fmt.Println(child.Process.Pid)
 		<-got
+	case "stdout":
+		fmt.Println(strings.Join(os.Args[1:], " "))
+	case "stderr":
+		fmt.Fprintln(os.Stderr, strings.Join(os.Args[1:], " "))
+		os.Exit(1)
 	case "lock":
 		if _, busy, err := tryLock(os.Args[1]); err != nil || busy {
 			fmt.Fprintln(os.Stderr, "lock:", busy, err)

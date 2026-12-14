@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
@@ -174,11 +173,18 @@ func TestRunToolRunsGhThroughOutput(t *testing.T) {
 	if _, err := runTool("gh", "--version"); err != gh.ErrNotInstalled {
 		t.Errorf("runTool(gh) without gh = %v, want %v", err, gh.ErrNotInstalled)
 	}
-	gh.Command = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, os.Args[0], "-test.run=^$")
+	gh.Command = func(_ context.Context, _ string, _ ...string) *exec.Cmd {
+		return helperCommand("stderr", "gh: bad flag")
 	}
-	if out, err := runTool("gh", "--version"); err != nil || !strings.Contains(out, "PASS") {
-		t.Errorf("runTool(gh) = %q, %v, want the fake gh's output", out, err)
+	var ge *gh.Error
+	if _, err := runTool("gh", "--version"); !errors.As(err, &ge) || err.Error() != "gh: bad flag" {
+		t.Errorf("runTool(gh) when gh fails = %v, want a *gh.Error with gh's stderr", err)
+	}
+	gh.Command = func(_ context.Context, _ string, _ ...string) *exec.Cmd {
+		return helperCommand("stdout", "gh version 2.40.0")
+	}
+	if out, err := runTool("gh", "--version"); err != nil || out != "gh version 2.40.0\n" {
+		t.Errorf("runTool(gh) = %q, %v, want %q", out, err, "gh version 2.40.0\n")
 	}
 }
 
