@@ -106,7 +106,36 @@ bot-sessions prune
 
 ## Cover every Claude session
 
-To give every Claude session in a repository the shared rules and the guard, including sessions you open yourself, run `bot-sessions opt-in`, then review and commit `.claude/settings.json`.
+To give every Claude session in a repository the shared rules and the guard, including sessions you open yourself, run `bot-sessions opt-in`, then review and commit `.claude/settings.json`. To change the rules, see [Override and add rules topics](#override-and-add-rules-topics).
+
+## Override and add rules topics
+
+The shared rules are split into topics, and `bot-sessions rules TOPIC` prints one. You can replace a topic or add topics of your own at three levels. The first level that holds a file wins:
+
+| Level | Folder |
+|---|---|
+| repo | `.bot-sessions/rules` in the repository, committed |
+| user | `bot-sessions/rules` in your config folder, such as `%AppData%\bot-sessions\rules` on Windows and `~/.config/bot-sessions/rules` on Linux |
+| machine | `%ProgramData%\bot-sessions\rules` on Windows and `/etc/bot-sessions/rules` elsewhere |
+
+Each level's folder holds two folders:
+
+- `override/TOPIC.md` replaces the whole built-in topic. An empty file turns the topic off.
+- `added/NAME.md` adds a topic. Added topics load after the built-in topics, sorted by name. Prefix the names, such as `10-security.md`, to set the order. A file at a higher level replaces one with the same name, and an empty file hides that name. Up to 10 added topics load.
+
+Placeholders such as `{upstreamRepo}` are filled in for both kinds.
+
+To start from a built-in topic, export it and edit the file:
+
+```sh
+bot-sessions rules export tests --level repo
+```
+
+The exported file starts with a line that holds the built-in topic's hash. `bot-sessions rules` leaves that line out. Export refuses to overwrite a file.
+
+To see each topic and the level its text comes from, run `bot-sessions rules list`.
+
+Adding or removing a topic leaves `.claude/settings.json` as it is.
 
 ## Install a specific version
 
