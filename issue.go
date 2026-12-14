@@ -44,8 +44,8 @@ func newIssueDraftCmd() *cobra.Command {
 	var file string
 	cmd := &cobra.Command{
 		Use:         `draft ("MESSAGE" | --file PATH)`,
-		Short:       "open a session that drafts one issue from a message and files it",
-		Long:        "open a session that drafts one issue from a message and files it\n\nThe session opens in a new tab and worktree, as bot-sessions start does. Guard lets only such a session file an issue.",
+		Short:       "open a session that drafts an issue, or a set of linked issues, from a message and files them",
+		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions start does. Guard lets only such a session file an issue.",
 		Annotations: toolsAnnotation("git", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return runIssueDraft(file, args, stdout, stderr)

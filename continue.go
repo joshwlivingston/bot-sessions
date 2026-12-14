@@ -12,7 +12,7 @@ import (
 
 func newContinueCmd() *cobra.Command {
 	var all bool
-	const summary = "open an execute session for each plan session whose plan is saved, or for every one with --all"
+	const summary = "open a build session for each plan session whose plan is saved, or for every one with --all"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(continueSynopsis, "bot-sessions "),
 		Short:       summary,
@@ -56,7 +56,7 @@ func runContinue(all bool, args []string, stdout, stderr io.Writer) int {
 	var lookupErr error
 	if !all {
 		var err error
-		if issues, lookupErr, err = continueIssues(numbers, stdout); err != nil {
+		if issues, lookupErr, err = resolveRecorded(numbers, stdout); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
 			return 1
 		}
@@ -74,12 +74,12 @@ func runContinue(all bool, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// continueIssues resolves numbers to issues. A recorded number is an issue,
+// resolveRecorded resolves numbers to issues. A recorded number is an issue,
 // because issues and pull requests share one sequence of numbers. Every other
 // number goes to GitHub. When that lookup fails, the recorded issues are
 // returned with lookupErr, so they still continue. A missing config is err,
-// because continueSessions needs it too.
-func continueIssues(numbers []int, stdout io.Writer) (issues []int, lookupErr, err error) {
+// because the caller needs it too.
+func resolveRecorded(numbers []int, stdout io.Writer) (issues []int, lookupErr, err error) {
 	records, err := loadSessions()
 	if err != nil {
 		return nil, nil, err
@@ -104,7 +104,7 @@ func continueIssues(numbers []int, stdout io.Writer) (issues []int, lookupErr, e
 	return issues, lookupErr, nil
 }
 
-// continueSessions opens an execute session for each recorded plan session
+// continueSessions opens a build session for each recorded plan session
 // whose plan file is saved and current, among the named issues or, with all,
 // among every recorded plan session. A plan session that another process is
 // closing stays as it is.
@@ -125,7 +125,7 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 		}
 		// start replaces only a plan session in the issue's own worktree.
 		if dir := sessionDir(root, r.Issue); !samePath(r.Worktree, dir) {
-			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run bot-sessions start %d\n", r.Issue, r.Worktree, dir, r.Issue)
+			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run %s\n", r.Issue, r.Worktree, dir, selfCommand("start", strconv.Itoa(r.Issue)))
 			return
 		}
 		candidates = append(candidates, r.Issue)
@@ -143,8 +143,8 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 			continue
 		}
 		switch {
-		case slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.Mode == "execute" }):
-			fmt.Fprintf(stdout, "#%d has an execute session\n", n)
+		case slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.Mode == "build" }):
+			fmt.Fprintf(stdout, "#%d has a build session\n", n)
 		case slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.Mode == "plan" }):
 			fmt.Fprintf(stdout, "#%d's plan session is closing\n", n)
 		default:
@@ -158,7 +158,7 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 	var ready []int
 	for _, s := range sessions {
 		switch {
-		case s.mode == "execute":
+		case s.mode == "build":
 			ready = append(ready, s.issue)
 		case !s.planned:
 			fmt.Fprintf(stdout, "#%d is still planning: %s is missing\n", s.issue, planFile(s.issue))
@@ -170,6 +170,6 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 		fmt.Fprintln(stdout, "no plan session is ready to continue")
 		return nil
 	}
-	// The plans were checked, so execute mode skips a second lookup on GitHub.
-	return start(ready, "execute", true, stdout)
+	// The plans were checked, so build mode skips a second lookup on GitHub.
+	return start(ready, "build", true, stdout)
 }

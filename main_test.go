@@ -330,9 +330,10 @@ func TestDashCApproveThenContinue(t *testing.T) {
 		edit    bool
 		prompts string
 		files   string
+		hint    string
 	}{
-		{"draft unchanged", false, "execute 14", "14.md"},
-		{"draft edited after approval", true, "", "14.approved, 14.draft.md"},
+		{"draft unchanged", false, "build 14", "14.md", ""},
+		{"draft edited after approval", true, "", "14.approved, 14.draft.md", "#14's plan changed after approval; run bot-sessions -C DIR approve 14 again\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -340,14 +341,22 @@ func TestDashCApproveThenContinue(t *testing.T) {
 			draft := filepath.Join(dir, "plans", "14.draft.md")
 			writeFile(t, draft, "# Plan\n")
 			other := t.TempDir()
-			if code, _, stderr := runFrom(t, other, "-C", dir, "approve", "14"); code != 0 {
+			code, stdout, stderr := runFrom(t, other, "-C", dir, "approve", "14")
+			if code != 0 {
 				t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if want := "approved #14; next: bot-sessions -C " + shellQuote(dir) + " continue 14\n"; stdout != want {
+				t.Errorf("approve: stdout = %q, want %q", stdout, want)
 			}
 			if tt.edit {
 				writeFile(t, draft, "# Plan, revised\n")
 			}
-			if code, _, stderr := runFrom(t, other, "-C", dir, "continue", "14"); code != 0 {
+			code, stdout, stderr = runFrom(t, other, "-C", dir, "continue", "14")
+			if code != 0 {
 				t.Fatalf("continue: exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if want := strings.ReplaceAll(tt.hint, "DIR", shellQuote(dir)); !strings.HasPrefix(stdout, want) {
+				t.Errorf("continue: stdout = %q, want it to start with %q", stdout, want)
 			}
 			if got := prompts(*argvs); got != tt.prompts {
 				t.Errorf("prompts = %q, want %q", got, tt.prompts)
@@ -359,6 +368,98 @@ func TestDashCApproveThenContinue(t *testing.T) {
 				t.Errorf("plan session running = %v, want %v", alive, tt.edit)
 			}
 		})
+	}
+}
+
+func TestStartApproveAgainHint(t *testing.T) {
+	tests := []struct {
+		name string
+		dash bool
+		want string
+	}{
+		{"without -C", false, "#14's plan changed after approval; run bot-sessions approve 14 again\n"},
+		{"with -C", true, "#14's plan changed after approval; run bot-sessions -C DIR approve 14 again\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			argvs := fakeStart(t, "windows")
+			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan, revised\n")
+			writeFile(t, filepath.Join(dir, "plans", "14.approved"), "0000000000000000000000000000000000000000\n")
+			from, args := dir, []string{"start", "14"}
+			if tt.dash {
+				from, args = t.TempDir(), append([]string{"-C", dir}, args...)
+			}
+			code, stdout, stderr := runFrom(t, from, args...)
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if want := strings.ReplaceAll(tt.want, "DIR", shellQuote(dir)); !strings.HasPrefix(stdout, want) {
+				t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+			}
+			if got, want := prompts(*argvs), "plan 14"; got != want {
+				t.Errorf("prompts = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestSelfCommand(t *testing.T) {
+	t.Cleanup(func() { callerDirs = nil })
+	for _, tc := range []struct {
+		dirs []string
+		want string
+	}{
+		{nil, "bot-sessions continue 14"},
+		{[]string{`C:\projects\app`}, `bot-sessions -C C:\projects\app continue 14`},
+		{[]string{`C:\projects`, "app"}, `bot-sessions -C C:\projects -C app continue 14`},
+		{[]string{`C:\My projects\app`}, `bot-sessions -C "C:\My projects\app" continue 14`},
+		{[]string{`C:\My projects\`}, `bot-sessions -C "C:\My projects\\" continue 14`},
+		{[]string{"../app"}, "bot-sessions -C ../app continue 14"},
+	} {
+		callerDirs = tc.dirs
+		if got := selfCommand("continue", "14"); got != tc.want {
+			t.Errorf("%q: selfCommand = %q, want %q", tc.dirs, got, tc.want)
+		}
+	}
+}
+
+func TestDashCApproveFromFolderWithSpace(t *testing.T) {
+	dir, _, _ := continuePlans(t, []int{14}, nil)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	if err := os.Mkdir(filepath.Join(dir, "sub dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runFrom(t, t.TempDir(), "-C", dir, "-C", "sub dir", "approve", "14")
+	want := "approved #14; next: bot-sessions -C " + shellQuote(dir) + ` -C "sub dir" continue 14` + "\n"
+	if code != 0 || stdout != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+}
+
+func TestDashCContinueSkipsPlanSessionElsewhere(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	elsewhere := t.TempDir()
+	addRecord(t, sessionRecord{Issue: 12, Mode: "plan", Worktree: elsewhere})
+	code, stdout, stderr := runFrom(t, t.TempDir(), "-C", dir, "continue", "--all")
+	want := "; end it, then run bot-sessions -C " + shellQuote(dir) + " start 12\n"
+	if code != 0 || !strings.Contains(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+}
+
+func TestDashCBuild(t *testing.T) {
+	dir, _, argvs := continuePlans(t, []int{14}, nil)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	if code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "build", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "build 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if got, want := planFiles(t, dir), "14.md"; got != want {
+		t.Errorf("plan files = %q, want %q", got, want)
 	}
 }
 
@@ -568,7 +669,9 @@ func TestShortFlagForms(t *testing.T) {
 		"start --all":               "a",
 		"start --yes":               "y",
 		"approve --all":             "a",
+		"build --all":               "a",
 		"continue --all":            "a",
+		"restart --mode":            "m",
 		"status --watch":            "w",
 		"status --interval":         "i",
 		"status --search":           "S",

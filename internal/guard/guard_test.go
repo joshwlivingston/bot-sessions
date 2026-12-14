@@ -250,7 +250,7 @@ func denyReason(t *testing.T, stdout string) string {
 
 func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 	dir := t.TempDir()
-	for _, mode := range []string{"", "plan", "execute"} {
+	for _, mode := range []string{"", "plan", "build"} {
 		for _, tc := range []struct{ name, tool, command string }{
 			{"gh issue create", "Bash", `gh issue create --title T --body-file f.md`},
 			{"bot-sessions issue create", "Bash", "bot-sessions issue create --title T --body-file b.md"},
@@ -293,7 +293,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 		`gh api graphql -f query='mutation($b: String!) { addComment(input: {subjectId: "x", body: $b}) { clientMutationId } }' -f b='Run gh issue new.'`,
 	} {
 		t.Run("other write "+command, func(t *testing.T) {
-			t.Setenv(ModeEnv, "execute")
+			t.Setenv(ModeEnv, "build")
 			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, dir))
 			askReason(t, stdout)
 		})
@@ -302,7 +302,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 
 func TestGuardLetsIssueDraftRun(t *testing.T) {
 	dir := t.TempDir()
-	for _, mode := range []string{"", "execute", "draft"} {
+	for _, mode := range []string{"", "build", "draft"} {
 		for _, command := range []string{`bot-sessions issue draft "The README skips install."`, "bot-sessions issue draft --file x.md"} {
 			t.Run(mode+" "+command, func(t *testing.T) {
 				t.Setenv(ModeEnv, mode)

@@ -153,7 +153,7 @@ func reviewTarget(root, remote string, n int, stdout io.Writer) (issue, pr int, 
 
 // prepareWorktree checks the issue's existing worktree: git lists it, and
 // it is on pull request pr's head branch, or on any branch when pr is 0. It
-// hands over a running execute session there, and drops the record of a
+// hands over a running build session there, and drops the record of a
 // session that ended.
 func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout io.Writer) error {
 	// Git in an unlisted folder acts on the main checkout.
@@ -162,7 +162,7 @@ func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout
 		return err
 	}
 	if !registered {
-		return fmt.Errorf("%s exists, but git doesn't list it as a worktree; remove it or run bot-sessions prune", dir)
+		return fmt.Errorf("%s exists, but git doesn't list it as a worktree; remove it or run %s", dir, selfCommand("prune"))
 	}
 	branch, err := git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
@@ -184,13 +184,13 @@ func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout
 			if err := dropRecord(r.Worktree); err != nil {
 				return err
 			}
-		case r.Mode != "execute":
+		case r.Mode != "build":
 			return fmt.Errorf("#%d has a running %s session in %s; end it first", issue, r.Mode, dir)
 		default:
-			if err := checkOutsideHandOver(r); err != nil {
+			if err := checkOutsideSession(r, "review", fmt.Sprintf("reviewing #%d ends the build session there", issue)); err != nil {
 				return err
 			}
-			fmt.Fprintf(stdout, "ending the execute session for #%d and keeping %s\n", issue, dir)
+			fmt.Fprintf(stdout, "ending the build session for #%d and keeping %s\n", issue, dir)
 			if err := handOver(r); err != nil {
 				return err
 			}
@@ -199,9 +199,10 @@ func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout
 	return nil
 }
 
-// checkOutsideHandOver refuses to end a session that review runs inside,
-// because ending the session would end review too.
-func checkOutsideHandOver(r sessionRecord) error {
+// checkOutsideSession refuses to end a session that the named command runs
+// inside, because ending the session would end the command too. reason
+// completes the message.
+func checkOutsideSession(r sessionRecord, command, reason string) error {
 	wd := callerDir
 	if wd == "" {
 		var err error
@@ -210,7 +211,11 @@ func checkOutsideHandOver(r sessionRecord) error {
 		}
 	}
 	if within(r.Worktree, wd) {
-		return fmt.Errorf("run bot-sessions review outside %s, because reviewing #%d ends the execute session there", r.Worktree, r.Issue)
+		hint, err := selfCommandElsewhere(command)
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("run %s outside %s, because %s", hint, r.Worktree, reason)
 	}
 	return nil
 }

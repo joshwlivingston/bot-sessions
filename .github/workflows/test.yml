@@ -1,14 +1,61 @@
 name: test
 
+# Scheduled workflows run on the default branch, main.
 on:
-  push:
-  pull_request:
+  schedule:
+    - cron: "*/30 * * * *"
+
+concurrency:
+  group: test
+  cancel-in-progress: false
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  pick:
+    runs-on: ubuntu-latest
+    # Only the pick job cancels the run.
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+      run: ${{ steps.pick.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      # Each status gets its own query. The cancelled runs that skip the tests
+      # would otherwise fill the 1000-run limit while main sits idle.
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for status in success failure; do
+            gh run list --workflow test.yml --event schedule --branch main --status "$status" --limit 1000 --json createdAt,headSha,conclusion --jq '.[] | "\(.createdAt) \(.headSha) \(.conclusion)"'
+          done > "$RUNNER_TEMP/dated.txt"
+          sort -r "$RUNNER_TEMP/dated.txt" | cut -d' ' -f2- > "$RUNNER_TEMP/runs.txt"
+          go run ./internal/cmd/citest pick < "$RUNNER_TEMP/runs.txt" >> "$GITHUB_OUTPUT"
+      # A run that skips the tests is cancelled, and citest ignores cancelled
+      # runs. HEAD's tested result then stays its only result. A pick failure
+      # ends in failure, which shows a lasting breakage.
+      # The sleep keeps the run alive until the cancel stops it.
+      - if: steps.pick.outputs.run == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+          sleep 300
+
   test:
+    needs: pick
+    if: needs.pick.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -16,8 +63,36 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.pick.outputs.sha }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false
       - run: go test ./...
+
+  report:
+    needs: [pick, test]
+    if: always() && (needs.pick.result == 'failure' || needs.test.result == 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      # bash with pipefail keeps a citest failure from passing through tee.
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # A failed pick leaves its sha output empty. A scheduled run's
+          # github.sha is main's head, the commit that pick would name.
+          SHA: ${{ needs.pick.outputs.sha || github.sha }}
+        run: |
+          for status in success failure; do
+            gh run list --workflow test.yml --event schedule --branch main --status "$status" --limit 1000 --json createdAt,headSha,conclusion --jq '.[] | "\(.createdAt) \(.headSha) \(.conclusion)"'
+          done > "$RUNNER_TEMP/dated.txt"
+          sort -r "$RUNNER_TEMP/dated.txt" | cut -d' ' -f2- > "$RUNNER_TEMP/runs.txt"
+          go run ./internal/cmd/citest changes "$SHA" < "$RUNNER_TEMP/runs.txt" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/git"
@@ -32,12 +33,12 @@ func newSessionCmd() *cobra.Command {
 	// Claude Code's own flags follow its name.
 	flags.SetInterspersed(false)
 	flags.IntVar(&opts.issue, "issue", 0, "the session's issue")
-	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, execute, review or draft")
+	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, build, review or draft")
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "in draft mode, the file that holds the first prompt")
 	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session (--issue N --mode plan|execute|review | --mode draft --prompt-file PATH) -- claude ARGS..."
+const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review | --mode draft --prompt-file PATH) -- claude ARGS..."
 
 type sessionOptions struct {
 	issue int
@@ -61,6 +62,10 @@ func runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) in
 	}
 	if !valid || len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
+		return 2
+	}
+	if !slices.Contains(sessionModes, opts.mode) {
+		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review or draft\n", opts.mode)
 		return 2
 	}
 	if err := wrapSession(opts, args, stdout, stderr); err != nil {
@@ -136,28 +141,31 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 }
 
 // withSessionSettings adds the session's settings right after argv[0]: the
-// guard hooks, one SessionStart hook per topic of the shared rules, and in an
-// execute session the review-gate Stop hook, which a review session runs
-// with --branch. When the repository's settings already run guard or the
-// rules, the session leaves out its own, so each runs once. The wrapper adds
+// guard hooks, one SessionStart hook per rules call, and in a build session
+// the review-gate Stop hook, which a review session runs with --branch. When
+// the repository's settings already run guard or a rules call, the session
+// leaves out its own, so each runs once. The wrapper adds
 // the settings, instead of claudeArgs, so the JSON skips the quoting that wt
 // and tmux do.
-func withSessionSettings(argv []string, self, mode string, repoGuard, repoRules bool) []string {
+func withSessionSettings(argv []string, self, mode string, repoGuard bool, repoRules map[string]bool) []string {
 	program := fmt.Sprintf("%q", filepath.ToSlash(self))
-	guard, rules, gate := program+" guard", program, ""
+	guard, gate := program+" guard", ""
 	if repoGuard {
 		guard = ""
 	}
-	if repoRules {
-		rules = ""
+	var rules []string
+	for _, call := range rulesCalls() {
+		if !repoRules[call] {
+			rules = append(rules, program+" "+call)
+		}
 	}
 	switch mode {
-	case "execute":
+	case "build":
 		gate = program + " review-gate"
 	case "review":
 		gate = program + " review-gate --branch"
 	}
-	if guard == "" && rules == "" && gate == "" {
+	if guard == "" && len(rules) == 0 && gate == "" {
 		return argv
 	}
 	out := []string{argv[0], "--settings", sessionSettings(guard, rules, gate)}
@@ -166,16 +174,15 @@ func withSessionSettings(argv []string, self, mode string, repoGuard, repoRules 
 
 // sessionSettings holds only hooks, which Claude Code merges into every
 // other settings level instead of replacing them. The guard hooks run
-// guardCommand, the SessionStart hooks run rulesProgram with rules TOPIC, and
-// the Stop hook runs gateCommand. Each is left out when its command is
-// empty.
-func sessionSettings(guardCommand, rulesProgram, gateCommand string) string {
+// guardCommand, the SessionStart hooks run rulesCommands, and the Stop hook
+// runs gateCommand. Each is left out when it is empty.
+func sessionSettings(guardCommand string, rulesCommands []string, gateCommand string) string {
 	hooks := map[string]any{}
 	if guardCommand != "" {
 		hooks = managedSettings(guardCommand)["hooks"].(map[string]any)
 	}
-	if rulesProgram != "" {
-		hooks["SessionStart"] = rulesHooks(func(topic string) string { return rulesProgram + " rules " + topic })
+	if len(rulesCommands) > 0 {
+		hooks["SessionStart"] = rulesHooks(rulesCommands)
 	}
 	if gateCommand != "" {
 		hooks["Stop"] = []any{map[string]any{

@@ -101,7 +101,7 @@ func TestParseBranchPRs(t *testing.T) {
 
 func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 	dir, head := branchReviewRepo(t)
-	addRecord(t, sessionRecord{Issue: 9, Mode: "execute", Worktree: dir})
+	addRecord(t, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{prs: []branchPR{{number: 30, issues: []int{12, 14}}}}
 	f.install(t)
 	code, stdout, stderr := runReviewBranchIn(t, dir)
@@ -128,7 +128,7 @@ func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 
 func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
 	dir, _ := branchReviewRepo(t)
-	addRecord(t, sessionRecord{Issue: 9, Mode: "execute", Worktree: dir})
+	addRecord(t, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{}
 	f.install(t)
 	sub := filepath.Join(dir, "sub")

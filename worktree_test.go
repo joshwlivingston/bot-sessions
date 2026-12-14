@@ -105,9 +105,33 @@ func TestStartRefusesTakenWorktreePath(t *testing.T) {
 			t.Errorf("commands = %q, want none", *argvs)
 		}
 	})
+	t.Run("recorded with an old mode", func(t *testing.T) {
+		newStartRepo(t)
+		addRecord(t, sessionRecord{Issue: 14, Mode: "execute", Worktree: worktreeOf(t, 14)})
+		argvs := fakeStart(t, "windows")
+		if code, _, stderr := runStartCode("14"); code != 0 {
+			t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+		}
+		if got, want := prompts(*argvs), "plan 14"; got != want {
+			t.Errorf("prompts = %q, want %q", got, want)
+		}
+		if got, want := recordedModes(t), "14 plan"; got != want {
+			t.Errorf("records = %q, want %q", got, want)
+		}
+	})
+	t.Run("recorded with -C", func(t *testing.T) {
+		dir := newStartRepo(t)
+		wt := worktreeOf(t, 14)
+		addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt})
+		fakeStart(t, "windows")
+		code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "start", "14")
+		if want := "bot-sessions start: issue 14 already has a plan session in " + wt + "; end it or run bot-sessions -C " + shellQuote(dir) + " prune\n"; code != 1 || stderr != want {
+			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+		}
+	})
 }
 
-func TestStartExecuteClosesPlanSession(t *testing.T) {
+func TestStartBuildClosesPlanSession(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
 	if code, _, stderr := runStartCode("14"); code != 0 {
@@ -120,9 +144,9 @@ func TestStartExecuteClosesPlanSession(t *testing.T) {
 
 	code, stdout, stderr := runStartCode("14")
 	if code != 0 {
-		t.Fatalf("execute: exit code = %d, stderr:\n%s", code, stderr)
+		t.Fatalf("build: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (execute): execute 14\n"
+	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (build): build 14\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -130,15 +154,15 @@ func TestStartExecuteClosesPlanSession(t *testing.T) {
 		t.Error("the plan session still runs")
 	}
 	records, err := loadSessions()
-	if err != nil || len(records) != 1 || records[0].Mode != "execute" || records[0].WrapperPID != 0 {
-		t.Errorf("records = %+v, %v, want one new execute session", records, err)
+	if err != nil || len(records) != 1 || records[0].Mode != "build" || records[0].WrapperPID != 0 {
+		t.Errorf("records = %+v, %v, want one new build session", records, err)
 	}
 	if _, err := os.Stat(wt); err != nil {
-		t.Errorf("the execute worktree is missing: %v", err)
+		t.Errorf("the build worktree is missing: %v", err)
 	}
 }
 
-func TestStartExecuteModeClosesPlanSessionOfStalePlan(t *testing.T) {
+func TestStartBuildModeClosesPlanSessionOfStalePlan(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
 	if code, _, stderr := runStartCode("14"); code != 0 {
@@ -150,11 +174,11 @@ func TestStartExecuteModeClosesPlanSessionOfStalePlan(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 	setChanged(t, time.Now().Add(time.Hour), nil)
 
-	code, stdout, stderr := runStartCode("--mode", "execute", "14")
+	code, stdout, stderr := runStartCode("--mode", "build", "14")
 	if code != 0 {
-		t.Fatalf("execute: exit code = %d, stderr:\n%s", code, stderr)
+		t.Fatalf("build: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (execute): execute 14\n"
+	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (build): build 14\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -173,7 +197,7 @@ func TestStartKeepsPlanSession(t *testing.T) {
 		{"fetch fails", []string{"14"}, func(t *testing.T, dir, wt string) {
 			mustGit(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing"))
 		}, "bot-sessions start: git fetch origin: "},
-		{"no plan file", []string{"--mode", "execute", "14"}, func(t *testing.T, dir, wt string) {
+		{"no plan file", []string{"--mode", "build", "14"}, func(t *testing.T, dir, wt string) {
 			if err := os.Remove(filepath.Join(dir, "plans", "14.md")); err != nil {
 				t.Fatal(err)
 			}
@@ -181,13 +205,16 @@ func TestStartKeepsPlanSession(t *testing.T) {
 		{"removal declined", []string{"14"}, func(t *testing.T, dir, wt string) {
 			writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
 			setStdin(t, "n\n")
-		}, "bot-sessions start: " + "<wt> stays, so the execute session for #14 can't start there\n"},
+		}, "bot-sessions start: " + "<wt> stays, so the build session for #14 can't start there\n"},
 		{"inside the plan worktree", []string{"14"}, func(t *testing.T, dir, wt string) {
 			t.Chdir(wt)
-		}, "bot-sessions start: run bot-sessions start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
+		}, "bot-sessions start: run bot-sessions start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"inside the plan worktree with -C", []string{"-C", "<dir>", "start", "14"}, func(t *testing.T, dir, wt string) {
 			t.Chdir(wt)
-		}, "bot-sessions start: run bot-sessions start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
+		}, "bot-sessions start: run bot-sessions -C <dir> start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		{"inside the plan worktree with a relative -C", []string{"-C", "../../..", "start", "14"}, func(t *testing.T, dir, wt string) {
+			t.Chdir(wt)
+		}, "bot-sessions start: run bot-sessions -C <root> start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"another program in the worktree", []string{"14"}, func(t *testing.T, dir, wt string) {
 			if runtime.GOOS != "windows" {
 				t.Skip("git removes a worktree that a process works in outside Windows")
@@ -210,14 +237,18 @@ func TestStartKeepsPlanSession(t *testing.T) {
 
 			args := slices.Clone(tt.args)
 			if args[0] == "-C" {
-				args[1] = dir
+				if args[1] == "<dir>" {
+					args[1] = dir
+				}
 			} else {
 				args = append([]string{"start"}, args...)
 			}
 			var stdout, errOut bytes.Buffer
 			code := run(args, &stdout, &errOut)
 			stderr := errOut.String()
-			if want := strings.ReplaceAll(tt.wantErr, "<wt>", wt); code != 1 || !strings.HasPrefix(stderr, want) {
+			root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
+			want := strings.NewReplacer("<root>", shellQuote(root), "<wt>", wt, "<dir>", shellQuote(dir)).Replace(tt.wantErr)
+			if code != 1 || !strings.HasPrefix(stderr, want) {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 			}
 			if !processAlive(planWrapper, time.Time{}) {
@@ -247,7 +278,7 @@ func TestStartKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
 	setStdin(t, "n\n")
 
 	code, _, stderr := runStartCode("14", "16")
-	if want := "bot-sessions start: " + worktreeOf(t, 16) + " stays, so the execute session for #16 can't start there\n"; code != 1 || stderr != want {
+	if want := "bot-sessions start: " + worktreeOf(t, 16) + " stays, so the build session for #16 can't start there\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	for i, n := range []int{14, 16} {
@@ -288,8 +319,8 @@ func TestStartAsksOnceBeforeClosingPlanSessions(t *testing.T) {
 			t.Errorf("the plan session for %d still runs", n)
 		}
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 2 || records[0].Mode != "execute" || records[1].Mode != "execute" {
-		t.Errorf("records = %+v, %v, want two execute sessions", records, err)
+	if records, err := loadSessions(); err != nil || len(records) != 2 || records[0].Mode != "build" || records[1].Mode != "build" {
+		t.Errorf("records = %+v, %v, want two build sessions", records, err)
 	}
 }
 
@@ -306,7 +337,7 @@ func TestStartWithoutOrigin(t *testing.T) {
 	}
 }
 
-func TestStartExecuteFinishesUnregisteredPlanWorktree(t *testing.T) {
+func TestStartBuildFinishesUnregisteredPlanWorktree(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
 	if code, _, stderr := runStartCode("14"); code != 0 {
@@ -320,16 +351,16 @@ func TestStartExecuteFinishesUnregisteredPlanWorktree(t *testing.T) {
 
 	code, stdout, stderr := runStartCode("14")
 	if code != 0 {
-		t.Fatalf("execute: exit code = %d, stderr:\n%s", code, stderr)
+		t.Fatalf("build: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (execute): execute 14\n"
+	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (build): build 14\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if registered, err := worktreeRegistered(dir, wt); err != nil || !registered {
-		t.Errorf("the execute worktree is registered = %v, %v, want true", registered, err)
+		t.Errorf("the build worktree is registered = %v, %v, want true", registered, err)
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].Mode != "execute" {
-		t.Errorf("records = %+v, %v, want one execute session", records, err)
+	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].Mode != "build" {
+		t.Errorf("records = %+v, %v, want one build session", records, err)
 	}
 }

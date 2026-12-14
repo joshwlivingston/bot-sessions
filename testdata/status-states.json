@@ -7,7 +7,7 @@
         "nodes": [
           {
             "number": 2,
-            "title": "Show what is planned, executing and ready next in a repository",
+            "title": "Show what is planned, building and ready next in a repository",
             "body": "",
             "parent": null,
             "blockedBy": {"nodes": []},

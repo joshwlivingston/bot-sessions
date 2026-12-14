@@ -36,7 +36,7 @@ func newStatusCmd() *cobra.Command {
 	var opts statusOptions
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
-		Short:       "show which open issues are executing, ready or blocked",
+		Short:       "show which open issues are building, ready or blocked",
 		Annotations: toolsAnnotation("git", "gh"),
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
@@ -517,7 +517,7 @@ func status(ctx context.Context) ([]*item, error) {
 		}
 		return info.ModTime(), true
 	}
-	sessions, err := executeSessions(worktrees)
+	sessions, err := buildSessions(worktrees)
 	if err != nil {
 		return nil, err
 	}
@@ -678,11 +678,11 @@ func loadRepo(ctx context.Context, root, remote string) (repoData, error) {
 // session transcripts per working directory. Tests replace it.
 var claudeProjectsDir = claude.ProjectsDir
 
-// executeSessions finds the issues for which a Claude Code session started
-// in one of the worktrees with the execute prompt. A transcript that fails
+// buildSessions finds the issues for which a Claude Code session started
+// in one of the worktrees with the build prompt. A transcript that fails
 // to read is skipped, because sessions only add to what GitHub shows.
-func executeSessions(worktrees []string) (map[int]bool, error) {
-	promptRE := regexp.MustCompile(`^execute (\d+)$`)
+func buildSessions(worktrees []string) (map[int]bool, error) {
+	promptRE := regexp.MustCompile(`^build (\d+)$`)
 	projects := claudeProjectsDir()
 	if projects == "" {
 		return nil, nil
@@ -764,7 +764,7 @@ func inWorktree(cwd string, worktrees []string) bool {
 }
 
 const (
-	stateExecuting = "executing"
+	stateBuilding  = "building"
 	stateBlocked   = "blocked"
 	statePlanned   = "planned"
 	stateStale     = "stale"
@@ -777,7 +777,7 @@ type item struct {
 	state string
 	pr    int
 	// session is set when a Claude Code session started with the issue's
-	// execute prompt.
+	// build prompt.
 	session bool
 	// blockers are the open issues that must close first, written as #N in
 	// this repository and owner/repo#N elsewhere.
@@ -836,7 +836,7 @@ func classify(repo repoData, planSaved func(int) (time.Time, bool), sessions map
 		saved, planned := planSaved(is.Number)
 		switch {
 		case it.pr != 0 || it.session:
-			it.state = stateExecuting
+			it.state = stateBuilding
 		case len(it.blockers) > 0 || it.parent:
 			it.state = stateBlocked
 		case planned && saved.Before(is.changed()):
@@ -913,7 +913,7 @@ type group struct {
 }
 
 func groups(items []*item) []group {
-	var executing, ready, blocked []*item
+	var building, ready, blocked []*item
 	byNum := map[int]*item{}
 	for _, it := range items {
 		byNum[it.Number] = it
@@ -921,8 +921,8 @@ func groups(items []*item) []group {
 			continue
 		}
 		switch it.state {
-		case stateExecuting:
-			executing = append(executing, it)
+		case stateBuilding:
+			building = append(building, it)
 		case stateBlocked:
 			blocked = append(blocked, it)
 		default:
@@ -930,7 +930,7 @@ func groups(items []*item) []group {
 		}
 	}
 	return []group{
-		{title: "Executing", entries: arrange(executing, byNum)},
+		{title: "Building", entries: arrange(building, byNum)},
 		{title: "Ready now", entries: arrange(ready, byNum)},
 		{title: "Blocked", entries: arrange(blocked, byNum)},
 	}

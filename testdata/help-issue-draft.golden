@@ -1,4 +1,4 @@
-open a session that drafts one issue from a message and files it
+open a session that drafts an issue, or a set of linked issues, from a message and files them
 
 The session opens in a new tab and worktree, as bot-sessions start does. Guard lets only such a session file an issue.
 

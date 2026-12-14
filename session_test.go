@@ -156,7 +156,7 @@ func runWrappedSession(t *testing.T, flags []string, setup func(wt string)) ([]s
 	t.Cleanup(func() { selfPath = old })
 	selfPath = func() (string, error) { return sessionSelf, nil }
 	var stdout, stderr strings.Builder
-	argv := append(append([]string{"session"}, flags...), "--", os.Args[0], "--name", "x", "execute 14")
+	argv := append(append([]string{"session"}, flags...), "--", os.Args[0], "--name", "x", "build 14")
 	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
@@ -168,7 +168,7 @@ func runWrappedSession(t *testing.T, flags []string, setup func(wt string)) ([]s
 }
 
 func TestSessionSetsModeVariable(t *testing.T) {
-	for _, mode := range []string{"plan", "execute"} {
+	for _, mode := range []string{"plan", "build"} {
 		t.Run(mode, func(t *testing.T) {
 			if _, got := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, func(string) {}); got != mode {
 				t.Errorf("%s = %q, want %q", modeEnv, got, mode)
@@ -193,7 +193,7 @@ func TestDraftSessionPassesThePromptLast(t *testing.T) {
 	if mode != "draft" {
 		t.Errorf("%s = %q, want draft", modeEnv, mode)
 	}
-	if want := []string{"--name", "x", "execute 14", prompt}; len(args) < 4 || !slices.Equal(args[len(args)-4:], want) {
+	if want := []string{"--name", "x", "build 14", prompt}; len(args) < 4 || !slices.Equal(args[len(args)-4:], want) {
 		t.Errorf("args = %q, want them to end with %q", args, want)
 	}
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
@@ -266,6 +266,17 @@ func TestSessionRefusesMismatchedFlags(t *testing.T) {
 	}
 }
 
+func TestSessionRejectsExecuteMode(t *testing.T) {
+	var stdout, stderr strings.Builder
+	code := run([]string{"session", "--issue", "14", "--mode", "execute", "--", "claude"}, &stdout, &stderr)
+	if want := "bot-sessions session: --mode is \"execute\"; use plan, build, review or draft\n"; code != 2 || stderr.String() != want {
+		t.Errorf("exit code = %d, stderr = %q, want %q", code, stderr.String(), want)
+	}
+	if _, got := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(string) {}); got != "build" {
+		t.Errorf("%s = %q, want build", modeEnv, got)
+	}
+}
+
 type sessionHooks struct {
 	Permissions struct{ Ask []string }
 	Hooks       map[string][]struct {
@@ -278,7 +289,7 @@ type sessionHooks struct {
 // arguments that start passed, and returns the settings.
 func parseSessionArgv(t *testing.T, got []string) sessionHooks {
 	t.Helper()
-	if len(got) != 5 || got[0] != "--settings" || !slices.Equal(got[2:], []string{"--name", "x", "execute 14"}) {
+	if len(got) != 5 || got[0] != "--settings" || !slices.Equal(got[2:], []string{"--name", "x", "build 14"}) {
 		t.Fatalf("args = %q, want --settings JSON, then the start arguments", got)
 	}
 	var s sessionHooks
@@ -297,8 +308,8 @@ var sessionSelf, sessionProgram = func() (string, string) {
 	return "/opt/bot sessions/bot-sessions", `"/opt/bot sessions/bot-sessions"`
 }()
 
-func TestExecuteSessionRunsReviewGate(t *testing.T) {
-	s := parseSessionArgv(t, sessionArgv(t, "execute"))
+func TestBuildSessionRunsReviewGate(t *testing.T) {
+	s := parseSessionArgv(t, sessionArgv(t, "build"))
 	if stop := s.Hooks["Stop"]; len(stop) != 1 || stop[0].Hooks[0].Command != sessionProgram+" review-gate" {
 		t.Errorf("Stop hooks = %+v, want review-gate", stop)
 	}
@@ -312,7 +323,7 @@ func TestReviewSessionRunsBranchReviewGate(t *testing.T) {
 }
 
 func TestSessionsRunGuardAndRules(t *testing.T) {
-	for _, mode := range []string{"plan", "execute"} {
+	for _, mode := range []string{"plan", "build"} {
 		t.Run(mode, func(t *testing.T) {
 			s := parseSessionArgv(t, sessionArgv(t, mode))
 			for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
@@ -333,23 +344,42 @@ func TestSessionsRunGuardAndRules(t *testing.T) {
 }
 
 // checkSessionRules checks that s holds one SessionStart group without a
-// matcher, with one handler per topic of the shared rules.
+// matcher, with one handler per rules call.
 func checkSessionRules(t *testing.T, s sessionHooks) {
 	t.Helper()
+	checkSessionRulesCalls(t, s, rulesCalls())
+}
+
+// checkSessionRulesCalls checks that s holds one SessionStart group without
+// a matcher, with one handler for each of calls.
+func checkSessionRulesCalls(t *testing.T, s sessionHooks, calls []string) {
+	t.Helper()
 	g := s.Hooks["SessionStart"]
-	if len(g) != 1 || g[0].Matcher != "" || len(g[0].Hooks) != len(ruleTopics) {
-		t.Fatalf("SessionStart hooks = %+v, want one group with %d handlers", g, len(ruleTopics))
+	if len(g) != 1 || g[0].Matcher != "" || len(g[0].Hooks) != len(calls) {
+		t.Fatalf("SessionStart hooks = %+v, want one group with %d handlers", g, len(calls))
 	}
 	for i, h := range g[0].Hooks {
-		if want := sessionProgram + " rules " + ruleTopics[i]; h.Command != want || h.Shell != "bash" {
+		if want := sessionProgram + " " + calls[i]; h.Command != want || h.Shell != "bash" {
 			t.Errorf("SessionStart handler %d = %+v, want %q in bash", i+1, h, want)
 		}
 	}
 }
 
+// builtInRulesCalls lists the rules calls for the built-in topics, which
+// opt-in wrote before added topics existed.
+func builtInRulesCalls() []string {
+	return rulesCalls()[:len(ruleTopics)]
+}
+
+// slotRulesCalls lists the rules calls for added topics.
+func slotRulesCalls() []string {
+	return rulesCalls()[len(ruleTopics):]
+}
+
 // oldRepoSettings is a .claude/settings.json that an older bot-sessions
-// wrote. It runs guard when guard is true, and rules for each topic in topics.
-func oldRepoSettings(guard bool, topics ...string) string {
+// wrote. It runs guard when guard is true, and each of calls, such as
+// "rules tests".
+func oldRepoSettings(guard bool, calls ...string) string {
 	handler := func(command string) []any {
 		return []any{map[string]any{"type": "command", "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions " + command + "; fi", "shell": "bash"}}
 	}
@@ -359,8 +389,8 @@ func oldRepoSettings(guard bool, topics ...string) string {
 		hooks["PreSkillShellCommand"] = []any{map[string]any{"matcher": "Bash|PowerShell", "hooks": handler("guard")}}
 	}
 	var rules []any
-	for _, topic := range topics {
-		rules = append(rules, handler("rules "+topic)...)
+	for _, call := range calls {
+		rules = append(rules, handler(call)...)
 	}
 	if rules != nil {
 		hooks["SessionStart"] = []any{map[string]any{"hooks": rules}}
@@ -400,7 +430,7 @@ func TestSessionKeepsGuardWhenRepositoryCheckIsPartial(t *testing.T) {
 	}
 	delete(settings["hooks"], "PreSkillShellCommand")
 	data, _ := json.Marshal(settings)
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", sessionSelf, string(data)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, string(data)))
 	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
 		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 			t.Errorf("%s hooks = %+v, want the session's guard", event, g)
@@ -409,7 +439,7 @@ func TestSessionKeepsGuardWhenRepositoryCheckIsPartial(t *testing.T) {
 }
 
 func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", sessionSelf, oldRepoSettings(true)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, oldRepoSettings(true)))
 	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
 		t.Errorf("hooks = %+v, want the repository's guard hooks only", s.Hooks)
 	}
@@ -420,7 +450,7 @@ func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
 }
 
 func TestSessionSkipsRulesWhenRepositoryRunsThem(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(false, ruleTopics...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(false, rulesCalls()...)))
 	if s.Hooks["SessionStart"] != nil {
 		t.Errorf("SessionStart hooks = %+v, want the repository's rules hooks only", s.Hooks["SessionStart"])
 	}
@@ -429,13 +459,19 @@ func TestSessionSkipsRulesWhenRepositoryRunsThem(t *testing.T) {
 	}
 }
 
-func TestSessionKeepsRulesWhenRepositoryLacksAPart(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, ruleTopics[:len(ruleTopics)-1]...)))
-	checkSessionRules(t, s)
+func TestSessionAddsSlotsWhenRepositoryRunsOnlyBuiltInTopics(t *testing.T) {
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, builtInRulesCalls()...)))
+	checkSessionRulesCalls(t, s, slotRulesCalls())
+}
+
+func TestSessionAddsOnlyTheRulesCallsRepositoryLacks(t *testing.T) {
+	builtIn := builtInRulesCalls()
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, builtIn[:len(builtIn)-1]...)))
+	checkSessionRulesCalls(t, s, append([]string{builtIn[len(builtIn)-1]}, slotRulesCalls()...))
 }
 
 func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", "", oldRepoSettings(true, ruleTopics...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", "", oldRepoSettings(true, rulesCalls()...)))
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
 	}
@@ -443,7 +479,7 @@ func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
 }
 
 func TestSessionWithAnotherBuildOnThePathKeepsGuardAndSkipsRules(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", "C:/old/bot-sessions.exe", oldRepoSettings(true, ruleTopics...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", "C:/old/bot-sessions.exe", oldRepoSettings(true, rulesCalls()...)))
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
 	}
@@ -457,7 +493,7 @@ func TestSessionKeepsGuardWhenRepositoryGuardHasAnIfFilter(t *testing.T) {
 	if !strings.Contains(settings, `"if"`) {
 		t.Fatalf("settings lack the if filter:\n%s", settings)
 	}
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", sessionSelf, settings))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, settings))
 	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
 		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 			t.Errorf("%s hooks = %+v, want the session's guard", event, g)
@@ -466,14 +502,14 @@ func TestSessionKeepsGuardWhenRepositoryGuardHasAnIfFilter(t *testing.T) {
 }
 
 func TestPlanSessionAddsNoSettingsWhenRepositoryRunsEveryHook(t *testing.T) {
-	got := sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, ruleTopics...))
-	if want := []string{"--name", "x", "execute 14"}; !slices.Equal(got, want) {
+	got := sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, rulesCalls()...))
+	if want := []string{"--name", "x", "build 14"}; !slices.Equal(got, want) {
 		t.Errorf("args = %q, want %q", got, want)
 	}
 }
 
 func TestSessionSettingsHoldOnlyHooks(t *testing.T) {
-	got := sessionSettings("x guard", "x", "x review-gate")
+	got := sessionSettings("x guard", []string{"x rules tests"}, "x review-gate")
 	var settings map[string]map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(got), &settings); err != nil {
 		t.Fatal(err)
@@ -594,7 +630,7 @@ func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	// own timeout panics past it.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", sessionSettings(markCommand("guard"), "", markCommand("gate")))
+	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", sessionSettings(markCommand("guard"), nil, markCommand("gate")))
 	cmd.Dir = repo
 	// An npm shim's node child can outlive the kill and hold the pipes open.
 	cmd.WaitDelay = 10 * time.Second

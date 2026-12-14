@@ -43,7 +43,7 @@
             "type": "command"
           },
           {
-            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules issue-plan-execute; fi",
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules issue-plan-build; fi",
             "shell": "bash",
             "type": "command"
           },
@@ -74,6 +74,56 @@
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules tests; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 1; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 2; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 3; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 4; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 5; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 6; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 7; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 8; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 9; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 10; fi",
             "shell": "bash",
             "type": "command"
           }

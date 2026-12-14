@@ -26,9 +26,9 @@ func TestSessionsCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range []sessionRecord{
-		{Issue: 18, Mode: "execute", WrapperPID: dead.Process.Pid, Started: time.Now().Add(-time.Hour)},
+		{Issue: 18, Mode: "build", WrapperPID: dead.Process.Pid, Started: time.Now().Add(-time.Hour)},
 		{Issue: 14, Mode: "plan", WrapperPID: running, Started: time.Now()},
-		{Issue: 12, Mode: "execute", Started: time.Now().Add(-time.Hour)},
+		{Issue: 12, Mode: "build", Started: time.Now().Add(-time.Hour)},
 		{Issue: 16, Mode: "plan", Started: time.Now()},
 	} {
 		r.Worktree = worktreeOf(t, r.Issue)

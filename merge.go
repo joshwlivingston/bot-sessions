@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
@@ -162,7 +163,7 @@ func checkBranchReviews(root, remote string, prs []int) (heads map[int]string, p
 		default:
 			continue
 		}
-		problems = append(problems, fmt.Sprintf("PR #%d at %s %s; run bot-sessions review %d", pr, short, state, pr))
+		problems = append(problems, fmt.Sprintf("PR #%d at %s %s; run %s", pr, short, state, selfCommand("review", strconv.Itoa(pr))))
 	}
 	return heads, problems
 }

@@ -107,22 +107,22 @@ func TestReviewPullRequestClosingTwoIssues(t *testing.T) {
 	assertReviewSession(t, *argvs, wt, 14)
 }
 
-func TestReviewHandsOverExecuteSession(t *testing.T) {
+func TestReviewHandsOverBuildSession(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, nil, nil, nil)
 	wt := branchWorktree(t, dir, 14, "feat/x")
 	wrapper, _ := startHelper(t, "sleep")
 	claude, _ := startHelper(t, "sleep")
-	addRecord(t, sessionRecord{Issue: 14, Mode: "execute", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	addRecord(t, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
 	code, stdout, stderr := runReviewCode("14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if !strings.HasPrefix(stdout, "ending the execute session for #14 and keeping "+wt+"\n") {
+	if !strings.HasPrefix(stdout, "ending the build session for #14 and keeping "+wt+"\n") {
 		t.Errorf("stdout = %q, want the hand-over first", stdout)
 	}
 	if processAlive(wrapper, time.Time{}) || processAlive(claude, time.Time{}) {
-		t.Error("the execute session still runs")
+		t.Error("the build session still runs")
 	}
 	assertReviewSession(t, *argvs, wt, 14)
 	if _, err := os.Stat(wt); err != nil {
@@ -200,6 +200,51 @@ func TestReviewPullRequestWithoutIssues(t *testing.T) {
 	code, stdout, stderr := runReviewCode("30")
 	if code != 1 || stdout != "PR #30 closes no issue in this repository\n" || stderr != "bot-sessions review: found no issue to review\n" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+}
+
+func TestDashCReviewRefusesUnlistedFolder(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeReview(t, nil, nil, nil)
+	wt := worktreeOf(t, 14)
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "review", "14")
+	want := "bot-sessions review: " + wt + " exists, but git doesn't list it as a worktree; remove it or run bot-sessions -C " + shellQuote(dir) + " prune\n"
+	if code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+}
+
+func TestCheckOutsideSession(t *testing.T) {
+	repo := t.TempDir()
+	wt := filepath.Join(repo, ".claude", "worktrees", "issue-14")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	t.Cleanup(func() { callerDir, callerDirs = "", nil })
+	r := sessionRecord{Issue: 14, Mode: "build", Worktree: wt}
+	const tail = " outside " + "WT" + ", because reviewing #14 ends the build session there"
+	for _, tc := range []struct {
+		name, caller string
+		dirs         []string
+		want         string
+	}{
+		{"outside the worktree", t.TempDir(), nil, ""},
+		{"inside the worktree", wt, nil, "run bot-sessions review" + tail},
+		{"inside the worktree with a relative -C", wt, []string{"../../.."}, "run bot-sessions -C " + shellQuote(repo) + " review" + tail},
+	} {
+		callerDir, callerDirs = tc.caller, tc.dirs
+		err := checkOutsideSession(r, "review", "reviewing #14 ends the build session there")
+		got := ""
+		if err != nil {
+			got = err.Error()
+		}
+		if want := strings.ReplaceAll(tc.want, "WT", wt); got != want {
+			t.Errorf("%s: error = %q, want %q", tc.name, got, want)
+		}
 	}
 }
 

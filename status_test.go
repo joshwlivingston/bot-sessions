@@ -74,7 +74,7 @@ func userMessage(cwd string, content any) map[string]any {
 	}
 }
 
-func TestStatusExecuteSessions(t *testing.T) {
+func TestStatusBuildSessions(t *testing.T) {
 	meta := userMessage("", "<command-name>/clear</command-name>")
 	meta["isMeta"] = true
 	tests := []struct {
@@ -84,20 +84,23 @@ func TestStatusExecuteSessions(t *testing.T) {
 		write func(t *testing.T, projects, root, wt string)
 		want  string
 	}{
+		{"build prompt", func(t *testing.T, p, root, wt string) {
+			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "build 9"))
+		}, "session"},
 		{"execute prompt", func(t *testing.T, p, root, wt string) {
 			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "execute 9"))
-		}, "session"},
+		}, "unplanned"},
 		{"plan prompt", func(t *testing.T, p, root, wt string) {
 			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "plan 9"))
 		}, "unplanned"},
 		{"meta message first", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root), meta, userMessage(root, []any{map[string]any{"type": "text", "text": "execute 9"}}))
+			writeTranscript(t, p, claude.ProjectSlug(root), meta, userMessage(root, []any{map[string]any{"type": "text", "text": "build 9"}}))
 		}, "session"},
 		{"other repository", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(root)+"-other", userMessage(root+"-other", "execute 9"))
+			writeTranscript(t, p, claude.ProjectSlug(root)+"-other", userMessage(root+"-other", "build 9"))
 		}, "unplanned"},
 		{"worktree", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, claude.ProjectSlug(wt), userMessage(wt, "execute 9"))
+			writeTranscript(t, p, claude.ProjectSlug(wt), userMessage(wt, "build 9"))
 		}, "session"},
 		{"worktree outside the main folder", func(t *testing.T, p, root, wt string) {
 			mustGit(t, root, "worktree", "add", "-q", filepath.Join(t.TempDir(), "outside"))
@@ -107,7 +110,7 @@ func TestStatusExecuteSessions(t *testing.T) {
 			}
 			for _, w := range worktrees {
 				if strings.HasSuffix(w, "/outside") {
-					writeTranscript(t, p, claude.ProjectSlug(w), userMessage(w, "execute 9"))
+					writeTranscript(t, p, claude.ProjectSlug(w), userMessage(w, "build 9"))
 				}
 			}
 		}, "session"},
@@ -381,7 +384,7 @@ func setSearchRepo(t *testing.T) {
 		// #2 matches, and its blocker #3 doesn't.
 		issue(2, titled("prune asks first"), blockedBy(ref(3, "OPEN"))),
 		issue(3, titled("Fix the guard")),
-		// #6 is the only executing issue, and it doesn't match.
+		// #6 is the only building issue, and it doesn't match.
 		issue(6, titled("Other work")),
 		// The parent doesn't match, and only one of its sub-issues does.
 		issue(10, titled("Filter status"), subIssues(ref(11, "OPEN"), ref(12, "OPEN"))),
@@ -437,7 +440,7 @@ func setLabelRepo(t *testing.T) {
 		issue(3, labeled("feat")),
 		// A label that only contains the name doesn't match.
 		issue(4, labeled("bugfix")),
-		// #6 is the only executing issue, and it doesn't match.
+		// #6 is the only building issue, and it doesn't match.
 		issue(6, labeled("docs")),
 		// The parent doesn't match, and only one of its sub-issues does.
 		issue(10, labeled("feat"), subIssues(ref(11, "OPEN"), ref(12, "OPEN"))),
@@ -653,13 +656,13 @@ func TestStatusNarrowTerminalKeepsTitleOnOneRow(t *testing.T) {
 func TestStatusMarkdownShowsFullTitles(t *testing.T) {
 	newRepo(t)
 	is := issue(2)
-	is.Title = "Show what is planned, executing and ready next in a repository"
+	is.Title = "Show what is planned, building and ready next in a repository"
 	setRepo(t, []ghIssue{is, issue(3), issue(4, labeled("bug", "good first issue"))}, nil)
 	out := runStatusOK(t, "--md")
 	if want := "- #4 Issue 4 `bug` `good first issue` (unplanned)\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
-	if want := "- #2 Show what is planned, executing and ready next in a repository (unplanned)\n"; !strings.Contains(out, want) {
+	if want := "- #2 Show what is planned, building and ready next in a repository (unplanned)\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
 	if want := "- #3 Issue 3 (unplanned)\n"; !strings.Contains(out, want) {
@@ -716,18 +719,18 @@ func setGroupsRepo(t *testing.T) {
 		issue(3, blockedBy(ref(2, "OPEN"))),
 		// #4 is blocked by #1, like #2.
 		issue(4, blockedBy(ref(1, "OPEN"))),
-		// #5 is blocked only by executing #6.
+		// #5 is blocked only by building #6.
 		issue(5, blockedBy(ref(6, "OPEN"))),
 		issue(6, labeled("bug")),
 		// #7 changed after its plan was saved.
 		issue(7, func(is *ghIssue) { is.UpdatedAt = saved.Add(time.Hour) }),
-		// #8 is executing and blocked by #1.
+		// #8 is building and blocked by #1.
 		issue(8, blockedBy(ref(1, "OPEN"))),
 		// The parent's blocker #1 blocks both sub-issues.
 		issue(10, blockedBy(ref(1, "OPEN")), subIssues(ref(11, "OPEN"), ref(12, "OPEN"), ref(13, "CLOSED"), ref(18, "OPEN"))),
 		issue(11, parentOf(10)),
 		issue(12, parentOf(10), blockedBy(ref(11, "OPEN"))),
-		// #18 is executing and gets the blocker of its parent #10.
+		// #18 is building and gets the blocker of its parent #10.
 		issue(18, parentOf(10)),
 		// #14 is blocked by the parent issue #10.
 		issue(14, blockedBy(ref(10, "OPEN"))),
@@ -747,7 +750,7 @@ func setGroupsRepo(t *testing.T) {
 	})
 }
 
-func TestStatusExecutingNote(t *testing.T) {
+func TestStatusBuildingNote(t *testing.T) {
 	for _, tc := range []struct {
 		it   item
 		want string
@@ -795,7 +798,7 @@ func setNumbersRepo(t *testing.T) {
 		issue(1, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(2, "OPEN"))),
 		issue(2),
 		issue(3, blockedBy(ref(2, "OPEN"))),
-		// Named #6 is executing, and so is #7.
+		// Named #6 is building, and so is #7.
 		issue(6, labeled("bug")),
 		issue(7),
 		// Named parent #10 has two sub-issues, and #12 has its own sub-issue.

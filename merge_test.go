@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -176,6 +177,20 @@ func TestMergeChecksBranchReviews(t *testing.T) {
 				t.Errorf("merged = %v, want none", *merged)
 			}
 		})
+	}
+}
+
+func TestDashCMergeChecksBranchReviews(t *testing.T) {
+	setMerge(t, map[int]mergeTarget{21: {isPR: true, state: "OPEN"}})
+	setBranchReviews(t, func(string) string { return "[]" })
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "merge", "21")
+	want := "bot-sessions merge: PR #21 at sha21 lacks a branch review; run bot-sessions -C " + shellQuote(dir) + " review 21\n"
+	if code != 1 || !strings.HasPrefix(stderr, want) {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 }
 
