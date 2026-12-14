@@ -323,7 +323,7 @@ func fileFrom(t *testing.T, mode, sub string, before ...string) ([]sessionRecord
 }
 
 func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
-	records, stderr := fileFrom(t, "draft", filepath.Join("draft-1", "docs"), "-C", "..")
+	records, stderr := fileFrom(t, "draft", filepath.Join("draft-1", "docs"), "-C", filepath.Join("..", ".."))
 	if len(records) != 2 || !records[0].Filed || records[1].Filed || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want only draft-1 filed", records, stderr)
 	}
