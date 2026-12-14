@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -103,7 +104,7 @@ func parseNumberArgs(name, usage string, args []string, stderr io.Writer) ([]int
 // endRemote is the main worktree and its upstream remote, which the pull
 // request lookup reads.
 func endRemote() (root, remote string, err error) {
-	worktrees, err := worktreePaths()
+	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return "", "", err
 	}
@@ -112,7 +113,7 @@ func endRemote() (root, remote string, err error) {
 }
 
 func end(issues []int, stdout io.Writer) error {
-	worktrees, err := worktreePaths()
+	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return err
 	}

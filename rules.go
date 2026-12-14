@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joshwlivingston/bot-sessions/internal/gitremote"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 //go:embed rules/*.md
@@ -71,7 +71,7 @@ const unknownRepo = "<owner>/<repo>"
 // added by hand and many CI checkouts lack it.
 func rulesParamsFor(root, base string) rulesParams {
 	upstream := upstreamRemote(root)
-	repo := gitremote.Repo(root, upstream)
+	repo := git.RemoteRepo(root, upstream)
 	if repo == "" {
 		repo = unknownRepo
 	}
@@ -89,7 +89,7 @@ func rulesParamsFor(root, base string) rulesParams {
 // remoteDefaultBranch is remote's default branch. It reports false when
 // <remote>/HEAD is unset.
 func remoteDefaultBranch(dir, remote string) (string, bool) {
-	ref, err := gitOutput(dir, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD")
+	ref, err := git.Output(dir, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD")
 	if err != nil {
 		return "", false
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 // tool is a program bot-sessions runs but doesn't ship.
@@ -291,14 +294,14 @@ func roborevStatus() (string, problem) {
 	}
 	// Outside a work tree, as in a bare repository or a .git folder, there
 	// are no files to review.
-	root, err := repoRoot()
+	root, err := git.Root("")
 	if err != nil {
 		return "outside a Git repository", problem{}
 	}
 	root = filepath.FromSlash(root)
 	// --git-path follows core.hooksPath and finds the shared hooks from a
 	// worktree. Its path is relative to the working directory.
-	out, err := exec.Command("git", "rev-parse", "--git-path", "hooks").Output()
+	out, err := git.Command(context.Background(), "", "rev-parse", "--git-path", "hooks").Output()
 	if err != nil {
 		return "outside a Git repository", problem{}
 	}

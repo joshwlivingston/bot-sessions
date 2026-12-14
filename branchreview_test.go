@@ -16,14 +16,14 @@ func branchReviewRepo(t *testing.T) (string, string) {
 	t.Helper()
 	dir := newRepo(t)
 	addOrigin(t, dir)
-	git(t, dir, "checkout", "-q", "-b", "feat/x")
+	mustGit(t, dir, "checkout", "-q", "-b", "feat/x")
 	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
 	commitAll(t, dir, "feat: add a")
 	setSessionsDir(t)
 	// Start records the path that git prints, which may differ from the
 	// temporary folder's short or linked form.
-	top := filepath.FromSlash(strings.TrimSpace(git(t, dir, "rev-parse", "--show-toplevel")))
-	return top, strings.TrimSpace(git(t, dir, "rev-parse", "HEAD"))
+	top := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
+	return top, strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 }
 
 type fakeBranchReview struct {
@@ -153,7 +153,7 @@ func TestReviewBranchRefuses(t *testing.T) {
 	}{
 		{
 			name:    "detached HEAD",
-			prepare: func(t *testing.T, dir string) { git(t, dir, "checkout", "-q", "--detach") },
+			prepare: func(t *testing.T, dir string) { mustGit(t, dir, "checkout", "-q", "--detach") },
 			want:    "bot-sessions review-branch: HEAD is detached; check out the issue's branch, because roborev files each review under a branch\n",
 		},
 		{

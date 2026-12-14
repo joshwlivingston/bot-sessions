@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -41,7 +42,7 @@ func runPrune(args []string, stdout, stderr io.Writer) int {
 // prune closes each recorded session whose issue is closed or whose wrapper
 // has ended.
 func prune(stdout io.Writer) error {
-	worktrees, err := worktreePaths()
+	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return err
 	}

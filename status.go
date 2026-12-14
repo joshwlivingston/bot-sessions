@@ -24,6 +24,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/transcript"
 	"github.com/spf13/cobra"
@@ -512,7 +513,7 @@ func refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 // status reads the repository's open issues and pull requests from GitHub
 // and its plan files from disk.
 func status(ctx context.Context) ([]*item, error) {
-	worktrees, err := worktreePaths()
+	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return nil, err
 	}
@@ -534,69 +535,6 @@ func status(ctx context.Context) ([]*item, error) {
 		return nil, err
 	}
 	return classify(repo, planSaved, sessions), nil
-}
-
-// worktreePaths lists the repository's worktrees, the main one first. The
-// main one holds the plan files and the config. In a bare repository, it is
-// the linked worktree on the branch that the bare HEAD names, and the bare
-// folder leaves the list, since it lacks a working tree.
-func worktreePaths() ([]string, error) {
-	out, err := exec.Command("git", "worktree", "list", "--porcelain").Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return nil, errors.New("git is not installed or not on PATH")
-	}
-	if err != nil {
-		return nil, errors.New("not inside a Git repository")
-	}
-	type entry struct {
-		path, branch string
-		bare         bool
-	}
-	var entries []entry
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimRight(line, "\r")
-		if p, ok := strings.CutPrefix(line, "worktree "); ok {
-			entries = append(entries, entry{path: p})
-			continue
-		}
-		if len(entries) == 0 {
-			continue
-		}
-		e := &entries[len(entries)-1]
-		if b, ok := strings.CutPrefix(line, "branch "); ok {
-			e.branch = b
-		} else if line == "bare" {
-			e.bare = true
-		}
-	}
-	if len(entries) == 0 {
-		return nil, errors.New("git worktree list printed no worktree")
-	}
-	if !entries[0].bare {
-		paths := make([]string, len(entries))
-		for i, e := range entries {
-			paths[i] = e.path
-		}
-		return paths, nil
-	}
-	head, err := exec.Command("git", "-C", entries[0].path, "symbolic-ref", "-q", "HEAD").Output()
-	if err != nil {
-		return nil, errors.New("bare repository: HEAD names no branch")
-	}
-	branch := strings.TrimSpace(string(head))
-	var main string
-	var others []string
-	for _, e := range entries[1:] {
-		if e.branch == branch && main == "" {
-			main = e.path
-		} else {
-			others = append(others, e.path)
-		}
-	}
-	if main == "" {
-		return nil, fmt.Errorf("bare repository: check out %s in a worktree to hold the plan files", strings.TrimPrefix(branch, "refs/heads/"))
-	}
-	return append([]string{main}, others...), nil
 }
 
 type issueRef struct {

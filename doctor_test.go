@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 // versionOutputs holds each tool's real version output, at or above the
@@ -49,7 +51,7 @@ func runDoctorCode(t *testing.T) (int, string, string) {
 // <repo>, so goldens match on every machine.
 func withoutRepo(t *testing.T, out string) string {
 	t.Helper()
-	root, err := repoRoot()
+	root, err := git.Root("")
 	if err != nil {
 		t.Fatal(err)
 	}

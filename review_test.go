@@ -52,7 +52,7 @@ func runReviewCode(args ...string) (int, string, string) {
 func branchWorktree(t *testing.T, dir string, n int, branch string) string {
 	t.Helper()
 	wt := worktreeOf(t, n)
-	git(t, dir, "worktree", "add", "-q", "-b", branch, wt)
+	mustGit(t, dir, "worktree", "add", "-q", "-b", branch, wt)
 	return wt
 }
 
@@ -135,11 +135,11 @@ func TestReviewHandsOverExecuteSession(t *testing.T) {
 func pushBranch(t *testing.T, dir string) string {
 	t.Helper()
 	other := t.TempDir()
-	git(t, other, "clone", "-q", strings.TrimSpace(git(t, dir, "remote", "get-url", "origin")), ".")
-	git(t, other, "checkout", "-q", "-b", "feat/x")
+	mustGit(t, other, "clone", "-q", strings.TrimSpace(mustGit(t, dir, "remote", "get-url", "origin")), ".")
+	mustGit(t, other, "checkout", "-q", "-b", "feat/x")
 	commitAll(t, other, "feat: x")
-	git(t, other, "push", "-q", "origin", "feat/x")
-	return git(t, other, "rev-parse", "HEAD")
+	mustGit(t, other, "push", "-q", "origin", "feat/x")
+	return mustGit(t, other, "rev-parse", "HEAD")
 }
 
 func TestReviewRestoresMissingWorktree(t *testing.T) {
@@ -154,7 +154,7 @@ func TestReviewRestoresMissingWorktree(t *testing.T) {
 			dir := newStartRepo(t)
 			tip := pushBranch(t, dir)
 			if tc.local {
-				git(t, dir, "branch", "--track", "feat/x", "origin/main")
+				mustGit(t, dir, "branch", "--track", "feat/x", "origin/main")
 			}
 			argvs := fakeReview(t, nil, map[int][]int{14: {30}}, map[int]string{30: "feat/x"})
 			code, _, stderr := runReviewCode("14")
@@ -162,10 +162,10 @@ func TestReviewRestoresMissingWorktree(t *testing.T) {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
 			wt := worktreeOf(t, 14)
-			if got := git(t, wt, "rev-parse", "HEAD"); got != tip {
+			if got := mustGit(t, wt, "rev-parse", "HEAD"); got != tip {
 				t.Errorf("worktree HEAD = %s, want the pull request's head %s", got, tip)
 			}
-			if got := strings.TrimSpace(git(t, wt, "rev-parse", "--abbrev-ref", "@{upstream}")); got != "origin/feat/x" {
+			if got := strings.TrimSpace(mustGit(t, wt, "rev-parse", "--abbrev-ref", "@{upstream}")); got != "origin/feat/x" {
 				t.Errorf("upstream = %q, want origin/feat/x", got)
 			}
 			assertReviewSession(t, *argvs, wt, 14)
@@ -176,17 +176,17 @@ func TestReviewRestoresMissingWorktree(t *testing.T) {
 func TestReviewLeavesBranchCheckedOutElsewhere(t *testing.T) {
 	dir := newStartRepo(t)
 	pushBranch(t, dir)
-	git(t, dir, "checkout", "-q", "-b", "feat/x")
-	before := git(t, dir, "rev-parse", "feat/x")
+	mustGit(t, dir, "checkout", "-q", "-b", "feat/x")
+	before := mustGit(t, dir, "rev-parse", "feat/x")
 	argvs := fakeReview(t, nil, map[int][]int{14: {30}}, map[int]string{30: "feat/x"})
 	code, _, stderr := runReviewCode("14")
 	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions review: git worktree add") {
 		t.Errorf("exit code = %d, stderr = %q, want git worktree add's error", code, stderr)
 	}
-	if after := git(t, dir, "rev-parse", "feat/x"); after != before {
+	if after := mustGit(t, dir, "rev-parse", "feat/x"); after != before {
 		t.Errorf("feat/x moved from %s to %s", before, after)
 	}
-	if status := git(t, dir, "status", "--porcelain"); status != "" {
+	if status := mustGit(t, dir, "status", "--porcelain"); status != "" {
 		t.Errorf("the main checkout changed:\n%s", status)
 	}
 	if len(*argvs) != 0 {
@@ -214,7 +214,7 @@ func TestReviewRefuses(t *testing.T) {
 		{
 			name: "detached HEAD",
 			prepare: func(t *testing.T, dir string) {
-				git(t, dir, "worktree", "add", "-q", "--detach", worktreeOf(t, 14))
+				mustGit(t, dir, "worktree", "add", "-q", "--detach", worktreeOf(t, 14))
 			},
 			want: "bot-sessions review: #14 has no branch: " + "WT" + " is detached\n",
 		},
@@ -253,10 +253,10 @@ func TestReviewRefuses(t *testing.T) {
 			heads:   map[int]string{30: "feat/x"},
 			prepare: func(t *testing.T, dir string) {
 				pushBranch(t, dir)
-				git(t, dir, "branch", "feat/x", "origin/main")
-				git(t, dir, "checkout", "-q", "feat/x")
+				mustGit(t, dir, "branch", "feat/x", "origin/main")
+				mustGit(t, dir, "checkout", "-q", "feat/x")
 				commitAll(t, dir, "local only")
-				git(t, dir, "checkout", "-q", "main")
+				mustGit(t, dir, "checkout", "-q", "main")
 			},
 			want: "bot-sessions review: the local branch feat/x has commits that origin/feat/x lacks; push or remove them first\n",
 		},

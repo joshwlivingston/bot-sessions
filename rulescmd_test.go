@@ -102,7 +102,7 @@ func runRulesCmd(t *testing.T, args ...string) (int, string, string) {
 
 func TestRulesFillsInRepository(t *testing.T) {
 	dir := newRepo(t)
-	git(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
 	placeholder := regexp.MustCompile(`\{(` + strings.Join(placeholders, "|") + `)\}`)
 	for n, want := range map[string]string{"issue-plan-execute": "`plans/N.md`", "who-does-what": "--repo o/r", "checklists": "`origin/main`"} {
 		code, out, errOut := runRulesCmd(t, n)

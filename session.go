@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/guard"
 	"github.com/spf13/cobra"
 )
@@ -84,7 +85,7 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	worktrees, err := worktreePaths()
+	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return err
 	}

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -135,7 +136,7 @@ func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
 // startRoot returns the main worktree.
 func startRoot() (string, error) {
 	// Plan files are gitignored, so they live in the main worktree only.
-	worktrees, err := worktreePaths()
+	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return "", err
 	}
@@ -446,18 +447,18 @@ func samePath(a, b string) bool {
 // its own error, because git remote set-head fails there too. Otherwise the
 // error lists the remote's branches for git remote set-head.
 func freshBase(root, remote string) (string, error) {
-	if out, err := exec.Command("git", "-C", root, "fetch", "-q", remote).CombinedOutput(); err != nil {
+	if out, err := git.Command(context.Background(), root, "fetch", "-q", remote).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
 	for _, ref := range []string{"refs/remotes/" + remote + "/HEAD", "refs/remotes/" + remote + "/main"} {
-		out, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "-q", ref+"^{commit}").Output()
+		out, err := git.Command(context.Background(), root, "rev-parse", "--verify", "-q", ref+"^{commit}").Output()
 		if err == nil {
 			return strings.TrimSpace(string(out)), nil
 		}
 	}
 	// ls-remote asks the remote itself: a fetch without --prune keeps stale
 	// tracking refs of branches the remote has deleted.
-	out, err := exec.Command("git", "-C", root, "ls-remote", "--heads", remote).CombinedOutput()
+	out, err := git.Command(context.Background(), root, "ls-remote", "--heads", remote).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git ls-remote %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
@@ -478,7 +479,7 @@ func freshBase(root, remote string) (string, error) {
 // addWorktree creates the session's worktree, detached at base, and records
 // the session.
 func addWorktree(root string, s session, base string) error {
-	if out, err := exec.Command("git", "-C", root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
+	if out, err := git.Command(context.Background(), root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
 	}
 	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
@@ -486,7 +487,7 @@ func addWorktree(root string, s session, base string) error {
 	})
 	if err != nil {
 		// An unrecorded worktree would block the next start.
-		if out, rerr := exec.Command("git", "-C", root, "worktree", "remove", "--force", s.dir).CombinedOutput(); rerr != nil {
+		if out, rerr := git.Command(context.Background(), root, "worktree", "remove", "--force", s.dir).CombinedOutput(); rerr != nil {
 			err = errors.Join(err, fmt.Errorf("git worktree remove %s: %v: %s", s.dir, rerr, strings.TrimSpace(string(out))))
 		}
 	}
@@ -728,7 +729,7 @@ func ignoreFolder(root, folder string) (string, error) {
 	// Git reports a tracked file as not ignored, so it checks a sample
 	// file instead of the .gitignore itself.
 	sample := folder + "/x"
-	err := exec.Command("git", "-C", root, "check-ignore", "-q", sample).Run()
+	err := git.Command(context.Background(), root, "check-ignore", "-q", sample).Run()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:

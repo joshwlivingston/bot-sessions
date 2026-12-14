@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -37,7 +38,7 @@ func runSessions(args []string, stdout, stderr io.Writer) int {
 }
 
 func showSessions(stdout, stderr io.Writer) error {
-	worktrees, err := worktreePaths()
+	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return err
 	}

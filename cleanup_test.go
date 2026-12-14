@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 func setCloser(t *testing.T, worktree string, pid int, claimed time.Time) {
@@ -33,7 +35,7 @@ func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 	if err := updateSessions(func([]sessionRecord) ([]sessionRecord, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}
-	root, err := repoRoot()
+	root, err := git.Root("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +51,7 @@ func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 		t.Errorf("the unrecorded worktree is gone: %v", err)
 	}
 
-	git(t, root, "worktree", "remove", wt)
+	mustGit(t, root, "worktree", "remove", wt)
 	stdout.Reset()
 	removed, err = closeSession(root, sessionRecord{Worktree: wt}, false, func(string) bool { return true }, &stdout)
 	if err != nil || removed || stdout.String() != "" {
@@ -68,7 +70,7 @@ func TestCloseSessionClaim(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			wt := startedSession(t)
-			root, err := repoRoot()
+			root, err := git.Root("")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -127,7 +129,7 @@ func fakeReviews(t *testing.T, jobs *[]reviewJob, listErr error, finish func(ids
 
 func closeStarted(t *testing.T, wt string) (bool, string, error) {
 	t.Helper()
-	root, err := repoRoot()
+	root, err := git.Root("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +196,7 @@ func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
 		steps = append(steps, "wait")
 		jobs[0].Status = "done"
 	})
-	root, err := repoRoot()
+	root, err := git.Root("")
 	if err != nil {
 		t.Fatal(err)
 	}

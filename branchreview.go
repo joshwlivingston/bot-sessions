@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -209,37 +211,37 @@ func reviewBranch(stdout io.Writer) error {
 		return err
 	}
 	// Session records name the worktree's top folder.
-	top, err := gitOutput(wd, "rev-parse", "--show-toplevel")
+	top, err := git.Output(wd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return fmt.Errorf("git rev-parse --show-toplevel: %v", err)
 	}
 	dir := filepath.FromSlash(top)
-	branch, err := gitOutput(dir, "symbolic-ref", "-q", "--short", "HEAD")
+	branch, err := git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
 		return errors.New("HEAD is detached; check out the issue's branch, because roborev files each review under a branch")
 	}
-	status, err := gitOutput(dir, "status", "--porcelain")
+	status, err := git.Output(dir, "status", "--porcelain")
 	if err != nil {
 		return fmt.Errorf("git status: %v", err)
 	}
 	if status != "" {
 		return errors.New("the worktree has uncommitted changes; commit each fix first, because the review covers commits only")
 	}
-	worktrees, err := worktreePaths()
+	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return err
 	}
 	root := filepath.FromSlash(worktrees[0])
 	remote := upstreamRemote(dir)
-	if out, err := exec.Command("git", "-C", dir, "fetch", "-q", remote).CombinedOutput(); err != nil {
+	if out, err := git.Command(context.Background(), dir, "fetch", "-q", remote).CombinedOutput(); err != nil {
 		return fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
 	base := remote + "/" + defaultBranch(dir)
-	head, err := gitOutput(dir, "rev-parse", "HEAD")
+	head, err := git.Output(dir, "rev-parse", "HEAD")
 	if err != nil {
 		return fmt.Errorf("git rev-parse HEAD: %v", err)
 	}
-	diff, err := gitOutput(dir, "diff", base+"...HEAD")
+	diff, err := git.Output(dir, "diff", base+"...HEAD")
 	if err != nil {
 		return fmt.Errorf("git diff %s...HEAD: %v", base, err)
 	}

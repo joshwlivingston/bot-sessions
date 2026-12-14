@@ -66,7 +66,7 @@ func TestStartReportsEveryProblem(t *testing.T) {
 
 func TestRoborevStatusFollowsHooksPath(t *testing.T) {
 	dir := newRepo(t)
-	git(t, dir, "config", "core.hooksPath", "custom-hooks")
+	mustGit(t, dir, "config", "core.hooksPath", "custom-hooks")
 	writeRoborevHook(t, filepath.Join(dir, ".git", "hooks"))
 	if err := os.Mkdir(filepath.Join(dir, "custom-hooks"), 0o755); err != nil {
 		t.Fatal(err)

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/singledash"
 	"github.com/spf13/cobra"
 )
@@ -131,7 +133,7 @@ func enterDir(dirs []string) error {
 		}
 	}
 	named := dirs[len(dirs)-1]
-	cmd := exec.Command("git", "rev-parse", "--git-dir")
+	cmd := git.Command(context.Background(), "", "rev-parse", "--git-dir")
 	// The message check reads git's English text.
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=C")
 	out, err := cmd.CombinedOutput()

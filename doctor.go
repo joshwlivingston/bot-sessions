@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -80,7 +81,7 @@ func optInCheck() (doctorCheck, bool) {
 	if _, err := lookPath("git"); err != nil {
 		return doctorCheck{}, false
 	}
-	root, err := repoRoot()
+	root, err := git.Root("")
 	if err != nil {
 		return doctorCheck{}, false
 	}

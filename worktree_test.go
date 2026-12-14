@@ -10,11 +10,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 func worktreeOf(t *testing.T, issue int) string {
 	t.Helper()
-	root, err := repoRoot()
+	root, err := git.Root("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,21 +25,21 @@ func worktreeOf(t *testing.T, issue int) string {
 
 func TestStartCreatesWorktreeOnFreshMain(t *testing.T) {
 	dir := newStartRepo(t)
-	origin := strings.TrimSpace(git(t, dir, "remote", "get-url", "origin"))
+	origin := strings.TrimSpace(mustGit(t, dir, "remote", "get-url", "origin"))
 	other := t.TempDir()
-	git(t, other, "clone", "-q", origin, ".")
+	mustGit(t, other, "clone", "-q", origin, ".")
 	commitAll(t, other, "upstream")
-	git(t, other, "push", "-q", "origin", "HEAD:main")
-	tip := git(t, other, "rev-parse", "HEAD")
+	mustGit(t, other, "push", "-q", "origin", "HEAD:main")
+	tip := mustGit(t, other, "rev-parse", "HEAD")
 	fakeStart(t, "windows")
 	if code, _, stderr := runStartCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
-	if got := git(t, wt, "rev-parse", "HEAD"); got != tip {
+	if got := mustGit(t, wt, "rev-parse", "HEAD"); got != tip {
 		t.Errorf("worktree HEAD = %s, want origin's tip %s", got, tip)
 	}
-	if got := git(t, dir, "rev-parse", "HEAD"); got == tip {
+	if got := mustGit(t, dir, "rev-parse", "HEAD"); got == tip {
 		t.Errorf("the main worktree moved to origin's tip")
 	}
 	records, err := loadSessions()
@@ -52,21 +54,21 @@ func TestStartCreatesWorktreeOnFreshMain(t *testing.T) {
 func TestStartCreatesWorktreeOnUpstreamMain(t *testing.T) {
 	dir := newStartRepo(t)
 	upstream := t.TempDir()
-	git(t, upstream, "init", "-q", "--bare", "-b", "main")
-	git(t, dir, "push", "-q", upstream, "HEAD:refs/heads/main")
-	git(t, dir, "remote", "add", "upstream", upstream)
+	mustGit(t, upstream, "init", "-q", "--bare", "-b", "main")
+	mustGit(t, dir, "push", "-q", upstream, "HEAD:refs/heads/main")
+	mustGit(t, dir, "remote", "add", "upstream", upstream)
 	other := t.TempDir()
-	git(t, other, "clone", "-q", upstream, ".")
+	mustGit(t, other, "clone", "-q", upstream, ".")
 	commitAll(t, other, "upstream")
-	git(t, other, "push", "-q", "origin", "HEAD:main")
-	tip := git(t, other, "rev-parse", "HEAD")
+	mustGit(t, other, "push", "-q", "origin", "HEAD:main")
+	tip := mustGit(t, other, "rev-parse", "HEAD")
 	commitAll(t, other, "fork only")
-	git(t, other, "push", "-q", strings.TrimSpace(git(t, dir, "remote", "get-url", "origin")), "HEAD:main")
+	mustGit(t, other, "push", "-q", strings.TrimSpace(mustGit(t, dir, "remote", "get-url", "origin")), "HEAD:main")
 	fakeStart(t, "windows")
 	if code, _, stderr := runStartCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if got := git(t, worktreeOf(t, 14), "rev-parse", "HEAD"); got != tip {
+	if got := mustGit(t, worktreeOf(t, 14), "rev-parse", "HEAD"); got != tip {
 		t.Errorf("worktree HEAD = %s, want upstream's tip %s", got, tip)
 	}
 }
@@ -169,7 +171,7 @@ func TestStartKeepsPlanSession(t *testing.T) {
 		wantErr string
 	}{
 		{"fetch fails", []string{"14"}, func(t *testing.T, dir, wt string) {
-			git(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing"))
+			mustGit(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing"))
 		}, "bot-sessions start: git fetch origin: "},
 		{"no plan file", []string{"--mode", "execute", "14"}, func(t *testing.T, dir, wt string) {
 			if err := os.Remove(filepath.Join(dir, "plans", "14.md")); err != nil {

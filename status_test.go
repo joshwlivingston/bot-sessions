@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 )
 
@@ -98,10 +99,10 @@ func TestStatusExecuteSessions(t *testing.T) {
 			writeTranscript(t, p, projectSlug(wt), userMessage(wt, "execute 9"))
 		}, "session"},
 		{"worktree outside the main folder", func(t *testing.T, p, root, wt string) {
-			git(t, root, "worktree", "add", "-q", filepath.Join(t.TempDir(), "outside"))
-			worktrees, err := worktreePaths()
+			mustGit(t, root, "worktree", "add", "-q", filepath.Join(t.TempDir(), "outside"))
+			worktrees, err := git.WorktreePaths("")
 			if err != nil || len(worktrees) != 3 {
-				t.Fatalf("worktreePaths() = %v, %v", worktrees, err)
+				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 			}
 			for _, w := range worktrees {
 				if strings.HasSuffix(w, "/outside") {
@@ -116,11 +117,11 @@ func TestStatusExecuteSessions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
-			git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
-			git(t, dir, "worktree", "add", "-q", filepath.Join(dir, "wt"))
-			worktrees, err := worktreePaths()
+			mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
+			mustGit(t, dir, "worktree", "add", "-q", filepath.Join(dir, "wt"))
+			worktrees, err := git.WorktreePaths("")
 			if err != nil || len(worktrees) != 2 {
-				t.Fatalf("worktreePaths() = %v, %v", worktrees, err)
+				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 			}
 			setRepo(t, []ghIssue{issue(9)}, nil)
 			projects := t.TempDir()
@@ -1647,7 +1648,7 @@ func TestStatusReportsSignedOutGh(t *testing.T) {
 
 func TestStatusReadsUpstreamRepository(t *testing.T) {
 	dir := newRepo(t)
-	git(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
+	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
 	setPages(t, repoPage(t, issue(1)))
 	var remotes []string
 	inner := fetchRepo

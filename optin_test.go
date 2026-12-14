@@ -29,7 +29,7 @@ func TestOptInWritesHooks(t *testing.T) {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	assertGolden(t, "opt-in-settings.json", readFile(t, filepath.Join(dir, ".claude", "settings.json")))
-	if got := git(t, dir, "status", "--porcelain"); got != "?? .claude/\n" {
+	if got := mustGit(t, dir, "status", "--porcelain"); got != "?? .claude/\n" {
 		t.Errorf("git status = %q, want the folder untracked", got)
 	}
 }
@@ -75,7 +75,7 @@ func TestOptInKeepsOtherSettingsAndReplacesOldHooks(t *testing.T) {
 	if string(gotJSON) != string(wantJSON) {
 		t.Errorf("settings =\n%s\nwant\n%s", gotJSON, wantJSON)
 	}
-	if got := git(t, dir, "status", "--porcelain"); got != " M .claude/settings.json\n" {
+	if got := mustGit(t, dir, "status", "--porcelain"); got != " M .claude/settings.json\n" {
 		t.Errorf("git status = %q, want the file modified and unstaged", got)
 	}
 }

@@ -2,13 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 
-	"github.com/joshwlivingston/bot-sessions/internal/gitremote"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 // remoteGitHubRepo reads remote's URL in dir and returns the host that
@@ -16,7 +15,7 @@ import (
 // (git@host:o/n.git), ssh:// and http(s):// URLs. A local path or a URL
 // without an owner/name path gives an error.
 func remoteGitHubRepo(dir, remote string) (host, nwo string, err error) {
-	host, nwo, ssh, err := gitremote.Read(dir, remote)
+	host, nwo, ssh, err := git.ReadRemote(dir, remote)
 	if err != nil {
 		return "", "", err
 	}
@@ -90,17 +89,6 @@ func pushRemote(root string) string {
 }
 
 func hasRemote(root, name string) bool {
-	out, err := gitOutput(root, "remote")
+	out, err := git.Output(root, "remote")
 	return err == nil && slices.Contains(strings.Fields(out), name)
-}
-
-func repoRoot() (string, error) {
-	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return "", errors.New("git is not installed or not on PATH")
-	}
-	if err != nil {
-		return "", errors.New("not inside a Git repository")
-	}
-	return strings.TrimSpace(string(out)), nil
 }

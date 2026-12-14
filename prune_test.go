@@ -63,7 +63,7 @@ func TestPrune(t *testing.T) {
 	setWrapper(t, worktreeOf(t, 14), openWrapper, time.Now())
 	setWrapper(t, worktreeOf(t, 16), 0, time.Now().Add(-time.Hour))
 	unrecorded := worktreeOf(t, 20)
-	git(t, dir, "worktree", "add", "-q", "--detach", unrecorded)
+	mustGit(t, dir, "worktree", "add", "-q", "--detach", unrecorded)
 	setIssueStates(t, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "CLOSED"})
 
 	code, stdout, stderr := runPruneCode(t)
@@ -279,7 +279,7 @@ func TestPruneReadsUpstreamRepository(t *testing.T) {
 	if code, _, stderr := runStartCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	git(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
+	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
 	var remotes []string
 	old := fetchIssueStates
 	t.Cleanup(func() { fetchIssueStates = old })
@@ -312,7 +312,7 @@ func TestPruneKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(sub, "notes.txt"), "draft\n")
 	commitAll(t, wt, "notes")
-	git(t, wt, "push", "-q", "origin", "HEAD:refs/heads/notes")
+	mustGit(t, wt, "push", "-q", "origin", "HEAD:refs/heads/notes")
 	setIssueStates(t, map[int]string{14: "CLOSED"})
 	holder, releaseHolder := runIn(t, sub)
 
@@ -386,7 +386,7 @@ func TestPruneKeepsWorktreeThatAProgramEntersDuringTheQuestion(t *testing.T) {
 // holds the folder open: git has unregistered the worktree and emptied it.
 func unregister(t *testing.T, dir, wt string) {
 	t.Helper()
-	git(t, dir, "worktree", "remove", "--force", wt)
+	mustGit(t, dir, "worktree", "remove", "--force", wt)
 	if err := os.MkdirAll(wt, 0o755); err != nil {
 		t.Fatal(err)
 	}
