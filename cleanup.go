@@ -167,15 +167,24 @@ func handOver(rec sessionRecord) error {
 		release(rec.Worktree)
 		return err
 	}
-	deadline := time.Now().Add(reviewWait)
-	for runner.Alive(rec.WrapperPID, rec.Started) {
+	if !waitEnded(newRunner(), rec.WrapperPID, rec.Started, reviewWait) {
+		release(rec.Worktree)
+		return fmt.Errorf("the session's wrapper, process %d, still runs %s after it was told to end", rec.WrapperPID, reviewWait)
+	}
+	return dropRecord(rec.Worktree)
+}
+
+// waitEnded waits up to wait for r to report that pid has stopped running,
+// and reports whether it stopped.
+func waitEnded(r runner.Runner, pid int, started time.Time, wait time.Duration) bool {
+	deadline := time.Now().Add(wait)
+	for r.Running(pid, started) {
 		if time.Now().After(deadline) {
-			release(rec.Worktree)
-			return fmt.Errorf("the session's wrapper, process %d, still runs %s after it was told to end", rec.WrapperPID, reviewWait)
+			return false
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return dropRecord(rec.Worktree)
+	return true
 }
 
 // removeLeftover finishes closing a session whose worktree git has already
@@ -267,7 +276,7 @@ func endSession(rec sessionRecord) error {
 			return err
 		}
 		// A wrapper that stays, for example to show an error, is ended too.
-		if runner.WaitDead(rec.WrapperPID, rec.Started) == nil {
+		if waitEnded(r, rec.WrapperPID, rec.Started, runner.KillWait) {
 			return nil
 		}
 	}
