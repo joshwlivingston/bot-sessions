@@ -165,13 +165,32 @@ func TestReviewRestoresMissingWorktree(t *testing.T) {
 			if got := git(t, wt, "rev-parse", "HEAD"); got != tip {
 				t.Errorf("worktree HEAD = %s, want the pull request's head %s", got, tip)
 			}
-			if !tc.local {
-				if got := strings.TrimSpace(git(t, wt, "rev-parse", "--abbrev-ref", "@{upstream}")); got != "origin/feat/x" {
-					t.Errorf("upstream = %q, want origin/feat/x", got)
-				}
+			if got := strings.TrimSpace(git(t, wt, "rev-parse", "--abbrev-ref", "@{upstream}")); got != "origin/feat/x" {
+				t.Errorf("upstream = %q, want origin/feat/x", got)
 			}
 			assertReviewSession(t, *argvs, wt, 14)
 		})
+	}
+}
+
+func TestReviewLeavesBranchCheckedOutElsewhere(t *testing.T) {
+	dir := newStartRepo(t)
+	pushBranch(t, dir)
+	git(t, dir, "checkout", "-q", "-b", "feat/x")
+	before := git(t, dir, "rev-parse", "feat/x")
+	argvs := fakeReview(t, nil, map[int][]int{14: {30}}, map[int]string{30: "feat/x"})
+	code, _, stderr := runReviewCode("14")
+	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions review: git worktree add") {
+		t.Errorf("exit code = %d, stderr = %q, want git worktree add's error", code, stderr)
+	}
+	if after := git(t, dir, "rev-parse", "feat/x"); after != before {
+		t.Errorf("feat/x moved from %s to %s", before, after)
+	}
+	if status := git(t, dir, "status", "--porcelain"); status != "" {
+		t.Errorf("the main checkout changed:\n%s", status)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("review opened tabs: %q", *argvs)
 	}
 }
 

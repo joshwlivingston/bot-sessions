@@ -234,28 +234,31 @@ func restoreWorktree(root string, issue, pr int, head prHead, dir string) error 
 	if err := ensureIgnored(root, worktreesFolder, io.Discard); err != nil {
 		return err
 	}
-	args := []string{"-C", root, "worktree", "add", "-q", dir, head.branch}
+	upstream := push + "/" + head.branch
 	local, err := gitOutput(root, "rev-parse", "--verify", "-q", "refs/heads/"+head.branch)
 	if err != nil {
-		args = []string{"-C", root, "worktree", "add", "-q", "--track", "-b", head.branch, dir, tracking}
-	} else if err := fastForward(root, head.branch, local, tracking); err != nil {
+		return runGit(root, "worktree", "add", "-q", "--track", "-b", head.branch, dir, tracking)
+	}
+	// The review checks the pull request's newest commit, so the local
+	// branch must lead to it.
+	if err := exec.Command("git", "-C", root, "merge-base", "--is-ancestor", local, tracking).Run(); err != nil {
+		return fmt.Errorf("the local branch %s has commits that %s lacks; push or remove them first", head.branch, upstream)
+	}
+	// Git refuses a branch that another worktree has checked out, before it
+	// changes anything.
+	if err := runGit(root, "worktree", "add", "-q", dir, head.branch); err != nil {
 		return err
 	}
-	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("git worktree add %s: %v: %s", dir, err, strings.TrimSpace(string(out)))
+	if err := runGit(dir, "merge", "-q", "--ff-only", tracking); err != nil {
+		return err
 	}
-	return nil
+	return runGit(dir, "branch", "-q", "--set-upstream-to="+upstream)
 }
 
-// fastForward moves the local branch, at commit local, to tracking, so the
-// review checks the pull request's newest commit. It refuses a local branch
-// with commits that tracking lacks.
-func fastForward(root, branch, local, tracking string) error {
-	if err := exec.Command("git", "-C", root, "merge-base", "--is-ancestor", local, tracking).Run(); err != nil {
-		return fmt.Errorf("the local branch %s has commits that %s lacks; push or remove them first", branch, strings.TrimPrefix(tracking, "refs/remotes/"))
-	}
-	if out, err := exec.Command("git", "-C", root, "update-ref", "refs/heads/"+branch, tracking, local).CombinedOutput(); err != nil {
-		return fmt.Errorf("git update-ref %s: %v: %s", branch, err, strings.TrimSpace(string(out)))
+// runGit runs git in dir, and returns an error that quotes git's output.
+func runGit(dir string, args ...string) error {
+	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+		return fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
