@@ -19,7 +19,7 @@ func newReviewBranchCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         "review-branch",
 		Short:       summary,
-		Long:        summary + "\n\nA review session runs this command in the issue's worktree. roborev reviews the diff from the upstream remote's default branch to HEAD against the body and comments of each issue that the branch's pull request closes, or of the session's issue when the branch has no pull request.",
+		Long:        summary + "\n\nA review session runs this command in the issue's worktree. roborev reviews the diff from the upstream remote's default branch to HEAD. The review checks the diff against each issue's body and comments, for every issue that the branch's pull request closes. When the branch lacks a pull request, the review uses the session's issue.",
 		Hidden:      true,
 		Annotations: toolsAnnotation("git", "gh", "roborev"),
 		RunE:        runE(runReviewBranch),

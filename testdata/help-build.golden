@@ -1,6 +1,6 @@
 approve the plan and open the build session for each named issue, or for every plan session with --all
 
-Each N is an issue number. build runs bot-sessions approve, then bot-sessions continue, on the same issues.
+Each N is an issue number. build passes its arguments to bot-sessions approve, then to bot-sessions continue.
 
 Usage:
   bot-sessions build (--all | N...)

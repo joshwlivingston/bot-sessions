@@ -22,7 +22,7 @@ func newSessionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:    strings.TrimPrefix(sessionSynopsis, "bot-sessions "),
 		Short:  summary,
-		Long:   summary + "\n\nEach tab that start or issue draft opens runs this command.",
+		Long:   summary + "\n\nEach tab that bot-sessions start or bot-sessions issue draft opens runs this command.",
 		Hidden: true,
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return runSession(opts, args, stdout, stderr)

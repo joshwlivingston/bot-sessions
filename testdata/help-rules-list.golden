@@ -1,6 +1,6 @@
 list each rules topic and where its text comes from
 
-KIND is built-in or added. FROM is the level whose file wins, or default for the built-in text. STATE is loaded, off for an empty file, or not loaded for an added topic past the tenth.
+KIND is built-in or added. FROM is the level whose file wins, or default for the built-in text. STATE is "loaded", "off" for an empty file, or "not loaded" for an added topic past the 10th.
 
 Usage:
   bot-sessions rules list
