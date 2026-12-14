@@ -3,12 +3,17 @@
 bot-sessions is a command-line program for coding with Claude Code. Each change goes from an issue to a plan, then to code and a merged pull request. In a command that takes N, N is the GitHub issue's number. Run `bot-sessions <command> -h` for a command's flags and details.
 
 ```mermaid
-flowchart LR
-    draft["draft<br>↻ answers questions"] -- "plan N" --> plan["plan<br>↻ takes changes"]
-    plan -- "build N" --> build["build<br>↻ fixes roborev findings"]
-    build -- "review N" --> review["review<br>↻ fixes findings"]
+flowchart TD
+    main([main]) -- "scheduled test run fails:<br>issue draft" --> draft
+    finding([Finding]) -- "issue draft" --> draft
+    draft["Draft<br>↻ answer questions"] == "plan N" ==> plan
+    plan["Plan<br>↻ ask for changes"] == "build N" ==> build
+    build["Build<br>↻ fix roborev findings"] == "review N" ==> review
+    review["Review<br>↻ fix findings"] == "merge N" ==> merged([Merged])
+    merged == "prune" ==> main
     build -. "restart --mode plan N" .-> plan
     review -. "restart --mode build N" .-> build
+    review -. "restart --mode plan N" .-> plan
 ```
 
 ## Install
