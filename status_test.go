@@ -1660,3 +1660,96 @@ func TestStatusReadsUpstreamRepository(t *testing.T) {
 		t.Errorf("remotes = %q, want upstream", got)
 	}
 }
+
+func setUnblockedRepo(t *testing.T) {
+	dir := newRepo(t)
+	writeNested(t, filepath.Join(dir, "plans", "5.md"), "plan\n")
+	setRepo(t, []ghIssue{
+		issue(1, blockedBy(ref(90, "CLOSED"), ref(91, "CLOSED"))),
+		// #2 still waits on #92.
+		issue(2, blockedBy(ref(90, "CLOSED"), ref(92, "OPEN"))),
+		issue(3),
+		issue(4, blockedBy(refIn("o/x", 1, "CLOSED"))),
+		issue(5, blockedBy(ref(90, "CLOSED"))),
+		// Only one of the parent's sub-issues had blockers.
+		issue(10, subIssues(ref(11, "OPEN"), ref(12, "OPEN"))),
+		issue(11, parentOf(10), blockedBy(ref(90, "CLOSED"))),
+		issue(12, parentOf(10)),
+		// #20's own blockers have closed, and its parent's blocker is open.
+		issue(20, parentOf(21), blockedBy(ref(90, "CLOSED"))),
+		issue(21, blockedBy(ref(92, "OPEN")), subIssues(ref(20, "OPEN"))),
+		issue(92),
+	}, nil)
+}
+
+func TestStatusUnblocked(t *testing.T) {
+	for _, flag := range []string{"--unblocked-by", "-u"} {
+		t.Run(flag, func(t *testing.T) {
+			setUnblockedRepo(t)
+			assertGolden(t, "status-unblocked", runStatusOK(t, flag))
+		})
+	}
+}
+
+func TestStatusUnblockedMarkdown(t *testing.T) {
+	setUnblockedRepo(t)
+	assertGolden(t, "status-unblocked.md", runStatusOK(t, "--unblocked-by", "--md"))
+}
+
+func TestStatusUnblockedWatch(t *testing.T) {
+	newRepo(t)
+	setPages(t,
+		repoPage(t, issue(1, blockedBy(ref(3, "CLOSED"))), issue(2, blockedBy(ref(3, "CLOSED"), ref(4, "OPEN"))), issue(4)),
+		repoPage(t, issue(1, blockedBy(ref(3, "CLOSED"))), issue(2, blockedBy(ref(3, "CLOSED"), ref(4, "CLOSED")))))
+	setWatchClock(t, 1)
+	assertGolden(t, "status-unblocked-watch", runStatusOK(t, "--watch", "--unblocked-by"))
+}
+
+func TestStatusUnblockedWithFilters(t *testing.T) {
+	cases := []struct {
+		flags []string
+		want  string
+	}{
+		{[]string{"--label", "bug"}, "Ready now\n  #1  unplanned  bug  Prune old worktrees\n  #3  unplanned  bug  Fix the guard\n"},
+		{[]string{"--search", "prune"}, "Ready now\n  #1  unplanned  bug   Prune old worktrees\n  #2  unplanned  feat  Prune closed sessions\n"},
+		{[]string{"1", "3", "4"}, "Ready now\n  #1  unplanned  bug  Prune old worktrees\n  #3  unplanned  bug  Fix the guard\n"},
+	}
+	for _, c := range cases {
+		t.Run(strings.Join(c.flags, " "), func(t *testing.T) {
+			newRepo(t)
+			setRepo(t, []ghIssue{
+				issue(1, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(9, "CLOSED"))),
+				// #2 fails --label, #3 fails --search and #4 fails --unblocked-by.
+				issue(2, titled("Prune closed sessions"), labeled("feat"), blockedBy(ref(9, "CLOSED"))),
+				issue(3, titled("Fix the guard"), labeled("bug"), blockedBy(ref(9, "CLOSED"))),
+				issue(4, titled("Prune plans"), labeled("bug")),
+			}, nil)
+			if got := runStatusOK(t, append([]string{"--unblocked-by"}, c.flags...)...); got != c.want {
+				t.Errorf("output = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestStatusUnblockedNoMatch(t *testing.T) {
+	cases := []struct {
+		flags []string
+		want  string
+	}{
+		{[]string{"--unblocked-by"}, "No open issue waits only on closed blockers.\n"},
+		{[]string{"--unblocked-by", "--label", "bug"}, "No open issue has the label \"bug\" and waits only on closed blockers.\n"},
+		{[]string{"--unblocked-by", "1", "2"}, "No named issue waits only on closed blockers.\n"},
+	}
+	for _, c := range cases {
+		for _, args := range [][]string{nil, {"--md"}, {"--watch"}} {
+			newRepo(t)
+			setPages(t, repoPage(t,
+				issue(1, labeled("bug")),
+				issue(2, labeled("bug"), blockedBy(ref(1, "OPEN"), ref(3, "CLOSED")))))
+			setWatchClock(t, 0)
+			if got := strings.TrimSuffix(runStatusOK(t, append(args, c.flags...)...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
+				t.Errorf("status %v %v output = %q, want it to end with %q", args, c.flags, got, c.want)
+			}
+		}
+	}
+}

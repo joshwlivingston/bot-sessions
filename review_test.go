@@ -1,0 +1,293 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeReview fakes start's tools and GitHub. openPRs lists, by issue, the
+// open pull requests that close it, and heads names each pull request's
+// head branch in the repository me/r.
+func fakeReview(t *testing.T, prs map[int][]int, openPRs map[int][]int, heads map[int]string) *[][]string {
+	t.Helper()
+	argvs := fakeStart(t, "windows")
+	oldTargets, oldHead, oldPush := fetchMergeTargets, fetchPRHead, pushRepository
+	t.Cleanup(func() { fetchMergeTargets, fetchPRHead, pushRepository = oldTargets, oldHead, oldPush })
+	fetchNumbers = func(_, _ string, numbers []int) (map[int][]int, error) {
+		out := map[int][]int{}
+		for _, n := range numbers {
+			if closes, ok := prs[n]; ok {
+				out[n] = closes
+			}
+		}
+		return out, nil
+	}
+	fetchMergeTargets = func(_, _ string, numbers []int) (map[int]mergeTarget, error) {
+		out := map[int]mergeTarget{}
+		for _, n := range numbers {
+			out[n] = mergeTarget{openPRs: openPRs[n]}
+		}
+		return out, nil
+	}
+	fetchPRHead = func(_, _ string, pr int) (prHead, error) {
+		return prHead{branch: heads[pr], repo: "me/r"}, nil
+	}
+	pushRepository = func(string) (string, string, error) { return "origin", "Me/R", nil }
+	return argvs
+}
+
+func runReviewCode(args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := run(append([]string{"review"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+// branchWorktree adds issue n's worktree on a new branch.
+func branchWorktree(t *testing.T, dir string, n int, branch string) string {
+	t.Helper()
+	wt := worktreeOf(t, n)
+	git(t, dir, "worktree", "add", "-q", "-b", branch, wt)
+	return wt
+}
+
+func assertReviewSession(t *testing.T, argvs [][]string, wt string, issue int) {
+	t.Helper()
+	if len(argvs) != 1 {
+		t.Fatalf("commands = %q, want one tab", argvs)
+	}
+	argv := strings.Join(argvs[0], " ")
+	want := "-d " + wt + " -- bot-sessions session --issue " + strconv.Itoa(issue) + " --mode review --"
+	if !strings.Contains(argv, want) || !strings.HasSuffix(argv, "review "+strconv.Itoa(issue)) {
+		t.Errorf("tab command = %q, want one with %q that ends with the prompt review %d", argv, want, issue)
+	}
+	records, err := loadSessions()
+	if err != nil || len(records) != 1 || records[0].Mode != "review" || records[0].Issue != issue || !samePath(records[0].Worktree, wt) {
+		t.Errorf("records = %+v, %v, want one review session for #%d in %s", records, err, issue, wt)
+	}
+}
+
+func TestReviewOpensSessionOnIssueBranch(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	wt := branchWorktree(t, dir, 14, "feat/x")
+	code, stdout, stderr := runReviewCode("14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "started " + filepath.Base(dir) + "/14 (review): review 14\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	assertReviewSession(t, *argvs, wt, 14)
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
+	}
+}
+
+func TestReviewPullRequestClosingTwoIssues(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, map[int][]int{30: {14, 16}}, nil, map[int]string{30: "feat/x"})
+	fetchMergeTargets = func(string, string, []int) (map[int]mergeTarget, error) {
+		t.Error("review looked up the pull request of a pull request")
+		return nil, nil
+	}
+	wt := branchWorktree(t, dir, 14, "feat/x")
+	code, stdout, stderr := runReviewCode("30")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !strings.HasPrefix(stdout, "PR #30 closes #14, #16\n") {
+		t.Errorf("stdout = %q, want it to name both issues", stdout)
+	}
+	assertReviewSession(t, *argvs, wt, 14)
+}
+
+func TestReviewHandsOverExecuteSession(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	wt := branchWorktree(t, dir, 14, "feat/x")
+	wrapper, _ := startHelper(t, "sleep")
+	claude, _ := startHelper(t, "sleep")
+	addRecord(t, sessionRecord{Issue: 14, Mode: "execute", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	code, stdout, stderr := runReviewCode("14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !strings.HasPrefix(stdout, "ending the execute session for #14 and keeping "+wt+"\n") {
+		t.Errorf("stdout = %q, want the hand-over first", stdout)
+	}
+	if processAlive(wrapper, time.Time{}) || processAlive(claude, time.Time{}) {
+		t.Error("the execute session still runs")
+	}
+	assertReviewSession(t, *argvs, wt, 14)
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
+	}
+}
+
+// pushBranch pushes a commit on feat/x to dir's origin from another clone,
+// and returns the commit.
+func pushBranch(t *testing.T, dir string) string {
+	t.Helper()
+	other := t.TempDir()
+	git(t, other, "clone", "-q", strings.TrimSpace(git(t, dir, "remote", "get-url", "origin")), ".")
+	git(t, other, "checkout", "-q", "-b", "feat/x")
+	commitAll(t, other, "feat: x")
+	git(t, other, "push", "-q", "origin", "feat/x")
+	return git(t, other, "rev-parse", "HEAD")
+}
+
+func TestReviewRestoresMissingWorktree(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		local bool
+	}{
+		{"without a local branch", false},
+		{"with a local branch behind", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			tip := pushBranch(t, dir)
+			if tc.local {
+				git(t, dir, "branch", "--track", "feat/x", "origin/main")
+			}
+			argvs := fakeReview(t, nil, map[int][]int{14: {30}}, map[int]string{30: "feat/x"})
+			code, _, stderr := runReviewCode("14")
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			wt := worktreeOf(t, 14)
+			if got := git(t, wt, "rev-parse", "HEAD"); got != tip {
+				t.Errorf("worktree HEAD = %s, want the pull request's head %s", got, tip)
+			}
+			if got := strings.TrimSpace(git(t, wt, "rev-parse", "--abbrev-ref", "@{upstream}")); got != "origin/feat/x" {
+				t.Errorf("upstream = %q, want origin/feat/x", got)
+			}
+			assertReviewSession(t, *argvs, wt, 14)
+		})
+	}
+}
+
+func TestReviewLeavesBranchCheckedOutElsewhere(t *testing.T) {
+	dir := newStartRepo(t)
+	pushBranch(t, dir)
+	git(t, dir, "checkout", "-q", "-b", "feat/x")
+	before := git(t, dir, "rev-parse", "feat/x")
+	argvs := fakeReview(t, nil, map[int][]int{14: {30}}, map[int]string{30: "feat/x"})
+	code, _, stderr := runReviewCode("14")
+	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions review: git worktree add") {
+		t.Errorf("exit code = %d, stderr = %q, want git worktree add's error", code, stderr)
+	}
+	if after := git(t, dir, "rev-parse", "feat/x"); after != before {
+		t.Errorf("feat/x moved from %s to %s", before, after)
+	}
+	if status := git(t, dir, "status", "--porcelain"); status != "" {
+		t.Errorf("the main checkout changed:\n%s", status)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("review opened tabs: %q", *argvs)
+	}
+}
+
+func TestReviewPullRequestWithoutIssues(t *testing.T) {
+	newStartRepo(t)
+	fakeReview(t, map[int][]int{30: {}}, nil, nil)
+	code, stdout, stderr := runReviewCode("30")
+	if code != 1 || stdout != "PR #30 closes no issue in this repository\n" || stderr != "bot-sessions review: found no issue to review\n" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+}
+
+func TestReviewRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prepare func(t *testing.T, dir string)
+		openPRs map[int][]int
+		heads   map[int]string
+		want    string
+	}{
+		{
+			name: "detached HEAD",
+			prepare: func(t *testing.T, dir string) {
+				git(t, dir, "worktree", "add", "-q", "--detach", worktreeOf(t, 14))
+			},
+			want: "bot-sessions review: #14 has no branch: " + "WT" + " is detached\n",
+		},
+		{
+			name: "missing worktree without a pull request",
+			want: "bot-sessions review: #14 has no branch: " + "WT" + " is missing, and no open pull request closes the issue\n",
+		},
+		{
+			name:    "pull request in another repository",
+			openPRs: map[int][]int{14: {30}},
+			heads:   map[int]string{30: "feat/x"},
+			prepare: func(t *testing.T, dir string) {
+				pushRepository = func(string) (string, string, error) { return "origin", "someone/r", nil }
+			},
+			want: "bot-sessions review: PR #30's branch is in me/r, and the push remote origin is someone/r\n",
+		},
+		{
+			name: "folder that git doesn't list",
+			prepare: func(t *testing.T, dir string) {
+				if err := os.MkdirAll(worktreeOf(t, 14), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "bot-sessions review: WT exists, but git doesn't list it as a worktree; remove it or run bot-sessions prune\n",
+		},
+		{
+			name:    "worktree on another branch",
+			openPRs: map[int][]int{14: {30}},
+			heads:   map[int]string{30: "feat/x"},
+			prepare: func(t *testing.T, dir string) { branchWorktree(t, dir, 14, "feat/y") },
+			want:    "bot-sessions review: WT is on feat/y, but PR #30's branch is feat/x\n",
+		},
+		{
+			name:    "local branch ahead of the pull request",
+			openPRs: map[int][]int{14: {30}},
+			heads:   map[int]string{30: "feat/x"},
+			prepare: func(t *testing.T, dir string) {
+				pushBranch(t, dir)
+				git(t, dir, "branch", "feat/x", "origin/main")
+				git(t, dir, "checkout", "-q", "feat/x")
+				commitAll(t, dir, "local only")
+				git(t, dir, "checkout", "-q", "main")
+			},
+			want: "bot-sessions review: the local branch feat/x has commits that origin/feat/x lacks; push or remove them first\n",
+		},
+		{
+			name: "running review session",
+			prepare: func(t *testing.T, dir string) {
+				wt := branchWorktree(t, dir, 14, "feat/x")
+				wrapper, _ := startHelper(t, "sleep")
+				addRecord(t, sessionRecord{Issue: 14, Mode: "review", WrapperPID: wrapper, Worktree: wt, Started: time.Now()})
+			},
+			want: "bot-sessions review: #14 has a running review session in " + "WT" + "; end it first\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			argvs := fakeReview(t, nil, tc.openPRs, tc.heads)
+			if tc.prepare != nil {
+				tc.prepare(t, dir)
+			}
+			before, _ := loadSessions()
+			code, stdout, stderr := runReviewCode("14")
+			want := strings.ReplaceAll(tc.want, "WT", worktreeOf(t, 14))
+			if code != 1 || stdout != "" || stderr != want {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and %q", code, stdout, stderr, want)
+			}
+			if len(*argvs) != 0 {
+				t.Errorf("review opened tabs: %q", *argvs)
+			}
+			if after, _ := loadSessions(); !slices.Equal(after, before) {
+				t.Errorf("records = %+v, want %+v", after, before)
+			}
+		})
+	}
+}

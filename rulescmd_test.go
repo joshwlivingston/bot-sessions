@@ -55,6 +55,30 @@ func TestRulePartsHoldKeptSections(t *testing.T) {
 	}
 }
 
+func TestRulesOpenThePullRequestOnce(t *testing.T) {
+	all := strings.Join(ruleParts(), "\n")
+	if n := strings.Count(all, "gh pr create --repo"); n != 1 {
+		t.Errorf("the rules name the gh pr create command %d times, want 1", n)
+	}
+	start := strings.Index(all, "### Branch, commit, review, merge")
+	if start < 0 {
+		t.Fatal("the rules lack the Branch, commit, review, merge section")
+	}
+	section := all[start+len("### Branch, commit, review, merge"):]
+	if end := regexp.MustCompile(`(?m)^#+ `).FindStringIndex(section); end != nil {
+		section = section[:end[0]]
+	}
+	if !strings.Contains(section, "gh pr create --repo") {
+		t.Errorf("the Branch, commit, review, merge section lacks the gh pr create command")
+	}
+	if strings.Contains(all, "The last step opens the PR") {
+		t.Errorf("the rules still tell the plan to open the PR")
+	}
+	if !regexp.MustCompile(`(?m)^\| Excludes \|.*the PR's title and body`).MatchString(all) {
+		t.Errorf("the table's Excludes row leaves out the PR's title and body")
+	}
+}
+
 func runRulesCmd(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer

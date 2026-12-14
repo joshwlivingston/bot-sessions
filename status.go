@@ -47,13 +47,14 @@ func newStatusCmd() *cobra.Command {
 	flags.StringVarP(&opts.filter.search, "search", "S", "", "list only issues whose title contains this text, ignoring case")
 	flags.StringVarP(&opts.filter.label, "label", "l", "", "list only issues with this label, ignoring case")
 	flags.StringVarP(&opts.blockedBy, "blocked-by", "B", "", "list only issues that this issue blocks directly")
+	flags.BoolVarP(&opts.filter.unblocked, "unblocked-by", "u", false, "list only issues whose blockers have all closed")
 	flags.BoolVarP(&opts.filter.expand, "expand", "e", false, "with issue numbers, also list each named parent's open sub-issues, at every level")
 	flags.BoolVarP(&opts.filter.chain, "chain", "c", false, "with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level")
 	flags.BoolVarP(&opts.filter.around, "around", "a", false, "with issue numbers, also list every open issue they wait on, as --chain does, and every open issue they block directly")
 	return cmd
 }
 
-const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [N...]"
+const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [N...]"
 
 type statusOptions struct {
 	md, watch bool
@@ -1034,14 +1035,16 @@ func groups(items []*item) []group {
 // repository and not from a failed run.
 const noOpenIssues = "This repository has no open issues."
 
-// statusFilter holds the --search, --label, --blocked-by, --expand, --chain
-// and --around flags and the issue numbers. An empty field matches every
+// statusFilter holds the --search, --label, --blocked-by, --unblocked-by,
+// --expand, --chain and --around flags and the issue numbers. An empty field matches every
 // issue.
 type statusFilter struct {
 	search, label string
 	// blockedBy is the issue that each listed issue must name as its own open
 	// blocker, or 0.
 	blockedBy int
+	// unblocked lists only issues that have blockers, all of them closed.
+	unblocked bool
 	numbers   []int
 	expand    bool
 	chain     bool
@@ -1049,7 +1052,7 @@ type statusFilter struct {
 }
 
 func (f statusFilter) empty() bool {
-	return f.search == "" && f.label == "" && f.blockedBy == 0 && len(f.numbers) == 0
+	return f.search == "" && f.label == "" && f.blockedBy == 0 && !f.unblocked && len(f.numbers) == 0
 }
 
 // named reports whether the issue is one of the numbers, or whether the
@@ -1072,11 +1075,25 @@ func (f statusFilter) named(it *item, byNum map[int]*item) bool {
 	return false
 }
 
+// closedBlockers reports whether the issue has its own blockers and all of
+// them have closed. A parent's blockers are left out.
+func (it *item) closedBlockers() bool {
+	for _, ref := range it.BlockedBy.Nodes {
+		if ref.State == "OPEN" {
+			return false
+		}
+	}
+	return len(it.BlockedBy.Nodes) > 0
+}
+
 func (f statusFilter) matches(it *item) bool {
 	if !strings.Contains(strings.ToLower(it.Title), strings.ToLower(f.search)) {
 		return false
 	}
 	if f.blockedBy != 0 && !slices.Contains(it.directBlockers, f.blockedBy) {
+		return false
+	}
+	if f.unblocked && !it.closedBlockers() {
 		return false
 	}
 	if f.label == "" {
@@ -1109,6 +1126,9 @@ func emptyMessage(f statusFilter) string {
 	}
 	if f.blockedBy != 0 {
 		conditions = append(conditions, fmt.Sprintf("is blocked by #%d", f.blockedBy))
+	}
+	if f.unblocked {
+		conditions = append(conditions, "waits only on closed blockers")
 	}
 	if len(conditions) == 0 {
 		// The numbers are checked after the first fetch, so only a named

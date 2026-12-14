@@ -1,0 +1,12 @@
+open a review session that checks an issue's branch against the issue
+
+N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes, and the review checks the branch against each of them. An issue number names the issue and its open pull request, when it has one.
+
+Usage:
+  bot-sessions review N
+
+Flags:
+  -h, --help   help for review
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR
