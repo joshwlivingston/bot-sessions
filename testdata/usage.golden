@@ -4,20 +4,20 @@ Usage:
   bot-sessions [command]
 
 Available Commands:
-  approve     approve the plan that each named issue's plan session showed last, or every plan session's plan with --all
-  completion  Generate the autocompletion script for the specified shell
-  continue    open an execute session for each plan session whose plan is saved, or for every one with --all
-  doctor      check the tools that bot-sessions needs, and how to fix them
-  end         close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees
-  help        Help about any command
-  issue       draft and file issues
-  merge       squash-merge each pull request, or the open pull request that closes each issue
-  opt-in      write the hooks that give every Claude session in this repository the rules and the guard
-  prune       close the sessions of closed issues and remove their worktrees
-  rules       print one part of the shared rules, filled in for the current repository
-  sessions    show each session that start opened, its issue's state and its process
-  start       open a plan or execute session for each issue, or for the issues a pull request closes
-  status      show which open issues are executing, ready or blocked
+  approve       approve the plan that each named issue's plan session showed last, or every plan session's plan with --all
+  completion    Generate the autocompletion script for the specified shell
+  continue      open an execute session for each plan session whose plan is saved, or for every one with --all
+  doctor        check the tools that bot-sessions needs, and how to fix them
+  end           close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees
+  help          Help about any command
+  issue         draft and file issues
+  merge         squash-merge each pull request, or the open pull request that closes each issue
+  opt-in        write the hooks that give every Claude session in this repository the rules and the guard
+  prune         close the sessions of closed issues and remove their worktrees
+  rules         print one part of the shared rules, filled in for the current repository
+  sessions      show each session that start opened, its issue's state and its process
+  start         open a plan or execute session for each issue, or for the issues a pull request closes
+  status        show which open issues are executing, ready or blocked
 
 Flags:
   -C DIR          run as if bot-sessions started in DIR
