@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -364,7 +365,7 @@ func TestDashCApproveThenContinue(t *testing.T) {
 			if got := planFiles(t, dir); got != tt.files {
 				t.Errorf("plan files = %q, want %q", got, tt.files)
 			}
-			if alive := processAlive(pids[14], time.Time{}); alive != tt.edit {
+			if alive := runner.Alive(pids[14], time.Time{}); alive != tt.edit {
 				t.Errorf("plan session running = %v, want %v", alive, tt.edit)
 			}
 		})

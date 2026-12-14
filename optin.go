@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
@@ -41,9 +42,9 @@ func runOptIn(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if changed {
-		fmt.Fprintf(stdout, "wrote %s; review and commit it\n", claudeSettingsFile)
+		fmt.Fprintf(stdout, "wrote %s; review and commit it\n", claude.SettingsFile)
 	} else {
-		fmt.Fprintf(stdout, "%s already holds the current hooks; nothing changed\n", claudeSettingsFile)
+		fmt.Fprintf(stdout, "%s already holds the current hooks; nothing changed\n", claude.SettingsFile)
 	}
 	return 0
 }
@@ -51,12 +52,12 @@ func runOptIn(args []string, stdout, stderr io.Writer) int {
 // writeOptIn adds the opt-in hooks to root's .claude/settings.json. It
 // never stages the file, because the maintainer reviews it first.
 func writeOptIn(root string) (changed bool, err error) {
-	path := filepath.Join(root, filepath.FromSlash(claudeSettingsFile))
+	path := filepath.Join(root, filepath.FromSlash(claude.SettingsFile))
 	old, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
-	data, changed, err := mergeClaudeSettings(old)
+	data, changed, err := claude.MergeProjectSettings(old, optInHooks(), isManagedHandler)
 	if err != nil || !changed {
 		return false, err
 	}

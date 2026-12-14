@@ -2,7 +2,6 @@ package guard
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +15,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
@@ -35,14 +35,6 @@ const ModeEnv = "BOT_SESSIONS_MODE"
 // tries to file an issue.
 const denyCreate = `Only a session that bot-sessions issue draft opens can file an issue. Run bot-sessions issue draft "<the finding>", or bot-sessions issue draft --file <path>, and keep working.`
 
-type guardInput struct {
-	HookEventName string          `json:"hook_event_name"`
-	ToolName      string          `json:"tool_name"`
-	ToolInput     json.RawMessage `json:"tool_input"`
-	Command       string          `json:"command"`
-	Cwd           string          `json:"cwd"`
-}
-
 // Run makes Claude Code ask before a shell command writes to GitHub,
 // and shows the full text that each write sends. The permission prompt is
 // the only approval. A skill's shell command can't ask, so guard blocks it.
@@ -51,19 +43,14 @@ type guardInput struct {
 //
 // Run reads the hook input from stdin and returns the exit code.
 func Run(stdin io.Reader, stdout, stderr io.Writer) int {
-	var in guardInput
-	data, err := io.ReadAll(stdin)
-	if err == nil {
-		err = json.Unmarshal(data, &in)
-	}
+	in, err := claude.ReadToolUse(stdin)
 	if err != nil {
 		return guardAsk(in, fmt.Sprintf("bot-sessions guard couldn't read the hook input (%v), so it asks for every command.", err), stdout, stderr)
 	}
-	command, ok := in.command()
-	if !ok {
-		return guardAsk(in, "bot-sessions guard found no command in the tool input, so it asks.\n\nTool input:\n"+string(in.ToolInput), stdout, stderr)
+	if !in.HasCommand {
+		return guardAsk(in, "bot-sessions guard found no command in the tool input, so it asks.\n\nTool input:\n"+in.ToolInput, stdout, stderr)
 	}
-	reason, creates := guardReason(command, in.ToolName == "PowerShell", in.Cwd)
+	reason, creates := guardReason(in.Command, in.Tool == "PowerShell", in.Cwd)
 	if creates && os.Getenv(ModeEnv) != "draft" {
 		return guardDeny(in, denyCreate, stdout, stderr)
 	}
@@ -75,48 +62,23 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 
 // guardDeny writes a deny as the hook's output. A skill's shell command is
 // blocked with the same reason.
-func guardDeny(in guardInput, reason string, stdout, stderr io.Writer) int {
-	if in.HookEventName == "PreSkillShellCommand" {
+func guardDeny(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
+	if in.FromSkill() {
 		fmt.Fprintln(stderr, "bot-sessions guard blocked this command. "+reason)
-		return 2
+		return claude.BlockStatus
 	}
-	json.NewEncoder(stdout).Encode(map[string]any{
-		"hookSpecificOutput": map[string]string{
-			"hookEventName":            "PreToolUse",
-			"permissionDecision":       "deny",
-			"permissionDecisionReason": reason,
-		},
-	})
+	claude.WriteDecision(stdout, "deny", reason)
 	return 0
-}
-
-func (in guardInput) command() (string, bool) {
-	var ti struct {
-		Command *string `json:"command"`
-	}
-	if len(in.ToolInput) > 0 && json.Unmarshal(in.ToolInput, &ti) == nil && ti.Command != nil {
-		return *ti.Command, true
-	}
-	if in.Command != "" {
-		return in.Command, true
-	}
-	return "", false
 }
 
 // guardAsk writes an ask as the hook's output. A skill's shell command
 // is blocked instead.
-func guardAsk(in guardInput, reason string, stdout, stderr io.Writer) int {
-	if in.HookEventName == "PreSkillShellCommand" {
+func guardAsk(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
+	if in.FromSkill() {
 		fmt.Fprintln(stderr, "A skill's shell command can't ask for approval, so bot-sessions guard blocked it. Run the command in the Bash or PowerShell tool instead.\n\n"+reason)
-		return 2
+		return claude.BlockStatus
 	}
-	json.NewEncoder(stdout).Encode(map[string]any{
-		"hookSpecificOutput": map[string]string{
-			"hookEventName":            "PreToolUse",
-			"permissionDecision":       "ask",
-			"permissionDecisionReason": reason,
-		},
-	})
+	claude.WriteDecision(stdout, "ask", reason)
 	return 0
 }
 

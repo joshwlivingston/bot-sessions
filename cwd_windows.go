@@ -4,6 +4,8 @@ import (
 	"os"
 	"syscall"
 	"unsafe"
+
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 const (
@@ -15,6 +17,7 @@ const (
 )
 
 var (
+	kernel32                      = syscall.NewLazyDLL("kernel32.dll")
 	ntdll                         = syscall.NewLazyDLL("ntdll.dll")
 	procNtQueryInformationProcess = ntdll.NewProc("NtQueryInformationProcess")
 	procReadProcessMemory         = kernel32.NewProc("ReadProcessMemory")
@@ -37,12 +40,13 @@ type pebLayout struct {
 // processes those two started. Closing the session ends those.
 func otherProcesses(rec sessionRecord) []process {
 	skip := map[int]bool{os.Getpid(): true}
+	r := newRunner()
 	for _, pid := range []int{rec.WrapperPID, rec.ClaudePID} {
-		if !processAlive(pid, rec.Started) {
+		if !r.Running(pid, rec.Started) {
 			continue
 		}
 		skip[pid] = true
-		for c := range descendants(pid) {
+		for c := range runner.Descendants(pid) {
 			skip[c] = true
 		}
 	}

@@ -2,8 +2,5 @@
 
 package main
 
-import "errors"
-
-func interruptConsole(pid int) error {
-	return errors.New("console interrupts exist only on Windows")
-}
+// interrupt is nil, because only Windows ends a session with Ctrl+C.
+var interrupt func(pid int) error

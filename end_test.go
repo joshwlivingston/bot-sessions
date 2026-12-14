@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 func runEndCode(t *testing.T, args ...string) (int, string, string) {
@@ -37,10 +39,10 @@ func TestEnd(t *testing.T) {
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if processAlive(ended, time.Time{}) {
+	if runner.Alive(ended, time.Time{}) {
 		t.Error("the session for 14 still runs")
 	}
-	if !processAlive(kept, time.Time{}) {
+	if !runner.Alive(kept, time.Time{}) {
 		t.Error("the session for 12 ended")
 	}
 	if _, err := os.Stat(worktreeOf(t, 12)); err != nil {
@@ -184,7 +186,7 @@ func TestEndEndsSessionInUnregisteredWorktree(t *testing.T) {
 	if code, _, stderr := runEndCode(t, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if processAlive(wrapper, time.Time{}) {
+	if runner.Alive(wrapper, time.Time{}) {
 		t.Error("the session still runs")
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
@@ -213,7 +215,7 @@ func TestEndKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
 	if want := "bot-sessions end: " + otherProgramError(wt, holder); code != 1 || stderr != want {
 		t.Errorf("held: exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
-	if !processAlive(wrapper, time.Time{}) {
+	if !runner.Alive(wrapper, time.Time{}) {
 		t.Error("held: the session was ended")
 	}
 	if _, err := os.Stat(filepath.Join(wt, ".git")); err != nil {

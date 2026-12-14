@@ -1,0 +1,37 @@
+// Package runner opens, finds and ends the terminal tabs and windows that
+// hold sessions. It is the only package that runs tmux, wt and taskkill.
+package runner
+
+import "time"
+
+// Runner opens, finds and ends sessions. Tests replace it with a fake.
+type Runner interface {
+	// Open opens one tab or window for each item in windows, in order, and
+	// calls opened after each one opens. attach is the command that shows
+	// windows that opened detached, or "" when none did. An error names the
+	// program that failed, as in "wt: exit status 1".
+	Open(windows []Window, opened func(i int)) (attach string, err error)
+	// Running reports whether a session's process runs.
+	Running(pid int, started time.Time) bool
+	// End ends a session's process and every process it started.
+	End(pid int, started time.Time) error
+}
+
+// Terminal runs sessions in Windows Terminal tabs on Windows and in tmux
+// windows elsewhere. Running and End act as the system that bot-sessions was
+// built for, whatever GOOS says.
+type Terminal struct {
+	// GOOS picks the program that opens windows.
+	GOOS string
+	// Interrupt sends Ctrl+C to a process's console on Windows. End sends
+	// it before it forces the process to end.
+	Interrupt func(pid int) error
+}
+
+func (Terminal) Running(pid int, started time.Time) bool {
+	return Alive(pid, started)
+}
+
+func (t Terminal) End(pid int, started time.Time) error {
+	return killTree(pid, started, t.Interrupt)
+}

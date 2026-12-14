@@ -15,6 +15,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 // tool is a program bot-sessions runs but doesn't ship.
@@ -156,7 +157,7 @@ var (
 )
 
 // toolCommand builds the command that runs a tool. git, gh, roborev and
-// Claude Code start through their adapters.
+// Claude Code start through their adapters, and tmux through internal/runner.
 func toolCommand(name string, args ...string) *exec.Cmd {
 	ctx := context.Background()
 	switch name {
@@ -168,6 +169,8 @@ func toolCommand(name string, args ...string) *exec.Cmd {
 		return roborev.Command(ctx, "", args...)
 	case claude.Program:
 		return claude.Command(ctx, args...)
+	case "tmux":
+		return runner.Tmux(ctx, args...)
 	}
 	return exec.Command(name, args...)
 }

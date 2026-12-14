@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -151,64 +150,30 @@ func sessionCommand(argv []string) *exec.Cmd {
 	return exec.Command(argv[0], argv[1:]...)
 }
 
-// withSessionSettings adds the session's settings right after argv[0]: the
-// guard hooks, one SessionStart hook per rules call, and in a build session
-// the review-gate Stop hook, which a review session runs with --branch. When
-// the repository's settings already run guard or a rules call, the session
-// leaves out its own, so each runs once. The wrapper adds
-// the settings, instead of claudeArgs, so the JSON skips the quoting that wt
-// and tmux do.
+// withSessionSettings adds the session's hooks to argv: guard, one
+// SessionStart hook per rules call, and in a build session the review-gate
+// Stop hook, which a review session runs with --branch. When the
+// repository's settings already run guard or a rules call, the session
+// leaves out its own, so each runs once. The wrapper adds the settings,
+// instead of claudeArgs, so the JSON skips the quoting that wt and tmux do.
 func withSessionSettings(argv []string, self, mode string, repoGuard bool, repoRules map[string]bool) []string {
 	program := fmt.Sprintf("%q", filepath.ToSlash(self))
-	guard, gate := program+" guard", ""
-	if repoGuard {
-		guard = ""
+	var h claude.Hooks
+	if !repoGuard {
+		h.Shell = program + " guard"
 	}
-	var rules []string
 	for _, call := range rulesCalls() {
 		if !repoRules[call] {
-			rules = append(rules, program+" "+call)
+			h.Start = append(h.Start, program+" "+call)
 		}
 	}
 	switch mode {
 	case "build":
-		gate = program + " review-gate"
+		h.Stop = program + " review-gate"
 	case "review":
-		gate = program + " review-gate --branch"
+		h.Stop = program + " review-gate --branch"
 	}
-	if guard == "" && len(rules) == 0 && gate == "" {
-		return argv
-	}
-	out := []string{argv[0], "--settings", sessionSettings(guard, rules, gate)}
-	return append(out, argv[1:]...)
-}
-
-// sessionSettings holds only hooks, which Claude Code merges into every
-// other settings level instead of replacing them. The guard hooks run
-// guardCommand, the SessionStart hooks run rulesCommands, and the Stop hook
-// runs gateCommand. Each is left out when it is empty.
-func sessionSettings(guardCommand string, rulesCommands []string, gateCommand string) string {
-	hooks := map[string]any{}
-	if guardCommand != "" {
-		hooks = managedSettings(guardCommand)["hooks"].(map[string]any)
-	}
-	if len(rulesCommands) > 0 {
-		hooks["SessionStart"] = rulesHooks(rulesCommands)
-	}
-	if gateCommand != "" {
-		hooks["Stop"] = []any{map[string]any{
-			"hooks": []any{map[string]any{"type": "command", "command": gateCommand}},
-		}}
-	}
-	settings := map[string]any{}
-	if len(hooks) > 0 {
-		settings["hooks"] = hooks
-	}
-	data, err := json.Marshal(settings)
-	if err != nil {
-		panic(err)
-	}
-	return string(data)
+	return claude.WithSettings(argv, h)
 }
 
 // register fills in the record that start wrote, or adds one when it is

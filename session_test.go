@@ -511,7 +511,7 @@ func TestPlanSessionAddsNoSettingsWhenRepositoryRunsEveryHook(t *testing.T) {
 }
 
 func TestSessionSettingsHoldOnlyHooks(t *testing.T) {
-	got := sessionSettings("x guard", []string{"x rules tests"}, "x review-gate")
+	got := claude.WithSettings([]string{"claude"}, claude.Hooks{Shell: "x guard", Start: []string{"x rules tests"}, Stop: "x review-gate"})[2]
 	var settings map[string]map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(got), &settings); err != nil {
 		t.Fatal(err)
@@ -594,7 +594,7 @@ func canSetManaged(t *testing.T) bool {
 }
 
 // runClaudeWithGate sets a Stop hook and an env value at each settings
-// level, runs Claude Code with sessionSettings, and returns the sorted lines
+// level, runs Claude Code with the session's hooks, and returns the sorted lines
 // that the hooks wrote.
 func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	t.Helper()
@@ -632,7 +632,8 @@ func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	// own timeout panics past it.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", sessionSettings(markCommand("guard"), nil, markCommand("gate")))
+	argv := claude.WithSettings([]string{"claude", "-p", "Reply with ok.", "--model", "haiku"}, claude.Hooks{Shell: markCommand("guard"), Stop: markCommand("gate")})
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = repo
 	// An npm shim's node child can outlive the kill and hold the pipes open.
 	cmd.WaitDelay = 10 * time.Second
