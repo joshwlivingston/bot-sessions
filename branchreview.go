@@ -1,16 +1,18 @@
 package main
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
 )
 
@@ -92,21 +94,7 @@ var (
 	}
 	// enqueueRun queues prompt as a roborev task labeled label, from dir, and
 	// returns the job's id.
-	enqueueRun = func(dir, prompt, label string) (int, error) {
-		cmd := exec.Command("roborev", "run", "--json", "--label", label)
-		cmd.Dir = dir
-		cmd.Stdin = strings.NewReader(prompt)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if errors.Is(err, exec.ErrNotFound) {
-			return 0, errors.New("roborev is not installed or not on PATH")
-		}
-		if err != nil {
-			return 0, fmt.Errorf("roborev run: %v: %s", err, strings.TrimSpace(stderr.String()))
-		}
-		return parseRunReceipt(out)
-	}
+	enqueueRun = roborev.Enqueue
 )
 
 // parseBranchPRs reads gh pr list's output. It keeps the pull requests whose
@@ -147,25 +135,6 @@ func parseBranchPRs(out []byte, nwo, headOwner string) ([]branchPR, error) {
 	return prs, nil
 }
 
-// parseRunReceipt reads the job id from roborev run --json.
-func parseRunReceipt(out []byte) (int, error) {
-	var receipt struct {
-		JobID   int    `json:"job_id"`
-		Skipped bool   `json:"skipped"`
-		Reason  string `json:"reason"`
-	}
-	if err := json.Unmarshal(out, &receipt); err != nil {
-		return 0, fmt.Errorf("reading the roborev run output: %v", err)
-	}
-	if receipt.Skipped {
-		return 0, fmt.Errorf("roborev skipped the review: %s", receipt.Reason)
-	}
-	if receipt.JobID == 0 {
-		return 0, errors.New("the roborev run output names no job")
-	}
-	return receipt.JobID, nil
-}
-
 // ghJSON runs a gh command against the upstream remote's repository and
 // reads its JSON output into v.
 func ghJSON(root, remote string, v any, args ...string) error {
@@ -173,17 +142,16 @@ func ghJSON(root, remote string, v any, args ...string) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("gh", args...)
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "GH_REPO="+repo)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return errors.New("gh is not installed or not on PATH")
+	out, err := gh.Output(root, []string{"GH_REPO=" + repo}, args...)
+	if errors.Is(err, gh.ErrNotInstalled) {
+		return err
+	}
+	var ge *gh.Error
+	if errors.As(err, &ge) {
+		return fmt.Errorf("gh %s %s: %v: %s", args[0], args[1], ge.Err, ge.Stderr)
 	}
 	if err != nil {
-		return fmt.Errorf("gh %s %s: %v: %s", args[0], args[1], err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("gh %s %s: %v", args[0], args[1], err)
 	}
 	if err := json.Unmarshal(out, v); err != nil {
 		return fmt.Errorf("reading the gh %s %s output: %v", args[0], args[1], err)
@@ -209,37 +177,37 @@ func reviewBranch(stdout io.Writer) error {
 		return err
 	}
 	// Session records name the worktree's top folder.
-	top, err := gitOutput(wd, "rev-parse", "--show-toplevel")
+	top, err := git.Output(wd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return fmt.Errorf("git rev-parse --show-toplevel: %v", err)
 	}
 	dir := filepath.FromSlash(top)
-	branch, err := gitOutput(dir, "symbolic-ref", "-q", "--short", "HEAD")
+	branch, err := git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
 		return errors.New("HEAD is detached; check out the issue's branch, because roborev files each review under a branch")
 	}
-	status, err := gitOutput(dir, "status", "--porcelain")
+	status, err := git.Output(dir, "status", "--porcelain")
 	if err != nil {
 		return fmt.Errorf("git status: %v", err)
 	}
 	if status != "" {
 		return errors.New("the worktree has uncommitted changes; commit each fix first, because the review covers commits only")
 	}
-	worktrees, err := worktreePaths()
+	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return err
 	}
 	root := filepath.FromSlash(worktrees[0])
 	remote := upstreamRemote(dir)
-	if out, err := exec.Command("git", "-C", dir, "fetch", "-q", remote).CombinedOutput(); err != nil {
+	if out, err := git.Command(context.Background(), dir, "fetch", "-q", remote).CombinedOutput(); err != nil {
 		return fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
 	base := remote + "/" + defaultBranch(dir)
-	head, err := gitOutput(dir, "rev-parse", "HEAD")
+	head, err := git.Output(dir, "rev-parse", "HEAD")
 	if err != nil {
 		return fmt.Errorf("git rev-parse HEAD: %v", err)
 	}
-	diff, err := gitOutput(dir, "diff", base+"...HEAD")
+	diff, err := git.Output(dir, "diff", base+"...HEAD")
 	if err != nil {
 		return fmt.Errorf("git diff %s...HEAD: %v", base, err)
 	}

@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 )
 
@@ -83,47 +85,47 @@ func TestStatusBuildSessions(t *testing.T) {
 		want  string
 	}{
 		{"build prompt", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(root), userMessage(root, "build 9"))
+			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "build 9"))
 		}, "session"},
 		{"execute prompt", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(root), userMessage(root, "execute 9"))
+			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "execute 9"))
 		}, "unplanned"},
 		{"plan prompt", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(root), userMessage(root, "plan 9"))
+			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "plan 9"))
 		}, "unplanned"},
 		{"meta message first", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(root), meta, userMessage(root, []any{map[string]any{"type": "text", "text": "build 9"}}))
+			writeTranscript(t, p, claude.ProjectSlug(root), meta, userMessage(root, []any{map[string]any{"type": "text", "text": "build 9"}}))
 		}, "session"},
 		{"other repository", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(root)+"-other", userMessage(root+"-other", "build 9"))
+			writeTranscript(t, p, claude.ProjectSlug(root)+"-other", userMessage(root+"-other", "build 9"))
 		}, "unplanned"},
 		{"worktree", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(wt), userMessage(wt, "build 9"))
+			writeTranscript(t, p, claude.ProjectSlug(wt), userMessage(wt, "build 9"))
 		}, "session"},
 		{"worktree outside the main folder", func(t *testing.T, p, root, wt string) {
-			git(t, root, "worktree", "add", "-q", filepath.Join(t.TempDir(), "outside"))
-			worktrees, err := worktreePaths()
+			mustGit(t, root, "worktree", "add", "-q", filepath.Join(t.TempDir(), "outside"))
+			worktrees, err := git.WorktreePaths("")
 			if err != nil || len(worktrees) != 3 {
-				t.Fatalf("worktreePaths() = %v, %v", worktrees, err)
+				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 			}
 			for _, w := range worktrees {
 				if strings.HasSuffix(w, "/outside") {
-					writeTranscript(t, p, projectSlug(w), userMessage(w, "build 9"))
+					writeTranscript(t, p, claude.ProjectSlug(w), userMessage(w, "build 9"))
 				}
 			}
 		}, "session"},
 		{"other prompt", func(t *testing.T, p, root, wt string) {
-			writeTranscript(t, p, projectSlug(root), userMessage(root, "go 9"))
+			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "go 9"))
 		}, "unplanned"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
-			git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
-			git(t, dir, "worktree", "add", "-q", filepath.Join(dir, "wt"))
-			worktrees, err := worktreePaths()
+			mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
+			mustGit(t, dir, "worktree", "add", "-q", filepath.Join(dir, "wt"))
+			worktrees, err := git.WorktreePaths("")
 			if err != nil || len(worktrees) != 2 {
-				t.Fatalf("worktreePaths() = %v, %v", worktrees, err)
+				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 			}
 			setRepo(t, []ghIssue{issue(9)}, nil)
 			projects := t.TempDir()
@@ -1650,7 +1652,7 @@ func TestStatusReportsSignedOutGh(t *testing.T) {
 
 func TestStatusReadsUpstreamRepository(t *testing.T) {
 	dir := newRepo(t)
-	git(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
+	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
 	setPages(t, repoPage(t, issue(1)))
 	var remotes []string
 	inner := fetchRepo

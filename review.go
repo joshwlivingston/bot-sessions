@@ -1,15 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -163,7 +164,7 @@ func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout
 	if !registered {
 		return fmt.Errorf("%s exists, but git doesn't list it as a worktree; remove it or run %s", dir, selfCommand("prune"))
 	}
-	branch, err := gitOutput(dir, "symbolic-ref", "-q", "--short", "HEAD")
+	branch, err := git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
 		return fmt.Errorf("#%d has no branch: %s is detached", issue, dir)
 	}
@@ -233,37 +234,29 @@ func restoreWorktree(root string, issue, pr int, head prHead, dir string) error 
 		return fmt.Errorf("PR #%d's branch is in %s, and the push remote %s is %s", pr, head.repo, push, pushRepo)
 	}
 	tracking := "refs/remotes/" + push + "/" + head.branch
-	if out, err := exec.Command("git", "-C", root, "fetch", "-q", push, "+refs/heads/"+head.branch+":"+tracking).CombinedOutput(); err != nil {
+	if out, err := git.Command(context.Background(), root, "fetch", "-q", push, "+refs/heads/"+head.branch+":"+tracking).CombinedOutput(); err != nil {
 		return fmt.Errorf("git fetch %s %s: %v: %s", push, head.branch, err, strings.TrimSpace(string(out)))
 	}
 	if err := ensureIgnored(root, worktreesFolder, io.Discard); err != nil {
 		return err
 	}
 	upstream := push + "/" + head.branch
-	local, err := gitOutput(root, "rev-parse", "--verify", "-q", "refs/heads/"+head.branch)
+	local, err := git.Output(root, "rev-parse", "--verify", "-q", "refs/heads/"+head.branch)
 	if err != nil {
-		return runGit(root, "worktree", "add", "-q", "--track", "-b", head.branch, dir, tracking)
+		return git.Run(root, "worktree", "add", "-q", "--track", "-b", head.branch, dir, tracking)
 	}
 	// The review checks the pull request's newest commit, so the local
 	// branch must lead to it.
-	if err := exec.Command("git", "-C", root, "merge-base", "--is-ancestor", local, tracking).Run(); err != nil {
+	if err := git.Command(context.Background(), root, "merge-base", "--is-ancestor", local, tracking).Run(); err != nil {
 		return fmt.Errorf("the local branch %s has commits that %s lacks; push or remove them first", head.branch, upstream)
 	}
 	// Git refuses a branch that another worktree has checked out, before it
 	// changes anything.
-	if err := runGit(root, "worktree", "add", "-q", dir, head.branch); err != nil {
+	if err := git.Run(root, "worktree", "add", "-q", dir, head.branch); err != nil {
 		return err
 	}
-	if err := runGit(dir, "merge", "-q", "--ff-only", tracking); err != nil {
+	if err := git.Run(dir, "merge", "-q", "--ff-only", tracking); err != nil {
 		return err
 	}
-	return runGit(dir, "branch", "-q", "--set-upstream-to="+upstream)
-}
-
-// runGit runs git in dir, and returns an error that quotes git's output.
-func runGit(dir string, args ...string) error {
-	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
-		return fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return git.Run(dir, "branch", "-q", "--set-upstream-to="+upstream)
 }

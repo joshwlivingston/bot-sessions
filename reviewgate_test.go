@@ -13,10 +13,10 @@ import (
 func gateRepo(t *testing.T, branch string) string {
 	t.Helper()
 	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
-	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
+	mustGit(t, dir, "init", "-q", "-b", "main")
+	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
 	if branch != "main" {
-		git(t, dir, "checkout", "-q", "-b", branch)
+		mustGit(t, dir, "checkout", "-q", "-b", branch)
 	}
 	return dir
 }
@@ -74,7 +74,7 @@ func TestReviewGateAllows(t *testing.T) {
 	closed := `[{"id":6,"status":"done","closed":true},{"id":3,"status":"failed","closed":true}]`
 	open := `[{"id":5,"status":"done","closed":false}]`
 	detached := gateRepo(t, "main")
-	git(t, detached, "checkout", "-q", "--detach")
+	mustGit(t, detached, "checkout", "-q", "--detach")
 	for _, tc := range []struct{ name, dir, jobs string }{
 		{"every job closed", gateRepo(t, "feat/x"), closed},
 		{"no jobs", gateRepo(t, "feat/x"), `[]`},
@@ -103,12 +103,12 @@ func TestReviewGateAllowsWhenRoborevFails(t *testing.T) {
 
 func TestReviewGateUsesOriginDefaultBranch(t *testing.T) {
 	dir := gateRepo(t, "trunk")
-	git(t, dir, "update-ref", "refs/remotes/origin/trunk", "HEAD")
-	git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	mustGit(t, dir, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+	mustGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
 	if stdout, _ := runGate(t, dir, `[{"id":5,"status":"done","closed":false}]`); stdout != "" {
 		t.Errorf("stdout = %q, want empty on origin's default branch", stdout)
 	}
-	git(t, dir, "checkout", "-q", "main")
+	mustGit(t, dir, "checkout", "-q", "main")
 	if stdout, _ := runGate(t, dir, `[{"id":5,"status":"done","closed":false}]`); !strings.Contains(stdout, `"block"`) {
 		t.Errorf("stdout = %q, want a block on main when origin's default is trunk", stdout)
 	}
@@ -116,15 +116,15 @@ func TestReviewGateUsesOriginDefaultBranch(t *testing.T) {
 
 func TestReviewGateUsesUpstreamDefaultBranch(t *testing.T) {
 	dir := gateRepo(t, "trunk")
-	git(t, dir, "remote", "add", "upstream", "https://github.com/o/r.git")
-	git(t, dir, "update-ref", "refs/remotes/upstream/trunk", "HEAD")
-	git(t, dir, "symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/trunk")
-	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
-	git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/r.git")
+	mustGit(t, dir, "update-ref", "refs/remotes/upstream/trunk", "HEAD")
+	mustGit(t, dir, "symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/trunk")
+	mustGit(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	mustGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	if stdout, _ := runGate(t, dir, `[{"id":5,"status":"done","closed":false}]`); stdout != "" {
 		t.Errorf("stdout = %q, want empty on upstream's default branch", stdout)
 	}
-	git(t, dir, "checkout", "-q", "-b", "feat/x")
+	mustGit(t, dir, "checkout", "-q", "-b", "feat/x")
 	if stdout, _ := runGate(t, dir, `[{"id":5,"status":"done","closed":false}]`); !strings.Contains(stdout, `"block"`) {
 		t.Errorf("stdout = %q, want a block on a feature branch", stdout)
 	}
@@ -166,7 +166,7 @@ func TestReviewGateBranchBlocks(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := gateRepo(t, "feat/x")
-			head := strings.TrimSpace(git(t, dir, "rev-parse", "HEAD"))
+			head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 			if tc.name == "dirty" {
 				writeFile(t, dir+"/a.txt", "a\n")
 			}
@@ -188,7 +188,7 @@ func TestReviewGateBranchBlocks(t *testing.T) {
 
 func TestReviewGateBranchAllowsClosedReviewOfHead(t *testing.T) {
 	dir := gateRepo(t, "feat/x")
-	head := strings.TrimSpace(git(t, dir, "rev-parse", "HEAD"))
+	head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 	jobs := `[{"id":5,"status":"done","closed":true,"git_ref":"branch-review:` + head + `"},{"id":4,"status":"done","closed":true}]`
 	if stdout, stderr := runGate(t, dir, jobs, "--branch"); stdout != "" || stderr != "" {
 		t.Errorf("stdout = %q, stderr = %q, want both empty", stdout, stderr)

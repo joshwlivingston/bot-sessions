@@ -24,6 +24,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/transcript"
 	"github.com/spf13/cobra"
@@ -361,21 +364,6 @@ func wrapRows(lines []string, width int) []string {
 	return rows
 }
 
-// now lets tests fix the clock.
-var now = time.Now
-
-// sleep waits for d and reports false if ctx ends first. Tests replace it.
-var sleep = func(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
-
 // watchStatus redraws the view every interval until ctx ends. After a failed
 // refresh, the last view stays on screen with the error under it. When stdout
 // isn't a terminal, each view follows the one before it as plain text, and a
@@ -512,7 +500,7 @@ func refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 // status reads the repository's open issues and pull requests from GitHub
 // and its plan files from disk.
 func status(ctx context.Context) ([]*item, error) {
-	worktrees, err := worktreePaths()
+	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return nil, err
 	}
@@ -534,69 +522,6 @@ func status(ctx context.Context) ([]*item, error) {
 		return nil, err
 	}
 	return classify(repo, planSaved, sessions), nil
-}
-
-// worktreePaths lists the repository's worktrees, the main one first. The
-// main one holds the plan files and the config. In a bare repository, it is
-// the linked worktree on the branch that the bare HEAD names, and the bare
-// folder leaves the list, since it lacks a working tree.
-func worktreePaths() ([]string, error) {
-	out, err := exec.Command("git", "worktree", "list", "--porcelain").Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return nil, errors.New("git is not installed or not on PATH")
-	}
-	if err != nil {
-		return nil, errors.New("not inside a Git repository")
-	}
-	type entry struct {
-		path, branch string
-		bare         bool
-	}
-	var entries []entry
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimRight(line, "\r")
-		if p, ok := strings.CutPrefix(line, "worktree "); ok {
-			entries = append(entries, entry{path: p})
-			continue
-		}
-		if len(entries) == 0 {
-			continue
-		}
-		e := &entries[len(entries)-1]
-		if b, ok := strings.CutPrefix(line, "branch "); ok {
-			e.branch = b
-		} else if line == "bare" {
-			e.bare = true
-		}
-	}
-	if len(entries) == 0 {
-		return nil, errors.New("git worktree list printed no worktree")
-	}
-	if !entries[0].bare {
-		paths := make([]string, len(entries))
-		for i, e := range entries {
-			paths[i] = e.path
-		}
-		return paths, nil
-	}
-	head, err := exec.Command("git", "-C", entries[0].path, "symbolic-ref", "-q", "HEAD").Output()
-	if err != nil {
-		return nil, errors.New("bare repository: HEAD names no branch")
-	}
-	branch := strings.TrimSpace(string(head))
-	var main string
-	var others []string
-	for _, e := range entries[1:] {
-		if e.branch == branch && main == "" {
-			main = e.path
-		} else {
-			others = append(others, e.path)
-		}
-	}
-	if main == "" {
-		return nil, fmt.Errorf("bare repository: check out %s in a worktree to hold the plan files", strings.TrimPrefix(branch, "refs/heads/"))
-	}
-	return append([]string{main}, others...), nil
 }
 
 type issueRef struct {
@@ -716,7 +641,7 @@ var fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, 
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrNotFound) {
-		return nil, errors.New("gh is not installed or not on PATH")
+		return nil, gh.ErrNotInstalled
 	}
 	if err != nil {
 		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
@@ -751,27 +676,7 @@ func loadRepo(ctx context.Context, root, remote string) (repoData, error) {
 
 // claudeProjectsDir returns the folder where Claude Code keeps one folder of
 // session transcripts per working directory. Tests replace it.
-var claudeProjectsDir = func() string {
-	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		return filepath.Join(dir, "projects")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".claude", "projects")
-}
-
-// projectSlug is the name Claude Code gives the transcript folder of a
-// working directory.
-func projectSlug(dir string) string {
-	return strings.Map(func(r rune) rune {
-		if r < utf8.RuneSelf && isAlnum(byte(r)) {
-			return r
-		}
-		return '-'
-	}, dir)
-}
+var claudeProjectsDir = claude.ProjectsDir
 
 // buildSessions finds the issues for which a Claude Code session started
 // in one of the worktrees with the build prompt. A transcript that fails
@@ -793,7 +698,7 @@ func buildSessions(worktrees []string) (map[int]bool, error) {
 	// directory. Drive letters can differ in case.
 	slugs := map[string]bool{}
 	for _, w := range worktrees {
-		slugs[strings.ToLower(projectSlug(w))] = true
+		slugs[strings.ToLower(claude.ProjectSlug(w))] = true
 	}
 	sessions := map[int]bool{}
 	for _, d := range dirs {
@@ -1524,8 +1429,4 @@ func writeMarkdown(w io.Writer, items []*item, f statusFilter) {
 
 func pad(s string, width int) string {
 	return s + strings.Repeat(" ", width-utf8.RuneCountInString(s))
-}
-
-func isAlnum(c byte) bool {
-	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
 }

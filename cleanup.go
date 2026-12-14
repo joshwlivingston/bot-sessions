@@ -8,14 +8,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
-)
 
-// stdin is a variable so tests can answer the questions that cleanup asks.
-var stdin io.Reader = os.Stdin
+	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+)
 
 // newConfirm asks questions on w and reads answers from r. Only y or yes
 // counts as yes. readLine leaves the input after each answer unread, so the
@@ -127,11 +127,11 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		if err := checkUnused(rec); err != nil {
 			return false, err
 		}
-		args := []string{"-C", root, "worktree", "remove"}
+		args := []string{"worktree", "remove"}
 		if approved {
 			args = append(args, "--force")
 		}
-		if out, err := exec.Command("git", append(args, rec.Worktree)...).CombinedOutput(); err != nil {
+		if out, err := git.Command(context.Background(), root, append(args, rec.Worktree)...).CombinedOutput(); err != nil {
 			release(rec.Worktree)
 			return false, fmt.Errorf("git worktree remove %s: %v: %s", rec.Worktree, err, strings.TrimSpace(string(out)))
 		}
@@ -228,16 +228,11 @@ func checkUnused(rec sessionRecord) error {
 
 // worktreeRegistered reports whether git lists dir as a worktree of root.
 func worktreeRegistered(root, dir string) (bool, error) {
-	out, err := exec.Command("git", "-C", root, "worktree", "list", "--porcelain").Output()
+	paths, err := git.AllWorktreePaths(root)
 	if err != nil {
 		return false, fmt.Errorf("git worktree list in %s: %v", root, err)
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if path, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "worktree "); ok && samePath(path, dir) {
-			return true, nil
-		}
-	}
-	return false, nil
+	return slices.ContainsFunc(paths, func(p string) bool { return samePath(p, dir) }), nil
 }
 
 // dropRecord deletes the session record for worktree.
@@ -298,11 +293,11 @@ func release(worktree string) error {
 // unsavedWork describes the uncommitted files and the commits that no
 // remote branch holds, or returns "" when there are none.
 func unsavedWork(worktree string) (string, error) {
-	status, err := exec.Command("git", "-C", worktree, "status", "--porcelain").Output()
+	status, err := git.Command(context.Background(), worktree, "status", "--porcelain").Output()
 	if err != nil {
 		return "", fmt.Errorf("git status in %s: %v", worktree, err)
 	}
-	commits, err := exec.Command("git", "-C", worktree, "rev-list", "HEAD", "--not", "--remotes").Output()
+	commits, err := git.Command(context.Background(), worktree, "rev-list", "HEAD", "--not", "--remotes").Output()
 	if err != nil {
 		return "", fmt.Errorf("git rev-list in %s: %v", worktree, err)
 	}
@@ -328,15 +323,7 @@ const reviewWait = 5 * time.Minute
 var waitReviews = func(dir string, ids []int, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	args := []string{"wait", "--job"}
-	for _, id := range ids {
-		args = append(args, fmt.Sprint(id))
-	}
-	cmd := exec.CommandContext(ctx, "roborev", args...)
-	cmd.Dir = dir
-	// roborev wait also exits 1 on a FAIL verdict, so its status says
-	// nothing about whether the jobs finished.
-	cmd.Run()
+	roborev.Wait(ctx, dir, ids)
 }
 
 // worktreeReviews returns the ids of the queued or running roborev jobs

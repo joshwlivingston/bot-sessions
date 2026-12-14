@@ -2,11 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 // branchReviewRepo is a repository with an origin and the branch feat/x,
@@ -16,23 +20,22 @@ func branchReviewRepo(t *testing.T) (string, string) {
 	t.Helper()
 	dir := newRepo(t)
 	addOrigin(t, dir)
-	git(t, dir, "checkout", "-q", "-b", "feat/x")
+	mustGit(t, dir, "checkout", "-q", "-b", "feat/x")
 	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
 	commitAll(t, dir, "feat: add a")
 	setSessionsDir(t)
 	// Start records the path that git prints, which may differ from the
 	// temporary folder's short or linked form.
-	top := filepath.FromSlash(strings.TrimSpace(git(t, dir, "rev-parse", "--show-toplevel")))
-	return top, strings.TrimSpace(git(t, dir, "rev-parse", "HEAD"))
+	top := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
+	return top, strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 }
 
 type fakeBranchReview struct {
-	prs     []branchPR
-	issues  []int
-	prompt  string
-	label   string
-	dir     string
-	receipt string
+	prs    []branchPR
+	issues []int
+	prompt string
+	label  string
+	dir    string
 }
 
 func (f *fakeBranchReview) install(t *testing.T) {
@@ -53,12 +56,9 @@ func (f *fakeBranchReview) install(t *testing.T) {
 		}
 		return texts, nil
 	}
-	if f.receipt == "" {
-		f.receipt = `{"job_id":42,"git_ref":"x","status":"queued"}`
-	}
 	enqueueRun = func(dir, prompt, label string) (int, error) {
 		f.dir, f.prompt, f.label = dir, prompt, label
-		return parseRunReceipt([]byte(f.receipt))
+		return 42, nil
 	}
 }
 
@@ -148,12 +148,11 @@ func TestReviewBranchRefuses(t *testing.T) {
 		name    string
 		prepare func(t *testing.T, dir string)
 		prs     []branchPR
-		receipt string
 		want    string
 	}{
 		{
 			name:    "detached HEAD",
-			prepare: func(t *testing.T, dir string) { git(t, dir, "checkout", "-q", "--detach") },
+			prepare: func(t *testing.T, dir string) { mustGit(t, dir, "checkout", "-q", "--detach") },
 			want:    "bot-sessions review-branch: HEAD is detached; check out the issue's branch, because roborev files each review under a branch\n",
 		},
 		{
@@ -171,21 +170,9 @@ func TestReviewBranchRefuses(t *testing.T) {
 			want: "bot-sessions review-branch: feat/x is the head of several open pull requests: #30, #31\n",
 		},
 		{
-			name:    "receipt without a job",
-			prs:     []branchPR{{number: 30, issues: []int{12}}},
-			receipt: `{}`,
-			want:    "bot-sessions review-branch: the roborev run output names no job\n",
-		},
-		{
 			name: "pull request without issues",
 			prs:  []branchPR{{number: 30}},
 			want: "bot-sessions review-branch: PR #30 closes no issue in this repository; add Closes #N to its body\n",
-		},
-		{
-			name:    "skipped",
-			prs:     []branchPR{{number: 30, issues: []int{12}}},
-			receipt: `{"skipped":true,"reason":"branch feat/x is excluded"}`,
-			want:    "bot-sessions review-branch: roborev skipped the review: branch feat/x is excluded\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,12 +180,35 @@ func TestReviewBranchRefuses(t *testing.T) {
 			if tc.prepare != nil {
 				tc.prepare(t, dir)
 			}
-			f := &fakeBranchReview{prs: tc.prs, receipt: tc.receipt}
+			f := &fakeBranchReview{prs: tc.prs}
 			f.install(t)
 			code, stdout, stderr := runReviewBranchIn(t, dir)
 			if code != 1 || stdout != "" || !strings.HasSuffix(stderr, tc.want) {
 				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and a stderr ending %q", code, stdout, stderr, tc.want)
 			}
 		})
+	}
+}
+
+func TestGhJSONQuotesExitStatusAndStderr(t *testing.T) {
+	dir := newRepo(t)
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+	old := gh.Command
+	t.Cleanup(func() { gh.Command = old })
+	gh.Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "nosuchref")
+		cmd.Dir = dir
+		return cmd
+	}
+	var v []int
+	err := ghJSON(dir, "origin", &v, "pr", "list")
+	if want := "gh pr list: exit status 128: fatal: Needed a single revision"; err == nil || err.Error() != want {
+		t.Errorf("ghJSON = %v, want %q", err, want)
+	}
+	gh.Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "git", "-c", "x.y=[1]", "config", "x.y")
+	}
+	if err := ghJSON(dir, "origin", &v, "pr", "list"); err != nil || len(v) != 1 || v[0] != 1 {
+		t.Errorf("ghJSON on success = %v, %v, want [1]", v, err)
 	}
 }

@@ -2,13 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
 
-	"github.com/joshwlivingston/bot-sessions/internal/gitremote"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 // remoteGitHubRepo reads remote's URL in dir and returns the host that
@@ -16,7 +15,7 @@ import (
 // (git@host:o/n.git), ssh:// and http(s):// URLs. A local path or a URL
 // without an owner/name path gives an error.
 func remoteGitHubRepo(dir, remote string) (host, nwo string, err error) {
-	host, nwo, ssh, err := gitremote.Read(dir, remote)
+	host, nwo, ssh, err := git.ReadRemote(dir, remote)
 	if err != nil {
 		return "", "", err
 	}
@@ -57,17 +56,13 @@ func ghRepo(root, remote string) (host, repo string, err error) {
 }
 
 // ghAPI builds a gh api command that acts on the upstream remote's
-// repository. Without GH_REPO, gh picks a repository with its own rules,
-// which can pick the fork. gh api sends the request to its default host
-// unless --hostname names one, so a GitHub Enterprise upstream needs both.
+// repository.
 func ghAPI(ctx context.Context, root, remote string, args ...string) (*exec.Cmd, error) {
 	host, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, "gh", append([]string{"api", "--hostname", host}, args...)...)
-	cmd.Env = append(os.Environ(), "GH_REPO="+repo)
-	return cmd, nil
+	return gh.API(ctx, host, repo, args...), nil
 }
 
 // upstreamRemote is the remote whose repository holds the base branch,
@@ -90,17 +85,6 @@ func pushRemote(root string) string {
 }
 
 func hasRemote(root, name string) bool {
-	out, err := gitOutput(root, "remote")
+	out, err := git.Output(root, "remote")
 	return err == nil && slices.Contains(strings.Fields(out), name)
-}
-
-func repoRoot() (string, error) {
-	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return "", errors.New("git is not installed or not on PATH")
-	}
-	if err != nil {
-		return "", errors.New("not inside a Git repository")
-	}
-	return strings.TrimSpace(string(out)), nil
 }

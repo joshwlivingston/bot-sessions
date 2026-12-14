@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os/exec"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
 )
 
@@ -27,15 +28,7 @@ func newReviewGateCmd() *cobra.Command {
 
 // listReviews is a variable so tests can supply fixed job lists. args are
 // extra flags for roborev list.
-var listReviews = func(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("roborev", append([]string{"list", "--json", "--limit", "1000"}, args...)...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if ee, ok := err.(*exec.ExitError); ok {
-		err = fmt.Errorf("%v: %s", err, strings.TrimSpace(string(ee.Stderr)))
-	}
-	return out, err
-}
+var listReviews = roborev.List
 
 type reviewJob struct {
 	ID           int    `json:"id"`
@@ -61,7 +54,7 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: reading the hook input: %v\n", err)
 		return 0
 	}
-	branch, err := gitOutput(input.Cwd, "symbolic-ref", "-q", "--short", "HEAD")
+	branch, err := git.Output(input.Cwd, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
 		return 0 // detached HEAD
 	}
@@ -109,12 +102,12 @@ func gateReason(jobs []reviewJob) string {
 // branchGate reads HEAD and the worktree's status for branchGateReason. A
 // failure in git lets the turn end.
 func branchGate(dir string, jobs []reviewJob, stderr io.Writer) string {
-	head, err := gitOutput(dir, "rev-parse", "HEAD")
+	head, err := git.Output(dir, "rev-parse", "HEAD")
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: git rev-parse HEAD: %v\n", err)
 		return ""
 	}
-	status, err := gitOutput(dir, "status", "--porcelain")
+	status, err := git.Output(dir, "status", "--porcelain")
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: git status: %v\n", err)
 		return ""
@@ -178,13 +171,6 @@ func defaultBranch(dir string) string {
 		return b
 	}
 	return "main"
-}
-
-func gitOutput(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
 }
 
 // askOnFailure ends each branch gate line that asks for a new branch review.

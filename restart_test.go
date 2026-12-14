@@ -44,7 +44,7 @@ func TestRestartKeepsWorktreeBranchAndMode(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 	wt, wrapper, claude := runningSession(t, dir, 14, "plan", "feat/x")
 	commitAll(t, wt, "work")
-	head := git(t, wt, "rev-parse", "HEAD")
+	head := mustGit(t, wt, "rev-parse", "HEAD")
 	writeFile(t, filepath.Join(wt, "wip.txt"), "unsaved\n")
 	code, stdout, stderr := runRestartCode("14")
 	if code != 0 {
@@ -66,10 +66,10 @@ func TestRestartKeepsWorktreeBranchAndMode(t *testing.T) {
 	if got := recordedModes(t); got != "14 plan" {
 		t.Errorf("records = %q, want one plan session", got)
 	}
-	if got := git(t, wt, "symbolic-ref", "--short", "HEAD"); got != "feat/x\n" {
+	if got := mustGit(t, wt, "symbolic-ref", "--short", "HEAD"); got != "feat/x\n" {
 		t.Errorf("branch = %q, want feat/x", got)
 	}
-	if got := git(t, wt, "rev-parse", "HEAD"); got != head {
+	if got := mustGit(t, wt, "rev-parse", "HEAD"); got != head {
 		t.Errorf("HEAD = %q, want %q", got, head)
 	}
 	if got := readFile(t, filepath.Join(wt, "wip.txt")); got != "unsaved\n" {

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -45,7 +46,7 @@ func runRulesList(args []string, stdout, stderr io.Writer) int {
 	if !preflight("rules list", stderr) {
 		return 1
 	}
-	root, err := repoRoot()
+	root, err := git.Root("")
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules list: %v\n", err)
 		return 1
@@ -125,7 +126,7 @@ func runRulesExport(level string, args []string, stdout, stderr io.Writer) int {
 	root := ""
 	if level == "repo" {
 		var err error
-		if root, err = repoRoot(); err != nil {
+		if root, err = git.Root(""); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions rules export: %v\n", err)
 			return 1
 		}
@@ -211,7 +212,7 @@ func runRules(args []string, stdout, stderr io.Writer) int {
 	if !preflight("rules", stderr) {
 		return 1
 	}
-	root, err := repoRoot()
+	root, err := git.Root("")
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules: %v\n", err)
 		return 1
@@ -237,7 +238,7 @@ func runRulesAdded(args []string, stdout, stderr io.Writer) int {
 	if !preflight("rules added", stderr) {
 		return 1
 	}
-	root, err := repoRoot()
+	root, err := git.Root("")
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules added: %v\n", err)
 		return 1

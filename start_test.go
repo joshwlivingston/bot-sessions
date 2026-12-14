@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 // fakeStart makes start record each command instead of running it. Every
@@ -54,7 +56,7 @@ func runStartCode(args ...string) (int, string, string) {
 // The repository root becomes <root> so snapshots match on every machine.
 func formatArgvs(t *testing.T, argvs [][]string) string {
 	t.Helper()
-	root, err := repoRoot()
+	root, err := git.Root("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,8 +76,8 @@ func formatArgvs(t *testing.T, argvs [][]string) string {
 
 func commitAll(t *testing.T, dir, message string) {
 	t.Helper()
-	git(t, dir, "add", "-A")
-	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", message)
+	mustGit(t, dir, "add", "-A")
+	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", message)
 }
 
 // addOrigin commits everything in dir and pushes it to a new bare
@@ -83,11 +85,11 @@ func commitAll(t *testing.T, dir, message string) {
 func addOrigin(t *testing.T, dir string) string {
 	t.Helper()
 	origin := t.TempDir()
-	git(t, origin, "init", "-q", "--bare", "-b", "main")
+	mustGit(t, origin, "init", "-q", "--bare", "-b", "main")
 	commitAll(t, dir, "init")
-	git(t, dir, "remote", "add", "origin", origin)
-	git(t, dir, "push", "-q", "origin", "HEAD:refs/heads/main")
-	git(t, dir, "remote", "set-head", "origin", "main")
+	mustGit(t, dir, "remote", "add", "origin", origin)
+	mustGit(t, dir, "push", "-q", "origin", "HEAD:refs/heads/main")
+	mustGit(t, dir, "remote", "set-head", "origin", "main")
 	return origin
 }
 
@@ -422,7 +424,7 @@ func TestStartInFreshClone(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	root := strings.TrimSpace(git(t, dir, "rev-parse", "--show-toplevel"))
+	root := strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel"))
 	want := "created " + filepath.Join(filepath.FromSlash(root), "plans") + "\ncreated plans/.gitignore\ncreated .claude/worktrees/.gitignore\n"
 	if !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
@@ -438,7 +440,7 @@ func TestStartInFreshClone(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".gitignore")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("root .gitignore: err = %v, want it missing", err)
 	}
-	if got := git(t, dir, "status", "--porcelain"); got != "" {
+	if got := mustGit(t, dir, "status", "--porcelain"); got != "" {
 		t.Errorf("git status = %q, want a clean tree", got)
 	}
 
@@ -482,10 +484,10 @@ func newStartWorktree(t *testing.T) (string, string, *[][]string) {
 	dir := newRepo(t)
 	addOrigin(t, dir)
 	wt := filepath.Join(dir, "wt")
-	git(t, dir, "worktree", "add", "-q", wt)
-	worktrees, err := worktreePaths()
+	mustGit(t, dir, "worktree", "add", "-q", wt)
+	worktrees, err := git.WorktreePaths("")
 	if err != nil || len(worktrees) != 2 {
-		t.Fatalf("worktreePaths() = %v, %v", worktrees, err)
+		t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 	}
 	// fakeStart writes the hook under .git, which is a file in a linked worktree.
 	argvs := fakeStart(t, "windows")
@@ -503,43 +505,43 @@ func newBareLayout(t *testing.T) (string, string, *[][]string) {
 	origin := addOrigin(t, src)
 	argvs := fakeStart(t, "windows")
 	bare := filepath.Join(t.TempDir(), "repo.git")
-	git(t, src, "clone", "-q", "--bare", origin, bare)
-	git(t, bare, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	mustGit(t, src, "clone", "-q", "--bare", origin, bare)
+	mustGit(t, bare, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
 	writeRoborevHook(t, filepath.Join(bare, "hooks"))
 	mainWT := filepath.Join(filepath.Dir(bare), "main")
 	other := filepath.Join(filepath.Dir(bare), "other")
-	git(t, bare, "worktree", "add", "-q", mainWT, "main")
-	git(t, bare, "worktree", "add", "-q", "-b", "feature", other)
+	mustGit(t, bare, "worktree", "add", "-q", mainWT, "main")
+	mustGit(t, bare, "worktree", "add", "-q", "-b", "feature", other)
 	t.Chdir(other)
-	return strings.TrimSpace(git(t, mainWT, "rev-parse", "--show-toplevel")),
-		strings.TrimSpace(git(t, other, "rev-parse", "--show-toplevel")), argvs
+	return strings.TrimSpace(mustGit(t, mainWT, "rev-parse", "--show-toplevel")),
+		strings.TrimSpace(mustGit(t, other, "rev-parse", "--show-toplevel")), argvs
 }
 
 func TestWorktreePathsBareRepository(t *testing.T) {
 	mainWT, other, _ := newBareLayout(t)
-	got, err := worktreePaths()
+	got, err := git.WorktreePaths("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{mainWT, other}; !slices.Equal(got, want) {
-		t.Errorf("worktreePaths() = %q, want %q", got, want)
+		t.Errorf("git.WorktreePaths = %q, want %q", got, want)
 	}
 }
 
 func TestWorktreePathsBareRepositoryWithoutDefaultBranch(t *testing.T) {
 	mainWT, other, _ := newBareLayout(t)
-	git(t, other, "worktree", "remove", mainWT)
-	got, err := worktreePaths()
+	mustGit(t, other, "worktree", "remove", mainWT)
+	got, err := git.WorktreePaths("")
 	if want := "bare repository: check out main in a worktree to hold the plan files"; err == nil || err.Error() != want {
-		t.Errorf("worktreePaths() = %q, %v, want error %q", got, err, want)
+		t.Errorf("git.WorktreePaths = %q, %v, want error %q", got, err, want)
 	}
 }
 
 func TestFreshBaseEmptyRemote(t *testing.T) {
 	dir := newRepo(t)
 	origin := t.TempDir()
-	git(t, origin, "init", "-q", "--bare", "-b", "main")
-	git(t, dir, "remote", "add", "origin", origin)
+	mustGit(t, origin, "init", "-q", "--bare", "-b", "main")
+	mustGit(t, dir, "remote", "add", "origin", origin)
 	_, err := freshBase(dir, "origin")
 	want := "origin has no commits; push the first commit to origin before you start a session"
 	if err == nil || err.Error() != want {
@@ -553,18 +555,18 @@ func TestFreshBaseEmptyRemote(t *testing.T) {
 func TestFreshBaseRemoteWithoutMainOrHead(t *testing.T) {
 	dir := newRepo(t)
 	origin := t.TempDir()
-	git(t, origin, "init", "-q", "--bare", "-b", "main")
+	mustGit(t, origin, "init", "-q", "--bare", "-b", "main")
 	commitAll(t, dir, "init")
-	git(t, dir, "remote", "add", "origin", origin)
-	git(t, dir, "push", "-q", "origin", "HEAD:refs/heads/dev", "HEAD:refs/heads/feature")
+	mustGit(t, dir, "remote", "add", "origin", origin)
+	mustGit(t, dir, "push", "-q", "origin", "HEAD:refs/heads/dev", "HEAD:refs/heads/feature")
 	_, err := freshBase(dir, "origin")
 	want := "origin has neither a default branch nor a main branch; its branches are dev, feature; run: git remote set-head origin <branch>"
 	if err == nil || err.Error() != want {
 		t.Fatalf("freshBase() error = %v, want %q", err, want)
 	}
-	git(t, dir, "remote", "set-head", "origin", "dev")
+	mustGit(t, dir, "remote", "set-head", "origin", "dev")
 	base, err := freshBase(dir, "origin")
-	if want := strings.TrimSpace(git(t, dir, "rev-parse", "HEAD")); err != nil || base != want {
+	if want := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD")); err != nil || base != want {
 		t.Errorf("after set-head, freshBase() = %q, %v, want %q", base, err, want)
 	}
 }
@@ -579,7 +581,7 @@ func TestStartBareRepositoryCreatesPlanFolder(t *testing.T) {
 	if want := "created " + filepath.Join(mainWT, "plans") + "\ncreated plans/.gitignore\n"; !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
 	}
-	git(t, mainWT, "check-ignore", "-q", "plans/.gitignore")
+	mustGit(t, mainWT, "check-ignore", "-q", "plans/.gitignore")
 	if _, err := os.Stat(filepath.Join(other, "plans")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("plans in the other worktree: err = %v, want it missing", err)
 	}
@@ -631,7 +633,7 @@ func TestStartFromWorktreeCreatesPlanFolderInMain(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(mainWT, "plans")); err != nil || !info.IsDir() {
 		t.Errorf("plans is not a folder in the main worktree: %v", err)
 	}
-	git(t, mainWT, "check-ignore", "-q", "plans/.gitignore")
+	mustGit(t, mainWT, "check-ignore", "-q", "plans/.gitignore")
 	for _, name := range []string{"plans", ".gitignore"} {
 		if _, err := os.Stat(filepath.Join(wt, name)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s in the linked worktree: err = %v, want it missing", name, err)
@@ -681,7 +683,7 @@ func TestStartKeepsTrackedGitignoreThatIgnoresPlans(t *testing.T) {
 		t.Errorf("plans/.gitignore = %q, want it as it was", got)
 	}
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
-	if got := git(t, dir, "status", "--porcelain"); got != "" {
+	if got := mustGit(t, dir, "status", "--porcelain"); got != "" {
 		t.Errorf("git status = %q, want a clean tree", got)
 	}
 }

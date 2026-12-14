@@ -49,7 +49,7 @@ func assertGolden(t *testing.T, name, got string) {
 	}
 }
 
-func git(t *testing.T, dir string, args ...string) {
+func mustGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
@@ -69,10 +69,10 @@ func writeFile(t *testing.T, path, data string) {
 func branchRepo(t *testing.T, branch string) string {
 	t.Helper()
 	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
-	git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
+	mustGit(t, dir, "init", "-q", "-b", "main")
+	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
 	if branch != "main" {
-		git(t, dir, "checkout", "-q", "-b", branch)
+		mustGit(t, dir, "checkout", "-q", "-b", branch)
 	}
 	return dir
 }
@@ -339,8 +339,8 @@ func TestGuardPromptText(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := branchRepo(t, "feat/x")
-	git(t, repo, "remote", "add", "origin", "https://example.com/o/r.git")
-	git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "feat: add x")
+	mustGit(t, repo, "remote", "add", "origin", "https://example.com/o/r.git")
+	mustGit(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "feat: add x")
 	for _, tc := range []struct{ name, tool, command, cwd string }{
 		{"issue-create-body-file", "Bash", `gh issue create --title "Fix the thing" --label bug -l docs --body-file body.md`, dir},
 		{"pr-create-body", "PowerShell", `gh pr create --title 'feat: x' --body "One.` + "`n" + `Two."`, dir},
@@ -377,7 +377,7 @@ func TestGuardPromptText(t *testing.T) {
 func TestGuardBotSessionsDashC(t *testing.T) {
 	t.Setenv("GH_REPO", "")
 	repo := branchRepo(t, "main")
-	git(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
 	writeFile(t, filepath.Join(repo, "body.md"), "Body from the repository.\n")
 	other := t.TempDir()
 	writeFile(t, filepath.Join(other, "body.md"), "Body from the other folder.\n")
@@ -424,17 +424,17 @@ func TestGuardBotSessionsDashC(t *testing.T) {
 
 func TestGuardPushPromptNamesForkRemote(t *testing.T) {
 	repo := branchRepo(t, "feat/x")
-	git(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
-	git(t, repo, "remote", "add", "fork", "https://github.com/me/r.git")
-	git(t, repo, "config", "branch.feat/x.remote", "origin")
-	git(t, repo, "config", "remote.pushDefault", "fork")
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	mustGit(t, repo, "remote", "add", "fork", "https://github.com/me/r.git")
+	mustGit(t, repo, "config", "branch.feat/x.remote", "origin")
+	mustGit(t, repo, "config", "remote.pushDefault", "fork")
 	for _, command := range []string{"git push", "git push -u fork feat/x"} {
 		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo))
 		if reason := askReason(t, stdout); !strings.Contains(reason, "Remote: fork (me/r)\n") {
 			t.Errorf("%s: reason = %q, want Remote: fork (me/r)", command, reason)
 		}
 	}
-	git(t, repo, "config", "branch.feat/x.pushRemote", "origin")
+	mustGit(t, repo, "config", "branch.feat/x.pushRemote", "origin")
 	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "git push", repo))
 	if reason := askReason(t, stdout); !strings.Contains(reason, "Remote: origin (o/r)\n") {
 		t.Errorf("reason = %q, want branch.feat/x.pushRemote to win", reason)
@@ -501,7 +501,7 @@ func TestGuardTarget(t *testing.T) {
 	t.Setenv("GH_REPO", "")
 	dir := t.TempDir()
 	repo := branchRepo(t, "feat/x")
-	git(t, repo, "remote", "add", "origin", "git@github.com:own/app.git")
+	mustGit(t, repo, "remote", "add", "origin", "git@github.com:own/app.git")
 	for _, tc := range []struct{ name, command, cwd, want string }{
 		{"repo flag", "gh --repo o/r issue close 5", dir, "Repository: o/r\nNumber: #5"},
 		{"short repo flag", "gh -Ro/r pr merge --squash 3", dir, "Repository: o/r\nNumber: #3"},
@@ -547,15 +547,15 @@ func TestGuardTarget(t *testing.T) {
 		})
 	}
 	fork := branchRepo(t, "main")
-	git(t, fork, "remote", "add", "origin", "https://github.com/me/app.git")
-	git(t, fork, "remote", "add", "upstream", "https://github.com/them/app.git")
+	mustGit(t, fork, "remote", "add", "origin", "https://github.com/me/app.git")
+	mustGit(t, fork, "remote", "add", "upstream", "https://github.com/them/app.git")
 	for _, tc := range []struct{ name, setDefault, want string }{
 		{"upstream before origin", "", "Repository: them/app (from the upstream remote)"},
 		{"gh repo set-default", "origin", "Repository: me/app (set with gh repo set-default)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.setDefault != "" {
-				git(t, fork, "config", "remote."+tc.setDefault+".gh-resolved", "base")
+				mustGit(t, fork, "config", "remote."+tc.setDefault+".gh-resolved", "base")
 			}
 			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue close 1", fork))
 			if !strings.Contains(askReason(t, stdout), tc.want) {
@@ -574,10 +574,10 @@ func TestGuardTarget(t *testing.T) {
 
 func TestGuardMergePrompt(t *testing.T) {
 	repo := branchRepo(t, "main")
-	git(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
 	fork := branchRepo(t, "main")
-	git(t, fork, "remote", "add", "origin", "https://github.com/me/r.git")
-	git(t, fork, "remote", "add", "upstream", "https://github.com/them/r.git")
+	mustGit(t, fork, "remote", "add", "origin", "https://github.com/me/r.git")
+	mustGit(t, fork, "remote", "add", "upstream", "https://github.com/them/r.git")
 	for _, tc := range []struct{ name, tool, command, cwd, want string }{
 		{"issue number", "Bash", "bot-sessions merge 3", repo, "Action: bot-sessions merge\nRepository: o/r (from the origin remote)\nNumbers: #3"},
 		{"several numbers", "PowerShell", "& 'C:/bin/bot-sessions.exe' merge 3 4", repo, "Numbers: #3, #4"},

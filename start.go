@@ -11,12 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -40,7 +41,6 @@ func newStartCmd() *cobra.Command {
 
 // These are variables so tests can run start without opening terminals.
 var (
-	goos         = runtime.GOOS
 	startCommand = func(argv []string) error {
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Stdout = os.Stdout
@@ -51,8 +51,6 @@ var (
 	hasTmuxSession = func() bool {
 		return exec.Command("tmux", "has-session", "-t", "="+tmuxSession).Run() == nil
 	}
-	// selfPath is the bot-sessions program that each tab runs.
-	selfPath = os.Executable
 	// askOptIn would print its question in every test of start.
 	askOptIn = offerOptIn
 )
@@ -135,7 +133,7 @@ func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
 // startRoot returns the main worktree.
 func startRoot() (string, error) {
 	// Plan files are gitignored, so they live in the main worktree only.
-	worktrees, err := worktreePaths()
+	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return "", err
 	}
@@ -450,18 +448,18 @@ func samePath(a, b string) bool {
 // its own error, because git remote set-head fails there too. Otherwise the
 // error lists the remote's branches for git remote set-head.
 func freshBase(root, remote string) (string, error) {
-	if out, err := exec.Command("git", "-C", root, "fetch", "-q", remote).CombinedOutput(); err != nil {
+	if out, err := git.Command(context.Background(), root, "fetch", "-q", remote).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
 	for _, ref := range []string{"refs/remotes/" + remote + "/HEAD", "refs/remotes/" + remote + "/main"} {
-		out, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "-q", ref+"^{commit}").Output()
+		out, err := git.Command(context.Background(), root, "rev-parse", "--verify", "-q", ref+"^{commit}").Output()
 		if err == nil {
 			return strings.TrimSpace(string(out)), nil
 		}
 	}
 	// ls-remote asks the remote itself: a fetch without --prune keeps stale
 	// tracking refs of branches the remote has deleted.
-	out, err := exec.Command("git", "-C", root, "ls-remote", "--heads", remote).CombinedOutput()
+	out, err := git.Command(context.Background(), root, "ls-remote", "--heads", remote).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git ls-remote %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
@@ -482,7 +480,7 @@ func freshBase(root, remote string) (string, error) {
 // addWorktree creates the session's worktree, detached at base, and records
 // the session.
 func addWorktree(root string, s session, base string) error {
-	if out, err := exec.Command("git", "-C", root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
+	if out, err := git.Command(context.Background(), root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
 	}
 	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
@@ -494,7 +492,7 @@ func addWorktree(root string, s session, base string) error {
 	})
 	if err != nil {
 		// An unrecorded worktree would block the next start.
-		if out, rerr := exec.Command("git", "-C", root, "worktree", "remove", "--force", s.dir).CombinedOutput(); rerr != nil {
+		if out, rerr := git.Command(context.Background(), root, "worktree", "remove", "--force", s.dir).CombinedOutput(); rerr != nil {
 			err = errors.Join(err, fmt.Errorf("git worktree remove %s: %v: %s", s.dir, rerr, strings.TrimSpace(string(out))))
 		}
 	}
@@ -630,14 +628,9 @@ func sessionDir(root string, n int) string {
 	return filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+strconv.Itoa(n))
 }
 
-// claudeArgs uses --remote-control=name because the flag's value is optional
-// and would otherwise take the prompt.
+// claudeArgs starts Claude Code for session s.
 func claudeArgs(s session) []string {
-	argv := []string{"claude", "--remote-control=" + s.name, "--name", s.name}
-	if s.prompt != "" {
-		argv = append(argv, s.prompt)
-	}
-	return argv
+	return claude.Args(s.name, s.prompt)
 }
 
 // sessionArgs runs Claude Code through the session wrapper, which records
@@ -736,7 +729,7 @@ func ignoreFolder(root, folder string) (string, error) {
 	// Git reports a tracked file as not ignored, so it checks a sample
 	// file instead of the .gitignore itself.
 	sample := folder + "/x"
-	err := exec.Command("git", "-C", root, "check-ignore", "-q", sample).Run()
+	err := git.Command(context.Background(), root, "check-ignore", "-q", sample).Run()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:

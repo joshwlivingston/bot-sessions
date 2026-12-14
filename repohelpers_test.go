@@ -11,12 +11,12 @@ import (
 func newRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
+	mustGit(t, dir, "init", "-q", "-b", "main")
 	t.Chdir(dir)
 	return dir
 }
 
-func git(t *testing.T, dir string, args ...string) string {
+func mustGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir

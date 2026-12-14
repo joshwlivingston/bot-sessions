@@ -110,7 +110,7 @@ func runRulesCmd(t *testing.T, args ...string) (int, string, string) {
 
 func TestRulesFillsInRepository(t *testing.T) {
 	dir := newRepo(t)
-	git(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
 	placeholder := regexp.MustCompile(`\{(` + strings.Join(placeholders, "|") + `)\}`)
 	for n, want := range map[string]string{"issue-plan-build": "`plans/N.md`", "who-does-what": "--repo o/r", "checklists": "`origin/main`"} {
 		code, out, errOut := runRulesCmd(t, n)
@@ -181,10 +181,10 @@ func writeRule(t *testing.T, dir, kind, name, text string) string {
 func newRulesRepo(t *testing.T) (repo, user, machine string) {
 	t.Helper()
 	dir := newRepo(t)
-	git(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
 	user, machine = isolateRuleLevels(t)
 	// git names the root with its own casing, which export prints.
-	root := filepath.FromSlash(strings.TrimSpace(git(t, dir, "rev-parse", "--show-toplevel")))
+	root := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
 	return filepath.Join(root, ".bot-sessions", "rules"), user, machine
 }
 
