@@ -157,14 +157,13 @@ func hookBash(t *testing.T) string {
 		return bash
 	}
 	if git, err := exec.LookPath("git"); err == nil {
-		for dir := filepath.Dir(git); ; dir = filepath.Dir(dir) {
+		dir := filepath.Dir(git)
+		for range 3 {
 			bash := filepath.Join(dir, "bin", "bash.exe")
 			if _, err := os.Stat(bash); err == nil {
 				return bash
 			}
-			if filepath.Dir(dir) == dir {
-				break
-			}
+			dir = filepath.Dir(dir)
 		}
 	}
 	t.Skip("Git Bash is not installed; Claude Code runs hooks with it on Windows")
