@@ -169,6 +169,22 @@ func TestRestartHintKeepsDashC(t *testing.T) {
 	}
 }
 
+func TestRestartMissingWorktreeHintKeepsDashC(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	wt := worktreeOf(t, 14)
+	addRecord(t, sessionRecord{Issue: 14, Mode: "execute", Worktree: wt, Started: time.Now().Add(-time.Hour)})
+	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "restart", "14")
+	self := "bot-sessions -C " + shellQuote(dir)
+	want := "bot-sessions restart: #14's worktree " + wt + " is missing; run " + self + " end 14, then " + self + " start 14\n"
+	if code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("restart opened tabs: %q", *argvs)
+	}
+}
+
 func TestRestartRefusesInsideWorktree(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, nil, nil, nil)
