@@ -84,7 +84,7 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 			targets = append(targets, r)
 		}
 		if !found {
-			errs = append(errs, fmt.Errorf("#%d has no recorded session; run bot-sessions start %d", n, n))
+			errs = append(errs, fmt.Errorf("#%d has no recorded session; run %s", n, selfCommand("start", strconv.Itoa(n))))
 		}
 	}
 	// Every check runs before a session closes, so a refusal here leaves
@@ -148,7 +148,8 @@ func checkRestartable(root string, r sessionRecord) error {
 	if r.WrapperPID == 0 && sessionRunning(r) {
 		return fmt.Errorf("#%d's session in %s is still starting; run the command again after its tab opens", r.Issue, r.Worktree)
 	}
-	advice := fmt.Sprintf("run bot-sessions end %d, then bot-sessions start %d", r.Issue, r.Issue)
+	num := strconv.Itoa(r.Issue)
+	advice := fmt.Sprintf("run %s, then %s", selfCommand("end", num), selfCommand("start", num))
 	if _, err := os.Stat(r.Worktree); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("#%d's worktree %s is missing; %s", r.Issue, r.Worktree, advice)
 	} else if err != nil {

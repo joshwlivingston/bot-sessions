@@ -156,6 +156,19 @@ func TestRestartRefusesUnrecordedIssue(t *testing.T) {
 	}
 }
 
+func TestRestartHintKeepsDashC(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "restart", "15")
+	want := "bot-sessions restart: #15 has no recorded session; run bot-sessions -C " + shellQuote(dir) + " start 15\n"
+	if code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("restart opened tabs: %q", *argvs)
+	}
+}
+
 func TestRestartRefusesInsideWorktree(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, nil, nil, nil)
