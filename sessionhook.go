@@ -117,21 +117,21 @@ func stepDone(rec sessionRecord, stderr io.Writer) bool {
 		if err != nil {
 			return warn(fmt.Errorf("roborev list: %v", err))
 		}
-		if len(jobs) == 0 || gateReason(jobs) != "" {
+		skipped, err := skippedJobs(dir)
+		if err != nil {
+			return warn(fmt.Errorf("reading the skipped jobs: %v", err))
+		}
+		if len(jobs) == 0 || gateReason(jobs, skipped) != "" {
 			return false
 		}
 		if rec.Mode == "build" {
 			return true
 		}
-		head, err := git.Output(dir, "rev-parse", "HEAD")
+		reason, err := branchGate(dir, jobs, skipped)
 		if err != nil {
-			return warn(fmt.Errorf("git rev-parse HEAD: %v", err))
+			return warn(err)
 		}
-		status, err := git.Output(dir, "status", "--porcelain")
-		if err != nil {
-			return warn(fmt.Errorf("git status: %v", err))
-		}
-		if branchGateReason(jobs, head, status != "") != "" {
+		if reason != "" {
 			return false
 		}
 		out, err := runGhIn(dir, "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--jq", "length")
