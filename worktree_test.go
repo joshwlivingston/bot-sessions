@@ -103,6 +103,17 @@ func TestStartRefusesTakenWorktreePath(t *testing.T) {
 			t.Errorf("commands = %q, want none", *argvs)
 		}
 	})
+	t.Run("recorded with an old mode", func(t *testing.T) {
+		newStartRepo(t)
+		addRecord(t, sessionRecord{Issue: 14, Mode: "execute", Worktree: worktreeOf(t, 14)})
+		argvs := fakeStart(t, "windows")
+		if code, _, stderr := runStartCode("14"); code != 0 {
+			t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+		}
+		if got, want := prompts(*argvs), "plan 14"; got != want {
+			t.Errorf("prompts = %q, want %q", got, want)
+		}
+	})
 	t.Run("recorded with -C", func(t *testing.T) {
 		dir := newStartRepo(t)
 		wt := worktreeOf(t, 14)

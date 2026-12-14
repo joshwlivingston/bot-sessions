@@ -166,7 +166,7 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 	}
 	var issues []int
 	for _, n := range ready {
-		if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == n }); i >= 0 {
+		if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.known() }); i >= 0 {
 			fmt.Fprintf(stdout, "skipping #%d: it has a %s session; end it or run %s\n", n, records[i].Mode, selfCommand("prune"))
 			continue
 		}
@@ -427,7 +427,7 @@ const worktreesFolder = ".claude/worktrees"
 // a worktree left over from an earlier session may be built on an old main.
 func checkWorktreePath(s session, records []sessionRecord) error {
 	for _, r := range records {
-		if samePath(r.Worktree, s.dir) {
+		if r.known() && samePath(r.Worktree, s.dir) {
 			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.dir, selfCommand("prune"))
 		}
 	}

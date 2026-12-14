@@ -794,6 +794,7 @@ func TestStartAllSkipsRecordedSessions(t *testing.T) {
 	setStartAllRepo(t)
 	addRecord(t, sessionRecord{Issue: 12, Mode: "plan", Worktree: worktreeOf(t, 12)})
 	addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, 14)})
+	addRecord(t, sessionRecord{Issue: 17, Mode: "execute", Worktree: worktreeOf(t, 17)})
 	code, stdout, stderr := runStartCode("--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)

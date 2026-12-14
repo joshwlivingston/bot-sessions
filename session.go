@@ -63,7 +63,7 @@ func runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
 		return 2
 	}
-	if !slices.Contains([]string{"plan", "build", "review", "draft"}, opts.mode) {
+	if !slices.Contains(sessionModes, opts.mode) {
 		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review or draft\n", opts.mode)
 		return 2
 	}
