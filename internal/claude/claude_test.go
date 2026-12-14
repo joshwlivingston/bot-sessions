@@ -42,3 +42,19 @@ func TestProjectSlug(t *testing.T) {
 		}
 	}
 }
+
+func TestWithSettings(t *testing.T) {
+	got := WithSettings([]string{"claude", "--name", "x"}, Hooks{Shell: "g", Start: []string{"r1", "r2"}, Stop: "s"})
+	settings := `{"hooks":{` +
+		`"PreSkillShellCommand":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell"}],` +
+		`"PreToolUse":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell|Monitor"}],` +
+		`"SessionStart":[{"hooks":[{"command":"r1","shell":"bash","type":"command"},{"command":"r2","shell":"bash","type":"command"}]}],` +
+		`"Stop":[{"hooks":[{"command":"s","type":"command"}]}]}}`
+	if want := []string{"claude", "--settings", settings, "--name", "x"}; !slices.Equal(got, want) {
+		t.Errorf("WithSettings with every hook =\n%q\nwant\n%q", got, want)
+	}
+	argv := []string{"claude", "--name", "x"}
+	if got := WithSettings(argv, Hooks{}); !slices.Equal(got, argv) {
+		t.Errorf("WithSettings without hooks = %q, want %q", got, argv)
+	}
+}

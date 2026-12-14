@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
 
 // claudeSettingsFile is Claude Code's project settings file. A repository
@@ -40,50 +42,21 @@ func rulesCalls() []string {
 	return calls
 }
 
-// optInSettings returns the hooks that bot-sessions opt-in writes into the
-// repository's settings: the guard hooks and one SessionStart hook per
-// rules call.
-func optInSettings() map[string]any {
-	settings := managedSettings(repoGuardCommand)
-	var commands []string
+// optInHooks returns the hooks that bot-sessions opt-in writes into the
+// repository's settings: guard on every shell command and one SessionStart
+// hook per rules call.
+func optInHooks() claude.Hooks {
+	h := claude.Hooks{Shell: repoGuardCommand}
 	for _, call := range rulesCalls() {
-		commands = append(commands, repoRulesCommand(call))
+		h.Start = append(h.Start, repoRulesCommand(call))
 	}
-	settings["hooks"].(map[string]any)["SessionStart"] = rulesHooks(commands)
-	return settings
-}
-
-// managedSettings returns the guard hooks, whose handlers run command. The
-// check adds no ask rules, because Claude Code shows a matching rule in the
-// prompt in place of guard's text.
-func managedSettings(command string) map[string]any {
-	// The hooks run on every shell command, because an if filter misses
-	// forms that guard reads, such as git -C dir push and bash -c "gh ...".
-	handlers := func() []any {
-		return []any{map[string]any{"type": "command", "command": command, "shell": "bash"}}
-	}
-	return map[string]any{
-		"hooks": map[string]any{
-			"PreToolUse":           []any{map[string]any{"matcher": guardMatchers["PreToolUse"], "hooks": handlers()}},
-			"PreSkillShellCommand": []any{map[string]any{"matcher": guardMatchers["PreSkillShellCommand"], "hooks": handlers()}},
-		},
-	}
+	return h
 }
 
 // guardMatchers names the tools whose commands guard reads, by hook event.
 var guardMatchers = map[string]string{
 	"PreToolUse":           "Bash|PowerShell|Monitor",
 	"PreSkillShellCommand": "Bash|PowerShell",
-}
-
-// rulesHooks returns one SessionStart group with one handler per command.
-// The group has no matcher, so the rules come back after /compact as well.
-func rulesHooks(commands []string) []any {
-	var handlers []any
-	for _, c := range commands {
-		handlers = append(handlers, map[string]any{"type": "command", "command": c, "shell": "bash"})
-	}
-	return []any{map[string]any{"hooks": handlers}}
 }
 
 // repoHooks reports whether dir's .claude/settings.json runs guard on every
@@ -174,7 +147,7 @@ func isManagedHandler(h any) bool {
 }
 
 // mergeClaudeSettings replaces the bot-sessions hooks in old, the settings
-// file's text, with the ones from optInSettings and keeps everything else.
+// file's text, with the ones from optInHooks and keeps everything else.
 // Empty old starts a new file. changed is false when old already holds the
 // current hooks.
 func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
@@ -200,7 +173,11 @@ func mergeClaudeSettings(old []byte) (data []byte, changed bool, err error) {
 	// current stays true while every event's bot-sessions groups match the
 	// wanted ones, wherever they sit among the repository's own groups.
 	current := true
-	for event, groups := range optInSettings()["hooks"].(map[string]any) {
+	var wanted map[string]map[string]any
+	if err := json.Unmarshal(claude.ProjectSettings(optInHooks()), &wanted); err != nil {
+		return nil, false, err
+	}
+	for event, groups := range wanted["hooks"] {
 		existing, err := array(hooks, event, "hooks.")
 		if err != nil {
 			return nil, false, err
