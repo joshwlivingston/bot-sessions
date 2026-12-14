@@ -136,7 +136,8 @@ func reviewedLater(jobs []reviewJob, failed reviewJob) bool {
 }
 
 // failedJobLine tells the agent to review the failed job's ref again, and to
-// skip the job when the new review fails too.
+// skip the job when the new review fails too. A job without a git_ref goes
+// straight to the skip.
 func failedJobLine(j reviewJob) string {
 	line := fmt.Sprintf("- Job %d failed without a review", j.ID)
 	if e := strings.TrimSuffix(roborev.ErrorLine(j.Error), "."); e != "" {
