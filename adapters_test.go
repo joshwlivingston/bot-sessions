@@ -23,12 +23,13 @@ var adapters = map[string]string{
 }
 
 // adapterAllowlist names the functions outside the adapters that may start
-// a program whose name a variable holds, with the reason each one is safe.
+// a program whose name a variable holds, as FILE:FUNCTION, with the reason
+// each one is safe.
 var adapterAllowlist = map[string]string{
-	"toolCommand":    "switches git, gh, roborev and Claude Code to their adapters first",
-	"sessionCommand": "sends claude.Program to claude.Command first",
-	"startCommand":   "runs the terminal launcher, such as wt or tmux",
-	"interrupt":      "runs bot-sessions itself",
+	"tools.go:toolCommand":      "switches git, gh, roborev and Claude Code to their adapters first",
+	"session.go:sessionCommand": "sends claude.Program to claude.Command first",
+	"start.go:startCommand":     "runs the terminal launcher, such as wt or tmux",
+	"proc_windows.go:interrupt": "runs bot-sessions itself",
 }
 
 // TestAdapters fails when code outside an adapter starts git, gh, claude
@@ -96,8 +97,8 @@ func adapterViolations(fset *token.FileSet, path string, file *ast.File) []strin
 			pos := fset.Position(call.Pos())
 			name, constant := programName(arg)
 			switch {
-			case !constant && !inAdapter && adapterAllowlist[fn] == "":
-				violations = append(violations, fmt.Sprintf("%s: exec.%s in %s starts a program that a variable names; start it through its adapter, or add %s to adapterAllowlist with the reason it is safe", pos, sel.Sel.Name, fnName(fn), fnName(fn)))
+			case !constant && !inAdapter && adapterAllowlist[path+":"+fn] == "":
+				violations = append(violations, fmt.Sprintf("%s: exec.%s in %s starts a program that a variable names; start it through its adapter, or add %s:%s to adapterAllowlist with the reason it is safe", pos, sel.Sel.Name, fnName(fn), path, fnName(fn)))
 			case constant && adapters[name] != "" && adapters[name] != dir:
 				violations = append(violations, fmt.Sprintf("%s: exec.%s starts %s; call %s instead", pos, sel.Sel.Name, name, adapters[name]))
 			}
@@ -154,6 +155,7 @@ func TestAdapterViolations(t *testing.T) {
 		{"variable outside an adapter", "status.go", `func f(name string) { exec.Command(name) }`, 1},
 		{"variable in a package-level func literal", "status.go", `var f = func(name string) { exec.CommandContext(ctx, name) }`, 1},
 		{"allowlisted function", "tools.go", `func toolCommand(name string) { exec.Command(name) }`, 0},
+		{"allowlisted name in another file", "internal/foo/foo.go", `func toolCommand(name string) { exec.Command(name) }`, 1},
 		{"call inside internal/gh", "internal/gh/gh.go", `func f(name string) { exec.Command("gh"); exec.Command(name) }`, 0},
 		{"literal program outside the four", "remotes.go", `func f() { exec.Command("ssh", "-G", "x") }`, 0},
 	} {
