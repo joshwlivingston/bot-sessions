@@ -40,8 +40,9 @@ type pebLayout struct {
 // processes those two started. Closing the session ends those.
 func otherProcesses(rec sessionRecord) []process {
 	skip := map[int]bool{os.Getpid(): true}
+	r := newRunner()
 	for _, pid := range []int{rec.WrapperPID, rec.ClaudePID} {
-		if !runner.Alive(pid, rec.Started) {
+		if !r.Running(pid, rec.Started) {
 			continue
 		}
 		skip[pid] = true
