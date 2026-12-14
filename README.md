@@ -84,7 +84,7 @@ bot-sessions review N
 
 The command also accepts the pull request's number. It ends a running execute session of the issue and keeps its worktree. When the worktree is gone, it checks out the branch of the open pull request that closes the issue.
 
-roborev reviews the branch against the issue. The review lists each acceptance criterion that the branch leaves unmet, and each change that matches no criterion. The agent fixes each finding or declines it with a reason, commits, and asks for a new review until one passes. The agent then asks you to push the branch, and opens a pull request after you approve it.
+roborev reviews the branch against the issue. The review lists each acceptance criterion that the branch leaves unmet, and each change that matches no criterion. The agent fixes each finding in a new commit or declines it with a reason. It asks for a new review after each new commit. The agent then asks you to push the branch, and opens a pull request after you approve it.
 
 ### 7. Merge the pull request
 
