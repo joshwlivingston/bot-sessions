@@ -154,7 +154,9 @@ func runRulesExport(level string, args []string, stdout, stderr io.Writer) int {
 }
 
 // writeNewFile writes data to path and creates its folders. It fails with
-// fs.ErrExist when path exists, and leaves that file as it is.
+// fs.ErrExist when path exists, and leaves that file as it is. A failed
+// write removes the file it created, because an empty or partial file would
+// turn the topic off or cut it short, and block the next export.
 func writeNewFile(path, data string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -163,11 +165,14 @@ func writeNewFile(path, data string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.WriteString(data); err != nil {
-		f.Close()
-		return err
+	_, err = f.WriteString(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
 	}
-	return f.Close()
+	if err != nil {
+		os.Remove(path)
+	}
+	return err
 }
 
 func newRulesAddedCmd() *cobra.Command {
