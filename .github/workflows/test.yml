@@ -31,11 +31,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # Each status gets its own query. The cancelled runs that skip the tests
+      # would otherwise fill the 1000-run limit while main sits idle.
       - id: pick
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run list --workflow test.yml --event schedule --branch main --status completed --limit 1000 --json headSha,conclusion --jq '.[] | "\(.headSha) \(.conclusion)"' > "$RUNNER_TEMP/runs.txt"
+          for status in success failure; do
+            gh run list --workflow test.yml --event schedule --branch main --status "$status" --limit 1000 --json createdAt,headSha,conclusion --jq '.[] | "\(.createdAt) \(.headSha) \(.conclusion)"'
+          done > "$RUNNER_TEMP/dated.txt"
+          sort -r "$RUNNER_TEMP/dated.txt" | cut -d' ' -f2- > "$RUNNER_TEMP/runs.txt"
           go run ./internal/cmd/citest pick < "$RUNNER_TEMP/runs.txt" >> "$GITHUB_OUTPUT"
       # A run that skips the tests is cancelled, and citest ignores cancelled
       # runs. HEAD's tested result then stays its only result. A pick failure
@@ -86,5 +91,8 @@ jobs:
           # github.sha is main's head, the commit that pick would name.
           SHA: ${{ needs.pick.outputs.sha || github.sha }}
         run: |
-          gh run list --workflow test.yml --event schedule --branch main --status completed --limit 1000 --json headSha,conclusion --jq '.[] | "\(.headSha) \(.conclusion)"' > "$RUNNER_TEMP/runs.txt"
+          for status in success failure; do
+            gh run list --workflow test.yml --event schedule --branch main --status "$status" --limit 1000 --json createdAt,headSha,conclusion --jq '.[] | "\(.createdAt) \(.headSha) \(.conclusion)"'
+          done > "$RUNNER_TEMP/dated.txt"
+          sort -r "$RUNNER_TEMP/dated.txt" | cut -d' ' -f2- > "$RUNNER_TEMP/runs.txt"
           go run ./internal/cmd/citest changes "$SHA" < "$RUNNER_TEMP/runs.txt" | tee -a "$GITHUB_STEP_SUMMARY"
