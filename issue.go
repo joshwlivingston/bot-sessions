@@ -293,13 +293,15 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	return code
 }
 
-// markFiled records that the draft session in the working directory filed
-// an issue, which bot-sessions wait reads. A failure only warns, because
-// the issue already exists.
+// markFiled records that the draft session in the folder that bot-sessions
+// started in filed an issue, which bot-sessions wait reads. That folder comes
+// before any -C option. A failure only warns, because the issue already
+// exists.
 func markFiled(stderr io.Writer) {
-	wd, err := os.Getwd()
-	if err == nil {
-		_, err = updateRecord(wd, func(r *sessionRecord) { r.Filed = true })
+	dir := callerDir
+	found, err := updateRecord(dir, func(r *sessionRecord) { r.Filed = true })
+	if err == nil && !found {
+		err = fmt.Errorf("no draft session's worktree holds %s", dir)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions issue create: warning: recording the filed issue for bot-sessions wait: %v\n", err)
