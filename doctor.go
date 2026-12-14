@@ -97,7 +97,7 @@ func optInCheck() (doctorCheck, bool) {
 	case err != nil:
 		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v; fix the file in %s", err, root)}, true
 	case !hasManagedHooks(root):
-		return warn(where + " lacks the hooks that give every Claude session the rules and the guard")
+		return warn("bot-sessions hooks not found in " + where)
 	case changed:
 		return warn(where + " has outdated or partial hooks")
 	}
