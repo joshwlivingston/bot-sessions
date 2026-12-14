@@ -1,6 +1,6 @@
 //go:build !windows
 
-package main
+package runner
 
 import "syscall"
 
@@ -9,3 +9,6 @@ func groupAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: tru
 func isWindows() bool { return false }
 
 func allowCtrlC() {}
+
+// interruptHelper is nil, because only Windows sends Ctrl+C.
+var interruptHelper func(pid int) error

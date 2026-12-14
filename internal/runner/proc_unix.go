@@ -1,6 +1,6 @@
 //go:build !windows
 
-package main
+package runner
 
 import (
 	"errors"
@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// processAlive reports whether pid runs. started only matters on Windows,
-// which reuses PIDs soon after a process ends.
-func processAlive(pid int, started time.Time) bool {
+// Alive reports whether pid runs. started only matters on Windows, which
+// reuses PIDs soon after a process ends.
+func Alive(pid int, started time.Time) bool {
 	if pid <= 0 {
 		return false
 	}
@@ -21,9 +21,9 @@ func processAlive(pid int, started time.Time) bool {
 // killTree ends pid's process group when pid leads one, which is the case
 // for the command that tmux runs in a window, and waits for pid to end.
 // SIGHUP is what closing the window sends. It leaves alone a process that
-// processAlive rejects for started.
-func killTree(pid int, started time.Time) error {
-	if !processAlive(pid, started) {
+// Alive rejects for started. Only Windows uses interrupt.
+func killTree(pid int, started time.Time, interrupt func(pid int) error) error {
+	if !Alive(pid, started) {
 		return nil
 	}
 	target := pid
@@ -31,17 +31,13 @@ func killTree(pid int, started time.Time) error {
 		target = -pid
 	}
 	if err := syscall.Kill(target, syscall.SIGHUP); err != nil && !errors.Is(err, syscall.ESRCH) {
-		return &killError{pid, err, ""}
+		return &KillError{pid, err, ""}
 	}
-	if waitDead(pid, started) == nil {
+	if WaitDead(pid, started) == nil {
 		return nil
 	}
 	if err := syscall.Kill(target, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-		return &killError{pid, err, ""}
+		return &KillError{pid, err, ""}
 	}
-	return waitDead(pid, started)
+	return WaitDead(pid, started)
 }
-
-// otherProcesses returns nil, because git removes a worktree that a
-// process works in on Linux and macOS.
-func otherProcesses(rec sessionRecord) []process { return nil }

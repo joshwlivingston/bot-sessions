@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,24 +17,26 @@ import (
 
 // adapters names the package that starts each program.
 var adapters = map[string]string{
-	"git":     "internal/git",
-	"gh":      "internal/gh",
-	"claude":  "internal/claude",
-	"roborev": "internal/roborev",
+	"git":      "internal/git",
+	"gh":       "internal/gh",
+	"claude":   "internal/claude",
+	"roborev":  "internal/roborev",
+	"tmux":     "internal/runner",
+	"wt":       "internal/runner",
+	"taskkill": "internal/runner",
 }
 
 // adapterAllowlist names the functions outside the adapters that may start
 // a program whose name a variable holds, as FILE:FUNCTION, with the reason
 // each one is safe.
 var adapterAllowlist = map[string]string{
-	"tools.go:toolCommand":      "switches git, gh, roborev and Claude Code to their adapters first",
-	"session.go:sessionCommand": "sends claude.Program to claude.Command first",
-	"start.go:startCommand":     "runs the terminal launcher, such as wt or tmux",
-	"proc_windows.go:interrupt": "runs bot-sessions itself",
+	"tools.go:toolCommand":           "switches git, gh, roborev, Claude Code and tmux to their adapters first",
+	"session.go:sessionCommand":      "sends claude.Program to claude.Command first",
+	"interrupt_windows.go:interrupt": "runs bot-sessions itself",
 }
 
-// TestAdapters fails when code outside an adapter starts git, gh, claude
-// or roborev with exec.Command or exec.CommandContext.
+// TestAdapters fails when code outside an adapter starts git, gh, claude,
+// roborev, tmux, wt or taskkill with exec.Command or exec.CommandContext.
 func TestAdapters(t *testing.T) {
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
@@ -169,5 +172,57 @@ func TestAdapterViolations(t *testing.T) {
 				t.Errorf("violations = %q, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// claudeFormats lists string literals that only Claude Code's formats use.
+var claudeFormats = []string{"--settings", "hookSpecificOutput", "hook_event_name", "tool_input", "PreToolUse", "PreSkillShellCommand", "SessionStart", "Stop", ".claude/settings.json", ".jsonl"}
+
+// TestClaudeFormats fails when code outside internal/claude holds a string
+// literal that names one of Claude Code's flags, settings, hook fields or
+// transcript files. It matches whole literals, because help text names
+// .claude/settings.json and PreToolUse for people to read.
+func TestClaudeFormats(t *testing.T) {
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		slash := filepath.ToSlash(path)
+		if d.IsDir() {
+			if slash == "internal/claude" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			value, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				return true
+			}
+			// A struct tag decodes a field by its JSON name.
+			if name, _, _ := strings.Cut(reflect.StructTag(value).Get("json"), ","); name != "" {
+				value = name
+			}
+			if slices.Contains(claudeFormats, value) || strings.HasPrefix(value, "--remote-control") {
+				t.Errorf("%s: %q is Claude Code's format; move the code into internal/claude", fset.Position(lit.Pos()), value)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

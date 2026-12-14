@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"errors"
@@ -14,23 +14,7 @@ const (
 	processQueryLimitedInformation = 0x1000
 	synchronize                    = 0x00100000
 	waitTimeout                    = 0x102
-	detachedProcess                = 0x8
 )
-
-// interrupt sends Ctrl+C to pid's console from a separate bot-sessions,
-// which needs no console of its own to attach to pid's.
-var interrupt = func(pid int) error {
-	self, err := selfPath()
-	if err != nil {
-		return err
-	}
-	cmd := exec.Command(self, "interrupt", strconv.Itoa(pid))
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: detachedProcess}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return &killError{pid, err, string(out)}
-	}
-	return nil
-}
 
 // sharesConsole reports whether pid runs on this process's console, where
 // Ctrl+C would reach this process too.
@@ -38,10 +22,10 @@ func sharesConsole(pid int) bool {
 	return slices.Contains(consoleProcesses(), uint32(pid))
 }
 
-// processAlive reports whether pid runs. With a nonzero started, a process
+// Alive reports whether pid runs. With a nonzero started, a process
 // created after started has reused the PID and doesn't count, because
 // Windows hands out PIDs again soon after a process ends.
-func processAlive(pid int, started time.Time) bool {
+func Alive(pid int, started time.Time) bool {
 	if pid <= 0 {
 		return false
 	}
@@ -66,24 +50,25 @@ func processAlive(pid int, started time.Time) bool {
 }
 
 // killTree ends pid and every process it started, and waits for pid to end.
-// It sends Ctrl+C to pid's console first, so Claude Code can end its Remote
-// Control session, and forces the tree to end when pid still runs after
-// killWait. After a clean exit it forces the processes pid started that
-// still run, because one can hold the worktree open. It leaves alone a
-// process that processAlive rejects for started. taskkill finds the process
+// It sends Ctrl+C to pid's console with interrupt first, so Claude Code can
+// end its Remote Control session, and forces the tree to end when pid still
+// runs after KillWait. After a clean exit it forces the processes pid
+// started that still run, because one can hold the worktree open. It leaves
+// alone a process that Alive rejects for started. taskkill finds the process
 // by PID, so a PID reused between the check and taskkill would still be
-// ended; the window is the few milliseconds between them.
-func killTree(pid int, started time.Time) error {
-	if !processAlive(pid, started) {
+// ended; the window is the few milliseconds between them. A nil interrupt
+// skips the Ctrl+C.
+func killTree(pid int, started time.Time, interrupt func(pid int) error) error {
+	if !Alive(pid, started) {
 		return nil
 	}
-	if !sharesConsole(pid) {
+	if interrupt != nil && !sharesConsole(pid) {
 		// taskkill /T can't find the tree once pid has exited.
-		children := descendants(pid)
-		if interrupt(pid) == nil && waitDead(pid, started) == nil {
+		children := Descendants(pid)
+		if interrupt(pid) == nil && WaitDead(pid, started) == nil {
 			var errs []error
 			for c, created := range children {
-				// descendants already holds the tree. /T would also
+				// Descendants already holds the tree. /T would also
 				// reach orphans that its creation-time check leaves out.
 				errs = append(errs, force(c, created))
 			}
@@ -94,21 +79,21 @@ func killTree(pid int, started time.Time) error {
 }
 
 func force(pid int, started time.Time, flags ...string) error {
-	if !processAlive(pid, started) {
+	if !Alive(pid, started) {
 		return nil
 	}
 	args := append(flags, "/F", "/PID", strconv.Itoa(pid))
 	out, err := exec.Command("taskkill", args...).CombinedOutput()
-	if err != nil && processAlive(pid, started) {
-		return &killError{pid, err, string(out)}
+	if err != nil && Alive(pid, started) {
+		return &KillError{pid, err, string(out)}
 	}
-	return waitDead(pid, started)
+	return WaitDead(pid, started)
 }
 
-// descendants lists the processes that pid started, and theirs in turn,
+// Descendants lists the processes that pid started, and theirs in turn,
 // with the time each was created. A process that outlives its parent keeps
 // the parent's PID, so a child must be created after its parent to count.
-func descendants(pid int) map[int]time.Time {
+func Descendants(pid int) map[int]time.Time {
 	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil

@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"math"
 	"os"
 	"os/signal"
@@ -27,7 +25,6 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
-	"github.com/joshwlivingston/bot-sessions/internal/transcript"
 	"github.com/spf13/cobra"
 )
 
@@ -542,70 +539,20 @@ var claudeProjectsDir = claude.ProjectsDir
 // to read is skipped, because sessions only add to what GitHub shows.
 func buildSessions(worktrees []string) (map[int]bool, error) {
 	promptRE := regexp.MustCompile(`^build (\d+)$`)
-	projects := claudeProjectsDir()
-	if projects == "" {
-		return nil, nil
-	}
-	dirs, err := os.ReadDir(projects)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	prompts, err := claude.FirstPrompts(claudeProjectsDir(), worktrees)
 	if err != nil {
 		return nil, err
 	}
-	// Claude Code names a transcript folder after the session's working
-	// directory. Drive letters can differ in case.
-	slugs := map[string]bool{}
-	for _, w := range worktrees {
-		slugs[strings.ToLower(claude.ProjectSlug(w))] = true
-	}
 	sessions := map[int]bool{}
-	for _, d := range dirs {
-		if !d.IsDir() || !slugs[strings.ToLower(d.Name())] {
+	for _, p := range prompts {
+		m := promptRE.FindStringSubmatch(p.Text)
+		if m == nil || !inWorktree(p.Cwd, worktrees) {
 			continue
 		}
-		folder := filepath.Join(projects, d.Name())
-		files, err := os.ReadDir(folder)
-		if err != nil {
-			continue
-		}
-		for _, f := range files {
-			if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
-				continue
-			}
-			prompt, cwd, err := firstPrompt(filepath.Join(folder, f.Name()))
-			if err != nil {
-				continue
-			}
-			m := promptRE.FindStringSubmatch(prompt)
-			if m == nil || !inWorktree(cwd, worktrees) {
-				continue
-			}
-			n, _ := strconv.Atoi(m[1])
-			sessions[n] = true
-		}
+		n, _ := strconv.Atoi(m[1])
+		sessions[n] = true
 	}
 	return sessions, nil
-}
-
-// firstPrompt reads a transcript up to its first user message that Claude
-// Code did not add itself.
-func firstPrompt(path string) (prompt, cwd string, err error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", "", err
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 64<<20)
-	for sc.Scan() {
-		var line transcript.Line
-		if json.Unmarshal(sc.Bytes(), &line) != nil || line.Type != "user" || line.IsMeta {
-			continue
-		}
-		return strings.TrimSpace(transcript.ContentText(line.Message.Content)), line.Cwd, nil
-	}
-	return "", "", sc.Err()
 }
 
 func inWorktree(cwd string, worktrees []string) bool {

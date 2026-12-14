@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -63,7 +66,8 @@ func TestReviewGateBlocks(t *testing.T) {
 		{"running", `[{"id":7,"status":"running","closed":false},{"id":6,"status":"done","closed":true}]`},
 		{"queued", `[{"id":8,"status":"queued"}]`},
 		{"done-open", `[{"id":5,"status":"done","closed":false}]`},
-		{"failed-open", `[{"id":4,"status":"failed","closed":false}]`},
+		{"failed-open", `[{"id":4,"status":"failed","closed":false,"git_ref":"dba83c31e77cf9bd0c8b929ca90e55655523c0a3","error":"agent: claude exited: exit status 1 (stderr: )"}]`},
+		{"failed-branch-open", `[{"id":3,"status":"failed","closed":false,"git_ref":"branch-review:74a9673","error":"agent: claude-code failed stream: stream errors: You've hit your 5-hour limit\n: exit status 1"}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stdout, stderr := runGate(t, dir, tc.jobs)
@@ -84,12 +88,14 @@ func TestReviewGateBlocks(t *testing.T) {
 
 func TestReviewGateAllows(t *testing.T) {
 	closed := `[{"id":6,"status":"done","closed":true},{"id":3,"status":"failed","closed":true}]`
+	reviewedAgain := `[{"id":5,"status":"done","closed":true,"git_ref":"abc"},{"id":4,"status":"failed","closed":false,"git_ref":"abc"}]`
 	open := `[{"id":5,"status":"done","closed":false}]`
 	detached := gateRepo(t, "main")
 	mustGit(t, detached, "checkout", "-q", "--detach")
 	for _, tc := range []struct{ name, dir, jobs string }{
 		{"every job closed", gateRepo(t, "feat/x"), closed},
 		{"no jobs", gateRepo(t, "feat/x"), `[]`},
+		{"failed job reviewed again", gateRepo(t, "feat/x"), reviewedAgain},
 		{"default branch", gateRepo(t, "main"), open},
 		{"detached HEAD", detached, open},
 	} {
@@ -97,6 +103,96 @@ func TestReviewGateAllows(t *testing.T) {
 			stdout, stderr := runGate(t, tc.dir, tc.jobs)
 			if stdout != "" || stderr != "" {
 				t.Errorf("stdout = %q, stderr = %q, want both empty", stdout, stderr)
+			}
+		})
+	}
+}
+
+func TestReviewGateKeepsFailedJobs(t *testing.T) {
+	dir := gateRepo(t, "feat/x")
+	withRef := `{"id":4,"status":"failed","closed":false,"git_ref":"abc"}`
+	retry := "- Job 4 failed without a review. Run `roborev review abc`, then `roborev wait --job <id>` with the new job's id. If the new review fails too, run `bot-sessions review-gate --skip 4`, which asks the maintainer to approve the skip."
+	for _, tc := range []struct{ name, failed, later, want string }{
+		{"later job on another ref", withRef, `{"id":5,"status":"done","closed":true,"git_ref":"def"}`, retry},
+		{"later job failed too", withRef, `{"id":5,"status":"failed","closed":true,"git_ref":"abc"}`, retry},
+		{"later job still running", withRef, `{"id":5,"status":"running","closed":false,"git_ref":"abc"}`, retry},
+		{"both jobs lack a ref", `{"id":4,"status":"failed","closed":false}`, `{"id":5,"status":"done","closed":true}`, "- Job 4 failed without a review. The job names no commit to review again, so run `bot-sessions review-gate --skip 4`, which asks the maintainer to approve the skip."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, _ := runGate(t, dir, "["+tc.later+","+tc.failed+"]")
+			var got struct{ Reason string }
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+				t.Fatalf("stdout %q: %v", stdout, err)
+			}
+			if !strings.HasSuffix(got.Reason, "\n"+tc.want) {
+				t.Errorf("reason = %q, want it to end with %q", got.Reason, tc.want)
+			}
+		})
+	}
+}
+
+// stubFindJob makes roborev list hold job, or lack every job when job is
+// the zero Job.
+func stubFindJob(t *testing.T, job roborev.Job) {
+	t.Helper()
+	old := findJob
+	t.Cleanup(func() { findJob = old })
+	findJob = func(_ string, id int) (roborev.Job, error) {
+		if job.ID != id {
+			return roborev.Job{}, fmt.Errorf("%w: job %d", roborev.ErrJobMissing, id)
+		}
+		return job, nil
+	}
+}
+
+func runSkip(t *testing.T, dir string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-C", dir, "review-gate", "--skip", "4"}, &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestReviewGateSkip(t *testing.T) {
+	dir := gateRepo(t, "feat/x")
+	jobs := `[{"id":4,"status":"failed","closed":false,"git_ref":"abc"}]`
+	stubFindJob(t, roborev.Job{ID: 4, Status: "failed", GitRef: "abc"})
+	if stdout, _ := runGate(t, dir, jobs); !strings.Contains(stdout, `"block"`) {
+		t.Fatalf("stdout = %q, want a block before the skip", stdout)
+	}
+	for range 2 {
+		code, stdout, stderr := runSkip(t, dir)
+		if want := "Job 4 is skipped. The review gate stops blocking on it.\n"; code != 0 || stdout != want || stderr != "" {
+			t.Errorf("skip = %d, %q, %q, want 0, %q, empty", code, stdout, stderr, want)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".git", "bot-sessions-skipped-jobs"))
+	if err != nil || string(data) != "4\n" {
+		t.Errorf("skip file = %q, %v, want %q", data, err, "4\n")
+	}
+	if stdout, stderr := runGate(t, dir, jobs); stdout != "" || stderr != "" {
+		t.Errorf("stdout = %q, stderr = %q, want both empty after the skip", stdout, stderr)
+	}
+}
+
+func TestReviewGateSkipRefuses(t *testing.T) {
+	dir := gateRepo(t, "feat/x")
+	for _, tc := range []struct {
+		name string
+		job  roborev.Job
+		want string
+	}{
+		{"done job", roborev.Job{ID: 4, Status: "done"}, "bot-sessions review-gate: job 4 is done; --skip skips only a failed job\n"},
+		{"queued job", roborev.Job{ID: 4, Status: "queued"}, "bot-sessions review-gate: job 4 is queued; --skip skips only a failed job\n"},
+		{"missing job", roborev.Job{}, "bot-sessions review-gate: job 4 is missing from roborev list on branch feat/x\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubFindJob(t, tc.job)
+			code, stdout, stderr := runSkip(t, dir)
+			if code != 1 || stdout != "" || stderr != tc.want {
+				t.Errorf("skip = %d, %q, %q, want 1, empty, %q", code, stdout, stderr, tc.want)
+			}
+			if _, err := os.Stat(filepath.Join(dir, ".git", "bot-sessions-skipped-jobs")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("skip file: %v, want it missing", err)
 			}
 		})
 	}
@@ -156,13 +252,14 @@ func TestBranchGateReason(t *testing.T) {
 		{"newer review after a failed one", []roborev.Job{{ID: 3, Status: "failed", Closed: true, GitRef: ref}, {ID: 4, Status: "done", Closed: true, GitRef: ref}}, false, ""},
 		{"no review", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: head}}, false, "HEAD abcdef0 lacks a branch review."},
 		{"review of an older commit", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: "branch-review:0123"}}, false, "HEAD abcdef0 lacks a branch review."},
-		{"failed review", []roborev.Job{{ID: 4, Status: "done", Closed: true, GitRef: ref}, {ID: 5, Status: "failed", Closed: true, GitRef: ref}}, false, "Branch review job 5 of HEAD abcdef0 ended with status failed."},
+		{"failed review", []roborev.Job{{ID: 4, Status: "done", Closed: true, GitRef: ref}, {ID: 6, Status: "failed", Closed: true, GitRef: ref}}, false, "Branch review job 6 of HEAD abcdef0 ended with status failed."},
+		{"skipped failed review", []roborev.Job{{ID: 5, Status: "failed", GitRef: ref}}, false, ""},
 		{"running review", []roborev.Job{{ID: 6, Status: "running", GitRef: ref}}, false, "Branch review job 6 of HEAD abcdef0 is running."},
 		{"review with another status", []roborev.Job{{ID: 7, Status: "skipped", GitRef: ref}}, false, "Branch review job 7 of HEAD abcdef0 ended with status skipped."},
 		{"uncommitted changes", []roborev.Job{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, true, "The worktree has uncommitted changes."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := branchGateReason(tc.jobs, head, tc.dirty)
+			got := branchGateReason(tc.jobs, map[int]bool{5: true}, head, tc.dirty)
 			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
 				t.Errorf("reason = %q, want one with %q", got, tc.want)
 			}
@@ -173,7 +270,7 @@ func TestBranchGateReason(t *testing.T) {
 func TestReviewGateBranchBlocks(t *testing.T) {
 	for _, tc := range []struct{ name, jobs string }{
 		{"missing", `[]`},
-		{"failed", `[{"id":5,"status":"failed","closed":true,"git_ref":"branch-review:HEAD"}]`},
+		{"failed", `[{"id":5,"status":"failed","closed":true,"git_ref":"branch-review:HEAD","error":"agent: claude exited: exit status 1"}]`},
 		{"dirty", `[]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -207,5 +304,18 @@ func TestReviewGateBranchAllowsClosedReviewOfHead(t *testing.T) {
 	}
 	if stdout, _ := runGate(t, dir, `[{"id":5,"status":"done","closed":false,"git_ref":"branch-review:`+head+`"}]`, "--branch"); !strings.Contains(stdout, `"block"`) {
 		t.Errorf("stdout = %q, want a block while the branch review is open", stdout)
+	}
+}
+
+func TestReviewGateBranchAllowsSkippedReviewOfHead(t *testing.T) {
+	dir := gateRepo(t, "feat/x")
+	head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	jobs := `[{"id":5,"status":"failed","closed":false,"git_ref":"branch-review:` + head + `"}]`
+	if stdout, _ := runGate(t, dir, jobs, "--branch"); !strings.Contains(stdout, `"block"`) {
+		t.Errorf("stdout = %q, want a block before the skip", stdout)
+	}
+	writeFile(t, filepath.Join(dir, ".git", "bot-sessions-skipped-jobs"), "5\n")
+	if stdout, stderr := runGate(t, dir, jobs, "--branch"); stdout != "" || stderr != "" {
+		t.Errorf("stdout = %q, stderr = %q, want both empty after the skip", stdout, stderr)
 	}
 }

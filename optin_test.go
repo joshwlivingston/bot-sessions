@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
 
 func runOptInCode(t *testing.T) (int, string, string) {
@@ -64,8 +66,7 @@ func TestOptInKeepsOtherSettingsAndReplacesOldHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want map[string]any
-	data, _ := json.Marshal(optInSettings())
-	json.Unmarshal(data, &want)
+	json.Unmarshal(claude.ProjectSettings(optInHooks()), &want)
 	want["permissions"] = map[string]any{"allow": []any{"Bash(go test *)"}}
 	hooks := want["hooks"].(map[string]any)
 	lint := map[string]any{"matcher": "Bash", "hooks": []any{map[string]any{"type": "command", "command": "lint-hook"}}}
@@ -130,15 +131,8 @@ func TestOptInRefusesBrokenSettings(t *testing.T) {
 
 // optInCommands lists every hook command that opt-in writes.
 func optInCommands() []string {
-	var commands []string
-	for _, groups := range optInSettings()["hooks"].(map[string]any) {
-		for _, g := range groups.([]any) {
-			for _, h := range g.(map[string]any)["hooks"].([]any) {
-				commands = append(commands, h.(map[string]any)["command"].(string))
-			}
-		}
-	}
-	return commands
+	h := optInHooks()
+	return append([]string{h.Shell}, h.Start...)
 }
 
 // hookBash finds the shell that Claude Code runs hooks with. On Windows that is

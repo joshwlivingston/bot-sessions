@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 // sessionRecord is a session that bot-sessions start opened.
@@ -50,7 +51,7 @@ func (r sessionRecord) label() string {
 
 // closing reports whether a running process is cleaning up the session.
 func (r sessionRecord) closing() bool {
-	return r.ClosingPID != 0 && processAlive(r.ClosingPID, r.ClosingStarted)
+	return r.ClosingPID != 0 && runner.Alive(r.ClosingPID, r.ClosingStarted)
 }
 
 // sessionsDir holds the records in the Git common directory, which every

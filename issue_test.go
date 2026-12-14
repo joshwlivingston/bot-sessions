@@ -282,7 +282,7 @@ func TestIssueDraftRefusesBadArguments(t *testing.T) {
 func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	startCommand = func([]string) error { return errors.New("exit status 1") }
+	fakeRunnerOf(t).fail = func([]string) error { return errors.New("exit status 1") }
 	if code, _, stderr := runIssueDraftCode("x"); code != 1 || stderr != "bot-sessions issue draft: wt: exit status 1\n" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}

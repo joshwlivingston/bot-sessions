@@ -12,9 +12,10 @@ import (
 )
 
 // TestMain runs the test binary as roborev when ROBOREV_TEST_HELPER is
-// set. The fake roborev prints one job for --all-branches, fails when its
-// last argument is "fail", and otherwise prints a receipt whose job id is
-// its stdin's length.
+// set. The fake roborev prints one job for --all-branches, and fails when
+// its last argument is "fail". With ROBOREV_TEST_LIST set, it prints that
+// variable. Otherwise it prints a receipt whose job id is its stdin's
+// length.
 func TestMain(m *testing.M) {
 	if os.Getenv("ROBOREV_TEST_HELPER") == "1" {
 		in, _ := io.ReadAll(os.Stdin)
@@ -24,6 +25,10 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		case "--all-branches":
 			fmt.Print(`[{"id":7,"status":"running","closed":false,"worktree_path":"/w","git_ref":"abc"}]`)
+			os.Exit(0)
+		}
+		if list := os.Getenv("ROBOREV_TEST_LIST"); list != "" {
+			fmt.Print(list)
 			os.Exit(0)
 		}
 		fmt.Printf(`{"job_id":%d}`, len(in))
@@ -97,5 +102,30 @@ func TestList(t *testing.T) {
 	}
 	if _, err := List(""); !errors.Is(err, ErrNotInstalled) {
 		t.Errorf("List without roborev = %v, want %v", err, ErrNotInstalled)
+	}
+}
+
+func TestFindJob(t *testing.T) {
+	stubRoborev(t)
+	t.Setenv("ROBOREV_TEST_LIST", `[{"id":3,"status":"done","git_ref":"abc"},{"id":4,"status":"failed","git_ref":"def","error":"exit status 1"}]`)
+	job, err := FindJob("", 4)
+	if want := (Job{ID: 4, Status: "failed", GitRef: "def", Error: "exit status 1"}); err != nil || job != want {
+		t.Errorf("FindJob = %+v, %v, want %+v", job, err, want)
+	}
+	_, err = FindJob("", 5)
+	if want := "roborev list lacks the job: job 5"; !errors.Is(err, ErrJobMissing) || err.Error() != want {
+		t.Errorf("FindJob error = %v, want %q", err, want)
+	}
+}
+
+func TestErrorLine(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"agent: claude exited: exit status 1 (stderr: )", "agent: claude exited: exit status 1 (stderr: )"},
+		{"stream errors: You've hit your 5-hour limit\n: exit status 1\n", "stream errors: You've hit your 5-hour limit : exit status 1"},
+		{"", ""},
+	} {
+		if got := ErrorLine(tc.in); got != tc.want {
+			t.Errorf("ErrorLine(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

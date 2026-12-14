@@ -18,4 +18,4 @@ A review session checks the branch against #N and every issue that its PR closes
     - Next comes a list with one item for each step that the maintainer still does by hand. When every step is done, the list says `Nothing is left to do.`
     - Evidence, such as CI runs, comes after that list.
 
-A Stop hook lets the turn end only after the newest branch review of HEAD is done and closed.
+A Stop hook lets the turn end only after the newest branch review of HEAD is done and closed. When that review failed, the turn can also end after the maintainer approves `bot-sessions review-gate --skip <id>`.
