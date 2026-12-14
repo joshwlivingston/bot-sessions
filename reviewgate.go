@@ -90,7 +90,7 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 	}
 	reason := gateReason(jobs, skipped)
 	if branchReview {
-		reason = joinReasons(reason, branchGate(input.Cwd, jobs, stderr))
+		reason = joinReasons(reason, branchGate(input.Cwd, jobs, skipped, stderr))
 	}
 	if reason == "" {
 		return 0
@@ -226,7 +226,7 @@ func skipJob(dir string, id int, stdout, stderr io.Writer) int {
 
 // branchGate reads HEAD and the worktree's status for branchGateReason. A
 // failure in git lets the turn end.
-func branchGate(dir string, jobs []reviewJob, stderr io.Writer) string {
+func branchGate(dir string, jobs []reviewJob, skipped map[int]bool, stderr io.Writer) string {
 	head, err := git.Output(dir, "rev-parse", "HEAD")
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: git rev-parse HEAD: %v\n", err)
@@ -237,21 +237,21 @@ func branchGate(dir string, jobs []reviewJob, stderr io.Writer) string {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: git status: %v\n", err)
 		return ""
 	}
-	return branchGateReason(jobs, head, status != "")
+	return branchGateReason(jobs, skipped, head, status != "")
 }
 
 // branchGateReason says what keeps a review session's turn going: changes
 // left uncommitted, or HEAD without a branch review that finished. It is
-// empty when the newest branch review of HEAD is done. gateReason covers a
-// review that runs or stays open.
-func branchGateReason(jobs []reviewJob, head string, dirty bool) string {
-	if line := branchGateLine(jobs, head, dirty); line != "" {
+// empty when the newest branch review of HEAD is done, or when it failed and
+// its id is in skipped. gateReason covers a review that runs or stays open.
+func branchGateReason(jobs []reviewJob, skipped map[int]bool, head string, dirty bool) string {
+	if line := branchGateLine(jobs, skipped, head, dirty); line != "" {
 		return "This review session ends its turn only after the newest branch review of HEAD is done and closed. Keep the turn going and send the maintainer nothing until then.\n- " + line
 	}
 	return ""
 }
 
-func branchGateLine(jobs []reviewJob, head string, dirty bool) string {
+func branchGateLine(jobs []reviewJob, skipped map[int]bool, head string, dirty bool) string {
 	if dirty {
 		return "The worktree has uncommitted changes. Commit each fix, then run `bot-sessions review-branch`."
 	}
@@ -268,7 +268,7 @@ func branchGateLine(jobs []reviewJob, head string, dirty bool) string {
 	switch {
 	case newest == nil:
 		return fmt.Sprintf("HEAD %s lacks a branch review. Run `bot-sessions review-branch`, then `roborev wait --job <id>`, and handle the review as \"Branch review\" in the rules describes."+askOnFailure, short)
-	case newest.Status == "done":
+	case newest.Status == "done", newest.Status == "failed" && skipped[newest.ID]:
 		return ""
 	case newest.Status == "queued" || newest.Status == "running":
 		// gateReason names the command that waits for it.
