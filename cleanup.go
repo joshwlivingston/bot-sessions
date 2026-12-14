@@ -8,13 +8,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
 // stdin is a variable so tests can answer the questions that cleanup asks.
@@ -326,15 +326,7 @@ const reviewWait = 5 * time.Minute
 var waitReviews = func(dir string, ids []int, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	args := []string{"wait", "--job"}
-	for _, id := range ids {
-		args = append(args, fmt.Sprint(id))
-	}
-	cmd := exec.CommandContext(ctx, "roborev", args...)
-	cmd.Dir = dir
-	// roborev wait also exits 1 on a FAIL verdict, so its status says
-	// nothing about whether the jobs finished.
-	cmd.Run()
+	roborev.Wait(ctx, dir, ids)
 }
 
 // worktreeReviews returns the ids of the queued or running roborev jobs

@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os/exec"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
 )
 
@@ -28,15 +28,7 @@ func newReviewGateCmd() *cobra.Command {
 
 // listReviews is a variable so tests can supply fixed job lists. args are
 // extra flags for roborev list.
-var listReviews = func(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("roborev", append([]string{"list", "--json", "--limit", "1000"}, args...)...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if ee, ok := err.(*exec.ExitError); ok {
-		err = fmt.Errorf("%v: %s", err, strings.TrimSpace(string(ee.Stderr)))
-	}
-	return out, err
-}
+var listReviews = roborev.List
 
 type reviewJob struct {
 	ID           int    `json:"id"`

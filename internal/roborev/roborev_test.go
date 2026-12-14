@@ -1,0 +1,73 @@
+package roborev
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"testing"
+)
+
+// TestMain runs the test binary as roborev when ROBOREV_TEST_HELPER is
+// set. The fake roborev echoes its stdin as the job's label, and fails
+// when the label is "fail".
+func TestMain(m *testing.M) {
+	if os.Getenv("ROBOREV_TEST_HELPER") == "1" {
+		in, _ := io.ReadAll(os.Stdin)
+		if os.Args[len(os.Args)-1] == "fail" {
+			fmt.Fprintln(os.Stderr, "daemon is not running")
+			os.Exit(1)
+		}
+		fmt.Printf(`{"job_id":%d}`, len(in))
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func stubRoborev(t *testing.T) {
+	t.Helper()
+	old := Command
+	t.Cleanup(func() { Command = old })
+	t.Setenv("ROBOREV_TEST_HELPER", "1")
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, os.Args[0], args...)
+		cmd.Dir = dir
+		return cmd
+	}
+}
+
+func TestEnqueue(t *testing.T) {
+	stubRoborev(t)
+	id, err := Enqueue("", "seven b", "branch-review")
+	if err != nil || id != 7 {
+		t.Errorf("Enqueue = %d, %v, want the prompt's length 7", id, err)
+	}
+	_, err = Enqueue("", "x", "fail")
+	if want := "roborev run: exit status 1: daemon is not running"; err == nil || err.Error() != want {
+		t.Errorf("Enqueue error = %v, want %q", err, want)
+	}
+}
+
+func TestParseRunReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		id        int
+		err       string
+	}{
+		{name: "queued", out: `{"job_id":42,"git_ref":"x","status":"queued"}`, id: 42},
+		{name: "without a job", out: `{}`, err: "the roborev run output names no job"},
+		{name: "skipped", out: `{"skipped":true,"reason":"branch feat/x is excluded"}`, err: "roborev skipped the review: branch feat/x is excluded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := parseRunReceipt([]byte(tc.out))
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if id != tc.id || got != tc.err {
+				t.Errorf("parseRunReceipt = %d, %q, want %d, %q", id, got, tc.id, tc.err)
+			}
+		})
+	}
+}

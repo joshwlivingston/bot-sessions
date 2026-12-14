@@ -1,19 +1,18 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
 )
 
@@ -95,21 +94,7 @@ var (
 	}
 	// enqueueRun queues prompt as a roborev task labeled label, from dir, and
 	// returns the job's id.
-	enqueueRun = func(dir, prompt, label string) (int, error) {
-		cmd := exec.Command("roborev", "run", "--json", "--label", label)
-		cmd.Dir = dir
-		cmd.Stdin = strings.NewReader(prompt)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if errors.Is(err, exec.ErrNotFound) {
-			return 0, errors.New("roborev is not installed or not on PATH")
-		}
-		if err != nil {
-			return 0, fmt.Errorf("roborev run: %v: %s", err, strings.TrimSpace(stderr.String()))
-		}
-		return parseRunReceipt(out)
-	}
+	enqueueRun = roborev.Enqueue
 )
 
 // parseBranchPRs reads gh pr list's output. It keeps the pull requests whose
@@ -148,25 +133,6 @@ func parseBranchPRs(out []byte, nwo, headOwner string) ([]branchPR, error) {
 		prs = append(prs, pr)
 	}
 	return prs, nil
-}
-
-// parseRunReceipt reads the job id from roborev run --json.
-func parseRunReceipt(out []byte) (int, error) {
-	var receipt struct {
-		JobID   int    `json:"job_id"`
-		Skipped bool   `json:"skipped"`
-		Reason  string `json:"reason"`
-	}
-	if err := json.Unmarshal(out, &receipt); err != nil {
-		return 0, fmt.Errorf("reading the roborev run output: %v", err)
-	}
-	if receipt.Skipped {
-		return 0, fmt.Errorf("roborev skipped the review: %s", receipt.Reason)
-	}
-	if receipt.JobID == 0 {
-		return 0, errors.New("the roborev run output names no job")
-	}
-	return receipt.JobID, nil
 }
 
 // ghJSON runs a gh command against the upstream remote's repository and

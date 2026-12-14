@@ -27,12 +27,11 @@ func branchReviewRepo(t *testing.T) (string, string) {
 }
 
 type fakeBranchReview struct {
-	prs     []branchPR
-	issues  []int
-	prompt  string
-	label   string
-	dir     string
-	receipt string
+	prs    []branchPR
+	issues []int
+	prompt string
+	label  string
+	dir    string
 }
 
 func (f *fakeBranchReview) install(t *testing.T) {
@@ -53,12 +52,9 @@ func (f *fakeBranchReview) install(t *testing.T) {
 		}
 		return texts, nil
 	}
-	if f.receipt == "" {
-		f.receipt = `{"job_id":42,"git_ref":"x","status":"queued"}`
-	}
 	enqueueRun = func(dir, prompt, label string) (int, error) {
 		f.dir, f.prompt, f.label = dir, prompt, label
-		return parseRunReceipt([]byte(f.receipt))
+		return 42, nil
 	}
 }
 
@@ -148,7 +144,6 @@ func TestReviewBranchRefuses(t *testing.T) {
 		name    string
 		prepare func(t *testing.T, dir string)
 		prs     []branchPR
-		receipt string
 		want    string
 	}{
 		{
@@ -171,21 +166,9 @@ func TestReviewBranchRefuses(t *testing.T) {
 			want: "bot-sessions review-branch: feat/x is the head of several open pull requests: #30, #31\n",
 		},
 		{
-			name:    "receipt without a job",
-			prs:     []branchPR{{number: 30, issues: []int{12}}},
-			receipt: `{}`,
-			want:    "bot-sessions review-branch: the roborev run output names no job\n",
-		},
-		{
 			name: "pull request without issues",
 			prs:  []branchPR{{number: 30}},
 			want: "bot-sessions review-branch: PR #30 closes no issue in this repository; add Closes #N to its body\n",
-		},
-		{
-			name:    "skipped",
-			prs:     []branchPR{{number: 30, issues: []int{12}}},
-			receipt: `{"skipped":true,"reason":"branch feat/x is excluded"}`,
-			want:    "bot-sessions review-branch: roborev skipped the review: branch feat/x is excluded\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,7 +176,7 @@ func TestReviewBranchRefuses(t *testing.T) {
 			if tc.prepare != nil {
 				tc.prepare(t, dir)
 			}
-			f := &fakeBranchReview{prs: tc.prs, receipt: tc.receipt}
+			f := &fakeBranchReview{prs: tc.prs}
 			f.install(t)
 			code, stdout, stderr := runReviewBranchIn(t, dir)
 			if code != 1 || stdout != "" || !strings.HasSuffix(stderr, tc.want) {
