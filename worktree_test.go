@@ -113,6 +113,9 @@ func TestStartRefusesTakenWorktreePath(t *testing.T) {
 		if got, want := prompts(*argvs), "plan 14"; got != want {
 			t.Errorf("prompts = %q, want %q", got, want)
 		}
+		if got, want := recordedModes(t), "14 plan"; got != want {
+			t.Errorf("records = %q, want %q", got, want)
+		}
 	})
 	t.Run("recorded with -C", func(t *testing.T) {
 		dir := newStartRepo(t)

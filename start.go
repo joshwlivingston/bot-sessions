@@ -486,6 +486,10 @@ func addWorktree(root string, s session, base string) error {
 		return fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
 	}
 	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+		// checkWorktreePath let only a record with an unknown mode through.
+		// Left in place, it would share the path, and prune or end would
+		// remove the new session's worktree with it.
+		r = slices.DeleteFunc(r, func(old sessionRecord) bool { return samePath(old.Worktree, s.dir) })
 		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
 	})
 	if err != nil {
