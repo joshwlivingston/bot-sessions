@@ -49,7 +49,7 @@ func TestOptInKeepsOtherSettingsAndReplacesOldHooks(t *testing.T) {
       ]}
     ],
     "SessionStart": [
-      {"hooks": [{"type": "command", "command": "bot-sessions rules 1"}]}
+      {"hooks": [{"type": "command", "command": "bot-sessions rules writing-style"}]}
     ]
   }
 }

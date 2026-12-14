@@ -165,7 +165,7 @@ func withSessionSettings(argv []string, self, mode string, repoGuard, repoRules 
 
 // sessionSettings holds only hooks, which Claude Code merges into every
 // other settings level instead of replacing them. The guard hooks run
-// guardCommand, the SessionStart hooks run rulesProgram with rules N, and
+// guardCommand, the SessionStart hooks run rulesProgram with rules TOPIC, and
 // the Stop hook runs gateCommand. Each is left out when its command is
 // empty.
 func sessionSettings(guardCommand, rulesProgram, gateCommand string) string {
@@ -174,7 +174,7 @@ func sessionSettings(guardCommand, rulesProgram, gateCommand string) string {
 		hooks = managedSettings(guardCommand)["hooks"].(map[string]any)
 	}
 	if rulesProgram != "" {
-		hooks["SessionStart"] = rulesHooks(func(n int) string { return fmt.Sprintf("%s rules %d", rulesProgram, n) })
+		hooks["SessionStart"] = rulesHooks(func(topic string) string { return rulesProgram + " rules " + topic })
 	}
 	if gateCommand != "" {
 		hooks["Stop"] = []any{map[string]any{

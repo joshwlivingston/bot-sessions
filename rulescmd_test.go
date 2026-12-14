@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -12,30 +13,42 @@ import (
 // hook's output only as a preview.
 const hookOutputLimit = 10000
 
-func TestRulePartsFitInHookOutput(t *testing.T) {
+func TestRuleTopicsFitInHookOutput(t *testing.T) {
 	p := rulesParams{
 		PushRemote:     strings.Repeat("p", 30),
 		UpstreamRemote: strings.Repeat("u", 30),
 		BaseBranch:     strings.Repeat("b", 30),
 		UpstreamRepo:   strings.Repeat("o", 29) + "/" + strings.Repeat("r", 30),
 	}
-	parts := ruleParts()
-	if len(parts) != 3 {
-		t.Fatalf("got %d parts, want 3", len(parts))
-	}
-	for i, part := range parts {
-		got := normalizeRules(renderRules(part, p)) + "\n"
+	for _, topic := range ruleTopics {
+		text, _ := ruleTopic(topic)
+		got := normalizeRules(renderRules(text, p)) + "\n"
 		if n := utf8.RuneCountInString(got); n >= hookOutputLimit {
-			t.Errorf("part %d has %d characters, want fewer than %d", i+1, n, hookOutputLimit)
+			t.Errorf("topic %s has %d characters, want fewer than %d", topic, n, hookOutputLimit)
 		}
-		if !strings.HasPrefix(part, "#") {
-			t.Errorf("part %d starts with %q, want a heading", i+1, part[:min(len(part), 40)])
+		if !strings.HasPrefix(text, "#") {
+			t.Errorf("topic %s starts with %q, want a heading", topic, text[:min(len(text), 40)])
 		}
 	}
 }
 
+func TestRuleTopicsMatchFiles(t *testing.T) {
+	entries, err := ruleTopicFiles.ReadDir("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, e := range entries {
+		files = append(files, strings.TrimSuffix(e.Name(), ".md"))
+	}
+	topics := slices.Sorted(slices.Values(ruleTopics))
+	if !slices.Equal(files, topics) {
+		t.Errorf("files under rules/ = %q, want the topics %q", files, topics)
+	}
+}
+
 func TestRulePartsHoldKeptSections(t *testing.T) {
-	all := strings.Join(ruleParts(), "\n")
+	all := allRules()
 	headings := map[string]bool{}
 	for _, m := range regexp.MustCompile(`(?m)^#+ (.+)$`).FindAllStringSubmatch(all, -1) {
 		headings[m[1]] = true
@@ -56,7 +69,7 @@ func TestRulePartsHoldKeptSections(t *testing.T) {
 }
 
 func TestRulesOpenThePullRequestOnce(t *testing.T) {
-	all := strings.Join(ruleParts(), "\n")
+	all := allRules()
 	if n := strings.Count(all, "gh pr create --repo"); n != 1 {
 		t.Errorf("the rules name the gh pr create command %d times, want 1", n)
 	}
@@ -90,7 +103,7 @@ func TestRulesFillsInRepository(t *testing.T) {
 	dir := newRepo(t)
 	git(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
 	placeholder := regexp.MustCompile(`\{(` + strings.Join(placeholders, "|") + `)\}`)
-	for n, want := range map[string]string{"1": "`plans/N.md`", "2": "--repo o/r", "3": "`origin/main`"} {
+	for n, want := range map[string]string{"issue-plan-execute": "`plans/N.md`", "who-does-what": "--repo o/r", "checklists": "`origin/main`"} {
 		code, out, errOut := runRulesCmd(t, n)
 		if code != 0 {
 			t.Fatalf("rules %s: exit code = %d, stderr:\n%s", n, code, errOut)
@@ -106,21 +119,21 @@ func TestRulesFillsInRepository(t *testing.T) {
 
 func TestRulesWithoutConfigUsesDefaults(t *testing.T) {
 	newRepo(t)
-	code, out, errOut := runRulesCmd(t, "1")
+	code, out, errOut := runRulesCmd(t, "issue-plan-execute")
 	if code != 0 || !strings.Contains(out, "`plans/N.md`") {
 		t.Errorf("exit code = %d, stderr = %q; want 0 and the default plan file", code, errOut)
 	}
 }
 
-func TestRulesRejectsBadPart(t *testing.T) {
+func TestRulesRejectsUnknownTopic(t *testing.T) {
 	newRepo(t)
 	for _, tt := range []struct {
 		args    []string
 		wantErr string
 	}{
-		{[]string{"4"}, `bot-sessions rules: part "4" is not a number from 1 to 3` + "\n"},
-		{[]string{"x"}, `bot-sessions rules: part "x" is not a number from 1 to 3` + "\n"},
-		{nil, "usage: bot-sessions rules N"},
+		{[]string{"1"}, `bot-sessions rules: topic "1" is unknown` + "\n"},
+		{[]string{"x"}, `bot-sessions rules: topic "x" is unknown` + "\n"},
+		{nil, "usage: bot-sessions rules TOPIC"},
 	} {
 		code, out, errOut := runRulesCmd(t, tt.args...)
 		if code != 2 || out != "" || !strings.HasPrefix(errOut, tt.wantErr) {

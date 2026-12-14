@@ -2,27 +2,54 @@ package main
 
 import (
 	"embed"
-	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gitremote"
 )
 
-//go:embed rules/1.md rules/2.md rules/3.md
-var rulePartFiles embed.FS
+//go:embed rules/*.md
+var ruleTopicFiles embed.FS
 
-// ruleParts returns the parts of the shared rules, before rendering. Each
-// SessionStart hook prints one part, because Claude Code shows a hook's
-// output over 10,000 characters only as a preview.
-func ruleParts() []string {
-	var parts []string
-	for i := 1; ; i++ {
-		data, err := rulePartFiles.ReadFile(fmt.Sprintf("rules/%d.md", i))
-		if err != nil {
-			return parts
-		}
-		parts = append(parts, string(data))
+// ruleTopics lists the topics of the shared rules in the order sessions
+// receive them. Each topic is one file under rules/ and one SessionStart
+// hook, because Claude Code shows a hook's output over 10,000 characters
+// only as a preview. The order lives here, so a topic file's size has no
+// bearing on the other files.
+var ruleTopics = []string{
+	"shared-rules",
+	"writing-style",
+	"what-a-person-reads",
+	"issue-plan-execute",
+	"who-does-what",
+	"issues-plans-prs-commits",
+	"branch-review",
+	"incidental-findings",
+	"checklists",
+	"tests",
+}
+
+// ruleTopic returns one topic's text, before rendering. It reports false
+// for a name missing from ruleTopics.
+func ruleTopic(name string) (string, bool) {
+	if !slices.Contains(ruleTopics, name) {
+		return "", false
 	}
+	data, err := ruleTopicFiles.ReadFile("rules/" + name + ".md")
+	if err != nil {
+		panic(err)
+	}
+	return string(data), true
+}
+
+// allRules joins every topic in order, before rendering.
+func allRules() string {
+	var topics []string
+	for _, name := range ruleTopics {
+		text, _ := ruleTopic(name)
+		topics = append(topics, text)
+	}
+	return strings.Join(topics, "\n")
 }
 
 // rulesParams holds the values that fill the shared rules' placeholders.
