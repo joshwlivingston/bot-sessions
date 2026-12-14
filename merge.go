@@ -30,18 +30,6 @@ const mergeUsage = "usage: " + mergeSynopsis + "\n" + mergeNumbersHelp
 // mergeNumbersHelp explains the numbers that merge accepts.
 const mergeNumbersHelp = "Each N is an issue number or a pull request number. An issue number names the open pull request in this repository that closes the issue."
 
-// mergeTarget is what GitHub knows about one number.
-type mergeTarget struct {
-	// isPR is true when the number names a pull request, and false when it
-	// names an issue.
-	isPR bool
-	// state is a pull request's state: OPEN, CLOSED or MERGED.
-	state string
-	// openPRs lists, for an issue, the open pull requests in this repository
-	// that close it.
-	openPRs []int
-}
-
 // runMerge resolves every number before it merges anything, so that a
 // mistyped number leaves every pull request open.
 func runMerge(args []string, stdout, stderr io.Writer) int {
@@ -76,18 +64,18 @@ func runMerge(args []string, stdout, stderr io.Writer) int {
 		case !found:
 			fail("#%d names no issue or pull request in this repository", n)
 			continue
-		case t.isPR && t.state != "OPEN":
-			fail("PR #%d is %s", n, strings.ToLower(t.state))
+		case t.IsPR && t.State != "OPEN":
+			fail("PR #%d is %s", n, strings.ToLower(t.State))
 			continue
-		case t.isPR:
-		case len(t.openPRs) == 0:
+		case t.IsPR:
+		case len(t.OpenPRs) == 0:
 			fail("#%d has no open pull request that closes it", n)
 			continue
-		case len(t.openPRs) > 1:
-			fail("#%d has several open pull requests that close it: %s", n, refs(t.openPRs))
+		case len(t.OpenPRs) > 1:
+			fail("#%d has several open pull requests that close it: %s", n, refs(t.OpenPRs))
 			continue
 		default:
-			pr = t.openPRs[0]
+			pr = t.OpenPRs[0]
 			fmt.Fprintf(stdout, "PR #%d closes #%d\n", pr, n)
 		}
 		if !seen[pr] {
@@ -176,91 +164,12 @@ func refs(numbers []int) string {
 
 // fetchMergeTargets asks GitHub what each number names. A number that names
 // nothing is left out. Tests replace it.
-var fetchMergeTargets = func(root, remote string, numbers []int) (map[int]mergeTarget, error) {
-	var fields strings.Builder
-	for _, n := range numbers {
-		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { state } ... on Issue { closedByPullRequestsReferences(first: 50, includeClosedPrs: false) { nodes { number state repository { nameWithOwner } } } } }", n, n)
-	}
-	query := `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner` + fields.String() + ` } }`
+var fetchMergeTargets = func(root, remote string, numbers []int) (map[int]gh.MergeTarget, error) {
 	host, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return nil, err
 	}
-	out, err := gh.GraphQL(context.Background(), host, repo, query, nil)
-	if errors.Is(err, gh.ErrNotInstalled) {
-		return nil, err
-	}
-	// A number that names nothing fails the command, but gh still prints the
-	// results for the others.
-	targets, perr := parseMergeTargets(out, numbers)
-	if perr == nil {
-		return targets, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return nil, perr
-}
-
-func parseMergeTargets(out []byte, numbers []int) (map[int]mergeTarget, error) {
-	var resp struct {
-		Data struct {
-			Repository map[string]json.RawMessage `json:"repository"`
-		} `json:"data"`
-		Errors []struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
-		} `json:"errors"`
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, fmt.Errorf("reading the gh api graphql output: %v", err)
-	}
-	for _, e := range resp.Errors {
-		if e.Type != "NOT_FOUND" {
-			return nil, fmt.Errorf("gh api graphql: %s", e.Message)
-		}
-	}
-	var repo string
-	if raw, ok := resp.Data.Repository["nameWithOwner"]; !ok || json.Unmarshal(raw, &repo) != nil || repo == "" {
-		return nil, errors.New("the gh api graphql output names no repository")
-	}
-	targets := map[int]mergeTarget{}
-	for _, n := range numbers {
-		var item *struct {
-			Typename string `json:"__typename"`
-			State    string `json:"state"`
-			ClosedBy struct {
-				Nodes []struct {
-					Number     int    `json:"number"`
-					State      string `json:"state"`
-					Repository struct {
-						NameWithOwner string `json:"nameWithOwner"`
-					} `json:"repository"`
-				} `json:"nodes"`
-			} `json:"closedByPullRequestsReferences"`
-		}
-		raw, ok := resp.Data.Repository[fmt.Sprintf("n%d", n)]
-		if !ok {
-			continue
-		}
-		if err := json.Unmarshal(raw, &item); err != nil {
-			return nil, fmt.Errorf("reading the gh api graphql output for #%d: %v", n, err)
-		}
-		switch {
-		case item == nil:
-		case item.Typename == "PullRequest":
-			targets[n] = mergeTarget{isPR: true, state: item.State}
-		case item.Typename == "Issue":
-			t := mergeTarget{}
-			for _, pr := range item.ClosedBy.Nodes {
-				if pr.State == "OPEN" && strings.EqualFold(pr.Repository.NameWithOwner, repo) {
-					t.openPRs = append(t.openPRs, pr.Number)
-				}
-			}
-			targets[n] = t
-		}
-	}
-	return targets, nil
+	return gh.MergeTargets(context.Background(), host, repo, numbers)
 }
 
 // mergePR squash-merges pull request pr in the upstream remote's repository,

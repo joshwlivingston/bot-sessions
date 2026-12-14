@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMain runs the test binary as gh when GH_TEST_HELPER is set. The fake
@@ -108,5 +112,82 @@ func TestOutputMissingGh(t *testing.T) {
 	}
 	if _, err := GraphQL(context.Background(), "", "", "Q", nil); err != ErrNotInstalled {
 		t.Errorf("GraphQL without gh = %v, want %v", err, ErrNotInstalled)
+	}
+}
+
+func TestParseChanged(t *testing.T) {
+	out := `{"data":{"repository":{` +
+		`"n12":{"updatedAt":"2026-01-01T00:00:00Z","lastEditedAt":null,"timelineItems":{"updatedAt":"2026-01-03T00:00:00Z"}},` +
+		`"n14":{"updatedAt":"2026-01-02T00:00:00Z","lastEditedAt":null,"timelineItems":{"updatedAt":null}}}}}`
+	got, err := parseChanged([]byte(out), []int{12, 14})
+	want := map[int]time.Time{
+		12: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC),
+		14: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
+	}
+	if err != nil || !maps.EqualFunc(got, want, time.Time.Equal) {
+		t.Errorf("parseChanged = %v, %v, want %v", got, err, want)
+	}
+	if got, err := parseChanged([]byte(out), []int{12, 99}); err == nil || err.Error() != "the gh api graphql output lacks #99" {
+		t.Errorf("parseChanged = %v, %v, want the missing issue error", got, err)
+	}
+}
+
+func TestParseNumbers(t *testing.T) {
+	// gh prints this, and exits with status 1, when one number names nothing.
+	out := `{"data":{"repository":{"nameWithOwner":"o/app",` +
+		`"n20":{"__typename":"PullRequest","closingIssuesReferences":{"nodes":[{"number":14,"repository":{"nameWithOwner":"o/app"}},{"number":3,"repository":{"nameWithOwner":"o/other"}},{"number":15,"repository":{"nameWithOwner":"O/App"}}]}},` +
+		`"n21":{"__typename":"PullRequest","closingIssuesReferences":{"nodes":[]}},` +
+		`"n12":{"__typename":"Issue"},"n99999":null}},` +
+		`"errors":[{"type":"NOT_FOUND","path":["repository","n99999"],"message":"Could not resolve to an issue or pull request with the number of 99999."}]}`
+	got, err := parseNumbers([]byte(out), []int{20, 21, 12, 99999})
+	want := map[int][]int{20: {14, 15}, 21: {}}
+	if err != nil || !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("parseNumbers = %v, %v, want %v", got, err, want)
+	}
+	noRepo := `{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","path":["repository"],"message":"Could not resolve to a Repository"}]}`
+	if got, err := parseNumbers([]byte(noRepo), []int{20}); err == nil || err.Error() != "the gh api graphql output names no repository" {
+		t.Errorf("parseNumbers = %v, %v, want the missing repository error", got, err)
+	}
+	forbidden := `{"data":{"repository":{"nameWithOwner":"o/app","n20":null}},"errors":[{"type":"FORBIDDEN","path":["repository","n20"],"message":"Resource not accessible by integration"}]}`
+	if got, err := parseNumbers([]byte(forbidden), []int{20}); err == nil || err.Error() != "gh api graphql: Resource not accessible by integration" {
+		t.Errorf("parseNumbers = %v, %v, want the FORBIDDEN error", got, err)
+	}
+}
+
+func TestParseIssueStatesKeepsKnownIssues(t *testing.T) {
+	// gh prints this, and exits with status 1, when one number names no issue.
+	out := `{"data":{"repository":{"i35":{"state":"OPEN"},"i36":{"state":"CLOSED"},"i99999":null}},"errors":[{"type":"NOT_FOUND","path":["repository","i99999"],"message":"Could not resolve to an Issue with the number of 99999."}]}`
+	got, err := parseIssueStates([]byte(out), []int{35, 36, 99999})
+	if want := map[int]string{35: "OPEN", 36: "CLOSED"}; err != nil || !maps.Equal(got, want) {
+		t.Errorf("states = %v, %v, want %v", got, err, want)
+	}
+	if _, err := parseIssueStates([]byte(`{"errors":[{"message":"Bad credentials"}]}`), []int{35}); err == nil {
+		t.Error("parseIssueStates accepted output without a repository")
+	}
+}
+
+func TestParseMergeTargets(t *testing.T) {
+	// gh prints this, and exits with status 1, when one number names nothing.
+	out := `{"data":{"repository":{"nameWithOwner":"o/app",` +
+		`"n12":{"__typename":"Issue","closedByPullRequestsReferences":{"nodes":[` +
+		`{"number":20,"state":"OPEN","repository":{"nameWithOwner":"O/App"}},` +
+		`{"number":21,"state":"CLOSED","repository":{"nameWithOwner":"o/app"}},` +
+		`{"number":23,"state":"MERGED","repository":{"nameWithOwner":"o/app"}},` +
+		`{"number":5,"state":"OPEN","repository":{"nameWithOwner":"me/app"}}]}},` +
+		`"n14":{"__typename":"Issue","closedByPullRequestsReferences":{"nodes":[]}},` +
+		`"n22":{"__typename":"PullRequest","state":"MERGED"},"n99999":null}},` +
+		`"errors":[{"type":"NOT_FOUND","path":["repository","n99999"],"message":"Could not resolve to an issue or pull request with the number of 99999."}]}`
+	got, err := parseMergeTargets([]byte(out), []int{12, 14, 22, 99999})
+	want := map[int]MergeTarget{
+		12: {OpenPRs: []int{20}},
+		14: {},
+		22: {IsPR: true, State: "MERGED"},
+	}
+	if err != nil || !maps.EqualFunc(got, want, func(a, b MergeTarget) bool { return reflect.DeepEqual(a, b) }) {
+		t.Errorf("parseMergeTargets = %+v, %v, want %+v", got, err, want)
+	}
+	forbidden := `{"data":{"repository":{"nameWithOwner":"o/app","n20":null}},"errors":[{"type":"FORBIDDEN","path":["repository","n20"],"message":"Resource not accessible by integration"}]}`
+	if got, err := parseMergeTargets([]byte(forbidden), []int{20}); err == nil || err.Error() != "gh api graphql: Resource not accessible by integration" {
+		t.Errorf("parseMergeTargets = %v, %v, want the FORBIDDEN error", got, err)
 	}
 }

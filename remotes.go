@@ -44,8 +44,9 @@ var sshHostname = func(alias string) string {
 }
 
 // ghRepo is the host and the HOST/OWNER/NAME of the upstream remote's
-// repository. GH_REPO takes the second form.
-func ghRepo(root, remote string) (host, repo string, err error) {
+// repository. GH_REPO takes the second form. Tests replace it, because a
+// test remote is a local folder.
+var ghRepo = func(root, remote string) (host, repo string, err error) {
 	host, nwo, err := remoteGitHubRepo(root, remote)
 	if err != nil {
 		return "", "", err

@@ -141,7 +141,7 @@ func reviewTarget(root, remote string, n int, stdout io.Writer) (issue, pr int, 
 	if err != nil {
 		return 0, 0, err
 	}
-	switch prs := targets[issue].openPRs; len(prs) {
+	switch prs := targets[issue].OpenPRs; len(prs) {
 	case 0:
 		return issue, 0, nil
 	case 1:

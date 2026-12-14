@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 // fakeReview fakes start's tools and GitHub. openPRs lists, by issue, the
@@ -28,10 +30,10 @@ func fakeReview(t *testing.T, prs map[int][]int, openPRs map[int][]int, heads ma
 		}
 		return out, nil
 	}
-	fetchMergeTargets = func(_, _ string, numbers []int) (map[int]mergeTarget, error) {
-		out := map[int]mergeTarget{}
+	fetchMergeTargets = func(_, _ string, numbers []int) (map[int]gh.MergeTarget, error) {
+		out := map[int]gh.MergeTarget{}
 		for _, n := range numbers {
-			out[n] = mergeTarget{openPRs: openPRs[n]}
+			out[n] = gh.MergeTarget{OpenPRs: openPRs[n]}
 		}
 		return out, nil
 	}
@@ -92,7 +94,7 @@ func TestReviewOpensSessionOnIssueBranch(t *testing.T) {
 func TestReviewPullRequestClosingTwoIssues(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, map[int][]int{30: {14, 16}}, nil, map[int]string{30: "feat/x"})
-	fetchMergeTargets = func(string, string, []int) (map[int]mergeTarget, error) {
+	fetchMergeTargets = func(string, string, []int) (map[int]gh.MergeTarget, error) {
 		t.Error("review looked up the pull request of a pull request")
 		return nil, nil
 	}

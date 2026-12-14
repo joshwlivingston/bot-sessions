@@ -5,24 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 // setMerge makes fetchMergeTargets return targets, and records each pull
 // request that mergePR merges. Merging a pull request in failing fails.
-func setMerge(t *testing.T, targets map[int]mergeTarget, failing ...int) *[]int {
+func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) *[]int {
 	t.Helper()
 	newRepo(t)
 	fakeStatusTools(t)
 	writeRoborevHook(t, ".git/hooks")
 	oldFetch, oldMerge, oldHead, oldList := fetchMergeTargets, mergePR, fetchPRHead, listReviews
 	t.Cleanup(func() { fetchMergeTargets, mergePR, fetchPRHead, listReviews = oldFetch, oldMerge, oldHead, oldList })
-	fetchMergeTargets = func(_, _ string, numbers []int) (map[int]mergeTarget, error) {
+	fetchMergeTargets = func(_, _ string, numbers []int) (map[int]gh.MergeTarget, error) {
 		return targets, nil
 	}
 	// Each pull request's head is a commit named after it, with a closed
@@ -55,12 +55,12 @@ func runMergeCode(args ...string) (int, string, string) {
 }
 
 func TestMerge(t *testing.T) {
-	targets := map[int]mergeTarget{
-		12: {openPRs: []int{20}},
-		14: {openPRs: []int{21}},
-		20: {isPR: true, state: "OPEN"},
-		21: {isPR: true, state: "OPEN"},
-		22: {isPR: true, state: "OPEN"},
+	targets := map[int]gh.MergeTarget{
+		12: {OpenPRs: []int{20}},
+		14: {OpenPRs: []int{21}},
+		20: {IsPR: true, State: "OPEN"},
+		21: {IsPR: true, State: "OPEN"},
+		22: {IsPR: true, State: "OPEN"},
 	}
 	for _, tc := range []struct {
 		name       string
@@ -89,13 +89,13 @@ func TestMerge(t *testing.T) {
 }
 
 func TestMergeResolveFails(t *testing.T) {
-	targets := map[int]mergeTarget{
-		12: {openPRs: []int{20}},
+	targets := map[int]gh.MergeTarget{
+		12: {OpenPRs: []int{20}},
 		14: {},
-		16: {openPRs: []int{21, 23}},
-		20: {isPR: true, state: "OPEN"},
-		22: {isPR: true, state: "MERGED"},
-		24: {isPR: true, state: "CLOSED"},
+		16: {OpenPRs: []int{21, 23}},
+		20: {IsPR: true, State: "OPEN"},
+		22: {IsPR: true, State: "MERGED"},
+		24: {IsPR: true, State: "CLOSED"},
 	}
 	for _, tc := range []struct {
 		name, arg, stderr string
@@ -120,10 +120,10 @@ func TestMergeResolveFails(t *testing.T) {
 }
 
 func TestMergeStopsAtFailedMerge(t *testing.T) {
-	merged := setMerge(t, map[int]mergeTarget{
-		20: {isPR: true, state: "OPEN"},
-		21: {isPR: true, state: "OPEN"},
-		22: {isPR: true, state: "OPEN"},
+	merged := setMerge(t, map[int]gh.MergeTarget{
+		20: {IsPR: true, State: "OPEN"},
+		21: {IsPR: true, State: "OPEN"},
+		22: {IsPR: true, State: "OPEN"},
 	}, 21)
 	code, _, stderr := runMergeCode("20", "21", "22")
 	want := "bot-sessions merge: PR #21: exit status 1\nbot-sessions merge: left unmerged: #21, #22\n"
@@ -148,9 +148,9 @@ func setBranchReviews(t *testing.T, jobs func(branch string) string) {
 }
 
 func TestMergeChecksBranchReviews(t *testing.T) {
-	targets := map[int]mergeTarget{
-		20: {isPR: true, state: "OPEN"},
-		21: {isPR: true, state: "OPEN"},
+	targets := map[int]gh.MergeTarget{
+		20: {IsPR: true, State: "OPEN"},
+		21: {IsPR: true, State: "OPEN"},
 	}
 	for _, tc := range []struct {
 		name, jobs, stderr string
@@ -181,7 +181,7 @@ func TestMergeChecksBranchReviews(t *testing.T) {
 }
 
 func TestDashCMergeChecksBranchReviews(t *testing.T) {
-	setMerge(t, map[int]mergeTarget{21: {isPR: true, state: "OPEN"}})
+	setMerge(t, map[int]gh.MergeTarget{21: {IsPR: true, State: "OPEN"}})
 	setBranchReviews(t, func(string) string { return "[]" })
 	dir, err := os.Getwd()
 	if err != nil {
@@ -195,7 +195,7 @@ func TestDashCMergeChecksBranchReviews(t *testing.T) {
 }
 
 func TestMergeBranchReviewLookupFails(t *testing.T) {
-	targets := map[int]mergeTarget{20: {isPR: true, state: "OPEN"}}
+	targets := map[int]gh.MergeTarget{20: {IsPR: true, State: "OPEN"}}
 	for _, tc := range []struct {
 		name    string
 		prepare func()
@@ -231,31 +231,5 @@ func TestMergeRejectsWord(t *testing.T) {
 	}
 	if len(*merged) != 0 {
 		t.Errorf("merged = %v, want none", *merged)
-	}
-}
-
-func TestParseMergeTargets(t *testing.T) {
-	// gh prints this, and exits with status 1, when one number names nothing.
-	out := `{"data":{"repository":{"nameWithOwner":"o/app",` +
-		`"n12":{"__typename":"Issue","closedByPullRequestsReferences":{"nodes":[` +
-		`{"number":20,"state":"OPEN","repository":{"nameWithOwner":"O/App"}},` +
-		`{"number":21,"state":"CLOSED","repository":{"nameWithOwner":"o/app"}},` +
-		`{"number":23,"state":"MERGED","repository":{"nameWithOwner":"o/app"}},` +
-		`{"number":5,"state":"OPEN","repository":{"nameWithOwner":"me/app"}}]}},` +
-		`"n14":{"__typename":"Issue","closedByPullRequestsReferences":{"nodes":[]}},` +
-		`"n22":{"__typename":"PullRequest","state":"MERGED"},"n99999":null}},` +
-		`"errors":[{"type":"NOT_FOUND","path":["repository","n99999"],"message":"Could not resolve to an issue or pull request with the number of 99999."}]}`
-	got, err := parseMergeTargets([]byte(out), []int{12, 14, 22, 99999})
-	want := map[int]mergeTarget{
-		12: {openPRs: []int{20}},
-		14: {},
-		22: {isPR: true, state: "MERGED"},
-	}
-	if err != nil || !maps.EqualFunc(got, want, func(a, b mergeTarget) bool { return reflect.DeepEqual(a, b) }) {
-		t.Errorf("parseMergeTargets = %+v, %v, want %+v", got, err, want)
-	}
-	forbidden := `{"data":{"repository":{"nameWithOwner":"o/app","n20":null}},"errors":[{"type":"FORBIDDEN","path":["repository","n20"],"message":"Resource not accessible by integration"}]}`
-	if got, err := parseMergeTargets([]byte(forbidden), []int{20}); err == nil || err.Error() != "gh api graphql: Resource not accessible by integration" {
-		t.Errorf("parseMergeTargets = %v, %v, want the FORBIDDEN error", got, err)
 	}
 }

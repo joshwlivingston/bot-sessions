@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
@@ -740,14 +741,14 @@ func TestStartTmux(t *testing.T) {
 // has an open PR.
 func setStartAllRepo(t *testing.T) {
 	t.Helper()
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		issue(12),
 		issue(14),
 		issue(15, blockedBy(ref(14, "OPEN"))),
 		issue(16, subIssues(ref(17, "OPEN"))),
 		issue(17, parentOf(16)),
 		issue(18),
-	}, []ghPR{{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(18, "OPEN")}}}})
+	}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(18, "OPEN")}}}})
 }
 
 func prompts(argvs [][]string) string {
@@ -780,7 +781,7 @@ func TestStartAllStalePlan(t *testing.T) {
 	newStartRepo(t)
 	argvs := fakeStart(t, "windows")
 	changed := time.Now().Add(time.Hour)
-	setRepo(t, []ghIssue{issue(12, func(is *ghIssue) { is.UpdatedAt = changed }), issue(14)}, nil)
+	setRepo(t, []gh.Issue{issue(12, func(is *gh.Issue) { is.UpdatedAt = changed }), issue(14)}, nil)
 	setChanged(t, changed, nil)
 	if code, _, stderr := runStartCode("--all"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -826,7 +827,7 @@ func TestDashCStartAllSkipsRecordedSessions(t *testing.T) {
 func TestStartAllNothingReady(t *testing.T) {
 	newStartRepo(t)
 	argvs := fakeStart(t, "windows")
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		issue(12, blockedBy(ref(14, "OPEN"))),
 		issue(14, blockedBy(refIn("o/other", 1, "OPEN"))),
 	}, nil)
@@ -861,7 +862,7 @@ func TestStartHelp(t *testing.T) {
 }
 
 func TestStartAllAsksAboveFive(t *testing.T) {
-	six := []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}
+	six := []gh.Issue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}
 	const list = "#12 build\n#14 plan\n#15 plan\n#16 plan\n#17 plan\n#18 plan\n"
 	const question = "Start 6 sessions? [y/N] "
 	tests := []struct {
@@ -901,7 +902,7 @@ func TestStartAllAsksAboveFive(t *testing.T) {
 func TestStartAllFiveWithoutAsking(t *testing.T) {
 	newStartRepo(t)
 	argvs := fakeStart(t, "windows")
-	setRepo(t, []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17)}, nil)
+	setRepo(t, []gh.Issue{issue(12), issue(14), issue(15), issue(16), issue(17)}, nil)
 	setStdin(t, "")
 	code, stdout, stderr := runStartCode("--all")
 	if code != 0 {
@@ -997,7 +998,7 @@ func TestStartAllYesSkipsOptInQuestion(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
 	askOptIn = offerOptIn
-	setRepo(t, []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}, nil)
+	setRepo(t, []gh.Issue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}, nil)
 	setStdin(t, "")
 	code, stdout, stderr := runStartCode("--yes", "--all")
 	if code != 0 {
@@ -1015,7 +1016,7 @@ func TestStartAllOptInQuestionGetsTheSecondAnswer(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeStart(t, "windows")
 	askOptIn = offerOptIn
-	setRepo(t, []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}, nil)
+	setRepo(t, []gh.Issue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}, nil)
 	setStdin(t, "y\nn\n")
 	code, stdout, stderr := runStartCode("--all")
 	if code != 0 {
