@@ -1,6 +1,6 @@
-## Issue, plan, build
+## Draft, plan, build, review
 
-All work goes through GitHub issues and pull requests. It takes four separate sessions, in this order: draft, plan, build, review. Each session works without another session's chat history. The issue, the plan file and git hold everything.
+All work goes through GitHub issues and pull requests. Each issue passes through four sessions, in this order: draft, plan, build and review. Each session works from the issue, the plan file and git, without another session's chat history.
 
 N is the issue's number on GitHub.
 
@@ -15,7 +15,7 @@ N is the issue's number on GitHub.
     - If an existing issue depends on a new one, add the blocker to it after filing, with the `gh api` command in [Issues](#issues).
     - Run the [Before presenting an issue](#checklists) checklist for each issue.
     - After the last answer, save each body in a file outside the repository. File each blocker and each parent before the issues that depend on it, with one `bot-sessions issue create` per issue. Pass the numbers that earlier commands printed with `--blocked-by` and `--parent`.
-    - Show each issue's draft as [Who does what](#who-does-what) describes, and run its `bot-sessions issue create` in the same turn.
+    - Show each issue's draft as [Who does what](#who-does-what) describes, and run its `bot-sessions issue create` without waiting for a reply.
     - The session ends after it files the last issue in its set. End with one command for each new issue that [Choosing the next issue](#checklists) would pick. The command plans the issue, such as `cd C:\projects\app && bot-sessions start 126`, with the main worktree's full path, as the plan step defines it. Don't plan or start the issues.
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.

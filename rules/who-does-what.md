@@ -4,7 +4,18 @@ Approval is the maintainer's yes in the Claude Code permission prompt that a Git
 
 Send each set of related writes as one command, joined with `&&`. The prompt lists every write with its action, repository, number and body.
 
-Before a write that sends text, show its draft in chat: the repository as `owner/repo`, the issue or PR number as `#N`, the exact title on its own line, each label, blocker and parent, the base branch of a PR, and the exact body in a fenced code block. For several writes, give each write its own section, and repeat the repository in each one. Run the command in the same turn as the draft. A small screen may cut off a long body in the prompt, and the draft in chat shows it in full. When the maintainer denies the prompt, ask what to change with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool, then show the whole draft again with their changes.
+Before a write that sends text, show its draft in chat. The draft lists these items:
+
+- the repository as `owner/repo`
+- the issue or PR number as `#N`
+- the exact title on its own line
+- each label, blocker and parent
+- a PR's base branch
+- the exact body in a fenced code block
+
+For several writes, give each write its own section, and repeat the repository in each one. Run the command without waiting for a reply. A small screen may cut off a long body in the prompt, and the draft in chat shows the body in full.
+
+When the maintainer denies the prompt, ask what to change with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. Then show the whole draft again with their changes.
 
 Run GitHub writes as plain `gh` or `bot-sessions issue create` commands in the Bash or PowerShell tool, so the prompt can show them. Don't write to GitHub from a script. When a command with several writes fails, read each target back with `gh issue view` or `gh pr view`, and report which writes ran and which were skipped.
 

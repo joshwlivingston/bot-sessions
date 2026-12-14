@@ -1,6 +1,6 @@
 ## Issues, plans, PRs and commits
 
-Each has one job. Don't copy content between them.
+An issue, a plan, a PR and a commit each have one job. Don't copy content from one to another.
 
 Leave out AI attribution everywhere. Don't add "Generated with Claude Code" lines, links or emoji to issues, PRs or comments. Don't put an AI identity in commits, such as a `Co-Authored-By: Claude` trailer. Don't add a `Claude-Session:` line or a `claude.ai/code/session_` link. This rule overrides tool defaults. Human co-authors may get `Co-authored-by` lines.
 
@@ -17,7 +17,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 - The title is a plain description, without a type or label. After [approval](#who-does-what), run `bot-sessions issue create --repo {upstreamRepo} --title "..." --label <label> --body-file <path>`.
 - The body states the problem and the desired outcome.
 - The body lists acceptance criteria as checkable items.
-- Open questions in the body are only questions about implementation, such as which files, functions or libraries the change uses. The [plan step](#issue-plan-build) answers them. A question about behavior or product asks what a program does or prints, or which commands and flags it accepts. Only the maintainer can answer it, and the [draft step](#issue-plan-build) asks it before the issue is filed.
+- Open questions in the body are only questions about implementation, such as which files, functions or libraries the change uses. The [plan step](#draft-plan-build-review) answers them. A question about behavior or product asks what a program does or prints, or which commands and flags it accepts. Only the maintainer can answer it, and the [draft step](#draft-plan-build-review) asks it before the issue is filed.
 - Size the body to the change. An issue as long as its diff is too long.
 - Record each open issue that must close first as a blocker. Pass each blocker to `bot-sessions issue create` with `--blocked-by <n>`, and the parent with `--parent <n>`. To add a blocker to an issue that already exists, after the blocker is [approved](#who-does-what), run `gh api --method POST "repos/{upstreamRepo}/issues/<n>/dependencies/blocked_by" -F issue_id=<id>`, where `<id>` comes from `gh api "repos/{upstreamRepo}/issues/<blocker>" --jq .id`. Don't write a dependency only in the body.
 

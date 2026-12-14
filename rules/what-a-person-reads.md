@@ -3,14 +3,12 @@
 This covers README files, docs, docstrings, comments, error messages, issues, pull requests, commits, plans and AGENTS.md files.
 
 - Describe the current state. Don't describe who asked, in which session, or in what order.
-- Each sentence makes sense alone. Don't write "above", "below", "here", "the same" or "the former".
 - Refer to a decision, step, section or question by name instead of by number. Link it if you can.
 - Write an issue as `#N`. In a repository file, link it with `#N` as the text: `[#262](https://github.com/<owner>/<repo>/issues/262)`.
 - Don't write "the user", "mine", "ruled" or "as built". Don't put a date inside a sentence.
 - A runbook addresses its reader as "you".
 - Write full sentences. "The form" is a fragment.
 - Use plain words. Explain a project term where it first appears, or link to its definition.
-- State each fact once.
 - When a word is corrected, replace the word. Add nothing else.
 - Write nothing poetic or rhythmic, including in error messages. "Stands", "gives", "holds where" and clauses added for flow sound like a model.
 - State the rule first, then its cases. Don't open a sentence with "Nor is".

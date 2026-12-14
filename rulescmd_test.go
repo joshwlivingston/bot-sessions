@@ -61,7 +61,7 @@ func TestRulePartsHoldKeptSections(t *testing.T) {
 	for _, m := range regexp.MustCompile(`(?m)^#+ (.+)$`).FindAllStringSubmatch(all, -1) {
 		headings[m[1]] = true
 	}
-	for _, h := range []string{"Writing style", "What a person reads", "Issue, plan, build", "Issues, plans, PRs and commits", "Incidental findings", "Checklists", "Tests"} {
+	for _, h := range []string{"Writing style", "What a person reads", "Draft, plan, build, review", "Issues, plans, PRs and commits", "Incidental findings", "Checklists", "Tests"} {
 		if !headings[h] {
 			t.Errorf("the shared rules lack %q", h)
 		}
