@@ -538,6 +538,7 @@ func TestShortFlagForms(t *testing.T) {
 		"status --chain":            "c",
 		"status --around":           "a",
 		"status --blocked-by":       "B",
+		"status --unblocked-by":     "u",
 		"status --md":               "M",
 		"issue create --repo":       "R",
 		"issue create --title":      "t",
