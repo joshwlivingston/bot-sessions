@@ -5,5 +5,6 @@ import (
 	"os"
 )
 
-// stdin is a variable so tests can answer the questions that cleanup asks.
+// stdin lets tests supply the input that commands read, such as the answers
+// to cleanup's questions and the hook input of guard.
 var stdin io.Reader = os.Stdin
