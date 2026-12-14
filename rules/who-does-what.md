@@ -1,4 +1,4 @@
-### Who does what
+## Who does what
 
 Approval is the maintainer's yes in the Claude Code permission prompt that a GitHub write raises. Guard asks for every write, and the prompt is the only approval. Run each write without asking for `approve` in chat. When `bot-sessions` is on the PATH, the prompt names the action, the repository and the issue or PR number, and shows the title and the full body. A `bot-sessions issue create` prompt also lists the labels, each blocker and the parent. One approval covers one command.
 
