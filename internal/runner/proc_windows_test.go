@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"bufio"
@@ -47,43 +47,45 @@ func startConsoleHelper(t *testing.T, mode string) (int, string, string) {
 	return cmd.Process.Pid, marker, strings.TrimSpace(line)
 }
 
-// useInterruptCommand makes killTree run the test binary's interrupt
-// command.
-func useInterruptCommand(t *testing.T) {
-	old := selfPath
-	t.Cleanup(func() { selfPath = old })
-	selfPath = func() (string, error) { return os.Args[0], nil }
-	t.Setenv("BOT_SESSIONS_HELPER", "main")
+const detachedProcess = 0x8
+
+// interruptHelper sends Ctrl+C from a separate test binary, as the
+// interrupt function of bot-sessions does with bot-sessions interrupt.
+func interruptHelper(pid int) error {
+	cmd := helperCommand("interrupt", strconv.Itoa(pid))
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: detachedProcess}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return &KillError{pid, err, string(out)}
+	}
+	return nil
 }
 
 func TestKillTreeInterruptsFirst(t *testing.T) {
-	useInterruptCommand(t)
 	pid, marker, _ := startConsoleHelper(t, "interruptible")
 	start := time.Now()
-	if err := killTree(pid, time.Time{}); err != nil {
+	if err := killTree(pid, time.Time{}, interruptHelper); err != nil {
 		t.Fatal(err)
 	}
-	if processAlive(pid, time.Time{}) {
+	if Alive(pid, time.Time{}) {
 		t.Error("process still runs")
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Errorf("the process ended without Ctrl+C: %v", err)
 	}
-	if d := time.Since(start); d >= killWait {
-		t.Errorf("killTree took %s, want less than killWait %s", d, killWait)
+	if d := time.Since(start); d >= KillWait {
+		t.Errorf("killTree took %s, want less than KillWait %s", d, KillWait)
 	}
 }
 
 func TestKillTreeForcesAfterInterrupt(t *testing.T) {
-	useInterruptCommand(t)
-	old := killWait
-	killWait = time.Second
-	t.Cleanup(func() { killWait = old })
+	old := KillWait
+	KillWait = time.Second
+	t.Cleanup(func() { KillWait = old })
 	pid, marker, _ := startConsoleHelper(t, "deaf")
-	if err := killTree(pid, time.Time{}); err != nil {
+	if err := killTree(pid, time.Time{}, interruptHelper); err != nil {
 		t.Fatal(err)
 	}
-	if processAlive(pid, time.Time{}) {
+	if Alive(pid, time.Time{}) {
 		t.Error("process still runs")
 	}
 	if _, err := os.Stat(marker); err != nil {
@@ -92,20 +94,19 @@ func TestKillTreeForcesAfterInterrupt(t *testing.T) {
 }
 
 func TestKillTreeEndsChildrenAfterCleanExit(t *testing.T) {
-	useInterruptCommand(t)
 	pid, marker, line := startConsoleHelper(t, "deaf-parent")
 	child, err := strconv.Atoi(line)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { force(child, time.Time{}, "/T") })
-	if err := killTree(pid, time.Time{}); err != nil {
+	if err := killTree(pid, time.Time{}, interruptHelper); err != nil {
 		t.Fatal(err)
 	}
-	if processAlive(pid, time.Time{}) {
+	if Alive(pid, time.Time{}) {
 		t.Error("parent still runs")
 	}
-	if processAlive(child, time.Time{}) {
+	if Alive(child, time.Time{}) {
 		t.Error("child still runs")
 	}
 	// The parent exits on the first Ctrl+C, so the second stays unsent.
@@ -118,10 +119,8 @@ func TestKillTreeSkipsInterruptOnOwnConsole(t *testing.T) {
 	if len(consoleProcesses()) == 0 {
 		t.Skip("the test process lacks a console")
 	}
-	old := interrupt
-	t.Cleanup(func() { interrupt = old })
 	calls := 0
-	interrupt = func(int) error { calls++; return nil }
+	interrupt := func(int) error { calls++; return nil }
 	t.Setenv("BOT_SESSIONS_MARKER", filepath.Join(t.TempDir(), "interrupted"))
 	// A process joins its console as it starts, after Start returns.
 	pid, out := startHelper(t, "interruptible")
@@ -131,10 +130,10 @@ func TestKillTreeSkipsInterruptOnOwnConsole(t *testing.T) {
 	if !sharesConsole(pid) {
 		t.Fatal("sharesConsole = false for a helper on the test's console")
 	}
-	if err := killTree(pid, time.Time{}); err != nil {
+	if err := killTree(pid, time.Time{}, interrupt); err != nil {
 		t.Fatal(err)
 	}
-	if processAlive(pid, time.Time{}) {
+	if Alive(pid, time.Time{}) {
 		t.Error("process still runs")
 	}
 	if calls != 0 {

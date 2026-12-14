@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 // fakeReview fakes start's tools and GitHub. openPRs lists, by issue, the
@@ -121,7 +123,7 @@ func TestReviewHandsOverBuildSession(t *testing.T) {
 	if !strings.HasPrefix(stdout, "ending the build session for #14 and keeping "+wt+"\n") {
 		t.Errorf("stdout = %q, want the hand-over first", stdout)
 	}
-	if processAlive(wrapper, time.Time{}) || processAlive(claude, time.Time{}) {
+	if runner.Alive(wrapper, time.Time{}) || runner.Alive(claude, time.Time{}) {
 		t.Error("the build session still runs")
 	}
 	assertReviewSession(t, *argvs, wt, 14)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 )
 
@@ -39,21 +40,9 @@ func newStartCmd() *cobra.Command {
 	return cmd
 }
 
-// These are variables so tests can run start without opening terminals.
-var (
-	startCommand = func(argv []string) error {
-		cmd := exec.Command(argv[0], argv[1:]...)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		return cmd.Run()
-	}
-	// hasTmuxSession hides tmux's error, which only says no server is running.
-	hasTmuxSession = func() bool {
-		return exec.Command("tmux", "has-session", "-t", "="+tmuxSession).Run() == nil
-	}
-	// askOptIn would print its question in every test of start.
-	askOptIn = offerOptIn
-)
+// askOptIn would print its question in every test of start. Tests replace
+// it.
+var askOptIn = offerOptIn
 
 const startSynopsis = "bot-sessions start [--mode plan|build] [--yes] (--all | N...)"
 
@@ -299,30 +288,23 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 		created++
 	}
 
-	var argvs [][]string
-	detached := false
-	switch {
-	case goos == "windows":
-		argvs = wtCommands(self, sessions)
-	case os.Getenv("TMUX") != "":
-		argvs = tmuxCommands(self, sessions, "", false)
-	default:
-		detached = true
-		argvs = tmuxCommands(self, sessions, "="+tmuxSession+":", !hasTmuxSession())
+	windows := make([]runner.Window, len(sessions))
+	for i, s := range sessions {
+		windows[i] = runner.Window{Name: s.name, Dir: s.dir, Argv: sessionArgs(self, s)}
 	}
-	for i, argv := range argvs {
-		if err := startCommand(argv); err != nil {
-			return fmt.Errorf("%s: %v", argv[0], err)
-		}
+	attach, err := newRunner().Open(windows, func(i int) {
 		launched++
 		if sessions[i].prompt == "" {
 			fmt.Fprintf(stdout, "started %s\n", sessions[i].name)
 		} else {
 			fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].name, sessions[i].prompt)
 		}
+	})
+	if err != nil {
+		return err
 	}
-	if detached {
-		fmt.Fprintf(stdout, "to see the sessions, run: tmux attach -t %s\n", tmuxSession)
+	if attach != "" {
+		fmt.Fprintf(stdout, "to see the sessions, run: %s\n", attach)
 	}
 	return nil
 }
@@ -499,29 +481,6 @@ func addWorktree(root string, s session, base string) error {
 	return err
 }
 
-// tmuxSession is the detached session that holds the windows when start runs
-// outside tmux.
-const tmuxSession = "bot-sessions"
-
-// tmuxCommands opens one tmux window per session in target, or in the
-// current tmux session when target is empty. With create, the first window
-// creates the detached session tmuxSession instead, so it holds no extra
-// window with a shell.
-func tmuxCommands(self string, sessions []session, target string, create bool) [][]string {
-	var argvs [][]string
-	for i, s := range sessions {
-		argv := []string{"tmux", "new-window"}
-		if target != "" {
-			argv = append(argv, "-t", target)
-		}
-		if create && i == 0 {
-			argv = []string{"tmux", "new-session", "-d", "-s", tmuxSession}
-		}
-		argvs = append(argvs, append(append(argv, "-n", s.name, "-c", s.dir), sessionArgs(self, s)...))
-	}
-	return argvs
-}
-
 // plannedSessions picks each issue's mode: build when its plan file exists
 // in root, the main worktree, and was saved after the issue last changed,
 // plan otherwise, and mode for every issue when mode is set. Each session
@@ -641,24 +600,6 @@ func sessionArgs(self string, s session) []string {
 		argv = []string{self, "session", "--mode", s.mode, "--prompt-file", s.promptFile, "--"}
 	}
 	return append(argv, claudeArgs(s)...)
-}
-
-// wtWindow names the Windows Terminal window that holds every tab, so a new
-// tab never opens a new window.
-const wtWindow = "bot-sessions"
-
-// wtCommands opens one Windows Terminal tab per session. wt splits its
-// command line into commands at each ;, so a literal ; is written \;.
-func wtCommands(self string, sessions []session) [][]string {
-	var argvs [][]string
-	for _, s := range sessions {
-		argv := append([]string{"wt", "-w", wtWindow, "new-tab", "--title", s.name, "-d", s.dir, "--"}, sessionArgs(self, s)...)
-		for i, a := range argv {
-			argv[i] = strings.ReplaceAll(a, ";", `\;`)
-		}
-		argvs = append(argvs, argv)
-	}
-	return argvs
 }
 
 // planDir is the folder in the main worktree that holds the plan files.

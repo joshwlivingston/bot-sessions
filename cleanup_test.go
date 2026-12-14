@@ -13,7 +13,32 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
+
+// countdownRunner reports a process as running for its first checks.
+type countdownRunner struct {
+	runner.Terminal
+	checks int
+}
+
+func (c *countdownRunner) Running(int, time.Time) bool {
+	c.checks--
+	return c.checks >= 0
+}
+
+func TestWaitEndedAsksTheRunner(t *testing.T) {
+	r := &countdownRunner{checks: 2}
+	if !waitEnded(r, 1, time.Time{}, time.Minute) {
+		t.Error("waitEnded = false for a process that ended, want true")
+	}
+	if r.checks != -1 {
+		t.Errorf("checks left = %d, want -1", r.checks)
+	}
+	if waitEnded(&countdownRunner{checks: 1 << 30}, 1, time.Time{}, 0) {
+		t.Error("waitEnded = true for a process that still runs, want false")
+	}
+}
 
 func setCloser(t *testing.T, worktree string, pid int, claimed time.Time) {
 	t.Helper()

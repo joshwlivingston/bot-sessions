@@ -15,7 +15,43 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
+
+// fakeRunner records the command lines that would open each window instead
+// of running them. It finds and ends real processes.
+type fakeRunner struct {
+	runner.Terminal
+	argvs *[][]string
+	// haveSession is whether the detached tmux session exists.
+	haveSession bool
+	// fail returns the error of a command line, or nil when it opens.
+	fail func(argv []string) error
+}
+
+func (f *fakeRunner) Open(windows []runner.Window, opened func(i int)) (string, error) {
+	argvs, attach := runner.Commands(f.GOOS, os.Getenv("TMUX") != "", f.haveSession, windows)
+	for i, argv := range argvs {
+		*f.argvs = append(*f.argvs, argv)
+		if f.fail != nil {
+			if err := f.fail(argv); err != nil {
+				return "", fmt.Errorf("%s: %v", argv[0], err)
+			}
+		}
+		opened(i)
+	}
+	return attach, nil
+}
+
+// fakeRunnerOf returns the fakeRunner that fakeStart installed.
+func fakeRunnerOf(t *testing.T) *fakeRunner {
+	t.Helper()
+	f, ok := newRunner().(*fakeRunner)
+	if !ok {
+		t.Fatal("fakeStart has not run")
+	}
+	return f
+}
 
 // fakeStart makes start record each command instead of running it. Every
 // tool is installed, gh is signed in, and roborev reviews the repository in
@@ -23,9 +59,9 @@ import (
 func fakeStart(t *testing.T, system string) *[][]string {
 	t.Helper()
 	var argvs [][]string
-	oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries, oldFetch, oldChanged, oldAsk := goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries, fetchNumbers, fetchChanged, askOptIn
+	oldGOOS, oldLookPath, oldRunTool, oldRunner, oldSelf, oldBinaries, oldFetch, oldChanged, oldAsk := goos, lookPath, runTool, newRunner, selfPath, pathBinaries, fetchNumbers, fetchChanged, askOptIn
 	t.Cleanup(func() {
-		goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries, fetchNumbers, fetchChanged, askOptIn = oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries, oldFetch, oldChanged, oldAsk
+		goos, lookPath, runTool, newRunner, selfPath, pathBinaries, fetchNumbers, fetchChanged, askOptIn = oldGOOS, oldLookPath, oldRunTool, oldRunner, oldSelf, oldBinaries, oldFetch, oldChanged, oldAsk
 	})
 	// The opt-in question has its own tests.
 	askOptIn = func(string, io.Writer) error { return nil }
@@ -39,11 +75,8 @@ func fakeStart(t *testing.T, system string) *[][]string {
 	goos = system
 	lookPath = func(file string) (string, error) { return file, nil }
 	runTool = fakeVersions
-	hasTmuxSession = func() bool { return false }
-	startCommand = func(argv []string) error {
-		argvs = append(argvs, argv)
-		return nil
-	}
+	fake := &fakeRunner{Terminal: runner.Terminal{GOOS: system, Interrupt: interrupt}, argvs: &argvs}
+	newRunner = func() runner.Runner { return fake }
 	return &argvs
 }
 
@@ -383,8 +416,7 @@ func TestStartChangeLookupFails(t *testing.T) {
 func TestStartStopsAtFailedCommand(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeStart(t, "windows")
-	startCommand = func(argv []string) error {
-		*argvs = append(*argvs, argv)
+	fakeRunnerOf(t).fail = func([]string) error {
 		if len(*argvs) == 2 {
 			return errors.New("exit status 1")
 		}
@@ -411,7 +443,7 @@ func TestStartStopsAtFailedCommand(t *testing.T) {
 	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].Issue != 12 {
 		t.Errorf("records = %+v, %v, want only issue 12", records, err)
 	}
-	startCommand = func(argv []string) error { return nil }
+	fakeRunnerOf(t).fail = nil
 	if code, _, stderr := runStartCode("14", "16"); code != 0 {
 		t.Errorf("retry: exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -718,7 +750,7 @@ func TestStartTmux(t *testing.T) {
 			dir := newStartRepo(t)
 			t.Setenv("TMUX", tt.tmux)
 			argvs := fakeStart(t, "linux")
-			hasTmuxSession = func() bool { return tt.haveSession }
+			fakeRunnerOf(t).haveSession = tt.haveSession
 			code, stdout, stderr := runStartCode("12", "14")
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)

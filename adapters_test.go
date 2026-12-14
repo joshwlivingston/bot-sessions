@@ -15,14 +15,17 @@ import (
 
 // adapters names the package that starts each program.
 var adapters = map[string]string{
-	"git":     "internal/git",
-	"gh":      "internal/gh",
-	"claude":  "internal/claude",
-	"roborev": "internal/roborev",
+	"git":      "internal/git",
+	"gh":       "internal/gh",
+	"claude":   "internal/claude",
+	"roborev":  "internal/roborev",
+	"tmux":     "internal/runner",
+	"wt":       "internal/runner",
+	"taskkill": "internal/runner",
 }
 
-// TestAdapters fails when code outside an adapter starts git, gh, claude
-// or roborev with exec.Command or exec.CommandContext.
+// TestAdapters fails when code outside an adapter starts git, gh, claude,
+// roborev, tmux, wt or taskkill with exec.Command or exec.CommandContext.
 func TestAdapters(t *testing.T) {
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {

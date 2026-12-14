@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 // waitForProcessIn waits until processesIn(dir) lists pid, because a process
@@ -59,6 +61,31 @@ func TestProcessesIn(t *testing.T) {
 	found = waitForProcessIn(t, dir, cmd.Process.Pid)
 	if want := (process{cmd.Process.Pid, "PING.EXE"}); !slices.Contains(found, want) {
 		t.Errorf("processesIn = %v, want it to hold the 32-bit %v", found, want)
+	}
+}
+
+func TestOtherProcessesAsksTheRunner(t *testing.T) {
+	dir := t.TempDir()
+	wrapper := helperCommand("sleep")
+	wrapper.Dir = dir
+	if err := wrapper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { wrapper.Process.Kill(); wrapper.Wait() })
+	pid := wrapper.Process.Pid
+	waitForProcessIn(t, dir, pid)
+	rec := sessionRecord{Worktree: dir, WrapperPID: pid, ClaudePID: pid}
+	listed := func(p process) bool { return p.pid == pid }
+
+	oldRunner := newRunner
+	t.Cleanup(func() { newRunner = oldRunner })
+	newRunner = func() runner.Runner { return &countdownRunner{checks: 1 << 30} }
+	if got := otherProcesses(rec); slices.ContainsFunc(got, listed) {
+		t.Errorf("otherProcesses = %v with the wrapper running, want it without %d", got, pid)
+	}
+	newRunner = func() runner.Runner { return &countdownRunner{} }
+	if got := otherProcesses(rec); !slices.ContainsFunc(got, listed) {
+		t.Errorf("otherProcesses = %v with the wrapper ended, want it to hold %d", got, pid)
 	}
 }
 
