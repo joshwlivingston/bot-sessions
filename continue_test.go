@@ -371,6 +371,30 @@ func TestStartSavesApprovedDraft(t *testing.T) {
 	}
 }
 
+// writeApprovedDraft writes issue n's draft and the approval that
+// bot-sessions approve records for it.
+func writeApprovedDraft(t *testing.T, dir string, n int) {
+	t.Helper()
+	draft := filepath.Join(dir, filepath.FromSlash(draftFile(n)))
+	writeFile(t, draft, "# Plan\n")
+	writeFile(t, filepath.Join(dir, filepath.FromSlash(approvalFile(n))), hashObject(t, draft)+"\n")
+}
+
+func TestStartPlanModeKeepsApprovedDraft(t *testing.T) {
+	dir := newStartRepo(t)
+	writeApprovedDraft(t, dir, 14)
+	argvs := fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("--mode", "plan", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if got, want := planFiles(t, dir), "12.md, 14.approved, 14.draft.md"; got != want {
+		t.Errorf("plan files = %q, want %q", got, want)
+	}
+}
+
 func TestContinueRemovesApprovalWithoutDraft(t *testing.T) {
 	dir, _, _ := continuePlans(t, []int{14}, nil)
 	draft := filepath.Join(dir, "plans", "14.draft.md")

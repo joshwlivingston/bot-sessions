@@ -4,7 +4,7 @@ bot-sessions is a command-line program for coding with Claude Code. Each change 
 
 ```mermaid
 flowchart LR
-    draft["draft<br>↻ answers questions"] -- "start N" --> plan["plan<br>↻ takes changes"]
+    draft["draft<br>↻ answers questions"] -- "plan N" --> plan["plan<br>↻ takes changes"]
     plan -- "build N" --> build["build<br>↻ fixes roborev findings"]
     build -- "review N" --> review["review<br>↻ fixes findings"]
     build -. "restart --mode plan N" .-> plan
@@ -37,7 +37,7 @@ bot-sessions issue draft "The README skips the install step."
 
 ## Plan the issue
 ```sh
-bot-sessions start N
+bot-sessions plan N
 ```
 
 ## Build the plan

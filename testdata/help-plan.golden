@@ -1,0 +1,12 @@
+open a plan session for each issue, or for the issues a pull request closes
+
+Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes.
+
+Usage:
+  bot-sessions plan N...
+
+Flags:
+  -h, --help   help for plan
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

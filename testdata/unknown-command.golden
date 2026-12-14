@@ -13,6 +13,7 @@ Available Commands:
   issue         draft and file issues
   merge         squash-merge each pull request, or the open pull request that closes each issue
   opt-in        write the hooks that load the rules and the guard into every Claude session in this repository
+  plan          open a plan session for each issue, or for the issues a pull request closes
   prune         close each closed issue's sessions and remove their worktrees
   restart       close each issue's session and open a new one in its worktree and mode
   review        open a review session that checks an issue's branch against the issue
