@@ -40,6 +40,35 @@ func List(dir string, args ...string) ([]byte, error) {
 	return out, err
 }
 
+// Job is one job that roborev list prints.
+type Job struct {
+	ID     int    `json:"id"`
+	Status string `json:"status"`
+	GitRef string `json:"git_ref"`
+	Error  string `json:"error"`
+}
+
+// ErrJobMissing means that roborev list lacks the job.
+var ErrJobMissing = errors.New("roborev list lacks the job")
+
+// FindJob returns the job with id from roborev list in dir.
+func FindJob(dir string, id int) (Job, error) {
+	out, err := List(dir)
+	if err != nil {
+		return Job{}, fmt.Errorf("roborev list: %w", err)
+	}
+	var jobs []Job
+	if err := json.Unmarshal(out, &jobs); err != nil {
+		return Job{}, fmt.Errorf("reading the roborev list output: %v", err)
+	}
+	for _, j := range jobs {
+		if j.ID == id {
+			return j, nil
+		}
+	}
+	return Job{}, fmt.Errorf("%w: job %d", ErrJobMissing, id)
+}
+
 // ErrorLine joins the lines of a job's error with spaces. roborev's error
 // for a usage limit spans two lines, and a gate message or a permission
 // prompt shows it on one.

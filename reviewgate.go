@@ -2,8 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/git"
@@ -13,18 +17,27 @@ import (
 
 func newReviewGateCmd() *cobra.Command {
 	var branch bool
+	var skip int
 	cmd := &cobra.Command{
 		Use:    "review-gate",
 		Short:  "wait for open roborev reviews before a Claude Code session stops",
 		Long:   "wait for open roborev reviews before a Claude Code session stops\n\nClaude Code runs this command as a Stop hook. It reads the hook's JSON from standard input.",
 		Hidden: true,
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			// roborev numbers jobs from 1.
+			if skip != 0 {
+				return skipJob("", skip, stdout, stderr)
+			}
 			return runReviewGate(branch, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVar(&branch, "branch", false, "also wait until a branch review of HEAD is done and closed, as a review session does")
+	cmd.Flags().IntVar(&skip, "skip", 0, "stop blocking on failed roborev job `ID`")
 	return cmd
 }
+
+// findJob is a variable so tests can supply a fixed job.
+var findJob = roborev.FindJob
 
 // listReviews is a variable so tests can supply fixed job lists. args are
 // extra flags for roborev list.
@@ -71,7 +84,11 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: roborev list: %v\n", err)
 		return 0
 	}
-	reason := gateReason(jobs, nil)
+	skipped, err := skippedJobs(input.Cwd)
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions review-gate: reading the skipped jobs: %v\n", err)
+	}
+	reason := gateReason(jobs, skipped)
 	if branchReview {
 		reason = joinReasons(reason, branchGate(input.Cwd, jobs, stderr))
 	}
@@ -127,6 +144,77 @@ func failedJobLine(j reviewJob) string {
 		return line + ". Run `bot-sessions review-branch`, then `roborev wait --job <id>` with the new job's id. If the new review fails too, or it reviews a different commit, " + skip
 	}
 	return line + fmt.Sprintf(". Run `roborev review %s`, then `roborev wait --job <id>` with the new job's id. If the new review fails too, ", j.GitRef) + skip
+}
+
+// skipFile holds the id of each failed job that the maintainer approved
+// skipping, one per line. Job ids are unique across the repository, so
+// every worktree shares the file in the common Git directory.
+func skipFile(dir string) (string, error) {
+	common, err := git.Output(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse --git-common-dir: %v", err)
+	}
+	return filepath.Join(common, "bot-sessions-skipped-jobs"), nil
+}
+
+// skippedJobs reads the ids in the skip file. A missing file skips no job.
+func skippedJobs(dir string) (map[int]bool, error) {
+	path, err := skipFile(dir)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	skipped := map[int]bool{}
+	for _, line := range strings.Fields(string(data)) {
+		if id, err := strconv.Atoi(line); err == nil {
+			skipped[id] = true
+		}
+	}
+	return skipped, nil
+}
+
+// skipJob adds a failed job on the current branch to the skip file.
+func skipJob(dir string, id int, stdout, stderr io.Writer) int {
+	fail := func(format string, a ...any) int {
+		fmt.Fprintf(stderr, "bot-sessions review-gate: "+format+"\n", a...)
+		return 1
+	}
+	job, err := findJob(dir, id)
+	if errors.Is(err, roborev.ErrJobMissing) {
+		branch, _ := git.Output(dir, "rev-parse", "--abbrev-ref", "HEAD")
+		return fail("job %d is missing from roborev list on branch %s", id, branch)
+	}
+	if err != nil {
+		return fail("%v", err)
+	}
+	if job.Status != "failed" {
+		return fail("job %d is %s; --skip skips only a failed job", id, job.Status)
+	}
+	skipped, err := skippedJobs(dir)
+	if err != nil {
+		return fail("reading the skipped jobs: %v", err)
+	}
+	if !skipped[id] {
+		path, _ := skipFile(dir)
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, err = fmt.Fprintln(f, id)
+			if closeErr := f.Close(); err == nil {
+				err = closeErr
+			}
+		}
+		if err != nil {
+			return fail("recording the skip: %v", err)
+		}
+	}
+	fmt.Fprintf(stdout, "Job %d is skipped. The review gate stops blocking on it.\n", id)
+	return 0
 }
 
 // branchGate reads HEAD and the worktree's status for branchGateReason. A

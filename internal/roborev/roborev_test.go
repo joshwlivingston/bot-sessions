@@ -12,13 +12,18 @@ import (
 
 // TestMain runs the test binary as roborev when ROBOREV_TEST_HELPER is
 // set. The fake roborev echoes its stdin as the job's label, and fails
-// when the label is "fail".
+// when the label is "fail". With ROBOREV_TEST_LIST set, it prints that
+// variable.
 func TestMain(m *testing.M) {
 	if os.Getenv("ROBOREV_TEST_HELPER") == "1" {
 		in, _ := io.ReadAll(os.Stdin)
 		if os.Args[len(os.Args)-1] == "fail" {
 			fmt.Fprintln(os.Stderr, "daemon is not running")
 			os.Exit(1)
+		}
+		if list := os.Getenv("ROBOREV_TEST_LIST"); list != "" {
+			fmt.Print(list)
+			os.Exit(0)
 		}
 		fmt.Printf(`{"job_id":%d}`, len(in))
 		os.Exit(0)
@@ -88,6 +93,19 @@ func TestList(t *testing.T) {
 	}
 	if _, err := List(""); !errors.Is(err, ErrNotInstalled) {
 		t.Errorf("List without roborev = %v, want %v", err, ErrNotInstalled)
+	}
+}
+
+func TestFindJob(t *testing.T) {
+	stubRoborev(t)
+	t.Setenv("ROBOREV_TEST_LIST", `[{"id":3,"status":"done","git_ref":"abc"},{"id":4,"status":"failed","git_ref":"def","error":"exit status 1"}]`)
+	job, err := FindJob("", 4)
+	if want := (Job{ID: 4, Status: "failed", GitRef: "def", Error: "exit status 1"}); err != nil || job != want {
+		t.Errorf("FindJob = %+v, %v, want %+v", job, err, want)
+	}
+	_, err = FindJob("", 5)
+	if want := "roborev list lacks the job: job 5"; !errors.Is(err, ErrJobMissing) || err.Error() != want {
+		t.Errorf("FindJob error = %v, want %q", err, want)
 	}
 }
 
