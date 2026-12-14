@@ -68,7 +68,7 @@ jobs:
 
   report:
     needs: [pick, test]
-    if: always() && needs.test.result == 'failure'
+    if: always() && (needs.pick.result == 'failure' || needs.test.result == 'failure')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -82,7 +82,9 @@ jobs:
       - shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ needs.pick.outputs.sha }}
+          # A failed pick leaves its sha output empty. A scheduled run's
+          # github.sha is main's head, the commit that pick would name.
+          SHA: ${{ needs.pick.outputs.sha || github.sha }}
         run: |
           gh run list --workflow test.yml --event schedule --branch main --status completed --limit 1000 --json headSha,conclusion --jq '.[] | "\(.headSha) \(.conclusion)"' > "$RUNNER_TEMP/runs.txt"
           go run ./internal/cmd/citest changes "$SHA" < "$RUNNER_TEMP/runs.txt" | tee -a "$GITHUB_STEP_SUMMARY"
