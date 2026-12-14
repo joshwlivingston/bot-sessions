@@ -1,15 +1,23 @@
-// Package claude builds Claude Code's command line and finds its
+// Package claude runs Claude Code, builds its command line and finds its
 // transcripts.
 package claude
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
 
 // Program is the name of Claude Code's executable.
 const Program = "claude"
+
+// Command builds a Claude Code command that runs in the current folder.
+// Tests replace it to stub Claude Code.
+var Command = func(ctx context.Context, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, Program, args...)
+}
 
 // Args is the command line that starts a named Claude Code session with an
 // optional first prompt. It uses --remote-control=name because the flag's

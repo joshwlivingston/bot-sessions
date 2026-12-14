@@ -11,7 +11,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
 // tool is a program bot-sessions runs but doesn't ship.
@@ -147,10 +150,27 @@ var tools = []tool{
 var (
 	lookPath = exec.LookPath
 	runTool  = func(name string, args ...string) (string, error) {
-		out, err := exec.Command(name, args...).Output()
+		out, err := toolCommand(name, args...).Output()
 		return string(out), err
 	}
 )
+
+// toolCommand builds the command that runs a tool. git, gh, roborev and
+// Claude Code start through their adapters.
+func toolCommand(name string, args ...string) *exec.Cmd {
+	ctx := context.Background()
+	switch name {
+	case "git":
+		return git.Command(ctx, "", args...)
+	case "gh":
+		return gh.Command(ctx, "", args...)
+	case "roborev":
+		return roborev.Command(ctx, "", args...)
+	case claude.Program:
+		return claude.Command(ctx, args...)
+	}
+	return exec.Command(name, args...)
+}
 
 func (t tool) onThisSystem() bool {
 	if not, ok := strings.CutPrefix(t.system, "!"); ok {

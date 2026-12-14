@@ -1,11 +1,18 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
 func writeRoborevHook(t *testing.T, hooks string) {
@@ -154,5 +161,32 @@ func TestStartSkipsSignInCheckForOldGh(t *testing.T) {
 	want := "bot-sessions start: gh 2.16.1 is older than 2.17.0, the oldest version bot-sessions works with; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+}
+
+func TestToolCommandUsesAdapters(t *testing.T) {
+	oldGit, oldGh, oldRoborev, oldClaude := git.Command, gh.Command, roborev.Command, claude.Command
+	t.Cleanup(func() {
+		git.Command, gh.Command, roborev.Command, claude.Command = oldGit, oldGh, oldRoborev, oldClaude
+	})
+	adapter := func(label string) func(context.Context, string, ...string) *exec.Cmd {
+		return func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, label, args...)
+		}
+	}
+	git.Command, gh.Command, roborev.Command = adapter("adapter-git"), adapter("adapter-gh"), adapter("adapter-roborev")
+	claude.Command = func(ctx context.Context, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "adapter-claude", args...)
+	}
+	for name, want := range map[string]string{
+		"git":     "adapter-git",
+		"gh":      "adapter-gh",
+		"roborev": "adapter-roborev",
+		"claude":  "adapter-claude",
+		"tmux":    "tmux",
+	} {
+		if got := toolCommand(name, "--version").Args; !slices.Equal(got, []string{want, "--version"}) {
+			t.Errorf("toolCommand(%s) args = %q, want %q", name, got, []string{want, "--version"})
+		}
 	}
 }

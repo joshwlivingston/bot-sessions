@@ -1,6 +1,4 @@
-// Package gh runs the GitHub CLI. Every gh command starts through Command,
-// except the tool checks in tools.go, which bot-sessions doctor and most
-// commands' preflight run.
+// Package gh runs the GitHub CLI. Every gh command starts through Command.
 package gh
 
 import (
