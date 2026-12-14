@@ -16,10 +16,10 @@ Sessions that bot-sessions opens, and every session in a repository that ran bot
 A file at one of three levels replaces a topic. The first level that holds override/TOPIC.md wins:
 
   repo     .bot-sessions/rules in the repository
-  user     bot-sessions/rules in the user's config folder
+  user     bot-sessions/rules in the user's config folder, such as %AppData% on Windows and ~/.config on Linux
   machine  %ProgramData%\bot-sessions\rules on Windows, /etc/bot-sessions/rules elsewhere
 
-An empty file turns the topic off.
+An empty file turns the topic off. Placeholders such as {upstreamRepo} are filled in for override and added topics. Adding or removing a topic leaves .claude/settings.json as it is.
 
 Usage:
   bot-sessions rules TOPIC
