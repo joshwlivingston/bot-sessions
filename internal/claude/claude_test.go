@@ -139,3 +139,29 @@ func TestWriteDecision(t *testing.T) {
 		t.Errorf("WriteDecision wrote %q, want %q", b.String(), want)
 	}
 }
+
+func TestFirstPrompts(t *testing.T) {
+	projects := t.TempDir()
+	dir := filepath.FromSlash("/repo/app")
+	folder := filepath.Join(projects, ProjectSlug(dir))
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := `{"type":"user","isMeta":true,"message":{"content":"<command-name>/clear</command-name>"}}
+{"type":"user","cwd":"/repo/app","message":{"content":[{"type":"image"},{"type":"text","text":" build 9 "}]}}
+{"type":"user","cwd":"/repo/app","message":{"content":"later"}}
+`
+	if err := os.WriteFile(filepath.Join(folder, "s.jsonl"), []byte(transcript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "notes.txt"), []byte(transcript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := FirstPrompts(projects, []string{dir})
+	if want := []Prompt{{Text: "build 9", Cwd: "/repo/app"}}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("FirstPrompts = %+v, %v, want %+v", got, err, want)
+	}
+	if got, err := FirstPrompts(filepath.Join(projects, "missing"), []string{dir}); got != nil || err != nil {
+		t.Errorf("FirstPrompts with a missing folder = %+v, %v, want none", got, err)
+	}
+}
