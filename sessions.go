@@ -51,7 +51,7 @@ func (r sessionRecord) closing() bool {
 var sessionsDir = func() (string, error) {
 	out, err := git.Command(context.Background(), "", "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
 	if errors.Is(err, exec.ErrNotFound) {
-		return "", errors.New("git is not installed or not on PATH")
+		return "", git.ErrNotInstalled
 	}
 	if err != nil {
 		return "", errors.New("not inside a Git repository")

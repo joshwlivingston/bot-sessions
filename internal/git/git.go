@@ -20,9 +20,9 @@ var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// errNotInstalled replaces exec.ErrNotFound, whose text names only the
+// ErrNotInstalled replaces exec.ErrNotFound, whose text names only the
 // program's file.
-var errNotInstalled = errors.New("git is not installed or not on PATH")
+var ErrNotInstalled = errors.New("git is not installed or not on PATH")
 
 // Output runs git in dir and returns its output, trimmed. The error quotes
 // git's stderr.
@@ -32,7 +32,7 @@ func Output(dir string, args ...string) (string, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrNotFound) {
-		return "", errNotInstalled
+		return "", ErrNotInstalled
 	}
 	if msg := strings.TrimSpace(stderr.String()); err != nil && msg != "" {
 		err = fmt.Errorf("%w: %s", err, msg)
@@ -44,7 +44,7 @@ func Output(dir string, args ...string) (string, error) {
 func Run(dir string, args ...string) error {
 	out, err := Command(context.Background(), dir, args...).CombinedOutput()
 	if errors.Is(err, exec.ErrNotFound) {
-		return errNotInstalled
+		return ErrNotInstalled
 	}
 	if err != nil {
 		return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
@@ -55,7 +55,7 @@ func Run(dir string, args ...string) error {
 // Root is the top folder of the working tree that holds dir.
 func Root(dir string) (string, error) {
 	out, err := Output(dir, "rev-parse", "--show-toplevel")
-	if errors.Is(err, errNotInstalled) {
+	if errors.Is(err, ErrNotInstalled) {
 		return "", err
 	}
 	if err != nil {
@@ -93,7 +93,7 @@ func parseWorktrees(out string) []worktree {
 
 func listWorktrees(dir string) ([]worktree, error) {
 	out, err := Output(dir, "worktree", "list", "--porcelain")
-	if errors.Is(err, errNotInstalled) {
+	if errors.Is(err, ErrNotInstalled) {
 		return nil, err
 	}
 	if err != nil {
@@ -144,11 +144,10 @@ func WorktreePaths(dir string) ([]string, error) {
 // AllWorktreePaths lists every path that git worktree list prints for the
 // repository that holds dir, the bare folder included.
 func AllWorktreePaths(dir string) ([]string, error) {
-	out, err := Output(dir, "worktree", "list", "--porcelain")
+	entries, err := listWorktrees(dir)
 	if err != nil {
 		return nil, err
 	}
-	entries := parseWorktrees(out)
 	paths := make([]string, len(entries))
 	for i, e := range entries {
 		paths[i] = e.path
