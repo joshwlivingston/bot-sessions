@@ -304,6 +304,13 @@ func TestExecuteSessionRunsReviewGate(t *testing.T) {
 	}
 }
 
+func TestReviewSessionRunsBranchReviewGate(t *testing.T) {
+	s := parseSessionArgv(t, sessionArgv(t, "review"))
+	if stop := s.Hooks["Stop"]; len(stop) != 1 || stop[0].Hooks[0].Command != sessionProgram+" review-gate --branch" {
+		t.Errorf("Stop hooks = %+v, want review-gate --branch", stop)
+	}
+}
+
 func TestSessionsRunGuardAndRules(t *testing.T) {
 	for _, mode := range []string{"plan", "execute"} {
 		t.Run(mode, func(t *testing.T) {

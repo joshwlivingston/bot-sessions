@@ -11,13 +11,18 @@ import (
 )
 
 func newReviewGateCmd() *cobra.Command {
-	return &cobra.Command{
+	var branch bool
+	cmd := &cobra.Command{
 		Use:    "review-gate",
 		Short:  "Claude Code Stop hook that waits for open roborev reviews",
 		Long:   "Claude Code Stop hook that waits for open roborev reviews\n\nClaude Code runs this command as a Stop hook. It reads the hook's JSON from standard input.",
 		Hidden: true,
-		RunE:   runE(runReviewGate),
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return runReviewGate(branch, stdout, stderr)
+		}),
 	}
+	cmd.Flags().BoolVar(&branch, "branch", false, "also wait until a branch review of HEAD is done and closed, as a review session does")
+	return cmd
 }
 
 // listReviews is a variable so tests can supply fixed job lists. args are
@@ -37,12 +42,14 @@ type reviewJob struct {
 	Status       string `json:"status"`
 	Closed       bool   `json:"closed"`
 	WorktreePath string `json:"worktree_path"`
+	GitRef       string `json:"git_ref"`
 }
 
 // runReviewGate blocks the end of a turn while a roborev review on the
-// current branch is running or unhandled. Any failure lets the turn end, so
-// a broken roborev or git can't trap the session.
-func runReviewGate(args []string, stdout, stderr io.Writer) int {
+// current branch is running or unhandled. With branch, it also blocks until
+// a branch review of HEAD is done and closed. Any failure lets the turn end,
+// so a broken roborev or git can't trap the session.
+func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 	var input struct {
 		Cwd string `json:"cwd"`
 	}
@@ -71,6 +78,9 @@ func runReviewGate(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	reason := gateReason(jobs)
+	if branchReview {
+		reason = joinReasons(reason, branchGate(input.Cwd, jobs, stderr))
+	}
 	if reason == "" {
 		return 0
 	}
@@ -96,6 +106,70 @@ func gateReason(jobs []reviewJob) string {
 	return "roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed. Ask a question about a finding or a denied prompt with a question tool that keeps the turn going, such as `AskUserQuestion`. Send an incidental finding to `bot-sessions issue draft \"<finding>\"`, or to `bot-sessions issue draft --file <path>`, and keep working.\n" + strings.Join(lines, "\n")
 }
 
+// branchGate reads HEAD and the worktree's status for branchGateReason. A
+// failure in git lets the turn end.
+func branchGate(dir string, jobs []reviewJob, stderr io.Writer) string {
+	head, err := gitOutput(dir, "rev-parse", "HEAD")
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions review-gate: git rev-parse HEAD: %v\n", err)
+		return ""
+	}
+	status, err := gitOutput(dir, "status", "--porcelain")
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions review-gate: git status: %v\n", err)
+		return ""
+	}
+	return branchGateReason(jobs, head, status != "")
+}
+
+// branchGateReason says what keeps a review session's turn going: changes
+// left uncommitted, or HEAD without a branch review that finished. It is
+// empty when the newest branch review of HEAD is done. gateReason covers a
+// review that runs or stays open.
+func branchGateReason(jobs []reviewJob, head string, dirty bool) string {
+	if line := branchGateLine(jobs, head, dirty); line != "" {
+		return "This review session ends its turn only after the newest branch review of HEAD is done and closed. Keep the turn going and send the maintainer nothing until then.\n- " + line
+	}
+	return ""
+}
+
+func branchGateLine(jobs []reviewJob, head string, dirty bool) string {
+	if dirty {
+		return "The worktree has uncommitted changes. Commit each fix, then run `bot-sessions review-branch`."
+	}
+	var newest *reviewJob
+	for i, j := range jobs {
+		if j.GitRef == branchReviewRef(head) && (newest == nil || j.ID > newest.ID) {
+			newest = &jobs[i]
+		}
+	}
+	short := head
+	if len(short) > 7 {
+		short = short[:7]
+	}
+	switch {
+	case newest == nil:
+		return fmt.Sprintf("HEAD %s lacks a branch review. Run `bot-sessions review-branch`, then `roborev wait --job <id>`, and handle the review as \"Branch review\" in the rules describes."+askOnFailure, short)
+	case newest.Status == "done":
+		return ""
+	case newest.Status == "queued" || newest.Status == "running":
+		// gateReason names the command that waits for it.
+		return fmt.Sprintf("Branch review job %d of HEAD %s is %s.", newest.ID, short, newest.Status)
+	}
+	return fmt.Sprintf("Branch review job %d of HEAD %s ended with status %s. Run `bot-sessions review-branch` again."+askOnFailure, newest.ID, short, newest.Status)
+}
+
+// joinReasons joins the reasons that are set, one per line.
+func joinReasons(reasons ...string) string {
+	var set []string
+	for _, r := range reasons {
+		if r != "" {
+			set = append(set, r)
+		}
+	}
+	return strings.Join(set, "\n")
+}
+
 // defaultBranch is the upstream remote's default branch, or main when
 // <remote>/HEAD is unset.
 func defaultBranch(dir string) string {
@@ -112,3 +186,6 @@ func gitOutput(dir string, args ...string) (string, error) {
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }
+
+// askOnFailure ends each branch gate line that asks for a new branch review.
+const askOnFailure = " If `bot-sessions review-branch` fails, ask the maintainer with a question tool that keeps the turn going, such as `AskUserQuestion`."

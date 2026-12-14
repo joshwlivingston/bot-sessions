@@ -81,6 +81,9 @@ type session struct {
 	dir string
 	// promptFile holds a draft session's first prompt, in place of prompt.
 	promptFile string
+	// existing is true when the session opens in a worktree that is already
+	// there, which stays when the tab fails to open.
+	existing bool
 }
 
 func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
@@ -258,9 +261,10 @@ func start(issues []int, mode string, ask bool, stdout io.Writer) error {
 	return launch(root, self, base, sessions, stdout)
 }
 
-// launch creates each session's worktree from base and opens its tab or
-// window. When a tab fails to open, it removes the worktrees and prompt
-// files of the sessions that never opened.
+// launch creates each session's worktree from base, or records the session
+// in its existing worktree, and opens its tab or window. When a tab fails to
+// open, it removes the worktrees, records and prompt files of the sessions
+// that never opened. An existing worktree stays.
 func launch(root, self, base string, sessions []session, stdout io.Writer) (err error) {
 	created, launched := 0, 0
 	defer func() {
@@ -271,6 +275,12 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 		}
 		// A worktree whose tab never opened would block the next start.
 		for _, s := range sessions[launched:created] {
+			if s.existing {
+				if derr := dropRecord(s.dir); derr != nil {
+					err = errors.Join(err, derr)
+				}
+				continue
+			}
 			// closeSession says why a worktree stays.
 			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, stdout); cerr != nil {
 				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
@@ -278,7 +288,14 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 		}
 	}()
 	for _, s := range sessions {
-		if err := addWorktree(root, s, base); err != nil {
+		if s.existing {
+			err = updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+				return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
+			})
+		} else {
+			err = addWorktree(root, s, base)
+		}
+		if err != nil {
 			return err
 		}
 		created++
