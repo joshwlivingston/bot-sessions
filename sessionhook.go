@@ -123,7 +123,15 @@ func stepDone(rec sessionRecord, stderr io.Writer) bool {
 		if rec.Mode == "build" {
 			return true
 		}
-		if branchGate(dir, jobs, stderr) != "" {
+		head, err := git.Output(dir, "rev-parse", "HEAD")
+		if err != nil {
+			return warn(fmt.Errorf("git rev-parse HEAD: %v", err))
+		}
+		status, err := git.Output(dir, "status", "--porcelain")
+		if err != nil {
+			return warn(fmt.Errorf("git status: %v", err))
+		}
+		if branchGateReason(jobs, head, status != "") != "" {
 			return false
 		}
 		out, err := runGhIn(dir, "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--jq", "length")
