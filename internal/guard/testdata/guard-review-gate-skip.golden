@@ -1,0 +1,4 @@
+Action: bot-sessions review-gate --skip
+Job: 4
+Ref: dba83c31e77cf9bd0c8b929ca90e55655523c0a3
+Error: agent: claude exited: exit status 1 (stderr: )
