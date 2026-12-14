@@ -100,21 +100,22 @@ func TestReviewGateAllows(t *testing.T) {
 
 func TestReviewGateKeepsFailedJobs(t *testing.T) {
 	dir := gateRepo(t, "feat/x")
-	failed := `{"id":4,"status":"failed","closed":false,"git_ref":"abc"}`
-	for _, tc := range []struct{ name, later string }{
-		{"later job on another ref", `{"id":5,"status":"done","closed":true,"git_ref":"def"}`},
-		{"later job failed too", `{"id":5,"status":"failed","closed":true,"git_ref":"abc"}`},
-		{"later job still running", `{"id":5,"status":"running","closed":false,"git_ref":"abc"}`},
-		{"both jobs lack a ref", `{"id":5,"status":"done","closed":true}`},
+	withRef := `{"id":4,"status":"failed","closed":false,"git_ref":"abc"}`
+	retry := "- Job 4 failed without a review. Run `roborev review abc`, then `roborev wait --job <id>` with the new job's id. If the new review fails too, run `bot-sessions review-gate --skip 4`, which asks the maintainer to approve the skip."
+	for _, tc := range []struct{ name, failed, later, want string }{
+		{"later job on another ref", withRef, `{"id":5,"status":"done","closed":true,"git_ref":"def"}`, retry},
+		{"later job failed too", withRef, `{"id":5,"status":"failed","closed":true,"git_ref":"abc"}`, retry},
+		{"later job still running", withRef, `{"id":5,"status":"running","closed":false,"git_ref":"abc"}`, retry},
+		{"both jobs lack a ref", `{"id":4,"status":"failed","closed":false}`, `{"id":5,"status":"done","closed":true}`, "- Job 4 failed without a review. The job names no commit to review again, so run `bot-sessions review-gate --skip 4`, which asks the maintainer to approve the skip."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			failed := failed
-			if tc.name == "both jobs lack a ref" {
-				failed = `{"id":4,"status":"failed","closed":false}`
+			stdout, _ := runGate(t, dir, "["+tc.later+","+tc.failed+"]")
+			var got struct{ Reason string }
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+				t.Fatalf("stdout %q: %v", stdout, err)
 			}
-			stdout, _ := runGate(t, dir, "["+tc.later+","+failed+"]")
-			if want := "- Job 4 failed without a review."; !strings.Contains(stdout, want) {
-				t.Errorf("stdout = %q, want one with %q", stdout, want)
+			if !strings.HasSuffix(got.Reason, "\n"+tc.want) {
+				t.Errorf("reason = %q, want it to end with %q", got.Reason, tc.want)
 			}
 		})
 	}

@@ -143,6 +143,9 @@ func failedJobLine(j reviewJob) string {
 		line += ": " + e
 	}
 	skip := fmt.Sprintf("run `bot-sessions review-gate --skip %d`, which asks the maintainer to approve the skip.", j.ID)
+	if j.GitRef == "" {
+		return line + ". The job names no commit to review again, so " + skip
+	}
 	if strings.HasPrefix(j.GitRef, branchReviewPrefix) {
 		return line + ". Run `bot-sessions review-branch`, then `roborev wait --job <id>` with the new job's id. If the new review fails too, or it reviews a different commit, " + skip
 	}
