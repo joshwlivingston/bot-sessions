@@ -138,7 +138,7 @@ func failedJobLine(j roborev.Job) string {
 // skipping, one per line. Job ids are unique across the repository, so
 // every worktree shares the file in the common Git directory.
 func skipFile(dir string) (string, error) {
-	common, err := git.Output(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	common, err := git.CommonDir(dir)
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse --git-common-dir: %v", err)
 	}
