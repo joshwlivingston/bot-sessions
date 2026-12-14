@@ -17,9 +17,6 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
-// stdin is a variable so tests can answer the questions that cleanup asks.
-var stdin io.Reader = os.Stdin
-
 // newConfirm asks questions on w and reads answers from r. Only y or yes
 // counts as yes. readLine leaves the input after each answer unread, so the
 // next question, from this confirm or another one, gets it.

@@ -364,21 +364,6 @@ func wrapRows(lines []string, width int) []string {
 	return rows
 }
 
-// now lets tests fix the clock.
-var now = time.Now
-
-// sleep waits for d and reports false if ctx ends first. Tests replace it.
-var sleep = func(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
-
 // watchStatus redraws the view every interval until ctx ends. After a failed
 // refresh, the last view stays on screen with the error under it. When stdout
 // isn't a terminal, each view follows the one before it as plain text, and a

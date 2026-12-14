@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,7 +41,6 @@ func newStartCmd() *cobra.Command {
 
 // These are variables so tests can run start without opening terminals.
 var (
-	goos         = runtime.GOOS
 	startCommand = func(argv []string) error {
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Stdout = os.Stdout
@@ -53,8 +51,6 @@ var (
 	hasTmuxSession = func() bool {
 		return exec.Command("tmux", "has-session", "-t", "="+tmuxSession).Run() == nil
 	}
-	// selfPath is the bot-sessions program that each tab runs.
-	selfPath = os.Executable
 	// askOptIn would print its question in every test of start.
 	askOptIn = offerOptIn
 )
