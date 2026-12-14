@@ -149,14 +149,14 @@ func branchGateLine(jobs []reviewJob, head string, dirty bool) string {
 	}
 	switch {
 	case newest == nil:
-		return fmt.Sprintf("HEAD %s lacks a branch review. Run `bot-sessions review-branch`, then `roborev wait --job <id>`, and handle the review as \"Branch review\" in the rules describes." + askOnFailure, short)
+		return fmt.Sprintf("HEAD %s lacks a branch review. Run `bot-sessions review-branch`, then `roborev wait --job <id>`, and handle the review as \"Branch review\" in the rules describes."+askOnFailure, short)
 	case newest.Status == "done":
 		return ""
 	case newest.Status == "queued" || newest.Status == "running":
 		// gateReason names the command that waits for it.
 		return fmt.Sprintf("Branch review job %d of HEAD %s is %s.", newest.ID, short, newest.Status)
 	}
-	return fmt.Sprintf("Branch review job %d of HEAD %s ended with status %s. Run `bot-sessions review-branch` again." + askOnFailure, newest.ID, short, newest.Status)
+	return fmt.Sprintf("Branch review job %d of HEAD %s ended with status %s. Run `bot-sessions review-branch` again."+askOnFailure, newest.ID, short, newest.Status)
 }
 
 // joinReasons joins the reasons that are set, one per line.
