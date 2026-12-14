@@ -292,3 +292,44 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 		}
 	}
 }
+
+// fileFromWorktree files an issue from a subfolder of one of two draft
+// sessions' worktrees, with mode in the mode variable, and returns the
+// records afterward.
+func fileFromWorktree(t *testing.T, mode string) []sessionRecord {
+	t.Helper()
+	setSessionsDir(t)
+	root := t.TempDir()
+	here, other := filepath.Join(root, "draft-1"), filepath.Join(root, "draft-2")
+	addRecord(t, sessionRecord{Mode: "draft", Worktree: here})
+	addRecord(t, sessionRecord{Mode: "draft", Worktree: other})
+	sub := filepath.Join(here, "docs")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	t.Setenv(modeEnv, mode)
+	fakeGh(t, map[string]string{"issue create --title T --body-file b.md": "https://github.com/o/r/issues/7\n"}, nil)
+	if code, _, stderr := runIssueArgs("--title", "T", "--body-file", "b.md"); code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return records
+}
+
+func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
+	records := fileFromWorktree(t, "draft")
+	if len(records) != 2 || !records[0].Filed || records[1].Filed {
+		t.Errorf("records = %+v, want only draft-1 filed", records)
+	}
+}
+
+func TestIssueOutsideDraftSessionLeavesRecords(t *testing.T) {
+	records := fileFromWorktree(t, "")
+	if len(records) != 2 || records[0].Filed || records[1].Filed {
+		t.Errorf("records = %+v, want neither filed", records)
+	}
+}

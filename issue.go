@@ -268,6 +268,9 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	}
 	created := issueflags.Target{Number: m[1]}
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, m[0])
+	if os.Getenv(modeEnv) == "draft" {
+		markFiled(stderr)
+	}
 	code := 0
 	failed := func(link string, err error) {
 		fmt.Fprintf(stderr, "bot-sessions issue create: created #%s, but linking %s failed: %v\n", created.Number, link, err)
@@ -288,4 +291,17 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 		}
 	}
 	return code
+}
+
+// markFiled records that the draft session in the working directory filed
+// an issue, which bot-sessions wait reads. A failure only warns, because
+// the issue already exists.
+func markFiled(stderr io.Writer) {
+	wd, err := os.Getwd()
+	if err == nil {
+		_, err = updateRecord(wd, func(r *sessionRecord) { r.Filed = true })
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions issue create: warning: recording the filed issue for bot-sessions wait: %v\n", err)
+	}
 }
