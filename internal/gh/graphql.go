@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -393,4 +394,82 @@ func parseMergeTargets(out []byte, numbers []int) (map[int]MergeTarget, error) {
 		}
 	}
 	return targets, nil
+}
+
+// ClosedIssue is an issue that a pull request closes, with its labels.
+type ClosedIssue struct {
+	Number int
+	Title  string
+	Labels []string
+}
+
+// ClosingIssues asks GitHub, for the repository that gh picks in the
+// current folder, for the repository's URL and the issues that the pull
+// requests prs close.
+func ClosingIssues(prs []int) (string, []ClosedIssue, error) {
+	var fields strings.Builder
+	fields.WriteString(" url")
+	for _, n := range prs {
+		fmt.Fprintf(&fields, " p%d: pullRequest(number: %d) { closingIssuesReferences(first: 50) { nodes { number title labels(first: 20) { nodes { name } } } } }", n, n)
+	}
+	out, err := GraphQL(context.Background(), "", "", repositoryQuery(fields.String()), nil)
+	if err != nil {
+		return "", nil, err
+	}
+	return parseClosingIssues(out)
+}
+
+func parseClosingIssues(out []byte) (string, []ClosedIssue, error) {
+	type labelNodes struct {
+		Nodes []struct {
+			Name string `json:"name"`
+		} `json:"nodes"`
+	}
+	type pullRequest struct {
+		ClosingIssuesReferences struct {
+			Nodes []struct {
+				Number int        `json:"number"`
+				Title  string     `json:"title"`
+				Labels labelNodes `json:"labels"`
+			} `json:"nodes"`
+		} `json:"closingIssuesReferences"`
+	}
+	var resp struct {
+		Data struct {
+			Repository map[string]json.RawMessage `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return "", nil, fmt.Errorf("reading the gh api graphql output: %v", err)
+	}
+	repo := resp.Data.Repository
+	var repoURL string
+	if raw, ok := repo["url"]; !ok || json.Unmarshal(raw, &repoURL) != nil || repoURL == "" {
+		return "", nil, errors.New("the gh api graphql output names no repository")
+	}
+	keys := make([]string, 0, len(repo))
+	for k := range repo {
+		if k != "url" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var issues []ClosedIssue
+	for _, k := range keys {
+		var pr *pullRequest
+		if err := json.Unmarshal(repo[k], &pr); err != nil {
+			return "", nil, fmt.Errorf("reading pull request %s: %v", strings.TrimPrefix(k, "p"), err)
+		}
+		if pr == nil {
+			continue
+		}
+		for _, n := range pr.ClosingIssuesReferences.Nodes {
+			is := ClosedIssue{Number: n.Number, Title: n.Title}
+			for _, l := range n.Labels.Nodes {
+				is.Labels = append(is.Labels, l.Name)
+			}
+			issues = append(issues, is)
+		}
+	}
+	return repoURL, issues, nil
 }

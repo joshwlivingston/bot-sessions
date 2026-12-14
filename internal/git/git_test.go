@@ -223,3 +223,17 @@ func TestCheckRepo(t *testing.T) {
 		t.Errorf("CheckRepo outside a repository = %v, want %v", err, ErrNotRepository)
 	}
 }
+
+func TestSubjects(t *testing.T) {
+	dir := commitRepo(t)
+	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "feat: second (#12)")
+	if got, err := Subjects(dir, "HEAD"); err != nil || !reflect.DeepEqual(got, []string{"feat: second (#12)", "init"}) {
+		t.Errorf("Subjects(HEAD) = %q, %v, want both subjects", got, err)
+	}
+	if got, err := Subjects(dir, "HEAD..HEAD"); err != nil || got != nil {
+		t.Errorf("Subjects of an empty range = %q, %v, want none", got, err)
+	}
+	if _, err := Subjects(dir, "nosuch"); err == nil || !strings.HasPrefix(err.Error(), "git log --format=%s nosuch: exit status 128: fatal: ") {
+		t.Errorf("Subjects of a missing ref = %v, want the git log error", err)
+	}
+}

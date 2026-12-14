@@ -13,17 +13,18 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/release"
 )
 
@@ -64,7 +65,7 @@ func cut(heading, ref string) error {
 	logRange := ref
 	// Without a previous tag, git describe fails and the range starts at
 	// the root commit.
-	prev, err := git("describe", "--tags", "--abbrev=0", "--exclude", heading, ref)
+	prev, err := runGit("describe", "--tags", "--abbrev=0", "--exclude", heading, ref)
 	prev = strings.TrimSpace(prev)
 	first := err != nil
 	if !first {
@@ -76,11 +77,11 @@ func cut(heading, ref string) error {
 			return err
 		}
 	}
-	out, err := git("log", "--format=%s", logRange)
+	subjects, err := git.Subjects("", logRange)
 	if err != nil {
 		return err
 	}
-	prs := prNumbers(strings.Split(out, "\n"))
+	prs := prNumbers(subjects)
 	if release && len(prs) == 0 {
 		return fmt.Errorf("no pull requests merged since %s", prev)
 	}
@@ -151,8 +152,9 @@ func readChangelog() (string, error) {
 	return strings.ReplaceAll(string(b), "\r\n", "\n"), err
 }
 
-func git(args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+// runGit runs git with args and returns its output.
+func runGit(args ...string) (string, error) {
+	cmd := git.Command(context.Background(), "", args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -180,87 +182,12 @@ func prNumbers(subjects []string) []int {
 	return numbers
 }
 
-type issue struct {
-	Number int
-	Title  string
-	Labels []string
-}
+// issue is an issue that a released pull request closes.
+type issue = gh.ClosedIssue
 
 // fetchClosingIssues asks GitHub for the repository's URL and the issues the
 // pull requests close. Tests replace it.
-var fetchClosingIssues = func(prs []int) (string, []issue, error) {
-	var fields strings.Builder
-	for _, n := range prs {
-		fmt.Fprintf(&fields, " p%d: pullRequest(number: %d) { closingIssuesReferences(first: 50) { nodes { number title labels(first: 20) { nodes { name } } } } }", n, n)
-	}
-	query := `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { url` + fields.String() + ` } }`
-	cmd := exec.Command("gh", "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query="+query)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return "", nil, errors.New("gh is not installed or not on PATH")
-	}
-	if err != nil {
-		return "", nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	return parseClosingIssues(out)
-}
-
-func parseClosingIssues(out []byte) (string, []issue, error) {
-	type labelNodes struct {
-		Nodes []struct {
-			Name string `json:"name"`
-		} `json:"nodes"`
-	}
-	type pullRequest struct {
-		ClosingIssuesReferences struct {
-			Nodes []struct {
-				Number int        `json:"number"`
-				Title  string     `json:"title"`
-				Labels labelNodes `json:"labels"`
-			} `json:"nodes"`
-		} `json:"closingIssuesReferences"`
-	}
-	var resp struct {
-		Data struct {
-			Repository map[string]json.RawMessage `json:"repository"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return "", nil, fmt.Errorf("reading the gh api graphql output: %v", err)
-	}
-	repo := resp.Data.Repository
-	var repoURL string
-	if raw, ok := repo["url"]; !ok || json.Unmarshal(raw, &repoURL) != nil || repoURL == "" {
-		return "", nil, errors.New("the gh api graphql output names no repository")
-	}
-	keys := make([]string, 0, len(repo))
-	for k := range repo {
-		if k != "url" {
-			keys = append(keys, k)
-		}
-	}
-	sort.Strings(keys)
-	var issues []issue
-	for _, k := range keys {
-		var pr *pullRequest
-		if err := json.Unmarshal(repo[k], &pr); err != nil {
-			return "", nil, fmt.Errorf("reading pull request %s: %v", strings.TrimPrefix(k, "p"), err)
-		}
-		if pr == nil {
-			continue
-		}
-		for _, n := range pr.ClosingIssuesReferences.Nodes {
-			is := issue{Number: n.Number, Title: n.Title}
-			for _, l := range n.Labels.Nodes {
-				is.Labels = append(is.Labels, l.Name)
-			}
-			issues = append(issues, is)
-		}
-	}
-	return repoURL, issues, nil
-}
+var fetchClosingIssues = gh.ClosingIssues
 
 // groups maps labels to headings, in the order the headings appear.
 var groups = []struct{ label, heading string }{

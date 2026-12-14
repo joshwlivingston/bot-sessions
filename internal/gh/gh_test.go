@@ -251,3 +251,21 @@ func TestCreatedIssue(t *testing.T) {
 		t.Errorf("CreatedIssue without a URL = %q, %q, %v, want nothing", number, url, ok)
 	}
 }
+
+func TestParseClosingIssues(t *testing.T) {
+	out := []byte(`{"data":{"repository":{"url":"https://github.com/o/r",
+		"p90":{"closingIssuesReferences":{"nodes":[{"number":81,"title":"Close the session","labels":{"nodes":[{"name":"bug"}]}}]}},
+		"p88":{"closingIssuesReferences":{"nodes":[]}},
+		"p95":null}}}`)
+	url, issues, err := parseClosingIssues(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ClosedIssue{{Number: 81, Title: "Close the session", Labels: []string{"bug"}}}
+	if url != "https://github.com/o/r" || !reflect.DeepEqual(issues, want) {
+		t.Errorf("parseClosingIssues = %q, %+v", url, issues)
+	}
+	if _, _, err := parseClosingIssues([]byte(`{"data":{"repository":null}}`)); err == nil || err.Error() != "the gh api graphql output names no repository" {
+		t.Errorf("missing repository: err = %v", err)
+	}
+}

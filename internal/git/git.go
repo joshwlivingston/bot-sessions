@@ -2,6 +2,7 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -260,4 +261,21 @@ func CheckRepo() error {
 		return fmt.Errorf("git rev-parse: %s", strings.TrimSpace(string(out)))
 	}
 	return err
+}
+
+// Subjects lists the subjects of the commits in logRange, newest first. The
+// error names the command and quotes git's stderr.
+func Subjects(dir, logRange string) ([]string, error) {
+	cmd := Command(context.Background(), dir, "log", "--format=%s", logRange)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git log --format=%%s %s: %v: %s", logRange, err, strings.TrimSpace(stderr.String()))
+	}
+	text := strings.TrimRight(string(out), "\n")
+	if text == "" {
+		return nil, nil
+	}
+	return strings.Split(text, "\n"), nil
 }
