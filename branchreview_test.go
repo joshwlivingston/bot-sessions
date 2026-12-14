@@ -10,7 +10,8 @@ import (
 )
 
 // branchReviewRepo is a repository with an origin and the branch feat/x,
-// which adds one file. It returns the repository and HEAD's sha.
+// which adds one file. It returns the repository as git prints it, and
+// HEAD's sha.
 func branchReviewRepo(t *testing.T) (string, string) {
 	t.Helper()
 	dir := newRepo(t)
@@ -19,7 +20,10 @@ func branchReviewRepo(t *testing.T) (string, string) {
 	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
 	commitAll(t, dir, "feat: add a")
 	setSessionsDir(t)
-	return dir, strings.TrimSpace(git(t, dir, "rev-parse", "HEAD"))
+	// Start records the path that git prints, which may differ from the
+	// temporary folder's short or linked form.
+	top := filepath.FromSlash(strings.TrimSpace(git(t, dir, "rev-parse", "--show-toplevel")))
+	return top, strings.TrimSpace(git(t, dir, "rev-parse", "HEAD"))
 }
 
 type fakeBranchReview struct {
@@ -124,8 +128,7 @@ func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 
 func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
 	dir, _ := branchReviewRepo(t)
-	// Start records the path that git prints, which may differ from the temporary folder's short or linked form.
-	addRecord(t, sessionRecord{Issue: 9, Mode: "execute", Worktree: filepath.FromSlash(strings.TrimSpace(git(t, dir, "rev-parse", "--show-toplevel")))})
+	addRecord(t, sessionRecord{Issue: 9, Mode: "execute", Worktree: dir})
 	f := &fakeBranchReview{}
 	f.install(t)
 	sub := filepath.Join(dir, "sub")
