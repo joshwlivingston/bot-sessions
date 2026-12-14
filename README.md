@@ -110,7 +110,7 @@ To give every Claude session in a repository the shared rules and the guard, inc
 
 ## Override and add rules topics
 
-The shared rules are split into topics, and `bot-sessions rules TOPIC` prints one. You can replace a topic or add topics of your own at three levels. The first level that holds a file wins:
+The shared rules are split into topics, and `bot-sessions rules TOPIC` prints one. You can replace a topic or add topics of your own at three levels. The levels win in table order, so a repo file beats a user file, and a user file beats a machine file:
 
 | Level | Folder |
 |---|---|
@@ -121,7 +121,7 @@ The shared rules are split into topics, and `bot-sessions rules TOPIC` prints on
 Each level's folder holds two folders:
 
 - `override/TOPIC.md` replaces the whole built-in topic. An empty file turns the topic off.
-- `added/NAME.md` adds a topic. Added topics load after the built-in topics, sorted by name. Prefix the names, such as `10-security.md`, to set the order. A file at a higher level replaces one with the same name, and an empty file hides that name. Up to 10 added topics load.
+- `added/NAME.md` adds a topic. Added topics load after the built-in topics, sorted by name. Prefix the names, such as `10-security.md`, to set the order. A file replaces one with the same name at a later level in the table, and an empty file hides that name. Up to 10 added topics load.
 
 Placeholders such as `{upstreamRepo}` are filled in for both kinds.
 
