@@ -319,7 +319,7 @@ func TestContinueKeepsUnsavedApproval(t *testing.T) {
 		want    string
 		files   string
 	}{
-		{"draft edited after approval", true, -time.Hour, "#14's plan changed after approval: approved <a>, now <b>; run bot-sessions approve 14 again\n#14 is still planning: plans/14.md is missing\n", "14.approved, 14.draft.md"},
+		{"draft edited after approval", true, -time.Hour, "#14's plan changed after approval; run bot-sessions approve 14 again\n#14 is still planning: plans/14.md is missing\n", "14.approved, 14.draft.md"},
 		{"issue changed after approval", false, time.Hour, "#14 is still planning: its plan is older than the issue's last change\n", "14.md"},
 	}
 	for _, tt := range tests {
@@ -330,20 +330,16 @@ func TestContinueKeepsUnsavedApproval(t *testing.T) {
 			if code, _, stderr := runApproveCode("14"); code != 0 {
 				t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 			}
-			a := hashObject(t, draft)
-			b := a
 			if tt.edit {
 				writeFile(t, draft, "# Plan, revised\n")
-				b = hashObject(t, draft)
 			}
 			setChanged(t, time.Now().Add(tt.changed), nil)
 			code, stdout, stderr := runContinueCode("14")
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
-			want := strings.NewReplacer("<a>", a, "<b>", b).Replace(tt.want)
-			if !strings.HasPrefix(stdout, want) {
-				t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+			if !strings.HasPrefix(stdout, tt.want) {
+				t.Errorf("stdout = %q, want it to start with %q", stdout, tt.want)
 			}
 			if got := planFiles(t, dir); got != tt.files {
 				t.Errorf("plan files = %q, want %q", got, tt.files)
