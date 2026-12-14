@@ -124,7 +124,8 @@ func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 
 func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
 	dir, _ := branchReviewRepo(t)
-	addRecord(t, sessionRecord{Issue: 9, Mode: "execute", Worktree: dir})
+	// Start records the path that git prints, which may differ from the temporary folder's short or linked form.
+	addRecord(t, sessionRecord{Issue: 9, Mode: "execute", Worktree: filepath.FromSlash(strings.TrimSpace(git(t, dir, "rev-parse", "--show-toplevel")))})
 	f := &fakeBranchReview{}
 	f.install(t)
 	sub := filepath.Join(dir, "sub")
