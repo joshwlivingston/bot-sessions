@@ -100,6 +100,30 @@ func init() {
 // callerDir is the folder bot-sessions started in, before any -C option.
 var callerDir string
 
+// callerDirs holds the -C values as typed, so that a printed command runs
+// from the same folder as the command that printed it.
+var callerDirs []string
+
+// selfCommand returns the bot-sessions command line that runs args with the
+// same -C options as this run.
+func selfCommand(args ...string) string {
+	words := []string{"bot-sessions"}
+	for _, d := range callerDirs {
+		words = append(words, "-C", shellQuote(d))
+	}
+	return strings.Join(append(words, args...), " ")
+}
+
+// shellQuote wraps s in double quotes when a shell would split it or read a
+// character specially. Double quotes work the same in PowerShell, cmd and
+// POSIX shells for a plain path with spaces.
+func shellQuote(s string) string {
+	if s == "" || strings.ContainsAny(s, " \t\n'\"$&|;<>()`*?[]{}#~!%^,=@") {
+		return `"` + s + `"`
+	}
+	return s
+}
+
 // cutDirs removes the -C DIR pairs that come before the command.
 func cutDirs(args []string) (dirs, rest []string) {
 	for len(args) > 1 && args[0] == "-C" {
@@ -159,6 +183,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	callerDir = wd
 	defer func() { callerDir = "" }()
 	dirs, args := cutDirs(args)
+	callerDirs = dirs
+	defer func() { callerDirs = nil }()
 	if len(dirs) > 0 {
 		if err := enterDir(dirs); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
