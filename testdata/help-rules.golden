@@ -23,9 +23,15 @@ An empty file turns the topic off.
 
 Usage:
   bot-sessions rules TOPIC
+  bot-sessions rules [command]
+
+Available Commands:
+  added       print the Nth added topic, filled in for the current repository
 
 Flags:
   -h, --help   help for rules
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR
+
+Use "bot-sessions rules [command] --help" for more information about a command.

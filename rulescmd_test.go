@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -244,5 +245,75 @@ func TestRulesCreatesNoLevelFolders(t *testing.T) {
 		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s: err = %v, want it missing", dir, err)
 		}
+	}
+}
+
+func TestRulesAddedLoadsTopicsFromEveryLevel(t *testing.T) {
+	repo, user, machine := newRulesRepo(t)
+	writeRule(t, machine, "added", "c-machine", "# C {upstreamRepo}\n")
+	writeRule(t, user, "added", "a-user", "# A\n")
+	writeRule(t, repo, "added", "b-repo", "# B\n")
+	writeFile(t, filepath.Join(machine, "added", "notes.txt"), "# Skipped\n")
+	for n, want := range []string{"# A\n", "# B\n", "# C o/r\n", "", ""} {
+		code, out, errOut := runRulesCmd(t, "added", strconv.Itoa(n+1))
+		if code != 0 || out != want {
+			t.Errorf("rules added %d: exit code = %d, stdout = %q, stderr = %q; want 0 and %q", n+1, code, out, errOut, want)
+		}
+	}
+	if code, out, errOut := runRulesCmd(t, "added", "10"); code != 0 || out != "" {
+		t.Errorf("rules added 10: exit code = %d, stdout = %q, stderr = %q; want 0 and nothing", code, out, errOut)
+	}
+}
+
+func TestRulesAddedHigherLevelReplacesName(t *testing.T) {
+	repo, user, _ := newRulesRepo(t)
+	writeRule(t, user, "added", "a", "# User A\n")
+	writeRule(t, user, "added", "b", "# User B\n")
+	writeRule(t, repo, "added", "a", "# Repo A\n")
+	for n, want := range []string{"# Repo A\n", "# User B\n", ""} {
+		if _, out, _ := runRulesCmd(t, "added", strconv.Itoa(n+1)); out != want {
+			t.Errorf("rules added %d = %q, want %q", n+1, out, want)
+		}
+	}
+	writeRule(t, repo, "added", "a", "\n")
+	for n, want := range []string{"# User B\n", ""} {
+		if _, out, _ := runRulesCmd(t, "added", strconv.Itoa(n+1)); out != want {
+			t.Errorf("with a hidden: rules added %d = %q, want %q", n+1, out, want)
+		}
+	}
+}
+
+func TestRulesAddedRejectsBadSlot(t *testing.T) {
+	newRulesRepo(t)
+	for _, args := range [][]string{nil, {"0"}, {"11"}, {"x"}, {"1", "2"}} {
+		code, out, errOut := runRulesCmd(t, append([]string{"added"}, args...)...)
+		if want := "usage: bot-sessions rules added N, where N is from 1 to 10\n"; code != 2 || out != "" || errOut != want {
+			t.Errorf("rules added %q: exit code = %d, stdout = %q, stderr = %q; want 2 and %q", args, code, out, errOut, want)
+		}
+	}
+}
+
+func TestOptInHooksStayAsTheyAreWhenAddedTopicsChange(t *testing.T) {
+	repo, user, _ := newRulesRepo(t)
+	if code, _, errOut := runOptInCode(t); code != 0 {
+		t.Fatalf("opt-in: exit code = %d, stderr = %q", code, errOut)
+	}
+	settingsPath := filepath.Join(filepath.Dir(filepath.Dir(repo)), ".claude", "settings.json")
+	before, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	added := writeRule(t, user, "added", "security", "# Security\n")
+	if _, out, _ := runRulesCmd(t, "added", "1"); out != "# Security\n" {
+		t.Errorf("after adding: rules added 1 = %q, want the new topic", out)
+	}
+	if err := os.Remove(added); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ := runRulesCmd(t, "added", "1"); out != "" {
+		t.Errorf("after removing: rules added 1 = %q, want nothing", out)
+	}
+	if after, err := os.ReadFile(settingsPath); err != nil || !bytes.Equal(after, before) {
+		t.Errorf("settings changed: err = %v\n--- before\n%s\n--- after\n%s", err, before, after)
 	}
 }
