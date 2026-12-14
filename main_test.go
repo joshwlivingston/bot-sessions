@@ -332,7 +332,7 @@ func TestDashCApproveThenContinue(t *testing.T) {
 		files   string
 		hint    string
 	}{
-		{"draft unchanged", false, "execute 14", "14.md", ""},
+		{"draft unchanged", false, "build 14", "14.md", ""},
 		{"draft edited after approval", true, "", "14.approved, 14.draft.md", "#14's plan changed after approval; run bot-sessions -C DIR approve 14 again\n"},
 	}
 	for _, tt := range tests {

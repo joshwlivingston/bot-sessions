@@ -156,7 +156,7 @@ func runWrappedSession(t *testing.T, flags []string, setup func(wt string)) ([]s
 	t.Cleanup(func() { selfPath = old })
 	selfPath = func() (string, error) { return sessionSelf, nil }
 	var stdout, stderr strings.Builder
-	argv := append(append([]string{"session"}, flags...), "--", os.Args[0], "--name", "x", "execute 14")
+	argv := append(append([]string{"session"}, flags...), "--", os.Args[0], "--name", "x", "build 14")
 	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
@@ -168,7 +168,7 @@ func runWrappedSession(t *testing.T, flags []string, setup func(wt string)) ([]s
 }
 
 func TestSessionSetsModeVariable(t *testing.T) {
-	for _, mode := range []string{"plan", "execute"} {
+	for _, mode := range []string{"plan", "build"} {
 		t.Run(mode, func(t *testing.T) {
 			if _, got := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, func(string) {}); got != mode {
 				t.Errorf("%s = %q, want %q", modeEnv, got, mode)
@@ -193,7 +193,7 @@ func TestDraftSessionPassesThePromptLast(t *testing.T) {
 	if mode != "draft" {
 		t.Errorf("%s = %q, want draft", modeEnv, mode)
 	}
-	if want := []string{"--name", "x", "execute 14", prompt}; len(args) < 4 || !slices.Equal(args[len(args)-4:], want) {
+	if want := []string{"--name", "x", "build 14", prompt}; len(args) < 4 || !slices.Equal(args[len(args)-4:], want) {
 		t.Errorf("args = %q, want them to end with %q", args, want)
 	}
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
@@ -266,6 +266,17 @@ func TestSessionRefusesMismatchedFlags(t *testing.T) {
 	}
 }
 
+func TestSessionRejectsExecuteMode(t *testing.T) {
+	var stdout, stderr strings.Builder
+	code := run([]string{"session", "--issue", "14", "--mode", "execute", "--", "claude"}, &stdout, &stderr)
+	if want := "bot-sessions session: --mode is \"execute\"; use plan, build, review or draft\n"; code != 2 || stderr.String() != want {
+		t.Errorf("exit code = %d, stderr = %q, want %q", code, stderr.String(), want)
+	}
+	if _, got := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(string) {}); got != "build" {
+		t.Errorf("%s = %q, want build", modeEnv, got)
+	}
+}
+
 type sessionHooks struct {
 	Permissions struct{ Ask []string }
 	Hooks       map[string][]struct {
@@ -278,7 +289,7 @@ type sessionHooks struct {
 // arguments that start passed, and returns the settings.
 func parseSessionArgv(t *testing.T, got []string) sessionHooks {
 	t.Helper()
-	if len(got) != 5 || got[0] != "--settings" || !slices.Equal(got[2:], []string{"--name", "x", "execute 14"}) {
+	if len(got) != 5 || got[0] != "--settings" || !slices.Equal(got[2:], []string{"--name", "x", "build 14"}) {
 		t.Fatalf("args = %q, want --settings JSON, then the start arguments", got)
 	}
 	var s sessionHooks
@@ -297,8 +308,8 @@ var sessionSelf, sessionProgram = func() (string, string) {
 	return "/opt/bot sessions/bot-sessions", `"/opt/bot sessions/bot-sessions"`
 }()
 
-func TestExecuteSessionRunsReviewGate(t *testing.T) {
-	s := parseSessionArgv(t, sessionArgv(t, "execute"))
+func TestBuildSessionRunsReviewGate(t *testing.T) {
+	s := parseSessionArgv(t, sessionArgv(t, "build"))
 	if stop := s.Hooks["Stop"]; len(stop) != 1 || stop[0].Hooks[0].Command != sessionProgram+" review-gate" {
 		t.Errorf("Stop hooks = %+v, want review-gate", stop)
 	}
@@ -312,7 +323,7 @@ func TestReviewSessionRunsBranchReviewGate(t *testing.T) {
 }
 
 func TestSessionsRunGuardAndRules(t *testing.T) {
-	for _, mode := range []string{"plan", "execute"} {
+	for _, mode := range []string{"plan", "build"} {
 		t.Run(mode, func(t *testing.T) {
 			s := parseSessionArgv(t, sessionArgv(t, mode))
 			for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
@@ -400,7 +411,7 @@ func TestSessionKeepsGuardWhenRepositoryCheckIsPartial(t *testing.T) {
 	}
 	delete(settings["hooks"], "PreSkillShellCommand")
 	data, _ := json.Marshal(settings)
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", sessionSelf, string(data)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, string(data)))
 	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
 		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 			t.Errorf("%s hooks = %+v, want the session's guard", event, g)
@@ -409,7 +420,7 @@ func TestSessionKeepsGuardWhenRepositoryCheckIsPartial(t *testing.T) {
 }
 
 func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", sessionSelf, oldRepoSettings(true)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, oldRepoSettings(true)))
 	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
 		t.Errorf("hooks = %+v, want the repository's guard hooks only", s.Hooks)
 	}
@@ -435,7 +446,7 @@ func TestSessionKeepsRulesWhenRepositoryLacksAPart(t *testing.T) {
 }
 
 func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", "", oldRepoSettings(true, ruleTopics...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", "", oldRepoSettings(true, ruleTopics...)))
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
 	}
@@ -443,7 +454,7 @@ func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
 }
 
 func TestSessionWithAnotherBuildOnThePathKeepsGuardAndSkipsRules(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", "C:/old/bot-sessions.exe", oldRepoSettings(true, ruleTopics...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", "C:/old/bot-sessions.exe", oldRepoSettings(true, ruleTopics...)))
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
 	}
@@ -457,7 +468,7 @@ func TestSessionKeepsGuardWhenRepositoryGuardHasAnIfFilter(t *testing.T) {
 	if !strings.Contains(settings, `"if"`) {
 		t.Fatalf("settings lack the if filter:\n%s", settings)
 	}
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", sessionSelf, settings))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, settings))
 	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
 		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 			t.Errorf("%s hooks = %+v, want the session's guard", event, g)
@@ -467,7 +478,7 @@ func TestSessionKeepsGuardWhenRepositoryGuardHasAnIfFilter(t *testing.T) {
 
 func TestPlanSessionAddsNoSettingsWhenRepositoryRunsEveryHook(t *testing.T) {
 	got := sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, ruleTopics...))
-	if want := []string{"--name", "x", "execute 14"}; !slices.Equal(got, want) {
+	if want := []string{"--name", "x", "build 14"}; !slices.Equal(got, want) {
 		t.Errorf("args = %q, want %q", got, want)
 	}
 }

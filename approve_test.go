@@ -15,13 +15,13 @@ func runApproveCode(args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-// approveRepo records a plan session for each issue in plans and an execute
+// approveRepo records a plan session for each issue in plans and a build
 // session for 12.
 func approveRepo(t *testing.T, plans ...int) string {
 	t.Helper()
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	addRecord(t, sessionRecord{Issue: 12, Mode: "execute", Worktree: worktreeOf(t, 12)})
+	addRecord(t, sessionRecord{Issue: 12, Mode: "build", Worktree: worktreeOf(t, 12)})
 	for _, n := range plans {
 		addRecord(t, sessionRecord{Issue: n, Mode: "plan", Worktree: worktreeOf(t, n)})
 	}

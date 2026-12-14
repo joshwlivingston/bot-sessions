@@ -1,4 +1,4 @@
-// Command bot-sessions sets up repositories for issue, plan and execute sessions.
+// Command bot-sessions sets up repositories for issue, plan and build sessions.
 package main
 
 import (
@@ -41,7 +41,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	info, ok := debug.ReadBuildInfo()
 	root := &cobra.Command{
 		Use:           "bot-sessions",
-		Short:         "bot-sessions sets up repositories for issue, plan and execute sessions",
+		Short:         "bot-sessions sets up repositories for issue, plan and build sessions",
 		Version:       versionFrom(version, info, ok),
 		SilenceErrors: true,
 		SilenceUsage:  true,

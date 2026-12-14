@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/guard"
@@ -31,12 +32,12 @@ func newSessionCmd() *cobra.Command {
 	// Claude Code's own flags follow its name.
 	flags.SetInterspersed(false)
 	flags.IntVar(&opts.issue, "issue", 0, "the session's issue")
-	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, execute, review or draft")
+	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, build, review or draft")
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "in draft mode, the file that holds the first prompt")
 	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session (--issue N --mode plan|execute|review | --mode draft --prompt-file PATH) -- claude ARGS..."
+const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review | --mode draft --prompt-file PATH) -- claude ARGS..."
 
 type sessionOptions struct {
 	issue int
@@ -60,6 +61,10 @@ func runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) in
 	}
 	if !valid || len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
+		return 2
+	}
+	if !slices.Contains([]string{"plan", "build", "review", "draft"}, opts.mode) {
+		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review or draft\n", opts.mode)
 		return 2
 	}
 	if err := wrapSession(opts, args, stdout, stderr); err != nil {
@@ -136,7 +141,7 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 
 // withSessionSettings adds the session's settings right after argv[0]: the
 // guard hooks, one SessionStart hook per topic of the shared rules, and in an
-// execute session the review-gate Stop hook, which a review session runs
+// build session the review-gate Stop hook, which a review session runs
 // with --branch. When the repository's settings already run guard or the
 // rules, the session leaves out its own, so each runs once. The wrapper adds
 // the settings, instead of claudeArgs, so the JSON skips the quoting that wt
@@ -151,7 +156,7 @@ func withSessionSettings(argv []string, self, mode string, repoGuard, repoRules 
 		rules = ""
 	}
 	switch mode {
-	case "execute":
+	case "build":
 		gate = program + " review-gate"
 	case "review":
 		gate = program + " review-gate --branch"

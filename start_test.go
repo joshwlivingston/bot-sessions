@@ -114,7 +114,7 @@ func TestStartWindowsTerminal(t *testing.T) {
 	}
 	assertGolden(t, "start-wt", formatArgvs(t, *argvs))
 	repo := filepath.Base(dir)
-	want := "started " + repo + "/12 (execute): execute 12\nstarted " + repo + "/14 (plan): plan 14\n"
+	want := "started " + repo + "/12 (build): build 12\nstarted " + repo + "/14 (plan): plan 14\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -138,7 +138,7 @@ func TestStartFlagAfterNumbers(t *testing.T) {
 }
 
 func TestStartModeOverrides(t *testing.T) {
-	for _, mode := range []string{"plan", "execute"} {
+	for _, mode := range []string{"plan", "build"} {
 		t.Run(mode, func(t *testing.T) {
 			newStartRepo(t)
 			argvs := fakeStart(t, "windows")
@@ -162,19 +162,19 @@ func TestStartModeOverrides(t *testing.T) {
 
 func TestStartIgnoresOldConfig(t *testing.T) {
 	dir := newStartRepo(t)
-	writeFile(t, filepath.Join(dir, ".bot-sessions.json"), `{"planPrompt": "/plan issue {n}", "executePrompt": "/go {n}", "planFile": "docs/{n}.md"}`)
+	writeFile(t, filepath.Join(dir, ".bot-sessions.json"), `{"planPrompt": "/plan issue {n}", "planFile": "docs/{n}.md"}`)
 	writeNested(t, filepath.Join(dir, "docs", "14.md"), "# Plan\n")
 	argvs := fakeStart(t, "windows")
 	if code, _, stderr := runStartCode("12", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if got, want := prompts(*argvs), "execute 12, plan 14"; got != want {
+	if got, want := prompts(*argvs), "build 12, plan 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }
 
 func TestStartRejectsArguments(t *testing.T) {
-	const usage = "usage: bot-sessions start [--mode plan|execute] [--yes] (--all | N...)\n" + numbersHelp + "\n"
+	const usage = "usage: bot-sessions start [--mode plan|build] [--yes] (--all | N...)\n" + numbersHelp + "\n"
 	tests := []struct {
 		name string
 		args []string
@@ -185,7 +185,8 @@ func TestStartRejectsArguments(t *testing.T) {
 		{"--yes without --all", []string{"--yes", "12"}, "bot-sessions start: --yes needs --all\n" + usage},
 		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is not an issue or pull request number\n"},
 		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is not an issue or pull request number\n"},
-		{"unknown mode", []string{"--mode", "unknown", "12"}, "bot-sessions start: --mode is \"unknown\"; use plan or execute\n"},
+		{"unknown mode", []string{"--mode", "unknown", "12"}, "bot-sessions start: --mode is \"unknown\"; use plan or build\n"},
+		{"execute mode", []string{"--mode", "execute", "12"}, "bot-sessions start: --mode is \"execute\"; use plan or build\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -235,7 +236,7 @@ func TestStartSkipsRepeatedIssues(t *testing.T) {
 	for _, argv := range *argvs {
 		prompts = append(prompts, argv[len(argv)-1])
 	}
-	if got, want := strings.Join(prompts, ", "), "execute 12, plan 14"; got != want {
+	if got, want := strings.Join(prompts, ", "), "build 12, plan 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }
@@ -319,8 +320,8 @@ func TestStartStalePlan(t *testing.T) {
 		wantCalls string
 	}{
 		{"issue changed after the plan", nil, time.Hour, "plan 12", "[[12]]"},
-		{"issue changed before the plan", nil, -time.Hour, "execute 12", "[[12]]"},
-		{"mode execute on a stale plan", []string{"--mode", "execute"}, time.Hour, "execute 12", "[]"},
+		{"issue changed before the plan", nil, -time.Hour, "build 12", "[[12]]"},
+		{"mode build on a stale plan", []string{"--mode", "build"}, time.Hour, "build 12", "[]"},
 		{"mode plan on a current plan", []string{"--mode", "plan"}, -time.Hour, "plan 12", "[]"},
 	}
 	for _, tt := range tests {
@@ -390,7 +391,7 @@ func TestStartStopsAtFailedCommand(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
-	if want := "started " + filepath.Base(dir) + "/12 (execute): execute 12\nremoved " + worktreeOf(t, 14) + "\nremoved " + worktreeOf(t, 16) + "\n"; stdout != want {
+	if want := "started " + filepath.Base(dir) + "/12 (build): build 12\nremoved " + worktreeOf(t, 14) + "\nremoved " + worktreeOf(t, 16) + "\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if want := "bot-sessions start: wt: exit status 1\n"; stderr != want {
@@ -591,7 +592,7 @@ func TestStartBareRepositoryCreatesPlanFolder(t *testing.T) {
 	}
 }
 
-func TestStartFromWorktreeExecutesMainPlan(t *testing.T) {
+func TestStartFromWorktreeBuildsMainPlan(t *testing.T) {
 	mainWT, wt, argvs := newStartWorktree(t)
 	if err := os.MkdirAll(filepath.Join(mainWT, "plans"), 0o755); err != nil {
 		t.Fatal(err)
@@ -602,7 +603,7 @@ func TestStartFromWorktreeExecutesMainPlan(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	repo := filepath.Base(mainWT)
-	if want := "started " + repo + "/12 (execute): execute 12\nstarted " + repo + "/14 (plan): plan 14\n"; !strings.HasSuffix(stdout, want) {
+	if want := "started " + repo + "/12 (build): build 12\nstarted " + repo + "/14 (plan): plan 14\n"; !strings.HasSuffix(stdout, want) {
 		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
 	}
 	// Sessions open in their own worktrees under the main worktree, wherever
@@ -721,7 +722,7 @@ func TestStartTmux(t *testing.T) {
 			}
 			assertGolden(t, tt.golden, formatArgvs(t, *argvs))
 			repo := filepath.Base(dir)
-			want := "started " + repo + "/12 (execute): execute 12\nstarted " + repo + "/14 (plan): plan 14\n"
+			want := "started " + repo + "/12 (build): build 12\nstarted " + repo + "/14 (plan): plan 14\n"
 			if tt.attach {
 				want += "to see the sessions, run: tmux attach -t bot-sessions\n"
 			}
@@ -763,11 +764,11 @@ func TestStartAll(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if got, want := prompts(*argvs), "execute 12, plan 14, plan 17"; got != want {
+	if got, want := prompts(*argvs), "build 12, plan 14, plan 17"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 	repo := filepath.Base(dir)
-	want := "started " + repo + "/12 (execute): execute 12\nstarted " + repo + "/14 (plan): plan 14\nstarted " + repo + "/17 (plan): plan 17\n"
+	want := "started " + repo + "/12 (build): build 12\nstarted " + repo + "/14 (plan): plan 14\nstarted " + repo + "/17 (plan): plan 17\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -858,7 +859,7 @@ func TestStartHelp(t *testing.T) {
 
 func TestStartAllAsksAboveFive(t *testing.T) {
 	six := []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}
-	const list = "#12 execute\n#14 plan\n#15 plan\n#16 plan\n#17 plan\n#18 plan\n"
+	const list = "#12 build\n#14 plan\n#15 plan\n#16 plan\n#17 plan\n#18 plan\n"
 	const question = "Start 6 sessions? [y/N] "
 	tests := []struct {
 		name, input string

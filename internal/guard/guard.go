@@ -25,7 +25,7 @@ import (
 var goos = runtime.GOOS
 
 // ModeEnv names the environment variable that holds the session's mode:
-// plan, execute, review or draft. The session wrapper sets it on Claude Code, and
+// plan, build, review or draft. The session wrapper sets it on Claude Code, and
 // hooks inherit Claude Code's environment, which the agent's shell can't
 // change.
 const ModeEnv = "BOT_SESSIONS_MODE"

@@ -107,22 +107,22 @@ func TestReviewPullRequestClosingTwoIssues(t *testing.T) {
 	assertReviewSession(t, *argvs, wt, 14)
 }
 
-func TestReviewHandsOverExecuteSession(t *testing.T) {
+func TestReviewHandsOverBuildSession(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, nil, nil, nil)
 	wt := branchWorktree(t, dir, 14, "feat/x")
 	wrapper, _ := startHelper(t, "sleep")
 	claude, _ := startHelper(t, "sleep")
-	addRecord(t, sessionRecord{Issue: 14, Mode: "execute", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	addRecord(t, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
 	code, stdout, stderr := runReviewCode("14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if !strings.HasPrefix(stdout, "ending the execute session for #14 and keeping "+wt+"\n") {
+	if !strings.HasPrefix(stdout, "ending the build session for #14 and keeping "+wt+"\n") {
 		t.Errorf("stdout = %q, want the hand-over first", stdout)
 	}
 	if processAlive(wrapper, time.Time{}) || processAlive(claude, time.Time{}) {
-		t.Error("the execute session still runs")
+		t.Error("the build session still runs")
 	}
 	assertReviewSession(t, *argvs, wt, 14)
 	if _, err := os.Stat(wt); err != nil {
@@ -225,8 +225,8 @@ func TestCheckOutsideHandOver(t *testing.T) {
 	}
 	t.Chdir(repo)
 	t.Cleanup(func() { callerDir, callerDirs = "", nil })
-	r := sessionRecord{Issue: 14, Mode: "execute", Worktree: wt}
-	const tail = " outside " + "WT" + ", because reviewing #14 ends the execute session there"
+	r := sessionRecord{Issue: 14, Mode: "build", Worktree: wt}
+	const tail = " outside " + "WT" + ", because reviewing #14 ends the build session there"
 	for _, tc := range []struct {
 		name, caller string
 		dirs         []string

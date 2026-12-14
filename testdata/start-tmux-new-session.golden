@@ -4,7 +4,7 @@ new-session
 -s
 bot-sessions
 -n
-001/12 (execute)
+001/12 (build)
 -c
 <worktrees>/issue-12
 bot-sessions
@@ -12,13 +12,13 @@ session
 --issue
 12
 --mode
-execute
+build
 --
 claude
---remote-control=001/12 (execute)
+--remote-control=001/12 (build)
 --name
-001/12 (execute)
-execute 12
+001/12 (build)
+build 12
 
 tmux
 new-window
