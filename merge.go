@@ -192,7 +192,7 @@ var fetchMergeTargets = func(root, remote string, numbers []int) (map[int]mergeT
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrNotFound) {
-		return nil, errors.New("gh is not installed or not on PATH")
+		return nil, gh.ErrNotInstalled
 	}
 	// A number that names nothing fails the command, but gh still prints the
 	// results for the others.

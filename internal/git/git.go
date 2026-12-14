@@ -1,5 +1,5 @@
-// Package git runs git. Every git command in the program starts through
-// Command.
+// Package git runs git. Every git command starts through Command, except
+// the version check of bot-sessions doctor.
 package git
 
 import (

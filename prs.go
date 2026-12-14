@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 // fetchNumbers asks GitHub which of the numbers name pull requests, and
@@ -29,7 +31,7 @@ var fetchNumbers = func(root, remote string, numbers []int) (map[int][]int, erro
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrNotFound) {
-		return nil, errors.New("gh is not installed or not on PATH")
+		return nil, gh.ErrNotInstalled
 	}
 	// A number that names nothing fails the command, but gh still prints the
 	// results for the others.
@@ -58,7 +60,7 @@ var fetchChanged = func(root, remote string, issues []int) (map[int]time.Time, e
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrNotFound) {
-		return nil, errors.New("gh is not installed or not on PATH")
+		return nil, gh.ErrNotInstalled
 	}
 	if err != nil {
 		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))

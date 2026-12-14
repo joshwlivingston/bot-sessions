@@ -1,5 +1,5 @@
-// Package gh runs the GitHub CLI. Every gh command in the program starts
-// through Command.
+// Package gh runs the GitHub CLI. Every gh command starts through Command,
+// except the checks of bot-sessions doctor.
 package gh
 
 import (

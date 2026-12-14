@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
@@ -113,7 +114,7 @@ var fetchIssueStates = func(root, remote string, numbers []int) (map[int]string,
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrNotFound) {
-		return nil, errors.New("gh is not installed or not on PATH")
+		return nil, gh.ErrNotInstalled
 	}
 	// A number that names no issue fails the command, but gh still prints
 	// the states of the others.

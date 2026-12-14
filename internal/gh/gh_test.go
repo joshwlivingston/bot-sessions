@@ -2,6 +2,7 @@ package gh
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -59,5 +60,17 @@ func TestOutput(t *testing.T) {
 	_, err = Output("", nil, "fail")
 	if err == nil || err.Error() != "HTTP 404: Not Found" {
 		t.Errorf("Output(fail) error = %v, want gh's stderr", err)
+	}
+}
+
+func TestOutputMissingGh(t *testing.T) {
+	old := Command
+	t.Cleanup(func() { Command = old })
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "gh-does-not-exist", args...)
+	}
+	out, err := Output("", nil, "pr", "list")
+	if !errors.Is(err, ErrNotInstalled) || out != nil {
+		t.Errorf("Output without gh = %q, %v, want %v", out, err, ErrNotInstalled)
 	}
 }
