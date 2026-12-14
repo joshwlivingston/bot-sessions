@@ -5,15 +5,18 @@ All work goes through GitHub issues and pull requests. It takes four separate se
 N is the issue's number on GitHub.
 
 1. The capture step happens during other work. A finding outside the task goes to `bot-sessions issue draft`, which opens a new session that drafts the issue and files it after [approval](#who-does-what). See [Incidental findings](#incidental-findings). The work continues. A session that files an issue doesn't plan or start that issue.
-2. The draft step is a new session, started with `draft an issue`. The text after `Message:` is the finding. The session drafts and files one issue.
+2. The draft step is a new session, started with `draft an issue`. The text after `Message:` is the finding. The session drafts and files one issue, or one set of linked issues. In a linked set, each issue is linked to another issue in the set by a blocker, or by a parent and sub-issue.
     - Search existing issues for one that covers the message, as [Before presenting an issue](#checklists) describes. If one covers it, name it and stop.
-    - Write the title, label and body as [Issues](#issues) describes.
-    - Ask the maintainer each question about [behavior or product](#issues) with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. Ask before showing the draft. Write each answer into the desired outcome or the acceptance criteria.
+    - When the message holds more than one issue, propose the split before drafting. Name each issue and each link inside the set. Ask the maintainer to confirm it with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool.
+    - Keep each unlinked finding out of the set. Send it to its own `bot-sessions issue draft` session.
+    - Write each title, label and body as [Issues](#issues) describes.
+    - Ask the maintainer each question about [behavior or product](#issues) with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. Ask before showing the drafts. Write each answer into the desired outcome or the acceptance criteria.
     - Check dependencies with each item under [Choosing the next issue](#checklists). Pass each open issue that must close first with `--blocked-by <n>`, and the parent with `--parent <n>`.
-    - If an existing issue depends on the new one, add the blocker to it after filing, with the `gh api` command in [Issues](#issues).
-    - Run the [Before presenting an issue](#checklists) checklist.
-    - After the last answer, save the body in a file outside the repository. Show the draft as [Who does what](#who-does-what) describes, and run `bot-sessions issue create` in the same turn.
-    - After filing, end with the command that plans the issue, such as `cd C:\projects\app && bot-sessions start 126`, with the main worktree's full path, as the plan step defines it. Don't plan or start the issue.
+    - If an existing issue depends on a new one, add the blocker to it after filing, with the `gh api` command in [Issues](#issues).
+    - Run the [Before presenting an issue](#checklists) checklist for each issue.
+    - After the last answer, save each body in a file outside the repository. File each blocker and each parent before the issues that depend on it, with one `bot-sessions issue create` per issue. Pass the numbers that earlier commands printed with `--blocked-by` and `--parent`.
+    - Show each issue's draft as [Who does what](#who-does-what) describes, and run its `bot-sessions issue create` in the same turn.
+    - The session ends after it files the last issue in its set. End with one command for each new issue that is free of open blockers. The command plans the issue, such as `cd C:\projects\app && bot-sessions start 126`, with the main worktree's full path, as the plan step defines it. Don't plan or start the issues.
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
     - If `plans/N.md` already exists, compare it with #N as it is now, and revise it.
