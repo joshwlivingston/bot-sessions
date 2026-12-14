@@ -174,6 +174,24 @@ func TestRestartRefusesInsideWorktree(t *testing.T) {
 	}
 }
 
+func TestRestartRefusesStartingSession(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	wt := branchWorktree(t, dir, 14, "feat/x")
+	addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now()})
+	code, _, stderr := runRestartCode("14")
+	want := "bot-sessions restart: #14's session in " + wt + " is still starting; run the command again after its tab opens\n"
+	if code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("restart opened tabs: %q", *argvs)
+	}
+	if got := recordedModes(t); got != "14 plan" {
+		t.Errorf("records = %q, want the starting session's record", got)
+	}
+}
+
 func TestRestartRefusesMissingWorktree(t *testing.T) {
 	newStartRepo(t)
 	argvs := fakeReview(t, nil, nil, nil)
