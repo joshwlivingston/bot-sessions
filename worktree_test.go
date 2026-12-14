@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 func worktreeOf(t *testing.T, issue int) string {
@@ -150,7 +151,7 @@ func TestStartBuildClosesPlanSession(t *testing.T) {
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if processAlive(planWrapper, time.Time{}) {
+	if runner.Alive(planWrapper, time.Time{}) {
 		t.Error("the plan session still runs")
 	}
 	records, err := loadSessions()
@@ -182,7 +183,7 @@ func TestStartBuildModeClosesPlanSessionOfStalePlan(t *testing.T) {
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if processAlive(planWrapper, time.Time{}) {
+	if runner.Alive(planWrapper, time.Time{}) {
 		t.Error("the plan session still runs")
 	}
 }
@@ -251,7 +252,7 @@ func TestStartKeepsPlanSession(t *testing.T) {
 			if code != 1 || !strings.HasPrefix(stderr, want) {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 			}
-			if !processAlive(planWrapper, time.Time{}) {
+			if !runner.Alive(planWrapper, time.Time{}) {
 				t.Error("the plan session was ended")
 			}
 			if _, err := os.Stat(wt); err != nil {
@@ -282,7 +283,7 @@ func TestStartKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	for i, n := range []int{14, 16} {
-		if !processAlive(wrappers[i], time.Time{}) {
+		if !runner.Alive(wrappers[i], time.Time{}) {
 			t.Errorf("the plan session for %d was ended", n)
 		}
 		if _, err := os.Stat(worktreeOf(t, n)); err != nil {
@@ -315,7 +316,7 @@ func TestStartAsksOnceBeforeClosingPlanSessions(t *testing.T) {
 		t.Errorf("asked %d times, want once; stdout:\n%s", n, stdout)
 	}
 	for i, n := range []int{14, 16} {
-		if processAlive(wrappers[i], time.Time{}) {
+		if runner.Alive(wrappers[i], time.Time{}) {
 			t.Errorf("the plan session for %d still runs", n)
 		}
 	}

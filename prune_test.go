@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 func setIssueStates(t *testing.T, states map[int]string) {
@@ -75,10 +77,10 @@ func TestPrune(t *testing.T) {
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if processAlive(closedWrapper, time.Time{}) {
+	if runner.Alive(closedWrapper, time.Time{}) {
 		t.Error("the closed issue's wrapper still runs")
 	}
-	if !processAlive(openWrapper, time.Time{}) {
+	if !runner.Alive(openWrapper, time.Time{}) {
 		t.Error("the open issue's wrapper ended")
 	}
 	for n, exists := range map[int]bool{12: false, 14: true, 16: false, 20: true} {
@@ -158,15 +160,15 @@ func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldWait := killWait
-	killWait = 500 * time.Millisecond
-	t.Cleanup(func() { killWait = oldWait })
+	oldWait := runner.KillWait
+	runner.KillWait = 500 * time.Millisecond
+	t.Cleanup(func() { runner.KillWait = oldWait })
 	setIssueStates(t, map[int]string{14: "CLOSED"})
 
 	if code, _, stderr := runPruneCode(t); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if processAlive(wrapper, time.Time{}) {
+	if runner.Alive(wrapper, time.Time{}) {
 		t.Error("the wrapper still runs")
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
@@ -196,7 +198,7 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, "notes.txt")); err != nil {
 		t.Errorf("no: the work is gone: %v", err)
 	}
-	if !processAlive(wrapper, time.Time{}) {
+	if !runner.Alive(wrapper, time.Time{}) {
 		t.Error("no: the session was ended")
 	}
 	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
@@ -211,7 +213,7 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("yes: worktree still exists: %v", err)
 	}
-	if processAlive(wrapper, time.Time{}) {
+	if runner.Alive(wrapper, time.Time{}) {
 		t.Error("yes: the session still runs")
 	}
 	if records, err := loadSessions(); err != nil || len(records) != 0 {

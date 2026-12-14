@@ -15,6 +15,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 // newConfirm asks questions on w and reads answers from r. Only y or yes
@@ -167,7 +168,7 @@ func handOver(rec sessionRecord) error {
 		return err
 	}
 	deadline := time.Now().Add(reviewWait)
-	for processAlive(rec.WrapperPID, rec.Started) {
+	for runner.Alive(rec.WrapperPID, rec.Started) {
 		if time.Now().After(deadline) {
 			release(rec.Worktree)
 			return fmt.Errorf("the session's wrapper, process %d, still runs %s after it was told to end", rec.WrapperPID, reviewWait)
@@ -207,6 +208,12 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 	}
 	fmt.Fprintf(stdout, "removed %s\n", rec.Worktree)
 	return true, dropRecord(rec.Worktree)
+}
+
+// process is a running program that another command may need to name.
+type process struct {
+	pid  int
+	name string
 }
 
 // checkUnused releases the claim on rec and returns an error that names the
@@ -254,16 +261,22 @@ func dropRecord(worktree string) error {
 // and exits with status 0. tmux closes a window however its program ends, so
 // elsewhere the wrapper's process group is ended.
 func endSession(rec sessionRecord) error {
+	r := newRunner()
 	if goos == "windows" && rec.ClaudePID > 0 {
-		if err := killTree(rec.ClaudePID, rec.Started); err != nil {
+		if err := r.End(rec.ClaudePID, rec.Started); err != nil {
 			return err
 		}
 		// A wrapper that stays, for example to show an error, is ended too.
-		if waitDead(rec.WrapperPID, rec.Started) == nil {
+		if runner.WaitDead(rec.WrapperPID, rec.Started) == nil {
 			return nil
 		}
 	}
-	return killTree(rec.WrapperPID, rec.Started)
+	return r.End(rec.WrapperPID, rec.Started)
+}
+
+// newRunner opens, finds and ends sessions. Tests replace it with a fake.
+var newRunner = func() runner.Runner {
+	return runner.Terminal{GOOS: goos, Interrupt: interrupt}
 }
 
 // startGrace is how long a record may wait for its wrapper to start.
@@ -275,7 +288,7 @@ func sessionRunning(r sessionRecord) bool {
 	if r.WrapperPID == 0 {
 		return time.Since(r.Started) < startGrace
 	}
-	return processAlive(r.WrapperPID, r.Started)
+	return newRunner().Running(r.WrapperPID, r.Started)
 }
 
 // release gives up the claim on a session that stays.

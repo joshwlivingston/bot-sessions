@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 func runRestartCode(args ...string) (int, string, string) {
@@ -54,7 +56,7 @@ func TestRestartKeepsWorktreeBranchAndMode(t *testing.T) {
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if processAlive(wrapper, time.Time{}) || processAlive(claude, time.Time{}) {
+	if runner.Alive(wrapper, time.Time{}) || runner.Alive(claude, time.Time{}) {
 		t.Error("the old session still runs")
 	}
 	if got, want := tabs(*argvs), []string{"--issue 14 --mode plan plan 14"}; !slices.Equal(got, want) {
@@ -209,7 +211,7 @@ func TestRestartRefusesInsideWorktree(t *testing.T) {
 	if code != 1 || stdout != "" || stderr != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and %q", code, stdout, stderr, want)
 	}
-	if !processAlive(wrapper, time.Time{}) {
+	if !runner.Alive(wrapper, time.Time{}) {
 		t.Error("the session ended")
 	}
 	if len(*argvs) != 0 {

@@ -1,12 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"testing"
 	"time"
@@ -25,14 +25,6 @@ func TestMain(m *testing.M) {
 		machineRulesDir = func() string { return filepath.Join(os.TempDir(), "bot-sessions-tests-lack-a-machine-level") }
 		os.Exit(m.Run())
 	case "sleep":
-		time.Sleep(time.Minute)
-	case "tree":
-		child := helperCommand("sleep")
-		if err := child.Start(); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		fmt.Println(child.Process.Pid)
 		time.Sleep(time.Minute)
 	case "main":
 		// The test binary runs as bot-sessions, and as a Claude Code that
@@ -74,51 +66,6 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Fprintf(f, "%s %s\n", level, os.Getenv("BOT_SESSIONS_LEVEL_"+level))
 		f.Close()
-	case "interruptible":
-		// On Ctrl+C, write the file that BOT_SESSIONS_MARKER names and exit.
-		got := make(chan os.Signal, 1)
-		signal.Notify(got, os.Interrupt)
-		allowCtrlC()
-		fmt.Println("ready")
-		<-got
-		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_MARKER"), nil, 0o644); err != nil {
-			os.Exit(1)
-		}
-	case "deaf":
-		// Append a line to the file that BOT_SESSIONS_MARKER names for each
-		// Ctrl+C, and keep running.
-		got := make(chan os.Signal, 1)
-		signal.Notify(got, os.Interrupt)
-		allowCtrlC()
-		fmt.Println("ready")
-		for range got {
-			f, err := os.OpenFile(os.Getenv("BOT_SESSIONS_MARKER"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-			if err != nil {
-				os.Exit(1)
-			}
-			fmt.Fprintln(f, "interrupted")
-			f.Close()
-		}
-	case "deaf-parent":
-		// Start a deaf child on this console, print its PID and exit on
-		// Ctrl+C.
-		child := helperCommand("deaf")
-		out, err := child.StdoutPipe()
-		if err == nil {
-			err = child.Start()
-		}
-		if err == nil {
-			_, err = out.Read(make([]byte, 5))
-		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		got := make(chan os.Signal, 1)
-		signal.Notify(got, os.Interrupt)
-		allowCtrlC()
-		fmt.Println(child.Process.Pid)
-		<-got
 	case "lock":
 		if _, busy, err := tryLock(os.Args[1]); err != nil || busy {
 			fmt.Fprintln(os.Stderr, "lock:", busy, err)
@@ -134,4 +81,22 @@ func helperCommand(mode string, args ...string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Env = append(os.Environ(), "BOT_SESSIONS_HELPER="+mode)
 	return cmd
+}
+
+// startHelper starts a helper process in its own process group and reaps it
+// when it ends, so a dead process never lingers as a zombie.
+func startHelper(t *testing.T, mode string) (int, *bufio.Reader) {
+	t.Helper()
+	cmd := helperCommand(mode)
+	cmd.SysProcAttr = groupAttr()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go cmd.Wait()
+	t.Cleanup(func() { cmd.Process.Kill() })
+	return cmd.Process.Pid, bufio.NewReader(out)
 }

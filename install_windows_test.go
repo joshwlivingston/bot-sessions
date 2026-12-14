@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 func TestInstallReportsLockedBinary(t *testing.T) {
@@ -69,7 +71,7 @@ func TestInstallReplacesRunningBinary(t *testing.T) {
 	if old := movedAside(t, dir); len(old) != 1 {
 		t.Errorf("moved-aside files = %q, want one", old)
 	}
-	if !processAlive(cmd.Process.Pid, time.Time{}) {
+	if !runner.Alive(cmd.Process.Pid, time.Time{}) {
 		t.Error("the running process ended during the install")
 	}
 	if err := cmd.Process.Kill(); err != nil {

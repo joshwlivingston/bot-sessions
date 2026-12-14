@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 )
 
@@ -32,7 +33,7 @@ func runInterrupt(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: "+interruptSynopsis)
 		return 2
 	}
-	if err := interruptConsole(pid); err != nil {
+	if err := runner.InterruptConsole(pid); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions interrupt: %v\n", err)
 		return 1
 	}

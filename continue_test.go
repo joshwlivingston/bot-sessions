@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 func runContinueCode(args ...string) (int, string, string) {
@@ -76,7 +78,7 @@ func TestContinueAll(t *testing.T) {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	for n, pid := range pids {
-		if processAlive(pid, time.Time{}) {
+		if runner.Alive(pid, time.Time{}) {
 			t.Errorf("the plan session for %d still runs", n)
 		}
 	}
@@ -96,7 +98,7 @@ func TestContinueNamedIssue(t *testing.T) {
 	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
-	if !processAlive(pids[16], time.Time{}) {
+	if !runner.Alive(pids[16], time.Time{}) {
 		t.Error("the plan session for 16 ended")
 	}
 	if got, want := recordedModes(t), "16 plan, 14 build"; got != want {
@@ -154,13 +156,13 @@ func TestContinueLeavesPlanningSessions(t *testing.T) {
 			if !strings.HasPrefix(stdout, tt.want) {
 				t.Errorf("stdout = %q, want it to start with %q", stdout, tt.want)
 			}
-			if !processAlive(pids[16], time.Time{}) {
+			if !runner.Alive(pids[16], time.Time{}) {
 				t.Error("the plan session for 16 ended")
 			}
 			wantPrompts := "build 14"
 			if tt.changed > 0 {
 				wantPrompts = ""
-				if !processAlive(pids[14], time.Time{}) {
+				if !runner.Alive(pids[14], time.Time{}) {
 					t.Error("the plan session for 14 ended")
 				}
 			}
@@ -246,7 +248,7 @@ func TestContinueKeepsPlanSession(t *testing.T) {
 			if want := strings.ReplaceAll(tt.wantErr, "<wt>", wt); code != 1 || stderr != want {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 			}
-			if !processAlive(pids[14], time.Time{}) {
+			if !runner.Alive(pids[14], time.Time{}) {
 				t.Error("the plan session was ended")
 			}
 			if _, err := os.Stat(wt); err != nil {
@@ -345,7 +347,7 @@ func TestContinueKeepsUnsavedApproval(t *testing.T) {
 			if got := planFiles(t, dir); got != tt.files {
 				t.Errorf("plan files = %q, want %q", got, tt.files)
 			}
-			if len(*argvs) != 0 || !processAlive(pids[14], time.Time{}) {
+			if len(*argvs) != 0 || !runner.Alive(pids[14], time.Time{}) {
 				t.Errorf("commands = %q, want none and a running plan session", *argvs)
 			}
 		})
