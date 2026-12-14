@@ -269,7 +269,11 @@ func branchGateLine(jobs []reviewJob, skipped map[int]bool, head string, dirty b
 		// gateReason names the command that waits for it.
 		return fmt.Sprintf("Branch review job %d of HEAD %s is %s.", newest.ID, short, newest.Status)
 	case newest.Status == "failed":
-		return fmt.Sprintf("Branch review job %d of HEAD %s ended with status failed. Run `bot-sessions review-branch` again. If the new review fails too, run `bot-sessions review-gate --skip <id>` with the new job's id, which asks the maintainer to approve the skip."+askOnFailure, newest.ID, short)
+		failed := fmt.Sprintf("Branch review job %d of HEAD %s ended with status failed", newest.ID, short)
+		if e := strings.TrimSuffix(roborev.ErrorLine(newest.Error), "."); e != "" {
+			failed += ": " + e
+		}
+		return failed + ". Run `bot-sessions review-branch` again. If the new review fails too, run `bot-sessions review-gate --skip <id>` with the new job's id, which asks the maintainer to approve the skip." + askOnFailure
 	}
 	return fmt.Sprintf("Branch review job %d of HEAD %s ended with status %s. Run `bot-sessions review-branch` again."+askOnFailure, newest.ID, short, newest.Status)
 }

@@ -260,7 +260,7 @@ func TestBranchGateReason(t *testing.T) {
 func TestReviewGateBranchBlocks(t *testing.T) {
 	for _, tc := range []struct{ name, jobs string }{
 		{"missing", `[]`},
-		{"failed", `[{"id":5,"status":"failed","closed":true,"git_ref":"branch-review:HEAD"}]`},
+		{"failed", `[{"id":5,"status":"failed","closed":true,"git_ref":"branch-review:HEAD","error":"agent: claude exited: exit status 1"}]`},
 		{"dirty", `[]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
