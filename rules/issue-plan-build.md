@@ -1,6 +1,6 @@
-## Issue, plan, execute
+## Issue, plan, build
 
-All work goes through GitHub issues and pull requests. It takes four separate sessions, in this order: draft, plan, execute, review. Each session works without another session's chat history. The issue, the plan file and git hold everything.
+All work goes through GitHub issues and pull requests. It takes four separate sessions, in this order: draft, plan, build, review. Each session works without another session's chat history. The issue, the plan file and git hold everything.
 
 N is the issue's number on GitHub.
 
@@ -27,15 +27,15 @@ N is the issue's number on GitHub.
     - The plan refers to #N. It never rewrites #N.
     - Change nothing in the repository. Don't create a worktree, branch or commit, and don't edit code or docs. In the repository, `plans/N.draft.md` is the only file written. A plan session never writes `plans/N.md`.
     - A GitHub change, such as filing a new issue or editing another one, waits for [approval](#who-does-what) of its exact text. Don't create a new label.
-    - End each plan you show with one command in a fenced code block, never in prose. The command approves the plan and opens the execute session. It names the main worktree's full path with `-C`, such as:
+    - End each plan you show with one command in a fenced code block, never in prose. The command approves the plan and opens the build session. It names the main worktree's full path with `-C`, such as:
 
         ```
         bot-sessions -C C:\projects\app approve 60 && bot-sessions -C C:\projects\app continue 60
         ```
 
     - `bot-sessions approve N` is the only way to approve a plan. When the maintainer replies "approved" or similar, answer with the command in a fenced code block. Don't save the plan. See [Implementation plans](#implementation-plans).
-4. The execute step is a new session, started with `execute N`.
-    - Read `plans/N.md` in the main worktree and #N. If the plan file is missing, say so and stop. Don't plan in the execute session.
+4. The build step is a new session, started with `build N`.
+    - Read `plans/N.md` in the main worktree and #N. If the plan file is missing, say so and stop. Don't plan in the build session.
     - Follow [Branch, commit, review, merge](#branch-commit-review-merge).
     - If the plan is wrong in a way that changes scope, ask the maintainer. Don't re-plan.
 5. The review step is a new session, started with `review N`. Follow [Branch review](#branch-review).
@@ -46,7 +46,7 @@ N is the issue's number on GitHub.
 2. Commit each logical unit as you go. Reference the issue.
 3. roborev reviews each commit. Handle each review when it finishes (`roborev show --job <id>`). Fix findings in a new commit. Then run `roborev comment` and `roborev close`.
     - After the first commit, start one background monitor. It polls `roborev list` every 15 seconds and prints a line for each finished review. Handle each one when it arrives. Run one monitor only. Restart it when it expires, until the last review is closed.
-    - While a review is running or unhandled, keep the turn going. Wait with `roborev wait --job <id>` and handle the result. Send the maintainer one message, after the last review on the branch is closed. The rule covers every message, including a hand-over, a summary, a status line, and a request to push, tag or run a command. A question about an open finding or a denied prompt is exempt. Ask it with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. In an execute session that `bot-sessions start` opened, a Stop hook enforces the rule.
+    - While a review is running or unhandled, keep the turn going. Wait with `roborev wait --job <id>` and handle the result. Send the maintainer one message, after the last review on the branch is closed. The rule covers every message, including a hand-over, a summary, a status line, and a request to push, tag or run a command. A question about an open finding or a denied prompt is exempt. Ask it with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. In a build session that `bot-sessions start` opened, a Stop hook enforces the rule.
     - Before ending with `bot-sessions review N`, run `roborev list --open`. Resolve or close everything on the branch.
     - A finding is only a suggestion. Fix real bugs, missing behavior tests and misleading user-facing output. Decline the rest with a one-line reason, especially fixes that:
         - test implementation details, such as internal flags or mocked helpers,

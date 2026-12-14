@@ -53,7 +53,7 @@ func TestRulePartsHoldKeptSections(t *testing.T) {
 	for _, m := range regexp.MustCompile(`(?m)^#+ (.+)$`).FindAllStringSubmatch(all, -1) {
 		headings[m[1]] = true
 	}
-	for _, h := range []string{"Writing style", "What a person reads", "Issue, plan, execute", "Issues, plans, PRs and commits", "Incidental findings", "Checklists", "Tests"} {
+	for _, h := range []string{"Writing style", "What a person reads", "Issue, plan, build", "Issues, plans, PRs and commits", "Incidental findings", "Checklists", "Tests"} {
 		if !headings[h] {
 			t.Errorf("the shared rules lack %q", h)
 		}
@@ -104,7 +104,7 @@ func TestRulesFillsInRepository(t *testing.T) {
 	dir := newRepo(t)
 	git(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
 	placeholder := regexp.MustCompile(`\{(` + strings.Join(placeholders, "|") + `)\}`)
-	for n, want := range map[string]string{"issue-plan-execute": "`plans/N.md`", "who-does-what": "--repo o/r", "checklists": "`origin/main`"} {
+	for n, want := range map[string]string{"issue-plan-build": "`plans/N.md`", "who-does-what": "--repo o/r", "checklists": "`origin/main`"} {
 		code, out, errOut := runRulesCmd(t, n)
 		if code != 0 {
 			t.Fatalf("rules %s: exit code = %d, stderr:\n%s", n, code, errOut)
@@ -120,7 +120,7 @@ func TestRulesFillsInRepository(t *testing.T) {
 
 func TestRulesWithoutConfigUsesDefaults(t *testing.T) {
 	newRepo(t)
-	code, out, errOut := runRulesCmd(t, "issue-plan-execute")
+	code, out, errOut := runRulesCmd(t, "issue-plan-build")
 	if code != 0 || !strings.Contains(out, "`plans/N.md`") {
 		t.Errorf("exit code = %d, stderr = %q; want 0 and the default plan file", code, errOut)
 	}
