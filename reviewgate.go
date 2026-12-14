@@ -70,11 +70,7 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 	if branch == defaultBranch(cwd) {
 		return 0
 	}
-	out, err := listReviews(cwd)
-	var jobs []reviewJob
-	if err == nil {
-		err = json.Unmarshal(out, &jobs)
-	}
+	jobs, err := branchJobs(cwd)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: roborev list: %v\n", err)
 		return 0
@@ -92,6 +88,16 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 	}
 	claude.BlockStop(stdout, reason)
 	return 0
+}
+
+// branchJobs lists the roborev jobs on dir's branch.
+func branchJobs(dir string) ([]reviewJob, error) {
+	out, err := listReviews(dir)
+	var jobs []reviewJob
+	if err == nil {
+		err = json.Unmarshal(out, &jobs)
+	}
+	return jobs, err
 }
 
 // gateReason lists the jobs that keep the turn going, with the command to

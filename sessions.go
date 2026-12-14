@@ -34,6 +34,11 @@ type sessionRecord struct {
 	ClosingStarted time.Time `json:"closingStarted,omitzero"`
 	// Filed is true after a draft session files an issue.
 	Filed bool `json:"filed,omitempty"`
+	// Ready is true while the session has finished its step's work and
+	// waits for the maintainer. Prompted is when the maintainer last sent
+	// the session a message.
+	Ready    bool      `json:"ready,omitempty"`
+	Prompted time.Time `json:"prompted,omitzero"`
 }
 
 // sessionModes lists the modes that session accepts.

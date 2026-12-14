@@ -84,6 +84,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newReviewGateCmd(),
 		newRulesCmd(),
 		newSessionCmd(),
+		newSessionHookCmd(),
 		newSessionsCmd(),
 		newStartCmd(),
 		newStatusCmd(),

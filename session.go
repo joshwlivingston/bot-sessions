@@ -151,8 +151,9 @@ func sessionCommand(argv []string) *exec.Cmd {
 }
 
 // withSessionSettings adds the session's hooks to argv: guard, one
-// SessionStart hook per rules call, and in a build session the review-gate
-// Stop hook, which a review session runs with --branch. When the
+// SessionStart hook per rules call, in a build session the review-gate Stop
+// hook, which a review session runs with --branch, and the session-hook
+// Stop and UserPromptSubmit hooks. When the
 // repository's settings already run guard or a rules call, the session
 // leaves out its own, so each runs once. The wrapper adds the settings,
 // instead of claudeArgs, so the JSON skips the quoting that wt and tmux do.
@@ -169,10 +170,12 @@ func withSessionSettings(argv []string, self, mode string, repoGuard bool, repoR
 	}
 	switch mode {
 	case "build":
-		h.Stop = program + " review-gate"
+		h.Stop = append(h.Stop, program+" review-gate")
 	case "review":
-		h.Stop = program + " review-gate --branch"
+		h.Stop = append(h.Stop, program+" review-gate --branch")
 	}
+	h.Stop = append(h.Stop, program+" session-hook")
+	h.Prompt = []string{program + " session-hook"}
 	return claude.WithSettings(argv, h)
 }
 
