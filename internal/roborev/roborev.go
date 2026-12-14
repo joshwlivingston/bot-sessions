@@ -1,6 +1,6 @@
 // Package roborev runs roborev, the tool that reviews each commit. Every
-// roborev command starts through Command, except the version check of
-// bot-sessions doctor.
+// roborev command starts through Command, except the tool checks in
+// tools.go, which bot-sessions doctor and the preflight of each command run.
 package roborev
 
 import (

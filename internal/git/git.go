@@ -1,5 +1,6 @@
 // Package git runs git. Every git command starts through Command, except
-// the version check of bot-sessions doctor.
+// the tool checks in tools.go, which bot-sessions doctor and the preflight
+// of each command run.
 package git
 
 import (
