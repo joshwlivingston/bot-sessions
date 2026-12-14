@@ -79,7 +79,7 @@ func TestRun(t *testing.T) {
 	}
 }
 
-func TestOutputQuotesStderr(t *testing.T) {
+func TestOutputLeavesOutStderr(t *testing.T) {
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
 	out, err := Output(dir, "rev-parse", "--git-dir")
@@ -87,8 +87,8 @@ func TestOutputQuotesStderr(t *testing.T) {
 		t.Errorf("Output(rev-parse --git-dir) = %q, %v, want .git", out, err)
 	}
 	_, err = Output(dir, "rev-parse", "--verify", "nosuchref")
-	if err == nil || !strings.Contains(err.Error(), "fatal:") {
-		t.Errorf("Output(rev-parse nosuchref) = %v, want git's stderr in the error", err)
+	if err == nil || err.Error() != "exit status 128" {
+		t.Errorf("Output(rev-parse nosuchref) = %v, want exit status 128", err)
 	}
 }
 

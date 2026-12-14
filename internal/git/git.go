@@ -25,9 +25,18 @@ var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 // program's file.
 var ErrNotInstalled = errors.New("git is not installed or not on PATH")
 
-// Output runs git in dir and returns its output, trimmed. The error quotes
-// git's stderr.
+// Output runs git in dir and returns its output, trimmed. The error leaves
+// out git's stderr, because the commands print it to the maintainer.
 func Output(dir string, args ...string) (string, error) {
+	out, err := Command(context.Background(), dir, args...).Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", ErrNotInstalled
+	}
+	return strings.TrimSpace(string(out)), err
+}
+
+// outputQuotingStderr is Output with git's stderr in the error.
+func outputQuotingStderr(dir string, args ...string) (string, error) {
 	cmd := Command(context.Background(), dir, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -93,7 +102,7 @@ func parseWorktrees(out string) []worktree {
 }
 
 func listWorktrees(dir string) ([]worktree, error) {
-	out, err := Output(dir, "worktree", "list", "--porcelain")
+	out, err := outputQuotingStderr(dir, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}
