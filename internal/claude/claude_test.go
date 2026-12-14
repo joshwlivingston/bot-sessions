@@ -134,7 +134,7 @@ func TestReadToolUse(t *testing.T) {
 func TestWriteDecision(t *testing.T) {
 	var b strings.Builder
 	WriteDecision(&b, "ask", "a <write> & more")
-	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"a <write> & more"}}` + "\n"
+	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"a \u003cwrite\u003e \u0026 more"}}` + "\n"
 	if b.String() != want {
 		t.Errorf("WriteDecision wrote %q, want %q", b.String(), want)
 	}
@@ -163,5 +163,24 @@ func TestFirstPrompts(t *testing.T) {
 	}
 	if got, err := FirstPrompts(filepath.Join(projects, "missing"), []string{dir}); got != nil || err != nil {
 		t.Errorf("FirstPrompts with a missing folder = %+v, %v, want none", got, err)
+	}
+}
+
+func TestReadStop(t *testing.T) {
+	for input, want := range map[string]string{"": "", `{"cwd": "/r"}`: "/r"} {
+		if got, err := ReadStop(strings.NewReader(input)); got != want || err != nil {
+			t.Errorf("ReadStop(%q) = %q, %v, want %q", input, got, err, want)
+		}
+	}
+	if _, err := ReadStop(strings.NewReader(`{"cwd": `)); err == nil {
+		t.Error("ReadStop with broken JSON returned no error")
+	}
+}
+
+func TestBlockStop(t *testing.T) {
+	var b strings.Builder
+	BlockStop(&b, "wait")
+	if want := `{"decision":"block","reason":"wait"}` + "\n"; b.String() != want {
+		t.Errorf("BlockStop wrote %q, want %q", b.String(), want)
 	}
 }
