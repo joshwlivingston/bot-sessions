@@ -31,12 +31,12 @@ func newSessionCmd() *cobra.Command {
 	// Claude Code's own flags follow its name.
 	flags.SetInterspersed(false)
 	flags.IntVar(&opts.issue, "issue", 0, "the session's issue")
-	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, execute or draft")
+	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, execute, review or draft")
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "in draft mode, the file that holds the first prompt")
 	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session (--issue N --mode plan|execute | --mode draft --prompt-file PATH) -- claude ARGS..."
+const sessionSynopsis = "bot-sessions session (--issue N --mode plan|execute|review | --mode draft --prompt-file PATH) -- claude ARGS..."
 
 type sessionOptions struct {
 	issue int
@@ -103,7 +103,7 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 		return err
 	}
 	repoGuard, repoRules := repoHooks(worktree, self)
-	argv = withSessionSettings(argv, self, opts.mode == "execute", repoGuard, repoRules)
+	argv = withSessionSettings(argv, self, opts.mode, repoGuard, repoRules)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = worktree
 	// A later value wins, so a mode inherited from an outer session is
@@ -136,11 +136,12 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 
 // withSessionSettings adds the session's settings right after argv[0]: the
 // guard hooks, one SessionStart hook per part of the shared rules, and in an
-// execute session the review-gate Stop hook. When the repository's settings
-// already run guard or the rules, the session leaves out its own, so each
-// runs once. The wrapper adds the settings, instead of claudeArgs, so the
-// JSON skips the quoting that wt and tmux do.
-func withSessionSettings(argv []string, self string, execute, repoGuard, repoRules bool) []string {
+// execute session the review-gate Stop hook, which a review session runs
+// with --branch. When the repository's settings already run guard or the
+// rules, the session leaves out its own, so each runs once. The wrapper adds
+// the settings, instead of claudeArgs, so the JSON skips the quoting that wt
+// and tmux do.
+func withSessionSettings(argv []string, self, mode string, repoGuard, repoRules bool) []string {
 	program := fmt.Sprintf("%q", filepath.ToSlash(self))
 	guard, rules, gate := program+" guard", program, ""
 	if repoGuard {
@@ -149,8 +150,11 @@ func withSessionSettings(argv []string, self string, execute, repoGuard, repoRul
 	if repoRules {
 		rules = ""
 	}
-	if execute {
+	switch mode {
+	case "execute":
 		gate = program + " review-gate"
+	case "review":
+		gate = program + " review-gate --branch"
 	}
 	if guard == "" && rules == "" && gate == "" {
 		return argv

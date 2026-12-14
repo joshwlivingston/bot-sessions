@@ -6,7 +6,8 @@ Usage:
   bot-sessions review-gate
 
 Flags:
-  -h, --help   help for review-gate
+      --branch   also wait until a branch review of HEAD is done and closed, as a review session does
+  -h, --help     help for review-gate
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

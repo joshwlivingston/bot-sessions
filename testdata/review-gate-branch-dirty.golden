@@ -1,0 +1,2 @@
+This review session ends its turn only after the newest branch review of HEAD is done and closed. Keep the turn going and send the maintainer nothing until then.
+- The worktree has uncommitted changes. Commit each fix, then run `bot-sessions review-branch`.
