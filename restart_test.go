@@ -156,6 +156,20 @@ func TestRestartRefusesUnrecordedIssue(t *testing.T) {
 	}
 }
 
+func TestRestartSkipsUnknownModeRecords(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	runningSession(t, dir, 14, "build", "feat/x")
+	addRecord(t, sessionRecord{Issue: 15, Mode: "execute", Worktree: worktreeOf(t, 15)})
+	code, _, stderr := runRestartCode("14", "15")
+	if want := "bot-sessions restart: #15 has no recorded session; run bot-sessions start 15\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode build build 14"}; !slices.Equal(got, want) {
+		t.Errorf("tabs = %q, want %q", got, want)
+	}
+}
+
 func TestRestartHintKeepsDashC(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, nil, nil, nil)

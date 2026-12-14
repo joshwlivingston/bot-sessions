@@ -73,7 +73,7 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 	for _, n := range issues {
 		found := false
 		for _, r := range records {
-			if r.Issue != n || r.Mode == "draft" {
+			if r.Issue != n || r.Mode == "draft" || !r.known() {
 				continue
 			}
 			found = true
