@@ -6,7 +6,7 @@ Usage:
 
 Available Commands:
   create      file an issue with its labels, blockers and parent
-  draft       open a session that drafts one issue from a message and files it
+  draft       open a session that drafts an issue, or a set of linked issues, from a message and files them
 
 Flags:
   -h, --help   help for issue
