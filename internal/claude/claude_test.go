@@ -91,3 +91,51 @@ func TestMergeProjectSettings(t *testing.T) {
 		t.Errorf("error = %v, want %q", err, want)
 	}
 }
+
+func TestReadToolUse(t *testing.T) {
+	tests := []struct {
+		name, input string
+		want        ToolUse
+		wantErr     bool
+	}{
+		{
+			name:  "tool input command",
+			input: `{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "gh pr list"}, "command": "other", "cwd": "/r"}`,
+			want:  ToolUse{Event: "PreToolUse", Tool: "Bash", Command: "gh pr list", HasCommand: true, Cwd: "/r", ToolInput: `{"command": "gh pr list"}`},
+		},
+		{
+			name:  "top-level command",
+			input: `{"hook_event_name": "PreSkillShellCommand", "command": "gh pr list"}`,
+			want:  ToolUse{Event: "PreSkillShellCommand", Command: "gh pr list", HasCommand: true},
+		},
+		{
+			name:  "missing command",
+			input: `{"hook_event_name": "PreToolUse", "tool_input": {"file": "x"}}`,
+			want:  ToolUse{Event: "PreToolUse", ToolInput: `{"file": "x"}`},
+		},
+		{
+			name:    "bad JSON",
+			input:   `{"hook_event_name": "PreSkillShellCommand", "tool_name": 1}`,
+			want:    ToolUse{Event: "PreSkillShellCommand"},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		got, err := ReadToolUse(strings.NewReader(tt.input))
+		if got != tt.want || (err != nil) != tt.wantErr {
+			t.Errorf("%s: ReadToolUse = %+v, %v, want %+v with error %v", tt.name, got, err, tt.want, tt.wantErr)
+		}
+	}
+	if u, _ := ReadToolUse(strings.NewReader(`{"hook_event_name": "PreSkillShellCommand"}`)); !u.FromSkill() {
+		t.Error("FromSkill = false for PreSkillShellCommand")
+	}
+}
+
+func TestWriteDecision(t *testing.T) {
+	var b strings.Builder
+	WriteDecision(&b, "ask", "a <write> & more")
+	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"a <write> & more"}}` + "\n"
+	if b.String() != want {
+		t.Errorf("WriteDecision wrote %q, want %q", b.String(), want)
+	}
+}
