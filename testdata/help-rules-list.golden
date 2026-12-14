@@ -1,0 +1,12 @@
+list each rules topic and where its text comes from
+
+KIND is built-in or added. FROM is the level whose file wins, or default for the built-in text. STATE is loaded, off for an empty file, or not loaded for an added topic past the tenth.
+
+Usage:
+  bot-sessions rules list
+
+Flags:
+  -h, --help   help for list
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

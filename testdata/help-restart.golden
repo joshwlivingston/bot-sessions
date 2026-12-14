@@ -1,0 +1,15 @@
+close each issue's session and open a new one in the same worktree and mode
+
+The new session starts a new conversation. The worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.
+
+Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes.
+
+Usage:
+  bot-sessions restart [--mode plan|build] N...
+
+Flags:
+  -h, --help          help for restart
+  -m, --mode string   open every new session in this mode instead: plan or build
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

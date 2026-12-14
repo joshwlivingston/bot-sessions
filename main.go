@@ -66,6 +66,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	root.InitDefaultHelpFlag()
 	root.AddCommand(
 		newApproveCmd(),
+		newBuildCmd(),
 		newContinueCmd(),
 		newDoctorCmd(),
 		newEndCmd(),
@@ -75,6 +76,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newMergeCmd(),
 		newOptInCmd(),
 		newPruneCmd(),
+		newRestartCmd(),
 		newReviewCmd(),
 		newReviewBranchCmd(),
 		newReviewGateCmd(),

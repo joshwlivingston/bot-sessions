@@ -20,18 +20,36 @@ const claudeSettingsFile = ".claude/settings.json"
 // an opted-in repository.
 const repoGuardCommand = "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions guard; fi"
 
-// repoRulesCommand prints one topic of the shared rules when bot-sessions
-// is on the PATH.
-func repoRulesCommand(topic string) string {
-	return fmt.Sprintf("if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules %s; fi", topic)
+// repoRulesCommand runs call, one of rulesCalls, when bot-sessions is on
+// the PATH.
+func repoRulesCommand(call string) string {
+	return fmt.Sprintf("if command -v bot-sessions >/dev/null 2>&1; then bot-sessions %s; fi", call)
+}
+
+// rulesCalls lists the bot-sessions arguments that print the rules, in the
+// order sessions receive them: each built-in topic, then each slot for an
+// added topic.
+func rulesCalls() []string {
+	var calls []string
+	for _, topic := range ruleTopics {
+		calls = append(calls, "rules "+topic)
+	}
+	for n := 1; n <= addedSlots; n++ {
+		calls = append(calls, fmt.Sprintf("rules added %d", n))
+	}
+	return calls
 }
 
 // optInSettings returns the hooks that bot-sessions opt-in writes into the
-// repository's settings: the guard hooks and one SessionStart hook per topic
-// of the shared rules.
+// repository's settings: the guard hooks and one SessionStart hook per
+// rules call.
 func optInSettings() map[string]any {
 	settings := managedSettings(repoGuardCommand)
-	settings["hooks"].(map[string]any)["SessionStart"] = rulesHooks(repoRulesCommand)
+	var commands []string
+	for _, call := range rulesCalls() {
+		commands = append(commands, repoRulesCommand(call))
+	}
+	settings["hooks"].(map[string]any)["SessionStart"] = rulesHooks(commands)
 	return settings
 }
 
@@ -58,32 +76,32 @@ var guardMatchers = map[string]string{
 	"PreSkillShellCommand": "Bash|PowerShell",
 }
 
-// rulesHooks returns one SessionStart group whose handlers run
-// command(topic) for each topic of the shared rules. The group has no
-// matcher, so the rules come back after /compact as well.
-func rulesHooks(command func(topic string) string) []any {
+// rulesHooks returns one SessionStart group with one handler per command.
+// The group has no matcher, so the rules come back after /compact as well.
+func rulesHooks(commands []string) []any {
 	var handlers []any
-	for _, topic := range ruleTopics {
-		handlers = append(handlers, map[string]any{"type": "command", "command": command(topic), "shell": "bash"})
+	for _, c := range commands {
+		handlers = append(handlers, map[string]any{"type": "command", "command": c, "shell": "bash"})
 	}
 	return []any{map[string]any{"hooks": handlers}}
 }
 
 // repoHooks reports whether dir's .claude/settings.json runs guard on every
-// shell command, and rules for every topic of the shared rules. The
-// repository's hooks run only the bot-sessions on the PATH. guard is false
-// when that is a different build, because a second guard run costs little.
-// rules stays true with any build, because rules printed twice fill the
-// context twice. Git Bash puts its own folders first, so a different build
-// there can still run in place of self.
-func repoHooks(dir, self string) (guard, rules bool) {
+// shell command, and which of rulesCalls it runs. The repository's hooks
+// run only the bot-sessions on the PATH. guard is false when that is a
+// different build, because a second guard run costs little. rules holds a
+// call with any build, because rules printed twice fill the context twice.
+// Git Bash puts its own folders first, so a different build there can still
+// run in place of self.
+func repoHooks(dir, self string) (guard bool, rules map[string]bool) {
+	rules = map[string]bool{}
 	onPath, err := lookPath("bot-sessions")
 	if err != nil {
-		return false, false
+		return false, rules
 	}
 	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(claudeSettingsFile)))
 	if err != nil {
-		return false, false
+		return false, rules
 	}
 	var settings struct {
 		Hooks map[string][]struct {
@@ -92,7 +110,7 @@ func repoHooks(dir, self string) (guard, rules bool) {
 		}
 	}
 	if json.Unmarshal(data, &settings) != nil {
-		return false, false
+		return false, rules
 	}
 	// calls lists the managed calls that event's groups run, such as
 	// "guard" and "rules tests", for groups whose matcher is matcher.
@@ -120,10 +138,11 @@ func repoHooks(dir, self string) (guard, rules bool) {
 	for event, matcher := range guardMatchers {
 		guard = guard && calls(event, matcher)["guard"]
 	}
-	rules = true
 	started := calls("SessionStart", "")
-	for _, topic := range ruleTopics {
-		rules = rules && started["rules "+topic]
+	for _, call := range rulesCalls() {
+		if started[call] {
+			rules[call] = true
+		}
 	}
 	return guard, rules
 }
@@ -138,9 +157,10 @@ func samePrograms(onPath, self string) bool {
 	return errA == nil && errB == nil && os.SameFile(a, b)
 }
 
-// managedCall matches bot-sessions guard and bot-sessions rules, with
-// bot-sessions named by any path and quoted or bare.
-var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard\b|rules\b(\s+[\w-]+)?)`)
+// managedCall matches bot-sessions guard, bot-sessions rules TOPIC and
+// bot-sessions rules added N, with bot-sessions named by any path and quoted
+// or bare.
+var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard\b|rules\b(\s+added\s+\d+\b|\s+[\w-]+)?)`)
 
 // isManagedHandler reports whether a hook handler runs bot-sessions guard
 // or bot-sessions rules, in any version of the command.

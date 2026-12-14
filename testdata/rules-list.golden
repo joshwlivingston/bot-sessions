@@ -1,0 +1,23 @@
+TOPIC                     KIND      FROM     STATE       FILE
+shared-rules              built-in  default  loaded
+writing-style             built-in  default  loaded
+what-a-person-reads       built-in  default  loaded
+issue-plan-build          built-in  default  loaded
+who-does-what             built-in  default  loaded
+issues-plans-prs-commits  built-in  default  loaded
+branch-review             built-in  repo     off         <repo>/.bot-sessions/rules/override/branch-review.md
+incidental-findings       built-in  default  loaded
+checklists                built-in  user     loaded      <user>/override/checklists.md
+tests                     built-in  machine  loaded      <machine>/override/tests.md
+off                       added     repo     off         <repo>/.bot-sessions/rules/added/off.md
+topic-01                  added     repo     loaded      <repo>/.bot-sessions/rules/added/topic-01.md
+topic-02                  added     user     loaded      <user>/added/topic-02.md
+topic-03                  added     repo     loaded      <repo>/.bot-sessions/rules/added/topic-03.md
+topic-04                  added     user     loaded      <user>/added/topic-04.md
+topic-05                  added     repo     loaded      <repo>/.bot-sessions/rules/added/topic-05.md
+topic-06                  added     user     loaded      <user>/added/topic-06.md
+topic-07                  added     repo     loaded      <repo>/.bot-sessions/rules/added/topic-07.md
+topic-08                  added     user     loaded      <user>/added/topic-08.md
+topic-09                  added     repo     loaded      <repo>/.bot-sessions/rules/added/topic-09.md
+topic-10                  added     user     loaded      <user>/added/topic-10.md
+topic-11                  added     repo     not loaded  <repo>/.bot-sessions/rules/added/topic-11.md

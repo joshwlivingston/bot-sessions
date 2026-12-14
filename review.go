@@ -186,7 +186,7 @@ func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout
 		case r.Mode != "build":
 			return fmt.Errorf("#%d has a running %s session in %s; end it first", issue, r.Mode, dir)
 		default:
-			if err := checkOutsideHandOver(r); err != nil {
+			if err := checkOutsideSession(r, "review", fmt.Sprintf("reviewing #%d ends the build session there", issue)); err != nil {
 				return err
 			}
 			fmt.Fprintf(stdout, "ending the build session for #%d and keeping %s\n", issue, dir)
@@ -198,9 +198,10 @@ func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout
 	return nil
 }
 
-// checkOutsideHandOver refuses to end a session that review runs inside,
-// because ending the session would end review too.
-func checkOutsideHandOver(r sessionRecord) error {
+// checkOutsideSession refuses to end a session that the named command runs
+// inside, because ending the session would end the command too. reason
+// completes the message.
+func checkOutsideSession(r sessionRecord, command, reason string) error {
 	wd := callerDir
 	if wd == "" {
 		var err error
@@ -209,11 +210,11 @@ func checkOutsideHandOver(r sessionRecord) error {
 		}
 	}
 	if within(r.Worktree, wd) {
-		hint, err := selfCommandElsewhere("review")
+		hint, err := selfCommandElsewhere(command)
 		if err != nil {
 			return err
 		}
-		return fmt.Errorf("run %s outside %s, because reviewing #%d ends the build session there", hint, r.Worktree, r.Issue)
+		return fmt.Errorf("run %s outside %s, because %s", hint, r.Worktree, reason)
 	}
 	return nil
 }

@@ -217,7 +217,7 @@ func TestDashCReviewRefusesUnlistedFolder(t *testing.T) {
 	}
 }
 
-func TestCheckOutsideHandOver(t *testing.T) {
+func TestCheckOutsideSession(t *testing.T) {
 	repo := t.TempDir()
 	wt := filepath.Join(repo, ".claude", "worktrees", "issue-14")
 	if err := os.MkdirAll(wt, 0o755); err != nil {
@@ -237,7 +237,7 @@ func TestCheckOutsideHandOver(t *testing.T) {
 		{"inside the worktree with a relative -C", wt, []string{"../../.."}, "run bot-sessions -C " + shellQuote(repo) + " review" + tail},
 	} {
 		callerDir, callerDirs = tc.caller, tc.dirs
-		err := checkOutsideHandOver(r)
+		err := checkOutsideSession(r, "review", "reviewing #14 ends the build session there")
 		got := ""
 		if err != nil {
 			got = err.Error()

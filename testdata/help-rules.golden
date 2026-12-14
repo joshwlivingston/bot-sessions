@@ -13,11 +13,27 @@ Sessions that bot-sessions opens, and every session in a repository that ran bot
   checklists
   tests
 
+A file at one of three levels replaces a topic. The first level that holds override/TOPIC.md wins:
+
+  repo     .bot-sessions/rules in the repository
+  user     bot-sessions/rules in the user's config folder
+  machine  %ProgramData%\bot-sessions\rules on Windows, /etc/bot-sessions/rules elsewhere
+
+An empty file turns the topic off.
+
 Usage:
   bot-sessions rules TOPIC
+  bot-sessions rules [command]
+
+Available Commands:
+  added       print the Nth added topic, filled in for the current repository
+  export      write a built-in topic to a level's override folder, to edit it there
+  list        list each rules topic and where its text comes from
 
 Flags:
   -h, --help   help for rules
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR
+
+Use "bot-sessions rules [command] --help" for more information about a command.

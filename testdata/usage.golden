@@ -5,6 +5,7 @@ Usage:
 
 Available Commands:
   approve       approve the plan that each named issue's plan session showed last, or every plan session's plan with --all
+  build         approve each named issue's plan and open its build session, or every plan session's with --all
   completion    Generate the autocompletion script for the specified shell
   continue      open a build session for each plan session whose plan is saved, or for every one with --all
   doctor        check the tools that bot-sessions needs, and how to fix them
@@ -14,6 +15,7 @@ Available Commands:
   merge         squash-merge each pull request, or the open pull request that closes each issue
   opt-in        write the hooks that give every Claude session in this repository the rules and the guard
   prune         close the sessions of closed issues and remove their worktrees
+  restart       close each issue's session and open a new one in the same worktree and mode
   review        open a review session that checks an issue's branch against the issue
   rules         print one topic of the shared rules, filled in for the current repository
   sessions      show each session that start opened, its issue's state and its process
