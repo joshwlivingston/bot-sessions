@@ -39,6 +39,10 @@ Rules for this repository go here.
 
 Commands live in `package main`. Code that wraps one external program or forms its own boundary lives in its own package under `internal/`. The guard in `internal/guard` is one such package.
 
+### README
+
+The README opens with a Mermaid flowchart of the workflow's steps. Each step then gets a section with one code block, one command and at most one sentence. Flags and command details stay in `bot-sessions <command> -h`. The README stays under 70 lines.
+
 ### Cutting a release
 
 Only the release pull request changes `CHANGELOG.md`. Feature branches leave it as it is.
