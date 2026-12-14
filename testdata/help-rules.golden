@@ -1,9 +1,20 @@
-print one part of the shared rules, filled in for the current repository
+print one topic of the shared rules, filled in for the current repository
 
-N is the part's number, from 1 to 3. Sessions that bot-sessions opens, and every session in a repository that ran bot-sessions opt-in, run this command when they start.
+Sessions that bot-sessions opens, and every session in a repository that ran bot-sessions opt-in, run this command once per topic when they start. The topics, in order:
+
+  shared-rules
+  writing-style
+  what-a-person-reads
+  issue-plan-execute
+  who-does-what
+  issues-plans-prs-commits
+  branch-review
+  incidental-findings
+  checklists
+  tests
 
 Usage:
-  bot-sessions rules N
+  bot-sessions rules TOPIC
 
 Flags:
   -h, --help   help for rules

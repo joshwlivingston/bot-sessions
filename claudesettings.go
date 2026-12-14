@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -21,14 +20,14 @@ const claudeSettingsFile = ".claude/settings.json"
 // an opted-in repository.
 const repoGuardCommand = "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions guard; fi"
 
-// repoRulesCommand prints part n of the shared rules when bot-sessions is
-// on the PATH.
-func repoRulesCommand(n int) string {
-	return fmt.Sprintf("if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules %d; fi", n)
+// repoRulesCommand prints one topic of the shared rules when bot-sessions
+// is on the PATH.
+func repoRulesCommand(topic string) string {
+	return fmt.Sprintf("if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules %s; fi", topic)
 }
 
 // optInSettings returns the hooks that bot-sessions opt-in writes into the
-// repository's settings: the guard hooks and one SessionStart hook per part
+// repository's settings: the guard hooks and one SessionStart hook per topic
 // of the shared rules.
 func optInSettings() map[string]any {
 	settings := managedSettings(repoGuardCommand)
@@ -59,19 +58,19 @@ var guardMatchers = map[string]string{
 	"PreSkillShellCommand": "Bash|PowerShell",
 }
 
-// rulesHooks returns one SessionStart group whose handlers run command(n)
-// for each part n of the shared rules. The group has no matcher, so the
-// rules come back after /compact as well.
-func rulesHooks(command func(n int) string) []any {
+// rulesHooks returns one SessionStart group whose handlers run
+// command(topic) for each topic of the shared rules. The group has no
+// matcher, so the rules come back after /compact as well.
+func rulesHooks(command func(topic string) string) []any {
 	var handlers []any
-	for i := range ruleParts() {
-		handlers = append(handlers, map[string]any{"type": "command", "command": command(i + 1), "shell": "bash"})
+	for _, topic := range ruleTopics {
+		handlers = append(handlers, map[string]any{"type": "command", "command": command(topic), "shell": "bash"})
 	}
 	return []any{map[string]any{"hooks": handlers}}
 }
 
 // repoHooks reports whether dir's .claude/settings.json runs guard on every
-// shell command, and rules for every part of the shared rules. The
+// shell command, and rules for every topic of the shared rules. The
 // repository's hooks run only the bot-sessions on the PATH. guard is false
 // when that is a different build, because a second guard run costs little.
 // rules stays true with any build, because rules printed twice fill the
@@ -96,7 +95,7 @@ func repoHooks(dir, self string) (guard, rules bool) {
 		return false, false
 	}
 	// calls lists the managed calls that event's groups run, such as
-	// "guard" and "rules 2", for groups whose matcher is matcher.
+	// "guard" and "rules tests", for groups whose matcher is matcher.
 	calls := func(event, matcher string) map[string]bool {
 		found := map[string]bool{}
 		for _, g := range settings.Hooks[event] {
@@ -123,8 +122,8 @@ func repoHooks(dir, self string) (guard, rules bool) {
 	}
 	rules = true
 	started := calls("SessionStart", "")
-	for i := range ruleParts() {
-		rules = rules && started["rules "+strconv.Itoa(i+1)]
+	for _, topic := range ruleTopics {
+		rules = rules && started["rules "+topic]
 	}
 	return guard, rules
 }
@@ -141,7 +140,7 @@ func samePrograms(onPath, self string) bool {
 
 // managedCall matches bot-sessions guard and bot-sessions rules, with
 // bot-sessions named by any path and quoted or bare.
-var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard\b|rules\b(\s+\d+\b)?)`)
+var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard\b|rules\b(\s+[\w-]+)?)`)
 
 // isManagedHandler reports whether a hook handler runs bot-sessions guard
 // or bot-sessions rules, in any version of the command.

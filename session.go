@@ -135,7 +135,7 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 }
 
 // withSessionSettings adds the session's settings right after argv[0]: the
-// guard hooks, one SessionStart hook per part of the shared rules, and in an
+// guard hooks, one SessionStart hook per topic of the shared rules, and in an
 // execute session the review-gate Stop hook, which a review session runs
 // with --branch. When the repository's settings already run guard or the
 // rules, the session leaves out its own, so each runs once. The wrapper adds
@@ -165,7 +165,7 @@ func withSessionSettings(argv []string, self, mode string, repoGuard, repoRules 
 
 // sessionSettings holds only hooks, which Claude Code merges into every
 // other settings level instead of replacing them. The guard hooks run
-// guardCommand, the SessionStart hooks run rulesProgram with rules N, and
+// guardCommand, the SessionStart hooks run rulesProgram with rules TOPIC, and
 // the Stop hook runs gateCommand. Each is left out when its command is
 // empty.
 func sessionSettings(guardCommand, rulesProgram, gateCommand string) string {
@@ -174,7 +174,7 @@ func sessionSettings(guardCommand, rulesProgram, gateCommand string) string {
 		hooks = managedSettings(guardCommand)["hooks"].(map[string]any)
 	}
 	if rulesProgram != "" {
-		hooks["SessionStart"] = rulesHooks(func(n int) string { return fmt.Sprintf("%s rules %d", rulesProgram, n) })
+		hooks["SessionStart"] = rulesHooks(func(topic string) string { return rulesProgram + " rules " + topic })
 	}
 	if gateCommand != "" {
 		hooks["Stop"] = []any{map[string]any{

@@ -1,0 +1,21 @@
+## Branch review
+
+A review session checks the branch against #N and every issue that its PR closes. After any new commit, wait for its commit reviews as [Branch, commit, review, merge](#branch-commit-review-merge) describes, and run the branch review again with `bot-sessions review-branch`, without a round limit.
+
+1. Run `bot-sessions review-branch`. Wait with `roborev wait --job <id>`, and read the review with `roborev show --job <id>`.
+2. On `Verdict: fail`, handle each finding:
+    - Finish each unmet criterion in a new commit.
+    - Remove each change outside every criterion in a new commit, and send it to `bot-sessions issue draft`.
+    - Decline a finding with a one-line reason when it names an exempt change, misreads a criterion, or asks for a criterion that the branch can't meet. Record the reason with `roborev comment <id> "<reason>"`. The PR lists each declined unmet criterion as a deviation.
+3. Run `roborev close <id>`.
+4. Open the PR when the review passed, or when each finding was declined without a new commit.
+    - Run `roborev list --open`, and resolve or close everything on the branch. Run the [Before opening a PR](#checklists) checklist.
+    - When the branch already has an open PR, ask the maintainer to push, and stop.
+    - Otherwise, ask the maintainer to push the branch. Then open the PR against `{baseBranch}` with `gh pr create --repo {upstreamRepo} --base {baseBranch} --title "..." --body-file <path>`, using the final title and body from [Pull requests](#pull-requests). Its title and body need [approval](#who-does-what).
+5. After the maintainer merges the PR, check with `gh pr view` and `gh issue view` that the PR is merged and each issue it closes is closed. Then send the session's last message:
+    - The first line names the merged PR and each closed issue, e.g. `#17 is merged, and #16 is closed.`
+    - The next line gives the command that closes the session, such as `cd C:\projects\app && bot-sessions end 16`, with the main worktree's full path.
+    - Next comes a list with one item for each step that the maintainer still does by hand. When every step is done, the list says `Nothing is left to do.`
+    - Evidence, such as CI runs, comes after that list.
+
+A Stop hook lets the turn end only after the newest branch review of HEAD is done and closed.
