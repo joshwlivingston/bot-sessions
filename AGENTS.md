@@ -1,8 +1,10 @@
 ## Least weight
 
+Weight is what a change adds for someone to maintain: code, files, formats and checks. Each change adds the least weight that does the job.
+
 - Write the code first. Benchmarks, demos and tours come after the code they cover.
 - Name the standard tool for the job and start there. Use Markdown for documents, SQL for rules and reports, and the standard library for glue.
-- Seed files, generated documents and data count as code. A new format is a cost.
+- Seed files, generated documents and data count as code. Reuse an existing file format instead of adding one.
 - Design the target as if nothing existed. Existing files and checks can be deleted. Say what goes.
 
 ## Verify independently
@@ -33,11 +35,11 @@ When asked to proofread a file:
 
 ## This project
 
-Rules for this repository go here.
+Rules for this repository go in this section.
 
 ### Code layout
 
-Commands live in `package main`. Code that wraps one external program or forms its own boundary lives in its own package under `internal/`. The guard in `internal/guard` is one such package.
+Commands live in `package main`. Code that wraps one external program or forms its own boundary lives in its own package under `internal/`. The guard forms its own boundary and lives in `internal/guard`.
 
 ### README
 
