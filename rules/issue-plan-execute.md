@@ -16,7 +16,7 @@ N is the issue's number on GitHub.
     - Run the [Before presenting an issue](#checklists) checklist for each issue.
     - After the last answer, save each body in a file outside the repository. File each blocker and each parent before the issues that depend on it, with one `bot-sessions issue create` per issue. Pass the numbers that earlier commands printed with `--blocked-by` and `--parent`.
     - Show each issue's draft as [Who does what](#who-does-what) describes, and run its `bot-sessions issue create` in the same turn.
-    - The session ends after it files the last issue in its set. End with one command for each new issue that is free of open blockers and open sub-issues. The command plans the issue, such as `cd C:\projects\app && bot-sessions start 126`, with the main worktree's full path, as the plan step defines it. Don't plan or start the issues.
+    - The session ends after it files the last issue in its set. End with one command for each new issue that [Choosing the next issue](#checklists) would pick. The command plans the issue, such as `cd C:\projects\app && bot-sessions start 126`, with the main worktree's full path, as the plan step defines it. Don't plan or start the issues.
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
     - If `plans/N.md` already exists, compare it with #N as it is now, and revise it.
