@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 )
@@ -22,8 +23,73 @@ func newRulesCmd() *cobra.Command {
 		Annotations: toolsAnnotation("git"),
 		RunE:        runE(runRules),
 	}
-	cmd.AddCommand(newRulesAddedCmd(), newRulesExportCmd())
+	cmd.AddCommand(newRulesAddedCmd(), newRulesExportCmd(), newRulesListCmd())
 	return cmd
+}
+
+func newRulesListCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:         "list",
+		Short:       "list each rules topic and where its text comes from",
+		Long:        "list each rules topic and where its text comes from\n\nKIND is built-in or added. FROM is the level whose file wins, or default for the built-in text. STATE is loaded, off for an empty file, or not loaded for an added topic past the tenth.",
+		Annotations: toolsAnnotation("git"),
+		RunE:        runE(runRulesList),
+	}
+}
+
+func runRulesList(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 0 {
+		fmt.Fprintln(stderr, "usage: bot-sessions rules list")
+		return 2
+	}
+	if !preflight("rules list", stderr) {
+		return 1
+	}
+	root, err := repoRoot()
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions rules list: %v\n", err)
+		return 1
+	}
+	var table strings.Builder
+	tw := tabwriter.NewWriter(&table, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "TOPIC\tKIND\tFROM\tSTATE\tFILE")
+	for _, topic := range ruleTopics {
+		text, src, err := resolveTopic(root, topic)
+		if err != nil {
+			fmt.Fprintf(stderr, "bot-sessions rules list: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(tw, "%s\tbuilt-in\t%s\t%s\t%s\n", topic, src.level, topicState(text, true), src.path)
+	}
+	added, err := addedTopicFiles(root)
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions rules list: %v\n", err)
+		return 1
+	}
+	slot := 0
+	for _, a := range added {
+		if !isOff(a.text) {
+			slot++
+		}
+		fmt.Fprintf(tw, "%s\tadded\t%s\t%s\t%s\n", a.name, a.level, topicState(a.text, slot <= addedSlots), a.path)
+	}
+	tw.Flush()
+	// A built-in topic lacks a file, and tabwriter pads its empty cell.
+	for line := range strings.Lines(table.String()) {
+		fmt.Fprintln(stdout, strings.TrimRight(line, " \n"))
+	}
+	return 0
+}
+
+// topicState is a topic's STATE in rules list.
+func topicState(text string, inSlot bool) string {
+	switch {
+	case isOff(text):
+		return "off"
+	case !inSlot:
+		return "not loaded"
+	}
+	return "loaded"
 }
 
 const rulesExportUsage = "usage: bot-sessions rules export TOPIC --level repo|user|machine"
@@ -114,7 +180,7 @@ func newRulesAddedCmd() *cobra.Command {
 	}
 }
 
-var addedNotes = fmt.Sprintf("Each level can add topics of its own as added/NAME.md. Added topics load after the built-in topics, sorted by name. A topic replaces one with the same name at a lower level, and an empty file hides that name. Sessions run this command for N from 1 to %d. A slot past the last added topic prints nothing.", addedSlots)
+var addedNotes = fmt.Sprintf("Each level can add topics of its own as added/NAME.md. Added topics load after the built-in topics, sorted by name. A topic replaces one with the same name at a lower level, and an empty file hides that name. Sessions run this command for N from 1 to %d. A slot past the last added topic prints nothing, and topics past the %[1]dth stay unloaded.", addedSlots)
 
 func rulesNotes() string {
 	return "Sessions that bot-sessions opens, and every session in a repository that ran bot-sessions opt-in, run this command once per topic when they start. The topics, in order:\n\n  " + strings.Join(ruleTopics, "\n  ") + `

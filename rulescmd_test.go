@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -402,5 +403,39 @@ func TestRulesExportRejectsBadArguments(t *testing.T) {
 	}
 	if _, err := os.Stat(user); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("%s: err = %v, want it missing", user, err)
+	}
+}
+
+func TestRulesList(t *testing.T) {
+	repo, user, machine := newRulesRepo(t)
+	writeRule(t, machine, "override", "tests", "# Machine tests\n")
+	writeRule(t, user, "override", "checklists", "# User checklists\n")
+	writeRule(t, repo, "override", "branch-review", "")
+	writeRule(t, user, "added", "off", "# Hidden by the repo\n")
+	writeRule(t, repo, "added", "off", "")
+	for i := range 11 {
+		dir := user
+		if i%2 == 0 {
+			dir = repo
+		}
+		writeRule(t, dir, "added", fmt.Sprintf("topic-%02d", i+1), "# Added\n")
+	}
+	code, out, errOut := runRulesCmd(t, "list")
+	if code != 0 || errOut != "" {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	out = strings.NewReplacer(filepath.Dir(filepath.Dir(repo)), "<repo>", user, "<user>", machine, "<machine>").Replace(out)
+	assertGolden(t, "rules-list", filepath.ToSlash(out))
+}
+
+func TestRulesListCreatesNoLevelFolders(t *testing.T) {
+	repo, user, machine := newRulesRepo(t)
+	if code, _, errOut := runRulesCmd(t, "list"); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	for _, dir := range []string{filepath.Dir(repo), user, machine} {
+		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: err = %v, want it missing", dir, err)
+		}
 	}
 }

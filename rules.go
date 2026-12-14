@@ -169,7 +169,7 @@ func ruleLevels(root string) []ruleLevel {
 }
 
 // builtInLevel names the source of a topic that no level overrides.
-const builtInLevel = "built-in"
+const builtInLevel = "default"
 
 // ruleSource names where a topic's text comes from: a level and its file,
 // or builtInLevel without a file.

@@ -28,6 +28,7 @@ Usage:
 Available Commands:
   added       print the Nth added topic, filled in for the current repository
   export      write a built-in topic to a level's override folder, to edit it there
+  list        list each rules topic and where its text comes from
 
 Flags:
   -h, --help   help for rules
