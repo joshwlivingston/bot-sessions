@@ -61,6 +61,10 @@ func TestOutput(t *testing.T) {
 	if err == nil || err.Error() != "HTTP 404: Not Found" {
 		t.Errorf("Output(fail) error = %v, want gh's stderr", err)
 	}
+	var ge *Error
+	if !errors.As(err, &ge) || ge.Err.Error() != "exit status 1" {
+		t.Errorf("Output(fail) error = %#v, want an *Error with exit status 1", err)
+	}
 }
 
 func TestOutputMissingGh(t *testing.T) {

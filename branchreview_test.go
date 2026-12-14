@@ -2,11 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 // branchReviewRepo is a repository with an origin and the branch feat/x,
@@ -183,5 +187,28 @@ func TestReviewBranchRefuses(t *testing.T) {
 				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and a stderr ending %q", code, stdout, stderr, tc.want)
 			}
 		})
+	}
+}
+
+func TestGhJSONQuotesExitStatusAndStderr(t *testing.T) {
+	dir := newRepo(t)
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+	old := gh.Command
+	t.Cleanup(func() { gh.Command = old })
+	gh.Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "nosuchref")
+		cmd.Dir = dir
+		return cmd
+	}
+	var v []int
+	err := ghJSON(dir, "origin", &v, "pr", "list")
+	if want := "gh pr list: exit status 128: fatal: Needed a single revision"; err == nil || err.Error() != want {
+		t.Errorf("ghJSON = %v, want %q", err, want)
+	}
+	gh.Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "git", "-c", "x.y=[1]", "config", "x.y")
+	}
+	if err := ghJSON(dir, "origin", &v, "pr", "list"); err != nil || len(v) != 1 || v[0] != 1 {
+		t.Errorf("ghJSON on success = %v, %v, want [1]", v, err)
 	}
 }

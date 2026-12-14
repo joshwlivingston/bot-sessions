@@ -24,8 +24,24 @@ var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 // program's file.
 var ErrNotInstalled = errors.New("gh is not installed or not on PATH")
 
+// Error is a failed gh run. Its text is what gh printed to stderr, or Err's
+// text when gh printed nothing.
+type Error struct {
+	Err    error
+	Stderr string
+}
+
+func (e *Error) Error() string {
+	if e.Stderr != "" {
+		return e.Stderr
+	}
+	return e.Err.Error()
+}
+
+func (e *Error) Unwrap() error { return e.Err }
+
 // Output runs gh in dir with env added to the environment, and returns its
-// output. The error is what gh printed to stderr, when it printed anything.
+// output. A failure other than a missing gh is an *Error.
 func Output(dir string, env []string, args ...string) ([]byte, error) {
 	cmd := Command(context.Background(), dir, args...)
 	if len(env) > 0 {
@@ -37,10 +53,10 @@ func Output(dir string, env []string, args ...string) ([]byte, error) {
 	if errors.Is(err, exec.ErrNotFound) {
 		return nil, ErrNotInstalled
 	}
-	if msg := strings.TrimSpace(stderr.String()); err != nil && msg != "" {
-		err = errors.New(msg)
+	if err != nil {
+		return out, &Error{Err: err, Stderr: strings.TrimSpace(stderr.String())}
 	}
-	return out, err
+	return out, nil
 }
 
 // API builds a gh api command that acts on repo, in the HOST/OWNER/NAME

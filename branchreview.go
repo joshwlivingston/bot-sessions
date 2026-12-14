@@ -146,6 +146,10 @@ func ghJSON(root, remote string, v any, args ...string) error {
 	if errors.Is(err, gh.ErrNotInstalled) {
 		return err
 	}
+	var ge *gh.Error
+	if errors.As(err, &ge) {
+		return fmt.Errorf("gh %s %s: %v: %s", args[0], args[1], ge.Err, ge.Stderr)
+	}
 	if err != nil {
 		return fmt.Errorf("gh %s %s: %v", args[0], args[1], err)
 	}
