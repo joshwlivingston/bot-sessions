@@ -105,8 +105,13 @@ func TestReviewGateKeepsFailedJobs(t *testing.T) {
 		{"later job on another ref", `{"id":5,"status":"done","closed":true,"git_ref":"def"}`},
 		{"later job failed too", `{"id":5,"status":"failed","closed":true,"git_ref":"abc"}`},
 		{"later job still running", `{"id":5,"status":"running","closed":false,"git_ref":"abc"}`},
+		{"both jobs lack a ref", `{"id":5,"status":"done","closed":true}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			failed := failed
+			if tc.name == "both jobs lack a ref" {
+				failed = `{"id":4,"status":"failed","closed":false}`
+			}
 			stdout, _ := runGate(t, dir, "["+tc.later+","+failed+"]")
 			if want := "- Job 4 failed without a review."; !strings.Contains(stdout, want) {
 				t.Errorf("stdout = %q, want one with %q", stdout, want)
