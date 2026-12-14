@@ -11,11 +11,15 @@ concurrency:
 
 permissions:
   contents: read
-  actions: write
+  actions: read
 
 jobs:
   pick:
     runs-on: ubuntu-latest
+    # Only the pick job cancels the run.
+    permissions:
+      contents: read
+      actions: write
     outputs:
       sha: ${{ steps.pick.outputs.sha }}
       run: ${{ steps.pick.outputs.run }}
