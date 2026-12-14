@@ -56,7 +56,7 @@ The session reads the issue, shows a plan and writes it to `plans/N.draft.md`. I
 bot-sessions -C <main worktree> approve N && bot-sessions -C <main worktree> continue N
 ```
 
-`bot-sessions continue` saves the approved draft as `plans/N.md`. A draft that changed after approval leaves the issue in planning until you run `bot-sessions approve N` again. `bot-sessions approve --all` approves every plan session's plan.
+The next `bot-sessions continue` or `bot-sessions start` saves the approved draft as `plans/N.md`. A draft that changed after approval leaves the issue in planning until you run `bot-sessions approve N` again. `bot-sessions approve --all` approves every plan session's plan.
 
 ### 5. Execute the plan
 
