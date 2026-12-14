@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -321,6 +322,44 @@ func TestDashCStart(t *testing.T) {
 	}
 	t.Chdir(dir)
 	assertGolden(t, "start-wt", formatArgvs(t, *argvs))
+}
+
+func TestDashCApproveThenContinue(t *testing.T) {
+	tests := []struct {
+		name    string
+		edit    bool
+		prompts string
+		files   string
+	}{
+		{"draft unchanged", false, "execute 14", "14.md"},
+		{"draft edited after approval", true, "", "14.approved, 14.draft.md"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, pids, argvs := continuePlans(t, []int{14}, nil)
+			draft := filepath.Join(dir, "plans", "14.draft.md")
+			writeFile(t, draft, "# Plan\n")
+			other := t.TempDir()
+			if code, _, stderr := runFrom(t, other, "-C", dir, "approve", "14"); code != 0 {
+				t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if tt.edit {
+				writeFile(t, draft, "# Plan, revised\n")
+			}
+			if code, _, stderr := runFrom(t, other, "-C", dir, "continue", "14"); code != 0 {
+				t.Fatalf("continue: exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if got := prompts(*argvs); got != tt.prompts {
+				t.Errorf("prompts = %q, want %q", got, tt.prompts)
+			}
+			if got := planFiles(t, dir); got != tt.files {
+				t.Errorf("plan files = %q, want %q", got, tt.files)
+			}
+			if alive := processAlive(pids[14], time.Time{}); alive != tt.edit {
+				t.Errorf("plan session running = %v, want %v", alive, tt.edit)
+			}
+		})
+	}
 }
 
 func TestDashCIssueDraftReadsFileFromDir(t *testing.T) {

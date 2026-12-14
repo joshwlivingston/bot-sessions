@@ -61,7 +61,7 @@ func TestApprove(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	h14, h16 := hashObject(t, draft14), hashObject(t, draft16)
-	want := "approved #14: " + h14 + "; next: bot-sessions continue 14\napproved #16: " + h16 + "; next: bot-sessions continue 16\n"
+	want := "approved #14; next: bot-sessions continue 14\napproved #16; next: bot-sessions continue 16\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -87,8 +87,8 @@ func TestApproveAll(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "approved #14: "; !strings.HasPrefix(stdout, want) || strings.Count(stdout, "\n") != 1 {
-		t.Errorf("stdout = %q, want one line that starts with %q", stdout, want)
+	if want := "approved #14; next: bot-sessions continue 14\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if got, want := planFiles(t, dir), "12.draft.md, 12.md, 14.approved, 14.draft.md"; got != want {
 		t.Errorf("plan files = %q, want %q", got, want)
