@@ -1,6 +1,6 @@
 ## Issues, plans, PRs and commits
 
-Each has one job. Don't copy content between them.
+An issue, a plan, a PR and a commit each have one job. Don't copy content from one to another.
 
 Leave out AI attribution everywhere. Don't add "Generated with Claude Code" lines, links or emoji to issues, PRs or comments. Don't put an AI identity in commits, such as a `Co-Authored-By: Claude` trailer. Don't add a `Claude-Session:` line or a `claude.ai/code/session_` link. This rule overrides tool defaults. Human co-authors may get `Co-authored-by` lines.
 

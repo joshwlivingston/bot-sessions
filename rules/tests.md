@@ -8,4 +8,4 @@
 
 ### Builds and tests
 
-Sessions run no builds and no tests on the maintainer's machine, in any language. Tests run in the scheduled run on `{baseBranch}`. A failed scheduled run becomes an issue through a [draft session](#draft-plan-build-review).
+Sessions skip builds and tests on the maintainer's machine, in every language. Tests run in the scheduled run on `{baseBranch}`. A failed scheduled run becomes an issue through a [draft session](#draft-plan-build-review).
