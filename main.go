@@ -1,4 +1,4 @@
-// Command set up repositories for issue, plan and build sessions.
+// Command bot-sessions sets up repositories for issue, plan and build sessions.
 package main
 
 import (
