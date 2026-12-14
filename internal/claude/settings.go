@@ -20,12 +20,16 @@ type Hooks struct {
 	Shell string
 	// Start runs when a session starts, one handler per command.
 	Start []string
-	// Stop runs when Claude Code is about to end its turn.
-	Stop string
+	// Stop runs when Claude Code is about to end its turn, one handler per
+	// command.
+	Stop []string
+	// Prompt runs when the maintainer sends a message, one handler per
+	// command.
+	Prompt []string
 }
 
 func (h Hooks) empty() bool {
-	return h.Shell == "" && len(h.Start) == 0 && h.Stop == ""
+	return h.Shell == "" && len(h.Start) == 0 && len(h.Stop) == 0 && len(h.Prompt) == 0
 }
 
 // shellMatchers names the shell tools, by hook event.
@@ -54,10 +58,15 @@ func (h Hooks) events() map[string]any {
 		// The group has no matcher, so the hooks run again after /compact.
 		hooks["SessionStart"] = []any{map[string]any{"hooks": handlers}}
 	}
-	if h.Stop != "" {
-		hooks["Stop"] = []any{map[string]any{
-			"hooks": []any{map[string]any{"type": "command", "command": h.Stop}},
-		}}
+	for event, commands := range map[string][]string{"Stop": h.Stop, "UserPromptSubmit": h.Prompt} {
+		if len(commands) == 0 {
+			continue
+		}
+		var handlers []any
+		for _, c := range commands {
+			handlers = append(handlers, map[string]any{"type": "command", "command": c})
+		}
+		hooks[event] = []any{map[string]any{"hooks": handlers}}
 	}
 	return hooks
 }

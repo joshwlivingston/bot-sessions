@@ -70,11 +70,7 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 	if branch == defaultBranch(cwd) {
 		return 0
 	}
-	out, err := listReviews(cwd)
-	var jobs []reviewJob
-	if err == nil {
-		err = json.Unmarshal(out, &jobs)
-	}
+	jobs, err := branchJobs(cwd)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: roborev list: %v\n", err)
 		return 0
@@ -85,13 +81,27 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 	}
 	reason := gateReason(jobs, skipped)
 	if branchReview {
-		reason = joinReasons(reason, branchGate(cwd, jobs, skipped, stderr))
+		line, err := branchGate(cwd, jobs, skipped)
+		if err != nil {
+			fmt.Fprintf(stderr, "bot-sessions review-gate: %v\n", err)
+		}
+		reason = joinReasons(reason, line)
 	}
 	if reason == "" {
 		return 0
 	}
 	claude.BlockStop(stdout, reason)
 	return 0
+}
+
+// branchJobs lists the roborev jobs on dir's branch.
+func branchJobs(dir string) ([]reviewJob, error) {
+	out, err := listReviews(dir)
+	var jobs []reviewJob
+	if err == nil {
+		err = json.Unmarshal(out, &jobs)
+	}
+	return jobs, err
 }
 
 // gateReason lists the jobs that keep the turn going, with the command to
@@ -219,20 +229,17 @@ func skipJob(dir string, id int, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// branchGate reads HEAD and the worktree's status for branchGateReason. A
-// failure in git lets the turn end.
-func branchGate(dir string, jobs []reviewJob, skipped map[int]bool, stderr io.Writer) string {
+// branchGate reads HEAD and the worktree's status for branchGateReason.
+func branchGate(dir string, jobs []reviewJob, skipped map[int]bool) (string, error) {
 	head, err := git.Output(dir, "rev-parse", "HEAD")
 	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions review-gate: git rev-parse HEAD: %v\n", err)
-		return ""
+		return "", fmt.Errorf("git rev-parse HEAD: %v", err)
 	}
 	status, err := git.Output(dir, "status", "--porcelain")
 	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions review-gate: git status: %v\n", err)
-		return ""
+		return "", fmt.Errorf("git status: %v", err)
 	}
-	return branchGateReason(jobs, skipped, head, status != "")
+	return branchGateReason(jobs, skipped, head, status != ""), nil
 }
 
 // branchGateReason says what keeps a review session's turn going: changes

@@ -32,6 +32,13 @@ type sessionRecord struct {
 	// the session alone while that process runs.
 	ClosingPID     int       `json:"closingPid,omitempty"`
 	ClosingStarted time.Time `json:"closingStarted,omitzero"`
+	// Filed is true after a draft session files an issue.
+	Filed bool `json:"filed,omitempty"`
+	// Ready is true while the session has finished its step's work and
+	// waits for the maintainer. Prompted is when the maintainer last sent
+	// the session a message.
+	Ready    bool      `json:"ready,omitempty"`
+	Prompted time.Time `json:"prompted,omitzero"`
 }
 
 // sessionModes lists the modes that session accepts.
@@ -55,6 +62,37 @@ func (r sessionRecord) label() string {
 // closing reports whether a running process is cleaning up the session.
 func (r sessionRecord) closing() bool {
 	return r.ClosingPID != 0 && runner.Alive(r.ClosingPID, r.ClosingStarted)
+}
+
+// recordIndex returns the index of the record whose worktree holds dir, or
+// -1 when none does. Claude Code can run a command in a subfolder of the
+// worktree.
+func recordIndex(records []sessionRecord, dir string) int {
+	for d := filepath.Clean(dir); ; {
+		for i, r := range records {
+			if samePath(r.Worktree, d) {
+				return i
+			}
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return -1
+		}
+		d = parent
+	}
+}
+
+// updateRecord passes the record whose worktree holds dir to change, and
+// saves it. found is false when no record holds dir.
+func updateRecord(dir string, change func(*sessionRecord)) (found bool, err error) {
+	err = updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		i := recordIndex(records, dir)
+		if found = i >= 0; found {
+			change(&records[i])
+		}
+		return records, nil
+	})
+	return found, err
 }
 
 // sessionsDir holds the records in the Git common directory, which every

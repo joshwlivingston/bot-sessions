@@ -246,9 +246,7 @@ func TestDraftSessionRunsGuardAndRulesWithoutReviewGate(t *testing.T) {
 		t.Errorf("PreToolUse hooks = %+v, want guard", g)
 	}
 	checkSessionRules(t, s)
-	if s.Hooks["Stop"] != nil {
-		t.Errorf("draft session has a Stop hook: %+v", s.Hooks["Stop"])
-	}
+	checkTurnHooks(t, s)
 }
 
 func TestSessionRefusesMismatchedFlags(t *testing.T) {
@@ -311,16 +309,28 @@ var sessionSelf, sessionProgram = func() (string, string) {
 }()
 
 func TestBuildSessionRunsReviewGate(t *testing.T) {
-	s := parseSessionArgv(t, sessionArgv(t, "build"))
-	if stop := s.Hooks["Stop"]; len(stop) != 1 || stop[0].Hooks[0].Command != sessionProgram+" review-gate" {
-		t.Errorf("Stop hooks = %+v, want review-gate", stop)
-	}
+	checkTurnHooks(t, parseSessionArgv(t, sessionArgv(t, "build")), sessionProgram+" review-gate")
 }
 
 func TestReviewSessionRunsBranchReviewGate(t *testing.T) {
-	s := parseSessionArgv(t, sessionArgv(t, "review"))
-	if stop := s.Hooks["Stop"]; len(stop) != 1 || stop[0].Hooks[0].Command != sessionProgram+" review-gate --branch" {
-		t.Errorf("Stop hooks = %+v, want review-gate --branch", stop)
+	checkTurnHooks(t, parseSessionArgv(t, sessionArgv(t, "review")), sessionProgram+" review-gate --branch")
+}
+
+// checkTurnHooks checks that s holds one Stop group that runs gates, then
+// session-hook, and one UserPromptSubmit group that runs session-hook.
+func checkTurnHooks(t *testing.T, s sessionHooks, gates ...string) {
+	t.Helper()
+	hook := sessionProgram + " session-hook"
+	for event, want := range map[string][]string{"Stop": append(gates, hook), "UserPromptSubmit": {hook}} {
+		var got []string
+		for _, g := range s.Hooks[event] {
+			for _, h := range g.Hooks {
+				got = append(got, h.Command)
+			}
+		}
+		if len(s.Hooks[event]) != 1 || !slices.Equal(got, want) {
+			t.Errorf("%s hooks = %+v, want one group that runs %q", event, s.Hooks[event], want)
+		}
 	}
 }
 
@@ -338,8 +348,8 @@ func TestSessionsRunGuardAndRules(t *testing.T) {
 			if s.Permissions.Ask != nil {
 				t.Errorf("ask rules = %q, want none", s.Permissions.Ask)
 			}
-			if mode == "plan" && s.Hooks["Stop"] != nil {
-				t.Errorf("plan session has a Stop hook: %+v", s.Hooks["Stop"])
+			if mode == "plan" {
+				checkTurnHooks(t, s)
 			}
 		})
 	}
@@ -503,15 +513,16 @@ func TestSessionKeepsGuardWhenRepositoryGuardHasAnIfFilter(t *testing.T) {
 	}
 }
 
-func TestPlanSessionAddsNoSettingsWhenRepositoryRunsEveryHook(t *testing.T) {
-	got := sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, rulesCalls()...))
-	if want := []string{"--name", "x", "build 14"}; !slices.Equal(got, want) {
-		t.Errorf("args = %q, want %q", got, want)
+func TestPlanSessionAddsOnlyTurnHooksWhenRepositoryRunsEveryHook(t *testing.T) {
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, rulesCalls()...)))
+	if len(s.Hooks) != 2 {
+		t.Errorf("hooks = %+v, want only Stop and UserPromptSubmit", s.Hooks)
 	}
+	checkTurnHooks(t, s)
 }
 
 func TestSessionSettingsHoldOnlyHooks(t *testing.T) {
-	got := claude.WithSettings([]string{"claude"}, claude.Hooks{Shell: "x guard", Start: []string{"x rules tests"}, Stop: "x review-gate"})[2]
+	got := claude.WithSettings([]string{"claude"}, claude.Hooks{Shell: "x guard", Start: []string{"x rules tests"}, Stop: []string{"x review-gate"}})[2]
 	var settings map[string]map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(got), &settings); err != nil {
 		t.Fatal(err)
@@ -632,7 +643,7 @@ func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	// own timeout panics past it.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	argv := claude.WithSettings([]string{"claude", "-p", "Reply with ok.", "--model", "haiku"}, claude.Hooks{Shell: markCommand("guard"), Stop: markCommand("gate")})
+	argv := claude.WithSettings([]string{"claude", "-p", "Reply with ok.", "--model", "haiku"}, claude.Hooks{Shell: markCommand("guard"), Stop: []string{markCommand("gate")}})
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = repo
 	// An npm shim's node child can outlive the kill and hold the pipes open.

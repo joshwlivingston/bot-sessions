@@ -80,6 +80,29 @@ func ReadStop(r io.Reader) (cwd string, err error) {
 	return input.Cwd, err
 }
 
+// TurnEvent is the input of a Stop or UserPromptSubmit hook.
+type TurnEvent struct {
+	Event string
+	Cwd   string
+	// LastMessage is the text of Claude Code's last message in the turn. A
+	// Stop hook gets it.
+	LastMessage string
+}
+
+// ReadTurnEvent reads a Stop or UserPromptSubmit hook's input.
+func ReadTurnEvent(r io.Reader) (TurnEvent, error) {
+	var in struct {
+		HookEventName        string `json:"hook_event_name"`
+		Cwd                  string `json:"cwd"`
+		LastAssistantMessage string `json:"last_assistant_message"`
+	}
+	data, err := io.ReadAll(r)
+	if err == nil {
+		err = json.Unmarshal(data, &in)
+	}
+	return TurnEvent{Event: in.HookEventName, Cwd: in.Cwd, LastMessage: in.LastAssistantMessage}, err
+}
+
 // BlockStop writes the Stop hook's output that keeps the turn going, with
 // the reason Claude Code reads.
 func BlockStop(w io.Writer, reason string) {
