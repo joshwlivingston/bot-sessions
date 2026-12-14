@@ -5,14 +5,7 @@
 - Keep tests minimal, with few comments.
 - Assert on the value or the error itself instead of only success or failure. Add a control that succeeds.
 - Prefer snapshots for text a person or model reads. Accept a changed snapshot only after reading the diff.
-- After adding a check, break what it guards, watch it fail, then restore it.
 
-### Running tests, builds and vet
+### Builds and tests
 
-The rules in this subsection cover builds and vet, such as `go build` and `go vet`, as well as tests.
-
-- A change to docs or comments alone skips tests, builds and vet. A changed document only needs to render.
-- While you iterate, run only the tests for the package or file that changed, such as `go test -run TestX ./internal/guard`. Skip the full suite.
-- Run the full suite once, right before you ask the maintainer to push.
-- A roborev fix that changes code runs the tests for its package.
-- Run the full suite again only when code changed after that run, such as a roborev fix that lands after it. A commit or a roborev review that leaves code as it is skips it.
+Sessions run no builds and no tests on the maintainer's machine, in any language. Tests run in the scheduled run on `{baseBranch}`. A failed scheduled run becomes an issue through a [draft session](#issue-plan-execute).
