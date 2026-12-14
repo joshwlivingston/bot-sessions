@@ -1,0 +1,98 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runBuildCode(args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := run(append([]string{"build"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestBuild(t *testing.T) {
+	dir, _, argvs := continuePlans(t, []int{14, 16}, nil)
+	drafts := map[string]string{"14": "# Plan\r\n\r\n- Step one\r\n", "16": "# Plan\n"}
+	for n, body := range drafts {
+		writeFile(t, filepath.Join(dir, "plans", n+".draft.md"), body)
+	}
+	code, stdout, stderr := runBuildCode("14", "16")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "approved #14\napproved #16\n"; !strings.HasPrefix(stdout, want) || strings.Contains(stdout, "next:") {
+		t.Errorf("stdout = %q, want it to start with %q and leave out next:", stdout, want)
+	}
+	if got, want := prompts(*argvs), "execute 14, execute 16"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	for n, body := range drafts {
+		if got, err := os.ReadFile(filepath.Join(dir, "plans", n+".md")); err != nil || string(got) != body {
+			t.Errorf("plans/%s.md = %q, %v, want %q", n, got, err, body)
+		}
+	}
+	if got, want := planFiles(t, dir), "14.md, 16.md"; got != want {
+		t.Errorf("plan files = %q, want %q", got, want)
+	}
+}
+
+func TestBuildAll(t *testing.T) {
+	dir, _, argvs := continuePlans(t, []int{14, 16}, nil)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	code, stdout, stderr := runBuildCode("--all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "execute 14"; got != want {
+		t.Errorf("prompts = %q, want %q, stdout:\n%s", got, want, stdout)
+	}
+	if got, want := recordedModes(t), "16 plan, 14 execute"; got != want {
+		t.Errorf("records = %q, want %q", got, want)
+	}
+}
+
+func TestBuildLeavesFiles(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no recorded plan session", []string{"18"}, "#18 has no recorded plan session\n"},
+		{"no draft", []string{"14"}, "#14's plan session has shown no plan yet: plans/14.draft.md is missing\n#14 is still planning: plans/14.md is missing\nno plan session is ready to continue\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, _, argvs := continuePlans(t, []int{14}, nil)
+			code, stdout, stderr := runBuildCode(tt.args...)
+			if code != 0 || stdout != tt.want {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, tt.want)
+			}
+			if got := prompts(*argvs); got != "" {
+				t.Errorf("prompts = %q, want none", got)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "plans")); err == nil {
+				if got := planFiles(t, dir); got != "" {
+					t.Errorf("plan files = %q, want none", got)
+				}
+			}
+		})
+	}
+}
+
+func TestBuildRejectsArguments(t *testing.T) {
+	for args, want := range map[string]string{
+		"":         "bot-sessions build: name at least one issue number, or use --all\nusage: bot-sessions build (--all | N...)\n",
+		"--all 14": "bot-sessions build: --all can't be used with numbers\n",
+		"abc":      "bot-sessions build: \"abc\" is not an issue number\n",
+		"0":        "bot-sessions build: \"0\" is not an issue number\n",
+	} {
+		code, _, stderr := runBuildCode(strings.Fields(args)...)
+		if code != 2 || !strings.HasPrefix(stderr, want) {
+			t.Errorf("build %s: exit code = %d, stderr = %q, want 2 and %q", args, code, stderr, want)
+		}
+	}
+}

@@ -30,10 +30,10 @@ N is the issue's number on GitHub.
     - End each plan you show with one command in a fenced code block, never in prose. The command approves the plan and opens the execute session. It names the main worktree's full path with `-C`, such as:
 
         ```
-        bot-sessions -C C:\projects\app approve 60 && bot-sessions -C C:\projects\app continue 60
+        bot-sessions -C C:\projects\app build 60
         ```
 
-    - `bot-sessions approve N` is the only way to approve a plan. When the maintainer replies "approved" or similar, answer with the command in a fenced code block. Don't save the plan. See [Implementation plans](#implementation-plans).
+    - `bot-sessions approve N` and `bot-sessions build N` are the only ways to approve a plan. When the maintainer replies "approved" or similar, answer with the command in a fenced code block. Don't save the plan. See [Implementation plans](#implementation-plans).
 4. The execute step is a new session, started with `execute N`.
     - Read `plans/N.md` in the main worktree and #N. If the plan file is missing, say so and stop. Don't plan in the execute session.
     - Follow [Branch, commit, review, merge](#branch-commit-review-merge).

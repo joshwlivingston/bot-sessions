@@ -1,0 +1,13 @@
+approve each named issue's plan and open its execute session, or every plan session's with --all
+
+Each N is an issue number. build runs bot-sessions approve, then bot-sessions continue, on the same issues.
+
+Usage:
+  bot-sessions build (--all | N...)
+
+Flags:
+  -a, --all    approve and continue every recorded plan session
+  -h, --help   help for build
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR
