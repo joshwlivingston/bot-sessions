@@ -150,6 +150,12 @@ var tools = []tool{
 var (
 	lookPath = exec.LookPath
 	runTool  = func(name string, args ...string) (string, error) {
+		if name == "gh" {
+			// gh.Output turns a missing gh and gh's stderr into the same
+			// errors as every other gh call.
+			out, err := gh.Output("", nil, args...)
+			return string(out), err
+		}
 		out, err := toolCommand(name, args...).Output()
 		return string(out), err
 	}

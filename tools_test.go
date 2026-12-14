@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
@@ -161,6 +162,23 @@ func TestStartSkipsSignInCheckForOldGh(t *testing.T) {
 	want := "bot-sessions start: gh 2.16.1 is older than 2.17.0, the oldest version bot-sessions works with; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+}
+
+func TestRunToolRunsGhThroughOutput(t *testing.T) {
+	old := gh.Command
+	t.Cleanup(func() { gh.Command = old })
+	gh.Command = func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "gh-does-not-exist", args...)
+	}
+	if _, err := runTool("gh", "--version"); err != gh.ErrNotInstalled {
+		t.Errorf("runTool(gh) without gh = %v, want %v", err, gh.ErrNotInstalled)
+	}
+	gh.Command = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, os.Args[0], "-test.run=^$")
+	}
+	if out, err := runTool("gh", "--version"); err != nil || !strings.Contains(out, "PASS") {
+		t.Errorf("runTool(gh) = %q, %v, want the fake gh's output", out, err)
 	}
 }
 
