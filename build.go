@@ -1,0 +1,57 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/spf13/cobra"
+)
+
+func newBuildCmd() *cobra.Command {
+	var all bool
+	const summary = "approve each named issue's plan and open its execute session, or every plan session's with --all"
+	cmd := &cobra.Command{
+		Use:         strings.TrimPrefix(buildSynopsis, "bot-sessions "),
+		Short:       summary,
+		Long:        summary + "\n\n" + buildHelp,
+		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return runBuild(all, args, stdout, stderr)
+		}),
+	}
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "approve and continue every recorded plan session")
+	return cmd
+}
+
+const buildSynopsis = "bot-sessions build (--all | N...)"
+
+const buildHelp = "Each N is an issue number. build runs bot-sessions approve, then bot-sessions continue, on the same issues."
+
+const buildUsage = "usage: " + buildSynopsis
+
+func runBuild(all bool, args []string, stdout, stderr io.Writer) int {
+	issues, code := parseIssueArgs("build", all, args, buildUsage, stderr)
+	if code != 0 {
+		return code
+	}
+	if !preflight("build", stderr) {
+		return 1
+	}
+	missing, err := approve(issues, all, false, stdout)
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions build: %v\n", err)
+		return 1
+	}
+	// approve already reported each issue without a plan session.
+	issues = slices.DeleteFunc(issues, func(n int) bool { return slices.Contains(missing, n) })
+	if !all && len(issues) == 0 {
+		return 0
+	}
+	if err := continueSessions(issues, all, stdout); err != nil {
+		fmt.Fprintf(stderr, "bot-sessions build: %v\n", err)
+		return 1
+	}
+	return 0
+}

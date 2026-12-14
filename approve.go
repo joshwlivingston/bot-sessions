@@ -37,45 +37,57 @@ const approveHelp = "Each N is an issue number. A plan session writes each plan 
 const approveUsage = "usage: " + approveSynopsis
 
 func runApprove(all bool, args []string, stdout, stderr io.Writer) int {
-	if all && len(args) > 0 {
-		fmt.Fprintf(stderr, "bot-sessions approve: --all can't be used with numbers\n%s\n", approveUsage)
-		return 2
-	}
-	if !all && len(args) == 0 {
-		fmt.Fprintf(stderr, "bot-sessions approve: name at least one issue number, or use --all\n%s\n", approveUsage)
-		return 2
-	}
-	var issues []int
-	for _, a := range args {
-		n, err := strconv.Atoi(a)
-		if err != nil || n < 1 {
-			fmt.Fprintf(stderr, "bot-sessions approve: %q is not an issue number\n%s\n", a, approveUsage)
-			return 2
-		}
-		if !slices.Contains(issues, n) {
-			issues = append(issues, n)
-		}
+	issues, code := parseIssueArgs("approve", all, args, approveUsage, stderr)
+	if code != 0 {
+		return code
 	}
 	if !preflight("approve", stderr) {
 		return 1
 	}
-	if err := approve(issues, all, stdout); err != nil {
+	if _, err := approve(issues, all, true, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions approve: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
+// parseIssueArgs reads issue numbers for the named command. A nonzero code is
+// the exit code of a usage error, which parseIssueArgs reports on stderr.
+func parseIssueArgs(name string, all bool, args []string, usage string, stderr io.Writer) ([]int, int) {
+	if all && len(args) > 0 {
+		fmt.Fprintf(stderr, "bot-sessions %s: --all can't be used with numbers\n%s\n", name, usage)
+		return nil, 2
+	}
+	if !all && len(args) == 0 {
+		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue number, or use --all\n%s\n", name, usage)
+		return nil, 2
+	}
+	var issues []int
+	for _, a := range args {
+		n, err := strconv.Atoi(a)
+		if err != nil || n < 1 {
+			fmt.Fprintf(stderr, "bot-sessions %s: %q is not an issue number\n%s\n", name, a, usage)
+			return nil, 2
+		}
+		if !slices.Contains(issues, n) {
+			issues = append(issues, n)
+		}
+	}
+	return issues, 0
+}
+
 // approve records the hash of each plan session's draft among the named
-// issues or, with all, among every recorded plan session.
-func approve(issues []int, all bool, stdout io.Writer) error {
+// issues or, with all, among every recorded plan session. With hint, each
+// approval names the command that continues the issue. approve returns the
+// named issues that lack a recorded plan session.
+func approve(issues []int, all, hint bool, stdout io.Writer) (missing []int, err error) {
 	root, err := startRoot()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	records, err := loadSessions()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	isPlan := func(n int) bool {
 		return slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.Mode == "plan" })
@@ -88,12 +100,13 @@ func approve(issues []int, all bool, stdout io.Writer) error {
 		}
 		if len(issues) == 0 {
 			fmt.Fprintln(stdout, "no plan session is recorded")
-			return nil
+			return nil, nil
 		}
 	}
 	for _, n := range issues {
 		if !isPlan(n) {
 			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
+			missing = append(missing, n)
 			continue
 		}
 		hash, err := blobHash(filepath.Join(root, filepath.FromSlash(draftFile(n))))
@@ -102,12 +115,16 @@ func approve(issues []int, all bool, stdout io.Writer) error {
 			continue
 		}
 		if err != nil {
-			return err
+			return missing, err
 		}
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(approvalFile(n))), []byte(hash+"\n"), 0o644); err != nil {
-			return err
+			return missing, err
 		}
-		fmt.Fprintf(stdout, "approved #%d; next: %s\n", n, selfCommand("continue", strconv.Itoa(n)))
+		if hint {
+			fmt.Fprintf(stdout, "approved #%d; next: %s\n", n, selfCommand("continue", strconv.Itoa(n)))
+		} else {
+			fmt.Fprintf(stdout, "approved #%d\n", n)
+		}
 	}
-	return nil
+	return missing, nil
 }

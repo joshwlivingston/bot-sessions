@@ -449,6 +449,20 @@ func TestDashCContinueSkipsPlanSessionElsewhere(t *testing.T) {
 	}
 }
 
+func TestDashCBuild(t *testing.T) {
+	dir, _, argvs := continuePlans(t, []int{14}, nil)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	if code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "build", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "execute 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if got, want := planFiles(t, dir), "14.md"; got != want {
+		t.Errorf("plan files = %q, want %q", got, want)
+	}
+}
+
 func TestDashCIssueDraftReadsFileFromDir(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeStart(t, "windows")
@@ -655,6 +669,7 @@ func TestShortFlagForms(t *testing.T) {
 		"start --all":               "a",
 		"start --yes":               "y",
 		"approve --all":             "a",
+		"build --all":               "a",
 		"continue --all":            "a",
 		"status --watch":            "w",
 		"status --interval":         "i",
