@@ -321,11 +321,11 @@ func roborevStatus() (string, problem) {
 	root = filepath.FromSlash(root)
 	// --git-path follows core.hooksPath and finds the shared hooks from a
 	// worktree. Its path is relative to the working directory.
-	out, err := git.Command(context.Background(), "", "rev-parse", "--git-path", "hooks").Output()
+	hooks, err := git.Output("", "rev-parse", "--git-path", "hooks")
 	if err != nil {
 		return "outside a Git repository", problem{}
 	}
-	hook, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(out)), "post-commit"))
+	hook, err := os.ReadFile(filepath.Join(hooks, "post-commit"))
 	if err != nil || !strings.Contains(string(hook), "roborev") {
 		return "", problem{msg: "roborev does not review " + root, fix: "roborev init", verb: "run"}
 	}
