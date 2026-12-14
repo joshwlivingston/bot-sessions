@@ -11,6 +11,7 @@ Available Commands:
   help        Help about any command
   issue       draft and file issues
   merge       squash-merge each pull request, or the open pull request that closes each issue
+  opt-in      write the hooks that give every Claude session in this repository the rules and the guard
   prune       close the sessions of closed issues and remove their worktrees
   rules       print one part of the shared rules, filled in for the current repository
   sessions    show each session that start opened, its issue's state and its process

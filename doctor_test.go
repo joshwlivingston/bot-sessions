@@ -56,28 +56,42 @@ func withoutRepo(t *testing.T, out string) string {
 	return strings.ReplaceAll(out, filepath.FromSlash(root), "<repo>")
 }
 
-func TestDoctorIgnoresRepositorySettings(t *testing.T) {
-	dir := newRepo(t)
-	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
+func TestDoctorOptIn(t *testing.T) {
+	outdated := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "bot-sessions guard"}]}]}}`
+	tests := []struct{ name, settings, want string }{
+		{"missing", "", "warn opt-in: .claude/settings.json in <repo> lacks the hooks that give every Claude session the rules and the guard\n     -> bot-sessions opt-in\n"},
+		{"foreign hooks only", `{"hooks": {}}`, "warn opt-in: .claude/settings.json in <repo> lacks the hooks that give every Claude session the rules and the guard\n     -> bot-sessions opt-in\n"},
+		{"outdated", outdated, "warn opt-in: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions opt-in\n"},
+		{"broken", `{"hooks": [`, "warn opt-in: .claude/settings.json: unexpected EOF; fix the file in <repo>\n"},
+		{"current", string(indentJSON(optInSettings())), "ok   opt-in: .claude/settings.json in <repo> is current\n"},
 	}
-	writeFile(t, filepath.Join(dir, ".claude", "settings.json"), `{"hooks": {"PreToolUse": [{"hooks": [{"command": "bot-sessions guard"}`)
-	writeFile(t, filepath.Join(dir, "AGENTS.md"), "notes\n<!-- bot-sessions:begin version=v1 -->\nrules\n")
-	fakeStart(t, "linux")
-	runTool = fakeVersions
-	code, stdout, stderr := runDoctorCode(t)
-	if code != 0 || stderr != "" || strings.Contains(stdout, "hooks:") || strings.Contains(stdout, "rules block:") {
-		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and only tool checks", code, stdout, stderr)
-	}
-	if !strings.Contains(stdout, "ok   git: ") {
-		t.Errorf("stdout = %q, want the git check", stdout)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			if tt.settings != "" {
+				os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
+				writeFile(t, filepath.Join(dir, ".claude", "settings.json"), tt.settings)
+			}
+			fakeStart(t, "linux")
+			runTool = fakeVersions
+			code, stdout, stderr := runDoctorCode(t)
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
+			}
+			if got := withoutRepo(t, stdout); !strings.Contains(got, "\n"+tt.want) {
+				t.Errorf("stdout = %q, want it to contain %q", got, tt.want)
+			}
+		})
 	}
 }
 
 func TestDoctorAllTools(t *testing.T) {
 	for _, system := range []string{"linux", "windows"} {
 		t.Run(system, func(t *testing.T) {
-			newRepo(t)
+			dir := newRepo(t)
+			if _, err := writeOptIn(dir); err != nil {
+				t.Fatal(err)
+			}
 			fakeStart(t, system)
 			runTool = fakeVersions
 			code, stdout, stderr := runDoctorCode(t)
@@ -161,7 +175,9 @@ func TestDoctorFailedVersionCommand(t *testing.T) {
 }
 
 func TestDoctorMinimumVersions(t *testing.T) {
-	newRepo(t)
+	if _, err := writeOptIn(newRepo(t)); err != nil {
+		t.Fatal(err)
+	}
 	fakeStart(t, "linux")
 	outputs := map[string]string{"tmux": "tmux 3.4\n"}
 	for _, tl := range tools {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,10 +20,12 @@ import (
 func fakeStart(t *testing.T, system string) *[][]string {
 	t.Helper()
 	var argvs [][]string
-	oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries, oldFetch, oldChanged := goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries, fetchNumbers, fetchChanged
+	oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries, oldFetch, oldChanged, oldAsk := goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries, fetchNumbers, fetchChanged, askOptIn
 	t.Cleanup(func() {
-		goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries, fetchNumbers, fetchChanged = oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries, oldFetch, oldChanged
+		goos, lookPath, runTool, startCommand, hasTmuxSession, selfPath, pathBinaries, fetchNumbers, fetchChanged, askOptIn = oldGOOS, oldLookPath, oldRunTool, oldStart, oldHas, oldSelf, oldBinaries, oldFetch, oldChanged, oldAsk
 	})
+	// The opt-in question has its own tests.
+	askOptIn = func(string, io.Writer) error { return nil }
 	// Every number names an issue.
 	fetchNumbers = func(string, string, []int) (map[int][]int, error) { return map[int][]int{}, nil }
 	// Every issue last changed before its plan was saved.
@@ -890,5 +893,122 @@ func TestStartAllFiveWithoutAsking(t *testing.T) {
 	}
 	if len(*argvs) != 5 || strings.Contains(stdout, "[y/N]") {
 		t.Errorf("started %d sessions, stdout = %q, want 5 and no question", len(*argvs), stdout)
+	}
+}
+
+const optInQuestion = "Cover every Claude session in this repo? This writes .claude/settings.json. [y/N] "
+
+// startAsking runs start for issue with the opt-in question on and input as
+// the answers.
+func startAsking(t *testing.T, issue, input string) string {
+	t.Helper()
+	askOptIn = offerOptIn
+	setStdin(t, input)
+	code, stdout, stderr := runStartCode(issue)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	return stdout
+}
+
+func optInState(t *testing.T, dir string) (settings, declined bool) {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(dir, ".claude", "settings.json"))
+	settings = err == nil
+	_, err = os.Stat(filepath.Join(dir, ".git", "bot-sessions", optInDeclined))
+	return settings, err == nil
+}
+
+func TestStartOptInYesWritesSettings(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	stdout := startAsking(t, "14", "y\n")
+	if want := optInQuestion + "wrote .claude/settings.json; review and commit it\n"; !strings.HasPrefix(stdout, want) {
+		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	}
+	if settings, declined := optInState(t, dir); !settings || declined {
+		t.Errorf("settings written = %v, declined = %v, want true, false", settings, declined)
+	}
+	if got := readFile(t, filepath.Join(dir, ".claude", "settings.json")); got != string(indentJSON(optInSettings())) {
+		t.Errorf("settings =\n%s\nwant the opt-in hooks", got)
+	}
+	if strings.Contains(startAsking(t, "16", "y\n"), optInQuestion) {
+		t.Error("second start asked again after a yes")
+	}
+}
+
+func TestStartOptInNoIsRemembered(t *testing.T) {
+	for name, input := range map[string]string{"n": "n\n", "Enter": "\n"} {
+		t.Run(name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			fakeStart(t, "windows")
+			if stdout := startAsking(t, "14", input); !strings.HasPrefix(stdout, optInQuestion+"started ") {
+				t.Errorf("stdout = %q, want the question, then the session", stdout)
+			}
+			if settings, declined := optInState(t, dir); settings || !declined {
+				t.Errorf("settings written = %v, declined = %v, want false, true", settings, declined)
+			}
+			if stdout := startAsking(t, "16", "y\n"); strings.Contains(stdout, optInQuestion) {
+				t.Errorf("second start: stdout = %q, want no question", stdout)
+			}
+		})
+	}
+}
+
+func TestStartOptInEndOfInputRecordsNothing(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if stdout := startAsking(t, "14", ""); !strings.HasPrefix(stdout, optInQuestion+"\nstarted ") {
+		t.Errorf("stdout = %q, want the question, then the session", stdout)
+	}
+	if settings, declined := optInState(t, dir); settings || declined {
+		t.Errorf("settings written = %v, declined = %v, want false, false", settings, declined)
+	}
+}
+
+func TestStartSkipsOptInQuestionWhenOptedIn(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	if _, err := writeOptIn(dir); err != nil {
+		t.Fatal(err)
+	}
+	if stdout := startAsking(t, "14", ""); strings.Contains(stdout, optInQuestion) {
+		t.Errorf("stdout = %q, want no question", stdout)
+	}
+}
+
+func TestStartAllYesSkipsOptInQuestion(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	askOptIn = offerOptIn
+	setRepo(t, []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}, nil)
+	setStdin(t, "")
+	code, stdout, stderr := runStartCode("--yes", "--all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if strings.Contains(stdout, optInQuestion) {
+		t.Errorf("stdout = %q, want no question", stdout)
+	}
+	if settings, declined := optInState(t, dir); settings || declined {
+		t.Errorf("settings written = %v, declined = %v, want false, false", settings, declined)
+	}
+}
+
+func TestStartAllOptInQuestionGetsTheSecondAnswer(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	askOptIn = offerOptIn
+	setRepo(t, []ghIssue{issue(12), issue(14), issue(15), issue(16), issue(17), issue(18)}, nil)
+	setStdin(t, "y\nn\n")
+	code, stdout, stderr := runStartCode("--all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if len(*argvs) != 6 || !strings.Contains(stdout, "[y/N] "+optInQuestion+"started ") {
+		t.Errorf("started %d sessions, stdout = %q, want 6 after both questions", len(*argvs), stdout)
+	}
+	if settings, declined := optInState(t, dir); settings || !declined {
+		t.Errorf("settings written = %v, declined = %v, want false, true", settings, declined)
 	}
 }

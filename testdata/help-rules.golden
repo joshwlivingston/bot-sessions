@@ -1,6 +1,6 @@
 print one part of the shared rules, filled in for the current repository
 
-N is the part's number, from 1 to 3. Sessions that bot-sessions opens run this command when they start.
+N is the part's number, from 1 to 3. Sessions that bot-sessions opens, and every session in a repository that ran bot-sessions opt-in, run this command when they start.
 
 Usage:
   bot-sessions rules N

@@ -20,7 +20,7 @@ irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.
 
 ### 2. Check the tools
 
-Run doctor in the repository. It checks the tools, and whether roborev reviews the repository:
+Run doctor in the repository. It checks the tools, whether roborev reviews the repository, and whether the repository [covers every Claude session](#cover-every-claude-session):
 
 ```sh
 bot-sessions doctor
@@ -93,6 +93,10 @@ Close the sessions of closed issues and remove their worktrees:
 ```sh
 bot-sessions prune
 ```
+
+## Cover every Claude session
+
+To give every Claude session in a repository the shared rules and the guard, including sessions you open yourself, run `bot-sessions opt-in`, then review and commit `.claude/settings.json`.
 
 ## Install a specific version
 

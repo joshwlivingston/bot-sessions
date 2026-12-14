@@ -34,7 +34,7 @@ func newStartCmd() *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVarP(&opts.mode, "mode", "m", "", "start every issue in this mode: plan or execute")
 	flags.BoolVarP(&opts.all, "all", "a", false, "start every issue that bot-sessions status lists under \"Ready now\"")
-	flags.BoolVarP(&opts.yes, "yes", "y", false, fmt.Sprintf("with --all, start more than %d sessions without asking", askAbove))
+	flags.BoolVarP(&opts.yes, "yes", "y", false, fmt.Sprintf("with --all, start more than %d sessions without asking, and skip the opt-in question", askAbove))
 	return cmd
 }
 
@@ -53,6 +53,8 @@ var (
 	}
 	// selfPath is the bot-sessions program that each tab runs.
 	selfPath = os.Executable
+	// askOptIn would print its question in every test of start.
+	askOptIn = offerOptIn
 )
 
 const startSynopsis = "bot-sessions start [--mode plan|execute] [--yes] (--all | N...)"
@@ -184,7 +186,7 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 			return nil
 		}
 	}
-	return start(issues, mode, stdout)
+	return start(issues, mode, !yes, stdout)
 }
 
 // startNumbers starts the issues that the numbers name.
@@ -197,10 +199,12 @@ func startNumbers(numbers []int, mode string, stdout io.Writer) error {
 	if err != nil || len(issues) == 0 {
 		return err
 	}
-	return start(issues, mode, stdout)
+	return start(issues, mode, true, stdout)
 }
 
-func start(issues []int, mode string, stdout io.Writer) error {
+// start opens a session for each issue. With ask false, as under --yes, it
+// skips the opt-in question.
+func start(issues []int, mode string, ask bool, stdout io.Writer) error {
 	root, err := startRoot()
 	if err != nil {
 		return err
@@ -227,6 +231,11 @@ func start(issues []int, mode string, stdout io.Writer) error {
 	}
 	if err := checkOutside(plans); err != nil {
 		return err
+	}
+	if ask {
+		if err := askOptIn(root, stdout); err != nil {
+			return err
+		}
 	}
 
 	if err := ensurePlanFolder(root, planDir, stdout); err != nil {
@@ -732,4 +741,63 @@ func ignoreFolder(root, folder string) (string, error) {
 		return "", err
 	}
 	return file, nil
+}
+
+// optInDeclined is the file in sessionsDir that records a no to the opt-in
+// question, so start asks only once in each repository.
+const optInDeclined = "opt-in-declined"
+
+// offerOptIn asks once whether to write the opt-in hooks into root's
+// .claude/settings.json. A yes writes them, and an empty line or any other
+// answer records a no. When input ends before an answer, as in a script,
+// nothing is written or recorded, so the question comes back in a terminal.
+func offerOptIn(root string, stdout io.Writer) error {
+	if hasManagedHooks(root) {
+		return nil
+	}
+	dir, err := sessionsDir()
+	if err != nil {
+		return err
+	}
+	marker := filepath.Join(dir, optInDeclined)
+	if _, err := os.Stat(marker); err == nil {
+		return nil
+	}
+	fmt.Fprint(stdout, "Cover every Claude session in this repo? This writes .claude/settings.json. [y/N] ")
+	answer, ok := readLine(stdin)
+	if !ok {
+		fmt.Fprintln(stdout)
+		return nil
+	}
+	if a := strings.ToLower(strings.TrimSpace(answer)); a == "y" || a == "yes" {
+		if _, err := writeOptIn(root); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "wrote %s; review and commit it\n", claudeSettingsFile)
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(marker, nil, 0o644)
+}
+
+// readLine reads one line a byte at a time, so the questions that start
+// asks later still get the input that follows it. ok is false when input
+// ends before a line does.
+func readLine(r io.Reader) (line string, ok bool) {
+	var b strings.Builder
+	buf := make([]byte, 1)
+	for {
+		n, err := r.Read(buf)
+		if n == 1 {
+			if buf[0] == '\n' {
+				return b.String(), true
+			}
+			b.WriteByte(buf[0])
+		}
+		if err != nil {
+			return b.String(), b.Len() > 0
+		}
+	}
 }
