@@ -105,17 +105,22 @@ func TestSessionHookPlan(t *testing.T) {
 
 func TestSessionHookBuild(t *testing.T) {
 	for _, tc := range []struct {
-		name, branch, jobs string
-		want               bool
+		name, branch, jobs, skipped string
+		want                        bool
 	}{
-		{"every review closed", "feat/x", `[{"id":6,"status":"done","closed":true}]`, true},
-		{"review open", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"done","closed":false}]`, false},
-		{"review running", "feat/x", `[{"id":7,"status":"running"}]`, false},
-		{"no reviews", "feat/x", `[]`, false},
-		{"default branch", "main", `[{"id":6,"status":"done","closed":true}]`, false},
+		{"every review closed", "feat/x", `[{"id":6,"status":"done","closed":true}]`, "", true},
+		{"review open", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"done","closed":false}]`, "", false},
+		{"review running", "feat/x", `[{"id":7,"status":"running"}]`, "", false},
+		{"review failed", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"failed"}]`, "", false},
+		{"failed review skipped", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"failed"}]`, "7\n", true},
+		{"no reviews", "feat/x", `[]`, "", false},
+		{"default branch", "main", `[{"id":6,"status":"done","closed":true}]`, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := gateRepo(t, tc.branch)
+			if tc.skipped != "" {
+				writeFile(t, filepath.Join(dir, ".git", "bot-sessions-skipped-jobs"), tc.skipped)
+			}
 			old := listReviews
 			t.Cleanup(func() { listReviews = old })
 			listReviews = func(string, ...string) ([]byte, error) { return []byte(tc.jobs), nil }
