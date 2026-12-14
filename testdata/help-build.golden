@@ -1,4 +1,4 @@
-approve each named issue's plan and open its execute session, or every plan session's with --all
+approve each named issue's plan and open its build session, or every plan session's with --all
 
 Each N is an issue number. build runs bot-sessions approve, then bot-sessions continue, on the same issues.
 

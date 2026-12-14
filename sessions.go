@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -27,6 +28,15 @@ type sessionRecord struct {
 	// the session alone while that process runs.
 	ClosingPID     int       `json:"closingPid,omitempty"`
 	ClosingStarted time.Time `json:"closingStarted,omitzero"`
+}
+
+// sessionModes lists the modes that session accepts.
+var sessionModes = []string{"plan", "build", "review", "draft"}
+
+// known reports whether the record's mode is one of sessionModes. start
+// leaves out a record with another mode, which an older bot-sessions wrote.
+func (r sessionRecord) known() bool {
+	return slices.Contains(sessionModes, r.Mode)
 }
 
 // label names the session's issue as #N, or a draft session by its

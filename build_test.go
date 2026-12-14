@@ -27,7 +27,7 @@ func TestBuild(t *testing.T) {
 	if want := "approved #14\napproved #16\n"; !strings.HasPrefix(stdout, want) || strings.Contains(stdout, "next:") {
 		t.Errorf("stdout = %q, want it to start with %q and leave out next:", stdout, want)
 	}
-	if got, want := prompts(*argvs), "execute 14, execute 16"; got != want {
+	if got, want := prompts(*argvs), "build 14, build 16"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 	for n, body := range drafts {
@@ -47,10 +47,10 @@ func TestBuildAll(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if got, want := prompts(*argvs), "execute 14"; got != want {
+	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q, stdout:\n%s", got, want, stdout)
 	}
-	if got, want := recordedModes(t), "16 plan, 14 execute"; got != want {
+	if got, want := recordedModes(t), "16 plan, 14 build"; got != want {
 		t.Errorf("records = %q, want %q", got, want)
 	}
 }

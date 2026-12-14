@@ -17,14 +17,14 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 - The title is a plain description, without a type or label. After [approval](#who-does-what), run `bot-sessions issue create --repo {upstreamRepo} --title "..." --label <label> --body-file <path>`.
 - The body states the problem and the desired outcome.
 - The body lists acceptance criteria as checkable items.
-- Open questions in the body are only questions about implementation, such as which files, functions or libraries the change uses. The [plan step](#issue-plan-execute) answers them. A question about behavior or product asks what a program does or prints, or which commands and flags it accepts. Only the maintainer can answer it, and the [draft step](#issue-plan-execute) asks it before the issue is filed.
+- Open questions in the body are only questions about implementation, such as which files, functions or libraries the change uses. The [plan step](#issue-plan-build) answers them. A question about behavior or product asks what a program does or prints, or which commands and flags it accepts. Only the maintainer can answer it, and the [draft step](#issue-plan-build) asks it before the issue is filed.
 - Size the body to the change. An issue as long as its diff is too long.
 - Record each open issue that must close first as a blocker. Pass each blocker to `bot-sessions issue create` with `--blocked-by <n>`, and the parent with `--parent <n>`. To add a blocker to an issue that already exists, after the blocker is [approved](#who-does-what), run `gh api --method POST "repos/{upstreamRepo}/issues/<n>/dependencies/blocked_by" -F issue_id=<id>`, where `<id>` comes from `gh api "repos/{upstreamRepo}/issues/<blocker>" --jq .id`. Don't write a dependency only in the body.
 
 ### Implementation plans
 
 - Write the plan after the issue, in its own session. Reference the issue number. Don't restate the issue.
-- `bot-sessions build N` or `bot-sessions continue N` saves the approved draft as `plans/N.md` in the main worktree. `plans/` is gitignored. The executing session looks only there.
+- `bot-sessions build N` or `bot-sessions continue N` saves the approved draft as `plans/N.md` in the main worktree. `plans/` is gitignored. The build session looks only there.
 - Order the steps. Each step is one logical unit and gets one commit. Each step says how it's verified.
 
 ### Pull requests

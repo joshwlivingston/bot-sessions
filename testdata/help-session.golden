@@ -3,12 +3,12 @@ run Claude Code in a session's tab and clean up when it exits
 Each tab that start or issue draft opens runs this command.
 
 Usage:
-  bot-sessions session (--issue N --mode plan|execute|review | --mode draft --prompt-file PATH) -- claude ARGS...
+  bot-sessions session (--issue N --mode plan|build|review | --mode draft --prompt-file PATH) -- claude ARGS...
 
 Flags:
   -h, --help                 help for session
       --issue int            the session's issue
-      --mode string          the session's mode: plan, execute, review or draft
+      --mode string          the session's mode: plan, build, review or draft
       --prompt-file string   in draft mode, the file that holds the first prompt
 
 Global Flags:

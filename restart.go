@@ -25,17 +25,17 @@ func newRestartCmd() *cobra.Command {
 			return runRestart(mode, args, stdout, stderr)
 		}),
 	}
-	cmd.Flags().StringVarP(&mode, "mode", "m", "", "open every new session in this mode instead: plan or execute")
+	cmd.Flags().StringVarP(&mode, "mode", "m", "", "open every new session in this mode instead: plan or build")
 	return cmd
 }
 
-const restartSynopsis = "bot-sessions restart [--mode plan|execute] N..."
+const restartSynopsis = "bot-sessions restart [--mode plan|build] N..."
 
 const restartUsage = "usage: " + restartSynopsis + "\n" + numbersHelp
 
 func runRestart(mode string, args []string, stdout, stderr io.Writer) int {
-	if mode != "" && mode != "plan" && mode != "execute" {
-		fmt.Fprintf(stderr, "bot-sessions restart: --mode is %q; use plan or execute\n", mode)
+	if mode != "" && mode != "plan" && mode != "build" {
+		fmt.Fprintf(stderr, "bot-sessions restart: --mode is %q; use plan or build\n", mode)
 		return 2
 	}
 	numbers, ok := parseNumberArgs("restart", restartUsage, args, stderr)
@@ -73,7 +73,7 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 	for _, n := range issues {
 		found := false
 		for _, r := range records {
-			if r.Issue != n || r.Mode == "draft" {
+			if r.Issue != n || r.Mode == "draft" || !r.known() {
 				continue
 			}
 			found = true
@@ -101,7 +101,7 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 		if m == "" {
 			m = r.Mode
 		}
-		if m == "execute" {
+		if m == "build" {
 			if err := saveApproved(root, r.Issue, stdout); err != nil {
 				errs = append(errs, err)
 				continue

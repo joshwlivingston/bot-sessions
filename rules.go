@@ -29,7 +29,7 @@ var ruleTopics = []string{
 	"shared-rules",
 	"writing-style",
 	"what-a-person-reads",
-	"issue-plan-execute",
+	"issue-plan-build",
 	"who-does-what",
 	"issues-plans-prs-commits",
 	"branch-review",

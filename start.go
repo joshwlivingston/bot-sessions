@@ -24,15 +24,15 @@ func newStartCmd() *cobra.Command {
 	var opts startOptions
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(startSynopsis, "bot-sessions "),
-		Short:       "open a plan or execute session for each issue, or for the issues a pull request closes",
-		Long:        "open a plan or execute session for each issue, or for the issues a pull request closes\n\n" + numbersHelp,
+		Short:       "open a plan or build session for each issue, or for the issues a pull request closes",
+		Long:        "open a plan or build session for each issue, or for the issues a pull request closes\n\n" + numbersHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return runStart(opts, args, stdout, stderr)
 		}),
 	}
 	flags := cmd.Flags()
-	flags.StringVarP(&opts.mode, "mode", "m", "", "start every issue in this mode: plan or execute")
+	flags.StringVarP(&opts.mode, "mode", "m", "", "start every issue in this mode: plan or build")
 	flags.BoolVarP(&opts.all, "all", "a", false, "start every issue that bot-sessions status lists under \"Ready now\"")
 	flags.BoolVarP(&opts.yes, "yes", "y", false, fmt.Sprintf("with --all, start more than %d sessions without asking, and skip the opt-in question", askAbove))
 	return cmd
@@ -57,7 +57,7 @@ var (
 	askOptIn = offerOptIn
 )
 
-const startSynopsis = "bot-sessions start [--mode plan|execute] [--yes] (--all | N...)"
+const startSynopsis = "bot-sessions start [--mode plan|build] [--yes] (--all | N...)"
 
 const startUsage = "usage: " + startSynopsis + "\n" + numbersHelp
 
@@ -87,8 +87,8 @@ type session struct {
 }
 
 func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
-	if opts.mode != "" && opts.mode != "plan" && opts.mode != "execute" {
-		fmt.Fprintf(stderr, "bot-sessions start: --mode is %q; use plan or execute\n", opts.mode)
+	if opts.mode != "" && opts.mode != "plan" && opts.mode != "build" {
+		fmt.Fprintf(stderr, "bot-sessions start: --mode is %q; use plan or build\n", opts.mode)
 		return 2
 	}
 	if opts.yes && !opts.all {
@@ -166,7 +166,7 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 	}
 	var issues []int
 	for _, n := range ready {
-		if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == n }); i >= 0 {
+		if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.known() }); i >= 0 {
 			fmt.Fprintf(stdout, "skipping #%d: it has a %s session; end it or run %s\n", n, records[i].Mode, selfCommand("prune"))
 			continue
 		}
@@ -329,12 +329,12 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 	return nil
 }
 
-// planToReplace returns the recorded plan session that s replaces. An
-// execute session replaces the plan session once the plan file exists,
+// planToReplace returns the recorded plan session that s replaces. A
+// build session replaces the plan session once the plan file exists,
 // because the plan is done.
 func planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
 	for _, r := range records {
-		if s.mode == "execute" && s.planned && r.Issue == s.issue && r.Mode == "plan" && samePath(r.Worktree, s.dir) {
+		if s.mode == "build" && s.planned && r.Issue == s.issue && r.Mode == "plan" && samePath(r.Worktree, s.dir) {
 			return r, true
 		}
 	}
@@ -359,7 +359,7 @@ func checkOutside(plans []sessionRecord) error {
 			if err != nil {
 				return err
 			}
-			return fmt.Errorf("run %s outside %s, because starting the execute session for #%d ends the plan session there", hint, r.Worktree, r.Issue)
+			return fmt.Errorf("run %s outside %s, because starting the build session for #%d ends the plan session there", hint, r.Worktree, r.Issue)
 		}
 	}
 	return nil
@@ -374,7 +374,7 @@ func within(dir, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// closePlanSessions closes the plan sessions that execute sessions replace.
+// closePlanSessions closes the plan sessions that build sessions replace.
 // It asks about every worktree with unsaved work before it closes any, so a
 // no to those questions leaves every plan session running. Work added after
 // the questions is asked about one session at a time.
@@ -401,7 +401,7 @@ func closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) err
 			continue
 		}
 		if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", r.Worktree, work)) {
-			return fmt.Errorf("%s stays, so the execute session for #%d can't start there", r.Worktree, r.Issue)
+			return fmt.Errorf("%s stays, so the build session for #%d can't start there", r.Worktree, r.Issue)
 		}
 		approved[r.Worktree] = true
 	}
@@ -413,7 +413,7 @@ func closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) err
 			return err
 		}
 		if _, err := os.Lstat(r.Worktree); !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("%s stays, so the execute session for #%d can't start there", r.Worktree, r.Issue)
+			return fmt.Errorf("%s stays, so the build session for #%d can't start there", r.Worktree, r.Issue)
 		}
 	}
 	return nil
@@ -427,7 +427,7 @@ const worktreesFolder = ".claude/worktrees"
 // a worktree left over from an earlier session may be built on an old main.
 func checkWorktreePath(s session, records []sessionRecord) error {
 	for _, r := range records {
-		if samePath(r.Worktree, s.dir) {
+		if r.known() && samePath(r.Worktree, s.dir) {
 			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.dir, selfCommand("prune"))
 		}
 	}
@@ -486,6 +486,10 @@ func addWorktree(root string, s session, base string) error {
 		return fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
 	}
 	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+		// checkWorktreePath let only a record with an unknown mode through.
+		// Left in place, it would share the path, and prune or end would
+		// remove the new session's worktree with it.
+		r = slices.DeleteFunc(r, func(old sessionRecord) bool { return samePath(old.Worktree, s.dir) })
 		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
 	})
 	if err != nil {
@@ -520,7 +524,7 @@ func tmuxCommands(self string, sessions []session, target string, create bool) [
 	return argvs
 }
 
-// plannedSessions picks each issue's mode: execute when its plan file exists
+// plannedSessions picks each issue's mode: build when its plan file exists
 // in root, the main worktree, and was saved after the issue last changed,
 // plan otherwise, and mode for every issue when mode is set. Each session
 // opens in its own worktree under root. An approved draft becomes the plan
@@ -560,7 +564,7 @@ func plannedSessions(root string, issues []int, mode string, stdout io.Writer) (
 		switch {
 		case m != "":
 		case current:
-			m = "execute"
+			m = "build"
 		default:
 			m = "plan"
 		}

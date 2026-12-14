@@ -43,7 +43,7 @@
             "type": "command"
           },
           {
-            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules issue-plan-execute; fi",
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules issue-plan-build; fi",
             "shell": "bash",
             "type": "command"
           },

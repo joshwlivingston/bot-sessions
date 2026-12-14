@@ -152,7 +152,7 @@ func reviewTarget(root, remote string, n int, stdout io.Writer) (issue, pr int, 
 
 // prepareWorktree checks the issue's existing worktree: git lists it, and
 // it is on pull request pr's head branch, or on any branch when pr is 0. It
-// hands over a running execute session there, and drops the record of a
+// hands over a running build session there, and drops the record of a
 // session that ended.
 func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout io.Writer) error {
 	// Git in an unlisted folder acts on the main checkout.
@@ -183,13 +183,13 @@ func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout
 			if err := dropRecord(r.Worktree); err != nil {
 				return err
 			}
-		case r.Mode != "execute":
+		case r.Mode != "build":
 			return fmt.Errorf("#%d has a running %s session in %s; end it first", issue, r.Mode, dir)
 		default:
-			if err := checkOutsideSession(r, "review", fmt.Sprintf("reviewing #%d ends the execute session there", issue)); err != nil {
+			if err := checkOutsideSession(r, "review", fmt.Sprintf("reviewing #%d ends the build session there", issue)); err != nil {
 				return err
 			}
-			fmt.Fprintf(stdout, "ending the execute session for #%d and keeping %s\n", issue, dir)
+			fmt.Fprintf(stdout, "ending the build session for #%d and keeping %s\n", issue, dir)
 			if err := handOver(r); err != nil {
 				return err
 			}

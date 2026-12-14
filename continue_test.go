@@ -71,7 +71,7 @@ func TestContinueAll(t *testing.T) {
 	repo := filepath.Base(dir)
 	want := "closing the plan session for #14\nremoved " + worktreeOf(t, 14) + "\n" +
 		"closing the plan session for #16\nremoved " + worktreeOf(t, 16) + "\n" +
-		"started " + repo + "/14 (execute): execute 14\nstarted " + repo + "/16 (execute): execute 16\n"
+		"started " + repo + "/14 (build): build 14\nstarted " + repo + "/16 (build): build 16\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -80,10 +80,10 @@ func TestContinueAll(t *testing.T) {
 			t.Errorf("the plan session for %d still runs", n)
 		}
 	}
-	if got, want := prompts(*argvs), "execute 14, execute 16"; got != want {
+	if got, want := prompts(*argvs), "build 14, build 16"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
-	if got, want := recordedModes(t), "14 execute, 16 execute"; got != want {
+	if got, want := recordedModes(t), "14 build, 16 build"; got != want {
 		t.Errorf("records = %q, want %q", got, want)
 	}
 }
@@ -93,13 +93,13 @@ func TestContinueNamedIssue(t *testing.T) {
 	if code, _, stderr := runContinueCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if got, want := prompts(*argvs), "execute 14"; got != want {
+	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 	if !processAlive(pids[16], time.Time{}) {
 		t.Error("the plan session for 16 ended")
 	}
-	if got, want := recordedModes(t), "16 plan, 14 execute"; got != want {
+	if got, want := recordedModes(t), "16 plan, 14 build"; got != want {
 		t.Errorf("records = %q, want %q", got, want)
 	}
 }
@@ -114,7 +114,7 @@ func TestContinueByPullRequest(t *testing.T) {
 	if !strings.HasPrefix(stdout, "PR #20 closes #14\n") {
 		t.Errorf("stdout = %q, want the pull request's issues first", stdout)
 	}
-	if got, want := prompts(*argvs), "execute 14"; got != want {
+	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 	if want := [][]int{{20}}; !slices.EqualFunc(*calls, want, slices.Equal) {
@@ -129,7 +129,7 @@ func TestContinueLookupFails(t *testing.T) {
 	if want := "bot-sessions continue: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
-	if got, want := prompts(*argvs), "execute 14"; got != want {
+	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }
@@ -157,7 +157,7 @@ func TestContinueLeavesPlanningSessions(t *testing.T) {
 			if !processAlive(pids[16], time.Time{}) {
 				t.Error("the plan session for 16 ended")
 			}
-			wantPrompts := "execute 14"
+			wantPrompts := "build 14"
 			if tt.changed > 0 {
 				wantPrompts = ""
 				if !processAlive(pids[14], time.Time{}) {
@@ -183,17 +183,18 @@ func TestContinueNothingReady(t *testing.T) {
 	}
 }
 
-func TestContinueSkipsExecuteAndClosingSessions(t *testing.T) {
+func TestContinueSkipsBuildAndClosingSessions(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeStart(t, "windows")
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
-	addRecord(t, sessionRecord{Issue: 12, Mode: "execute", Worktree: worktreeOf(t, 12)})
+	addRecord(t, sessionRecord{Issue: 12, Mode: "build", Worktree: worktreeOf(t, 12)})
 	addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, 14), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
+	addRecord(t, sessionRecord{Issue: 18, Mode: "execute", Worktree: worktreeOf(t, 18)})
 	for _, args := range [][]string{{"--all"}, {"12", "14", "18"}} {
 		code, stdout, stderr := runContinueCode(args...)
 		want := "no plan session is ready to continue\n"
 		if args[0] != "--all" {
-			want = "#12 has an execute session\n#14's plan session is closing\n#18 has no recorded plan session\n" + want
+			want = "#12 has a build session\n#14's plan session is closing\n#18 has no recorded plan session\n" + want
 		}
 		if code != 0 || stdout != want {
 			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", args, code, stdout, stderr, want)
@@ -202,7 +203,7 @@ func TestContinueSkipsExecuteAndClosingSessions(t *testing.T) {
 	if len(*argvs) != 0 {
 		t.Errorf("commands = %q, want none", *argvs)
 	}
-	if got, want := recordedModes(t), "12 execute, 14 plan"; got != want {
+	if got, want := recordedModes(t), "12 build, 14 plan, 18 execute"; got != want {
 		t.Errorf("records = %q, want %q", got, want)
 	}
 }
@@ -230,11 +231,11 @@ func TestContinueKeepsPlanSession(t *testing.T) {
 	}{
 		{"inside the plan worktree", func(t *testing.T, wt string) {
 			t.Chdir(wt)
-		}, "bot-sessions continue: run bot-sessions start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
+		}, "bot-sessions continue: run bot-sessions start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"removal declined", func(t *testing.T, wt string) {
 			writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
 			setStdin(t, "n\n")
-		}, "bot-sessions continue: <wt> stays, so the execute session for #14 can't start there\n"},
+		}, "bot-sessions continue: <wt> stays, so the build session for #14 can't start there\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -296,7 +297,7 @@ func TestContinueSavesApprovedDraft(t *testing.T) {
 	if code, _, stderr := runContinueCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if got, want := prompts(*argvs), "execute 14"; got != want {
+	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 	plan := filepath.Join(dir, "plans", "14.md")
@@ -360,7 +361,7 @@ func TestStartSavesApprovedDraft(t *testing.T) {
 	if code, _, stderr := runStartCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if got, want := prompts(*argvs), "execute 14"; got != want {
+	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 	if got, want := planFiles(t, dir), "14.md"; got != want {

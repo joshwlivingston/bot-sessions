@@ -332,7 +332,7 @@ func TestDashCApproveThenContinue(t *testing.T) {
 		files   string
 		hint    string
 	}{
-		{"draft unchanged", false, "execute 14", "14.md", ""},
+		{"draft unchanged", false, "build 14", "14.md", ""},
 		{"draft edited after approval", true, "", "14.approved, 14.draft.md", "#14's plan changed after approval; run bot-sessions -C DIR approve 14 again\n"},
 	}
 	for _, tt := range tests {
@@ -455,7 +455,7 @@ func TestDashCBuild(t *testing.T) {
 	if code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "build", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if got, want := prompts(*argvs), "execute 14"; got != want {
+	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 	if got, want := planFiles(t, dir), "14.md"; got != want {

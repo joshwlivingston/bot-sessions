@@ -70,7 +70,7 @@ func TestPrune(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	want := "closing the execute session for #12: the issue is closed\nremoved " + worktreeOf(t, 12) + "\n" +
+	want := "closing the build session for #12: the issue is closed\nremoved " + worktreeOf(t, 12) + "\n" +
 		"closing the plan session for #16: its process ended\nremoved " + worktreeOf(t, 16) + "\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
@@ -405,7 +405,7 @@ func TestPruneFinishesUnregisteredWorktree(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	want := "closing the execute session for #12: the issue is closed\nremoved " + worktreeOf(t, 12) + "\n" +
+	want := "closing the build session for #12: the issue is closed\nremoved " + worktreeOf(t, 12) + "\n" +
 		"closing the plan session for #14: the issue is closed\nremoved " + worktreeOf(t, 14) + "\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)

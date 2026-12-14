@@ -82,15 +82,15 @@ func TestRestartStoppedSession(t *testing.T) {
 	argvs := fakeReview(t, nil, nil, nil)
 	wt := branchWorktree(t, dir, 14, "feat/x")
 	old := time.Now().Add(-time.Hour)
-	addRecord(t, sessionRecord{Issue: 14, Mode: "execute", WrapperPID: 999999, Worktree: wt, Started: old})
+	addRecord(t, sessionRecord{Issue: 14, Mode: "build", WrapperPID: 999999, Worktree: wt, Started: old})
 	code, stdout, stderr := runRestartCode("14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "started " + filepath.Base(dir) + "/14 (execute): execute 14\n"; stdout != want {
+	if want := "started " + filepath.Base(dir) + "/14 (build): build 14\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if got, want := tabs(*argvs), []string{"--issue 14 --mode execute execute 14"}; !slices.Equal(got, want) {
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode build build 14"}; !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
 	records, err := loadSessions()
@@ -107,28 +107,28 @@ func TestRestartMode(t *testing.T) {
 	if code, _, stderr := runApproveCode("14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if code, stdout, stderr := runRestartCode("--mode", "review", "14"); code != 2 || stdout != "" || stderr != "bot-sessions restart: --mode is \"review\"; use plan or execute\n" {
+	if code, stdout, stderr := runRestartCode("--mode", "review", "14"); code != 2 || stdout != "" || stderr != "bot-sessions restart: --mode is \"review\"; use plan or build\n" {
 		t.Errorf("--mode review: exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
-	code, _, stderr := runRestartCode("--mode", "execute", "14")
+	code, _, stderr := runRestartCode("--mode", "build", "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if got, want := tabs(*argvs), []string{"--issue 14 --mode execute execute 14"}; !slices.Equal(got, want) {
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode build build 14"}; !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
 	if got := readFile(t, filepath.Join(dir, "plans", "14.md")); got != "# Plan\n" {
 		t.Errorf("plans/14.md = %q, want the approved draft", got)
 	}
-	if got := recordedModes(t); got != "14 execute" {
-		t.Errorf("records = %q, want one execute session", got)
+	if got := recordedModes(t); got != "14 build" {
+		t.Errorf("records = %q, want one build session", got)
 	}
 }
 
 func TestRestartPullRequestAndSeveralIssues(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, map[int][]int{30: {14, 16}}, nil, nil)
-	runningSession(t, dir, 14, "execute", "feat/x")
+	runningSession(t, dir, 14, "build", "feat/x")
 	runningSession(t, dir, 16, "review", "feat/y")
 	code, stdout, stderr := runRestartCode("30")
 	if code != 0 {
@@ -137,7 +137,7 @@ func TestRestartPullRequestAndSeveralIssues(t *testing.T) {
 	if !strings.HasPrefix(stdout, "PR #30 closes #14, #16\n") {
 		t.Errorf("stdout = %q, want it to name both issues", stdout)
 	}
-	want := []string{"--issue 14 --mode execute execute 14", "--issue 16 --mode review review 16"}
+	want := []string{"--issue 14 --mode build build 14", "--issue 16 --mode review review 16"}
 	if got := tabs(*argvs); !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
@@ -146,12 +146,26 @@ func TestRestartPullRequestAndSeveralIssues(t *testing.T) {
 func TestRestartRefusesUnrecordedIssue(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, nil, nil, nil)
-	runningSession(t, dir, 14, "execute", "feat/x")
+	runningSession(t, dir, 14, "build", "feat/x")
 	code, _, stderr := runRestartCode("14", "15")
 	if want := "bot-sessions restart: #15 has no recorded session; run bot-sessions start 15\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
-	if got, want := tabs(*argvs), []string{"--issue 14 --mode execute execute 14"}; !slices.Equal(got, want) {
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode build build 14"}; !slices.Equal(got, want) {
+		t.Errorf("tabs = %q, want %q", got, want)
+	}
+}
+
+func TestRestartSkipsUnknownModeRecords(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	runningSession(t, dir, 14, "build", "feat/x")
+	addRecord(t, sessionRecord{Issue: 15, Mode: "execute", Worktree: worktreeOf(t, 15)})
+	code, _, stderr := runRestartCode("14", "15")
+	if want := "bot-sessions restart: #15 has no recorded session; run bot-sessions start 15\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode build build 14"}; !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
 }
@@ -173,7 +187,7 @@ func TestRestartMissingWorktreeHintKeepsDashC(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, nil, nil, nil)
 	wt := worktreeOf(t, 14)
-	addRecord(t, sessionRecord{Issue: 14, Mode: "execute", Worktree: wt, Started: time.Now().Add(-time.Hour)})
+	addRecord(t, sessionRecord{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now().Add(-time.Hour)})
 	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "restart", "14")
 	self := "bot-sessions -C " + shellQuote(dir)
 	want := "bot-sessions restart: #14's worktree " + wt + " is missing; run " + self + " end 14, then " + self + " start 14\n"
@@ -188,7 +202,7 @@ func TestRestartMissingWorktreeHintKeepsDashC(t *testing.T) {
 func TestRestartRefusesInsideWorktree(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, nil, nil, nil)
-	wt, wrapper, _ := runningSession(t, dir, 14, "execute", "feat/x")
+	wt, wrapper, _ := runningSession(t, dir, 14, "build", "feat/x")
 	t.Chdir(wt)
 	code, stdout, stderr := runRestartCode("14")
 	want := "bot-sessions restart: run bot-sessions restart outside " + wt + ", because restarting #14 ends the session there\n"
@@ -225,7 +239,7 @@ func TestRestartRefusesMissingWorktree(t *testing.T) {
 	newStartRepo(t)
 	argvs := fakeReview(t, nil, nil, nil)
 	wt := worktreeOf(t, 14)
-	addRecord(t, sessionRecord{Issue: 14, Mode: "execute", Worktree: wt, Started: time.Now().Add(-time.Hour)})
+	addRecord(t, sessionRecord{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now().Add(-time.Hour)})
 	code, _, stderr := runRestartCode("14")
 	want := "bot-sessions restart: #14's worktree " + wt + " is missing; run bot-sessions end 14, then bot-sessions start 14\n"
 	if code != 1 || stderr != want {

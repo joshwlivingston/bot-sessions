@@ -2,7 +2,7 @@ TOPIC                     KIND      FROM     STATE       FILE
 shared-rules              built-in  default  loaded
 writing-style             built-in  default  loaded
 what-a-person-reads       built-in  default  loaded
-issue-plan-execute        built-in  default  loaded
+issue-plan-build          built-in  default  loaded
 who-does-what             built-in  default  loaded
 issues-plans-prs-commits  built-in  default  loaded
 branch-review             built-in  repo     off         <repo>/.bot-sessions/rules/override/branch-review.md

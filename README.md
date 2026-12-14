@@ -50,23 +50,23 @@ Open a plan session for issue N:
 bot-sessions start N
 ```
 
-The session reads the issue, shows a plan and writes it to `plans/N.draft.md`. It ends the plan with one command, which approves the plan and opens the execute session:
+The session reads the issue, shows a plan and writes it to `plans/N.draft.md`. It ends the plan with one command, which approves the plan and opens the build session:
 
 ```sh
 bot-sessions build N
 ```
 
-`bot-sessions build`, `bot-sessions continue` and `bot-sessions start` save the approved draft as `plans/N.md`. A draft that changed after approval leaves the issue in planning until you run `bot-sessions approve N` again. `bot-sessions approve --all` approves every plan session's plan. `bot-sessions build --all` approves every plan session's plan and opens each execute session.
+`bot-sessions build`, `bot-sessions continue` and `bot-sessions start` save the approved draft as `plans/N.md`. A draft that changed after approval leaves the issue in planning until you run `bot-sessions approve N` again. `bot-sessions approve --all` approves every plan session's plan. `bot-sessions build --all` approves every plan session's plan and opens each build session.
 
-### 5. Execute the plan
+### 5. Build
 
-Run the same command again to open an execute session:
+Run the same command again to open a build session:
 
 ```sh
 bot-sessions start N
 ```
 
-To open an execute session for every plan session whose plan is saved, run `bot-sessions continue --all`. `bot-sessions continue N` does the same for the named issues:
+To open a build session for every plan session whose plan is saved, run `bot-sessions continue --all`. `bot-sessions continue N` does the same for the named issues:
 
 ```sh
 bot-sessions continue --all
@@ -82,7 +82,7 @@ Open a review session on issue N's branch:
 bot-sessions review N
 ```
 
-The command also accepts the pull request's number. It ends a running execute session of the issue and keeps its worktree. When the worktree is gone, it checks out the branch of the open pull request that closes the issue.
+The command also accepts the pull request's number. It ends a running build session of the issue and keeps its worktree. When the worktree is gone, it checks out the branch of the open pull request that closes the issue.
 
 roborev reviews the branch against the issue. The review lists each acceptance criterion that the branch leaves unmet, and each change that matches no criterion. The agent fixes each finding in a new commit or declines it with a reason. It asks for a new review after each new commit. The agent then asks you to push the branch, and opens a pull request after you approve it.
 
@@ -112,7 +112,7 @@ To close an issue's session and open a new one in its place, run:
 bot-sessions restart N
 ```
 
-The new session starts a new conversation in the same worktree and mode. The worktree's branch, commits and uncommitted files stay as they are. A session that already stopped, for example after the machine restarted, restarts too. To open the new session in another mode, add `--mode plan` or `--mode execute`. Like `start` and `end`, `restart` accepts several numbers, and a pull request number names the issues that the pull request closes.
+The new session starts a new conversation in the same worktree and mode. The worktree's branch, commits and uncommitted files stay as they are. A session that already stopped, for example after the machine restarted, restarts too. To open the new session in another mode, add `--mode plan` or `--mode build`. Like `start` and `end`, `restart` accepts several numbers, and a pull request number names the issues that the pull request closes.
 
 Run `restart` outside the worktrees that it restarts, because closing a session ends the programs in its tab.
 
