@@ -304,12 +304,12 @@ func unsavedWork(worktree string) (string, error) {
 	if dirty {
 		parts = append(parts, "uncommitted changes")
 	}
-	switch n := unpushed; n {
+	switch unpushed {
 	case 0:
 	case 1:
 		parts = append(parts, "1 unpushed commit")
 	default:
-		parts = append(parts, fmt.Sprintf("%d unpushed commits", n))
+		parts = append(parts, fmt.Sprintf("%d unpushed commits", unpushed))
 	}
 	return strings.Join(parts, " and "), nil
 }
