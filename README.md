@@ -94,7 +94,7 @@ Review the pull request that closes issue N, then squash-merge it. Merging close
 bot-sessions merge N
 ```
 
-The command also accepts the pull request's number. It refuses a pull request until a branch review of its head commit is closed.
+The command also accepts the pull request's number. It refuses a pull request until the review that `bot-sessions review N` starts on its head commit is closed.
 
 ### 8. Clean up
 
