@@ -39,15 +39,18 @@ func TestRoot(t *testing.T) {
 }
 
 func TestCommonDir(t *testing.T) {
-	dir := t.TempDir()
-	mustGit(t, dir, "init", "-q")
+	dir := commitRepo(t)
 	sub := filepath.Join(dir, "sub")
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	linked := filepath.Join(t.TempDir(), "linked")
+	mustGit(t, dir, "worktree", "add", "-q", "--detach", linked)
 	want := filepath.Join(dir, ".git")
-	if got, err := CommonDir(sub); err != nil || !samePath(got, want) {
-		t.Errorf("CommonDir(%s) = %q, %v, want %q", sub, got, err, want)
+	for _, in := range []string{sub, linked} {
+		if got, err := CommonDir(in); err != nil || !samePath(got, want) {
+			t.Errorf("CommonDir(%s) = %q, %v, want %q", in, got, err, want)
+		}
 	}
 	outside := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
