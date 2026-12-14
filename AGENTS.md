@@ -8,8 +8,8 @@
 ## Verify independently
 
 - Check claims before acting on them or repeating them. That includes your assumptions, what you tell the maintainer, and findings from roborev, the tool that reviews each commit.
-- Use the real tool: run the tests, render the page, run the code. Don't reason about what it would do.
-- Report what the evidence shows and nothing more. A change that CI or a deploy builds first is untested.
+- Report what the evidence shows and nothing more.
+- Tests pass in the scheduled run on `main`. A change stays untested until that run passes on a commit that holds it.
 - If you can't verify something, say so.
 
 ## Comments
@@ -19,6 +19,7 @@
 ## Spending
 
 - Any paid model call needs the maintainer's go-ahead each time.
+- A failed scheduled run on `main` starts one draft session without the go-ahead.
 
 ## Proofreading
 

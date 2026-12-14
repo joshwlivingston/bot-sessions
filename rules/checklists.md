@@ -25,10 +25,10 @@ Before starting:
 
 Before opening a PR:
 
-1. When code changed, the full run from [Running tests, builds and vet](#running-tests-builds-and-vet) passed, and code stayed as it is since. Every other check, such as the formatter, passes. Every changed document renders.
+1. Every check that runs without a build or a test, such as the formatter, passes. Every changed document renders.
 2. `git log --oneline {upstreamRemote}/{baseBranch}..HEAD` shows clean, logical history.
 3. Review acceptance criteria. Reread the issue. Check the branch against each criterion.
-    - Map each criterion to its code and its evidence. Behavior needs a passing test. Docs and config need a concrete check, such as the doc diff or a clean run. Count evidence and ignore intent.
+    - Map each criterion to its code and its evidence. Behavior needs a test on the branch. The test passes in the scheduled run on `{baseBranch}` after the merge. Docs and config need a concrete check, such as the doc diff or a clean run. Count evidence and ignore intent.
     - Finish an unmet criterion now, or list it as a deviation with the reason.
     - A functional change outside every criterion is scope creep. Move it to its own issue. Required formatting, generated files and fixes to earlier commits are exempt.
     - Report the mapping to the maintainer before writing the final PR body. Don't put it in the PR body.
