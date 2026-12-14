@@ -11,7 +11,7 @@ A session is ready when it has finished its step's work and ended its turn witho
 
 A session stays ready until it gets another message. wait sends no notifications.
 
-wait exits 0 when the sessions are ready. It exits 1 on a usage error, a session without a record, a timeout, Ctrl+C, or a session that ended before it became ready.
+wait exits 0 when the sessions are ready. It exits 1 on a usage error, a named session that isn't running, a timeout, Ctrl+C, or a session that ended before it became ready.
 
 Usage:
   bot-sessions wait [--all] [--timeout DURATION] [N|draft-K]...

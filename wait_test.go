@@ -34,15 +34,15 @@ func runWaitArgs(args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-// readyLater marks the session of issue n ready after a short delay.
-func readyLater(t *testing.T, n int, after time.Duration) {
+// changeLater applies change to the session of issue n after a short delay.
+func changeLater(t *testing.T, n int, after time.Duration, change func(*sessionRecord)) {
 	t.Helper()
 	go func() {
 		time.Sleep(after)
 		err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 			for i := range records {
 				if records[i].Issue == n {
-					records[i].Ready = true
+					change(&records[i])
 				}
 			}
 			return records, nil
@@ -51,6 +51,17 @@ func readyLater(t *testing.T, n int, after time.Duration) {
 			t.Error(err)
 		}
 	}()
+}
+
+func readyLater(t *testing.T, n int, after time.Duration) {
+	t.Helper()
+	changeLater(t, n, after, func(r *sessionRecord) { r.Ready = true })
+}
+
+// endLater makes the session of issue n stop running after a short delay.
+func endLater(t *testing.T, n int, after time.Duration) {
+	t.Helper()
+	changeLater(t, n, after, func(r *sessionRecord) { r.Started = time.Now().Add(-time.Hour) })
 }
 
 func checkWait(t *testing.T, args []string, wantCode int, wantStdout, wantStderr string) {
@@ -110,12 +121,12 @@ func TestWaitFailures(t *testing.T) {
 			"bot-sessions wait: draft-3 has no recorded session\n"},
 		{"no records", nil, nil,
 			"bot-sessions wait: no sessions are recorded\n"},
+		{"stopped issue", []sessionRecord{{Issue: 75, Mode: "plan"}, {Issue: 76, Mode: "build", Started: ended}}, []string{"75", "76"},
+			"bot-sessions wait: #76 has no running session\n"},
+		{"stopped draft", []sessionRecord{{Mode: "draft", Started: ended, Worktree: filepath.Join(t.TempDir(), "draft-1")}}, []string{"draft-1"},
+			"bot-sessions wait: draft-1 has no running session\n"},
 		{"timeout", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"--timeout", "50ms", "75"},
 			"bot-sessions wait: timed out after 50ms\n"},
-		{"every session ended", []sessionRecord{{Issue: 75, Mode: "plan", Started: ended}, {Issue: 76, Mode: "plan", Started: ended}}, []string{"75", "76"},
-			"bot-sessions wait: every session ended before it became ready\n"},
-		{"one session ended with --all", []sessionRecord{{Issue: 75, Mode: "plan"}, {Issue: 76, Mode: "build", Started: ended}}, []string{"--all", "75", "76"},
-			"bot-sessions wait: #76 build session ended before it became ready\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			waitRecords(t, tc.records...)
@@ -124,9 +135,28 @@ func TestWaitFailures(t *testing.T) {
 	}
 }
 
+func TestWaitReturnsForStoppedReadySession(t *testing.T) {
+	waitRecords(t, sessionRecord{Issue: 75, Mode: "plan", Ready: true, Started: time.Now().Add(-time.Hour)})
+	checkWait(t, []string{"75"}, 0, "#75 plan session is ready\n", "")
+}
+
+func TestWaitFailsWhenEverySessionEnds(t *testing.T) {
+	waitRecords(t, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "plan"})
+	endLater(t, 75, 20*time.Millisecond)
+	endLater(t, 76, 50*time.Millisecond)
+	checkWait(t, []string{"75", "76", "--timeout", "10s"}, 1, "", "bot-sessions wait: every session ended before it became ready\n")
+}
+
+func TestWaitAllFailsWhenOneSessionEnds(t *testing.T) {
+	waitRecords(t, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "build"})
+	endLater(t, 76, 50*time.Millisecond)
+	checkWait(t, []string{"--all", "75", "76", "--timeout", "10s"}, 1, "", "bot-sessions wait: #76 build session ended before it became ready\n")
+}
+
 func TestWaitKeepsWaitingWhileOneSessionRuns(t *testing.T) {
-	waitRecords(t, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "build", Started: time.Now().Add(-time.Hour)})
-	readyLater(t, 75, 50*time.Millisecond)
+	waitRecords(t, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "build"})
+	endLater(t, 76, 20*time.Millisecond)
+	readyLater(t, 75, 150*time.Millisecond)
 	checkWait(t, []string{"75", "76", "--timeout", "10s"}, 0, "#75 plan session is ready\n", "")
 }
 

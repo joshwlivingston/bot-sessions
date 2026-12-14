@@ -37,7 +37,7 @@ A session is ready when it has finished its step's work and ended its turn witho
 
 A session stays ready until it gets another message. wait sends no notifications.
 
-wait exits 0 when the sessions are ready. It exits 1 on a usage error, a session without a record, a timeout, Ctrl+C, or a session that ended before it became ready.`,
+wait exits 0 when the sessions are ready. It exits 1 on a usage error, a named session that isn't running, a timeout, Ctrl+C, or a session that ended before it became ready.`,
 		Annotations: map[string]string{usageExitAnnotation: "1"},
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return runWait(opts, args, stdout, stderr)
@@ -95,11 +95,15 @@ func runWait(opts waitOptions, args []string, stdout, stderr io.Writer) int {
 		i := slices.IndexFunc(records, func(r sessionRecord) bool {
 			return r.known() && (r.label() == a || r.label() == "#"+a)
 		})
+		label := a
+		if !draftLabel.MatchString(a) {
+			label = "#" + a
+		}
 		if i < 0 {
-			if draftLabel.MatchString(a) {
-				return fail("%s has no recorded session", a)
-			}
-			return fail("#%s has no recorded session", a)
+			return fail("%s has no recorded session", label)
+		}
+		if !records[i].Ready && !sessionRunning(records[i]) {
+			return fail("%s has no running session", label)
 		}
 		add(records[i])
 	}
