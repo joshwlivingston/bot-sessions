@@ -34,7 +34,7 @@ Describe the change:
 bot-sessions issue draft "The README skips the install step."
 ```
 
-For a longer description, write it to a file and run `bot-sessions issue draft --file <path>`. A Claude Code session opens in a new tab and drafts the issue. When the message describes issues linked by a blocker or by a parent, the session drafts and files each one. After you approve each issue in the permission prompt, the session files it with `bot-sessions issue create`.
+For a longer description, write it to a file and run `bot-sessions issue draft --file <path>`. A Claude Code session opens in a new tab and drafts the issue. When the message describes issues linked by a blocker or by a parent, the session drafts each one. After you approve each issue in the permission prompt, the session files it with `bot-sessions issue create`.
 
 ### 4. Plan the issue
 
