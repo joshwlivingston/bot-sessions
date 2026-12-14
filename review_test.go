@@ -217,7 +217,7 @@ func TestDashCReviewRefusesUnlistedFolder(t *testing.T) {
 	}
 }
 
-func TestCheckOutsideHandOver(t *testing.T) {
+func TestCheckOutsideSession(t *testing.T) {
 	repo := t.TempDir()
 	wt := filepath.Join(repo, ".claude", "worktrees", "issue-14")
 	if err := os.MkdirAll(wt, 0o755); err != nil {
