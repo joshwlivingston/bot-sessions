@@ -807,6 +807,18 @@ func TestStartAllSkipsRecordedSessions(t *testing.T) {
 	}
 }
 
+func TestDashCStartAllSkipsRecordedSessions(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	setStartAllRepo(t)
+	addRecord(t, sessionRecord{Issue: 12, Mode: "plan", Worktree: worktreeOf(t, 12)})
+	code, stdout, stderr := runFrom(t, t.TempDir(), "-C", dir, "start", "--all")
+	want := "skipping #12: it has a plan session; end it or run bot-sessions -C " + shellQuote(dir) + " prune\n"
+	if code != 0 || !strings.HasPrefix(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+}
+
 func TestStartAllNothingReady(t *testing.T) {
 	newStartRepo(t)
 	argvs := fakeStart(t, "windows")
