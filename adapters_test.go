@@ -69,10 +69,10 @@ func TestAdapters(t *testing.T) {
 }
 
 // adapterViolations lists each exec.Command or exec.CommandContext call in
-// file, at path, that starts git, gh, claude or roborev outside its adapter.
-// A program whose name a variable holds counts too, outside the adapters
-// and the functions in adapterAllowlist, because the variable may hold one
-// of the four.
+// file, at path, that starts a program in adapters outside its adapter. A
+// program whose name a variable holds counts too, outside the adapters and
+// the functions in adapterAllowlist, because the variable may hold one of
+// those programs.
 func adapterViolations(fset *token.FileSet, path string, file *ast.File) []string {
 	dir := filepath.ToSlash(filepath.Dir(path))
 	inAdapter := slices.Contains(slices.Collect(maps.Values(adapters)), dir)
@@ -160,7 +160,7 @@ func TestAdapterViolations(t *testing.T) {
 		{"allowlisted function", "tools.go", `func toolCommand(name string) { exec.Command(name) }`, 0},
 		{"allowlisted name in another file", "internal/foo/foo.go", `func toolCommand(name string) { exec.Command(name) }`, 1},
 		{"call inside internal/gh", "internal/gh/gh.go", `func f(name string) { exec.Command("gh"); exec.Command(name) }`, 0},
-		{"literal program outside the four", "remotes.go", `func f() { exec.Command("ssh", "-G", "x") }`, 0},
+		{"literal program without an adapter", "remotes.go", `func f() { exec.Command("ssh", "-G", "x") }`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fset := token.NewFileSet()
