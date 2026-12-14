@@ -50,7 +50,7 @@ Open a plan session for issue N:
 bot-sessions start N
 ```
 
-The session reads the issue, shows a plan and writes it to `plans/N.draft.md`. It ends the plan with one command, which approves the plan and opens the execute session:
+The session reads the issue, shows a plan and writes it to `plans/N.draft.md`. It ends the plan with one command, which approves the plan and opens the build session:
 
 ```sh
 bot-sessions -C <main worktree> approve N && bot-sessions -C <main worktree> continue N
@@ -58,15 +58,15 @@ bot-sessions -C <main worktree> approve N && bot-sessions -C <main worktree> con
 
 The next `bot-sessions continue` or `bot-sessions start` saves the approved draft as `plans/N.md`. A draft that changed after approval leaves the issue in planning until you run `bot-sessions approve N` again. `bot-sessions approve --all` approves every plan session's plan.
 
-### 5. Execute the plan
+### 5. Build
 
-Run the same command again to open an execute session:
+Run the same command again to open a build session:
 
 ```sh
 bot-sessions start N
 ```
 
-To open an execute session for every plan session whose plan is saved, run `bot-sessions continue --all`. `bot-sessions continue N` does the same for the named issues:
+To open a build session for every plan session whose plan is saved, run `bot-sessions continue --all`. `bot-sessions continue N` does the same for the named issues:
 
 ```sh
 bot-sessions continue --all
@@ -82,7 +82,7 @@ Open a review session on issue N's branch:
 bot-sessions review N
 ```
 
-The command also accepts the pull request's number. It ends a running execute session of the issue and keeps its worktree. When the worktree is gone, it checks out the branch of the open pull request that closes the issue.
+The command also accepts the pull request's number. It ends a running build session of the issue and keeps its worktree. When the worktree is gone, it checks out the branch of the open pull request that closes the issue.
 
 roborev reviews the branch against the issue. The review lists each acceptance criterion that the branch leaves unmet, and each change that matches no criterion. The agent fixes each finding in a new commit or declines it with a reason. It asks for a new review after each new commit. The agent then asks you to push the branch, and opens a pull request after you approve it.
 
