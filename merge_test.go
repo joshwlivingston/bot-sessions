@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
 // setMerge makes fetchMergeTargets return targets, and records each pull
@@ -138,12 +139,12 @@ func TestMergeStopsAtFailedMerge(t *testing.T) {
 // setBranchReviews makes roborev list, run with --branch, print jobs(branch).
 func setBranchReviews(t *testing.T, jobs func(branch string) string) {
 	t.Helper()
-	listReviews = func(_ string, args ...string) ([]byte, error) {
+	listReviews = func(_ string, args ...string) ([]roborev.Job, error) {
 		if len(args) != 2 || args[0] != "--branch" {
 			t.Errorf("roborev list args = %q, want --branch and a branch", args)
-			return []byte("[]"), nil
+			return nil, nil
 		}
-		return []byte(jobs(args[1])), nil
+		return decodeJobs(t, jobs(args[1])), nil
 	}
 }
 
@@ -205,7 +206,7 @@ func TestMergeBranchReviewLookupFails(t *testing.T) {
 			fetchPRHead = func(string, string, int) (gh.Head, error) { return gh.Head{}, errors.New("gh pr view: exit status 1") }
 		}, "PR #20: gh pr view: exit status 1"},
 		{"roborev list", func() {
-			listReviews = func(string, ...string) ([]byte, error) { return nil, errors.New("daemon not running") }
+			listReviews = func(string, ...string) ([]roborev.Job, error) { return nil, errors.New("daemon not running") }
 		}, "PR #20: roborev list: daemon not running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

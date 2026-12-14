@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
 )
 
@@ -117,16 +117,12 @@ func checkBranchReviews(root, remote string, prs []int) (heads map[int]string, p
 			problems = append(problems, fmt.Sprintf("PR #%d: %v", pr, err))
 			continue
 		}
-		out, err := listReviews(root, "--branch", head.Branch)
-		var jobs []reviewJob
-		if err == nil {
-			err = json.Unmarshal(out, &jobs)
-		}
+		jobs, err := listReviews(root, "--branch", head.Branch)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("PR #%d: roborev list: %v", pr, err))
 			continue
 		}
-		var newest *reviewJob
+		var newest *roborev.Job
 		for i, j := range jobs {
 			if j.GitRef == branchReviewRef(head.SHA) && (newest == nil || j.ID > newest.ID) {
 				newest = &jobs[i]

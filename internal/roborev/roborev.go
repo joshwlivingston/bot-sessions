@@ -24,9 +24,19 @@ var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 // program's file.
 var ErrNotInstalled = errors.New("roborev is not installed or not on PATH")
 
+// Job is one roborev job as roborev list --json prints it.
+type Job struct {
+	ID           int    `json:"id"`
+	Status       string `json:"status"`
+	Closed       bool   `json:"closed"`
+	WorktreePath string `json:"worktree_path"`
+	GitRef       string `json:"git_ref"`
+}
+
 // List runs roborev list --json in dir, with args as extra flags, and
-// returns its output. The error quotes roborev's stderr.
-func List(dir string, args ...string) ([]byte, error) {
+// returns the jobs. The error quotes roborev's stderr, or is the JSON
+// decoder's error when the output fails to decode.
+func List(dir string, args ...string) ([]Job, error) {
 	cmd := Command(context.Background(), dir, append([]string{"list", "--json", "--limit", "1000"}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -35,9 +45,13 @@ func List(dir string, args ...string) ([]byte, error) {
 		return nil, ErrNotInstalled
 	}
 	if err != nil {
-		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	return out, err
+	var jobs []Job
+	if err := json.Unmarshal(out, &jobs); err != nil {
+		return nil, err
+	}
+	return jobs, nil
 }
 
 // Wait runs roborev wait in dir until each job in ids finishes or ctx ends.

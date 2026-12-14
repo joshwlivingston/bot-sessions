@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -329,12 +328,8 @@ var waitReviews = func(dir string, ids []int, timeout time.Duration) {
 // worktreeReviews returns the ids of the queued or running roborev jobs
 // whose worktree is worktree.
 func worktreeReviews(root, worktree string) ([]int, error) {
-	out, err := listReviews(root, "--all-branches")
+	jobs, err := listReviews(root, "--all-branches")
 	if err != nil {
-		return nil, err
-	}
-	var jobs []reviewJob
-	if err := json.Unmarshal(out, &jobs); err != nil {
 		return nil, err
 	}
 	var ids []int

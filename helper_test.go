@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
 // TestMain lets tests run the test binary as a helper process, chosen by
@@ -19,7 +21,7 @@ func TestMain(m *testing.M) {
 	case "":
 		// Tests that close sessions would otherwise ask the developer's
 		// roborev daemon for jobs.
-		listReviews = func(string, ...string) ([]byte, error) { return []byte("[]"), nil }
+		listReviews = func(string, ...string) ([]roborev.Job, error) { return nil, nil }
 		// The developer's own rules would change what rules prints.
 		userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
 		machineRulesDir = func() string { return filepath.Join(os.TempDir(), "bot-sessions-tests-lack-a-machine-level") }
