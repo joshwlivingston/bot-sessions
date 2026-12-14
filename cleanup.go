@@ -140,6 +140,43 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 	return true, dropRecord(rec.Worktree)
 }
 
+// handOver ends a running session and keeps its worktree, so another
+// session can open there. The claim makes the session's wrapper leave the
+// worktree alone when Claude Code exits.
+func handOver(rec sessionRecord) error {
+	claimed := false
+	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		for i := range records {
+			r := &records[i]
+			if samePath(r.Worktree, rec.Worktree) && !r.closing() {
+				r.ClosingPID, r.ClosingStarted = os.Getpid(), now()
+				rec = *r
+				claimed = true
+			}
+		}
+		return records, nil
+	})
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return fmt.Errorf("another process is closing the session in %s", rec.Worktree)
+	}
+	if err := endSession(rec); err != nil {
+		release(rec.Worktree)
+		return err
+	}
+	deadline := time.Now().Add(reviewWait)
+	for processAlive(rec.WrapperPID, rec.Started) {
+		if time.Now().After(deadline) {
+			release(rec.Worktree)
+			return fmt.Errorf("the session's wrapper, process %d, still runs %s after it was told to end", rec.WrapperPID, reviewWait)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return dropRecord(rec.Worktree)
+}
+
 // removeLeftover finishes closing a session whose worktree git has already
 // unregistered. Git deletes the worktree's files before it deletes the
 // folder, so only an emptied folder stays when a process holds it open.

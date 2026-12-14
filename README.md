@@ -72,9 +72,21 @@ To open an execute session for every plan session whose plan is saved, run `bot-
 bot-sessions continue --all
 ```
 
-The session follows the plan and commits each step. roborev reviews each commit, and the agent fixes what it finds. The agent then asks you to push the branch, and opens a pull request after you approve it.
+The session follows the plan and commits each step. roborev reviews each commit, and the agent fixes what it finds. The session ends with the command that reviews the branch.
 
-### 6. Merge the pull request
+### 6. Review the branch
+
+Open a review session on issue N's branch:
+
+```sh
+bot-sessions review N
+```
+
+The command also accepts the pull request's number. It ends a running execute session of the issue and keeps its worktree. When the worktree is gone, it checks out the branch of the open pull request that closes the issue.
+
+roborev reviews the branch against the issue. The review lists each acceptance criterion that the branch leaves unmet, and each change that matches no criterion. The agent fixes each finding or declines it with a reason, commits, and asks for a new review until one passes. The agent then asks you to push the branch, and opens a pull request after you approve it.
+
+### 7. Merge the pull request
 
 Review the pull request that closes issue N, then squash-merge it. Merging closes issue N:
 
@@ -84,7 +96,7 @@ bot-sessions merge N
 
 The command also accepts the pull request's number.
 
-### 7. Clean up
+### 8. Clean up
 
 Close the sessions of closed issues and remove their worktrees:
 
