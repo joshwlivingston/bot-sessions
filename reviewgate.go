@@ -42,7 +42,6 @@ type reviewJob struct {
 	Status       string `json:"status"`
 	Closed       bool   `json:"closed"`
 	WorktreePath string `json:"worktree_path"`
-	JobType      string `json:"job_type"`
 	GitRef       string `json:"git_ref"`
 }
 
@@ -150,11 +149,14 @@ func branchGateLine(jobs []reviewJob, head string, dirty bool) string {
 	}
 	switch {
 	case newest == nil:
-		return fmt.Sprintf("HEAD %s lacks a branch review. Run `bot-sessions review-branch`, then `roborev wait --job <id>`, and handle the review as \"Branch review\" in the rules describes.", short)
-	case newest.Status == "failed" || newest.Status == "canceled":
-		return fmt.Sprintf("Branch review job %d of HEAD %s ended with status %s. Run `bot-sessions review-branch` again.", newest.ID, short, newest.Status)
+		return fmt.Sprintf("HEAD %s lacks a branch review. Run `bot-sessions review-branch`, then `roborev wait --job <id>`, and handle the review as \"Branch review\" in the rules describes. If `bot-sessions review-branch` fails, ask the maintainer with a question tool that keeps the turn going, such as `AskUserQuestion`.", short)
+	case newest.Status == "done":
+		return ""
+	case newest.Status == "queued" || newest.Status == "running":
+		// gateReason names the command that waits for it.
+		return fmt.Sprintf("Branch review job %d of HEAD %s is %s.", newest.ID, short, newest.Status)
 	}
-	return ""
+	return fmt.Sprintf("Branch review job %d of HEAD %s ended with status %s. Run `bot-sessions review-branch` again.", newest.ID, short, newest.Status)
 }
 
 // joinReasons joins the reasons that are set, one per line.

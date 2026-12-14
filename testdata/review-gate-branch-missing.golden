@@ -1,2 +1,2 @@
 This review session ends its turn only after the newest branch review of HEAD is done and closed. Keep the turn going and send the maintainer nothing until then.
-- HEAD HEADSHA lacks a branch review. Run `bot-sessions review-branch`, then `roborev wait --job <id>`, and handle the review as "Branch review" in the rules describes.
+- HEAD HEADSHA lacks a branch review. Run `bot-sessions review-branch`, then `roborev wait --job <id>`, and handle the review as "Branch review" in the rules describes. If `bot-sessions review-branch` fails, ask the maintainer with a question tool that keeps the turn going, such as `AskUserQuestion`.

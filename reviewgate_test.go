@@ -145,6 +145,8 @@ func TestBranchGateReason(t *testing.T) {
 		{"no review", []reviewJob{{ID: 2, Status: "done", Closed: true, GitRef: head}}, false, "HEAD abcdef0 lacks a branch review."},
 		{"review of an older commit", []reviewJob{{ID: 2, Status: "done", Closed: true, GitRef: "branch-review:0123"}}, false, "HEAD abcdef0 lacks a branch review."},
 		{"failed review", []reviewJob{{ID: 4, Status: "done", Closed: true, GitRef: ref}, {ID: 5, Status: "failed", Closed: true, GitRef: ref}}, false, "Branch review job 5 of HEAD abcdef0 ended with status failed."},
+		{"running review", []reviewJob{{ID: 6, Status: "running", GitRef: ref}}, false, "Branch review job 6 of HEAD abcdef0 is running."},
+		{"review with another status", []reviewJob{{ID: 7, Status: "skipped", GitRef: ref}}, false, "Branch review job 7 of HEAD abcdef0 ended with status skipped."},
 		{"uncommitted changes", []reviewJob{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, true, "The worktree has uncommitted changes."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
