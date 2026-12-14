@@ -125,7 +125,7 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 		}
 		// start replaces only a plan session in the issue's own worktree.
 		if dir := sessionDir(root, r.Issue); !samePath(r.Worktree, dir) {
-			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run bot-sessions start %d\n", r.Issue, r.Worktree, dir, r.Issue)
+			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run %s\n", r.Issue, r.Worktree, dir, selfCommand("start", strconv.Itoa(r.Issue)))
 			return
 		}
 		candidates = append(candidates, r.Issue)

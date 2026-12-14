@@ -167,7 +167,7 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 	var issues []int
 	for _, n := range ready {
 		if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == n }); i >= 0 {
-			fmt.Fprintf(stdout, "skipping #%d: it has a %s session; end it or run bot-sessions prune\n", n, records[i].Mode)
+			fmt.Fprintf(stdout, "skipping #%d: it has a %s session; end it or run %s\n", n, records[i].Mode, selfCommand("prune"))
 			continue
 		}
 		issues = append(issues, n)
@@ -355,7 +355,11 @@ func checkOutside(plans []sessionRecord) error {
 	}
 	for _, r := range plans {
 		if within(r.Worktree, wd) {
-			return fmt.Errorf("run bot-sessions start outside %s, because starting the execute session for #%d ends the plan session there", r.Worktree, r.Issue)
+			hint, err := selfCommandElsewhere("start")
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("run %s outside %s, because starting the execute session for #%d ends the plan session there", hint, r.Worktree, r.Issue)
 		}
 	}
 	return nil
@@ -424,7 +428,7 @@ const worktreesFolder = ".claude/worktrees"
 func checkWorktreePath(s session, records []sessionRecord) error {
 	for _, r := range records {
 		if samePath(r.Worktree, s.dir) {
-			return fmt.Errorf("issue %d already has a %s session in %s; end it or run bot-sessions prune", r.Issue, r.Mode, s.dir)
+			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.dir, selfCommand("prune"))
 		}
 	}
 	if _, err := os.Lstat(s.dir); !errors.Is(err, fs.ErrNotExist) {
@@ -604,7 +608,7 @@ func saveApproved(root string, n int, stdout io.Writer) error {
 		return err
 	}
 	if current != approved {
-		fmt.Fprintf(stdout, "#%d's plan changed after approval; run bot-sessions approve %d again\n", n, n)
+		fmt.Fprintf(stdout, "#%d's plan changed after approval; run %s again\n", n, selfCommand("approve", strconv.Itoa(n)))
 		return nil
 	}
 	plan := path(planFile(n))

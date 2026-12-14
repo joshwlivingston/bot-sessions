@@ -107,7 +107,7 @@ func approve(issues []int, all bool, stdout io.Writer) error {
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(approvalFile(n))), []byte(hash+"\n"), 0o644); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "approved #%d; next: bot-sessions continue %d\n", n, n)
+		fmt.Fprintf(stdout, "approved #%d; next: %s\n", n, selfCommand("continue", strconv.Itoa(n)))
 	}
 	return nil
 }

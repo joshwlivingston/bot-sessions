@@ -203,6 +203,51 @@ func TestReviewPullRequestWithoutIssues(t *testing.T) {
 	}
 }
 
+func TestDashCReviewRefusesUnlistedFolder(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeReview(t, nil, nil, nil)
+	wt := worktreeOf(t, 14)
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "review", "14")
+	want := "bot-sessions review: " + wt + " exists, but git doesn't list it as a worktree; remove it or run bot-sessions -C " + shellQuote(dir) + " prune\n"
+	if code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+}
+
+func TestCheckOutsideHandOver(t *testing.T) {
+	repo := t.TempDir()
+	wt := filepath.Join(repo, ".claude", "worktrees", "issue-14")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	t.Cleanup(func() { callerDir, callerDirs = "", nil })
+	r := sessionRecord{Issue: 14, Mode: "execute", Worktree: wt}
+	const tail = " outside " + "WT" + ", because reviewing #14 ends the execute session there"
+	for _, tc := range []struct {
+		name, caller string
+		dirs         []string
+		want         string
+	}{
+		{"outside the worktree", t.TempDir(), nil, ""},
+		{"inside the worktree", wt, nil, "run bot-sessions review" + tail},
+		{"inside the worktree with a relative -C", wt, []string{"../../.."}, "run bot-sessions -C " + shellQuote(repo) + " review" + tail},
+	} {
+		callerDir, callerDirs = tc.caller, tc.dirs
+		err := checkOutsideHandOver(r)
+		got := ""
+		if err != nil {
+			got = err.Error()
+		}
+		if want := strings.ReplaceAll(tc.want, "WT", wt); got != want {
+			t.Errorf("%s: error = %q, want %q", tc.name, got, want)
+		}
+	}
+}
+
 func TestReviewRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

@@ -103,6 +103,16 @@ func TestStartRefusesTakenWorktreePath(t *testing.T) {
 			t.Errorf("commands = %q, want none", *argvs)
 		}
 	})
+	t.Run("recorded with -C", func(t *testing.T) {
+		dir := newStartRepo(t)
+		wt := worktreeOf(t, 14)
+		addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt})
+		fakeStart(t, "windows")
+		code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "start", "14")
+		if want := "bot-sessions start: issue 14 already has a plan session in " + wt + "; end it or run bot-sessions -C " + shellQuote(dir) + " prune\n"; code != 1 || stderr != want {
+			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+		}
+	})
 }
 
 func TestStartExecuteClosesPlanSession(t *testing.T) {
@@ -185,7 +195,10 @@ func TestStartKeepsPlanSession(t *testing.T) {
 		}, "bot-sessions start: run bot-sessions start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
 		{"inside the plan worktree with -C", []string{"-C", "<dir>", "start", "14"}, func(t *testing.T, dir, wt string) {
 			t.Chdir(wt)
-		}, "bot-sessions start: run bot-sessions start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
+		}, "bot-sessions start: run bot-sessions -C <dir> start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
+		{"inside the plan worktree with a relative -C", []string{"-C", "../../..", "start", "14"}, func(t *testing.T, dir, wt string) {
+			t.Chdir(wt)
+		}, "bot-sessions start: run bot-sessions -C <root> start outside <wt>, because starting the execute session for #14 ends the plan session there\n"},
 		{"another program in the worktree", []string{"14"}, func(t *testing.T, dir, wt string) {
 			if runtime.GOOS != "windows" {
 				t.Skip("git removes a worktree that a process works in outside Windows")
@@ -208,14 +221,18 @@ func TestStartKeepsPlanSession(t *testing.T) {
 
 			args := slices.Clone(tt.args)
 			if args[0] == "-C" {
-				args[1] = dir
+				if args[1] == "<dir>" {
+					args[1] = dir
+				}
 			} else {
 				args = append([]string{"start"}, args...)
 			}
 			var stdout, errOut bytes.Buffer
 			code := run(args, &stdout, &errOut)
 			stderr := errOut.String()
-			if want := strings.ReplaceAll(tt.wantErr, "<wt>", wt); code != 1 || !strings.HasPrefix(stderr, want) {
+			root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
+			want := strings.NewReplacer("<root>", shellQuote(root), "<wt>", wt, "<dir>", shellQuote(dir)).Replace(tt.wantErr)
+			if code != 1 || !strings.HasPrefix(stderr, want) {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 			}
 			if !processAlive(planWrapper, time.Time{}) {

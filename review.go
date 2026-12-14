@@ -161,7 +161,7 @@ func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout
 		return err
 	}
 	if !registered {
-		return fmt.Errorf("%s exists, but git doesn't list it as a worktree; remove it or run bot-sessions prune", dir)
+		return fmt.Errorf("%s exists, but git doesn't list it as a worktree; remove it or run %s", dir, selfCommand("prune"))
 	}
 	branch, err := gitOutput(dir, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
@@ -209,7 +209,11 @@ func checkOutsideHandOver(r sessionRecord) error {
 		}
 	}
 	if within(r.Worktree, wd) {
-		return fmt.Errorf("run bot-sessions review outside %s, because reviewing #%d ends the execute session there", r.Worktree, r.Issue)
+		hint, err := selfCommandElsewhere("review")
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("run %s outside %s, because reviewing #%d ends the execute session there", hint, r.Worktree, r.Issue)
 	}
 	return nil
 }

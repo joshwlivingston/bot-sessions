@@ -100,6 +100,49 @@ func init() {
 // callerDir is the folder bot-sessions started in, before any -C option.
 var callerDir string
 
+// callerDirs holds the -C values as typed, so that a printed command runs
+// from the same folder as the command that printed it.
+var callerDirs []string
+
+// selfCommand returns the bot-sessions command line that runs args with the
+// same -C options as this run.
+func selfCommand(args ...string) string {
+	words := []string{"bot-sessions"}
+	for _, d := range callerDirs {
+		words = append(words, "-C", shellQuote(d))
+	}
+	return strings.Join(append(words, args...), " ")
+}
+
+// selfCommandElsewhere returns the bot-sessions command line that runs args
+// in this run's folder, for a hint that tells the caller to change folders
+// first. A relative -C value would resolve against the new folder, so the
+// line names the folder that the -C options led to.
+func selfCommandElsewhere(args ...string) (string, error) {
+	if len(callerDirs) == 0 {
+		return selfCommand(args...), nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(append([]string{"bot-sessions", "-C", shellQuote(wd)}, args...), " "), nil
+}
+
+// shellQuote wraps s in double quotes when a shell would split it or read a
+// character specially. Double quotes work the same in PowerShell, cmd and
+// POSIX shells for a path with spaces. They leave $, backticks and % to the
+// shell, which folder names rarely contain.
+func shellQuote(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\n'\"$&|;<>()`*?[]{}#~!%^,=@") {
+		return s
+	}
+	// A backslash before the closing quote would escape it, as in
+	// "C:\My dir\". Doubling the trailing backslashes keeps the quote.
+	trimmed := strings.TrimRight(s, `\`)
+	return `"` + trimmed + strings.Repeat(`\\`, len(s)-len(trimmed)) + `"`
+}
+
 // cutDirs removes the -C DIR pairs that come before the command.
 func cutDirs(args []string) (dirs, rest []string) {
 	for len(args) > 1 && args[0] == "-C" {
@@ -159,6 +202,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	callerDir = wd
 	defer func() { callerDir = "" }()
 	dirs, args := cutDirs(args)
+	callerDirs = dirs
+	defer func() { callerDirs = nil }()
 	if len(dirs) > 0 {
 		if err := enterDir(dirs); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
