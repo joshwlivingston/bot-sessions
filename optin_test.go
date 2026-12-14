@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -140,11 +141,37 @@ func optInCommands() []string {
 	return commands
 }
 
-func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("bash is not installed")
+// hookBash finds the shell that Claude Code runs hooks with. On Windows that is
+// Git Bash, because the bash.exe in system32 starts WSL instead. The search
+// climbs from git.exe because Git for Windows puts git.exe in cmd or in
+// mingw64/bin, one or two folders below bin/bash.exe.
+func hookBash(t *testing.T) string {
+	if runtime.GOOS != "windows" {
+		bash, err := exec.LookPath("bash")
+		if err != nil {
+			t.Skip("bash is not installed")
+		}
+		return bash
 	}
+	if bash := os.Getenv("CLAUDE_CODE_GIT_BASH_PATH"); bash != "" {
+		return bash
+	}
+	if git, err := exec.LookPath("git"); err == nil {
+		dir := filepath.Dir(git)
+		for range 3 {
+			bash := filepath.Join(dir, "bin", "bash.exe")
+			if _, err := os.Stat(bash); err == nil {
+				return bash
+			}
+			dir = filepath.Dir(dir)
+		}
+	}
+	t.Skip("Git Bash is not installed; Claude Code runs hooks with it on Windows")
+	return ""
+}
+
+func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
+	bash := hookBash(t)
 	stubs := t.TempDir()
 	writeFile(t, filepath.Join(stubs, "bot-sessions"), "#!/bin/sh\necho \"ran $*\"\n")
 	os.Chmod(filepath.Join(stubs, "bot-sessions"), 0o755)
