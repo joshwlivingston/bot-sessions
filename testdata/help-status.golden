@@ -1,4 +1,4 @@
-show which open issues are executing, ready or blocked
+show which open issues are building, ready or blocked
 
 Usage:
   bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [N...]

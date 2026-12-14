@@ -17,7 +17,7 @@ Available Commands:
   rules         print one topic of the shared rules, filled in for the current repository
   sessions      show each session that start opened, its issue's state and its process
   start         open a plan or build session for each issue, or for the issues a pull request closes
-  status        show which open issues are executing, ready or blocked
+  status        show which open issues are building, ready or blocked
 
 Flags:
   -C DIR          run as if bot-sessions started in DIR
