@@ -2,6 +2,12 @@ package main
 
 import (
 	"embed"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -113,4 +119,82 @@ func renderRules(rules string, p rulesParams) string {
 // prints the same bytes as any other checkout.
 func normalizeRules(rules string) string {
 	return strings.TrimRight(strings.ReplaceAll(rules, "\r\n", "\n"), "\n")
+}
+
+// ruleLevel is one place that can override built-in topics and add topics
+// of its own. Its folder holds override/<topic>.md and added/<name>.md.
+type ruleLevel struct {
+	name string
+	dir  string
+}
+
+// userRulesDir is the user level's folder. Tests replace it.
+var userRulesDir = func() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "bot-sessions", "rules"), nil
+}
+
+// machineRulesDir is the machine level's folder. Tests replace it.
+var machineRulesDir = func() string {
+	if runtime.GOOS == "windows" {
+		// An empty ProgramData would make the path relative to the
+		// working folder.
+		base := os.Getenv("ProgramData")
+		if base == "" {
+			base = `C:\ProgramData`
+		}
+		return filepath.Join(base, "bot-sessions", "rules")
+	}
+	return "/etc/bot-sessions/rules"
+}
+
+// ruleLevels returns the levels for the repository at root, from the one
+// that wins to the one that loses. A user whose config folder is unknown
+// has no user level.
+func ruleLevels(root string) []ruleLevel {
+	levels := []ruleLevel{{"repo", filepath.Join(filepath.FromSlash(root), ".bot-sessions", "rules")}}
+	if dir, err := userRulesDir(); err == nil {
+		levels = append(levels, ruleLevel{"user", dir})
+	}
+	return append(levels, ruleLevel{"machine", machineRulesDir()})
+}
+
+// builtInLevel names the source of a topic that no level overrides.
+const builtInLevel = "built-in"
+
+// ruleSource names where a topic's text comes from: a level and its file,
+// or builtInLevel without a file.
+type ruleSource struct {
+	level string
+	path  string
+}
+
+// resolveTopic returns topic's text before rendering, from the first level
+// whose override folder holds the topic, or else the built-in default. It
+// only reads files. A missing file or folder counts as no override.
+func resolveTopic(root, topic string) (string, ruleSource, error) {
+	for _, l := range ruleLevels(root) {
+		path := filepath.Join(l.dir, "override", topic+".md")
+		data, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", ruleSource{}, err
+		}
+		return stripExportHeader(string(data)), ruleSource{l.name, path}, nil
+	}
+	text, _ := ruleTopic(topic)
+	return text, ruleSource{level: builtInLevel}, nil
+}
+
+// exportHeaderLine matches the first line that rules export writes.
+var exportHeaderLine = regexp.MustCompile(`\A<!-- bot-sessions rules export: [\w.-]+ sha256:[0-9a-f]{64} -->(\r?\n|\z)`)
+
+// stripExportHeader removes the export header from text's first line.
+func stripExportHeader(text string) string {
+	return exportHeaderLine.ReplaceAllString(text, "")
 }

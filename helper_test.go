@@ -2,10 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -18,6 +20,9 @@ func TestMain(m *testing.M) {
 		// Tests that close sessions would otherwise ask the developer's
 		// roborev daemon for jobs.
 		listReviews = func(string, ...string) ([]byte, error) { return []byte("[]"), nil }
+		// The developer's own rules would change what rules prints.
+		userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
+		machineRulesDir = func() string { return filepath.Join(os.TempDir(), "bot-sessions-tests-lack-a-machine-level") }
 		os.Exit(m.Run())
 	case "sleep":
 		time.Sleep(time.Minute)

@@ -2,6 +2,10 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -139,6 +143,106 @@ func TestRulesRejectsUnknownTopic(t *testing.T) {
 		code, out, errOut := runRulesCmd(t, tt.args...)
 		if code != 2 || out != "" || !strings.HasPrefix(errOut, tt.wantErr) {
 			t.Errorf("rules %q: exit code = %d, stdout = %q, stderr = %q; want 2 and %q", tt.args, code, out, errOut, tt.wantErr)
+		}
+	}
+}
+
+// isolateRuleLevels points the user and machine levels at folders that
+// don't exist yet, and returns them.
+func isolateRuleLevels(t *testing.T) (user, machine string) {
+	t.Helper()
+	base := t.TempDir()
+	user, machine = filepath.Join(base, "user"), filepath.Join(base, "machine")
+	oldUser, oldMachine := userRulesDir, machineRulesDir
+	t.Cleanup(func() { userRulesDir, machineRulesDir = oldUser, oldMachine })
+	userRulesDir = func() (string, error) { return user, nil }
+	machineRulesDir = func() string { return machine }
+	return user, machine
+}
+
+// writeRule writes text to dir/kind/name.md, where kind is override or
+// added.
+func writeRule(t *testing.T, dir, kind, name, text string) string {
+	t.Helper()
+	path := filepath.Join(dir, kind, name+".md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, text)
+	return path
+}
+
+// newRulesRepo creates a repository with origin o/r and returns its rules
+// folder with the user and machine folders.
+func newRulesRepo(t *testing.T) (repo, user, machine string) {
+	t.Helper()
+	dir := newRepo(t)
+	git(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+	user, machine = isolateRuleLevels(t)
+	return filepath.Join(dir, ".bot-sessions", "rules"), user, machine
+}
+
+func TestRulesOverrideLevels(t *testing.T) {
+	repo, user, machine := newRulesRepo(t)
+	builtIn, _ := ruleTopic("tests")
+	for _, step := range []struct {
+		dir, want string
+	}{
+		{"", normalizeRules(builtIn) + "\n"},
+		{machine, "# Machine tests for {upstreamRepo}\n"},
+		{user, "# User tests\n"},
+		{repo, "# Repo tests\n"},
+	} {
+		if step.dir != "" {
+			writeRule(t, step.dir, "override", "tests", step.want)
+		}
+		want := strings.ReplaceAll(step.want, "{upstreamRepo}", "o/r")
+		code, out, errOut := runRulesCmd(t, "tests")
+		if code != 0 || out != want {
+			t.Errorf("after writing to %q: exit code = %d, stdout = %q, stderr = %q; want 0 and %q", step.dir, code, out, errOut, want)
+		}
+	}
+}
+
+func TestRulesEmptyOverrideTurnsTopicOff(t *testing.T) {
+	repo, _, machine := newRulesRepo(t)
+	writeRule(t, repo, "override", "tests", "")
+	writeRule(t, machine, "override", "checklists", " \r\n\n")
+	for _, topic := range []string{"tests", "checklists"} {
+		if code, out, errOut := runRulesCmd(t, topic); code != 0 || out != "" {
+			t.Errorf("rules %s: exit code = %d, stdout = %q, stderr = %q; want 0 and nothing", topic, code, out, errOut)
+		}
+	}
+	if code, out, _ := runRulesCmd(t, "branch-review"); code != 0 || !strings.HasPrefix(out, "## Branch review") {
+		t.Errorf("rules branch-review: exit code = %d, stdout starts %q; want 0 and the built-in topic", code, out[:min(len(out), 40)])
+	}
+}
+
+func TestRulesLeavesOutExportHeader(t *testing.T) {
+	repo, _, _ := newRulesRepo(t)
+	header := "<!-- bot-sessions rules export: tests sha256:" + strings.Repeat("ab", 32) + " -->"
+	for _, tt := range []struct{ text, want string }{
+		{header + "\n# Tests\n", "# Tests\n"},
+		{header + "\r\n# Tests\r\n", "# Tests\n"},
+		{header, ""},
+		{"<!-- a note -->\n# Tests\n", "<!-- a note -->\n# Tests\n"},
+		{"# Tests\n" + header + "\n", "# Tests\n" + header + "\n"},
+	} {
+		writeRule(t, repo, "override", "tests", tt.text)
+		if code, out, _ := runRulesCmd(t, "tests"); code != 0 || out != tt.want {
+			t.Errorf("override %q: exit code = %d, stdout = %q; want 0 and %q", tt.text, code, out, tt.want)
+		}
+	}
+}
+
+func TestRulesCreatesNoLevelFolders(t *testing.T) {
+	repo, user, machine := newRulesRepo(t)
+	if code, _, errOut := runRulesCmd(t, "tests"); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+	}
+	for _, dir := range []string{filepath.Dir(repo), user, machine} {
+		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: err = %v, want it missing", dir, err)
 		}
 	}
 }
