@@ -62,6 +62,7 @@ func TestDoctorOptIn(t *testing.T) {
 		{"missing", "", "warn opt-in: .claude/settings.json in <repo> lacks the hooks that give every Claude session the rules and the guard\n     -> bot-sessions opt-in\n"},
 		{"foreign hooks only", `{"hooks": {}}`, "warn opt-in: .claude/settings.json in <repo> lacks the hooks that give every Claude session the rules and the guard\n     -> bot-sessions opt-in\n"},
 		{"outdated", outdated, "warn opt-in: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions opt-in\n"},
+		{"without added topics", oldRepoSettings(true, builtInRulesCalls()...), "warn opt-in: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions opt-in\n"},
 		{"broken", `{"hooks": [`, "warn opt-in: .claude/settings.json: unexpected EOF; fix the file in <repo>\n"},
 		{"current", string(indentJSON(optInSettings())), "ok   opt-in: .claude/settings.json in <repo> is current\n"},
 	}

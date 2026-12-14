@@ -1,0 +1,12 @@
+print the Nth added topic, filled in for the current repository
+
+Each level can add topics of its own as added/NAME.md. Added topics load after the built-in topics, sorted by name. A topic replaces one with the same name at a lower level, and an empty file hides that name. Sessions run this command for N from 1 to 10. A slot past the last added topic prints nothing, and topics past the 10th stay unloaded.
+
+Usage:
+  bot-sessions rules added N
+
+Flags:
+  -h, --help   help for added
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

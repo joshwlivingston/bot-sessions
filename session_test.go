@@ -333,23 +333,42 @@ func TestSessionsRunGuardAndRules(t *testing.T) {
 }
 
 // checkSessionRules checks that s holds one SessionStart group without a
-// matcher, with one handler per topic of the shared rules.
+// matcher, with one handler per rules call.
 func checkSessionRules(t *testing.T, s sessionHooks) {
 	t.Helper()
+	checkSessionRulesCalls(t, s, rulesCalls())
+}
+
+// checkSessionRulesCalls checks that s holds one SessionStart group without
+// a matcher, with one handler for each of calls.
+func checkSessionRulesCalls(t *testing.T, s sessionHooks, calls []string) {
+	t.Helper()
 	g := s.Hooks["SessionStart"]
-	if len(g) != 1 || g[0].Matcher != "" || len(g[0].Hooks) != len(ruleTopics) {
-		t.Fatalf("SessionStart hooks = %+v, want one group with %d handlers", g, len(ruleTopics))
+	if len(g) != 1 || g[0].Matcher != "" || len(g[0].Hooks) != len(calls) {
+		t.Fatalf("SessionStart hooks = %+v, want one group with %d handlers", g, len(calls))
 	}
 	for i, h := range g[0].Hooks {
-		if want := sessionProgram + " rules " + ruleTopics[i]; h.Command != want || h.Shell != "bash" {
+		if want := sessionProgram + " " + calls[i]; h.Command != want || h.Shell != "bash" {
 			t.Errorf("SessionStart handler %d = %+v, want %q in bash", i+1, h, want)
 		}
 	}
 }
 
+// builtInRulesCalls lists the rules calls for the built-in topics, which
+// opt-in wrote before added topics existed.
+func builtInRulesCalls() []string {
+	return rulesCalls()[:len(ruleTopics)]
+}
+
+// slotRulesCalls lists the rules calls for added topics.
+func slotRulesCalls() []string {
+	return rulesCalls()[len(ruleTopics):]
+}
+
 // oldRepoSettings is a .claude/settings.json that an older bot-sessions
-// wrote. It runs guard when guard is true, and rules for each topic in topics.
-func oldRepoSettings(guard bool, topics ...string) string {
+// wrote. It runs guard when guard is true, and each of calls, such as
+// "rules tests".
+func oldRepoSettings(guard bool, calls ...string) string {
 	handler := func(command string) []any {
 		return []any{map[string]any{"type": "command", "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions " + command + "; fi", "shell": "bash"}}
 	}
@@ -359,8 +378,8 @@ func oldRepoSettings(guard bool, topics ...string) string {
 		hooks["PreSkillShellCommand"] = []any{map[string]any{"matcher": "Bash|PowerShell", "hooks": handler("guard")}}
 	}
 	var rules []any
-	for _, topic := range topics {
-		rules = append(rules, handler("rules "+topic)...)
+	for _, call := range calls {
+		rules = append(rules, handler(call)...)
 	}
 	if rules != nil {
 		hooks["SessionStart"] = []any{map[string]any{"hooks": rules}}
@@ -420,7 +439,7 @@ func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
 }
 
 func TestSessionSkipsRulesWhenRepositoryRunsThem(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(false, ruleTopics...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(false, rulesCalls()...)))
 	if s.Hooks["SessionStart"] != nil {
 		t.Errorf("SessionStart hooks = %+v, want the repository's rules hooks only", s.Hooks["SessionStart"])
 	}
@@ -429,13 +448,19 @@ func TestSessionSkipsRulesWhenRepositoryRunsThem(t *testing.T) {
 	}
 }
 
-func TestSessionKeepsRulesWhenRepositoryLacksAPart(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, ruleTopics[:len(ruleTopics)-1]...)))
-	checkSessionRules(t, s)
+func TestSessionAddsSlotsWhenRepositoryRunsOnlyBuiltInTopics(t *testing.T) {
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, builtInRulesCalls()...)))
+	checkSessionRulesCalls(t, s, slotRulesCalls())
+}
+
+func TestSessionAddsOnlyTheRulesCallsRepositoryLacks(t *testing.T) {
+	builtIn := builtInRulesCalls()
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, builtIn[:len(builtIn)-1]...)))
+	checkSessionRulesCalls(t, s, append([]string{builtIn[len(builtIn)-1]}, slotRulesCalls()...))
 }
 
 func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", "", oldRepoSettings(true, ruleTopics...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", "", oldRepoSettings(true, rulesCalls()...)))
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
 	}
@@ -443,7 +468,7 @@ func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
 }
 
 func TestSessionWithAnotherBuildOnThePathKeepsGuardAndSkipsRules(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", "C:/old/bot-sessions.exe", oldRepoSettings(true, ruleTopics...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "execute", "C:/old/bot-sessions.exe", oldRepoSettings(true, rulesCalls()...)))
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
 	}
@@ -466,14 +491,14 @@ func TestSessionKeepsGuardWhenRepositoryGuardHasAnIfFilter(t *testing.T) {
 }
 
 func TestPlanSessionAddsNoSettingsWhenRepositoryRunsEveryHook(t *testing.T) {
-	got := sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, ruleTopics...))
+	got := sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, rulesCalls()...))
 	if want := []string{"--name", "x", "execute 14"}; !slices.Equal(got, want) {
 		t.Errorf("args = %q, want %q", got, want)
 	}
 }
 
 func TestSessionSettingsHoldOnlyHooks(t *testing.T) {
-	got := sessionSettings("x guard", "x", "x review-gate")
+	got := sessionSettings("x guard", []string{"x rules tests"}, "x review-gate")
 	var settings map[string]map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(got), &settings); err != nil {
 		t.Fatal(err)
@@ -594,7 +619,7 @@ func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	// own timeout panics past it.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", sessionSettings(markCommand("guard"), "", markCommand("gate")))
+	cmd := exec.CommandContext(ctx, "claude", "-p", "Reply with ok.", "--model", "haiku", "--settings", sessionSettings(markCommand("guard"), nil, markCommand("gate")))
 	cmd.Dir = repo
 	// An npm shim's node child can outlive the kill and hold the pipes open.
 	cmd.WaitDelay = 10 * time.Second
