@@ -19,8 +19,8 @@ var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 }
 
 // ErrNotInstalled replaces exec.ErrNotFound, whose text names only the
-// program's file, in Root, WorktreePaths and sessionsDir. Output and Run
-// return exec's error unchanged.
+// program's file, in errors that bot-sessions prints. Output and Run return
+// exec's error unchanged.
 var ErrNotInstalled = errors.New("git is not installed or not on PATH")
 
 // Output runs git in dir and returns its output, trimmed. The error leaves
