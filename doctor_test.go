@@ -59,8 +59,8 @@ func withoutRepo(t *testing.T, out string) string {
 func TestDoctorOptIn(t *testing.T) {
 	outdated := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "bot-sessions guard"}]}]}}`
 	tests := []struct{ name, settings, want string }{
-		{"missing", "", "warn opt-in: .claude/settings.json in <repo> lacks the hooks that give every Claude session the rules and the guard\n     -> bot-sessions opt-in\n"},
-		{"foreign hooks only", `{"hooks": {}}`, "warn opt-in: .claude/settings.json in <repo> lacks the hooks that give every Claude session the rules and the guard\n     -> bot-sessions opt-in\n"},
+		{"missing", "", "warn opt-in: bot-sessions hooks not found in .claude/settings.json in <repo>\n     -> bot-sessions opt-in\n"},
+		{"foreign hooks only", `{"hooks": {}}`, "warn opt-in: bot-sessions hooks not found in .claude/settings.json in <repo>\n     -> bot-sessions opt-in\n"},
 		{"outdated", outdated, "warn opt-in: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions opt-in\n"},
 		{"without added topics", oldRepoSettings(true, builtInRulesCalls()...), "warn opt-in: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions opt-in\n"},
 		{"broken", `{"hooks": [`, "warn opt-in: .claude/settings.json: unexpected EOF; fix the file in <repo>\n"},
