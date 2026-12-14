@@ -1,6 +1,6 @@
-## Issue, plan, build
+## Draft, plan, build, review
 
-All work goes through GitHub issues and pull requests. It takes four separate sessions, in this order: draft, plan, build, review. Each session works without another session's chat history. The issue, the plan file and git hold everything.
+All work goes through GitHub issues and pull requests. Each issue passes through four sessions, in this order: draft, plan, build and review. Each session works from the issue, the plan file and git, without another session's chat history.
 
 N is the issue's number on GitHub.
 
