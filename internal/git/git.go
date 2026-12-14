@@ -20,26 +20,21 @@ var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// ErrNotInstalled replaces exec.ErrNotFound, whose text names only the
-// program's file.
+// ErrNotInstalled replaces exec.ErrNotFound in Root and WorktreePaths,
+// whose callers print it. Output and Run keep exec's error, which their
+// callers have always printed.
 var ErrNotInstalled = errors.New("git is not installed or not on PATH")
 
 // Output runs git in dir and returns its output, trimmed. The error leaves
 // out git's stderr, because the commands that print it add their own message.
 func Output(dir string, args ...string) (string, error) {
 	out, err := Command(context.Background(), dir, args...).Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return "", ErrNotInstalled
-	}
 	return strings.TrimSpace(string(out)), err
 }
 
 // Run runs git in dir. The error names the command and quotes git's output.
 func Run(dir string, args ...string) error {
 	out, err := Command(context.Background(), dir, args...).CombinedOutput()
-	if errors.Is(err, exec.ErrNotFound) {
-		return ErrNotInstalled
-	}
 	if err != nil {
 		return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
@@ -49,8 +44,8 @@ func Run(dir string, args ...string) error {
 // Root is the top folder of the working tree that holds dir.
 func Root(dir string) (string, error) {
 	out, err := Output(dir, "rev-parse", "--show-toplevel")
-	if errors.Is(err, ErrNotInstalled) {
-		return "", err
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", ErrNotInstalled
 	}
 	if err != nil {
 		return "", errors.New("not inside a Git repository")
@@ -100,8 +95,8 @@ func listWorktrees(dir string) ([]worktree, error) {
 // tree.
 func WorktreePaths(dir string) ([]string, error) {
 	entries, err := listWorktrees(dir)
-	if errors.Is(err, ErrNotInstalled) {
-		return nil, err
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, ErrNotInstalled
 	}
 	if err != nil {
 		return nil, errors.New("not inside a Git repository")

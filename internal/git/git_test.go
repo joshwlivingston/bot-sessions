@@ -1,6 +1,8 @@
 package git
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,5 +115,25 @@ func TestWorktreeErrors(t *testing.T) {
 	}
 	if _, err := WorktreePaths(outside); err == nil || err.Error() != "not inside a Git repository" {
 		t.Errorf("WorktreePaths outside a repository = %v, want %q", err, "not inside a Git repository")
+	}
+}
+
+func TestMissingGit(t *testing.T) {
+	old := Command
+	t.Cleanup(func() { Command = old })
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "git-does-not-exist", args...)
+	}
+	if _, err := Output("", "status"); !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("Output without git = %v, want exec's error", err)
+	}
+	if err := Run("", "status"); !errors.Is(err, exec.ErrNotFound) || !strings.HasPrefix(err.Error(), "git status: ") {
+		t.Errorf("Run without git = %v, want exec's error after git status", err)
+	}
+	if _, err := Root(""); err != ErrNotInstalled {
+		t.Errorf("Root without git = %v, want %v", err, ErrNotInstalled)
+	}
+	if _, err := WorktreePaths(""); err != ErrNotInstalled {
+		t.Errorf("WorktreePaths without git = %v, want %v", err, ErrNotInstalled)
 	}
 }
