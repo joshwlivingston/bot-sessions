@@ -1,16 +1,13 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/git"
@@ -59,14 +56,11 @@ func (r sessionRecord) closing() bool {
 // sessionsDir holds the records in the Git common directory, which every
 // worktree shares and Git never commits. Tests replace it.
 var sessionsDir = func() (string, error) {
-	out, err := git.Command(context.Background(), "", "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return "", git.ErrNotInstalled
-	}
+	dir, err := git.CommonDir("")
 	if err != nil {
-		return "", errors.New("not inside a Git repository")
+		return "", err
 	}
-	return filepath.Join(filepath.FromSlash(strings.TrimSpace(string(out))), "bot-sessions"), nil
+	return filepath.Join(filepath.FromSlash(dir), "bot-sessions"), nil
 }
 
 const (

@@ -38,6 +38,24 @@ func TestRoot(t *testing.T) {
 	}
 }
 
+func TestCommonDir(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q")
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, ".git")
+	if got, err := CommonDir(sub); err != nil || !samePath(got, want) {
+		t.Errorf("CommonDir(%s) = %q, %v, want %q", sub, got, err, want)
+	}
+	outside := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
+	if got, err := CommonDir(outside); err == nil || err.Error() != "not inside a Git repository" {
+		t.Errorf("CommonDir outside a repository = %q, %v, want error %q", got, err, "not inside a Git repository")
+	}
+}
+
 func samePath(a, b string) bool {
 	ea, _ := filepath.EvalSymlinks(a)
 	eb, _ := filepath.EvalSymlinks(b)
@@ -132,6 +150,9 @@ func TestMissingGit(t *testing.T) {
 	}
 	if _, err := Root(""); err != ErrNotInstalled {
 		t.Errorf("Root without git = %v, want %v", err, ErrNotInstalled)
+	}
+	if _, err := CommonDir(""); err != ErrNotInstalled {
+		t.Errorf("CommonDir without git = %v, want %v", err, ErrNotInstalled)
 	}
 	if _, err := WorktreePaths(""); err != ErrNotInstalled {
 		t.Errorf("WorktreePaths without git = %v, want %v", err, ErrNotInstalled)

@@ -20,7 +20,7 @@ var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// ErrNotInstalled is the error that Root and WorktreePaths return in place
+// ErrNotInstalled is the error that Root, CommonDir and WorktreePaths return in place
 // of exec.ErrNotFound, whose text names only the program's file. Output, Run
 // and AllWorktreePaths return exec's error unchanged.
 var ErrNotInstalled = errors.New("git is not installed or not on PATH")
@@ -44,6 +44,19 @@ func Run(dir string, args ...string) error {
 // Root is the top folder of the working tree that holds dir.
 func Root(dir string) (string, error) {
 	out, err := Output(dir, "rev-parse", "--show-toplevel")
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", ErrNotInstalled
+	}
+	if err != nil {
+		return "", errors.New("not inside a Git repository")
+	}
+	return out, nil
+}
+
+// CommonDir is the absolute path of the Git common directory for the
+// repository that holds dir. Every worktree of the repository shares it.
+func CommonDir(dir string) (string, error) {
+	out, err := Output(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if errors.Is(err, exec.ErrNotFound) {
 		return "", ErrNotInstalled
 	}
