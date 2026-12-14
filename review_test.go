@@ -237,7 +237,7 @@ func TestCheckOutsideHandOver(t *testing.T) {
 		{"inside the worktree with a relative -C", wt, []string{"../../.."}, "run bot-sessions -C " + shellQuote(repo) + " review" + tail},
 	} {
 		callerDir, callerDirs = tc.caller, tc.dirs
-		err := checkOutsideHandOver(r)
+		err := checkOutsideSession(r, "review", "reviewing #14 ends the execute session there")
 		got := ""
 		if err != nil {
 			got = err.Error()
