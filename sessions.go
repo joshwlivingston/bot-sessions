@@ -34,7 +34,7 @@ type sessionRecord struct {
 var sessionModes = []string{"plan", "build", "review", "draft"}
 
 // known reports whether the record's mode is one of sessionModes. start
-// leaves out a record with another mode, such as execute.
+// leaves out a record with another mode, which an older bot-sessions wrote.
 func (r sessionRecord) known() bool {
 	return slices.Contains(sessionModes, r.Mode)
 }
