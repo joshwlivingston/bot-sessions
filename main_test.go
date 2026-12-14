@@ -381,6 +381,7 @@ func TestSelfCommand(t *testing.T) {
 		{[]string{`C:\projects\app`}, `bot-sessions -C C:\projects\app continue 14`},
 		{[]string{`C:\projects`, "app"}, `bot-sessions -C C:\projects -C app continue 14`},
 		{[]string{`C:\My projects\app`}, `bot-sessions -C "C:\My projects\app" continue 14`},
+		{[]string{`C:\My projects\`}, `bot-sessions -C "C:\My projects\\" continue 14`},
 		{[]string{"../app"}, "bot-sessions -C ../app continue 14"},
 	} {
 		callerDirs = tc.dirs

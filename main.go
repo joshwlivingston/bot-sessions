@@ -116,12 +116,16 @@ func selfCommand(args ...string) string {
 
 // shellQuote wraps s in double quotes when a shell would split it or read a
 // character specially. Double quotes work the same in PowerShell, cmd and
-// POSIX shells for a plain path with spaces.
+// POSIX shells for a path with spaces. They leave $, backticks and % to the
+// shell, which folder names rarely contain.
 func shellQuote(s string) string {
-	if s == "" || strings.ContainsAny(s, " \t\n'\"$&|;<>()`*?[]{}#~!%^,=@") {
-		return `"` + s + `"`
+	if s != "" && !strings.ContainsAny(s, " \t\n'\"$&|;<>()`*?[]{}#~!%^,=@") {
+		return s
 	}
-	return s
+	// A backslash before the closing quote would escape it, as in
+	// "C:\My dir\". Doubling the trailing backslashes keeps the quote.
+	trimmed := strings.TrimRight(s, `\`)
+	return `"` + trimmed + strings.Repeat(`\\`, len(s)-len(trimmed)) + `"`
 }
 
 // cutDirs removes the -C DIR pairs that come before the command.
