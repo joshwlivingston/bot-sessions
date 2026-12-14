@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")
@@ -154,6 +156,8 @@ func TestGuardDecisions(t *testing.T) {
 		{"eval", "PreToolUse", "Bash", `eval "gh pr merge 3"`, "ask"},
 		{"unquoted heredoc", "PreToolUse", "Bash", "cat <<EOF\n$(gh issue close 1)\nEOF", "ask"},
 		{"quoted heredoc", "PreToolUse", "Bash", "cat > f.md <<'EOF'\nRun gh issue close 1 later.\nEOF", "none"},
+		{"unquoted heredoc skips a review", "PreToolUse", "Bash", "cat <<EOF\n$(bot-sessions review-gate --skip 4)\nEOF", "ask"},
+		{"unquoted heredoc runs the gate", "PreToolUse", "Bash", "cat <<EOF\n$(bot-sessions review-gate --branch)\nEOF", "none"},
 		{"cmd /c", "PreToolUse", "Bash", `cmd /c "gh issue close 1"`, "ask"},
 		{"pwsh -Command", "PreToolUse", "PowerShell", `pwsh -NoProfile -Command "gh issue close 1"`, "ask"},
 		{"pwsh -EncodedCommand", "PreToolUse", "PowerShell", "pwsh -EncodedCommand ZwBoACAAaQBzAHMAdQBlACAAYwBsAG8AcwBlACAAMQA=", "ask"},
@@ -595,6 +599,51 @@ func TestGuardMergePrompt(t *testing.T) {
 	for _, command := range []string{"bot-sessions merge -h", "bot-sessions merge --help", "bot-sessions status"} {
 		t.Run(command, func(t *testing.T) {
 			if _, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo)); stdout != "" {
+				t.Errorf("stdout = %q, want no prompt", stdout)
+			}
+		})
+	}
+}
+
+func TestGuardReviewGatePrompt(t *testing.T) {
+	cwd, other := t.TempDir(), t.TempDir()
+	var lookedIn string
+	old := findJob
+	t.Cleanup(func() { findJob = old })
+	findJob = func(dir string, id int) (roborev.Job, error) {
+		lookedIn = dir
+		if id != 4 {
+			return roborev.Job{}, errors.New("roborev list: exit status 1: daemon is not running")
+		}
+		return roborev.Job{ID: 4, Status: "failed", GitRef: "dba83c31e77cf9bd0c8b929ca90e55655523c0a3", Error: "agent: claude exited:\nexit status 1 (stderr: )"}, nil
+	}
+	prompt := func(command string) string {
+		t.Helper()
+		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, cwd))
+		return askReason(t, stdout)
+	}
+	assertGolden(t, "guard-review-gate-skip", prompt("bot-sessions review-gate --skip 4"))
+	for _, tc := range []struct{ name, command, want string }{
+		{"equals sign", "bot-sessions review-gate --skip=4", "Job: 4\nRef: dba83c31e77cf9bd0c8b929ca90e55655523c0a3"},
+		{"expanded id", "bot-sessions review-gate --skip $ID", "Warning: the shell expands some of the arguments"},
+		{"lookup error", "bot-sessions review-gate --skip 9", "Job: 9\nProblem: guard can't look the job up (roborev list: exit status 1: daemon is not running)"},
+		{"bad flags", "bot-sessions review-gate --skip x", "Problem: the arguments don't parse"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := prompt(tc.command); !strings.Contains(got, tc.want) {
+				t.Errorf("reason = %q, want it to contain %q", got, tc.want)
+			}
+		})
+	}
+	t.Run("dash C", func(t *testing.T) {
+		prompt("bot-sessions -C " + filepath.ToSlash(other) + " review-gate --skip 4")
+		if lookedIn != filepath.Clean(other) {
+			t.Errorf("roborev list ran in %q, want %q", lookedIn, other)
+		}
+	})
+	for _, command := range []string{"bot-sessions review-gate", "bot-sessions review-gate --branch", "bot-sessions review-gate -h", "bot-sessions review-gate --skip 4 --help"} {
+		t.Run(command, func(t *testing.T) {
+			if _, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, cwd)); stdout != "" {
 				t.Errorf("stdout = %q, want no prompt", stdout)
 			}
 		})

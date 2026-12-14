@@ -18,6 +18,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/pflag"
 )
 
@@ -118,6 +119,11 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 			if text := g.issuePrompt(c, call); text != "" {
 				parts = append(parts, text)
 				creates = true
+			}
+		}
+		if call, ok := botSessionsReviewGateArgs(c, dir, !powershell); ok {
+			if text := reviewGatePrompt(c, call); text != "" {
+				parts = append(parts, text)
 			}
 		}
 		if first, ok := botSessionsMergeArgs(c); ok {
@@ -527,6 +533,7 @@ var (
 	writeWord = regexp.MustCompile(`\b(create|edit|comment|close|api|merge|delete|push|reopen|transfer|review)\b`)
 	gitPush   = regexp.MustCompile(`\bgit\b[^\n]*\bpush\b`)
 	botIssue  = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\bissue\b`)
+	botSkip   = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\breview-gate\b[^\n]*--skip`)
 )
 
 // createCall matches the commands that file an issue: gh issue create and
@@ -571,9 +578,10 @@ func createsIssue(args []string) bool {
 	return issuesEndpoint.MatchString(path)
 }
 
-// mayWrite guesses whether text that guard can't parse writes to GitHub.
+// mayWrite guesses whether text that guard can't parse writes to GitHub, or
+// skips a failed review.
 func mayWrite(text string) bool {
-	return ghWord.MatchString(text) && writeWord.MatchString(text) || gitPush.MatchString(text) || botIssue.MatchString(text)
+	return ghWord.MatchString(text) && writeWord.MatchString(text) || gitPush.MatchString(text) || botIssue.MatchString(text) || botSkip.MatchString(text)
 }
 
 var gitBashDrive = regexp.MustCompile(`^/([a-zA-Z])(/.*)?$`)
@@ -1146,20 +1154,39 @@ func (p *promptLines) String() string {
 	return strings.Join(p.lines, "\n")
 }
 
-// botIssueCall is a bot-sessions issue create command that botSessionsIssueArgs
-// finds.
-type botIssueCall struct {
-	// sub is the index of the issue word, and first the index of the first
-	// argument.
-	sub, first int
-	// repo is the repository that a GH_REPO assignment before the command names.
-	repo string
-	// dir is the folder that bot-sessions runs in, after its -C options.
+// botSessionsDir is the folder that bot-sessions runs in, after its -C
+// options.
+type botSessionsDir struct {
 	dir string
 	// dirExpands reports whether the shell expands a -C folder.
 	dirExpands bool
 	// unresolved is a -C folder that cygpath couldn't convert.
 	unresolved string
+}
+
+// skipDirs reads the -C DIR pairs in c from index j, as bot-sessions itself
+// does, and returns the index after them.
+func (d *botSessionsDir) skipDirs(c shellCommand, j int, posix bool) int {
+	for j+1 < len(c.words) && c.words[j] == "-C" && !c.expands[j] {
+		var ok bool
+		if d.dir, ok = resolvePath(d.dir, c.words[j+1], posix); !ok && d.unresolved == "" {
+			d.unresolved = c.words[j+1]
+		}
+		d.dirExpands = d.dirExpands || c.expands[j+1]
+		j += 2
+	}
+	return j
+}
+
+// botIssueCall is a bot-sessions issue create command that botSessionsIssueArgs
+// finds.
+type botIssueCall struct {
+	botSessionsDir
+	// sub is the index of the issue word, and first the index of the first
+	// argument.
+	sub, first int
+	// repo is the repository that a GH_REPO assignment before the command names.
+	repo string
 }
 
 // botSessionsIssueArgs finds bot-sessions issue create in c, run from dir. It
@@ -1175,16 +1202,8 @@ func botSessionsIssueArgs(c shellCommand, dir string, posix bool) (botIssueCall,
 		if !isProgram(w, "bot-sessions") {
 			continue
 		}
-		call := botIssueCall{repo: repo, dir: dir}
-		j := i + 1
-		for j+1 < len(c.words) && c.words[j] == "-C" && !c.expands[j] {
-			var ok bool
-			if call.dir, ok = resolvePath(call.dir, c.words[j+1], posix); !ok && call.unresolved == "" {
-				call.unresolved = c.words[j+1]
-			}
-			call.dirExpands = call.dirExpands || c.expands[j+1]
-			j += 2
-		}
+		call := botIssueCall{botSessionsDir: botSessionsDir{dir: dir}, repo: repo}
+		j := call.skipDirs(c, i+1, posix)
 		if j >= len(c.words) {
 			continue
 		}
@@ -1255,6 +1274,81 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) string {
 	if req.Parent != "" {
 		p.add("Parent", "#"+req.Parent)
 	}
+	return p.String()
+}
+
+// findJob is a variable so tests can supply a fixed job.
+var findJob = roborev.FindJob
+
+// reviewGateCall is a bot-sessions review-gate command that
+// botSessionsReviewGateArgs finds.
+type reviewGateCall struct {
+	botSessionsDir
+	// first is the index of the first argument.
+	first int
+}
+
+// botSessionsReviewGateArgs finds bot-sessions review-gate in c, run from
+// dir. botSessionsIssueArgs already asks when the shell expands the
+// subcommand word.
+func botSessionsReviewGateArgs(c shellCommand, dir string, posix bool) (reviewGateCall, bool) {
+	for i, w := range c.words {
+		if !isProgram(w, "bot-sessions") {
+			continue
+		}
+		call := reviewGateCall{botSessionsDir: botSessionsDir{dir: dir}}
+		j := call.skipDirs(c, i+1, posix)
+		if j < len(c.words) && !c.expands[j] && c.words[j] == "review-gate" {
+			call.first = j + 1
+			return call, true
+		}
+	}
+	return reviewGateCall{}, false
+}
+
+// reviewGatePrompt describes bot-sessions review-gate --skip: the failed job
+// that the gate stops blocking on. It returns "" for a command without
+// --skip, and for help, because those leave the gate as it is.
+func reviewGatePrompt(c shellCommand, call reviewGateCall) string {
+	args := c.words[call.first:]
+	expanded := call.dirExpands || slices.Contains(c.expands[call.first:], true)
+	// Cobra parses the command's flags with pflag too.
+	flags := pflag.NewFlagSet("review-gate", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.Bool("branch", false, "")
+	skip := flags.Int("skip", 0, "")
+	help := flags.BoolP("help", "h", false, "")
+	err := flags.Parse(args)
+	if err == nil && !expanded && (*help || !flags.Changed("skip")) {
+		return ""
+	}
+	p := &promptLines{}
+	p.add("Action", "bot-sessions review-gate --skip")
+	if expanded {
+		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may skip a job other than this prompt shows")
+	}
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the job may differ from this prompt", call.unresolved))
+	}
+	switch {
+	case err != nil && expanded:
+		p.add("Problem", fmt.Sprintf("the arguments as written don't parse (%v)", err))
+		return p.String()
+	case err != nil:
+		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v), so the command skips nothing", err))
+		return p.String()
+	case !flags.Changed("skip"):
+		p.add("Problem", "the arguments as written lack --skip, but the expanded command may skip a job")
+		return p.String()
+	}
+	p.add("Job", fmt.Sprint(*skip))
+	job, err := findJob(call.dir, *skip)
+	if err != nil {
+		p.add("Problem", fmt.Sprintf("guard can't look the job up (%v)", err))
+		return p.String()
+	}
+	p.add("Ref", job.GitRef)
+	p.add("Error", roborev.ErrorLine(job.Error))
 	return p.String()
 }
 
