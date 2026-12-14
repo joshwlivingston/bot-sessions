@@ -1,0 +1,185 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runOptInCode(t *testing.T) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"opt-in"}, &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestOptInWritesHooks(t *testing.T) {
+	dir := newRepo(t)
+	code, stdout, stderr := runOptInCode(t)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	}
+	if want := "wrote .claude/settings.json; review and commit it\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	assertGolden(t, "opt-in-settings.json", readFile(t, filepath.Join(dir, ".claude", "settings.json")))
+	if got := git(t, dir, "status", "--porcelain"); got != "?? .claude/\n" {
+		t.Errorf("git status = %q, want the folder untracked", got)
+	}
+}
+
+func TestOptInKeepsOtherSettingsAndReplacesOldHooks(t *testing.T) {
+	dir := newRepo(t)
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".claude", "settings.json")
+	writeFile(t, path, `{
+  "permissions": {"allow": ["Bash(go test *)"]},
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [
+        {"type": "command", "command": "lint-hook"},
+        {"type": "command", "command": "bot-sessions guard"}
+      ]}
+    ],
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "bot-sessions rules 1"}]}
+    ]
+  }
+}
+`)
+	commitAll(t, dir, "settings")
+	if code, _, stderr := runOptInCode(t); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(readFile(t, path)), &got); err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	data, _ := json.Marshal(optInSettings())
+	json.Unmarshal(data, &want)
+	want["permissions"] = map[string]any{"allow": []any{"Bash(go test *)"}}
+	hooks := want["hooks"].(map[string]any)
+	lint := map[string]any{"matcher": "Bash", "hooks": []any{map[string]any{"type": "command", "command": "lint-hook"}}}
+	hooks["PreToolUse"] = append([]any{lint}, hooks["PreToolUse"].([]any)...)
+	gotJSON, _ := json.MarshalIndent(got, "", "  ")
+	wantJSON, _ := json.MarshalIndent(want, "", "  ")
+	if string(gotJSON) != string(wantJSON) {
+		t.Errorf("settings =\n%s\nwant\n%s", gotJSON, wantJSON)
+	}
+	if got := git(t, dir, "status", "--porcelain"); got != " M .claude/settings.json\n" {
+		t.Errorf("git status = %q, want the file modified and unstaged", got)
+	}
+}
+
+func TestOptInTwiceChangesNothing(t *testing.T) {
+	dir := newRepo(t)
+	runOptInCode(t)
+	path := filepath.Join(dir, ".claude", "settings.json")
+	first := readFile(t, path)
+	code, stdout, _ := runOptInCode(t)
+	if code != 0 || stdout != ".claude/settings.json already holds the current hooks; nothing changed\n" {
+		t.Errorf("second run: exit code = %d, stdout = %q", code, stdout)
+	}
+	if got := readFile(t, path); got != first {
+		t.Errorf("file changed on the second run:\n%s", got)
+	}
+}
+
+func TestOptInKeepsCurrentHooksBeforeOtherGroups(t *testing.T) {
+	dir := newRepo(t)
+	runOptInCode(t)
+	path := filepath.Join(dir, ".claude", "settings.json")
+	var settings map[string]any
+	json.Unmarshal([]byte(readFile(t, path)), &settings)
+	hooks := settings["hooks"].(map[string]any)
+	own := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "echo hi"}}}
+	hooks["SessionStart"] = append(hooks["SessionStart"].([]any), own)
+	data, _ := json.Marshal(settings)
+	writeFile(t, path, string(data))
+	code, stdout, _ := runOptInCode(t)
+	if code != 0 || stdout != ".claude/settings.json already holds the current hooks; nothing changed\n" {
+		t.Errorf("exit code = %d, stdout = %q, want nothing changed", code, stdout)
+	}
+	if got := readFile(t, path); got != string(data) {
+		t.Errorf("file =\n%s\nwant it left as it was", got)
+	}
+}
+
+func TestOptInRefusesBrokenSettings(t *testing.T) {
+	dir := newRepo(t)
+	os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
+	path := filepath.Join(dir, ".claude", "settings.json")
+	writeFile(t, path, `{"hooks": [`)
+	code, _, stderr := runOptInCode(t)
+	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions opt-in: .claude/settings.json: ") {
+		t.Errorf("exit code = %d, stderr = %q, want the parse error", code, stderr)
+	}
+	if got := readFile(t, path); got != `{"hooks": [` {
+		t.Errorf("file = %q, want it left as it was", got)
+	}
+}
+
+// optInCommands lists every hook command that opt-in writes.
+func optInCommands() []string {
+	var commands []string
+	for _, groups := range optInSettings()["hooks"].(map[string]any) {
+		for _, g := range groups.([]any) {
+			for _, h := range g.(map[string]any)["hooks"].([]any) {
+				commands = append(commands, h.(map[string]any)["command"].(string))
+			}
+		}
+	}
+	return commands
+}
+
+func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	stubs := t.TempDir()
+	writeFile(t, filepath.Join(stubs, "bot-sessions"), "#!/bin/sh\necho \"ran $*\"\n")
+	os.Chmod(filepath.Join(stubs, "bot-sessions"), 0o755)
+	runHook := func(command, path string) string {
+		cmd := exec.Command(bash, "-c", command)
+		cmd.Env = append(os.Environ(), "PATH="+path)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s with PATH=%s: %v\n%s", command, path, err, out)
+		}
+		return string(out)
+	}
+	for _, c := range optInCommands() {
+		if out := runHook(c, t.TempDir()); out != "" {
+			t.Errorf("%s without bot-sessions printed %q, want nothing", c, out)
+		}
+		if out := runHook(c, stubs); !strings.HasPrefix(out, "ran ") {
+			t.Errorf("%s with bot-sessions printed %q, want the stub's line", c, out)
+		}
+	}
+}
+
+func TestRepoHooksFindsOptInHooks(t *testing.T) {
+	dir := newRepo(t)
+	runOptInCode(t)
+	self := filepath.Join(t.TempDir(), "bot-sessions")
+	old := lookPath
+	t.Cleanup(func() { lookPath = old })
+	lookPath = func(file string) (string, error) {
+		if file == "bot-sessions" {
+			return self, nil
+		}
+		return "", errors.New("not found")
+	}
+	if guard, rules := repoHooks(dir, self); !guard || !rules {
+		t.Errorf("repoHooks = %v, %v, want true, true", guard, rules)
+	}
+}

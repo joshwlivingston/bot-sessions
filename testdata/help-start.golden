@@ -9,7 +9,7 @@ Flags:
   -a, --all           start every issue that bot-sessions status lists under "Ready now"
   -h, --help          help for start
   -m, --mode string   start every issue in this mode: plan or execute
-  -y, --yes           with --all, start more than 5 sessions without asking
+  -y, --yes           with --all, start more than 5 sessions without asking, and skip the opt-in question
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

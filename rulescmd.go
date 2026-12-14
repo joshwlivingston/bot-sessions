@@ -19,7 +19,7 @@ func newRulesCmd() *cobra.Command {
 }
 
 func rulesNotes() string {
-	return "N is the part's number, from 1 to " + strconv.Itoa(len(ruleParts())) + ". Sessions that bot-sessions opens run this command when they start."
+	return "N is the part's number, from 1 to " + strconv.Itoa(len(ruleParts())) + ". Sessions that bot-sessions opens, and every session in a repository that ran bot-sessions opt-in, run this command when they start."
 }
 
 func runRules(args []string, stdout, stderr io.Writer) int {

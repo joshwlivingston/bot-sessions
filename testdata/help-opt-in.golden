@@ -1,0 +1,12 @@
+write the hooks that give every Claude session in this repository the rules and the guard
+
+The hooks go into .claude/settings.json, and every other setting in the file stays as it is. bot-sessions leaves the file uncommitted. Review it and commit it.
+
+Usage:
+  bot-sessions opt-in
+
+Flags:
+  -h, --help   help for opt-in
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

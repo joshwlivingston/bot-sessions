@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,13 +18,12 @@ import (
 var stdin io.Reader = os.Stdin
 
 // newConfirm asks questions on w and reads answers from r. Only y or yes
-// counts as yes. One reader serves every question, so input that arrives
-// early isn't lost.
+// counts as yes. readLine leaves the input after each answer unread, so the
+// next question, from this confirm or another one, gets it.
 func newConfirm(r io.Reader, w io.Writer) func(string) bool {
-	lines := bufio.NewReader(r)
 	return func(question string) bool {
 		fmt.Fprintf(w, "%s [y/N] ", question)
-		line, _ := lines.ReadString('\n')
+		line, _ := readLine(r)
 		answer := strings.ToLower(strings.TrimSpace(line))
 		return answer == "y" || answer == "yes"
 	}

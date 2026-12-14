@@ -12,7 +12,7 @@ Flags:
   -l, --label string        list only issues with this label, ignoring case
   -M, --md                  print the view as Markdown
   -S, --search string       list only issues whose title contains this text, ignoring case
-  -w, --watch               keep the view open and refresh it
+  -w, --watch               keep the view open and refresh it. Arrow keys, Page Up, Page Down, Home and End scroll it, and q stops it
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

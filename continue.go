@@ -171,5 +171,5 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 		return nil
 	}
 	// The plans were checked, so execute mode skips a second lookup on GitHub.
-	return start(ready, "execute", stdout)
+	return start(ready, "execute", true, stdout)
 }
