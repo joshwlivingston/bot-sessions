@@ -1,8 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,8 +22,86 @@ func newRulesCmd() *cobra.Command {
 		Annotations: toolsAnnotation("git"),
 		RunE:        runE(runRules),
 	}
-	cmd.AddCommand(newRulesAddedCmd())
+	cmd.AddCommand(newRulesAddedCmd(), newRulesExportCmd())
 	return cmd
+}
+
+const rulesExportUsage = "usage: bot-sessions rules export TOPIC --level repo|user|machine"
+
+func newRulesExportCmd() *cobra.Command {
+	var level string
+	cmd := &cobra.Command{
+		Use:   "export TOPIC --level repo|user|machine",
+		Short: "write a built-in topic to a level's override folder, to edit it there",
+		Long:  "write a built-in topic to a level's override folder, to edit it there\n\nThe file is override/TOPIC.md in the level's folder. Its first line holds the built-in topic's sha256 hash, and bot-sessions rules leaves that line out of what it prints. An existing file stays as it is.",
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return runRulesExport(level, args, stdout, stderr)
+		}),
+	}
+	cmd.Flags().StringVar(&level, "level", "", "the level to write to: repo, user or machine")
+	return cmd
+}
+
+func runRulesExport(level string, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 || level == "" {
+		fmt.Fprintln(stderr, rulesExportUsage)
+		return 2
+	}
+	text, ok := ruleTopic(args[0])
+	if !ok {
+		fmt.Fprintf(stderr, "bot-sessions rules export: topic %q is unknown\n%s\n", args[0], rulesExportUsage)
+		return 2
+	}
+	if !slices.Contains(levelNames, level) {
+		fmt.Fprintf(stderr, "bot-sessions rules export: level %q is unknown\n%s\n", level, rulesExportUsage)
+		return 2
+	}
+	root := ""
+	if level == "repo" {
+		var err error
+		if root, err = repoRoot(); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions rules export: %v\n", err)
+			return 1
+		}
+	}
+	var dir string
+	for _, l := range ruleLevels(root) {
+		if l.name == level {
+			dir = l.dir
+		}
+	}
+	if dir == "" {
+		fmt.Fprintf(stderr, "bot-sessions rules export: the %s level's folder is unknown\n", level)
+		return 1
+	}
+	path := filepath.Join(dir, "override", args[0]+".md")
+	if err := writeNewFile(path, exportHeader(args[0])+"\n"+normalizeRules(text)+"\n"); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			fmt.Fprintf(stderr, "bot-sessions rules export: %s already exists\n", path)
+		} else {
+			fmt.Fprintf(stderr, "bot-sessions rules export: %v\n", err)
+		}
+		return 1
+	}
+	fmt.Fprintf(stdout, "wrote %s\n", path)
+	return 0
+}
+
+// writeNewFile writes data to path and creates its folders. It fails with
+// fs.ErrExist when path exists, and leaves that file as it is.
+func writeNewFile(path, data string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(data); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 func newRulesAddedCmd() *cobra.Command {

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -180,7 +182,9 @@ func newRulesRepo(t *testing.T) (repo, user, machine string) {
 	dir := newRepo(t)
 	git(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
 	user, machine = isolateRuleLevels(t)
-	return filepath.Join(dir, ".bot-sessions", "rules"), user, machine
+	// git names the root with its own casing, which export prints.
+	root := filepath.FromSlash(strings.TrimSpace(git(t, dir, "rev-parse", "--show-toplevel")))
+	return filepath.Join(root, ".bot-sessions", "rules"), user, machine
 }
 
 func TestRulesOverrideLevels(t *testing.T) {
@@ -337,5 +341,66 @@ func TestRulesIgnoresByteOrderMark(t *testing.T) {
 		if code, out, _ := runRulesCmd(t, tt.args...); code != 0 || out != tt.want {
 			t.Errorf("rules %q: exit code = %d, stdout = %q; want 0 and %q", tt.args, code, out, tt.want)
 		}
+	}
+}
+
+func TestRulesExport(t *testing.T) {
+	repo, user, machine := newRulesRepo(t)
+	builtIn, _ := ruleTopic("who-does-what")
+	_, before, _ := runRulesCmd(t, "who-does-what")
+	for level, dir := range map[string]string{"repo": repo, "user": user, "machine": machine} {
+		path := filepath.Join(dir, "override", "who-does-what.md")
+		code, out, errOut := runRulesCmd(t, "export", "who-does-what", "--level", level)
+		if code != 0 || out != "wrote "+path+"\n" {
+			t.Fatalf("export --level %s: exit code = %d, stdout = %q, stderr = %q", level, code, out, errOut)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		header, body, _ := strings.Cut(string(data), "\n")
+		sum := sha256.Sum256([]byte(normalizeRules(builtIn)))
+		if want := "<!-- bot-sessions rules export: who-does-what sha256:" + hex.EncodeToString(sum[:]) + " -->"; header != want {
+			t.Errorf("%s: header = %q, want %q", level, header, want)
+		}
+		if body != normalizeRules(builtIn)+"\n" || !strings.Contains(body, "{upstreamRepo}") {
+			t.Errorf("%s: body differs from the built-in topic with its placeholders", level)
+		}
+		if _, after, _ := runRulesCmd(t, "who-does-what"); after != before {
+			t.Errorf("%s: rules who-does-what after export differs from the built-in output", level)
+		}
+	}
+}
+
+func TestRulesExportKeepsExistingFile(t *testing.T) {
+	repo, _, _ := newRulesRepo(t)
+	path := writeRule(t, repo, "override", "tests", "# Mine\n")
+	code, out, errOut := runRulesCmd(t, "export", "tests", "--level", "repo")
+	if want := "bot-sessions rules export: " + path + " already exists\n"; code != 1 || out != "" || errOut != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 1 and %q", code, out, errOut, want)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "# Mine\n" {
+		t.Errorf("file = %q, want it as it was", data)
+	}
+}
+
+func TestRulesExportRejectsBadArguments(t *testing.T) {
+	_, user, _ := newRulesRepo(t)
+	for _, tt := range []struct {
+		args    []string
+		wantErr string
+	}{
+		{[]string{"x", "--level", "user"}, `bot-sessions rules export: topic "x" is unknown`},
+		{[]string{"tests", "--level", "team"}, `bot-sessions rules export: level "team" is unknown`},
+		{[]string{"tests"}, "usage: bot-sessions rules export TOPIC --level repo|user|machine"},
+		{[]string{"--level", "user"}, "usage: bot-sessions rules export TOPIC --level repo|user|machine"},
+	} {
+		code, out, errOut := runRulesCmd(t, append([]string{"export"}, tt.args...)...)
+		if code != 2 || out != "" || !strings.HasPrefix(errOut, tt.wantErr) {
+			t.Errorf("export %q: exit code = %d, stdout = %q, stderr = %q; want 2 and %q", tt.args, code, out, errOut, tt.wantErr)
+		}
+	}
+	if _, err := os.Stat(user); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s: err = %v, want it missing", user, err)
 	}
 }

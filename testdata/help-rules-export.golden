@@ -1,0 +1,13 @@
+write a built-in topic to a level's override folder, to edit it there
+
+The file is override/TOPIC.md in the level's folder. Its first line holds the built-in topic's sha256 hash, and bot-sessions rules leaves that line out of what it prints. An existing file stays as it is.
+
+Usage:
+  bot-sessions rules export TOPIC --level repo|user|machine
+
+Flags:
+  -h, --help           help for export
+      --level string   the level to write to: repo, user or machine
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

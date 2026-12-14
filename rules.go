@@ -1,8 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
 	"embed"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -122,6 +124,9 @@ func normalizeRules(rules string) string {
 	return strings.TrimRight(strings.ReplaceAll(rules, "\r\n", "\n"), "\n")
 }
 
+// levelNames lists the levels from the one that wins to the one that loses.
+var levelNames = []string{"repo", "user", "machine"}
+
 // ruleLevel is one place that can override built-in topics and add topics
 // of its own. Its folder holds override/<topic>.md and added/<name>.md.
 type ruleLevel struct {
@@ -192,7 +197,15 @@ func resolveTopic(root, topic string) (string, ruleSource, error) {
 	return text, ruleSource{level: builtInLevel}, nil
 }
 
-// exportHeaderLine matches the first line that rules export writes.
+// exportHeader is the first line that rules export writes. The hash covers
+// the built-in topic after normalizeRules, so a person can tell whether the
+// built-in topic changed since the export.
+func exportHeader(topic string) string {
+	text, _ := ruleTopic(topic)
+	return fmt.Sprintf("<!-- bot-sessions rules export: %s sha256:%x -->", topic, sha256.Sum256([]byte(normalizeRules(text))))
+}
+
+// exportHeaderLine matches exportHeader.
 var exportHeaderLine = regexp.MustCompile(`\A<!-- bot-sessions rules export: [\w.-]+ sha256:[0-9a-f]{64} -->(\r?\n|\z)`)
 
 // stripExportHeader removes the export header from text's first line.
