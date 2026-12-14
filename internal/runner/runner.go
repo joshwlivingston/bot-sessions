@@ -13,8 +13,10 @@ type Runner interface {
 }
 
 // Terminal runs sessions in Windows Terminal tabs on Windows and in tmux
-// windows elsewhere.
+// windows elsewhere. Running and End act as the system that bot-sessions was
+// built for, whatever GOOS says.
 type Terminal struct {
+	// GOOS picks the program that opens windows.
 	GOOS string
 	// Interrupt sends Ctrl+C to a process's console on Windows. End sends
 	// it before it forces the process to end.
