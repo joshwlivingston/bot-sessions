@@ -1,4 +1,4 @@
-close the recorded sessions of each issue, or of the issues a pull request closes, and remove their worktrees
+close each issue's recorded sessions and remove their worktrees
 
 Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes.
 

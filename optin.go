@@ -14,8 +14,8 @@ import (
 func newOptInCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         "opt-in",
-		Short:       "write the hooks that give every Claude session in this repository the rules and the guard",
-		Long:        "write the hooks that give every Claude session in this repository the rules and the guard\n\nThe hooks go into .claude/settings.json, and every other setting in the file stays as it is. bot-sessions leaves the file uncommitted. Review it and commit it.",
+		Short:       "write the hooks that load the rules and the guard into every Claude session in this repository",
+		Long:        "write the hooks that load the rules and the guard into every Claude session in this repository\n\nThe hooks go into .claude/settings.json, and every other setting in the file stays as it is. bot-sessions leaves the file uncommitted. Review it and commit it.",
 		Annotations: toolsAnnotation("git"),
 		RunE:        runE(runOptIn),
 	}

@@ -11,7 +11,7 @@ import (
 
 func newBuildCmd() *cobra.Command {
 	var all bool
-	const summary = "approve each named issue's plan and open its build session, or every plan session's with --all"
+	const summary = "approve the plan and open the build session for each named issue, or for every plan session with --all"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(buildSynopsis, "bot-sessions "),
 		Short:       summary,

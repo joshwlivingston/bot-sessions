@@ -14,8 +14,8 @@ func newReviewGateCmd() *cobra.Command {
 	var branch bool
 	cmd := &cobra.Command{
 		Use:    "review-gate",
-		Short:  "Claude Code Stop hook that waits for open roborev reviews",
-		Long:   "Claude Code Stop hook that waits for open roborev reviews\n\nClaude Code runs this command as a Stop hook. It reads the hook's JSON from standard input.",
+		Short:  "wait for open roborev reviews before a Claude Code session stops",
+		Long:   "wait for open roborev reviews before a Claude Code session stops\n\nClaude Code runs this command as a Stop hook. It reads the hook's JSON from standard input.",
 		Hidden: true,
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return runReviewGate(branch, stdout, stderr)
