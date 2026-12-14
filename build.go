@@ -27,7 +27,7 @@ func newBuildCmd() *cobra.Command {
 
 const buildSynopsis = "bot-sessions build (--all | N...)"
 
-const buildHelp = "Each N is an issue number. build passes its arguments to bot-sessions approve, then to bot-sessions continue."
+const buildHelp = "Each N is an issue number. build runs bot-sessions approve on the named issues, then bot-sessions continue on each issue that approve accepted."
 
 const buildUsage = "usage: " + buildSynopsis
 
