@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -16,11 +18,21 @@ func setMerge(t *testing.T, targets map[int]mergeTarget, failing ...int) *[]int 
 	t.Helper()
 	newRepo(t)
 	fakeStatusTools(t)
-	oldFetch, oldMerge := fetchMergeTargets, mergePR
-	t.Cleanup(func() { fetchMergeTargets, mergePR = oldFetch, oldMerge })
+	writeRoborevHook(t, ".git/hooks")
+	oldFetch, oldMerge, oldHead, oldList := fetchMergeTargets, mergePR, fetchPRHead, listReviews
+	t.Cleanup(func() { fetchMergeTargets, mergePR, fetchPRHead, listReviews = oldFetch, oldMerge, oldHead, oldList })
 	fetchMergeTargets = func(_, _ string, numbers []int) (map[int]mergeTarget, error) {
 		return targets, nil
 	}
+	// Each pull request's head is a commit named after it, with a closed
+	// branch review.
+	fetchPRHead = func(_, _ string, pr int) (prHead, error) {
+		return prHead{branch: fmt.Sprintf("feat/%d", pr), sha: fmt.Sprintf("sha%d", pr)}, nil
+	}
+	setBranchReviews(t, func(branch string) string {
+		pr := strings.TrimPrefix(branch, "feat/")
+		return `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:sha` + pr + `"}]`
+	})
 	var merged []int
 	mergePR = func(_, _ string, pr int, stdout, _ io.Writer) error {
 		if slices.Contains(failing, pr) {
@@ -116,6 +128,51 @@ func TestMergeStopsAtFailedMerge(t *testing.T) {
 	}
 	if !slices.Equal(*merged, []int{20}) {
 		t.Errorf("merged = %v, want [20]", *merged)
+	}
+}
+
+// setBranchReviews makes roborev list, run with --branch, print jobs(branch).
+func setBranchReviews(t *testing.T, jobs func(branch string) string) {
+	t.Helper()
+	listReviews = func(_ string, args ...string) ([]byte, error) {
+		if len(args) != 2 || args[0] != "--branch" {
+			t.Errorf("roborev list args = %q, want --branch and a branch", args)
+			return []byte("[]"), nil
+		}
+		return []byte(jobs(args[1])), nil
+	}
+}
+
+func TestMergeChecksBranchReviews(t *testing.T) {
+	targets := map[int]mergeTarget{
+		20: {isPR: true, state: "OPEN"},
+		21: {isPR: true, state: "OPEN"},
+	}
+	for _, tc := range []struct {
+		name, jobs, stderr string
+	}{
+		{"open review of the head", `[{"id":5,"status":"done","git_ref":"branch-review:sha21"}]`, "PR #21 at sha21 has branch review job 5, which is open; run bot-sessions review 21"},
+		{"failed review of the head", `[{"id":4,"status":"done","closed":true,"git_ref":"branch-review:sha21"},{"id":5,"status":"failed","closed":true,"git_ref":"branch-review:sha21"}]`, "PR #21 at sha21 has branch review job 5 with status failed; run bot-sessions review 21"},
+		{"review of an older commit", `[{"id":5,"status":"done","closed":true,"git_ref":"branch-review:old"}]`, "PR #21 at sha21 lacks a branch review; run bot-sessions review 21"},
+		{"commit review only", `[{"id":5,"status":"done","closed":true,"git_ref":"sha21"}]`, "PR #21 at sha21 lacks a branch review; run bot-sessions review 21"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merged := setMerge(t, targets)
+			setBranchReviews(t, func(branch string) string {
+				if branch == "feat/21" {
+					return tc.jobs
+				}
+				return `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:sha20"}]`
+			})
+			code, _, stderr := runMergeCode("20", "21")
+			want := "bot-sessions merge: " + tc.stderr + "\nbot-sessions merge: merged nothing\n"
+			if code != 1 || stderr != want {
+				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+			}
+			if len(*merged) != 0 {
+				t.Errorf("merged = %v, want none", *merged)
+			}
+		})
 	}
 }
 

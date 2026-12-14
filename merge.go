@@ -19,7 +19,7 @@ func newMergeCmd() *cobra.Command {
 		Use:         strings.TrimPrefix(mergeSynopsis, "bot-sessions "),
 		Short:       "squash-merge each pull request, or the open pull request that closes each issue",
 		Long:        "squash-merge each pull request, or the open pull request that closes each issue\n\n" + mergeNumbersHelp,
-		Annotations: toolsAnnotation("git", "gh"),
+		Annotations: toolsAnnotation("git", "gh", "roborev"),
 		RunE:        runE(runMerge),
 	}
 }
@@ -96,6 +96,11 @@ func runMerge(args []string, stdout, stderr io.Writer) int {
 			prs = append(prs, pr)
 		}
 	}
+	if !failed {
+		for _, problem := range checkBranchReviews(root, remote, prs) {
+			fail("%s", problem)
+		}
+	}
 	if failed {
 		fmt.Fprintln(stderr, "bot-sessions merge: merged nothing")
 		return 1
@@ -109,6 +114,51 @@ func runMerge(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return 0
+}
+
+// checkBranchReviews lists each pull request whose current head lacks a
+// branch review that is done and closed, with the command that reviews it.
+func checkBranchReviews(root, remote string, prs []int) []string {
+	var problems []string
+	for _, pr := range prs {
+		head, err := fetchPRHead(root, remote, pr)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("PR #%d: %v", pr, err))
+			continue
+		}
+		out, err := listReviews(root, "--branch", head.branch)
+		var jobs []reviewJob
+		if err == nil {
+			err = json.Unmarshal(out, &jobs)
+		}
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("PR #%d: roborev list: %v", pr, err))
+			continue
+		}
+		var newest *reviewJob
+		for i, j := range jobs {
+			if j.GitRef == branchReviewRef(head.sha) && (newest == nil || j.ID > newest.ID) {
+				newest = &jobs[i]
+			}
+		}
+		short := head.sha
+		if len(short) > 7 {
+			short = short[:7]
+		}
+		var state string
+		switch {
+		case newest == nil:
+			state = "lacks a branch review"
+		case newest.Status != "done":
+			state = fmt.Sprintf("has branch review job %d with status %s", newest.ID, newest.Status)
+		case !newest.Closed:
+			state = fmt.Sprintf("has branch review job %d, which is open", newest.ID)
+		default:
+			continue
+		}
+		problems = append(problems, fmt.Sprintf("PR #%d at %s %s; run bot-sessions review %d", pr, short, state, pr))
+	}
+	return problems
 }
 
 // refs is each number as #N, joined with commas.
