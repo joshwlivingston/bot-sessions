@@ -186,7 +186,7 @@ func resolveTopic(root, topic string) (string, ruleSource, error) {
 		if err != nil {
 			return "", ruleSource{}, err
 		}
-		return stripExportHeader(string(data)), ruleSource{l.name, path}, nil
+		return stripExportHeader(withoutBOM(data)), ruleSource{l.name, path}, nil
 	}
 	text, _ := ruleTopic(topic)
 	return text, ruleSource{level: builtInLevel}, nil
@@ -240,7 +240,7 @@ func addedTopicFiles(root string) ([]addedTopic, error) {
 			if err != nil {
 				return nil, err
 			}
-			byName[name] = addedTopic{name, string(data), ruleSource{l.name, path}}
+			byName[name] = addedTopic{name, withoutBOM(data), ruleSource{l.name, path}}
 		}
 	}
 	topics := make([]addedTopic, 0, len(byName))
@@ -248,6 +248,13 @@ func addedTopicFiles(root string) ([]addedTopic, error) {
 		topics = append(topics, byName[name])
 	}
 	return topics, nil
+}
+
+// withoutBOM returns data as text without a leading UTF-8 byte order mark,
+// which some Windows editors write. A file that holds only the mark still
+// turns its topic off.
+func withoutBOM(data []byte) string {
+	return strings.TrimPrefix(string(data), string(rune(0xFEFF)))
 }
 
 // isOff reports whether text turns its topic off.

@@ -317,3 +317,25 @@ func TestOptInHooksStayAsTheyAreWhenAddedTopicsChange(t *testing.T) {
 		t.Errorf("settings changed: err = %v\n--- before\n%s\n--- after\n%s", err, before, after)
 	}
 }
+
+func TestRulesIgnoresByteOrderMark(t *testing.T) {
+	repo, _, _ := newRulesRepo(t)
+	bom := string(rune(0xFEFF))
+	header := "<!-- bot-sessions rules export: tests sha256:" + strings.Repeat("ab", 32) + " -->"
+	writeRule(t, repo, "override", "tests", bom+header+"\n# Tests\n")
+	writeRule(t, repo, "override", "checklists", bom)
+	writeRule(t, repo, "added", "a", bom+"\r\n")
+	writeRule(t, repo, "added", "b", bom+"# B\n")
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"tests"}, "# Tests\n"},
+		{[]string{"checklists"}, ""},
+		{[]string{"added", "1"}, "# B\n"},
+	} {
+		if code, out, _ := runRulesCmd(t, tt.args...); code != 0 || out != tt.want {
+			t.Errorf("rules %q: exit code = %d, stdout = %q; want 0 and %q", tt.args, code, out, tt.want)
+		}
+	}
+}
