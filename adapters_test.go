@@ -29,9 +29,9 @@ func TestAdapters(t *testing.T) {
 		}
 		slash := filepath.ToSlash(path)
 		if d.IsDir() {
-			// The programs under internal/cmd cut releases and pick CI runs.
-			// bot-sessions never runs them.
-			if slash == "internal/cmd" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
+			// changelog cuts releases and citest picks CI runs. bot-sessions
+			// never runs them.
+			if slash == "internal/cmd/changelog" || slash == "internal/cmd/citest" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
 				return filepath.SkipDir
 			}
 			return nil
