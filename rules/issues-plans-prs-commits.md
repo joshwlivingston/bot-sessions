@@ -24,7 +24,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 ### Implementation plans
 
 - Write the plan after the issue, in its own session. Reference the issue number. Don't restate the issue.
-- `bot-sessions continue N` saves the approved draft as `plans/N.md` in the main worktree. `plans/` is gitignored. The executing session looks only there.
+- `bot-sessions build N` or `bot-sessions continue N` saves the approved draft as `plans/N.md` in the main worktree. `plans/` is gitignored. The executing session looks only there.
 - Order the steps. Each step is one logical unit and gets one commit. Each step says how it's verified.
 
 ### Pull requests
