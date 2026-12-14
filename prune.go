@@ -17,7 +17,7 @@ import (
 func newPruneCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         "prune",
-		Short:       "close the sessions of closed issues and remove their worktrees",
+		Short:       "close each closed issue's sessions and remove their worktrees",
 		Annotations: toolsAnnotation("git", "gh"),
 		RunE:        runE(runPrune),
 	}
