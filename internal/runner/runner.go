@@ -6,6 +6,11 @@ import "time"
 
 // Runner opens, finds and ends sessions. Tests replace it with a fake.
 type Runner interface {
+	// Open opens one tab or window for each item in windows, in order, and
+	// calls opened after each one opens. attach is the command that shows
+	// windows that opened detached, or "" when none did. An error names the
+	// program that failed, as in "wt: exit status 1".
+	Open(windows []Window, opened func(i int)) (attach string, err error)
 	// Running reports whether a session's process runs.
 	Running(pid int, started time.Time) bool
 	// End ends a session's process and every process it started.
