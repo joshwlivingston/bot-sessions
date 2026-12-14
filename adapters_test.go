@@ -29,7 +29,7 @@ func TestAdapters(t *testing.T) {
 		}
 		slash := filepath.ToSlash(path)
 		if d.IsDir() {
-			if slash == "internal/cmd/changelog" || slash == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
+			if slash == "internal/cmd/changelog" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
 				return filepath.SkipDir
 			}
 			return nil
@@ -60,11 +60,7 @@ func TestAdapters(t *testing.T) {
 				}
 				arg = call.Args[1]
 			}
-			lit, ok := arg.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			name, _ := strconv.Unquote(lit.Value)
+			name := programName(arg)
 			adapter, ok := adapters[name]
 			if !ok || filepath.ToSlash(filepath.Dir(path)) == adapter {
 				return true
@@ -77,4 +73,21 @@ func TestAdapters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// programName is the program that arg names: a string literal, or
+// claude.Program.
+func programName(arg ast.Expr) string {
+	switch a := arg.(type) {
+	case *ast.BasicLit:
+		if a.Kind == token.STRING {
+			name, _ := strconv.Unquote(a.Value)
+			return name
+		}
+	case *ast.SelectorExpr:
+		if pkg, ok := a.X.(*ast.Ident); ok && pkg.Name == "claude" && a.Sel.Name == "Program" {
+			return "claude"
+		}
+	}
+	return ""
 }
