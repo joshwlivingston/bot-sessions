@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -19,9 +20,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/transcript"
 	"github.com/spf13/cobra"
 )
@@ -39,7 +42,7 @@ func newStatusCmd() *cobra.Command {
 	})
 	flags := cmd.Flags()
 	flags.BoolVarP(&opts.md, "md", "M", false, "print the view as Markdown")
-	flags.BoolVarP(&opts.watch, "watch", "w", false, "keep the view open and refresh it")
+	flags.BoolVarP(&opts.watch, "watch", "w", false, "keep the view open and refresh it. Arrow keys, Page Up, Page Down, Home and End scroll it, and q stops it")
 	flags.DurationVarP(&opts.interval, "interval", "i", 30*time.Second, "time between refreshes with --watch")
 	flags.StringVarP(&opts.filter.search, "search", "S", "", "list only issues whose title contains this text, ignoring case")
 	flags.StringVarP(&opts.filter.label, "label", "l", "", "list only issues with this label, ignoring case")
@@ -168,6 +171,195 @@ const (
 	leaveAltScreen = "\x1b[?1049l"
 )
 
+// Alternate scroll mode turns the mouse wheel into arrow keys on the alternate
+// screen. It stays off unless the watch reads keys, because the console would
+// otherwise echo them. Mouse reporting stays off, because it blocks text
+// selection.
+const (
+	wheelOn  = "\x1b[?1007h"
+	wheelOff = "\x1b[?1007l"
+)
+
+// watchKeys turns on raw input and returns the keys that the watch reads, with
+// a function that restores the console. The channel is nil when stdin or
+// stdout isn't a terminal. Tests replace it.
+var watchKeys = func() (<-chan keys.Key, func()) {
+	if width, _ := consoleSize(os.Stdout); width == 0 {
+		return nil, func() {}
+	}
+	restore, err := keys.Raw(os.Stdin)
+	if err != nil {
+		return nil, func() {}
+	}
+	return keys.Read(os.Stdin), restore
+}
+
+// screen draws the watch's frames and spinner. On the alternate screen with a
+// known height, it shows the window of the frame that starts at row top, and
+// the spinner on the last row. A line wider than the terminal fills several
+// rows. Otherwise each frame is written whole, and the
+// spinner follows it. A mutex orders the key goroutine's redraws with the
+// refreshes.
+type screen struct {
+	mu            sync.Mutex
+	w             io.Writer
+	width, height func() int
+	// wheel is whether the mouse wheel sends arrow keys.
+	wheel bool
+	// alt is whether the watch has entered the alternate screen. closed is
+	// whether it has left, after which nothing is drawn.
+	alt, closed bool
+	// shown is whether a frame has been written.
+	shown bool
+	frame string
+	lines []string
+	top   int
+	// spinning is the spinner's text, empty between refreshes.
+	spinning string
+}
+
+// enter switches to the alternate screen.
+func (s *screen) enter() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fmt.Fprint(s.w, enterAltScreen)
+	if s.wheel {
+		fmt.Fprint(s.w, wheelOn)
+	}
+	s.alt = true
+}
+
+// leave switches back from the alternate screen and stops drawing.
+func (s *screen) leave() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.alt && !s.closed {
+		if s.wheel {
+			fmt.Fprint(s.w, wheelOff)
+		}
+		fmt.Fprint(s.w, leaveAltScreen)
+	}
+	s.closed = true
+}
+
+// rows returns the number of rows that the frame's window fills, or 0 when
+// frames are written whole.
+func (s *screen) rows() int {
+	if !s.alt {
+		return 0
+	}
+	// The last row holds the spinner.
+	return s.height() - 1
+}
+
+// show draws frame, keeping the scroll position.
+func (s *screen) show(frame string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.frame, s.shown = frame, true
+	s.lines = strings.Split(strings.TrimSuffix(frame, "\n"), "\n")
+	s.draw()
+}
+
+// scroll moves the window for k and redraws it.
+func (s *screen) scroll(k keys.Key) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows := s.rows()
+	if rows <= 0 || !s.shown {
+		return
+	}
+	switch k {
+	case keys.Up:
+		s.top--
+	case keys.Down:
+		s.top++
+	case keys.PageUp:
+		s.top -= rows
+	case keys.PageDown:
+		s.top += rows
+	case keys.Home:
+		s.top = 0
+	case keys.End:
+		// draw pulls top back to the last full window.
+		s.top = math.MaxInt
+	}
+	s.draw()
+}
+
+// spin shows text as the spinner, or erases the spinner when text is empty.
+func (s *screen) spin(text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	old := s.spinning
+	s.spinning = text
+	if rows := s.rows(); rows > 0 {
+		fmt.Fprintf(s.w, "\x1b[%d;1H\x1b[K%s", rows+1, text)
+		return
+	}
+	switch {
+	case text == "":
+		// \x1b[K erases the spinner's line.
+		fmt.Fprint(s.w, "\r\x1b[K")
+	case old != "":
+		fmt.Fprint(s.w, "\r"+text)
+	case s.shown:
+		fmt.Fprint(s.w, "\n"+text)
+	default:
+		fmt.Fprint(s.w, text)
+	}
+}
+
+// draw writes the frame, or its window and the spinner. The caller holds mu.
+func (s *screen) draw() {
+	if s.closed {
+		return
+	}
+	rows := s.rows()
+	if rows <= 0 {
+		wipe := ""
+		if s.alt {
+			wipe = clearScreen
+		}
+		fmt.Fprint(s.w, wipe+s.frame)
+		return
+	}
+	// The width is read for each draw, so the window follows a resized
+	// terminal.
+	display := wrapRows(s.lines, s.width())
+	s.top = max(0, min(s.top, len(display)-rows))
+	// One write per frame keeps the screen from flickering. A newline after
+	// the last row would scroll the screen when the window fills it.
+	var b strings.Builder
+	b.WriteString(clearScreen)
+	b.WriteString(strings.Join(display[s.top:min(s.top+rows, len(display))], "\n"))
+	if s.spinning != "" {
+		fmt.Fprintf(&b, "\x1b[%d;1H%s", rows+1, s.spinning)
+	}
+	fmt.Fprint(s.w, b.String())
+}
+
+// wrapRows splits each line into rows of at most width runes, the way the
+// terminal wraps it. A width of 0 leaves the lines as they are.
+func wrapRows(lines []string, width int) []string {
+	if width <= 0 {
+		return lines
+	}
+	var rows []string
+	for _, line := range lines {
+		r := []rune(line)
+		for len(r) > width {
+			rows = append(rows, string(r[:width]))
+			r = r[width:]
+		}
+		rows = append(rows, string(r))
+	}
+	return rows
+}
+
 // now lets tests fix the clock.
 var now = time.Now
 
@@ -188,14 +380,39 @@ var sleep = func(ctx context.Context, d time.Duration) bool {
 // isn't a terminal, each view follows the one before it as plain text, and a
 // failed refresh adds only its error.
 func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration, f statusFilter) int {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	terminal := isTerminal(stdout)
+	scr := &screen{
+		w:      stdout,
+		width:  func() int { return termWidth(stdout) },
+		height: func() int { return termHeight(stdout) },
+	}
 	// A file or pipe would keep every spinner frame and erase code.
-	spin, wipe := io.Discard, ""
+	spin := func(string) {}
+	hint := "Press Ctrl+C to stop."
 	if terminal {
-		spin, wipe = stdout, clearScreen
+		spin = scr.spin
+		ks, restore := watchKeys()
+		// The console leaves raw mode before the shell prompt returns.
+		defer scr.leave()
+		defer restore()
+		if ks != nil {
+			scr.wheel = true
+			hint = "Scroll with the arrow keys. Press q to stop."
+			go func() {
+				for k := range ks {
+					if k == keys.Quit {
+						cancel()
+						return
+					}
+					scr.scroll(k)
+				}
+			}()
+		}
 	}
 	start := now()
-	items, err := refresh(ctx, spin, "")
+	items, err := refresh(ctx, spin)
 	// Ctrl+C also stops gh and git, and the error they leave means only that
 	// the watch is ending.
 	if ctx.Err() != nil {
@@ -216,26 +433,24 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	updated := now()
 	// draw shows the last view, with note under it when note is set.
 	draw := func(note string) {
-		// One write per frame keeps the screen from flickering.
 		var frame bytes.Buffer
-		fmt.Fprintf(&frame, "%sUpdated %s. Refreshes every %v. Press Ctrl+C to stop.\n\n", wipe, updated.Format("15:04:05"), interval)
+		fmt.Fprintf(&frame, "Updated %s. Refreshes every %v. %s\n\n", updated.Format("15:04:05"), interval, hint)
 		// The width is read for each frame, so the view follows a resized window.
 		writeStatus(&frame, items, termWidth(stdout), f)
 		if note != "" {
 			fmt.Fprintf(&frame, "\n%s\n", note)
 		}
-		stdout.Write(frame.Bytes())
+		scr.show(frame.String())
 	}
 	// Errors from the first refresh are written before the switch, on the
 	// main screen, and stay readable after the command exits.
 	if terminal {
-		fmt.Fprint(stdout, enterAltScreen)
-		defer fmt.Fprint(stdout, leaveAltScreen)
+		scr.enter()
 	}
 	draw("")
 	for wait() {
 		start = now()
-		next, err := refresh(ctx, spin, "\n")
+		next, err := refresh(ctx, spin)
 		if ctx.Err() != nil {
 			return 0
 		}
@@ -262,12 +477,12 @@ const spinner = `|/-\`
 // spinEvery is how often the spinner turns. Tests slow it down.
 var spinEvery = 200 * time.Millisecond
 
-// refresh runs status and shows a spinner on w, after prefix, until it ends.
+// refresh runs status and passes the spinner's text to spin until it ends.
 // A fetch can take longer than the interval, and the screen would otherwise
 // sit unchanged while it runs. refresh gives up on status when ctx ends,
 // because git and gh can take seconds to stop and Ctrl+C would otherwise
 // wait for them.
-func refresh(ctx context.Context, w io.Writer, prefix string) ([]*item, error) {
+func refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 	type result struct {
 		items []*item
 		err   error
@@ -277,9 +492,8 @@ func refresh(ctx context.Context, w io.Writer, prefix string) ([]*item, error) {
 		items, err := status(ctx)
 		done <- result{items, err}
 	}()
-	fmt.Fprintf(w, "%sRefreshing %c", prefix, spinner[0])
-	// \x1b[K erases the spinner's line.
-	defer fmt.Fprint(w, "\r\x1b[K")
+	spin(fmt.Sprintf("Refreshing %c", spinner[0]))
+	defer spin("")
 	tick := time.NewTicker(spinEvery)
 	defer tick.Stop()
 	for i := 1; ; i++ {
@@ -289,7 +503,7 @@ func refresh(ctx context.Context, w io.Writer, prefix string) ([]*item, error) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-tick.C:
-			fmt.Fprintf(w, "\rRefreshing %c", spinner[i%len(spinner)])
+			spin(fmt.Sprintf("Refreshing %c", spinner[i%len(spinner)]))
 		}
 	}
 }
@@ -1093,15 +1307,29 @@ func (e entry) number() string {
 // isn't a terminal. Tests replace it.
 var termWidth = func(w io.Writer) int {
 	if f, ok := w.(*os.File); ok {
-		return consoleWidth(f)
+		width, _ := consoleSize(f)
+		return width
+	}
+	return 0
+}
+
+// termHeight returns the height of the terminal that w writes to, or 0 when
+// w isn't a terminal. Tests replace it.
+var termHeight = func(w io.Writer) int {
+	if f, ok := w.(*os.File); ok {
+		_, height := consoleSize(f)
+		return height
 	}
 	return 0
 }
 
 // isTerminal reports whether w writes to a terminal. Tests replace it.
 var isTerminal = func(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	return ok && consoleWidth(f) > 0
+	if f, ok := w.(*os.File); ok {
+		width, _ := consoleSize(f)
+		return width > 0
+	}
+	return false
 }
 
 // minTitleWidth is the narrowest title column worth wrapping into. Below it,
