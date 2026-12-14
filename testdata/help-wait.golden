@@ -1,0 +1,25 @@
+wait until a session is ready for the next step
+
+Name each session by its issue number N, or a draft session by its label, such as draft-1. Without arguments, wait watches every recorded session. wait returns as soon as one session is ready, or with --all when every one is. Each ready session prints one line, such as "#75 plan session is ready".
+
+A session is ready when it has finished its step's work and ended its turn without a question:
+
+  draft    the session filed its issue
+  plan     the session showed a plan
+  build    every roborev review on the branch is closed
+  review   the branch's pull request is merged
+
+A session stays ready until it gets another message. wait sends no notifications.
+
+wait exits 0 when the sessions are ready. It exits 1 on a usage error, a session without a record, a timeout, Ctrl+C, or a session that ended before it became ready.
+
+Usage:
+  bot-sessions wait [--all] [--timeout DURATION] [N|draft-K]...
+
+Flags:
+  -a, --all                wait until every named session is ready
+  -h, --help               help for wait
+      --timeout DURATION   give up after DURATION, such as 30m; without it, wait has no limit
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

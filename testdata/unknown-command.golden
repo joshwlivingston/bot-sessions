@@ -20,6 +20,7 @@ Available Commands:
   sessions      show each session that bot-sessions start opened, its issue's state and its process
   start         open a plan or build session for each issue, or for the issues a pull request closes
   status        show which open issues are building, ready or blocked
+  wait          wait until a session is ready for the next step
 
 Flags:
   -C DIR          run as if bot-sessions started in DIR

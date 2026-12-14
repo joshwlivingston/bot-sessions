@@ -672,6 +672,7 @@ func TestShortFlagForms(t *testing.T) {
 		"approve --all":             "a",
 		"build --all":               "a",
 		"continue --all":            "a",
+		"wait --all":                "a",
 		"restart --mode":            "m",
 		"status --watch":            "w",
 		"status --interval":         "i",
