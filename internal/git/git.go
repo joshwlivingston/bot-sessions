@@ -93,11 +93,8 @@ func parseWorktrees(out string) []worktree {
 
 func listWorktrees(dir string) ([]worktree, error) {
 	out, err := Output(dir, "worktree", "list", "--porcelain")
-	if errors.Is(err, ErrNotInstalled) {
-		return nil, err
-	}
 	if err != nil {
-		return nil, errors.New("not inside a Git repository")
+		return nil, err
 	}
 	return parseWorktrees(out), nil
 }
@@ -109,8 +106,11 @@ func listWorktrees(dir string) ([]worktree, error) {
 // tree.
 func WorktreePaths(dir string) ([]string, error) {
 	entries, err := listWorktrees(dir)
-	if err != nil {
+	if errors.Is(err, ErrNotInstalled) {
 		return nil, err
+	}
+	if err != nil {
+		return nil, errors.New("not inside a Git repository")
 	}
 	if len(entries) == 0 {
 		return nil, errors.New("git worktree list printed no worktree")
