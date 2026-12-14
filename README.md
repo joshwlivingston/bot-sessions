@@ -1,6 +1,6 @@
 # bot-sessions
 
-bot-sessions is a workflow for coding with Claude Code. Each change goes from an issue to a plan, then to code and a merged pull request. Run `bot-sessions <command> -h` for a command's flags and details.
+bot-sessions is a command-line program for coding with Claude Code. Each change goes from an issue to a plan, then to code and a merged pull request. In each command, N is the GitHub issue's number. Run `bot-sessions <command> -h` for a command's flags and details.
 
 ## Install
 
@@ -36,7 +36,7 @@ bot-sessions start N
 bot-sessions build N
 ```
 
-## Review the build
+## Review the branch
 ```sh
 bot-sessions review N
 ```
