@@ -95,13 +95,19 @@ func review(n int, stdout io.Writer) error {
 		return err
 	}
 	dir := sessionDir(root, issue)
+	var head prHead
+	if pr != 0 {
+		if head, err = fetchPRHead(root, remote, pr); err != nil {
+			return err
+		}
+	}
 	if _, err := os.Lstat(dir); err == nil {
-		if err := prepareWorktree(root, issue, dir, stdout); err != nil {
+		if err := prepareWorktree(root, issue, pr, head, dir, stdout); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
-	} else if err := restoreWorktree(root, remote, issue, pr, dir); err != nil {
+	} else if err := restoreWorktree(root, issue, pr, head, dir); err != nil {
 		return err
 	}
 	self, err := selfPath()
@@ -123,7 +129,8 @@ func reviewTarget(root, remote string, n int, stdout io.Writer) (issue, pr int, 
 		return 0, 0, err
 	}
 	if len(issues) == 0 {
-		return 0, 0, fmt.Errorf("PR #%d closes no issue in this repository", n)
+		// expandPRs said why.
+		return 0, 0, errors.New("found no issue to review")
 	}
 	issue = issues[0]
 	if issue != n {
@@ -143,12 +150,25 @@ func reviewTarget(root, remote string, n int, stdout io.Writer) (issue, pr int, 
 	}
 }
 
-// prepareWorktree checks the issue's existing worktree. It hands over a
-// running execute session there, and drops the record of a session that
-// ended.
-func prepareWorktree(root string, issue int, dir string, stdout io.Writer) error {
-	if _, err := gitOutput(dir, "symbolic-ref", "-q", "HEAD"); err != nil {
+// prepareWorktree checks the issue's existing worktree: git lists it, and
+// it is on pull request pr's head branch, or on any branch when pr is 0. It
+// hands over a running execute session there, and drops the record of a
+// session that ended.
+func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout io.Writer) error {
+	// Git in an unlisted folder acts on the main checkout.
+	registered, err := worktreeRegistered(root, dir)
+	if err != nil {
+		return err
+	}
+	if !registered {
+		return fmt.Errorf("%s exists, but git doesn't list it as a worktree; remove it or run bot-sessions prune", dir)
+	}
+	branch, err := gitOutput(dir, "symbolic-ref", "-q", "--short", "HEAD")
+	if err != nil {
 		return fmt.Errorf("#%d has no branch: %s is detached", issue, dir)
+	}
+	if pr != 0 && branch != head.branch {
+		return fmt.Errorf("%s is on %s, but PR #%d's branch is %s", dir, branch, pr, head.branch)
 	}
 	records, err := loadSessions()
 	if err != nil {
@@ -196,13 +216,9 @@ func checkOutsideHandOver(r sessionRecord) error {
 
 // restoreWorktree creates the issue's worktree on the head branch of pull
 // request pr, fetched from the push remote.
-func restoreWorktree(root, remote string, issue, pr int, dir string) error {
+func restoreWorktree(root string, issue, pr int, head prHead, dir string) error {
 	if pr == 0 {
 		return fmt.Errorf("#%d has no branch: %s is missing, and no open pull request closes the issue", issue, dir)
-	}
-	head, err := fetchPRHead(root, remote, pr)
-	if err != nil {
-		return err
 	}
 	push, pushRepo, err := pushRepository(root)
 	if err != nil {
@@ -211,18 +227,35 @@ func restoreWorktree(root, remote string, issue, pr int, dir string) error {
 	if !strings.EqualFold(head.repo, pushRepo) {
 		return fmt.Errorf("PR #%d's branch is in %s, and the push remote %s is %s", pr, head.repo, push, pushRepo)
 	}
-	if out, err := exec.Command("git", "-C", root, "fetch", "-q", push, head.branch).CombinedOutput(); err != nil {
+	tracking := "refs/remotes/" + push + "/" + head.branch
+	if out, err := exec.Command("git", "-C", root, "fetch", "-q", push, "+refs/heads/"+head.branch+":"+tracking).CombinedOutput(); err != nil {
 		return fmt.Errorf("git fetch %s %s: %v: %s", push, head.branch, err, strings.TrimSpace(string(out)))
 	}
 	if err := ensureIgnored(root, worktreesFolder, io.Discard); err != nil {
 		return err
 	}
 	args := []string{"-C", root, "worktree", "add", "-q", dir, head.branch}
-	if _, err := gitOutput(root, "rev-parse", "--verify", "-q", "refs/heads/"+head.branch); err != nil {
-		args = []string{"-C", root, "worktree", "add", "-q", "--track", "-b", head.branch, dir, push + "/" + head.branch}
+	local, err := gitOutput(root, "rev-parse", "--verify", "-q", "refs/heads/"+head.branch)
+	if err != nil {
+		args = []string{"-C", root, "worktree", "add", "-q", "--track", "-b", head.branch, dir, tracking}
+	} else if err := fastForward(root, head.branch, local, tracking); err != nil {
+		return err
 	}
 	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree add %s: %v: %s", dir, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// fastForward moves the local branch, at commit local, to tracking, so the
+// review checks the pull request's newest commit. It refuses a local branch
+// with commits that tracking lacks.
+func fastForward(root, branch, local, tracking string) error {
+	if err := exec.Command("git", "-C", root, "merge-base", "--is-ancestor", local, tracking).Run(); err != nil {
+		return fmt.Errorf("the local branch %s has commits that %s lacks; push or remove them first", branch, strings.TrimPrefix(tracking, "refs/remotes/"))
+	}
+	if out, err := exec.Command("git", "-C", root, "update-ref", "refs/heads/"+branch, tracking, local).CombinedOutput(); err != nil {
+		return fmt.Errorf("git update-ref %s: %v: %s", branch, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

@@ -91,7 +91,7 @@ func TestReviewOpensSessionOnIssueBranch(t *testing.T) {
 
 func TestReviewPullRequestClosingTwoIssues(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, map[int][]int{30: {14, 16}}, nil, nil)
+	argvs := fakeReview(t, map[int][]int{30: {14, 16}}, nil, map[int]string{30: "feat/x"})
 	fetchMergeTargets = func(string, string, []int) (map[int]mergeTarget, error) {
 		t.Error("review looked up the pull request of a pull request")
 		return nil, nil
@@ -130,27 +130,58 @@ func TestReviewHandsOverExecuteSession(t *testing.T) {
 	}
 }
 
-func TestReviewRestoresMissingWorktree(t *testing.T) {
-	dir := newStartRepo(t)
+// pushBranch pushes a commit on feat/x to dir's origin from another clone,
+// and returns the commit.
+func pushBranch(t *testing.T, dir string) string {
+	t.Helper()
 	other := t.TempDir()
 	git(t, other, "clone", "-q", strings.TrimSpace(git(t, dir, "remote", "get-url", "origin")), ".")
 	git(t, other, "checkout", "-q", "-b", "feat/x")
 	commitAll(t, other, "feat: x")
 	git(t, other, "push", "-q", "origin", "feat/x")
-	tip := git(t, other, "rev-parse", "HEAD")
-	argvs := fakeReview(t, nil, map[int][]int{14: {30}}, map[int]string{30: "feat/x"})
-	code, _, stderr := runReviewCode("14")
-	if code != 0 {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	return git(t, other, "rev-parse", "HEAD")
+}
+
+func TestReviewRestoresMissingWorktree(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		local bool
+	}{
+		{"without a local branch", false},
+		{"with a local branch behind", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			tip := pushBranch(t, dir)
+			if tc.local {
+				git(t, dir, "branch", "--track", "feat/x", "origin/main")
+			}
+			argvs := fakeReview(t, nil, map[int][]int{14: {30}}, map[int]string{30: "feat/x"})
+			code, _, stderr := runReviewCode("14")
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			wt := worktreeOf(t, 14)
+			if got := git(t, wt, "rev-parse", "HEAD"); got != tip {
+				t.Errorf("worktree HEAD = %s, want the pull request's head %s", got, tip)
+			}
+			if !tc.local {
+				if got := strings.TrimSpace(git(t, wt, "rev-parse", "--abbrev-ref", "@{upstream}")); got != "origin/feat/x" {
+					t.Errorf("upstream = %q, want origin/feat/x", got)
+				}
+			}
+			assertReviewSession(t, *argvs, wt, 14)
+		})
 	}
-	wt := worktreeOf(t, 14)
-	if got := git(t, wt, "rev-parse", "HEAD"); got != tip {
-		t.Errorf("worktree HEAD = %s, want the pull request's head %s", got, tip)
+}
+
+func TestReviewPullRequestWithoutIssues(t *testing.T) {
+	newStartRepo(t)
+	fakeReview(t, map[int][]int{30: {}}, nil, nil)
+	code, stdout, stderr := runReviewCode("30")
+	if code != 1 || stdout != "PR #30 closes no issue in this repository\n" || stderr != "bot-sessions review: found no issue to review\n" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
-	if got := strings.TrimSpace(git(t, wt, "rev-parse", "--abbrev-ref", "@{upstream}")); got != "origin/feat/x" {
-		t.Errorf("upstream = %q, want origin/feat/x", got)
-	}
-	assertReviewSession(t, *argvs, wt, 14)
 }
 
 func TestReviewRefuses(t *testing.T) {
@@ -180,6 +211,35 @@ func TestReviewRefuses(t *testing.T) {
 				pushRepository = func(string) (string, string, error) { return "origin", "someone/r", nil }
 			},
 			want: "bot-sessions review: PR #30's branch is in me/r, and the push remote origin is someone/r\n",
+		},
+		{
+			name: "folder that git doesn't list",
+			prepare: func(t *testing.T, dir string) {
+				if err := os.MkdirAll(worktreeOf(t, 14), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "bot-sessions review: WT exists, but git doesn't list it as a worktree; remove it or run bot-sessions prune\n",
+		},
+		{
+			name:    "worktree on another branch",
+			openPRs: map[int][]int{14: {30}},
+			heads:   map[int]string{30: "feat/x"},
+			prepare: func(t *testing.T, dir string) { branchWorktree(t, dir, 14, "feat/y") },
+			want:    "bot-sessions review: WT is on feat/y, but PR #30's branch is feat/x\n",
+		},
+		{
+			name:    "local branch ahead of the pull request",
+			openPRs: map[int][]int{14: {30}},
+			heads:   map[int]string{30: "feat/x"},
+			prepare: func(t *testing.T, dir string) {
+				pushBranch(t, dir)
+				git(t, dir, "branch", "feat/x", "origin/main")
+				git(t, dir, "checkout", "-q", "feat/x")
+				commitAll(t, dir, "local only")
+				git(t, dir, "checkout", "-q", "main")
+			},
+			want: "bot-sessions review: the local branch feat/x has commits that origin/feat/x lacks; push or remove them first\n",
 		},
 		{
 			name: "running review session",
