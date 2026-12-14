@@ -156,6 +156,8 @@ func TestGuardDecisions(t *testing.T) {
 		{"eval", "PreToolUse", "Bash", `eval "gh pr merge 3"`, "ask"},
 		{"unquoted heredoc", "PreToolUse", "Bash", "cat <<EOF\n$(gh issue close 1)\nEOF", "ask"},
 		{"quoted heredoc", "PreToolUse", "Bash", "cat > f.md <<'EOF'\nRun gh issue close 1 later.\nEOF", "none"},
+		{"unquoted heredoc skips a review", "PreToolUse", "Bash", "cat <<EOF\n$(bot-sessions review-gate --skip 4)\nEOF", "ask"},
+		{"unquoted heredoc runs the gate", "PreToolUse", "Bash", "cat <<EOF\n$(bot-sessions review-gate --branch)\nEOF", "none"},
 		{"cmd /c", "PreToolUse", "Bash", `cmd /c "gh issue close 1"`, "ask"},
 		{"pwsh -Command", "PreToolUse", "PowerShell", `pwsh -NoProfile -Command "gh issue close 1"`, "ask"},
 		{"pwsh -EncodedCommand", "PreToolUse", "PowerShell", "pwsh -EncodedCommand ZwBoACAAaQBzAHMAdQBlACAAYwBsAG8AcwBlACAAMQA=", "ask"},

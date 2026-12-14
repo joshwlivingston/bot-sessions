@@ -571,6 +571,7 @@ var (
 	writeWord = regexp.MustCompile(`\b(create|edit|comment|close|api|merge|delete|push|reopen|transfer|review)\b`)
 	gitPush   = regexp.MustCompile(`\bgit\b[^\n]*\bpush\b`)
 	botIssue  = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\bissue\b`)
+	botSkip   = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\breview-gate\b[^\n]*--skip`)
 )
 
 // createCall matches the commands that file an issue: gh issue create and
@@ -615,9 +616,10 @@ func createsIssue(args []string) bool {
 	return issuesEndpoint.MatchString(path)
 }
 
-// mayWrite guesses whether text that guard can't parse writes to GitHub.
+// mayWrite guesses whether text that guard can't parse writes to GitHub, or
+// skips a failed review.
 func mayWrite(text string) bool {
-	return ghWord.MatchString(text) && writeWord.MatchString(text) || gitPush.MatchString(text) || botIssue.MatchString(text)
+	return ghWord.MatchString(text) && writeWord.MatchString(text) || gitPush.MatchString(text) || botIssue.MatchString(text) || botSkip.MatchString(text)
 }
 
 var gitBashDrive = regexp.MustCompile(`^/([a-zA-Z])(/.*)?$`)
