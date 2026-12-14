@@ -135,7 +135,7 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 }
 
 // withSessionSettings adds the session's settings right after argv[0]: the
-// guard hooks, one SessionStart hook per part of the shared rules, and in an
+// guard hooks, one SessionStart hook per topic of the shared rules, and in an
 // execute session the review-gate Stop hook, which a review session runs
 // with --branch. When the repository's settings already run guard or the
 // rules, the session leaves out its own, so each runs once. The wrapper adds
