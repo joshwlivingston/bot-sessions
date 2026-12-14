@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"math"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
@@ -628,23 +627,17 @@ const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
 
 // fetchRepo runs one page of repoQuery. Tests replace it.
 var fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
-	// gh fills in {owner} and {repo} from GH_REPO.
-	args := []string{"graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query=" + repoQuery}
-	if cursor != "" {
-		args = append(args, "-f", "cursor="+cursor)
-	}
-	cmd, err := ghAPI(ctx, root, remote, args...)
+	host, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return nil, err
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return nil, gh.ErrNotInstalled
+	var vars map[string]string
+	if cursor != "" {
+		vars = map[string]string{"cursor": cursor}
 	}
+	out, err := gh.GraphQL(ctx, host, repo, repoQuery, vars)
 	if err != nil {
-		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, err
 	}
 	return out, nil
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -39,15 +38,45 @@ func stubGh(t *testing.T) {
 	}
 }
 
-func TestAPI(t *testing.T) {
+func TestGraphQL(t *testing.T) {
 	stubGh(t)
-	cmd := API(context.Background(), "ghe.example.com", "ghe.example.com/o/r", "graphql")
-	if want := []string{"api", "--hostname", "ghe.example.com", "graphql"}; !slices.Equal(cmd.Args[1:], want) {
-		t.Errorf("args = %q, want %q", cmd.Args[1:], want)
+	out, err := GraphQL(context.Background(), "ghe.example.com", "ghe.example.com/o/r", "Q", map[string]string{"cursor": "c1"})
+	if want := "api --hostname ghe.example.com graphql -F owner={owner} -F name={repo} -f query=Q -f cursor=c1 GH_REPO=ghe.example.com/o/r"; err != nil || string(out) != want {
+		t.Errorf("GraphQL = %q, %v, want %q", out, err, want)
 	}
-	out, err := cmd.Output()
-	if want := "api --hostname ghe.example.com graphql GH_REPO=ghe.example.com/o/r"; err != nil || string(out) != want {
-		t.Errorf("output = %q, %v, want %q", out, err, want)
+	t.Setenv("GH_REPO", "")
+	out, err = GraphQL(context.Background(), "", "", "Q", nil)
+	if want := "api graphql -F owner={owner} -F name={repo} -f query=Q GH_REPO="; err != nil || string(out) != want {
+		t.Errorf("GraphQL without a repository = %q, %v, want %q", out, err, want)
+	}
+}
+
+func TestGraphQLQuotesExitStatusAndStderr(t *testing.T) {
+	old := Command
+	t.Cleanup(func() { Command = old })
+	t.Setenv("GH_TEST_HELPER", "1")
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, os.Args[0], "fail")
+	}
+	_, err := GraphQL(context.Background(), "", "", "Q", nil)
+	if want := "gh api graphql: exit status 1: HTTP 404: Not Found"; err == nil || err.Error() != want {
+		t.Errorf("GraphQL error = %v, want %q", err, want)
+	}
+}
+
+func TestStream(t *testing.T) {
+	stubGh(t)
+	var stdout, stderr strings.Builder
+	if err := Stream("", []string{"GH_REPO=o/r"}, &stdout, &stderr, "pr", "merge"); err != nil || stdout.String() != "pr merge GH_REPO=o/r" {
+		t.Errorf("Stream(pr merge) = %v, stdout %q, want pr merge GH_REPO=o/r", err, stdout.String())
+	}
+	stdout.Reset()
+	err := Stream("", nil, &stdout, &stderr, "fail")
+	if stderr.String() != "HTTP 404: Not Found\n" || stdout.String() != "" {
+		t.Errorf("Stream(fail) stdout %q, stderr %q, want gh's stderr passed through", stdout.String(), stderr.String())
+	}
+	if err == nil || err.Error() != "exit status 1" {
+		t.Errorf("Stream(fail) error = %v, want exit status 1", err)
 	}
 }
 
@@ -76,5 +105,8 @@ func TestOutputMissingGh(t *testing.T) {
 	out, err := Output("", nil, "pr", "list")
 	if !errors.Is(err, ErrNotInstalled) || out != nil {
 		t.Errorf("Output without gh = %q, %v, want %v", out, err, ErrNotInstalled)
+	}
+	if _, err := GraphQL(context.Background(), "", "", "Q", nil); err != ErrNotInstalled {
+		t.Errorf("GraphQL without gh = %v, want %v", err, ErrNotInstalled)
 	}
 }

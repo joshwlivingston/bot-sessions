@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -106,15 +104,13 @@ var fetchIssueStates = func(root, remote string, numbers []int) (map[int]string,
 		fmt.Fprintf(&fields, " i%d: issue(number: %d) { state }", n, n)
 	}
 	query := `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {` + fields.String() + ` } }`
-	cmd, err := ghAPI(context.Background(), root, remote, "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query="+query)
+	host, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return nil, err
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return nil, gh.ErrNotInstalled
+	out, err := gh.GraphQL(context.Background(), host, repo, query, nil)
+	if errors.Is(err, gh.ErrNotInstalled) {
+		return nil, err
 	}
 	// A number that names no issue fails the command, but gh still prints
 	// the states of the others.
@@ -123,7 +119,7 @@ var fetchIssueStates = func(root, remote string, numbers []int) (map[int]string,
 		return states, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, err
 	}
 	return nil, perr
 }

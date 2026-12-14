@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -23,15 +21,13 @@ var fetchNumbers = func(root, remote string, numbers []int) (map[int][]int, erro
 		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } } } }", n, n)
 	}
 	query := `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner` + fields.String() + ` } }`
-	cmd, err := ghAPI(context.Background(), root, remote, "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query="+query)
+	host, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return nil, err
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return nil, gh.ErrNotInstalled
+	out, err := gh.GraphQL(context.Background(), host, repo, query, nil)
+	if errors.Is(err, gh.ErrNotInstalled) {
+		return nil, err
 	}
 	// A number that names nothing fails the command, but gh still prints the
 	// results for the others.
@@ -40,7 +36,7 @@ var fetchNumbers = func(root, remote string, numbers []int) (map[int][]int, erro
 		return prs, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, err
 	}
 	return nil, perr
 }
@@ -52,18 +48,16 @@ var fetchChanged = func(root, remote string, issues []int) (map[int]time.Time, e
 		fmt.Fprintf(&fields, " n%d: issue(number: %d) { %s }", n, n, changeFields)
 	}
 	query := `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {` + fields.String() + ` } }`
-	cmd, err := ghAPI(context.Background(), root, remote, "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query="+query)
+	host, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return nil, err
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return nil, gh.ErrNotInstalled
+	out, err := gh.GraphQL(context.Background(), host, repo, query, nil)
+	if errors.Is(err, gh.ErrNotInstalled) {
+		return nil, err
 	}
 	if err != nil {
-		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, err
 	}
 	return parseChanged(out, issues)
 }

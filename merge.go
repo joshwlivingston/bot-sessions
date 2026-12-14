@@ -1,14 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 
@@ -185,15 +182,13 @@ var fetchMergeTargets = func(root, remote string, numbers []int) (map[int]mergeT
 		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { state } ... on Issue { closedByPullRequestsReferences(first: 50, includeClosedPrs: false) { nodes { number state repository { nameWithOwner } } } } }", n, n)
 	}
 	query := `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner` + fields.String() + ` } }`
-	cmd, err := ghAPI(context.Background(), root, remote, "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query="+query)
+	host, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return nil, err
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return nil, gh.ErrNotInstalled
+	out, err := gh.GraphQL(context.Background(), host, repo, query, nil)
+	if errors.Is(err, gh.ErrNotInstalled) {
+		return nil, err
 	}
 	// A number that names nothing fails the command, but gh still prints the
 	// results for the others.
@@ -202,7 +197,7 @@ var fetchMergeTargets = func(root, remote string, numbers []int) (map[int]mergeT
 		return targets, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, err
 	}
 	return nil, perr
 }
@@ -276,12 +271,11 @@ var mergePR = func(root, remote string, pr int, head string, stdout, stderr io.W
 	if err != nil {
 		return err
 	}
-	cmd := gh.Command(context.Background(), root, "pr", "merge", fmt.Sprint(pr), "--squash", "--match-head-commit", head)
-	cmd.Env = append(os.Environ(), "GH_REPO="+repo)
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Run(); errors.Is(err, exec.ErrNotFound) {
-		return gh.ErrNotInstalled
-	} else if err != nil {
+	err = gh.Stream(root, []string{"GH_REPO=" + repo}, stdout, stderr, "pr", "merge", fmt.Sprint(pr), "--squash", "--match-head-commit", head)
+	if errors.Is(err, gh.ErrNotInstalled) {
+		return err
+	}
+	if err != nil {
 		return fmt.Errorf("gh pr merge: %v", err)
 	}
 	return nil

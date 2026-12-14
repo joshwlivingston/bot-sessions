@@ -150,9 +150,6 @@ func ghJSON(root, remote string, v any, args ...string) error {
 	if errors.As(err, &ge) {
 		return fmt.Errorf("gh %s %s: %v: %s", args[0], args[1], ge.Err, ge.Stderr)
 	}
-	if err != nil {
-		return fmt.Errorf("gh %s %s: %v", args[0], args[1], err)
-	}
 	if err := json.Unmarshal(out, v); err != nil {
 		return fmt.Errorf("reading the gh %s %s output: %v", args[0], args[1], err)
 	}
