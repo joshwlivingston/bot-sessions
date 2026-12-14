@@ -87,7 +87,9 @@ func runWait(opts waitOptions, args []string, stdout, stderr io.Writer) int {
 	}
 	var sessions []*waited
 	add := func(r sessionRecord) {
-		sessions = append(sessions, &waited{worktree: r.Worktree, label: r.label(), mode: r.Mode})
+		if !slices.ContainsFunc(sessions, func(s *waited) bool { return samePath(s.worktree, r.Worktree) }) {
+			sessions = append(sessions, &waited{worktree: r.Worktree, label: r.label(), mode: r.Mode})
+		}
 	}
 	for _, a := range args {
 		i := slices.IndexFunc(records, func(r sessionRecord) bool {
@@ -129,6 +131,11 @@ func runWait(opts waitOptions, args []string, stdout, stderr io.Writer) int {
 		printed, done, ended := 0, 0, 0
 		for _, s := range sessions {
 			i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, s.worktree) })
+			// A worktree's next session, such as a build session after
+			// its plan session, replaces the record.
+			if i >= 0 {
+				s.mode = records[i].Mode
+			}
 			switch {
 			case s.printed:
 				done++

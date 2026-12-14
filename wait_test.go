@@ -147,3 +147,20 @@ func TestWaitFlagErrorExits1(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitWatchesARepeatedSessionOnce(t *testing.T) {
+	waitRecords(t, sessionRecord{Issue: 75, Mode: "plan", Ready: true})
+	checkWait(t, []string{"--all", "75", "75"}, 0, "#75 plan session is ready\n", "")
+}
+
+func TestWaitNamesTheCurrentMode(t *testing.T) {
+	waitRecords(t, sessionRecord{Issue: 75, Mode: "plan"})
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+			records[0].Mode, records[0].Ready = "build", true
+			return records, nil
+		})
+	}()
+	checkWait(t, []string{"75", "--timeout", "10s"}, 0, "#75 build session is ready\n", "")
+}
