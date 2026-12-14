@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -71,8 +72,27 @@ func TestBranchReviewPrompt(t *testing.T) {
 	comment.Author.Login = "octo"
 	withCriteria.Comments = []issueComment{comment}
 	withoutCriteria := issueText{Number: 8, Title: "Fix a typo", Body: "The README spells receive as recieve."}
-	got := branchReviewPrompt([]issueText{withCriteria, withoutCriteria}, "origin/main", "abc123", "diff --git a/a b/a\n+x")
+	got := branchReviewPrompt([]issueText{withCriteria, withoutCriteria}, "origin/main", "abc123", "diff --git a/a.md b/a.md\n+````go\n+x\n+````")
 	assertGolden(t, "branch-review-prompt", got)
+}
+
+func TestParseBranchPRs(t *testing.T) {
+	out := `[
+		{"number": 30, "headRepositoryOwner": {"login": "Me"}, "closingIssuesReferences": [
+			{"number": 12, "repository": {"name": "r", "owner": {"login": "o"}}},
+			{"number": 5, "repository": {"name": "other", "owner": {"login": "o"}}}
+		]},
+		{"number": 31, "headRepositoryOwner": {"login": "someone"}, "closingIssuesReferences": [
+			{"number": 14, "repository": {"name": "r", "owner": {"login": "o"}}}
+		]}
+	]`
+	got, err := parseBranchPRs([]byte(out), "O/R", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].number != 30 || !slices.Equal(got[0].issues, []int{12}) {
+		t.Errorf("prs = %+v, want PR 30 closing [12]", got)
+	}
 }
 
 func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
@@ -107,7 +127,11 @@ func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
 	addRecord(t, sessionRecord{Issue: 9, Mode: "execute", Worktree: dir})
 	f := &fakeBranchReview{}
 	f.install(t)
-	if code, _, stderr := runReviewBranchIn(t, dir); code != 0 {
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runReviewBranchIn(t, sub); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if !slices.Equal(f.issues, []int{9}) {
@@ -136,6 +160,17 @@ func TestReviewBranchRefuses(t *testing.T) {
 		{
 			name: "no pull request or session",
 			want: "has no recorded session; open a pull request that closes the issue\n",
+		},
+		{
+			name: "several pull requests",
+			prs:  []branchPR{{number: 30, issues: []int{12}}, {number: 31, issues: []int{12}}},
+			want: "bot-sessions review-branch: feat/x is the head of several open pull requests: #30, #31\n",
+		},
+		{
+			name:    "receipt without a job",
+			prs:     []branchPR{{number: 30, issues: []int{12}}},
+			receipt: `{}`,
+			want:    "bot-sessions review-branch: the roborev run output names no job\n",
 		},
 		{
 			name: "pull request without issues",
