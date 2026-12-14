@@ -4,7 +4,6 @@
 package git
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -31,21 +30,6 @@ func Output(dir string, args ...string) (string, error) {
 	out, err := Command(context.Background(), dir, args...).Output()
 	if errors.Is(err, exec.ErrNotFound) {
 		return "", ErrNotInstalled
-	}
-	return strings.TrimSpace(string(out)), err
-}
-
-// outputQuotingStderr is Output with git's stderr in the error.
-func outputQuotingStderr(dir string, args ...string) (string, error) {
-	cmd := Command(context.Background(), dir, args...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return "", ErrNotInstalled
-	}
-	if msg := strings.TrimSpace(stderr.String()); err != nil && msg != "" {
-		err = fmt.Errorf("%w: %s", err, msg)
 	}
 	return strings.TrimSpace(string(out)), err
 }
@@ -102,7 +86,7 @@ func parseWorktrees(out string) []worktree {
 }
 
 func listWorktrees(dir string) ([]worktree, error) {
-	out, err := outputQuotingStderr(dir, "worktree", "list", "--porcelain")
+	out, err := Output(dir, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}

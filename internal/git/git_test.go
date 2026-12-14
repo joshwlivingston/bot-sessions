@@ -108,8 +108,8 @@ func TestWorktreeErrors(t *testing.T) {
 	outside := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
 	t.Setenv("LC_ALL", "C")
-	if _, err := AllWorktreePaths(outside); err == nil || !strings.Contains(err.Error(), "not a git repository") {
-		t.Errorf("AllWorktreePaths outside a repository = %v, want git's stderr", err)
+	if _, err := AllWorktreePaths(outside); err == nil || err.Error() != "exit status 128" {
+		t.Errorf("AllWorktreePaths outside a repository = %v, want exit status 128", err)
 	}
 	if _, err := WorktreePaths(outside); err == nil || err.Error() != "not inside a Git repository" {
 		t.Errorf("WorktreePaths outside a repository = %v, want %q", err, "not inside a Git repository")
