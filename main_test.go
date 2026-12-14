@@ -371,6 +371,39 @@ func TestDashCApproveThenContinue(t *testing.T) {
 	}
 }
 
+func TestStartApproveAgainHint(t *testing.T) {
+	tests := []struct {
+		name string
+		dash bool
+		want string
+	}{
+		{"without -C", false, "#14's plan changed after approval; run bot-sessions approve 14 again\n"},
+		{"with -C", true, "#14's plan changed after approval; run bot-sessions -C DIR approve 14 again\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			argvs := fakeStart(t, "windows")
+			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan, revised\n")
+			writeFile(t, filepath.Join(dir, "plans", "14.approved"), "0000000000000000000000000000000000000000\n")
+			from, args := dir, []string{"start", "14"}
+			if tt.dash {
+				from, args = t.TempDir(), append([]string{"-C", dir}, args...)
+			}
+			code, stdout, stderr := runFrom(t, from, args...)
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if want := strings.ReplaceAll(tt.want, "DIR", shellQuote(dir)); !strings.HasPrefix(stdout, want) {
+				t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+			}
+			if got, want := prompts(*argvs), "plan 14"; got != want {
+				t.Errorf("prompts = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestSelfCommand(t *testing.T) {
 	t.Cleanup(func() { callerDirs = nil })
 	for _, tc := range []struct {
