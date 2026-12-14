@@ -11,7 +11,7 @@ concurrency:
 
 permissions:
   contents: read
-  actions: read
+  actions: write
 
 jobs:
   pick:
@@ -33,6 +33,16 @@ jobs:
         run: |
           gh run list --workflow test.yml --event schedule --branch main --status completed --limit 1000 --json headSha,conclusion --jq '.[] | "\(.headSha) \(.conclusion)"' > "$RUNNER_TEMP/runs.txt"
           go run ./internal/cmd/citest pick < "$RUNNER_TEMP/runs.txt" >> "$GITHUB_OUTPUT"
+      # A run that ends before testing is cancelled, and citest ignores
+      # cancelled runs. A pick failure then leaves HEAD for the next run to
+      # test, and a skip leaves HEAD's tested result as its only result.
+      # The sleep keeps the run alive until the cancel stops it.
+      - if: failure() || steps.pick.outputs.run == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+          sleep 300
 
   test:
     needs: pick

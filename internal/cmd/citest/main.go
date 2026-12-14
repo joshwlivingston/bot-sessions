@@ -49,10 +49,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// results maps each commit to its oldest success or failure run. Later runs on
-// the same commit skip the tests and end in success, so they would hide a
-// failure. A cancelled run leaves the commit without a result, and the next
-// run tests it again.
+// results maps each commit to its oldest success or failure run, which is the
+// run that tested it. The workflow cancels each run that ends before testing,
+// and a cancelled run leaves the commit without a result.
 func results(runs io.Reader) map[string]string {
 	result := map[string]string{}
 	scanner := bufio.NewScanner(runs)
