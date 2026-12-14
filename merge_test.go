@@ -27,8 +27,8 @@ func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) *[]i
 	}
 	// Each pull request's head is a commit named after it, with a closed
 	// branch review.
-	fetchPRHead = func(_, _ string, pr int) (prHead, error) {
-		return prHead{branch: fmt.Sprintf("feat/%d", pr), sha: fmt.Sprintf("sha%d", pr)}, nil
+	fetchPRHead = func(_, _ string, pr int) (gh.Head, error) {
+		return gh.Head{Branch: fmt.Sprintf("feat/%d", pr), SHA: fmt.Sprintf("sha%d", pr)}, nil
 	}
 	setBranchReviews(t, func(branch string) string {
 		pr := strings.TrimPrefix(branch, "feat/")
@@ -202,7 +202,7 @@ func TestMergeBranchReviewLookupFails(t *testing.T) {
 		stderr  string
 	}{
 		{"pull request head", func() {
-			fetchPRHead = func(string, string, int) (prHead, error) { return prHead{}, errors.New("gh pr view: exit status 1") }
+			fetchPRHead = func(string, string, int) (gh.Head, error) { return gh.Head{}, errors.New("gh pr view: exit status 1") }
 		}, "PR #20: gh pr view: exit status 1"},
 		{"roborev list", func() {
 			listReviews = func(string, ...string) ([]byte, error) { return nil, errors.New("daemon not running") }

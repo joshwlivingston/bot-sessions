@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
@@ -32,30 +33,13 @@ const reviewUsage = "usage: " + reviewSynopsis + "\n" + reviewNumbersHelp
 // reviewNumbersHelp explains the number that review accepts.
 const reviewNumbersHelp = "N is an issue number or a pull request number. An issue number names the issue and its open pull request, when it has one. A pull request number names the pull request and each issue in this repository that it closes. The review checks the branch against each issue that its pull request closes, or against the named issue when the branch lacks a pull request."
 
-// prHead is the branch that a pull request merges.
-type prHead struct {
-	branch string
-	sha    string
-	// repo is the head repository as OWNER/NAME.
-	repo string
-}
-
 // fetchPRHead asks GitHub for pull request pr's head. Tests replace it.
-var fetchPRHead = func(root, remote string, pr int) (prHead, error) {
-	var v struct {
-		HeadRefName string `json:"headRefName"`
-		HeadRefOid  string `json:"headRefOid"`
-		Owner       struct {
-			Login string `json:"login"`
-		} `json:"headRepositoryOwner"`
-		Repo struct {
-			Name string `json:"name"`
-		} `json:"headRepository"`
+var fetchPRHead = func(root, remote string, pr int) (gh.Head, error) {
+	_, repo, err := ghRepo(root, remote)
+	if err != nil {
+		return gh.Head{}, err
 	}
-	if err := ghJSON(root, remote, &v, "pr", "view", fmt.Sprint(pr), "--json", "headRefName,headRefOid,headRepositoryOwner,headRepository"); err != nil {
-		return prHead{}, err
-	}
-	return prHead{branch: v.HeadRefName, sha: v.HeadRefOid, repo: v.Owner.Login + "/" + v.Repo.Name}, nil
+	return gh.PRHead(root, repo, pr)
 }
 
 // pushRepository is the push remote and its repository as OWNER/NAME. Tests
@@ -96,7 +80,7 @@ func review(n int, stdout io.Writer) error {
 		return err
 	}
 	dir := sessionDir(root, issue)
-	var head prHead
+	var head gh.Head
 	if pr != 0 {
 		if head, err = fetchPRHead(root, remote, pr); err != nil {
 			return err
@@ -155,7 +139,7 @@ func reviewTarget(root, remote string, n int, stdout io.Writer) (issue, pr int, 
 // it is on pull request pr's head branch, or on any branch when pr is 0. It
 // hands over a running build session there, and drops the record of a
 // session that ended.
-func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout io.Writer) error {
+func prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdout io.Writer) error {
 	// Git in an unlisted folder acts on the main checkout.
 	registered, err := worktreeRegistered(root, dir)
 	if err != nil {
@@ -168,8 +152,8 @@ func prepareWorktree(root string, issue, pr int, head prHead, dir string, stdout
 	if err != nil {
 		return fmt.Errorf("#%d has no branch: %s is detached", issue, dir)
 	}
-	if pr != 0 && branch != head.branch {
-		return fmt.Errorf("%s is on %s, but PR #%d's branch is %s", dir, branch, pr, head.branch)
+	if pr != 0 && branch != head.Branch {
+		return fmt.Errorf("%s is on %s, but PR #%d's branch is %s", dir, branch, pr, head.Branch)
 	}
 	records, err := loadSessions()
 	if err != nil {
@@ -222,7 +206,7 @@ func checkOutsideSession(r sessionRecord, command, reason string) error {
 
 // restoreWorktree creates the issue's worktree on the head branch of pull
 // request pr, fetched from the push remote.
-func restoreWorktree(root string, issue, pr int, head prHead, dir string) error {
+func restoreWorktree(root string, issue, pr int, head gh.Head, dir string) error {
 	if pr == 0 {
 		return fmt.Errorf("#%d has no branch: %s is missing, and no open pull request closes the issue", issue, dir)
 	}
@@ -230,29 +214,29 @@ func restoreWorktree(root string, issue, pr int, head prHead, dir string) error 
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(head.repo, pushRepo) {
-		return fmt.Errorf("PR #%d's branch is in %s, and the push remote %s is %s", pr, head.repo, push, pushRepo)
+	if !strings.EqualFold(head.Repo, pushRepo) {
+		return fmt.Errorf("PR #%d's branch is in %s, and the push remote %s is %s", pr, head.Repo, push, pushRepo)
 	}
-	tracking := "refs/remotes/" + push + "/" + head.branch
-	if out, err := git.Command(context.Background(), root, "fetch", "-q", push, "+refs/heads/"+head.branch+":"+tracking).CombinedOutput(); err != nil {
-		return fmt.Errorf("git fetch %s %s: %v: %s", push, head.branch, err, strings.TrimSpace(string(out)))
+	tracking := "refs/remotes/" + push + "/" + head.Branch
+	if out, err := git.Command(context.Background(), root, "fetch", "-q", push, "+refs/heads/"+head.Branch+":"+tracking).CombinedOutput(); err != nil {
+		return fmt.Errorf("git fetch %s %s: %v: %s", push, head.Branch, err, strings.TrimSpace(string(out)))
 	}
 	if err := ensureIgnored(root, worktreesFolder, io.Discard); err != nil {
 		return err
 	}
-	upstream := push + "/" + head.branch
-	local, err := git.Output(root, "rev-parse", "--verify", "-q", "refs/heads/"+head.branch)
+	upstream := push + "/" + head.Branch
+	local, err := git.Output(root, "rev-parse", "--verify", "-q", "refs/heads/"+head.Branch)
 	if err != nil {
-		return git.Run(root, "worktree", "add", "-q", "--track", "-b", head.branch, dir, tracking)
+		return git.Run(root, "worktree", "add", "-q", "--track", "-b", head.Branch, dir, tracking)
 	}
 	// The review checks the pull request's newest commit, so the local
 	// branch must lead to it.
 	if err := git.Command(context.Background(), root, "merge-base", "--is-ancestor", local, tracking).Run(); err != nil {
-		return fmt.Errorf("the local branch %s has commits that %s lacks; push or remove them first", head.branch, upstream)
+		return fmt.Errorf("the local branch %s has commits that %s lacks; push or remove them first", head.Branch, upstream)
 	}
 	// Git refuses a branch that another worktree has checked out, before it
 	// changes anything.
-	if err := git.Run(root, "worktree", "add", "-q", dir, head.branch); err != nil {
+	if err := git.Run(root, "worktree", "add", "-q", dir, head.Branch); err != nil {
 		return err
 	}
 	if err := git.Run(dir, "merge", "-q", "--ff-only", tracking); err != nil {

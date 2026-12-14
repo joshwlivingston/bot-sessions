@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -212,8 +211,6 @@ var runGh = func(args ...string) ([]byte, error) {
 	return gh.Output("", nil, args...)
 }
 
-var createdURL = regexp.MustCompile(`https?://\S+/issues/(\d+)\s*$`)
-
 // runIssue files an issue, then links each blocker and the parent. The gh
 // calls it makes never reach guard, so the maintainer approves the whole
 // issue in the prompt for this one command.
@@ -261,13 +258,13 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions issue create: gh issue create: %v\n", err)
 		return 1
 	}
-	m := createdURL.FindStringSubmatch(strings.TrimSpace(string(out)))
-	if m == nil {
+	number, url, ok := gh.CreatedIssue(out)
+	if !ok {
 		fmt.Fprintf(stderr, "bot-sessions issue create: gh issue create printed no issue URL, so nothing was linked: %s\n", strings.TrimSpace(string(out)))
 		return 1
 	}
-	created := issueflags.Target{Number: m[1]}
-	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, m[0])
+	created := issueflags.Target{Number: number}
+	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
 	code := 0
 	failed := func(link string, err error) {
 		fmt.Fprintf(stderr, "bot-sessions issue create: created #%s, but linking %s failed: %v\n", created.Number, link, err)

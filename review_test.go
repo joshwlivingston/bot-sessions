@@ -37,8 +37,8 @@ func fakeReview(t *testing.T, prs map[int][]int, openPRs map[int][]int, heads ma
 		}
 		return out, nil
 	}
-	fetchPRHead = func(_, _ string, pr int) (prHead, error) {
-		return prHead{branch: heads[pr], repo: "me/r"}, nil
+	fetchPRHead = func(_, _ string, pr int) (gh.Head, error) {
+		return gh.Head{Branch: heads[pr], Repo: "me/r"}, nil
 	}
 	pushRepository = func(string) (string, string, error) { return "origin", "Me/R", nil }
 	return argvs

@@ -191,3 +191,63 @@ func TestParseMergeTargets(t *testing.T) {
 		t.Errorf("parseMergeTargets = %v, %v, want the FORBIDDEN error", got, err)
 	}
 }
+
+func TestParseBranchPRs(t *testing.T) {
+	out := `[
+		{"number": 30, "headRepositoryOwner": {"login": "Me"}, "closingIssuesReferences": [
+			{"number": 12, "repository": {"name": "r", "owner": {"login": "o"}}},
+			{"number": 5, "repository": {"name": "other", "owner": {"login": "o"}}}
+		]},
+		{"number": 31, "headRepositoryOwner": {"login": "someone"}, "closingIssuesReferences": [
+			{"number": 14, "repository": {"name": "r", "owner": {"login": "o"}}}
+		]}
+	]`
+	got, err := parseBranchPRs([]byte(out), "O/R", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Number != 30 || !slices.Equal(got[0].Issues, []int{12}) {
+		t.Errorf("prs = %+v, want PR 30 closing [12]", got)
+	}
+}
+
+func TestReadJSONQuotesExitStatusAndStderr(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	old := Command
+	t.Cleanup(func() { Command = old })
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "nosuchref")
+		cmd.Dir = dir
+		return cmd
+	}
+	var v []int
+	err := readJSON(dir, "github.com/o/r", &v, "pr", "list")
+	if want := "gh pr list: exit status 128: fatal: Needed a single revision"; err == nil || err.Error() != want {
+		t.Errorf("readJSON = %v, want %q", err, want)
+	}
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "git", "-c", "x.y=[1]", "config", "x.y")
+	}
+	if err := readJSON(dir, "github.com/o/r", &v, "pr", "list"); err != nil || len(v) != 1 || v[0] != 1 {
+		t.Errorf("readJSON on success = %v, %v, want [1]", v, err)
+	}
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "git", "-c", "x.y=[", "config", "x.y")
+	}
+	if err := readJSON(dir, "github.com/o/r", &v, "pr", "list"); err == nil || err.Error() != "reading the gh pr list output: unexpected end of JSON input" {
+		t.Errorf("readJSON on bad output = %v, want the reading error", err)
+	}
+}
+
+func TestCreatedIssue(t *testing.T) {
+	number, url, ok := CreatedIssue([]byte("Creating issue in o/r\n\nhttps://github.com/o/r/issues/42\n"))
+	if !ok || number != "42" || url != "https://github.com/o/r/issues/42" {
+		t.Errorf("CreatedIssue = %q, %q, %v, want 42 and its URL", number, url, ok)
+	}
+	if number, url, ok := CreatedIssue([]byte("could not create the issue\n")); ok || number != "" || url != "" {
+		t.Errorf("CreatedIssue without a URL = %q, %q, %v, want nothing", number, url, ok)
+	}
+}

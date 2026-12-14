@@ -117,7 +117,7 @@ func checkBranchReviews(root, remote string, prs []int) (heads map[int]string, p
 			problems = append(problems, fmt.Sprintf("PR #%d: %v", pr, err))
 			continue
 		}
-		out, err := listReviews(root, "--branch", head.branch)
+		out, err := listReviews(root, "--branch", head.Branch)
 		var jobs []reviewJob
 		if err == nil {
 			err = json.Unmarshal(out, &jobs)
@@ -128,12 +128,12 @@ func checkBranchReviews(root, remote string, prs []int) (heads map[int]string, p
 		}
 		var newest *reviewJob
 		for i, j := range jobs {
-			if j.GitRef == branchReviewRef(head.sha) && (newest == nil || j.ID > newest.ID) {
+			if j.GitRef == branchReviewRef(head.SHA) && (newest == nil || j.ID > newest.ID) {
 				newest = &jobs[i]
 			}
 		}
-		heads[pr] = head.sha
-		short := head.sha
+		heads[pr] = head.SHA
+		short := head.SHA
 		if len(short) > 7 {
 			short = short[:7]
 		}

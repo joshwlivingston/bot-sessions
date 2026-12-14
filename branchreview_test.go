@@ -2,9 +2,7 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,7 +29,7 @@ func branchReviewRepo(t *testing.T) (string, string) {
 }
 
 type fakeBranchReview struct {
-	prs    []branchPR
+	prs    []gh.BranchPR
 	issues []int
 	prompt string
 	label  string
@@ -42,17 +40,17 @@ func (f *fakeBranchReview) install(t *testing.T) {
 	t.Helper()
 	oldList, oldFetch, oldRun := listBranchPRs, fetchIssueTexts, enqueueRun
 	t.Cleanup(func() { listBranchPRs, fetchIssueTexts, enqueueRun = oldList, oldFetch, oldRun })
-	listBranchPRs = func(_, _, branch string) ([]branchPR, error) {
+	listBranchPRs = func(_, _, branch string) ([]gh.BranchPR, error) {
 		if branch != "feat/x" {
 			t.Errorf("branch = %q, want feat/x", branch)
 		}
 		return f.prs, nil
 	}
-	fetchIssueTexts = func(_, _ string, issues []int) ([]issueText, error) {
+	fetchIssueTexts = func(_, _ string, issues []int) ([]gh.IssueThread, error) {
 		f.issues = issues
-		var texts []issueText
+		var texts []gh.IssueThread
 		for _, n := range issues {
-			texts = append(texts, issueText{Number: n, Title: "Title", Body: "Body"})
+			texts = append(texts, gh.IssueThread{Number: n, Title: "Title", Body: "Body"})
 		}
 		return texts, nil
 	}
@@ -71,38 +69,19 @@ func runReviewBranchIn(t *testing.T, dir string) (int, string, string) {
 }
 
 func TestBranchReviewPrompt(t *testing.T) {
-	withCriteria := issueText{Number: 7, Title: "Export to CSV", Body: "Reports export to CSV.\n\n## Acceptance criteria\n\n- [ ] `report --csv` prints CSV.\n"}
-	comment := issueComment{Body: "Quote every field."}
+	withCriteria := gh.IssueThread{Number: 7, Title: "Export to CSV", Body: "Reports export to CSV.\n\n## Acceptance criteria\n\n- [ ] `report --csv` prints CSV.\n"}
+	comment := gh.Comment{Body: "Quote every field."}
 	comment.Author.Login = "octo"
-	withCriteria.Comments = []issueComment{comment}
-	withoutCriteria := issueText{Number: 8, Title: "Fix a typo", Body: "The README spells receive as recieve."}
-	got := branchReviewPrompt([]issueText{withCriteria, withoutCriteria}, "origin/main", "abc123", "diff --git a/a.md b/a.md\n+````go\n+x\n+````")
+	withCriteria.Comments = []gh.Comment{comment}
+	withoutCriteria := gh.IssueThread{Number: 8, Title: "Fix a typo", Body: "The README spells receive as recieve."}
+	got := branchReviewPrompt([]gh.IssueThread{withCriteria, withoutCriteria}, "origin/main", "abc123", "diff --git a/a.md b/a.md\n+````go\n+x\n+````")
 	assertGolden(t, "branch-review-prompt", got)
-}
-
-func TestParseBranchPRs(t *testing.T) {
-	out := `[
-		{"number": 30, "headRepositoryOwner": {"login": "Me"}, "closingIssuesReferences": [
-			{"number": 12, "repository": {"name": "r", "owner": {"login": "o"}}},
-			{"number": 5, "repository": {"name": "other", "owner": {"login": "o"}}}
-		]},
-		{"number": 31, "headRepositoryOwner": {"login": "someone"}, "closingIssuesReferences": [
-			{"number": 14, "repository": {"name": "r", "owner": {"login": "o"}}}
-		]}
-	]`
-	got, err := parseBranchPRs([]byte(out), "O/R", "me")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0].number != 30 || !slices.Equal(got[0].issues, []int{12}) {
-		t.Errorf("prs = %+v, want PR 30 closing [12]", got)
-	}
 }
 
 func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 	dir, head := branchReviewRepo(t)
 	addRecord(t, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
-	f := &fakeBranchReview{prs: []branchPR{{number: 30, issues: []int{12, 14}}}}
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{12, 14}}}}
 	f.install(t)
 	code, stdout, stderr := runReviewBranchIn(t, dir)
 	if code != 0 {
@@ -147,7 +126,7 @@ func TestReviewBranchRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		prepare func(t *testing.T, dir string)
-		prs     []branchPR
+		prs     []gh.BranchPR
 		want    string
 	}{
 		{
@@ -166,12 +145,12 @@ func TestReviewBranchRefuses(t *testing.T) {
 		},
 		{
 			name: "several pull requests",
-			prs:  []branchPR{{number: 30, issues: []int{12}}, {number: 31, issues: []int{12}}},
+			prs:  []gh.BranchPR{{Number: 30, Issues: []int{12}}, {Number: 31, Issues: []int{12}}},
 			want: "bot-sessions review-branch: feat/x is the head of several open pull requests: #30, #31\n",
 		},
 		{
 			name: "pull request without issues",
-			prs:  []branchPR{{number: 30}},
+			prs:  []gh.BranchPR{{Number: 30}},
 			want: "bot-sessions review-branch: PR #30 closes no issue in this repository; add Closes #N to its body\n",
 		},
 	} {
@@ -187,28 +166,5 @@ func TestReviewBranchRefuses(t *testing.T) {
 				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and a stderr ending %q", code, stdout, stderr, tc.want)
 			}
 		})
-	}
-}
-
-func TestGhJSONQuotesExitStatusAndStderr(t *testing.T) {
-	dir := newRepo(t)
-	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
-	old := gh.Command
-	t.Cleanup(func() { gh.Command = old })
-	gh.Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "nosuchref")
-		cmd.Dir = dir
-		return cmd
-	}
-	var v []int
-	err := ghJSON(dir, "origin", &v, "pr", "list")
-	if want := "gh pr list: exit status 128: fatal: Needed a single revision"; err == nil || err.Error() != want {
-		t.Errorf("ghJSON = %v, want %q", err, want)
-	}
-	gh.Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, "git", "-c", "x.y=[1]", "config", "x.y")
-	}
-	if err := ghJSON(dir, "origin", &v, "pr", "list"); err != nil || len(v) != 1 || v[0] != 1 {
-		t.Errorf("ghJSON on success = %v, %v, want [1]", v, err)
 	}
 }
