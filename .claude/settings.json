@@ -28,17 +28,52 @@
       {
         "hooks": [
           {
-            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules 1; fi",
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules shared-rules; fi",
             "shell": "bash",
             "type": "command"
           },
           {
-            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules 2; fi",
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules writing-style; fi",
             "shell": "bash",
             "type": "command"
           },
           {
-            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules 3; fi",
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules what-a-person-reads; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules issue-plan-execute; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules who-does-what; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules issues-plans-prs-commits; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules branch-review; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules incidental-findings; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules checklists; fi",
+            "shell": "bash",
+            "type": "command"
+          },
+          {
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules tests; fi",
             "shell": "bash",
             "type": "command"
           }
