@@ -56,7 +56,7 @@ func runContinue(all bool, args []string, stdout, stderr io.Writer) int {
 	var lookupErr error
 	if !all {
 		var err error
-		if issues, lookupErr, err = continueIssues(numbers, stdout); err != nil {
+		if issues, lookupErr, err = resolveRecorded(numbers, stdout); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
 			return 1
 		}
@@ -74,12 +74,12 @@ func runContinue(all bool, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// continueIssues resolves numbers to issues. A recorded number is an issue,
+// resolveRecorded resolves numbers to issues. A recorded number is an issue,
 // because issues and pull requests share one sequence of numbers. Every other
 // number goes to GitHub. When that lookup fails, the recorded issues are
 // returned with lookupErr, so they still continue. A missing config is err,
-// because continueSessions needs it too.
-func continueIssues(numbers []int, stdout io.Writer) (issues []int, lookupErr, err error) {
+// because the caller needs it too.
+func resolveRecorded(numbers []int, stdout io.Writer) (issues []int, lookupErr, err error) {
 	records, err := loadSessions()
 	if err != nil {
 		return nil, nil, err

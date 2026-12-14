@@ -104,6 +104,18 @@ Close the sessions of closed issues and remove their worktrees:
 bot-sessions prune
 ```
 
+## Restart a session
+
+To close an issue's session and open a new one in its place, run:
+
+```sh
+bot-sessions restart N
+```
+
+The new session starts a new conversation in the same worktree and mode. The worktree's branch, commits and uncommitted files stay as they are. A session that already stopped, for example after the machine restarted, restarts too. To open the new session in another mode, add `--mode plan` or `--mode execute`. Like `start` and `end`, `restart` accepts several numbers, and a pull request number names the issues that the pull request closes.
+
+Run `restart` outside the worktrees that it restarts, because closing a session ends the programs in its tab.
+
 ## Cover every Claude session
 
 To give every Claude session in a repository the shared rules and the guard, including sessions you open yourself, run `bot-sessions opt-in`, then review and commit `.claude/settings.json`.
