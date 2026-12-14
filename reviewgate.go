@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
@@ -43,25 +44,19 @@ type reviewJob struct {
 // a branch review of HEAD is done and closed. Any failure lets the turn end,
 // so a broken roborev or git can't trap the session.
 func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
-	var input struct {
-		Cwd string `json:"cwd"`
-	}
-	data, err := io.ReadAll(stdin)
-	if err == nil && len(data) > 0 {
-		err = json.Unmarshal(data, &input)
-	}
+	cwd, err := claude.ReadStop(stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: reading the hook input: %v\n", err)
 		return 0
 	}
-	branch, err := git.Output(input.Cwd, "symbolic-ref", "-q", "--short", "HEAD")
+	branch, err := git.Output(cwd, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
 		return 0 // detached HEAD
 	}
-	if branch == defaultBranch(input.Cwd) {
+	if branch == defaultBranch(cwd) {
 		return 0
 	}
-	out, err := listReviews(input.Cwd)
+	out, err := listReviews(cwd)
 	var jobs []reviewJob
 	if err == nil {
 		err = json.Unmarshal(out, &jobs)
@@ -72,12 +67,12 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 	}
 	reason := gateReason(jobs)
 	if branchReview {
-		reason = joinReasons(reason, branchGate(input.Cwd, jobs, stderr))
+		reason = joinReasons(reason, branchGate(cwd, jobs, stderr))
 	}
 	if reason == "" {
 		return 0
 	}
-	json.NewEncoder(stdout).Encode(map[string]string{"decision": "block", "reason": reason})
+	claude.BlockStop(stdout, reason)
 	return 0
 }
 

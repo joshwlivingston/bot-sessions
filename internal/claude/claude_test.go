@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -40,5 +41,146 @@ func TestProjectSlug(t *testing.T) {
 		if got := ProjectSlug(dir); got != want {
 			t.Errorf("ProjectSlug(%q) = %q, want %q", dir, got, want)
 		}
+	}
+}
+
+func TestWithSettings(t *testing.T) {
+	got := WithSettings([]string{"claude", "--name", "x"}, Hooks{Shell: "g", Start: []string{"r1", "r2"}, Stop: "s"})
+	settings := `{"hooks":{` +
+		`"PreSkillShellCommand":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell"}],` +
+		`"PreToolUse":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell|Monitor"}],` +
+		`"SessionStart":[{"hooks":[{"command":"r1","shell":"bash","type":"command"},{"command":"r2","shell":"bash","type":"command"}]}],` +
+		`"Stop":[{"hooks":[{"command":"s","type":"command"}]}]}}`
+	if want := []string{"claude", "--settings", settings, "--name", "x"}; !slices.Equal(got, want) {
+		t.Errorf("WithSettings with every hook =\n%q\nwant\n%q", got, want)
+	}
+	argv := []string{"claude", "--name", "x"}
+	if got := WithSettings(argv, Hooks{}); !slices.Equal(got, argv) {
+		t.Errorf("WithSettings without hooks = %q, want %q", got, argv)
+	}
+}
+
+func TestMergeProjectSettings(t *testing.T) {
+	owned := func(command string) bool { return strings.HasSuffix(command, " guard") }
+	h := Hooks{Shell: "new guard"}
+	old := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+		{"type": "command", "command": "lint"},
+		{"type": "command", "command": "old guard"}
+	]}]}}`
+	got, changed, err := MergeProjectSettings([]byte(old), h, owned)
+	if err != nil || !changed {
+		t.Fatalf("MergeProjectSettings = changed %v, error %v, want a change", changed, err)
+	}
+	guard := `{"type": "command", "command": "new guard", "shell": "bash"}`
+	want := `{"hooks": {
+		"PreToolUse": [
+			{"matcher": "Bash", "hooks": [{"type": "command", "command": "lint"}]},
+			{"matcher": "Bash|PowerShell|Monitor", "hooks": [` + guard + `]}
+		],
+		"PreSkillShellCommand": [{"matcher": "Bash|PowerShell", "hooks": [` + guard + `]}]
+	}}`
+	if !sameJSON(got, []byte(want)) {
+		t.Errorf("settings =\n%s\nwant\n%s", got, want)
+	}
+	if again, changed, err := MergeProjectSettings(got, h, owned); err != nil || changed || string(again) != string(got) {
+		t.Errorf("second merge = changed %v, error %v, want the file as it was", changed, err)
+	}
+
+	_, _, err = MergeProjectSettings([]byte(`{"hooks": {"PreToolUse": {}}}`), h, owned)
+	if want := ".claude/settings.json: hooks.PreToolUse is map[string]interface {} instead of a list"; err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+}
+
+func TestReadToolUse(t *testing.T) {
+	tests := []struct {
+		name, input string
+		want        ToolUse
+		wantErr     bool
+	}{
+		{
+			name:  "tool input command",
+			input: `{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "gh pr list"}, "command": "other", "cwd": "/r"}`,
+			want:  ToolUse{Event: "PreToolUse", Tool: "Bash", Command: "gh pr list", HasCommand: true, Cwd: "/r", ToolInput: `{"command": "gh pr list"}`},
+		},
+		{
+			name:  "top-level command",
+			input: `{"hook_event_name": "PreSkillShellCommand", "command": "gh pr list"}`,
+			want:  ToolUse{Event: "PreSkillShellCommand", Command: "gh pr list", HasCommand: true},
+		},
+		{
+			name:  "missing command",
+			input: `{"hook_event_name": "PreToolUse", "tool_input": {"file": "x"}}`,
+			want:  ToolUse{Event: "PreToolUse", ToolInput: `{"file": "x"}`},
+		},
+		{
+			name:    "bad JSON",
+			input:   `{"hook_event_name": "PreSkillShellCommand", "tool_name": 1}`,
+			want:    ToolUse{Event: "PreSkillShellCommand"},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		got, err := ReadToolUse(strings.NewReader(tt.input))
+		if got != tt.want || (err != nil) != tt.wantErr {
+			t.Errorf("%s: ReadToolUse = %+v, %v, want %+v with error %v", tt.name, got, err, tt.want, tt.wantErr)
+		}
+	}
+	if u, _ := ReadToolUse(strings.NewReader(`{"hook_event_name": "PreSkillShellCommand"}`)); !u.FromSkill() {
+		t.Error("FromSkill = false for PreSkillShellCommand")
+	}
+}
+
+func TestWriteDecision(t *testing.T) {
+	var b strings.Builder
+	WriteDecision(&b, "ask", "a <write> & more")
+	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"a \u003cwrite\u003e \u0026 more"}}` + "\n"
+	if b.String() != want {
+		t.Errorf("WriteDecision wrote %q, want %q", b.String(), want)
+	}
+}
+
+func TestFirstPrompts(t *testing.T) {
+	projects := t.TempDir()
+	dir := filepath.FromSlash("/repo/app")
+	folder := filepath.Join(projects, ProjectSlug(dir))
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := `{"type":"user","isMeta":true,"message":{"content":"<command-name>/clear</command-name>"}}
+{"type":"user","cwd":"/repo/app","message":{"content":[{"type":"image"},{"type":"text","text":" build 9 "}]}}
+{"type":"user","cwd":"/repo/app","message":{"content":"later"}}
+`
+	if err := os.WriteFile(filepath.Join(folder, "s.jsonl"), []byte(transcript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "notes.txt"), []byte(transcript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := FirstPrompts(projects, []string{dir})
+	if want := []Prompt{{Text: "build 9", Cwd: "/repo/app"}}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("FirstPrompts = %+v, %v, want %+v", got, err, want)
+	}
+	if got, err := FirstPrompts(filepath.Join(projects, "missing"), []string{dir}); got != nil || err != nil {
+		t.Errorf("FirstPrompts with a missing folder = %+v, %v, want none", got, err)
+	}
+}
+
+func TestReadStop(t *testing.T) {
+	for input, want := range map[string]string{"": "", `{"cwd": "/r"}`: "/r"} {
+		if got, err := ReadStop(strings.NewReader(input)); got != want || err != nil {
+			t.Errorf("ReadStop(%q) = %q, %v, want %q", input, got, err, want)
+		}
+	}
+	if _, err := ReadStop(strings.NewReader(`{"cwd": `)); err == nil {
+		t.Error("ReadStop with broken JSON returned no error")
+	}
+}
+
+func TestBlockStop(t *testing.T) {
+	var b strings.Builder
+	BlockStop(&b, "wait")
+	if want := `{"decision":"block","reason":"wait"}` + "\n"; b.String() != want {
+		t.Errorf("BlockStop wrote %q, want %q", b.String(), want)
 	}
 }

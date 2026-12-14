@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
@@ -86,15 +87,15 @@ func optInCheck() (doctorCheck, bool) {
 		return doctorCheck{}, false
 	}
 	root = filepath.FromSlash(root)
-	where := claudeSettingsFile + " in " + root
+	where := claude.SettingsFile + " in " + root
 	warn := func(text string) (doctorCheck, bool) {
 		return doctorCheck{mark: markWarn, name: name, text: text, fixes: []string{"bot-sessions opt-in"}}, true
 	}
-	old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(claudeSettingsFile)))
+	old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(claude.SettingsFile)))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v", err)}, true
 	}
-	switch _, changed, err := mergeClaudeSettings(old); {
+	switch _, changed, err := claude.MergeProjectSettings(old, optInHooks(), isManagedHandler); {
 	case err != nil:
 		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v; fix the file in %s", err, root)}, true
 	case !hasManagedHooks(root):

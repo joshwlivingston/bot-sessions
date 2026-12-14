@@ -791,7 +791,7 @@ func offerOptIn(root string, stdout io.Writer) error {
 		if _, err := writeOptIn(root); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "wrote %s; review and commit it\n", claudeSettingsFile)
+		fmt.Fprintf(stdout, "wrote %s; review and commit it\n", claude.SettingsFile)
 		return nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {

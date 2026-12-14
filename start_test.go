@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
@@ -945,7 +946,7 @@ func TestStartOptInYesWritesSettings(t *testing.T) {
 	if settings, declined := optInState(t, dir); !settings || declined {
 		t.Errorf("settings written = %v, declined = %v, want true, false", settings, declined)
 	}
-	if got := readFile(t, filepath.Join(dir, ".claude", "settings.json")); got != string(indentJSON(optInSettings())) {
+	if got := readFile(t, filepath.Join(dir, ".claude", "settings.json")); got != string(claude.ProjectSettings(optInHooks())) {
 		t.Errorf("settings =\n%s\nwant the opt-in hooks", got)
 	}
 	if strings.Contains(startAsking(t, "16", "y\n"), optInQuestion) {

@@ -1,0 +1,110 @@
+package claude
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Prompt is a session's first prompt and the folder the session worked in.
+type Prompt struct {
+	Text string
+	Cwd  string
+}
+
+// FirstPrompts reads each transcript in the folders of projects that Claude
+// Code names after dirs, and returns each one's first user message that
+// Claude Code didn't add. A transcript that fails to read is skipped. A
+// missing projects folder yields no prompts.
+func FirstPrompts(projects string, dirs []string) ([]Prompt, error) {
+	if projects == "" {
+		return nil, nil
+	}
+	folders, err := os.ReadDir(projects)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// Claude Code names a transcript folder after the session's working
+	// directory. Drive letters can differ in case.
+	slugs := map[string]bool{}
+	for _, d := range dirs {
+		slugs[strings.ToLower(ProjectSlug(d))] = true
+	}
+	var prompts []Prompt
+	for _, d := range folders {
+		if !d.IsDir() || !slugs[strings.ToLower(d.Name())] {
+			continue
+		}
+		folder := filepath.Join(projects, d.Name())
+		files, err := os.ReadDir(folder)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
+				continue
+			}
+			p, ok, err := firstPrompt(filepath.Join(folder, f.Name()))
+			if err != nil || !ok {
+				continue
+			}
+			prompts = append(prompts, p)
+		}
+	}
+	return prompts, nil
+}
+
+// firstPrompt reads a transcript up to its first user message that Claude
+// Code did not add itself. ok is false when the transcript lacks one.
+func firstPrompt(path string) (p Prompt, ok bool, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return Prompt{}, false, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 64<<20)
+	for sc.Scan() {
+		var line struct {
+			Type    string `json:"type"`
+			IsMeta  bool   `json:"isMeta"`
+			Cwd     string `json:"cwd"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &line) != nil || line.Type != "user" || line.IsMeta {
+			continue
+		}
+		return Prompt{Text: strings.TrimSpace(contentText(line.Message.Content)), Cwd: line.Cwd}, true, nil
+	}
+	return Prompt{}, false, sc.Err()
+}
+
+// contentText reads message content written as a string or as a list of
+// parts.
+func contentText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	json.Unmarshal(raw, &parts)
+	var texts []string
+	for _, p := range parts {
+		if p.Type == "text" {
+			texts = append(texts, p.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
