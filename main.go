@@ -2,13 +2,11 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"runtime/debug"
 	"strings"
 
@@ -178,19 +176,9 @@ func enterDir(dirs []string) error {
 		}
 	}
 	named := dirs[len(dirs)-1]
-	cmd := git.Command(context.Background(), "", "rev-parse", "--git-dir")
-	// The message check reads git's English text.
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=C")
-	out, err := cmd.CombinedOutput()
-	var exit *exec.ExitError
-	switch {
-	case err == nil:
+	err := git.CheckRepo()
+	if err == nil {
 		return nil
-	case errors.As(err, &exit) && strings.Contains(string(out), "not a git repository"):
-		err = errors.New("the folder is outside a Git repository")
-	case errors.As(err, &exit):
-		// Such as a repository that safe.directory leaves out.
-		err = fmt.Errorf("git rev-parse: %s", strings.TrimSpace(string(out)))
 	}
 	os.Chdir(callerDir)
 	return fmt.Errorf("-C %s: %v", named, err)

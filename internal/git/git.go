@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -200,4 +201,63 @@ func RemoteRepo(dir, remote string) string {
 		return ""
 	}
 	return nwo
+}
+
+// RemoteHeads lists the branches that remote holds, as the remote itself
+// reports them. The error names the command and quotes git's output.
+func RemoteHeads(dir, remote string) ([]string, error) {
+	out, err := Command(context.Background(), dir, "ls-remote", "--heads", remote).CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-remote %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
+	}
+	var branches []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if _, ref, ok := strings.Cut(line, "\t"); ok {
+			branches = append(branches, strings.TrimPrefix(strings.TrimSpace(ref), "refs/heads/"))
+		}
+	}
+	return branches, nil
+}
+
+// Dirty reports whether the working tree in dir has uncommitted changes or
+// untracked files.
+func Dirty(dir string) (bool, error) {
+	out, err := Output(dir, "status", "--porcelain")
+	return out != "", err
+}
+
+// Unpushed counts the commits in dir's HEAD that no remote branch holds.
+func Unpushed(dir string) (int, error) {
+	out, err := Output(dir, "rev-list", "HEAD", "--not", "--remotes")
+	return len(strings.Fields(out)), err
+}
+
+// Remotes lists the remotes of the repository that holds dir.
+func Remotes(dir string) ([]string, error) {
+	out, err := Output(dir, "remote")
+	return strings.Fields(out), err
+}
+
+// ErrNotRepository is CheckRepo's error for a folder outside a Git
+// repository.
+var ErrNotRepository = errors.New("the folder is outside a Git repository")
+
+// CheckRepo reports whether the current folder is inside a Git repository.
+// It returns ErrNotRepository when it is outside one, and quotes git for
+// any other refusal, such as a repository that safe.directory leaves out.
+func CheckRepo() error {
+	cmd := Command(context.Background(), "", "rev-parse", "--git-dir")
+	// The message check reads git's English text.
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=C")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &exit) && strings.Contains(string(out), "not a git repository"):
+		return ErrNotRepository
+	case errors.As(err, &exit):
+		return fmt.Errorf("git rev-parse: %s", strings.TrimSpace(string(out)))
+	}
+	return err
 }

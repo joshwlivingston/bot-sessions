@@ -137,3 +137,89 @@ func TestMissingGit(t *testing.T) {
 		t.Errorf("WorktreePaths without git = %v, want %v", err, ErrNotInstalled)
 	}
 }
+
+// commitRepo is a repository on main with one commit.
+func commitRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, dir, "add", ".")
+	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init")
+	return dir
+}
+
+func TestRemoteHeads(t *testing.T) {
+	dir := commitRepo(t)
+	origin := t.TempDir()
+	mustGit(t, origin, "init", "-q", "--bare", "-b", "main")
+	mustGit(t, dir, "remote", "add", "origin", origin)
+	if got, err := RemoteHeads(dir, "origin"); err != nil || len(got) != 0 {
+		t.Errorf("RemoteHeads of a remote without branches = %q, %v, want none", got, err)
+	}
+	mustGit(t, dir, "push", "-q", "origin", "HEAD:refs/heads/main", "HEAD:refs/heads/dev")
+	if got, err := RemoteHeads(dir, "origin"); err != nil || !reflect.DeepEqual(got, []string{"dev", "main"}) {
+		t.Errorf("RemoteHeads = %q, %v, want [dev main]", got, err)
+	}
+	if _, err := RemoteHeads(dir, "nosuch"); err == nil || !strings.HasPrefix(err.Error(), "git ls-remote nosuch: exit status 128: ") {
+		t.Errorf("RemoteHeads of a missing remote = %v, want the git ls-remote error", err)
+	}
+}
+
+func TestDirtyAndUnpushed(t *testing.T) {
+	dir := commitRepo(t)
+	if dirty, err := Dirty(dir); err != nil || dirty {
+		t.Errorf("Dirty of a clean tree = %v, %v, want false", dirty, err)
+	}
+	if n, err := Unpushed(dir); err != nil || n != 1 {
+		t.Errorf("Unpushed without remotes = %d, %v, want 1", n, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if dirty, err := Dirty(dir); err != nil || !dirty {
+		t.Errorf("Dirty with an untracked file = %v, %v, want true", dirty, err)
+	}
+	origin := t.TempDir()
+	mustGit(t, origin, "init", "-q", "--bare", "-b", "main")
+	mustGit(t, dir, "remote", "add", "origin", origin)
+	mustGit(t, dir, "push", "-q", "origin", "HEAD:refs/heads/main")
+	if n, err := Unpushed(dir); err != nil || n != 0 {
+		t.Errorf("Unpushed after a push = %d, %v, want 0", n, err)
+	}
+	outside := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
+	if _, err := Dirty(outside); err == nil {
+		t.Error("Dirty outside a repository succeeded")
+	}
+}
+
+func TestRemotes(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q")
+	if got, err := Remotes(dir); err != nil || len(got) != 0 {
+		t.Errorf("Remotes without remotes = %q, %v, want none", got, err)
+	}
+	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/n.git")
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/me/n.git")
+	if got, err := Remotes(dir); err != nil || !reflect.DeepEqual(got, []string{"origin", "upstream"}) {
+		t.Errorf("Remotes = %q, %v, want [origin upstream]", got, err)
+	}
+}
+
+func TestCheckRepo(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q")
+	t.Chdir(dir)
+	if err := CheckRepo(); err != nil {
+		t.Errorf("CheckRepo in a repository = %v, want nil", err)
+	}
+	outside := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
+	t.Chdir(outside)
+	if err := CheckRepo(); !errors.Is(err, ErrNotRepository) {
+		t.Errorf("CheckRepo outside a repository = %v, want %v", err, ErrNotRepository)
+	}
+}

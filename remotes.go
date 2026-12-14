@@ -74,6 +74,6 @@ func pushRemote(root string) string {
 }
 
 func hasRemote(root, name string) bool {
-	out, err := git.Output(root, "remote")
-	return err == nil && slices.Contains(strings.Fields(out), name)
+	remotes, err := git.Remotes(root)
+	return err == nil && slices.Contains(remotes, name)
 }
