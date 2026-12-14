@@ -43,7 +43,7 @@ Commands live in `package main`. Code that wraps one external program or forms i
 
 ### README
 
-The README opens with a Mermaid flowchart of the workflow's steps. Each step then gets a section with one code block, one command and at most one sentence. Flags and command details stay in `bot-sessions <command> -h`. The README stays under 70 lines.
+Each step of the workflow gets a section in the README with one code block, one command and at most one sentence. Flags and command details stay in `bot-sessions <command> -h`. The README stays under 70 lines.
 
 ### Cutting a release
 
