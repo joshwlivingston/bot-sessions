@@ -1,7 +1,7 @@
 show which open issues are executing, ready or blocked
 
 Usage:
-  bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [N...]
+  bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [N...]
 
 Flags:
   -a, --around              with issue numbers, also list every open issue they wait on, as --chain does, and every open issue they block directly
@@ -13,6 +13,7 @@ Flags:
   -l, --label string        list only issues with this label, ignoring case
   -M, --md                  print the view as Markdown
   -S, --search string       list only issues whose title contains this text, ignoring case
+  -u, --unblocked-by        list only issues whose blockers have all closed
   -w, --watch               keep the view open and refresh it. Arrow keys, Page Up, Page Down, Home and End scroll it, and q stops it
 
 Global Flags:
