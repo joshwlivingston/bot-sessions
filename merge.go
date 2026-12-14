@@ -96,8 +96,11 @@ func runMerge(args []string, stdout, stderr io.Writer) int {
 			prs = append(prs, pr)
 		}
 	}
+	var heads map[int]string
 	if !failed {
-		for _, problem := range checkBranchReviews(root, remote, prs) {
+		var problems []string
+		heads, problems = checkBranchReviews(root, remote, prs)
+		for _, problem := range problems {
 			fail("%s", problem)
 		}
 	}
@@ -107,7 +110,7 @@ func runMerge(args []string, stdout, stderr io.Writer) int {
 	}
 	for i, pr := range prs {
 		fmt.Fprintf(stdout, "merging PR #%d\n", pr)
-		if err := mergePR(root, remote, pr, stdout, stderr); err != nil {
+		if err := mergePR(root, remote, pr, heads[pr], stdout, stderr); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions merge: PR #%d: %v\n", pr, err)
 			fmt.Fprintf(stderr, "bot-sessions merge: left unmerged: %s\n", refs(prs[i:]))
 			return 1
@@ -116,10 +119,11 @@ func runMerge(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// checkBranchReviews lists each pull request whose current head lacks a
-// branch review that is done and closed, with the command that reviews it.
-func checkBranchReviews(root, remote string, prs []int) []string {
-	var problems []string
+// checkBranchReviews returns each pull request's head commit, and lists each
+// pull request whose head lacks a branch review that is done and closed,
+// with the command that reviews it.
+func checkBranchReviews(root, remote string, prs []int) (heads map[int]string, problems []string) {
+	heads = map[int]string{}
 	for _, pr := range prs {
 		head, err := fetchPRHead(root, remote, pr)
 		if err != nil {
@@ -141,6 +145,7 @@ func checkBranchReviews(root, remote string, prs []int) []string {
 				newest = &jobs[i]
 			}
 		}
+		heads[pr] = head.sha
 		short := head.sha
 		if len(short) > 7 {
 			short = short[:7]
@@ -158,7 +163,7 @@ func checkBranchReviews(root, remote string, prs []int) []string {
 		}
 		problems = append(problems, fmt.Sprintf("PR #%d at %s %s; run bot-sessions review %d", pr, short, state, pr))
 	}
-	return problems
+	return heads, problems
 }
 
 // refs is each number as #N, joined with commas.
@@ -261,14 +266,15 @@ func parseMergeTargets(out []byte, numbers []int) (map[int]mergeTarget, error) {
 	return targets, nil
 }
 
-// mergePR squash-merges pull request pr in the upstream remote's repository.
-// gh's output goes to stdout and stderr. Tests replace it.
-var mergePR = func(root, remote string, pr int, stdout, stderr io.Writer) error {
+// mergePR squash-merges pull request pr in the upstream remote's repository,
+// and only while its head is the commit head, which the branch review
+// checked. gh's output goes to stdout and stderr. Tests replace it.
+var mergePR = func(root, remote string, pr int, head string, stdout, stderr io.Writer) error {
 	_, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("gh", "pr", "merge", fmt.Sprint(pr), "--squash")
+	cmd := exec.Command("gh", "pr", "merge", fmt.Sprint(pr), "--squash", "--match-head-commit", head)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GH_REPO="+repo)
 	cmd.Stdout, cmd.Stderr = stdout, stderr

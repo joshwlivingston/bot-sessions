@@ -34,7 +34,10 @@ func setMerge(t *testing.T, targets map[int]mergeTarget, failing ...int) *[]int 
 		return `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:sha` + pr + `"}]`
 	})
 	var merged []int
-	mergePR = func(_, _ string, pr int, stdout, _ io.Writer) error {
+	mergePR = func(_, _ string, pr int, head string, stdout, _ io.Writer) error {
+		if want := fmt.Sprintf("sha%d", pr); head != want {
+			t.Errorf("PR #%d merged at head %q, want the checked head %q", pr, head, want)
+		}
 		if slices.Contains(failing, pr) {
 			return errors.New("exit status 1")
 		}
@@ -165,6 +168,35 @@ func TestMergeChecksBranchReviews(t *testing.T) {
 				return `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:sha20"}]`
 			})
 			code, _, stderr := runMergeCode("20", "21")
+			want := "bot-sessions merge: " + tc.stderr + "\nbot-sessions merge: merged nothing\n"
+			if code != 1 || stderr != want {
+				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+			}
+			if len(*merged) != 0 {
+				t.Errorf("merged = %v, want none", *merged)
+			}
+		})
+	}
+}
+
+func TestMergeBranchReviewLookupFails(t *testing.T) {
+	targets := map[int]mergeTarget{20: {isPR: true, state: "OPEN"}}
+	for _, tc := range []struct {
+		name    string
+		prepare func()
+		stderr  string
+	}{
+		{"pull request head", func() {
+			fetchPRHead = func(string, string, int) (prHead, error) { return prHead{}, errors.New("gh pr view: exit status 1") }
+		}, "PR #20: gh pr view: exit status 1"},
+		{"roborev list", func() {
+			listReviews = func(string, ...string) ([]byte, error) { return nil, errors.New("daemon not running") }
+		}, "PR #20: roborev list: daemon not running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merged := setMerge(t, targets)
+			tc.prepare()
+			code, _, stderr := runMergeCode("20")
 			want := "bot-sessions merge: " + tc.stderr + "\nbot-sessions merge: merged nothing\n"
 			if code != 1 || stderr != want {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
