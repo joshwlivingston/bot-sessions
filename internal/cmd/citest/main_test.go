@@ -38,9 +38,9 @@ func runCitest(t *testing.T, stdin string, args ...string) (int, string, string)
 }
 
 func TestResultsKeepsOldestRun(t *testing.T) {
-	runs := "a success\nb cancelled\na failure\nc success\n"
+	runs := "a success\nb cancelled\na failure\nc success\nd failed\n"
 	got := results(strings.NewReader(runs))
-	want := map[string]string{"a": "failure", "c": "success"}
+	want := map[string]string{"a": "failure", "c": "success", "d": "failure"}
 	if !maps.Equal(got, want) {
 		t.Errorf("results = %v, want %v", got, want)
 	}

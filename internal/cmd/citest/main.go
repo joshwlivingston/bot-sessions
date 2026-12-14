@@ -61,6 +61,10 @@ func results(runs io.Reader) map[string]string {
 			continue
 		}
 		sha, conclusion := fields[0], fields[1]
+		// GitLab names a failed pipeline "failed".
+		if conclusion == "failed" {
+			conclusion = "failure"
+		}
 		if conclusion == "success" || conclusion == "failure" {
 			// Input is newest first, so the last write is the oldest run.
 			result[sha] = conclusion
