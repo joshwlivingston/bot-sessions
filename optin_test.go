@@ -144,7 +144,7 @@ func optInCommands() []string {
 // hookBash finds the shell that Claude Code runs hooks with. On Windows that is
 // Git Bash, because the bash.exe in system32 starts WSL instead. The search
 // climbs from git.exe because Git for Windows puts git.exe in cmd or in
-// mingw64in, one or two folders below binash.exe.
+// mingw64/bin, one or two folders below bin/bash.exe.
 func hookBash(t *testing.T) string {
 	if runtime.GOOS != "windows" {
 		bash, err := exec.LookPath("bash")
