@@ -587,7 +587,7 @@ func saveApproved(root string, n int, stdout io.Writer) error {
 		return err
 	}
 	if current != approved {
-		fmt.Fprintf(stdout, "#%d's plan changed after approval: approved %s, now %s; run bot-sessions approve %d again\n", n, approved, current, n)
+		fmt.Fprintf(stdout, "#%d's plan changed after approval; run bot-sessions approve %d again\n", n, n)
 		return nil
 	}
 	plan := path(planFile(n))
