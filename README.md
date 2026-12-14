@@ -6,7 +6,7 @@ bot-sessions is a workflow for coding with Claude Code. Each change goes from an
 flowchart TD
     draft["Draft an issue<br>bot-sessions issue draft"] --> plan["Plan the issue<br>bot-sessions start N"]
     plan -- "ask for changes" --> plan
-    plan -- "accept the plan" --> build["Build the plan<br>bot-sessions build N"]
+    plan -- "accept the plan" --> build["Approve and build the plan<br>bot-sessions build N"]
     build --> review["Review the build<br>bot-sessions review N"]
     review --> merge["Merge after review<br>bot-sessions merge N"]
     merge --> prune["Clean up<br>bot-sessions prune"]
@@ -41,7 +41,7 @@ bot-sessions issue draft "The README skips the install step."
 bot-sessions start N
 ```
 
-## Build the plan
+## Approve and build the plan
 ```sh
 bot-sessions build N
 ```
