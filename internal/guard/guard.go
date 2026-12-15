@@ -89,7 +89,7 @@ const denyUnshown = "bot-sessions guard blocked this write, because the chat in 
 
 // denyUnread follows denyUnshown when guard can't read a title or body, so
 // no chat can show it.
-const denyUnread = "bot-sessions guard can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file with a quoted here-document."
+const denyUnread = "bot-sessions guard can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
 
 // draft is the text that one GitHub write sends, which the chat must show
 // before the write runs.
