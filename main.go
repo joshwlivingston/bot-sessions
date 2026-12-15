@@ -20,8 +20,8 @@ import (
 var version = "dev"
 
 // versionFrom returns the version set at build time, or else the module
-// version from the build info. A binary from go install lacks a build-time version,
-// and its module version names the commit it came from.
+// version from the build info. A binary from go install lacks a build-time
+// version, and its module version names the commit it came from.
 func versionFrom(set string, info *debug.BuildInfo, ok bool) string {
 	if set != "dev" {
 		return set
