@@ -323,6 +323,7 @@ func fileFrom(t *testing.T, mode, sub string, before ...string) ([]sessionRecord
 }
 
 func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
+	stubGhRepo(t)
 	records, stderr := fileFrom(t, "draft", filepath.Join("draft-1", "docs"), "-C", filepath.Join("..", ".."))
 	if len(records) != 2 || !records[0].Filed || records[1].Filed || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want only draft-1 filed", records, stderr)
@@ -346,5 +347,20 @@ func TestIssueOutsideDraftWorktreeWarns(t *testing.T) {
 	}
 	if !strings.HasPrefix(stderr, "bot-sessions issue create: warning: recording the filed issue for bot-sessions wait: no draft session's worktree holds ") {
 		t.Errorf("stderr = %q, want the warning", stderr)
+	}
+}
+
+func TestFiledHere(t *testing.T) {
+	newRepo(t)
+	stubGhRepo(t)
+	for url, want := range map[string]bool{
+		"https://github.com/o/r/issues/7":     true,
+		"https://github.com/O/R/issues/7":     true,
+		"https://github.com/o/other/issues/7": false,
+		"https://github.com/o/r2/issues/7":    false,
+	} {
+		if got := filedHere(url); got != want {
+			t.Errorf("filedHere(%q) = %v, want %v", url, got, want)
+		}
 	}
 }

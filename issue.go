@@ -266,7 +266,7 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	created := issueflags.Target{Number: number}
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
 	if os.Getenv(modeEnv) == "draft" {
-		markFiled(stderr, number)
+		markFiled(stderr, number, filedHere(url))
 	}
 	code := 0
 	failed := func(link string, err error) {
@@ -291,14 +291,15 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 }
 
 // markFiled records that the draft session in the folder that bot-sessions
-// started in filed issue number, which bot-sessions wait and bot-sessions
-// start read. That folder comes before any -C option. A failure only warns,
-// because the issue already exists.
-func markFiled(stderr io.Writer, number string) {
+// started in filed an issue, which bot-sessions wait reads. When here is
+// set, it records the issue's number too, which bot-sessions start reads.
+// That folder comes before any -C option. A failure only warns, because the
+// issue already exists.
+func markFiled(stderr io.Writer, number string, here bool) {
 	dir := callerDir
 	found, err := updateRecord(dir, func(r *sessionRecord) {
 		r.Filed = true
-		if n, err := strconv.Atoi(number); err == nil {
+		if n, err := strconv.Atoi(number); err == nil && here {
 			r.FiledIssues = append(r.FiledIssues, n)
 		}
 	})
@@ -308,4 +309,19 @@ func markFiled(stderr io.Writer, number string) {
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions issue create: warning: recording the filed issue for bot-sessions wait: %v\n", err)
 	}
+}
+
+// filedHere reports whether url names an issue in the upstream remote's
+// repository, whose numbers bot-sessions start reads. An issue that
+// --repo filed elsewhere has a number from another sequence.
+func filedHere(url string) bool {
+	root, err := startRoot()
+	if err != nil {
+		return false
+	}
+	_, repo, err := ghRepo(root, upstreamRemote(root))
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(url), "https://"+strings.ToLower(repo)+"/issues/")
 }
