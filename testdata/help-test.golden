@@ -1,0 +1,25 @@
+run a repository's tests on a branch or commit
+
+Without --repo, test fetches the repository in the current folder from its upstream remote, or from origin when upstream is missing. It tests REF in a temporary worktree, and your checkout stays as it is. With --repo, test clones OWNER/REPO from GitHub into a temporary folder. test removes the worktree or the clone when it exits.
+
+Go is the only supported language. test runs go test ./... in a module whose go.mod is at the repository's root.
+
+test prints the commit it tested and the result. It exits 0 when the tests pass, and 1 when they fail or cannot run.
+
+With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. When REF names neither a branch nor a commit hash before its first test, test exits 1. Ctrl+C stops the watch, and test exits 0.
+
+With --draft, each failed commit starts one bot-sessions draft session. Its message names the commit, the test output, and the commits and merged pull requests since the last commit that passed in the same test process. Without --repo, the draft session opens in the repository in the current folder. With --repo, each draft session opens in a new clone in a temporary folder, which is removed after the last session in it ends.
+
+Usage:
+  bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft]
+
+Flags:
+      --draft               start a bot-sessions draft session for each failed commit
+  -h, --help                help for test
+      --interval DURATION   wait DURATION between fetches with --watch (default 30m0s)
+      --ref REF             test REF, a branch on the remote or a commit hash (default "main")
+      --repo OWNER/REPO     clone OWNER/REPO from GitHub and test it
+      --watch               keep testing each new commit on REF until Ctrl+C
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

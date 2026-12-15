@@ -90,6 +90,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newSessionsCmd(),
 		newStartCmd(),
 		newStatusCmd(),
+		newTestCmd(),
 		newWaitCmd(),
 	)
 	for _, c := range allCommands(root) {

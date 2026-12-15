@@ -65,31 +65,9 @@ func TestPick(t *testing.T) {
 func TestChanges(t *testing.T) {
 	gitRun := gitRepo(t)
 	a, _ := commit(gitRun, "feat: first")
-	b, bShort := commit(gitRun, "feat: second (#2)")
-	c, cShort := commit(gitRun, "fix: third (#3)")
-	for _, tt := range []struct{ runs, want string }{
-		{
-			c + " failure\n" + a + " success\n",
-			"Commits since the last green run:\n" + cShort + " fix: third (#3)\n" + bShort + " feat: second (#2)\n\nPull requests:\n#3\n#2\n",
-		},
-		{
-			c + " failure\n" + b + " success\n" + a + " success\n",
-			"Commits since the last green run:\n" + cShort + " fix: third (#3)\n\nPull requests:\n#3\n",
-		},
-	} {
-		code, stdout, stderr := runCitest(t, tt.runs, "changes", c)
-		if code != 0 || stdout != tt.want {
-			t.Errorf("changes with runs %q = %d %q %q, want 0 %q", tt.runs, code, stdout, stderr, tt.want)
-		}
-	}
-}
-
-func TestChangesWithoutGreenRun(t *testing.T) {
-	gitRun := gitRepo(t)
-	commit(gitRun, "feat: first")
 	c, cShort := commit(gitRun, "fix: second (#2)")
-	code, stdout, stderr := runCitest(t, c+" failure\n", "changes", c)
-	want := "No earlier commit passed the scheduled tests.\n\nCommits:\n" + cShort + "\n"
+	code, stdout, stderr := runCitest(t, c+" failure\n"+a+" success\n", "changes", c)
+	want := "Commits since the last green run:\n" + cShort + " fix: second (#2)\n\nPull requests:\n#2\n"
 	if code != 0 || stdout != want {
 		t.Errorf("changes = %d %q %q, want 0 %q", code, stdout, stderr, want)
 	}

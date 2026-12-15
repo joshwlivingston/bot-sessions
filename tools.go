@@ -242,7 +242,11 @@ func (t tool) versionCheck() (vers.Info, problem) {
 
 // toolsFor returns the tools that the named command uses on this system.
 func toolsFor(name string) []tool {
-	names := commandTools(findCommand(name))
+	return toolsNamed(commandTools(findCommand(name))...)
+}
+
+// toolsNamed returns the tools with these names that run on this system.
+func toolsNamed(names ...string) []tool {
 	var found []tool
 	for _, t := range tools {
 		for _, n := range names {
@@ -257,8 +261,14 @@ func toolsFor(name string) []tool {
 // preflight prints one line per problem with the tools that the named
 // command uses. It returns false when there is any problem.
 func preflight(name string, stderr io.Writer) bool {
+	return checkTools(name, toolsFor(name), stderr)
+}
+
+// checkTools prints one line per problem with each tool, after the named
+// command. It returns false when there is any problem.
+func checkTools(name string, found []tool, stderr io.Writer) bool {
 	ok := true
-	for _, t := range toolsFor(name) {
+	for _, t := range found {
 		var p problem
 		if _, err := lookPath(t.name); err != nil {
 			p = t.missing()
