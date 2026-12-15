@@ -95,11 +95,12 @@ func ownedBy(pid int, worktree string) bool {
 // worktree after Claude Code has ended, and the processes they started.
 // A leftover shares the session's console, so Ctrl+C can't reach it alone.
 func endLeftovers(rec sessionRecord) error {
+	// A process created after the listing has reused a PID, and Force
+	// leaves it alone.
+	listed := time.Now()
 	var errs []error
 	for _, p := range ownProcesses(rec) {
-		// processesIn has just found the process, so a zero start time
-		// leaves only a few milliseconds for its PID to be reused.
-		errs = append(errs, runner.Force(p.pid, time.Time{}))
+		errs = append(errs, runner.Force(p.pid, listed))
 	}
 	return errors.Join(errs...)
 }
