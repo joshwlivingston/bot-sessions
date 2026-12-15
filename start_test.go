@@ -325,6 +325,7 @@ func TestStartRejectsNumbersThatArentIssues(t *testing.T) {
 func TestStartDraftLabel(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
+	setStages(t, map[int]gh.MergeTarget{41: openIssue, 42: openIssue}, []gh.Issue{issue(41), issue(42, blockedBy(ref(41, "OPEN")))})
 	ran := recordCommands(t)
 	draft := sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-1")}
 	addRecord(t, draft)
@@ -336,10 +337,10 @@ func TestStartDraftLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, stdout, stderr = runStartCode("draft-1")
-	if want := "bot-sessions plan 41 42\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "bot-sessions plan 41\n#42 is blocked by #41\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("ready: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
-	if want := []string{"plan 41 42"}; !slices.Equal(*ran, want) {
+	if want := []string{"plan 41"}; !slices.Equal(*ran, want) {
 		t.Errorf("commands = %q, want %q", *ran, want)
 	}
 	code, stdout, stderr = runStartCode("draft-1", "draft-2")
@@ -434,7 +435,8 @@ func setStartAll(t *testing.T, dir string) {
 		18: openIssue,
 		20: closedIssue,
 		22: openIssue,
-	}, []gh.Issue{issue(12), issue(14), issue(16), issue(18, blockedBy(ref(12, "OPEN"))), issue(22)}, 30)
+		41: openIssue,
+	}, []gh.Issue{issue(12), issue(14), issue(16), issue(18, blockedBy(ref(12, "OPEN"))), issue(22), issue(41)}, 30)
 	addRecord(t, sessionRecord{Issue: 20, Mode: "review", Worktree: filepath.Join(dir, "wt-20")})
 	addRecord(t, sessionRecord{Issue: 22, Mode: "build", Worktree: filepath.Join(dir, "wt-22")})
 	addRecord(t, sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, "draft-1"), Ready: true, FiledIssues: []int{41}})

@@ -11,7 +11,7 @@ Each N is an issue number, or a draft session's label, such as draft-1. For each
   7. The issue has open blockers or open sub-issues: start prints them.
   8. Otherwise, start runs bot-sessions plan N.
 
-A session is ready as bot-sessions wait -h describes. For a draft session's label, start prints that the session is still in progress until it is ready, then runs bot-sessions plan N for each issue that the session filed.
+A session is ready as bot-sessions wait -h describes. For a draft session's label, start prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed.
 
 With --mode, start runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, start runs bot-sessions restart --mode STAGE N instead.
 

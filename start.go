@@ -52,7 +52,7 @@ const startHelp = `Each N is an issue number, or a draft session's label, such a
   7. The issue has open blockers or open sub-issues: start prints them.
   8. Otherwise, start runs bot-sessions plan N.
 
-A session is ready as bot-sessions wait -h describes. For a draft session's label, start prints that the session is still in progress until it is ready, then runs bot-sessions plan N for each issue that the session filed.
+A session is ready as bot-sessions wait -h describes. For a draft session's label, start prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed.
 
 With --mode, start runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, start runs bot-sessions restart --mode STAGE N instead.
 
@@ -175,19 +175,16 @@ func nextStep(n int, f stageFacts) step {
 	return step{args: []string{"plan", num}}
 }
 
-// draftStep is the step for draft session r.
-func draftStep(r sessionRecord) step {
+// draftIssues returns the issues that draft session r filed, or the note
+// that says why start can't plan them yet.
+func draftIssues(r sessionRecord) (filed []int, note string) {
 	switch {
 	case !r.Ready:
-		return step{note: fmt.Sprintf("%s's draft session is still in progress", r.label())}
+		return nil, fmt.Sprintf("%s's draft session is still in progress", r.label())
 	case len(r.FiledIssues) == 0:
-		return step{note: fmt.Sprintf("%s is ready, but its record names no filed issue; run %s for each issue that it filed", r.label(), selfCommand("plan", "N"))}
+		return nil, fmt.Sprintf("%s is ready, but its record names no filed issue; run %s for each issue that it filed", r.label(), selfCommand("start", "N"))
 	}
-	args := []string{"plan"}
-	for _, n := range r.FiledIssues {
-		args = append(args, strconv.Itoa(n))
-	}
-	return step{args: args}
+	return r.FiledIssues, ""
 }
 
 // modeStep is the step that runs stage mode's command for issue n. An issue
@@ -229,6 +226,10 @@ func startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 		if r.known() && r.Mode != "draft" {
 			numbers = append(numbers, r.Issue)
 		}
+		if r.Mode == "draft" {
+			filed, _ := draftIssues(r)
+			numbers = append(numbers, filed...)
+		}
 	}
 	slices.Sort(numbers)
 	numbers = slices.Compact(numbers)
@@ -242,11 +243,6 @@ func startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 			if !slices.Contains(missing, n) {
 				steps = append(steps, nextStep(n, facts[n]))
 			}
-		}
-	}
-	for _, r := range records {
-		if r.Mode == "draft" && r.Ready {
-			steps = append(steps, draftStep(r))
 		}
 	}
 	steps = slices.DeleteFunc(steps, func(s step) bool { return s.args == nil })
@@ -287,14 +283,23 @@ func startSteps(numbers []int, labels []string, mode string, stderr io.Writer) (
 		return nil, false
 	}
 	ok = true
-	var drafts []sessionRecord
+	// A draft session's issues go through the rules as named numbers.
+	var notes []step
 	for _, l := range labels {
 		i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Mode == "draft" && r.label() == l })
 		if i < 0 {
 			fail("%s has no recorded draft session", l)
 			continue
 		}
-		drafts = append(drafts, records[i])
+		filed, note := draftIssues(records[i])
+		if note != "" {
+			notes = append(notes, step{note: note})
+		}
+		for _, n := range filed {
+			if !slices.Contains(numbers, n) {
+				numbers = append(numbers, n)
+			}
+		}
 	}
 	var facts map[int]stageFacts
 	if len(numbers) > 0 {
@@ -319,10 +324,7 @@ func startSteps(numbers []int, labels []string, mode string, stderr io.Writer) (
 			steps = append(steps, nextStep(n, facts[n]))
 		}
 	}
-	for _, r := range drafts {
-		steps = append(steps, draftStep(r))
-	}
-	return steps, true
+	return append(steps, notes...), true
 }
 
 // loadStageFacts reads what start needs about each issue from GitHub,

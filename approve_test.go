@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func runApproveCode(args ...string) (int, string, string) {
@@ -146,4 +147,58 @@ func TestApproveHelp(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
 	assertGolden(t, "help-approve", stdout)
+}
+
+func TestPlanReady(t *testing.T) {
+	changed := time.Now().Add(-time.Hour)
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		want  bool
+	}{
+		{"nothing", func(t *testing.T, dir string) {}, false},
+		{"approved", func(t *testing.T, dir string) { writeApprovedDraft(t, dir, 14) }, true},
+		{"approved before the issue changed", func(t *testing.T, dir string) {
+			writeApprovedDraft(t, dir, 14)
+			setTime(t, filepath.Join(dir, "plans", "14.approved"), changed.Add(-time.Minute))
+		}, false},
+		{"draft edited after approval", func(t *testing.T, dir string) {
+			writeApprovedDraft(t, dir, 14)
+			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan, revised\n")
+		}, false},
+		{"unapproved draft", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+		}, false},
+		{"saved", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+		}, true},
+		{"saved before the issue changed", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+			setTime(t, filepath.Join(dir, "plans", "14.md"), changed.Add(-time.Minute))
+		}, false},
+		{"saved with a draft beside it", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan, revised\n")
+		}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// hashObject runs git in the working directory.
+			dir := newRepo(t)
+			if err := os.MkdirAll(filepath.Join(dir, "plans"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			tt.setup(t, dir)
+			if got, err := planReady(dir, 14, changed); err != nil || got != tt.want {
+				t.Errorf("planReady = %v, %v, want %v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func setTime(t *testing.T, path string, at time.Time) {
+	t.Helper()
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
 }
