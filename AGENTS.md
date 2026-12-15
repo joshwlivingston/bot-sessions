@@ -43,7 +43,7 @@ Commands live in `package main`. Code that wraps one external program or forms i
 
 ### README
 
-The README shows the workflow as a Mermaid diagram before the first step section. Each square box is a session and names the loop inside it. Three rounded nodes mark points outside every session: `main`, `Finding` and `Merged`. Each arrow carries the command that moves an issue to the next node. The arrow from `main` also names the event that starts the draft session. An arrow into the draft session is solid. Every other forward arrow is thick. An arrow that goes back a step is dotted. Each step of the workflow gets a section in the README with one code block, one command and at most one sentence. Flags and command details stay in `bot-sessions <command> -h`. The README stays under 70 lines.
+The README shows the workflow as a Mermaid diagram before the first step section. Each square box is a session and names the loop inside it. A frame named "any session" holds the plan, build and review sessions. `Finding` is a hexagon. Two rounded nodes, `main` and `CI`, mark points outside every session. Three dotted arrows lead to a finding and name the event on each: from the frame to `Finding`, from `main` to `CI`, and from `CI` to `Finding`. Every other arrow carries the command that moves an issue to the next node. The arrow from `Finding` into the draft session is solid. An arrow that goes back a step is dotted. Every other forward arrow is thick. Each step of the workflow gets a section in the README with one code block, one command and at most one sentence. Flags and command details stay in `bot-sessions <command> -h`. The README stays under 75 lines.
 
 ### Cutting a release
 
