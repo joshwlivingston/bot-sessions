@@ -210,18 +210,18 @@ func TestParseIssueStatesKeepsKnownIssues(t *testing.T) {
 func TestParseMergeTargets(t *testing.T) {
 	// gh prints this, and exits with status 1, when one number names nothing.
 	out := `{"data":{"repository":{"nameWithOwner":"o/app",` +
-		`"n12":{"__typename":"Issue","closedByPullRequestsReferences":{"nodes":[` +
+		`"n12":{"__typename":"Issue","state":"OPEN","closedByPullRequestsReferences":{"nodes":[` +
 		`{"number":20,"state":"OPEN","repository":{"nameWithOwner":"O/App"}},` +
 		`{"number":21,"state":"CLOSED","repository":{"nameWithOwner":"o/app"}},` +
 		`{"number":23,"state":"MERGED","repository":{"nameWithOwner":"o/app"}},` +
 		`{"number":5,"state":"OPEN","repository":{"nameWithOwner":"me/app"}}]}},` +
-		`"n14":{"__typename":"Issue","closedByPullRequestsReferences":{"nodes":[]}},` +
+		`"n14":{"__typename":"Issue","state":"CLOSED","closedByPullRequestsReferences":{"nodes":[]}},` +
 		`"n22":{"__typename":"PullRequest","state":"MERGED"},"n99999":null}},` +
 		`"errors":[{"type":"NOT_FOUND","path":["repository","n99999"],"message":"Could not resolve to an issue or pull request with the number of 99999."}]}`
 	got, err := parseMergeTargets([]byte(out), []int{12, 14, 22, 99999})
 	want := map[int]MergeTarget{
-		12: {OpenPRs: []int{20}},
-		14: {},
+		12: {State: "OPEN", OpenPRs: []int{20}},
+		14: {State: "CLOSED"},
 		22: {IsPR: true, State: "MERGED"},
 	}
 	if err != nil || !maps.EqualFunc(got, want, func(a, b MergeTarget) bool { return reflect.DeepEqual(a, b) }) {
