@@ -479,7 +479,7 @@ func parseClosingIssues(out []byte) (string, []ClosedIssue, error) {
 
 const issueNumbersQuery = `query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
-    issues(states: [OPEN, CLOSED], first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
+    issues(states: [OPEN, CLOSED], first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes { number }
     }
@@ -488,9 +488,11 @@ const issueNumbersQuery = `query($owner: String!, $name: String!, $cursor: Strin
 
 // IssueNumbers lists, sorted, the numbers of repo's issues, open and closed,
 // from first to last. Pull requests share the issues' number sequence, so a
-// number in between can name a pull request or nothing. Issues come oldest
-// first, so the pages stop at the first page whose every number is above
-// last.
+// number in between can name a pull request or nothing. Issues come newest
+// first, because a range usually names recent issues. The pages stop at the
+// first page whose every number is below first, which relies on numbers
+// rising with creation time. An issue transferred from another repository
+// can break that order.
 func IssueNumbers(ctx context.Context, host, repo string, first, last int) ([]int, error) {
 	var numbers []int
 	cursor := ""
@@ -542,16 +544,16 @@ func parseIssueNumbers(out []byte, first, last int) (numbers []int, next string,
 		return nil, "", errors.New("the gh api graphql output names no repository")
 	}
 	issues := resp.Data.Repository.Issues
-	pastLast := len(issues.Nodes) > 0
+	belowFirst := len(issues.Nodes) > 0
 	for _, n := range issues.Nodes {
 		if first <= n.Number && n.Number <= last {
 			numbers = append(numbers, n.Number)
 		}
-		if n.Number <= last {
-			pastLast = false
+		if n.Number >= first {
+			belowFirst = false
 		}
 	}
-	if !issues.PageInfo.HasNextPage || pastLast {
+	if !issues.PageInfo.HasNextPage || belowFirst {
 		return numbers, "", nil
 	}
 	return numbers, issues.PageInfo.EndCursor, nil

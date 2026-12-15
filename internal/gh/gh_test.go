@@ -331,9 +331,10 @@ func TestParseIssueNumbers(t *testing.T) {
 		want []int
 		next string
 	}{
-		{"inside and outside", page(true, 3, 5, 6, 9, 12), []int{5, 6, 9}, "c1"},
-		{"every number above last", page(true, 11, 12), nil, ""},
-		{"last page", page(false, 4, 5), []int{5}, ""},
+		{"inside and outside", page(true, 12, 9, 6, 5, 3), []int{9, 6, 5}, "c1"},
+		{"every number above last", page(true, 12, 11), nil, "c1"},
+		{"every number below first", page(true, 4, 3), nil, ""},
+		{"last page", page(false, 5, 4), []int{5}, ""},
 		{"empty page", page(false), nil, ""},
 	} {
 		got, next, err := parseIssueNumbers(tc.out, 5, 10)
@@ -343,5 +344,29 @@ func TestParseIssueNumbers(t *testing.T) {
 	}
 	if _, _, err := parseIssueNumbers([]byte(`{"data":{"repository":null}}`), 5, 10); err == nil || err.Error() != "the gh api graphql output names no repository" {
 		t.Errorf("missing repository: err = %v", err)
+	}
+}
+
+func TestIssueNumbers(t *testing.T) {
+	old := GraphQL
+	t.Cleanup(func() { GraphQL = old })
+	pages := map[string]string{
+		"":   `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[{"number":12},{"number":9},{"number":7}]}}}}`,
+		"c1": `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":true,"endCursor":"c2"},"nodes":[{"number":6},{"number":3}]}}}}`,
+	}
+	var cursors []string
+	GraphQL = func(_ context.Context, _, _, _ string, vars map[string]string) ([]byte, error) {
+		cursors = append(cursors, vars["cursor"])
+		return []byte(pages[vars["cursor"]]), nil
+	}
+	got, err := IssueNumbers(context.Background(), "", "", 5, 10)
+	if err != nil || !slices.Equal(got, []int{6, 7, 9}) || !slices.Equal(cursors, []string{"", "c1"}) {
+		t.Errorf("IssueNumbers = %v, %v after cursors %q; want [6 7 9] after \"\", \"c1\"", got, err, cursors)
+	}
+	GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
+		return nil, errors.New("HTTP 401")
+	}
+	if _, err := IssueNumbers(context.Background(), "", "", 5, 10); err == nil || err.Error() != "HTTP 401" {
+		t.Errorf("IssueNumbers after a failed call: err = %v", err)
 	}
 }
