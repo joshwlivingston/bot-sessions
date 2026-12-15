@@ -35,18 +35,19 @@ func newSessionCmd() *cobra.Command {
 	flags.SetInterspersed(false)
 	flags.IntVar(&opts.issue, "issue", 0, "the session's issue")
 	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, build, review or draft")
-	flags.StringVar(&opts.promptFile, "prompt-file", "", "in draft mode, the file that holds the first prompt")
+	flags.StringVar(&opts.promptFile, "prompt-file", "", "the file that holds the first prompt, which draft mode needs")
 	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before Claude Code starts")
 	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review [--replace] | --mode draft --prompt-file PATH) -- claude ARGS..."
+const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review [--replace] [--prompt-file PATH] | --mode draft --prompt-file PATH) -- claude ARGS..."
 
 type sessionOptions struct {
 	issue int
 	mode  string
-	// promptFile holds a draft session's first prompt. The wrapper reads
-	// it, instead of taking the prompt as an argument, so a message with
+	// promptFile holds the first prompt of a draft session, or of a
+	// session that restart opened with a reason. The wrapper reads it,
+	// instead of taking the prompt as an argument, so a message with
 	// newlines skips the quoting that wt and tmux do.
 	promptFile string
 	// replace ends the session recorded in the worktree, as restart asks.
@@ -62,7 +63,7 @@ const modeEnv = guard.ModeEnv
 // records its own PID and Claude Code's, waits for Claude Code to exit and
 // cleans up. It exits with status 0 so the terminal closes the tab.
 func runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) int {
-	valid := opts.issue >= 1 && opts.promptFile == ""
+	valid := opts.issue >= 1
 	if opts.mode == "draft" {
 		valid = opts.issue == 0 && opts.promptFile != "" && !opts.replace
 	}

@@ -66,7 +66,7 @@ type session struct {
 	prompt  string
 	// dir is the session's worktree.
 	dir string
-	// promptFile holds a draft session's first prompt, in place of prompt.
+	// promptFile holds the session's first prompt, in place of prompt.
 	promptFile string
 	// existing is true when the session opens in a worktree that is already
 	// there, which stays when the tab fails to open.
@@ -608,9 +608,13 @@ func claudeArgs(s session) []string {
 // sessionArgs runs Claude Code through the session wrapper, which records
 // the session and cleans up after it.
 func sessionArgs(self string, s session) []string {
-	argv := []string{self, "session", "--issue", strconv.Itoa(s.issue), "--mode", s.mode}
+	argv := []string{self, "session"}
+	if s.mode != "draft" {
+		argv = append(argv, "--issue", strconv.Itoa(s.issue))
+	}
+	argv = append(argv, "--mode", s.mode)
 	if s.promptFile != "" {
-		argv = []string{self, "session", "--mode", s.mode, "--prompt-file", s.promptFile}
+		argv = append(argv, "--prompt-file", s.promptFile)
 	}
 	if s.replace {
 		argv = append(argv, "--replace")

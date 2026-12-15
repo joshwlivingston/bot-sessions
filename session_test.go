@@ -257,6 +257,19 @@ func TestDraftSessionPassesThePromptLast(t *testing.T) {
 	}
 }
 
+func TestIssueSessionPassesThePromptFileLast(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "restart-14.md")
+	prompt := "plan 14\n\nReason for going back: \"x\""
+	writeFile(t, file, prompt)
+	args, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "plan", "--prompt-file", file}, func(string) {})
+	if len(args) == 0 || args[len(args)-1] != prompt {
+		t.Errorf("args = %q, want them to end with %q", args, prompt)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Errorf("prompt file still exists: %v", err)
+	}
+}
+
 func TestDraftSessionKeepsThePromptWhenClaudeFailsToStart(t *testing.T) {
 	t.Chdir(startedSession(t))
 	old := stdin
@@ -308,7 +321,7 @@ func TestSessionRefusesMismatchedFlags(t *testing.T) {
 		"draft without prompt file": {"--mode", "draft"},
 		"draft with issue":          {"--issue", "14", "--mode", "draft", "--prompt-file", "p.md"},
 		"plan without issue":        {"--mode", "plan"},
-		"plan with prompt file":     {"--issue", "14", "--mode", "plan", "--prompt-file", "p.md"},
+		"draft with replace":        {"--mode", "draft", "--prompt-file", "p.md", "--replace"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr strings.Builder

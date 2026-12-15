@@ -128,6 +128,35 @@ func TestRestartMode(t *testing.T) {
 	}
 }
 
+func TestRestartReason(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	runningSession(t, dir, 14, "build", "feat/x")
+	runningSession(t, dir, 16, "build", "feat/y")
+	code, stdout, stderr := runRestartCode("--mode", "plan", "--reason", "The plan misses \"Windows\".", "14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "started " + filepath.Base(dir) + "/14 (plan)\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	argv := (*argvs)[0]
+	i := slices.Index(argv, "--prompt-file")
+	if i < 0 {
+		t.Fatalf("tab command = %q, want --prompt-file", argv)
+	}
+	if got, want := readFile(t, argv[i+1]), "plan 14\n\nReason for going back: The plan misses \"Windows\"."; got != want {
+		t.Errorf("prompt = %q, want %q", got, want)
+	}
+	*argvs = nil
+	if code, _, stderr := runRestartCode("16"); code != 0 {
+		t.Fatalf("without --reason: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := tabs(*argvs), []string{"--issue 16 --mode build --replace build 16"}; !slices.Equal(got, want) {
+		t.Errorf("without --reason: tabs = %q, want %q", got, want)
+	}
+}
+
 func TestRestartPullRequestAndSeveralIssues(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, map[int][]int{30: {14, 16}}, nil, nil)

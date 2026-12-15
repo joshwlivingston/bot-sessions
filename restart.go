@@ -15,7 +15,7 @@ import (
 )
 
 func newRestartCmd() *cobra.Command {
-	var mode string
+	var mode, reason string
 	const summary = "open a new session in each issue's worktree and mode, and close the old one"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(restartSynopsis, "bot-sessions "),
@@ -23,18 +23,19 @@ func newRestartCmd() *cobra.Command {
 		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before Claude Code starts, so a session can restart itself. The worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.\n\n" + numbersHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return runRestart(mode, args, stdout, stderr)
+			return runRestart(mode, reason, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().StringVarP(&mode, "mode", "m", "", "open every new session in this mode instead: plan or build")
+	cmd.Flags().StringVar(&reason, "reason", "", "add this reason for going back to each new session's first prompt")
 	return cmd
 }
 
-const restartSynopsis = "bot-sessions restart [--mode plan|build] N..."
+const restartSynopsis = "bot-sessions restart [--mode plan|build] [--reason TEXT] N..."
 
 const restartUsage = "usage: " + restartSynopsis + "\n" + numbersHelp
 
-func runRestart(mode string, args []string, stdout, stderr io.Writer) int {
+func runRestart(mode, reason string, args []string, stdout, stderr io.Writer) int {
 	if mode != "" && mode != "plan" && mode != "build" {
 		fmt.Fprintf(stderr, "bot-sessions restart: --mode is %q; use plan or build\n", mode)
 		return 2
@@ -48,7 +49,7 @@ func runRestart(mode string, args []string, stdout, stderr io.Writer) int {
 	}
 	issues, lookupErr, err := resolveRecorded(numbers, stdout)
 	if err == nil {
-		err = restart(issues, mode, stdout)
+		err = restart(issues, mode, reason, stdout)
 	}
 	if err = errors.Join(err, lookupErr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions restart: %v\n", err)
@@ -61,8 +62,9 @@ func runRestart(mode string, args []string, stdout, stderr io.Writer) int {
 // else in the recorded session's mode. The new tab's wrapper ends the
 // recorded session before Claude Code starts, so restart can run inside the
 // session that it replaces. An issue that can't restart is reported in the
-// error, and the other issues restart.
-func restart(issues []int, mode string, stdout io.Writer) error {
+// error, and the other issues restart. A reason goes into each new
+// session's first prompt.
+func restart(issues []int, mode, reason string, stdout io.Writer) error {
 	root, err := startRoot()
 	if err != nil {
 		return err
@@ -110,7 +112,7 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 			}
 		}
 		num := strconv.Itoa(r.Issue)
-		sessions = append(sessions, session{
+		s := session{
 			issue:    r.Issue,
 			mode:     m,
 			name:     fmt.Sprintf("%s/%s (%s)", repo, num, m),
@@ -118,7 +120,16 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 			dir:      r.Worktree,
 			existing: true,
 			replace:  true,
-		})
+		}
+		if reason != "" {
+			file, err := writeRestartPrompt(r.Issue, s.prompt+"\n\nReason for going back: "+reason)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("#%d: %v", r.Issue, err))
+				continue
+			}
+			s.prompt, s.promptFile = "", file
+		}
+		sessions = append(sessions, s)
 	}
 	if len(sessions) > 0 {
 		self, err := selfPath()
@@ -128,6 +139,33 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// writeRestartPrompt writes prompt to a new file in the drafts folder, which
+// the session wrapper reads and deletes. A file keeps the reason's newlines
+// and quotes out of the tab's command line.
+func writeRestartPrompt(n int, prompt string) (string, error) {
+	dir, err := sessionsDir()
+	if err != nil {
+		return "", err
+	}
+	prompts := filepath.Join(dir, draftsFolder)
+	if err := os.MkdirAll(prompts, 0o755); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(prompts, "restart-"+strconv.Itoa(n)+"-*.md")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(prompt)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 // runsIn reports whether restart runs inside r's worktree.
