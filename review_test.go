@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -376,7 +377,7 @@ func TestReviewRefuses(t *testing.T) {
 			if len(*argvs) != 0 {
 				t.Errorf("review opened tabs: %q", *argvs)
 			}
-			if after, _ := loadSessions(); !slices.Equal(after, before) {
+			if after, _ := loadSessions(); !reflect.DeepEqual(after, before) {
 				t.Errorf("records = %+v, want %+v", after, before)
 			}
 		})
