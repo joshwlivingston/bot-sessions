@@ -20,7 +20,7 @@ Available Commands:
   review        open a review session that checks an issue's branch against the issue
   rules         print one topic of the shared rules, filled in for the current repository
   sessions      show each session that bot-sessions start opened, its issue's state and its process
-  start         open a plan or build session for each issue, or for the issues a pull request closes
+  start         run the next workflow step for each issue
   status        show which open issues are building, ready or blocked
   wait          wait until a session is ready for the next step
 
