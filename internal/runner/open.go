@@ -35,7 +35,7 @@ func (t Terminal) Open(windows []Window, opened func(i int)) (attach string, err
 	inTmux := os.Getenv("TMUX") != ""
 	haveSession := false
 	if t.GOOS != "windows" && !inTmux {
-		// The error only says that no server runs.
+		// The error only says that the server is missing.
 		haveSession = exec.Command("tmux", "has-session", "-t", "="+tmuxSession).Run() == nil
 	}
 	argvs, attach := Commands(t.GOOS, inTmux, haveSession, windows)

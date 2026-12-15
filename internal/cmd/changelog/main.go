@@ -4,9 +4,9 @@
 //	go run ./internal/cmd/changelog notes <tag>
 //
 // cut writes a section that lists the issues closed by the pull requests
-// merged since the previous tag. A release heading stops cut when no pull
-// requests merged since the previous tag or when the tag fails to follow the
-// previous tag.
+// merged since the previous tag. A release heading stops cut when the
+// previous tag lacks newer merged pull requests or when the tag fails to
+// follow the previous tag.
 // notes prints a section's body, which the
 // release workflow publishes as the release notes.
 package main

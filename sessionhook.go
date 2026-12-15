@@ -28,7 +28,7 @@ func newSessionHookCmd() *cobra.Command {
 }
 
 // runSessionHook marks the session in the hook's folder ready when a turn
-// ends with the step's work done, and not ready when the maintainer sends a
+// ends with the step's work done, and unready when the maintainer sends a
 // message. Any failure leaves the record as it is and exits 0, so a broken
 // hook never traps a session.
 func runSessionHook(stderr io.Writer) int {
@@ -71,7 +71,7 @@ var mergedPR = gh.MergedPR
 
 // turnEndsDone reports whether the turn's last message hands the session
 // back without a question. A missing message counts as unknown, so the
-// session stays not ready.
+// session stays unready.
 func turnEndsDone(last string) bool {
 	// Markdown and quotes can close a question, as in **Proceed?**.
 	last = strings.TrimRight(strings.TrimSpace(last), "*_`)]\"'")

@@ -114,7 +114,7 @@ func reviewTarget(root, remote string, n int, stdout io.Writer) (issue, pr int, 
 		return 0, 0, err
 	}
 	if len(issues) == 0 {
-		// expandPRs has printed each pull request that closes no issue.
+		// expandPRs has printed each pull request that lacks a closing issue.
 		return 0, 0, errors.New("found no issue to review")
 	}
 	issue = issues[0]
