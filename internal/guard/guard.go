@@ -550,10 +550,14 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 		if name == "out-file" || name == "tee-object" {
 			valueParam = "-inputobject"
 		}
+		end := "\n"
+		if _, ok := named["-nonewline"]; ok {
+			end = ""
+		}
 		w := writtenFile{}
 		if v, ok := named[valueParam]; ok {
 			// The +1 skips the command name in c.words.
-			w = writtenFile{v.value + "\n", !c.expands[v.word+1]}
+			w = writtenFile{v.value + end, !c.expands[v.word+1]}
 		} else if c.hasStdin {
 			w = g.stdinText(c)
 		}
