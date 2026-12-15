@@ -281,11 +281,7 @@ func startOver(root string, n int, mode, worktree, base string) error {
 	// On Windows, git worktree remove deletes the files of a worktree that
 	// another program works in, and then fails on the folder.
 	if others := otherProcesses(sessionRecord{Worktree: worktree}); len(others) > 0 {
-		names := make([]string, len(others))
-		for i, p := range others {
-			names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
-		}
-		return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run %s", worktree, strings.Join(names, ", "), removeAgain)
+		return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run %s", worktree, describeProcesses(others), removeAgain)
 	}
 	if out, err := git.Command(context.Background(), root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
 		// A failed remove may have deleted the .git file, which git

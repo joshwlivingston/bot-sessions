@@ -37,6 +37,7 @@ func TestProcessesIn(t *testing.T) {
 	}
 	inside := helperCommand("sleep")
 	inside.Dir = sub
+	launched := time.Now()
 	if err := inside.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -44,9 +45,13 @@ func TestProcessesIn(t *testing.T) {
 	outside, _ := startHelper(t, "sleep")
 
 	found := waitForProcessIn(t, dir, inside.Process.Pid)
-	want := process{inside.Process.Pid, filepath.Base(os.Args[0])}
-	if !slices.Contains(found, want) {
-		t.Errorf("processesIn = %v, want it to hold %v", found, want)
+	self := filepath.Base(os.Args[0])
+	i := slices.IndexFunc(found, func(p process) bool { return p.pid == inside.Process.Pid })
+	if i < 0 {
+		t.Fatalf("processesIn = %v, want it to hold the helper %d", found, inside.Process.Pid)
+	}
+	if p := found[i]; p.name != self || p.host != self || p.started.Sub(launched).Abs() > time.Minute {
+		t.Errorf("processesIn = %+v, want %s in %s, started within a minute of %v", p, self, self, launched)
 	}
 	if slices.ContainsFunc(found, func(p process) bool { return p.pid == outside }) {
 		t.Errorf("processesIn = %v, want it without the helper outside, %d", found, outside)
@@ -63,8 +68,8 @@ func TestProcessesIn(t *testing.T) {
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
 	found = waitForProcessIn(t, dir, cmd.Process.Pid)
-	if want := (process{cmd.Process.Pid, "PING.EXE"}); !slices.Contains(found, want) {
-		t.Errorf("processesIn = %v, want it to hold the 32-bit %v", found, want)
+	if !slices.ContainsFunc(found, func(p process) bool { return p.pid == cmd.Process.Pid && p.name == "PING.EXE" }) {
+		t.Errorf("processesIn = %v, want it to hold the 32-bit PING.EXE, process %d", found, cmd.Process.Pid)
 	}
 }
 

@@ -27,6 +27,25 @@ func (c *countdownRunner) Running(int, time.Time) bool {
 	return c.checks >= 0
 }
 
+func TestDescribeProcesses(t *testing.T) {
+	started := time.Date(2026, 12, 13, 16, 59, 30, 0, time.Local)
+	tests := []struct {
+		name   string
+		others []process
+		want   string
+	}{
+		{"host and start time", []process{{pid: 14716, name: "cmd.exe", host: "WindowsTerminal.exe", started: started}}, "cmd.exe (process 14716) in WindowsTerminal.exe, started 12/13/2026 4:59 PM"},
+		{"without a host", []process{{pid: 7, name: "git.exe", started: started}}, "git.exe (process 7), started 12/13/2026 4:59 PM"},
+		{"without a start time", []process{{pid: 7, name: "git.exe", host: "bash.exe"}}, "git.exe (process 7) in bash.exe"},
+		{"several", []process{{pid: 7, name: "git.exe"}, {pid: 8, name: "pwsh.exe", host: "explorer.exe"}}, "git.exe (process 7), pwsh.exe (process 8) in explorer.exe"},
+	}
+	for _, tt := range tests {
+		if got := describeProcesses(tt.others); got != tt.want {
+			t.Errorf("%s: describeProcesses = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestWaitEndedAsksTheRunner(t *testing.T) {
 	r := &countdownRunner{checks: 2}
 	if !waitEnded(r, 1, time.Time{}, time.Minute) {

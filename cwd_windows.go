@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -118,27 +119,72 @@ func endLeftovers(rec sessionRecord, stdout io.Writer) error {
 }
 
 // processesIn lists the running processes whose current folder is dir or a
-// folder inside it. It skips a process that it can't open, such as one that
-// runs elevated.
+// folder inside it, with each one's host program and start time. It skips a
+// process that it can't open, such as one that runs elevated.
 func processesIn(dir string) []process {
-	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return nil
-	}
-	defer syscall.CloseHandle(snap)
+	table := snapshot()
 	dir = longPath(dir)
 	var found []process
+	for pid := range table.entries {
+		if cwd, ok := currentDir(pid); ok && within(dir, longPath(cwd)) {
+			found = append(found, table.process(pid))
+		}
+	}
+	slices.SortFunc(found, func(a, b process) int { return a.pid - b.pid })
+	return found
+}
+
+// processEntry is one process in a snapshot.
+type processEntry struct {
+	name   string
+	parent int
+}
+
+// processTable holds every process that ran when the snapshot was taken.
+// created is runner.Created, and tests replace it.
+type processTable struct {
+	entries  map[int]processEntry
+	children map[int][]int
+	created  func(pid int) (time.Time, bool)
+}
+
+// snapshot lists the running processes, or none when Windows refuses.
+func snapshot() processTable {
+	table := processTable{entries: map[int]processEntry{}, children: map[int][]int{}, created: runner.Created}
+	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return table
+	}
+	defer syscall.CloseHandle(snap)
 	e := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
 	for err := syscall.Process32First(snap, &e); err == nil; err = syscall.Process32Next(snap, &e) {
-		pid := int(e.ProcessID)
+		pid, parent := int(e.ProcessID), int(e.ParentProcessID)
 		if pid == 0 {
 			continue
 		}
-		if cwd, ok := currentDir(pid); ok && within(dir, longPath(cwd)) {
-			found = append(found, process{pid, syscall.UTF16ToString(e.ExeFile[:])})
+		table.entries[pid] = processEntry{syscall.UTF16ToString(e.ExeFile[:]), parent}
+		table.children[parent] = append(table.children[parent], pid)
+	}
+	return table
+}
+
+// process names pid with its host program and start time. A process keeps
+// its parent's PID after the parent ends, and Windows hands the PID out
+// again, so a parent created after pid isn't its host.
+func (t processTable) process(pid int) process {
+	e := t.entries[pid]
+	p := process{pid: pid, name: e.name}
+	started, ok := t.created(pid)
+	if !ok {
+		return p
+	}
+	p.started = started
+	if parent, running := t.entries[e.parent]; running && e.parent != pid {
+		if created, ok := t.created(e.parent); ok && !created.After(started) {
+			p.host = parent.name
 		}
 	}
-	return found
+	return p
 }
 
 // longPath expands short 8.3 names, so two spellings of one folder match.

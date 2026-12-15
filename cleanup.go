@@ -231,9 +231,33 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 }
 
 // process is a running program that another command may need to name.
+// host is the program that started it, and stays empty when that program
+// has ended. A zero started means the start time is unknown.
 type process struct {
-	pid  int
-	name string
+	pid     int
+	name    string
+	host    string
+	started time.Time
+}
+
+// startedLayout writes a start time as the Windows task bar's clock does.
+const startedLayout = "1/2/2006 3:04 PM"
+
+// describeProcesses names each process with its ID, the program that hosts
+// it and its local start time, such as cmd.exe (process 14716) in
+// WindowsTerminal.exe, started 12/13/2026 4:59 PM.
+func describeProcesses(others []process) string {
+	names := make([]string, len(others))
+	for i, p := range others {
+		names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
+		if p.host != "" {
+			names[i] += " in " + p.host
+		}
+		if !p.started.IsZero() {
+			names[i] += ", started " + p.started.Local().Format(startedLayout)
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 // checkUnused releases the claim on rec and returns an error that names the
@@ -246,11 +270,7 @@ func checkUnused(rec sessionRecord) error {
 		return nil
 	}
 	release(rec.Worktree)
-	names := make([]string, len(others))
-	for i, p := range others {
-		names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
-	}
-	return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run the command again", rec.Worktree, strings.Join(names, ", "))
+	return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run the command again", rec.Worktree, describeProcesses(others))
 }
 
 // worktreeRegistered reports whether git lists dir as a worktree of root.
