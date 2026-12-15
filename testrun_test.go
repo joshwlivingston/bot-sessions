@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -431,5 +433,61 @@ func TestTestRepoDraftKeepsMarkedClone(t *testing.T) {
 	}
 	if !strings.Contains(d.message, " of owner/repo at main,") {
 		t.Errorf("message = %q, want it to name owner/repo", d.message)
+	}
+}
+
+func TestStartDraftRunsDraftWithoutSessionVariables(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(t.TempDir(), "args.json")
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	t.Setenv(modeEnv, "build")
+	t.Setenv(worktreeEnv, "elsewhere")
+	old := selfPath
+	t.Cleanup(func() { selfPath = old })
+	selfPath = func() (string, error) { return os.Args[0], nil }
+	if err := startDraft(dir, "the tests failed", io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 5 || got[0] != "-C" || got[1] != dir || got[2] != "draft" || got[3] != "--file" {
+		t.Errorf("args = %q, want -C %s draft --file FILE", got, dir)
+	}
+	if _, err := os.Stat(got[len(got)-1]); !os.IsNotExist(err) {
+		t.Errorf("the message file %s is still there: %v", got[len(got)-1], err)
+	}
+	if mode, wt := readFile(t, file+".mode"), readFile(t, file+".worktree"); mode != "" || wt != "" {
+		t.Errorf("draft got mode %q and worktree %q, want neither", mode, wt)
+	}
+}
+
+func TestTestRepoDraftRemovesCloneWhenDraftFails(t *testing.T) {
+	dir, origin := testFixture(t, goModule(failingTest))
+	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	t.Chdir(t.TempDir())
+	recordDrafts(t)
+	var tried []string
+	startDraft = func(dir, _ string, _, _ io.Writer) error {
+		tried = append(tried, dir)
+		return errors.New("no terminal")
+	}
+	old := cloneRepo
+	t.Cleanup(func() { cloneRepo = old })
+	cloneRepo = func(_, into string) error {
+		mustGit(t, "", "clone", "-q", origin, into)
+		return nil
+	}
+	code, _, stderr := runTestCmd(t, "--repo", "owner/repo", "--draft")
+	if want := "bot-sessions test: the draft for " + sha + ": no terminal\n"; code != 1 || !strings.Contains(stderr, want) {
+		t.Errorf("test = %d %q, want 1 and %q", code, stderr, want)
+	}
+	if len(tried) != 1 {
+		t.Fatalf("drafts tried = %q, want one", tried)
+	}
+	if _, err := os.Stat(tried[0]); !os.IsNotExist(err) {
+		t.Errorf("the draft clone %s is still there: %v", tried[0], err)
 	}
 }
