@@ -266,7 +266,7 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	created := issueflags.Target{Number: number}
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
 	if os.Getenv(modeEnv) == "draft" {
-		markFiled(stderr)
+		markFiled(stderr, number)
 	}
 	code := 0
 	failed := func(link string, err error) {
@@ -291,12 +291,17 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 }
 
 // markFiled records that the draft session in the folder that bot-sessions
-// started in filed an issue, which bot-sessions wait reads. That folder comes
-// before any -C option. A failure only warns, because the issue already
-// exists.
-func markFiled(stderr io.Writer) {
+// started in filed issue number, which bot-sessions wait and bot-sessions
+// start read. That folder comes before any -C option. A failure only warns,
+// because the issue already exists.
+func markFiled(stderr io.Writer, number string) {
 	dir := callerDir
-	found, err := updateRecord(dir, func(r *sessionRecord) { r.Filed = true })
+	found, err := updateRecord(dir, func(r *sessionRecord) {
+		r.Filed = true
+		if n, err := strconv.Atoi(number); err == nil {
+			r.FiledIssues = append(r.FiledIssues, n)
+		}
+	})
 	if err == nil && !found {
 		err = fmt.Errorf("no draft session's worktree holds %s", dir)
 	}

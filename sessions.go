@@ -29,8 +29,10 @@ type sessionRecord struct {
 	// the session alone while that process runs.
 	ClosingPID     int       `json:"closingPid,omitempty"`
 	ClosingStarted time.Time `json:"closingStarted,omitzero"`
-	// Filed is true after a draft session files an issue.
-	Filed bool `json:"filed,omitempty"`
+	// Filed is true after a draft session files an issue, and FiledIssues
+	// lists the issues that it filed.
+	Filed       bool  `json:"filed,omitempty"`
+	FiledIssues []int `json:"filedIssues,omitempty"`
 	// Ready is true while the session has finished its step's work and
 	// waits for the maintainer. Prompted is when the maintainer last sent
 	// the session a message.

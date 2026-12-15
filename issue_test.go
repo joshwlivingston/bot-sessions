@@ -327,6 +327,9 @@ func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
 	if len(records) != 2 || !records[0].Filed || records[1].Filed || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want only draft-1 filed", records, stderr)
 	}
+	if len(records) == 2 && (!slices.Equal(records[0].FiledIssues, []int{7}) || records[1].FiledIssues != nil) {
+		t.Errorf("filed issues = %v and %v, want [7] for draft-1 and none for draft-2", records[0].FiledIssues, records[1].FiledIssues)
+	}
 }
 
 func TestIssueOutsideDraftSessionLeavesRecords(t *testing.T) {
