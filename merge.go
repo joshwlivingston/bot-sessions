@@ -30,8 +30,6 @@ const mergeUsage = "usage: " + mergeSynopsis + "\n" + mergeNumbersHelp
 // mergeNumbersHelp explains the numbers that merge accepts.
 const mergeNumbersHelp = "Each N is an issue number or a pull request number. An issue number names the open pull request in this repository that closes the issue."
 
-// runMerge resolves every number before it merges anything, so that a
-// mistyped number leaves every pull request open.
 func runMerge(args []string, stdout, stderr io.Writer) int {
 	numbers, ok := parseNumberArgs("merge", mergeUsage, args, stderr)
 	if !ok {
@@ -40,6 +38,13 @@ func runMerge(args []string, stdout, stderr io.Writer) int {
 	if !preflight("merge", stderr) {
 		return 1
 	}
+	return merge(numbers, stdout, stderr)
+}
+
+// merge squash-merges each pull request that the numbers name, and returns
+// the exit code. It resolves every number before it merges anything, so that
+// a mistyped number leaves every pull request open.
+func merge(numbers []int, stdout, stderr io.Writer) int {
 	root, remote, err := endRemote()
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions merge: %v\n", err)

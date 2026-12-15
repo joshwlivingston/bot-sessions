@@ -23,7 +23,7 @@ func runEndCode(t *testing.T, args ...string) (int, string, string) {
 func TestEnd(t *testing.T) {
 	newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("12", "14"); code != 0 {
+	if code, _, stderr := runPlanCode("12", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	ended, _ := startHelper(t, "sleep")
@@ -59,7 +59,7 @@ func startPlans(t *testing.T) map[int]int {
 	t.Helper()
 	newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("--mode", "plan", "12", "14", "16"); code != 0 {
+	if code, _, stderr := runPlanCode("12", "14", "16"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	pids := map[int]int{}
@@ -152,7 +152,7 @@ func TestEndRejectsArguments(t *testing.T) {
 func TestEndFinishesUnregisteredWorktree(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
@@ -175,7 +175,7 @@ func TestEndFinishesUnregisteredWorktree(t *testing.T) {
 func TestEndEndsSessionInUnregisteredWorktree(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
@@ -203,7 +203,7 @@ func TestEndKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
 	}
 	newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
@@ -237,7 +237,7 @@ func TestEndKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
 func TestEndKeepsUnlistedFolderWithGitEntry(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)

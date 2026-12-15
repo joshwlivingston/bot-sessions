@@ -314,15 +314,15 @@ func TestDashCStatus(t *testing.T) {
 	}
 }
 
-func TestDashCStart(t *testing.T) {
+func TestDashCPlan(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeStart(t, "windows")
-	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "start", "12", "14")
+	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "plan", "12", "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	t.Chdir(dir)
-	assertGolden(t, "start-wt", formatArgvs(t, *argvs))
+	assertGolden(t, "plan-wt", formatArgvs(t, *argvs))
 }
 
 func TestDashCApproveThenContinue(t *testing.T) {

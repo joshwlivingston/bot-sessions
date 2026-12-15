@@ -172,7 +172,7 @@ func TestEnvironmentChars(t *testing.T) {
 func TestEndStopsTheSessionsOwnCommands(t *testing.T) {
 	newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)

@@ -43,6 +43,50 @@ type session struct {
 	fresh string
 }
 
+// newSession is issue n's session in mode, in the issue's own worktree
+// under root, the main worktree.
+func newSession(root string, n int, mode string) session {
+	num := strconv.Itoa(n)
+	return session{
+		issue:  n,
+		mode:   mode,
+		name:   fmt.Sprintf("%s/%s (%s)", filepath.Base(root), num, mode),
+		prompt: mode + " " + num,
+		dir:    sessionDir(root, n),
+	}
+}
+
+// openNew opens each session in a new worktree from the default branch.
+// With ask, it asks the opt-in question first. before runs after every
+// check, just before the worktrees are created, and may be nil.
+func openNew(root string, sessions []session, ask bool, before func() error, stdout io.Writer) error {
+	if ask {
+		if err := askOptIn(root, stdout); err != nil {
+			return err
+		}
+	}
+	if err := ensurePlanFolder(root, planDir, stdout); err != nil {
+		return err
+	}
+	if err := ensureIgnored(root, worktreesFolder, stdout); err != nil {
+		return err
+	}
+	self, err := selfPath()
+	if err != nil {
+		return err
+	}
+	base, err := freshBase(root, upstreamRemote(root))
+	if err != nil {
+		return err
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			return err
+		}
+	}
+	return launch(root, self, base, sessions, stdout)
+}
+
 // launch creates each session's worktree from base, or records the session
 // in its existing worktree, and opens its tab or window. When a tab fails to
 // open, it removes the worktrees, records and prompt files of the sessions

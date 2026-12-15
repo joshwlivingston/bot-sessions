@@ -39,19 +39,24 @@ func runBuild(all bool, args []string, stdout, stderr io.Writer) int {
 	if !preflight("build", stderr) {
 		return 1
 	}
-	missing, err := approve(issues, all, false, stdout)
-	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions build: %v\n", err)
-		return 1
-	}
-	// approve already reported each issue without a plan session.
-	issues = slices.DeleteFunc(issues, func(n int) bool { return slices.Contains(missing, n) })
-	if !all && len(issues) == 0 {
-		return 0
-	}
-	if err := continueSessions(issues, all, nil, stdout); err != nil {
+	if err := build(issues, all, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions build: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// build approves the plan of each issue's plan session, or of every plan
+// session with all, and opens the build sessions.
+func build(issues []int, all bool, stdout io.Writer) error {
+	missing, err := approve(issues, all, false, stdout)
+	if err != nil {
+		return err
+	}
+	// approve already reported each issue without a plan session.
+	issues = slices.DeleteFunc(issues, func(n int) bool { return slices.Contains(missing, n) })
+	if !all && len(issues) == 0 {
+		return nil
+	}
+	return continueSessions(issues, all, nil, stdout)
 }

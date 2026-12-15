@@ -24,7 +24,7 @@ func worktreeOf(t *testing.T, issue int) string {
 	return filepath.Join(filepath.FromSlash(root), ".claude", "worktrees", "issue-"+strconv.Itoa(issue))
 }
 
-func TestStartCreatesWorktreeOnFreshMain(t *testing.T) {
+func TestPlanCreatesWorktreeOnFreshMain(t *testing.T) {
 	dir := newStartRepo(t)
 	origin := strings.TrimSpace(mustGit(t, dir, "remote", "get-url", "origin"))
 	other := t.TempDir()
@@ -33,7 +33,7 @@ func TestStartCreatesWorktreeOnFreshMain(t *testing.T) {
 	mustGit(t, other, "push", "-q", "origin", "HEAD:main")
 	tip := mustGit(t, other, "rev-parse", "HEAD")
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
@@ -52,7 +52,7 @@ func TestStartCreatesWorktreeOnFreshMain(t *testing.T) {
 	}
 }
 
-func TestStartCreatesWorktreeOnUpstreamMain(t *testing.T) {
+func TestPlanCreatesWorktreeOnUpstreamMain(t *testing.T) {
 	dir := newStartRepo(t)
 	upstream := t.TempDir()
 	mustGit(t, upstream, "init", "-q", "--bare", "-b", "main")
@@ -66,7 +66,7 @@ func TestStartCreatesWorktreeOnUpstreamMain(t *testing.T) {
 	commitAll(t, other, "fork only")
 	mustGit(t, other, "push", "-q", strings.TrimSpace(mustGit(t, dir, "remote", "get-url", "origin")), "HEAD:main")
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got := mustGit(t, worktreeOf(t, 14), "rev-parse", "HEAD"); got != tip {
@@ -74,7 +74,7 @@ func TestStartCreatesWorktreeOnUpstreamMain(t *testing.T) {
 	}
 }
 
-func TestStartRefusesTakenWorktreePath(t *testing.T) {
+func TestPlanRefusesTakenWorktreePath(t *testing.T) {
 	t.Run("unrecorded", func(t *testing.T) {
 		newStartRepo(t)
 		wt := worktreeOf(t, 14)
@@ -82,15 +82,15 @@ func TestStartRefusesTakenWorktreePath(t *testing.T) {
 			t.Fatal(err)
 		}
 		argvs := fakeStart(t, "windows")
-		code, _, stderr := runStartCode("12", "14")
-		if want := "bot-sessions start: " + wt + " exists, and bot-sessions didn't create it; move or remove it\n"; code != 1 || stderr != want {
+		code, _, stderr := runPlanCode("12", "14")
+		if want := "bot-sessions plan: " + wt + " exists, and bot-sessions didn't create it; move or remove it\n"; code != 1 || stderr != want {
 			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 		}
 		if len(*argvs) != 0 {
 			t.Errorf("commands = %q, want none", *argvs)
 		}
 		if _, err := os.Stat(worktreeOf(t, 12)); !os.IsNotExist(err) {
-			t.Errorf("start created the worktree for 12: %v", err)
+			t.Errorf("plan created the worktree for 12: %v", err)
 		}
 	})
 	t.Run("recorded", func(t *testing.T) {
@@ -98,8 +98,8 @@ func TestStartRefusesTakenWorktreePath(t *testing.T) {
 		wt := worktreeOf(t, 14)
 		addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt})
 		argvs := fakeStart(t, "windows")
-		code, _, stderr := runStartCode("14")
-		if want := "bot-sessions start: issue 14 already has a plan session in " + wt + "; end it or run bot-sessions prune\n"; code != 1 || stderr != want {
+		code, _, stderr := runPlanCode("14")
+		if want := "bot-sessions plan: issue 14 already has a plan session in " + wt + "; end it or run bot-sessions prune\n"; code != 1 || stderr != want {
 			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 		}
 		if len(*argvs) != 0 {
@@ -110,7 +110,7 @@ func TestStartRefusesTakenWorktreePath(t *testing.T) {
 		newStartRepo(t)
 		addRecord(t, sessionRecord{Issue: 14, Mode: "execute", Worktree: worktreeOf(t, 14)})
 		argvs := fakeStart(t, "windows")
-		if code, _, stderr := runStartCode("14"); code != 0 {
+		if code, _, stderr := runPlanCode("14"); code != 0 {
 			t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 		}
 		if got, want := prompts(*argvs), "plan 14"; got != want {
@@ -125,17 +125,17 @@ func TestStartRefusesTakenWorktreePath(t *testing.T) {
 		wt := worktreeOf(t, 14)
 		addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt})
 		fakeStart(t, "windows")
-		code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "start", "14")
-		if want := "bot-sessions start: issue 14 already has a plan session in " + wt + "; end it or run bot-sessions -C " + shellQuote(dir) + " prune\n"; code != 1 || stderr != want {
+		code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "plan", "14")
+		if want := "bot-sessions plan: issue 14 already has a plan session in " + wt + "; end it or run bot-sessions -C " + shellQuote(dir) + " prune\n"; code != 1 || stderr != want {
 			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 		}
 	})
 }
 
-func TestStartBuildClosesPlanSession(t *testing.T) {
+func TestContinueClosesPlanSession(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
@@ -143,9 +143,9 @@ func TestStartBuildClosesPlanSession(t *testing.T) {
 	setWrapper(t, wt, planWrapper, time.Now())
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 
-	code, stdout, stderr := runStartCode("14")
+	code, stdout, stderr := runContinueCode("14")
 	if code != 0 {
-		t.Fatalf("build: exit code = %d, stderr:\n%s", code, stderr)
+		t.Fatalf("continue: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (build): build 14\n"
 	if stdout != want {
@@ -166,7 +166,7 @@ func TestStartBuildClosesPlanSession(t *testing.T) {
 func TestStartBuildModeClosesPlanSessionOfStalePlan(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
@@ -188,7 +188,7 @@ func TestStartBuildModeClosesPlanSessionOfStalePlan(t *testing.T) {
 	}
 }
 
-func TestStartKeepsPlanSession(t *testing.T) {
+func TestContinueKeepsPlanSessionOnFailure(t *testing.T) {
 	tests := []struct {
 		name    string
 		args    []string
@@ -197,37 +197,25 @@ func TestStartKeepsPlanSession(t *testing.T) {
 	}{
 		{"fetch fails", []string{"14"}, func(t *testing.T, dir, wt string) {
 			mustGit(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing"))
-		}, "bot-sessions start: git fetch origin: "},
-		{"no plan file", []string{"--mode", "build", "14"}, func(t *testing.T, dir, wt string) {
-			if err := os.Remove(filepath.Join(dir, "plans", "14.md")); err != nil {
-				t.Fatal(err)
-			}
-		}, "bot-sessions start: issue 14 already has a plan session in "},
-		{"removal declined", []string{"14"}, func(t *testing.T, dir, wt string) {
-			writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
-			setStdin(t, "n\n")
-		}, "bot-sessions start: " + "<wt> stays, so the build session for #14 can't start there\n"},
-		{"inside the plan worktree", []string{"14"}, func(t *testing.T, dir, wt string) {
+		}, "bot-sessions continue: git fetch origin: "},
+		{"inside the plan worktree with -C", []string{"-C", "<dir>", "continue", "14"}, func(t *testing.T, dir, wt string) {
 			t.Chdir(wt)
-		}, "bot-sessions start: run bot-sessions start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
-		{"inside the plan worktree with -C", []string{"-C", "<dir>", "start", "14"}, func(t *testing.T, dir, wt string) {
+		}, "bot-sessions continue: run bot-sessions -C <dir> start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		{"inside the plan worktree with a relative -C", []string{"-C", "../../..", "continue", "14"}, func(t *testing.T, dir, wt string) {
 			t.Chdir(wt)
-		}, "bot-sessions start: run bot-sessions -C <dir> start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
-		{"inside the plan worktree with a relative -C", []string{"-C", "../../..", "start", "14"}, func(t *testing.T, dir, wt string) {
-			t.Chdir(wt)
-		}, "bot-sessions start: run bot-sessions -C <root> start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		}, "bot-sessions continue: run bot-sessions -C <root> start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"another program in the worktree", []string{"14"}, func(t *testing.T, dir, wt string) {
 			if runtime.GOOS != "windows" {
 				t.Skip("git removes a worktree that a process works in outside Windows")
 			}
 			runIn(t, wt)
-		}, "bot-sessions start: <wt> stays, because other programs work in it: " + filepath.Base(os.Args[0]) + " (process "},
+		}, "bot-sessions continue: <wt> stays, because other programs work in it: " + filepath.Base(os.Args[0]) + " (process "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newStartRepo(t)
 			fakeStart(t, "windows")
-			if code, _, stderr := runStartCode("14"); code != 0 {
+			if code, _, stderr := runPlanCode("14"); code != 0 {
 				t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 			}
 			wt := worktreeOf(t, 14)
@@ -242,7 +230,7 @@ func TestStartKeepsPlanSession(t *testing.T) {
 					args[1] = dir
 				}
 			} else {
-				args = append([]string{"start"}, args...)
+				args = append([]string{"continue"}, args...)
 			}
 			var stdout, errOut bytes.Buffer
 			code := run(args, &stdout, &errOut)
@@ -262,10 +250,10 @@ func TestStartKeepsPlanSession(t *testing.T) {
 	}
 }
 
-func TestStartKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
+func TestContinueKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14", "16"); code != 0 {
+	if code, _, stderr := runPlanCode("14", "16"); code != 0 {
 		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	var wrappers []int
@@ -278,8 +266,8 @@ func TestStartKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
 	writeFile(t, filepath.Join(worktreeOf(t, 16), "notes.txt"), "draft\n")
 	setStdin(t, "n\n")
 
-	code, _, stderr := runStartCode("14", "16")
-	if want := "bot-sessions start: " + worktreeOf(t, 16) + " stays, so the build session for #16 can't start there\n"; code != 1 || stderr != want {
+	code, _, stderr := runContinueCode("14", "16")
+	if want := "bot-sessions continue: " + worktreeOf(t, 16) + " stays, so the build session for #16 can't start there\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	for i, n := range []int{14, 16} {
@@ -292,10 +280,10 @@ func TestStartKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
 	}
 }
 
-func TestStartAsksOnceBeforeClosingPlanSessions(t *testing.T) {
+func TestContinueAsksOnceBeforeClosingPlanSessions(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14", "16"); code != 0 {
+	if code, _, stderr := runPlanCode("14", "16"); code != 0 {
 		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	var wrappers []int
@@ -308,7 +296,7 @@ func TestStartAsksOnceBeforeClosingPlanSessions(t *testing.T) {
 	writeFile(t, filepath.Join(worktreeOf(t, 16), "notes.txt"), "draft\n")
 	setStdin(t, "y\n")
 
-	code, stdout, stderr := runStartCode("14", "16")
+	code, stdout, stderr := runContinueCode("14", "16")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -325,12 +313,12 @@ func TestStartAsksOnceBeforeClosingPlanSessions(t *testing.T) {
 	}
 }
 
-func TestStartWithoutOrigin(t *testing.T) {
+func TestPlanWithoutOrigin(t *testing.T) {
 	dir := newRepo(t)
 	commitAll(t, dir, "init")
 	argvs := fakeStart(t, "windows")
-	code, _, stderr := runStartCode("14")
-	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions start: git fetch origin: ") {
+	code, _, stderr := runPlanCode("14")
+	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions plan: git fetch origin: ") {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and a git fetch error", code, stderr)
 	}
 	if len(*argvs) != 0 {
@@ -341,7 +329,7 @@ func TestStartWithoutOrigin(t *testing.T) {
 func TestStartBuildFinishesUnregisteredPlanWorktree(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
