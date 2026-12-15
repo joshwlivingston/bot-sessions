@@ -1,1 +1,1 @@
-Only a session that bot-sessions issue draft opens can file an issue. Run bot-sessions issue draft "<the finding>", or bot-sessions issue draft --file <path>, and keep working.
+Only a session that bot-sessions draft opens can file an issue. Run bot-sessions draft "<the finding>", or bot-sessions draft --file <path>, and keep working.

@@ -285,7 +285,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 	t.Run("skill", func(t *testing.T) {
 		t.Setenv(ModeEnv, "")
 		code, stdout, stderr := runGuardInput(t, hookInput("PreSkillShellCommand", "Bash", "gh issue create -t T -b B", dir))
-		if code != 2 || stdout != "" || !strings.Contains(stderr, "bot-sessions issue draft") {
+		if code != 2 || stdout != "" || !strings.Contains(stderr, "bot-sessions draft") {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 		}
 	})
@@ -307,7 +307,13 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 func TestGuardLetsIssueDraftRun(t *testing.T) {
 	dir := t.TempDir()
 	for _, mode := range []string{"", "build", "draft"} {
-		for _, command := range []string{`bot-sessions issue draft "The README skips install."`, "bot-sessions issue draft --file x.md"} {
+		for _, command := range []string{
+			`bot-sessions issue draft "The README skips install."`,
+			"bot-sessions issue draft --file x.md",
+			`bot-sessions draft "The README skips install."`,
+			"bot-sessions draft --file x.md",
+			`bot-sessions draft "Fix the issue in the plan step."`,
+		} {
 			t.Run(mode+" "+command, func(t *testing.T) {
 				t.Setenv(ModeEnv, mode)
 				code, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", "Bash", command, dir))
@@ -640,6 +646,8 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 		"bot-sessions review-branch",
 		"cat <<EOF\n$(bot-sessions review-branch)\nEOF",
 		`bot-sessions issue draft "x"`,
+		`bot-sessions draft "x"`,
+		"bot-sessions -C " + filepath.ToSlash(fork) + ` draft "x"`,
 		"bot-sessions -C " + filepath.ToSlash(fork) + " merge --help",
 		"bot-sessions -C " + filepath.ToSlash(fork) + " end -h",
 		"bot-sessions -C " + filepath.ToSlash(fork) + " status",
