@@ -1,0 +1,178 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	vers "github.com/joshwlivingston/bot-sessions/internal/version"
+)
+
+const passingTest = "package fixture\n\nimport \"testing\"\n\nfunc TestOK(t *testing.T) {}\n"
+const failingTest = "package fixture\n\nimport \"testing\"\n\nfunc TestBad(t *testing.T) { t.Fatal(\"broken\") }\n"
+
+// testFixture makes a repository whose origin is a local bare repository,
+// commits files to main, pushes it, and returns the repository and origin.
+func testFixture(t *testing.T, files map[string]string) (dir, origin string) {
+	t.Helper()
+	origin = t.TempDir()
+	mustGit(t, origin, "init", "-q", "--bare", "-b", "main")
+	dir = newRepo(t)
+	mustGit(t, dir, "remote", "add", "origin", origin)
+	commitFiles(t, dir, files)
+	mustGit(t, dir, "push", "-q", "origin", "main")
+	return dir, origin
+}
+
+// commitFiles writes files in dir, commits them and returns the commit.
+func commitFiles(t *testing.T, dir string, files map[string]string) string {
+	t.Helper()
+	for name, data := range files {
+		writeFile(t, filepath.Join(dir, name), data)
+	}
+	mustGit(t, dir, "add", "-A")
+	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x")
+	return strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+}
+
+func goModule(test string) map[string]string {
+	return map[string]string{"go.mod": "module example.com/fixture\n\ngo 1.21\n", "fixture_test.go": test}
+}
+
+func runTestCmd(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := run(append([]string{"test"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func assertTestOutput(t *testing.T, stdout, sha, ref, result string) {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	if lines[0] != "testing "+sha+" ("+ref+")" || lines[len(lines)-1] != sha+": "+result {
+		t.Errorf("stdout = %q, want testing %s (%s) first and %s: %s last", stdout, sha, ref, sha, result)
+	}
+}
+
+func worktreeCount(t *testing.T, dir string) int {
+	t.Helper()
+	return strings.Count(mustGit(t, dir, "worktree", "list", "--porcelain"), "worktree ")
+}
+
+func TestTestPasses(t *testing.T) {
+	dir, _ := testFixture(t, goModule(passingTest))
+	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	code, stdout, stderr := runTestCmd(t)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
+	}
+	assertTestOutput(t, stdout, sha, "main", "passed")
+	if n := worktreeCount(t, dir); n != 1 {
+		t.Errorf("worktrees after test = %d, want 1", n)
+	}
+}
+
+func TestTestFails(t *testing.T) {
+	dir, _ := testFixture(t, goModule(failingTest))
+	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	code, stdout, _ := runTestCmd(t)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	assertTestOutput(t, stdout, sha, "main", "failed")
+	if !strings.Contains(stdout, "broken") {
+		t.Errorf("stdout = %q, want go test's output", stdout)
+	}
+	if n := worktreeCount(t, dir); n != 1 {
+		t.Errorf("worktrees after test = %d, want 1", n)
+	}
+}
+
+func TestTestWithoutGoModule(t *testing.T) {
+	dir, _ := testFixture(t, map[string]string{"README.md": "x\n"})
+	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	code, _, stderr := runTestCmd(t)
+	want := "bot-sessions test: " + sha + " has no go.mod at the repository root; Go is the only supported language\n"
+	if code != 1 || stderr != want {
+		t.Errorf("test = %d %q, want 1 %q", code, stderr, want)
+	}
+}
+
+func TestTestRef(t *testing.T) {
+	dir, _ := testFixture(t, goModule(passingTest))
+	first := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	mustGit(t, dir, "checkout", "-q", "-b", "broken")
+	broken := commitFiles(t, dir, goModule(failingTest))
+	mustGit(t, dir, "push", "-q", "origin", "broken")
+	// The local branch moves on, and test reads the remote's.
+	commitFiles(t, dir, goModule(passingTest))
+
+	code, stdout, _ := runTestCmd(t, "--ref", "broken")
+	if code != 1 {
+		t.Errorf("--ref broken: exit code = %d, want 1", code)
+	}
+	assertTestOutput(t, stdout, broken, "broken", "failed")
+
+	code, stdout, _ = runTestCmd(t, "--ref", first)
+	if code != 0 {
+		t.Errorf("--ref %s: exit code = %d, want 0", first, code)
+	}
+	assertTestOutput(t, stdout, first, first, "passed")
+
+	code, _, stderr := runTestCmd(t, "--ref", "missing")
+	if want := "bot-sessions test: missing names neither a branch on origin nor a commit\n"; code != 1 || stderr != want {
+		t.Errorf("--ref missing = %d %q, want 1 %q", code, stderr, want)
+	}
+}
+
+func TestTestRepo(t *testing.T) {
+	dir, origin := testFixture(t, goModule(passingTest))
+	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	t.Chdir(t.TempDir())
+	var cloned []string
+	old := cloneRepo
+	t.Cleanup(func() { cloneRepo = old })
+	cloneRepo = func(repo, into string) error {
+		if repo != "owner/repo" {
+			t.Errorf("cloned %q, want owner/repo", repo)
+		}
+		cloned = append(cloned, into)
+		mustGit(t, "", "clone", "-q", origin, into)
+		return nil
+	}
+	oldLook := lookPath
+	t.Cleanup(func() { lookPath = oldLook })
+	checked := map[string]bool{}
+	lookPath = func(name string) (string, error) {
+		checked[name] = true
+		return oldLook(name)
+	}
+	oldAuth := ghAuth
+	t.Cleanup(func() { ghAuth = oldAuth })
+	ghAuth = func() error { return nil }
+	oldVersion := toolVersion
+	t.Cleanup(func() { toolVersion = oldVersion })
+	toolVersion = func(name string) (vers.Info, error) {
+		if name == "gh" {
+			return vers.Parse("gh version 2.60.0"), nil
+		}
+		return oldVersion(name)
+	}
+
+	code, stdout, stderr := runTestCmd(t, "--repo", "owner/repo")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
+	}
+	assertTestOutput(t, stdout, sha, "main", "passed")
+	if len(cloned) != 1 {
+		t.Fatalf("clones = %q, want one", cloned)
+	}
+	if _, err := os.Stat(cloned[0]); !os.IsNotExist(err) {
+		t.Errorf("the clone %s is still there: %v", cloned[0], err)
+	}
+	if !checked["gh"] {
+		t.Error("test --repo checked for gh, want a check")
+	}
+}

@@ -1,0 +1,18 @@
+run a repository's tests on a branch or commit
+
+Without --repo, test fetches the repository in the current folder from its upstream remote, or from origin when upstream is missing. It tests REF in a temporary worktree, and your checkout stays as it is. With --repo, test clones OWNER/REPO from GitHub into a temporary folder. test removes the worktree or the clone when it exits.
+
+Go is the only supported language. test runs go test ./... in a module whose go.mod is at the repository's root.
+
+test prints the commit it tested and the result. It exits 0 when the tests pass, and 1 when they fail or cannot run.
+
+Usage:
+  bot-sessions test [--repo OWNER/REPO] [--ref REF]
+
+Flags:
+  -h, --help              help for test
+      --ref REF           test REF, a branch on the remote or a commit (default "main")
+      --repo OWNER/REPO   clone OWNER/REPO from GitHub and test it
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR
