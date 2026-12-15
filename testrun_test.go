@@ -176,7 +176,7 @@ func TestTestRepo(t *testing.T) {
 		t.Errorf("the clone %s is still there: %v", cloned[0], err)
 	}
 	if !checked["gh"] {
-		t.Error("test --repo checked for gh, want a check")
+		t.Error("test --repo skipped the gh check, want a check")
 	}
 }
 
