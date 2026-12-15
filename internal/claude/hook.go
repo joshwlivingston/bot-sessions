@@ -89,6 +89,11 @@ type TurnEvent struct {
 	LastMessage string
 }
 
+// Stop reports whether a Stop hook sent the event.
+func (e TurnEvent) Stop() bool {
+	return e.Event == "Stop"
+}
+
 // ReadTurnEvent reads a Stop or UserPromptSubmit hook's input.
 func ReadTurnEvent(r io.Reader) (TurnEvent, error) {
 	var in struct {
