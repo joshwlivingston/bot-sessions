@@ -1250,12 +1250,12 @@ func flagTexts(args []string, expands []bool, names ...string) []draftText {
 		for _, n := range names {
 			switch {
 			case args[i] == n && i+1 < len(args):
-				values = append(values, draftText{args[i+1], !expands[i+1]})
+				values = append(values, draftText{text: args[i+1], known: !expands[i+1]})
 				i++
 			case strings.HasPrefix(n, "--") && strings.HasPrefix(args[i], n+"="):
-				values = append(values, draftText{args[i][len(n)+1:], !expands[i]})
+				values = append(values, draftText{text: args[i][len(n)+1:], known: !expands[i]})
 			case !strings.HasPrefix(n, "--") && strings.HasPrefix(args[i], n) && len(args[i]) > len(n):
-				values = append(values, draftText{args[i][len(n):], !expands[i]})
+				values = append(values, draftText{text: args[i][len(n):], known: !expands[i]})
 			default:
 				continue
 			}
@@ -1359,7 +1359,7 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 		for _, f := range flagTexts(rest, restExpands, "--body-file", "-F") {
 			text, known := g.fileBody(c, f.text, dir)
 			addText("Body (from "+f.text+")", text)
-			bodies = append(bodies, draftText{text, known && f.known})
+			bodies = append(bodies, draftText{text: text, known: known && f.known})
 		}
 		if sub == "pr create" || sub == "pr edit" {
 			add("Base", flagValues(rest, "--base", "-B")...)
@@ -1548,8 +1548,8 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) (string, *dra
 	text, known := g.fileBody(c, req.BodyFile, dir)
 	p.addText("Body (from "+req.BodyFile+")", text)
 	argExpands := c.expands[call.first:]
-	title := draftText{req.Title, allKnown(flagTexts(args, argExpands, "--title", "-t"))}
-	body := draftText{text, known && !slices.Contains(c.expands[call.start:call.sub], true) && allKnown(flagTexts(args, argExpands, "--body-file", "-F"))}
+	title := draftText{text: req.Title, known: allKnown(flagTexts(args, argExpands, "--title", "-t"))}
+	body := draftText{text: text, known: known && !slices.Contains(c.expands[call.start:call.sub], true) && allKnown(flagTexts(args, argExpands, "--body-file", "-F"))}
 	if len(req.Blockers) > 0 {
 		var refs []string
 		for _, b := range req.Blockers {
