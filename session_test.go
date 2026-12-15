@@ -165,6 +165,26 @@ func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
 	}
 }
 
+func TestTakeNextLeavesEnclosingFolderRecord(t *testing.T) {
+	setSessionsDir(t)
+	parent := t.TempDir()
+	child := filepath.Join(parent, "sub")
+	addRecord(t, sessionRecord{Issue: 14, Mode: "review", Worktree: parent, WrapperPID: 7, ClaudePID: 8, Next: []string{"end", "14"}, HandOff: true})
+	if next, err := takeNext(child); err != nil || next != nil {
+		t.Errorf("takeNext(child) = %q, %v, want none", next, err)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := records[0]; !slices.Equal(r.Next, []string{"end", "14"}) || r.WrapperPID != 7 || r.ClaudePID != 8 {
+		t.Errorf("record = %+v, want it unchanged", r)
+	}
+	if next, err := takeNext(parent); err != nil || !slices.Equal(next, []string{"end", "14"}) {
+		t.Errorf("takeNext(parent) = %q, %v, want end 14", next, err)
+	}
+}
+
 func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 	wt := startedSession(t)
 	code, stdout, stderr := runSessionCode(t, wt, "claude-closing")
