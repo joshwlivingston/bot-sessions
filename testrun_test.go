@@ -128,7 +128,7 @@ func TestTestRef(t *testing.T) {
 	assertTestOutput(t, stdout, first, first, "passed")
 
 	code, _, stderr := runTestCmd(t, "--ref", "missing")
-	if want := "bot-sessions test: missing names neither a branch on origin nor a commit\n"; code != 1 || stderr != want {
+	if want := "bot-sessions test: missing names neither a branch on origin nor a commit hash\n"; code != 1 || stderr != want {
 		t.Errorf("--ref missing = %d %q, want 1 %q", code, stderr, want)
 	}
 }
@@ -283,7 +283,7 @@ func TestTestWatchStopsOnUnknownRef(t *testing.T) {
 	testFixture(t, goModule(passingTest))
 	watchPolls(t, func() { t.Error("watch polled again after an unknown ref") })
 	code, _, stderr := runTestCmd(t, "--watch", "--ref", "mian")
-	if want := "bot-sessions test: mian names neither a branch on origin nor a commit\n"; code != 1 || stderr != want {
+	if want := "bot-sessions test: mian names neither a branch on origin nor a commit hash\n"; code != 1 || stderr != want {
 		t.Errorf("test --watch --ref mian = %d %q, want 1 %q", code, stderr, want)
 	}
 }
@@ -320,7 +320,7 @@ func TestTestWatchKeepsPollingAfterRefGoesAway(t *testing.T) {
 	if got := testedCommits(stdout); !slices.Equal(got, []string{first, second}) {
 		t.Errorf("tested %q, want %q", got, []string{first, second})
 	}
-	if want := "bot-sessions test: topic names neither a branch on origin nor a commit\n"; stderr != want {
+	if want := "bot-sessions test: topic names neither a branch on origin nor a commit hash\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 }

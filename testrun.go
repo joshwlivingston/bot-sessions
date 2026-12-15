@@ -38,7 +38,7 @@ Go is the only supported language. test runs go test ./... in a module whose go.
 
 test prints the commit it tested and the result. It exits 0 when the tests pass, and 1 when they fail or cannot run.
 
-With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. When REF names neither a branch nor a commit before its first test, test exits 1. Ctrl+C stops the watch, and test exits 0.
+With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. When REF names neither a branch nor a commit hash before its first test, test exits 1. Ctrl+C stops the watch, and test exits 0.
 
 With --draft, each failed commit starts one bot-sessions draft session. Its message names the commit, the test output, and the commits and merged pull requests since the last commit that passed in the same test process. Without --repo, the draft session opens in the repository in the current folder. With --repo, each draft session opens in a new clone in a temporary folder, which is removed after the last session in it ends.`,
 		Annotations: toolsAnnotation("git"),
@@ -56,7 +56,7 @@ With --draft, each failed commit starts one bot-sessions draft session. Its mess
 		return runTest(opts, args, stdout, stderr)
 	})
 	cmd.Flags().StringVar(&opts.repo, "repo", "", "clone `OWNER/REPO` from GitHub and test it")
-	cmd.Flags().StringVar(&opts.ref, "ref", "main", "test `REF`, a branch on the remote or a commit")
+	cmd.Flags().StringVar(&opts.ref, "ref", "main", "test `REF`, a branch on the remote or a commit hash")
 	cmd.Flags().BoolVar(&opts.watch, "watch", false, "keep testing each new commit on REF until Ctrl+C")
 	cmd.Flags().BoolVar(&opts.draft, "draft", false, "start a bot-sessions draft session for each failed commit")
 	cmd.Flags().DurationVar(&opts.interval, "interval", 30*time.Minute, "wait `DURATION` between fetches with --watch")
@@ -284,7 +284,7 @@ func newCloneWorkspace(repo string) (*workspace, error) {
 type unknownRefError struct{ ref, remote string }
 
 func (e unknownRefError) Error() string {
-	return e.ref + " names neither a branch on " + e.remote + " nor a commit"
+	return e.ref + " names neither a branch on " + e.remote + " nor a commit hash"
 }
 
 // checkout fetches ref from the remote and checks it out detached. ref is
