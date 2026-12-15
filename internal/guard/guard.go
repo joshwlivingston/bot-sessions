@@ -536,8 +536,8 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 		}
 	case "set-content", "out-file", "add-content", "tee-object":
 		named, pos := psParams(args, "-nonewline", "-force", "-append", "-noclobber", "-passthru", "-whatif", "-confirm")
-		_, appendTo := named["-append"]
-		appendTo = appendTo || name == "add-content"
+		_, appending := named["-append"]
+		appending = appending || name == "add-content"
 		paths := pos[:min(1, len(pos))]
 		for _, k := range []string{"-path", "-filepath", "-literalpath"} {
 			if v, ok := named[k]; ok {
@@ -551,14 +551,18 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 			valueParam = "-inputobject"
 		}
 		w := writtenFile{}
-		if v, ok := named[valueParam]; ok && !appendTo {
+		if v, ok := named[valueParam]; ok {
 			// The +1 skips the command name in c.words.
 			w = writtenFile{v.value + "\n", !c.expands[v.word+1]}
-		} else if c.hasStdin && !appendTo {
+		} else if c.hasStdin {
 			w = g.stdinText(c)
 		}
 		for _, p := range paths {
-			g.record(dir, p, w)
+			if appending {
+				g.appendTo(dir, p, w)
+			} else {
+				g.record(dir, p, w)
+			}
 		}
 	}
 }
@@ -567,6 +571,18 @@ func (g *lineGuard) record(dir, path string, w writtenFile) {
 	if p, ok := resolvePath(dir, path, !g.ps); ok {
 		g.written[p] = w
 	}
+}
+
+// appendTo adds w to a file whose text an earlier command in the line
+// wrote. Guard reads files on disk only when the line leaves them as they
+// are, so an append to any other file leaves its text unknown.
+func (g *lineGuard) appendTo(dir, path string, w writtenFile) {
+	p, ok := resolvePath(dir, path, !g.ps)
+	if !ok {
+		return
+	}
+	old, ok := g.written[p]
+	g.written[p] = writtenFile{old.text + w.text, ok && old.known && w.known}
 }
 
 // stdinText is c's standard input as a file's text. Only a quoted
