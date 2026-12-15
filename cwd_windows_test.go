@@ -589,3 +589,25 @@ func TestEndKeepsAnotherIssuesSession(t *testing.T) {
 		t.Errorf("the worktree is gone: %v", err)
 	}
 }
+
+func TestEndNamesBlockingSession(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
+	recorded, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, recorded, time.Now())
+	_, child := startWrapper(t, wt, 14, "plan")
+
+	code, _, stderr := runEndCode(t, "14")
+	want := fmt.Sprintf("bot-sessions end: %s stays, because other programs work in it: %s (process %d), the plan session for #14; run bot-sessions -C %s end 14 to stop the session, then run the command again\n", wt, filepath.Base(os.Args[0]), child, shellQuote(root))
+	if code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if !runner.Alive(recorded, time.Time{}) {
+		t.Error("the recorded session was ended")
+	}
+}

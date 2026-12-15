@@ -300,7 +300,12 @@ func startOver(root string, n int, mode, worktree, base string, stdout io.Writer
 		return fmt.Errorf("%v; then run %s", err, removeAgain)
 	}
 	if others := otherProcesses(sessionRecord{Worktree: worktree}); len(others) > 0 {
-		return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run %s", worktree, describeProcesses(others), removeAgain)
+		then := removeAgain
+		// bot-sessions end removes the worktree after it stops the session.
+		if len(sessionIssues(others)) > 0 {
+			then = again
+		}
+		return fmt.Errorf("%s stays, because other programs work in it: %s; %s, then run %s", worktree, describeProcesses(others), stopHint(root, others), then)
 	}
 	if out, err := git.Command(context.Background(), root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
 		// A failed remove may have deleted the .git file, which git

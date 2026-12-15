@@ -48,6 +48,32 @@ func TestDescribeProcesses(t *testing.T) {
 	}
 }
 
+func TestStopHint(t *testing.T) {
+	root := `C:\My repo`
+	plan := process{pid: 2, name: "claude.exe", session: sessionProcess{issue: 422, mode: "plan", wrapper: 1}}
+	wrapper := process{pid: 1, name: "bot-sessions.exe", session: sessionProcess{issue: 422, mode: "plan", wrapper: 1}}
+	build := process{pid: 4, name: "claude.exe", session: sessionProcess{issue: 14, mode: "build", wrapper: 3}}
+	draft := process{pid: 6, name: "claude.exe", session: sessionProcess{mode: "draft", wrapper: 5}}
+	shell := process{pid: 7, name: "cmd.exe"}
+	tests := []struct {
+		name   string
+		others []process
+		want   string
+	}{
+		{"no session", []process{shell}, "close them"},
+		{"one session", []process{wrapper, plan}, `run bot-sessions -C "C:\My repo" end 422 to stop the session`},
+		{"two sessions", []process{plan, build}, `run bot-sessions -C "C:\My repo" end 422 14 to stop the sessions`},
+		{"a session and a shell", []process{shell, plan}, `close the other programs, and run bot-sessions -C "C:\My repo" end 422 to stop the session`},
+		{"a draft session", []process{draft}, "close them"},
+		{"a draft session and a plan session", []process{draft, plan}, `close the other programs, and run bot-sessions -C "C:\My repo" end 422 to stop the session`},
+	}
+	for _, tt := range tests {
+		if got := stopHint(root, tt.others); got != tt.want {
+			t.Errorf("%s: stopHint = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestWaitEndedAsksTheRunner(t *testing.T) {
 	r := &countdownRunner{checks: 2}
 	if !waitEnded(r, 1, time.Time{}, time.Minute) {

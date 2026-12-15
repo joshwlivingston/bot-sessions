@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,7 +75,7 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			return false, err
 		}
 		if !registered {
-			return removeLeftover(rec, kill, stdout)
+			return removeLeftover(root, rec, kill, stdout)
 		}
 	}
 	// A review's processes work in the worktree until it finishes. Without
@@ -86,7 +87,7 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			return false, err
 		}
 		// A program found now leaves the session running.
-		if err := checkUnused(rec, blocking(rec)); err != nil {
+		if err := checkUnused(root, rec, blocking(rec)); err != nil {
 			return false, err
 		}
 	}
@@ -136,7 +137,7 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			return false, err
 		}
 		// A program may have started during the question or the wait.
-		if err := checkUnused(rec, otherProcesses(rec)); err != nil {
+		if err := checkUnused(root, rec, otherProcesses(rec)); err != nil {
 			return false, err
 		}
 		args := []string{"worktree", "remove"}
@@ -202,7 +203,7 @@ func waitEnded(r runner.Runner, pid int, started time.Time, wait time.Duration) 
 // unregistered. Git deletes the worktree's files before it deletes the
 // folder, so only an emptied folder stays when a process holds it open.
 // Git status in that folder reports the main checkout, so nothing is asked.
-func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error) {
+func removeLeftover(root string, rec sessionRecord, kill bool, stdout io.Writer) (bool, error) {
 	// Git deletes a worktree's .git file before its folder. A folder that
 	// still has one may be a live worktree that git lists by another path
 	// form, such as a short name or a resolved link.
@@ -213,7 +214,7 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 		}
 		return false, fmt.Errorf("%s has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand", rec.Worktree)
 	}
-	if err := checkUnused(rec, blocking(rec)); err != nil {
+	if err := checkUnused(root, rec, blocking(rec)); err != nil {
 		return false, err
 	}
 	if kill && rec.WrapperPID > 0 {
@@ -230,7 +231,7 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 		release(rec.Worktree)
 		return false, err
 	}
-	if err := checkUnused(rec, otherProcesses(rec)); err != nil {
+	if err := checkUnused(root, rec, otherProcesses(rec)); err != nil {
 		return false, err
 	}
 	if err := os.RemoveAll(rec.Worktree); err != nil {
@@ -308,12 +309,46 @@ func describeProcesses(others []process) string {
 // others, the programs that work in its worktree, when there are any. On
 // Windows, git worktree remove deletes the files of a worktree that another
 // program works in, and then fails to delete the folder.
-func checkUnused(rec sessionRecord, others []process) error {
+func checkUnused(root string, rec sessionRecord, others []process) error {
 	if len(others) == 0 {
 		return nil
 	}
 	release(rec.Worktree)
-	return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run the command again", rec.Worktree, describeProcesses(others))
+	return fmt.Errorf("%s stays, because other programs work in it: %s; %s, then run the command again", rec.Worktree, describeProcesses(others), stopHint(root, others))
+}
+
+// stopHint says how to stop others, the programs that work in a worktree:
+// bot-sessions end stops a session for an issue, and the maintainer closes
+// every other program. A draft session lacks an issue for end to name.
+func stopHint(root string, others []process) string {
+	issues := sessionIssues(others)
+	if len(issues) == 0 {
+		return "close them"
+	}
+	numbers := make([]string, len(issues))
+	for i, n := range issues {
+		numbers[i] = strconv.Itoa(n)
+	}
+	hint := fmt.Sprintf("run bot-sessions -C %s end %s to stop the session", shellQuote(root), strings.Join(numbers, " "))
+	if len(issues) > 1 {
+		hint += "s"
+	}
+	if slices.ContainsFunc(others, func(p process) bool { return p.session.wrapper == 0 || p.session.mode == "draft" }) {
+		hint = "close the other programs, and " + hint
+	}
+	return hint
+}
+
+// sessionIssues lists the issues of the sessions that others belong to,
+// each once.
+func sessionIssues(others []process) []int {
+	var issues []int
+	for _, p := range others {
+		if p.session.wrapper != 0 && p.session.mode != "draft" && !slices.Contains(issues, p.session.issue) {
+			issues = append(issues, p.session.issue)
+		}
+	}
+	return issues
 }
 
 // worktreeRegistered reports whether git lists dir as a worktree of root.
