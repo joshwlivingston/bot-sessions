@@ -256,8 +256,7 @@ func TestPlanStopsAtFailedCommand(t *testing.T) {
 }
 
 func TestPlanInFreshClone(t *testing.T) {
-	dir := newRepo(t)
-	addOrigin(t, dir)
+	dir, _ := newOriginRepo(t)
 	argvs := fakeStart(t, "windows")
 	code, stdout, stderr := runPlanCode("14")
 	if code != 0 {
@@ -406,8 +405,7 @@ func TestPlanKeepsTrackedGitignoreThatIgnoresPlans(t *testing.T) {
 }
 
 func TestPlanStopsWhenGitignoreFails(t *testing.T) {
-	dir := newRepo(t)
-	addOrigin(t, dir)
+	dir, _ := newOriginRepo(t)
 	writeFile(t, filepath.Join(dir, "plans"), "a file in place of the folder\n")
 	argvs := fakeStart(t, "windows")
 	if code, _, stderr := runPlanCode("14"); code != 1 || stderr == "" {

@@ -16,8 +16,7 @@ import (
 // HEAD's sha.
 func branchReviewRepo(t *testing.T) (string, string) {
 	t.Helper()
-	dir := newRepo(t)
-	addOrigin(t, dir)
+	dir, _ := newOriginRepo(t)
 	mustGit(t, dir, "checkout", "-q", "-b", "feat/x")
 	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
 	commitAll(t, dir, "feat: add a")
