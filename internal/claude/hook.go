@@ -97,6 +97,11 @@ func (e TurnEvent) Stop() bool {
 	return e.Event == "Stop"
 }
 
+// Prompt reports whether a UserPromptSubmit hook sent the event.
+func (e TurnEvent) Prompt() bool {
+	return e.Event == "UserPromptSubmit"
+}
+
 // ReadTurnEvent reads a Stop or UserPromptSubmit hook's input.
 func ReadTurnEvent(r io.Reader) (TurnEvent, error) {
 	var in struct {
