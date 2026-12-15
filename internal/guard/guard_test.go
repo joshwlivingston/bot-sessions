@@ -1016,7 +1016,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		askReason(t, stdout)
 	})
 	t.Run("title that starts with f", func(t *testing.T) {
-		_, stdout, _ := decide(t, "PreToolUse", `gh pr create --repo o/r "-tFix the guard" -b "Body text."`, shown)
+		_, stdout, _ := decide(t, "PreToolUse", `gh pr create --repo o/r "-tfix the guard" -b "Body text."`, chatTranscript(t, "fix the guard\n\nBody text."))
 		askReason(t, stdout)
 	})
 	t.Run("PowerShell double quote", func(t *testing.T) {
