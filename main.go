@@ -110,6 +110,10 @@ var callerDir string
 // from the same folder as the command that printed it.
 var callerDirs []string
 
+// commandArgs holds this run's arguments after the -C options, so that a
+// session's wrapper can run the command again after the session ends.
+var commandArgs []string
+
 // selfCommand returns the bot-sessions command line that runs args with the
 // same -C options as this run.
 func selfCommand(args ...string) string {
@@ -200,6 +204,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	dirs, args := cutDirs(args)
 	callerDirs = dirs
 	defer func() { callerDirs = nil }()
+	commandArgs = args
+	defer func() { commandArgs = nil }()
 	if len(dirs) > 0 {
 		if err := enterDir(dirs); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)

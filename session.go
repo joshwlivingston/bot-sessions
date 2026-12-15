@@ -221,7 +221,7 @@ func watchHandOff(rec sessionRecord, exited <-chan struct{}, stderr io.Writer) {
 func takeNext(worktree string) ([]string, error) {
 	var next []string
 	_, err := updateRecord(worktree, func(r *sessionRecord) {
-		if !samePath(r.Worktree, worktree) || !r.HandOff || len(r.Next) == 0 || r.closing() {
+		if !r.HandOff || len(r.Next) == 0 || r.closing() {
 			return
 		}
 		next = r.Next
@@ -351,4 +351,30 @@ func register(rec sessionRecord) error {
 func pause(stdout io.Writer) {
 	fmt.Fprint(stdout, "Press Enter to close this tab.")
 	bufio.NewReader(stdin).ReadString('\n')
+}
+
+// handOff reports whether this process runs inside rec's session. If it
+// does, it records this run's command on rec, for the session's wrapper to
+// run after the turn ends, and says so on stdout. Claude Code passes the
+// session's worktree variable to every command it runs, whatever folder the
+// command works in.
+func handOff(rec sessionRecord, stdout io.Writer) (bool, error) {
+	if wt := os.Getenv(worktreeEnv); wt == "" || !samePath(wt, rec.Worktree) {
+		return false, nil
+	}
+	next := slices.Clone(commandArgs)
+	// build has already approved the plan and saved it as the plan file,
+	// so approving it again would find no draft.
+	if len(next) > 0 && next[0] == "build" {
+		next[0] = "continue"
+	}
+	found, err := updateRecord(rec.Worktree, func(r *sessionRecord) { r.Next, r.HandOff = next, false })
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, fmt.Errorf("%s has no session record", rec.Worktree)
+	}
+	fmt.Fprintf(stdout, "the %s session for #%d closes when this turn ends, and then %s runs in its tab\n", rec.Mode, rec.Issue, strings.Join(append([]string{"bot-sessions"}, next...), " "))
+	return true, nil
 }

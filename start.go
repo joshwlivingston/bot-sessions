@@ -226,6 +226,13 @@ func start(issues []int, mode string, ask bool, stdout io.Writer) error {
 			return err
 		}
 	}
+	// The plan session that start runs inside closes after its turn ends,
+	// and its tab runs this command again.
+	for _, r := range plans {
+		if ok, err := handOff(r, stdout); ok || err != nil {
+			return err
+		}
+	}
 	if err := checkOutside(plans); err != nil {
 		return err
 	}
