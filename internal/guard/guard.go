@@ -1453,8 +1453,11 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	} else {
 		p.add("Mode", *mode)
 	}
-	if *fresh {
+	switch {
+	case *fresh && *mode == "plan":
 		p.add("Fresh", "yes: each worktree is recreated from the default branch, and its branch checkout, uncommitted files and plan files are discarded")
+	case *fresh:
+		p.add("Problem", "--fresh needs --mode plan, so the command restarts nothing")
 	}
 	if *reason != "" {
 		p.addText("Reason", *reason)

@@ -623,6 +623,15 @@ func TestGuardRestartPrompt(t *testing.T) {
 	if want := "Numbers: #14, #16\nMode: each session's current mode"; !strings.Contains(got, want) || strings.Contains(got, "Fresh") || strings.Contains(got, "Reason") {
 		t.Errorf("reason = %q, want it to contain %q, without Fresh or Reason", got, want)
 	}
+	for _, tc := range []struct{ command, want string }{
+		{"bot-sessions restart 14 --fresh", "Problem: --fresh needs --mode plan, so the command restarts nothing"},
+		{"bot-sessions restart $N", "Warning: the shell expands some of the arguments"},
+		{"bot-sessions restart 14 --mode", "Problem: the arguments don't parse"},
+	} {
+		if got := prompt(tc.command); !strings.Contains(got, tc.want) || (strings.Contains(tc.command, "fresh") && strings.Contains(got, "Fresh:")) {
+			t.Errorf("%s: reason = %q, want it to contain %q", tc.command, got, tc.want)
+		}
+	}
 	for _, command := range []string{"bot-sessions restart -h", "bot-sessions -C " + filepath.ToSlash(other) + " restart --help", "bot-sessions status"} {
 		t.Run(command, func(t *testing.T) {
 			if _, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo)); stdout != "" {
