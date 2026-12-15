@@ -62,7 +62,8 @@ func FirstPrompts(projects string, dirs []string) ([]Prompt, error) {
 }
 
 // firstPrompt reads a transcript up to its first user message, skipping the
-// ones that Claude Code adds itself. ok is false when the transcript lacks one.
+// ones that Claude Code adds itself. ok is false when the transcript lacks
+// one.
 func firstPrompt(path string) (p Prompt, ok bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {

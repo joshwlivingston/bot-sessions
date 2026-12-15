@@ -62,8 +62,8 @@ func (r sessionRecord) closing() bool {
 }
 
 // recordIndex finds the record whose worktree holds dir and returns its
-// index, or -1 when none does. Claude Code can run a command in a subfolder of a
-// worktree.
+// index, or -1 when none does. Claude Code can run a command in a
+// subfolder of a worktree.
 func recordIndex(records []sessionRecord, dir string) int {
 	for d := filepath.Clean(dir); ; {
 		for i, r := range records {
