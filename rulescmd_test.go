@@ -202,7 +202,7 @@ func TestRulesOverrideLevels(t *testing.T) {
 		if step.dir != "" {
 			writeRule(t, step.dir, "override", "tests", step.want)
 		}
-		want := strings.ReplaceAll(step.want, "{upstreamRepo}", "o/r")
+		want := strings.NewReplacer("{upstreamRepo}", "o/r", "{baseBranch}", "main").Replace(step.want)
 		code, out, errOut := runRulesCmd(t, "tests")
 		if code != 0 || out != want {
 			t.Errorf("after writing to %q: exit code = %d, stdout = %q, stderr = %q; want 0 and %q", step.dir, code, out, errOut, want)
