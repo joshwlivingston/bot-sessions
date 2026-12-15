@@ -275,3 +275,21 @@ func TestTestIntervalNeedsWatch(t *testing.T) {
 		t.Errorf("test --interval 1m = %d %q, want 2 %q", code, stderr, want)
 	}
 }
+
+func TestTestWatchStopsOnUnknownRef(t *testing.T) {
+	testFixture(t, goModule(passingTest))
+	watchPolls(t, func() { t.Error("watch polled again after an unknown ref") })
+	code, _, stderr := runTestCmd(t, "--watch", "--ref", "mian")
+	if want := "bot-sessions test: mian names neither a branch on origin nor a commit\n"; code != 1 || stderr != want {
+		t.Errorf("test --watch --ref mian = %d %q, want 1 %q", code, stderr, want)
+	}
+}
+
+func TestTestRejectsNonPositiveInterval(t *testing.T) {
+	newRepo(t)
+	code, _, stderr := runTestCmd(t, "--watch", "--interval", "0")
+	want := "bot-sessions test: --interval is 0s; give a positive duration\nusage: " + testSynopsis + "\n"
+	if code != 2 || stderr != want {
+		t.Errorf("test --watch --interval 0 = %d %q, want 2 %q", code, stderr, want)
+	}
+}

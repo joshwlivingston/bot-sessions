@@ -164,6 +164,13 @@ func newCloneWorkspace(repo string) (*workspace, error) {
 	return &workspace{dir: dir, remote: "origin", cleanup: func() { os.RemoveAll(dir) }}, nil
 }
 
+// unknownRefError is checkout's error for a ref that names nothing.
+type unknownRefError struct{ ref, remote string }
+
+func (e unknownRefError) Error() string {
+	return e.ref + " names neither a branch on " + e.remote + " nor a commit"
+}
+
 // checkout fetches the remote and checks out ref detached. ref is a branch
 // on the remote, or else any commit that git can resolve.
 func (ws *workspace) checkout(ref string) (string, error) {
@@ -175,7 +182,7 @@ func (ws *workspace) checkout(ref string) (string, error) {
 		sha, err = git.Output(ws.dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 	}
 	if err != nil {
-		return "", fmt.Errorf("%s names neither a branch on %s nor a commit", ref, ws.remote)
+		return "", unknownRefError{ref, ws.remote}
 	}
 	if err := git.Run(ws.dir, "checkout", "--quiet", "--force", "--detach", sha); err != nil {
 		return "", err
@@ -236,8 +243,9 @@ func (e errInterrupted) Error() string { return "the tests of " + e.sha + " were
 // watch tests ref's newest commit every interval until ctx ends. results
 // maps each tested commit to "success" or "failure". A commit with a result
 // is skipped, and an interrupted run records none. A failed fetch is
-// printed, and the next poll tries again. watch returns nil when ctx ends,
-// and an error when a commit's tests cannot run.
+// printed, and the next poll tries again. watch returns nil when ctx ends.
+// It returns an error when a commit's tests cannot run, or when ref names
+// nothing before any commit has a result.
 func watch(ctx context.Context, ws *workspace, ref string, interval time.Duration, stdout, stderr io.Writer) error {
 	results := map[string]string{}
 	for {
@@ -245,6 +253,9 @@ func watch(ctx context.Context, ws *workspace, ref string, interval time.Duratio
 		switch {
 		case ctx.Err() != nil:
 			return nil
+		case errors.As(err, new(unknownRefError)) && len(results) == 0:
+			// A ref that never resolved is most likely misspelled.
+			return err
 		case err != nil:
 			fmt.Fprintf(stderr, "bot-sessions test: %v\n", err)
 		case results[sha] == "":
