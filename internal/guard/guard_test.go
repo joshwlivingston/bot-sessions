@@ -956,6 +956,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`gh pr comment 2 --repo o/r --body "Body text."`,
 		`bot-sessions issue create --repo o/r --title "Fix the guard" --body-file body.md`,
 		`bash -c "gh issue comment 1 --repo o/r -b 'Body text.'"`,
+		`pwsh -Command "gh issue comment 1 --repo o/r -b 'Body text.'"`,
 	} {
 		t.Run(command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, unshownChat)
@@ -997,6 +998,13 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 			}
 		})
 	}
+	t.Run("PowerShell double quote", func(t *testing.T) {
+		command := `gh issue comment 1 --repo o/r --body 'Use "approve" here.'`
+		_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, chatTranscript(t, `Use "approve" here.`)))
+		askReason(t, stdout)
+		_, stdout, _ = runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, unshownChat))
+		denyReason(t, stdout)
+	})
 	t.Run("unread message", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue comment 1 --repo o/r -b "$B"`, shown)
 		assertGolden(t, "guard-draft-unread", denyReason(t, stdout))
