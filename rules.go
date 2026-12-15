@@ -71,8 +71,8 @@ type rulesParams struct {
 }
 
 // unknownRepo fills {upstreamRepo} when the upstream remote's URL fails to
-// name a GitHub repository. It reads as a value for the agent to fill in, as <path>
-// does. gh would reject {owner}/{repo} in --repo.
+// name a GitHub repository. It reads as a value for the agent to fill in,
+// as <path> does. gh would reject {owner}/{repo} in --repo.
 const unknownRepo = "<owner>/<repo>"
 
 // rulesParamsFor reads the placeholder values for the repository at root.
