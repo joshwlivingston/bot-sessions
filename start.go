@@ -398,7 +398,7 @@ func loadStageFacts(root string, numbers []int, records []sessionRecord, work *g
 		if f.open && len(f.openPRs) == 1 {
 			f.reviewPassed = branchReviewPassed(root, remote, f.openPRs[0])
 		}
-		if f.open && slices.ContainsFunc(f.records, func(r sessionRecord) bool { return r.Mode == "plan" }) {
+		if i := slices.IndexFunc(f.records, func(r sessionRecord) bool { return r.Mode == "plan" }); f.open && i >= 0 {
 			var changed time.Time
 			if it != nil {
 				changed = it.Changed()
@@ -406,6 +406,9 @@ func loadStageFacts(root string, numbers []int, records []sessionRecord, work *g
 			if f.planReady, f.planStale, err = planReady(root, n, changed); err != nil {
 				return nil, nil, repo, err
 			}
+			// A plan session that started after the change is revising the
+			// plan already.
+			f.planStale = f.planStale && f.records[i].Started.Before(changed)
 		}
 		facts[n] = f
 	}
