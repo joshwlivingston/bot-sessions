@@ -1068,7 +1068,6 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		{"Bash", `gh api repos/o/r/issues/1/comments -f "body=$B"`},
 		{"Bash", `gh api repos/o/r/issues/1/comments -F body=@nope.md`},
 		{"Bash", `gh api -X PATCH repos/o/r/issues/1 --input nope.json`},
-		{"Bash", `gh api -X PATCH repos/o/r/issues/1 --input bad.json`},
 	} {
 		t.Run("unread "+tc.command, func(t *testing.T) {
 			chat := chatTranscript(t, "Fix the guard\n$B\n$(cat t.txt)\n$env:BODY\nBody text.")
@@ -1136,6 +1135,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		"gh workflow run w --repo o/r -F a=b",
 		"gh issue develop 1 --repo o/r -b main",
 		"gh api -X PATCH repos/o/r/issues/1 -f state=closed",
+		"gh api repos/o/r/markdown/raw --input bad.json",
 	} {
 		t.Run("without text "+command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, "")
