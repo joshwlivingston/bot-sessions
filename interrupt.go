@@ -22,7 +22,7 @@ func newInterruptCmd() *cobra.Command {
 const interruptSynopsis = "bot-sessions interrupt PID"
 
 // runInterrupt is a separate program because attaching to another console
-// means leaving its own, which would cut off the prompts of the command that
+// means leaving its own, which would cut off the prompts from the command that
 // ends a session.
 func runInterrupt(args []string, stdout, stderr io.Writer) int {
 	pid := 0

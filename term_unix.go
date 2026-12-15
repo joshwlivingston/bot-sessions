@@ -8,7 +8,7 @@ import (
 	"unsafe"
 )
 
-// consoleSize returns the size of the terminal that f writes to, or zeros
+// consoleSize returns the terminal's size that f writes to, or zeros
 // when f isn't a terminal.
 func consoleSize(f *os.File) (width, height int) {
 	var ws struct{ row, col, xpixel, ypixel uint16 }

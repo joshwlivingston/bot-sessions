@@ -21,7 +21,7 @@ import (
 // tool is a program bot-sessions runs but doesn't ship.
 type tool struct {
 	name string
-	// versionArgs are the arguments of the version command that the tool's
+	// versionArgs are the version command's arguments that the tool's
 	// adapter runs, as messages show them. Without them, doctor runs
 	// nothing.
 	versionArgs []string

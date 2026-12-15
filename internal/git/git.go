@@ -109,7 +109,7 @@ func listWorktrees(dir string) ([]worktree, error) {
 	return parseWorktrees(out), nil
 }
 
-// WorktreePaths lists the worktrees of the repository that holds dir, the
+// WorktreePaths lists the worktrees in the repository that holds dir, the
 // main one first. The main one holds the plan files and the config. In a
 // bare repository, it is the linked worktree on the branch that the bare
 // HEAD names, and the bare folder leaves the list, since it lacks a working
@@ -254,7 +254,7 @@ func Unpushed(dir string) (int, error) {
 	return len(strings.Fields(out)), err
 }
 
-// Remotes lists the remotes of the repository that holds dir.
+// Remotes lists the remotes in the repository that holds dir.
 func Remotes(dir string) ([]string, error) {
 	out, err := Output(dir, "remote")
 	return strings.Fields(out), err
@@ -303,7 +303,7 @@ func CheckRepo() error {
 	return err
 }
 
-// Subjects lists the subjects of the commits in logRange, newest first. The
+// Subjects lists each commit's subject in logRange, newest first. The
 // error names the command and quotes git's stderr.
 func Subjects(dir, logRange string) ([]string, error) {
 	cmd := Command(context.Background(), dir, "log", "--format=%s", logRange)

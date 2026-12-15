@@ -359,8 +359,8 @@ var waitReviews = func(dir string, ids []int, timeout time.Duration) {
 	roborev.Wait(ctx, dir, ids)
 }
 
-// worktreeReviews returns the ids of the queued or running roborev jobs
-// whose worktree is worktree.
+// worktreeReviews returns the queued or running roborev jobs' ids for
+// worktree.
 func worktreeReviews(root, worktree string) ([]int, error) {
 	jobs, err := listReviews(root, "--all-branches")
 	if err != nil {
