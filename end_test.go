@@ -92,7 +92,24 @@ func TestEndHandsOffInsideReviewSession(t *testing.T) {
 	}
 }
 
-func TestEndInsideUnreadyReviewSessionRefuses(t *testing.T) {
+func TestEndInsideReviewSessionRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ready bool
+		next  []string
+		want  string
+	}{
+		{"step unfinished", false, nil, "its step isn't done"},
+		{"next command recorded", true, []string{"plan", "50"}, "already hands off to bot-sessions plan 50"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			endInsideReviewSession(t, tc.ready, tc.next, tc.want)
+		})
+	}
+}
+
+func endInsideReviewSession(t *testing.T, ready bool, next []string, reason string) {
+	t.Helper()
 	newStartRepo(t)
 	fakeStart(t, "windows")
 	if code, _, stderr := runPlanCode("14"); code != 0 {
@@ -101,13 +118,16 @@ func TestEndInsideUnreadyReviewSessionRefuses(t *testing.T) {
 	wt := worktreeOf(t, 14)
 	wrapper, _ := startHelper(t, "sleep")
 	setWrapper(t, wt, wrapper, time.Now())
-	if _, err := updateRecord(wt, func(r *sessionRecord) { r.Mode = "review" }); err != nil {
+	if _, err := updateRecord(wt, func(r *sessionRecord) { r.Mode, r.Next = "review", next }); err != nil {
 		t.Fatal(err)
 	}
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	if ready {
+		readyReviews(t, wt)
+	}
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runEndCode(t, "14")
-	if want := "bot-sessions end: the review session for #14 runs this command and its step isn't done, so it stays open\n"; code != 1 || stdout != "" || stderr != want {
+	if want := "bot-sessions end: the review session for #14 runs this command and " + reason + ", so it stays open\n"; code != 1 || stdout != "" || stderr != want {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 	}
 	if !runner.Alive(wrapper, time.Time{}) {
@@ -120,8 +140,8 @@ func TestEndInsideUnreadyReviewSessionRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || len(records[0].Next) != 0 {
-		t.Errorf("records = %+v, want the review session without a next command", records)
+	if len(records) != 1 || !slices.Equal(records[0].Next, next) {
+		t.Errorf("records = %+v, want the review session with next command %q", records, next)
 	}
 }
 

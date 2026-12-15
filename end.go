@@ -140,9 +140,13 @@ func end(issues []int, stdout io.Writer) error {
 	// Closing the session that end runs in would end end too.
 	if wt := os.Getenv(worktreeEnv); wt != "" {
 		for _, r := range records {
-			if slices.Contains(issues, r.Issue) && samePath(r.Worktree, wt) {
-				return fmt.Errorf("the %s session for %s runs this command and its step isn't done, so it stays open", r.Mode, r.label())
+			if !slices.Contains(issues, r.Issue) || !samePath(r.Worktree, wt) {
+				continue
 			}
+			if len(r.Next) > 0 {
+				return fmt.Errorf("the %s session for %s runs this command and already hands off to %s, so it stays open", r.Mode, r.label(), strings.Join(append([]string{"bot-sessions"}, r.Next...), " "))
+			}
+			return fmt.Errorf("the %s session for %s runs this command and its step isn't done, so it stays open", r.Mode, r.label())
 		}
 	}
 	confirm := newConfirm(stdin, stdout)
