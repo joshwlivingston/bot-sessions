@@ -75,6 +75,9 @@ func TestSessionHookDraft(t *testing.T) {
 
 func TestSessionHookPlan(t *testing.T) {
 	root := gateRepo(t, "main")
+	if err := os.MkdirAll(filepath.Join(root, "plans"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	started := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	plan := filepath.Join(root, "plans", "14.draft.md")
 	writeFile(t, plan, "# Plan")
