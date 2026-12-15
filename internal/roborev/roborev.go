@@ -66,7 +66,8 @@ func List(dir string, args ...string) ([]Job, error) {
 // ErrJobMissing means that roborev list lacks the job.
 var ErrJobMissing = errors.New("roborev list lacks the job")
 
-// FindJob returns the job with id from roborev list in dir.
+// FindJob returns the job with id from roborev list in dir, or an error
+// that wraps ErrJobMissing when the list lacks it.
 func FindJob(dir string, id int) (Job, error) {
 	jobs, err := List(dir)
 	if err != nil {

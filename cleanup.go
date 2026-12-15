@@ -262,7 +262,6 @@ func worktreeRegistered(root, dir string) (bool, error) {
 	return slices.ContainsFunc(paths, func(p string) bool { return samePath(p, dir) }), nil
 }
 
-// dropRecord deletes the session record for worktree.
 func dropRecord(worktree string) error {
 	return updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		kept := records[:0]

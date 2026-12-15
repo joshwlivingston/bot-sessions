@@ -1149,7 +1149,7 @@ func (p *promptLines) add(label string, values ...string) {
 	}
 }
 
-// addText shows text in full.
+// addText adds label on its own line and text in full below it.
 func (p *promptLines) addText(label, text string) {
 	// The prompt shows a carriage return as a stray character.
 	text = strings.ReplaceAll(text, "\r\n", "\n")

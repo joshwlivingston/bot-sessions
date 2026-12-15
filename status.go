@@ -218,7 +218,8 @@ type screen struct {
 	spinning string
 }
 
-// enter switches to the alternate screen.
+// enter switches to the alternate screen, and turns on alternate scroll
+// mode when s.wheel is set.
 func (s *screen) enter() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

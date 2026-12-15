@@ -161,7 +161,6 @@ func binariesOnPath(name string) []string {
 	return paths
 }
 
-// toolUsed says whether any command uses the tool.
 func toolUsed(name string) bool {
 	return slices.ContainsFunc(allCommands(newRootCmd(io.Discard, io.Discard)), func(c *cobra.Command) bool {
 		return slices.Contains(commandTools(c), name)

@@ -108,7 +108,6 @@ func remoteDefaultBranch(dir, remote string) (string, bool) {
 // placeholders lists the names that renderRules fills.
 var placeholders = []string{"pushRemote", "upstreamRemote", "baseBranch", "upstreamRepo"}
 
-// renderRules fills the placeholders.
 func renderRules(rules string, p rulesParams) string {
 	return strings.NewReplacer(
 		"{pushRemote}", p.PushRemote,
@@ -205,7 +204,8 @@ func exportHeader(topic string) string {
 	return fmt.Sprintf("<!-- bot-sessions rules export: %s sha256:%x -->", topic, sha256.Sum256([]byte(normalizeRules(text))))
 }
 
-// exportHeaderLine matches exportHeader.
+// exportHeaderLine matches an export header at the start of text, with
+// its line ending.
 var exportHeaderLine = regexp.MustCompile(`\A<!-- bot-sessions rules export: [\w.-]+ sha256:[0-9a-f]{64} -->(\r?\n|\z)`)
 
 // stripExportHeader removes the export header from text's first line.
@@ -270,7 +270,7 @@ func withoutBOM(data []byte) string {
 	return strings.TrimPrefix(string(data), string(rune(0xFEFF)))
 }
 
-// isOff reports whether text turns its topic off.
+// isOff reports whether text turns its topic off, as a blank file does.
 func isOff(text string) bool {
 	return strings.TrimSpace(text) == ""
 }
