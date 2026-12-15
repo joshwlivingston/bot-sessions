@@ -858,7 +858,7 @@ func createsIssue(args []string) bool {
 	if len(endpoint) == 0 {
 		return false
 	}
-	if endpoint[0] == "graphql" {
+	if graphqlEndpoint(endpoint[0]) {
 		_, fields, _ := apiFlags(args[1:], nil)
 		return slices.ContainsFunc(fields, func(f apiField) bool {
 			query, ok := strings.CutPrefix(f.value, "query=")
@@ -880,6 +880,17 @@ func apiPath(endpoint string) (host, path string) {
 		return strings.ToLower(m[1]), m[3]
 	}
 	return "", endpoint
+}
+
+// graphqlEndpoint reports whether a gh api endpoint is GitHub's GraphQL
+// endpoint: graphql, or a full URL to github.com's or a GitHub Enterprise
+// host's GraphQL endpoint.
+func graphqlEndpoint(endpoint string) bool {
+	if endpoint == "graphql" {
+		return true
+	}
+	host, path := apiPath(endpoint)
+	return host != "" && (path == "/graphql" || path == "/api/graphql")
 }
 
 // mayWrite guesses whether text that guard can't parse writes to GitHub,
