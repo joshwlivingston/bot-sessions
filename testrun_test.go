@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -174,5 +177,101 @@ func TestTestRepo(t *testing.T) {
 	}
 	if !checked["gh"] {
 		t.Error("test --repo checked for gh, want a check")
+	}
+}
+
+// watchPolls replaces testContext and after. Before each wait between
+// polls, the next hook runs. After the last hook, the watch stops.
+func watchPolls(t *testing.T, hooks ...func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	oldContext, oldAfter := testContext, after
+	t.Cleanup(func() { testContext, after = oldContext, oldAfter; cancel() })
+	testContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	after = func(time.Duration) <-chan time.Time {
+		if len(hooks) == 0 {
+			cancel()
+			return nil
+		}
+		hooks[0]()
+		hooks = hooks[1:]
+		fired := make(chan time.Time, 1)
+		fired <- time.Time{}
+		return fired
+	}
+}
+
+func testedCommits(stdout string) []string {
+	var tested []string
+	for _, line := range strings.Split(stdout, "\n") {
+		if sha, ok := strings.CutPrefix(line, "testing "); ok {
+			tested = append(tested, strings.Fields(sha)[0])
+		}
+	}
+	return tested
+}
+
+func TestTestWatchTestsEachNewHeadOnce(t *testing.T) {
+	dir, _ := testFixture(t, goModule(passingTest))
+	first := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	var newest string
+	watchPolls(t,
+		func() {},
+		func() {
+			commitFiles(t, dir, goModule(failingTest))
+			newest = commitFiles(t, dir, goModule(passingTest))
+			mustGit(t, dir, "push", "-q", "origin", "main")
+		},
+		func() {},
+	)
+	code, stdout, stderr := runTestCmd(t, "--watch")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
+	}
+	if got := testedCommits(stdout); !slices.Equal(got, []string{first, newest}) {
+		t.Errorf("tested %q, want %q", got, []string{first, newest})
+	}
+	if n := worktreeCount(t, dir); n != 1 {
+		t.Errorf("worktrees after test = %d, want 1", n)
+	}
+}
+
+func TestTestWatchKeepsPollingAfterFailedFetch(t *testing.T) {
+	dir, origin := testFixture(t, goModule(passingTest))
+	first := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	moved := origin + "-moved"
+	var second string
+	watchPolls(t,
+		func() {
+			if err := os.Rename(origin, moved); err != nil {
+				t.Fatal(err)
+			}
+		},
+		func() {
+			if err := os.Rename(moved, origin); err != nil {
+				t.Fatal(err)
+			}
+			second = commitFiles(t, dir, goModule(failingTest))
+			mustGit(t, dir, "push", "-q", "origin", "main")
+		},
+	)
+	code, stdout, stderr := runTestCmd(t, "--watch")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
+	}
+	if got := testedCommits(stdout); !slices.Equal(got, []string{first, second}) {
+		t.Errorf("tested %q, want %q", got, []string{first, second})
+	}
+	if !strings.HasPrefix(stderr, "bot-sessions test: git fetch --quiet origin: ") {
+		t.Errorf("stderr = %q, want the failed fetch", stderr)
+	}
+}
+
+func TestTestIntervalNeedsWatch(t *testing.T) {
+	newRepo(t)
+	code, _, stderr := runTestCmd(t, "--interval", "1m")
+	want := "bot-sessions test: --interval needs --watch\nusage: " + testSynopsis + "\n"
+	if code != 2 || stderr != want {
+		t.Errorf("test --interval 1m = %d %q, want 2 %q", code, stderr, want)
 	}
 }

@@ -12,13 +12,14 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
-const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF]"
+const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]]"
 
 func newTestCmd() *cobra.Command {
 	var opts testOptions
@@ -32,21 +33,43 @@ Without --repo, test fetches the repository in the current folder from its upstr
 
 Go is the only supported language. test runs go test ./... in a module whose go.mod is at the repository's root.
 
-test prints the commit it tested and the result. It exits 0 when the tests pass, and 1 when they fail or cannot run.`,
+test prints the commit it tested and the result. It exits 0 when the tests pass, and 1 when they fail or cannot run.
+
+With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. Ctrl+C stops the watch, and test exits 0.`,
 		Annotations: toolsAnnotation("git"),
 		Args:        cobra.NoArgs,
-		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return runTest(opts, args, stdout, stderr)
-		}),
 	}
+	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
+		if cmd.Flags().Changed("interval") && !opts.watch {
+			fmt.Fprintf(stderr, "bot-sessions test: --interval needs --watch\nusage: %s\n", testSynopsis)
+			return 2
+		}
+		if opts.interval <= 0 {
+			fmt.Fprintf(stderr, "bot-sessions test: --interval is %s; give a positive duration\nusage: %s\n", opts.interval, testSynopsis)
+			return 2
+		}
+		return runTest(opts, args, stdout, stderr)
+	})
 	cmd.Flags().StringVar(&opts.repo, "repo", "", "clone `OWNER/REPO` from GitHub and test it")
 	cmd.Flags().StringVar(&opts.ref, "ref", "main", "test `REF`, a branch on the remote or a commit")
+	cmd.Flags().BoolVar(&opts.watch, "watch", false, "keep testing each new commit on REF until Ctrl+C")
+	cmd.Flags().DurationVar(&opts.interval, "interval", 30*time.Minute, "wait `DURATION` between fetches with --watch")
 	return cmd
 }
 
 type testOptions struct {
 	repo, ref string
+	watch     bool
+	interval  time.Duration
 }
+
+// testContext ends on Ctrl+C or SIGTERM. Tests replace it.
+var testContext = func() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+}
+
+// after waits between polls. Tests replace it to drive the polls.
+var after = time.After
 
 // cloneRepo clones repo into dir. Tests replace it to clone a local
 // repository.
@@ -66,7 +89,7 @@ func runTest(opts testOptions, _ []string, stdout, stderr io.Writer) int {
 	if _, err := lookPath("go"); err != nil {
 		return fail(errors.New("go is not installed or not on PATH; install it from https://go.dev/dl/"))
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := testContext()
 	defer stop()
 	var ws *workspace
 	var err error
@@ -83,6 +106,12 @@ func runTest(opts testOptions, _ []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	defer ws.cleanup()
+	if opts.watch {
+		if err := watch(ctx, ws, opts.ref, opts.interval, stdout, stderr); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
 	_, passed, _, err := testOnce(ctx, ws, opts.ref, stdout, stderr)
 	if err != nil {
 		return fail(err)
@@ -161,17 +190,23 @@ var goTest = func(ctx context.Context, dir string) *exec.Cmd {
 	return cmd
 }
 
-// testOnce checks out ref and runs its tests. The output goes to stdout and
-// stderr, and a copy comes back in output. err is set when the tests could
-// not run, and then passed is false.
+// testOnce checks out ref and runs its tests, as runTests does.
 func testOnce(ctx context.Context, ws *workspace, ref string, stdout, stderr io.Writer) (sha string, passed bool, output string, err error) {
 	sha, err = ws.checkout(ref)
 	if err != nil {
 		return "", false, "", err
 	}
+	passed, output, err = runTests(ctx, ws, sha, ref, stdout, stderr)
+	return sha, passed, output, err
+}
+
+// runTests runs the tests of the checked-out commit sha. The output goes to
+// stdout and stderr, and a copy comes back in output. err is set when the
+// tests could not run or were interrupted, and then passed is false.
+func runTests(ctx context.Context, ws *workspace, sha, ref string, stdout, stderr io.Writer) (passed bool, output string, err error) {
 	fmt.Fprintf(stdout, "testing %s (%s)\n", sha, ref)
 	if _, err := os.Stat(filepath.Join(ws.dir, "go.mod")); err != nil {
-		return sha, false, "", fmt.Errorf("%s has no go.mod at the repository root; Go is the only supported language", sha)
+		return false, "", fmt.Errorf("%s has no go.mod at the repository root; Go is the only supported language", sha)
 	}
 	var buf bytes.Buffer
 	cmd := goTest(ctx, ws.dir)
@@ -179,16 +214,56 @@ func testOnce(ctx context.Context, ws *workspace, ref string, stdout, stderr io.
 	cmd.Stderr = io.MultiWriter(stderr, &buf)
 	err = cmd.Run()
 	if ctx.Err() != nil {
-		return sha, false, buf.String(), fmt.Errorf("the tests of %s were interrupted", sha)
+		return false, buf.String(), errInterrupted{sha}
 	}
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
-		return sha, false, buf.String(), fmt.Errorf("go test: %v", err)
+		return false, buf.String(), fmt.Errorf("go test: %v", err)
 	}
 	result := "passed"
 	if err != nil {
 		result = "failed"
 	}
 	fmt.Fprintf(stdout, "%s: %s\n", sha, result)
-	return sha, err == nil, buf.String(), nil
+	return err == nil, buf.String(), nil
+}
+
+// errInterrupted is runTests' error when Ctrl+C or SIGTERM stops go test.
+type errInterrupted struct{ sha string }
+
+func (e errInterrupted) Error() string { return "the tests of " + e.sha + " were interrupted" }
+
+// watch tests ref's newest commit every interval until ctx ends. results
+// maps each tested commit to "success" or "failure". A commit with a result
+// is skipped, and an interrupted run records none. A failed fetch is
+// printed, and the next poll tries again. watch returns nil when ctx ends,
+// and an error when a commit's tests cannot run.
+func watch(ctx context.Context, ws *workspace, ref string, interval time.Duration, stdout, stderr io.Writer) error {
+	results := map[string]string{}
+	for {
+		sha, err := ws.checkout(ref)
+		switch {
+		case ctx.Err() != nil:
+			return nil
+		case err != nil:
+			fmt.Fprintf(stderr, "bot-sessions test: %v\n", err)
+		case results[sha] == "":
+			passed, _, err := runTests(ctx, ws, sha, ref, stdout, stderr)
+			if errors.As(err, new(errInterrupted)) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			results[sha] = "failure"
+			if passed {
+				results[sha] = "success"
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-after(interval):
+		}
+	}
 }

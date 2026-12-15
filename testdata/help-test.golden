@@ -6,13 +6,17 @@ Go is the only supported language. test runs go test ./... in a module whose go.
 
 test prints the commit it tested and the result. It exits 0 when the tests pass, and 1 when they fail or cannot run.
 
+With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. Ctrl+C stops the watch, and test exits 0.
+
 Usage:
-  bot-sessions test [--repo OWNER/REPO] [--ref REF]
+  bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]]
 
 Flags:
-  -h, --help              help for test
-      --ref REF           test REF, a branch on the remote or a commit (default "main")
-      --repo OWNER/REPO   clone OWNER/REPO from GitHub and test it
+  -h, --help                help for test
+      --interval DURATION   wait DURATION between fetches with --watch (default 30m0s)
+      --ref REF             test REF, a branch on the remote or a commit (default "main")
+      --repo OWNER/REPO     clone OWNER/REPO from GitHub and test it
+      --watch               keep testing each new commit on REF until Ctrl+C
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR
