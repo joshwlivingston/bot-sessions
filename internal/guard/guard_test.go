@@ -576,22 +576,42 @@ func TestGuardTarget(t *testing.T) {
 	})
 }
 
-func TestGuardMergePrompt(t *testing.T) {
+func TestGuardSessionCommandPrompt(t *testing.T) {
 	repo := branchRepo(t, "main")
 	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
 	fork := branchRepo(t, "main")
 	mustGit(t, fork, "remote", "add", "origin", "https://github.com/me/r.git")
 	mustGit(t, fork, "remote", "add", "upstream", "https://github.com/them/r.git")
+	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "bot-sessions -C "+filepath.ToSlash(fork)+" build 3", repo))
+	assertGolden(t, "guard-bot-sessions-build", askReason(t, stdout))
+	for _, sub := range []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "start"} {
+		for _, tc := range []struct{ tool, command string }{
+			{"Bash", "bot-sessions " + sub + " 3"},
+			{"PowerShell", "& 'C:/bin/bot-sessions.exe' " + sub + " 3"},
+		} {
+			t.Run(tc.tool+" "+sub, func(t *testing.T) {
+				_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, repo))
+				want := "Action: bot-sessions " + sub + "\nRepository: o/r (from the origin remote)\nArguments: #3"
+				if reason := askReason(t, stdout); !strings.Contains(reason, want) {
+					t.Errorf("reason = %q, want it to contain %q", reason, want)
+				}
+			})
+		}
+	}
 	for _, tc := range []struct{ name, tool, command, cwd, want string }{
-		{"issue number", "Bash", "bot-sessions merge 3", repo, "Action: bot-sessions merge\nRepository: o/r (from the origin remote)\nNumbers: #3"},
-		{"several numbers", "PowerShell", "& 'C:/bin/bot-sessions.exe' merge 3 4", repo, "Numbers: #3, #4"},
+		{"several numbers", "PowerShell", "& 'C:/bin/bot-sessions.exe' merge 3 4", repo, "Arguments: #3, #4"},
+		{"all", "Bash", "bot-sessions approve --all", repo, "Arguments: --all"},
+		{"mode", "Bash", "bot-sessions start --mode build 3", repo, "Arguments: --mode, build, #3"},
+		{"without arguments", "Bash", "bot-sessions prune", repo, "Action: bot-sessions prune\nRepository: o/r (from the origin remote)\nArguments: none"},
 		{"upstream remote", "Bash", "bot-sessions merge 3", fork, "Repository: them/r (from the upstream remote)"},
 		{"expanded number", "Bash", "bot-sessions merge $N", repo, "Warning: the shell expands some of the arguments"},
-		{"expanded help", "Bash", "bot-sessions merge $N --help", repo, "Numbers: $N, --help"},
-		{"dash C", "Bash", "bot-sessions -C " + filepath.ToSlash(fork) + " merge 3", repo, "Repository: them/r (from the upstream remote)\nNumbers: #3"},
-		{"dash C in PowerShell", "PowerShell", "bot-sessions -C '" + fork + "' merge 3", repo, "Repository: them/r (from the upstream remote)\nNumbers: #3"},
-		{"repeated dash C", "Bash", "bot-sessions -C " + filepath.ToSlash(filepath.Dir(fork)) + " -C " + filepath.Base(fork) + " merge 3", repo, "Repository: them/r (from the upstream remote)\nNumbers: #3"},
+		{"expanded help", "Bash", "bot-sessions merge $N --help", repo, "Arguments: $N, --help"},
+		{"dash C", "Bash", "bot-sessions -C " + filepath.ToSlash(fork) + " merge 3", repo, "Repository: them/r (from the upstream remote)\nArguments: #3"},
+		{"dash C before end", "Bash", "bot-sessions -C " + filepath.ToSlash(fork) + " end 3", repo, "Action: bot-sessions end\nRepository: them/r (from the upstream remote)\nArguments: #3"},
+		{"dash C in PowerShell", "PowerShell", "bot-sessions -C '" + fork + "' build 3", repo, "Action: bot-sessions build\nRepository: them/r (from the upstream remote)\nArguments: #3"},
+		{"repeated dash C", "Bash", "bot-sessions -C " + filepath.ToSlash(filepath.Dir(fork)) + " -C " + filepath.Base(fork) + " merge 3", repo, "Repository: them/r (from the upstream remote)\nArguments: #3"},
 		{"expanded dash C", "Bash", "bot-sessions -C $D merge 3", repo, "Warning: the shell expands some of the arguments"},
+		{"unparsed text", "Bash", "cat <<EOF\n$(bot-sessions build 3)\nEOF", repo, "bot-sessions guard doesn't read the commands that the shell expands in this text"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, tc.cwd))
@@ -610,7 +630,18 @@ func TestGuardMergePrompt(t *testing.T) {
 			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
 		}
 	})
-	for _, command := range []string{"bot-sessions merge -h", "bot-sessions merge --help", "bot-sessions status", "bot-sessions -C " + filepath.ToSlash(fork) + " merge --help", "bot-sessions -C " + filepath.ToSlash(fork) + " status"} {
+	for _, command := range []string{
+		"bot-sessions merge -h",
+		"bot-sessions merge --help",
+		"bot-sessions build --help",
+		"bot-sessions status",
+		"bot-sessions wait 3",
+		"bot-sessions review-branch",
+		`bot-sessions issue draft "x"`,
+		"bot-sessions -C " + filepath.ToSlash(fork) + " merge --help",
+		"bot-sessions -C " + filepath.ToSlash(fork) + " end -h",
+		"bot-sessions -C " + filepath.ToSlash(fork) + " status",
+	} {
 		t.Run(command, func(t *testing.T) {
 			if _, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo)); stdout != "" {
 				t.Errorf("stdout = %q, want no prompt", stdout)

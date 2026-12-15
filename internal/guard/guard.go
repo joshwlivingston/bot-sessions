@@ -126,9 +126,11 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 				parts = append(parts, text)
 			}
 		}
-		if call, ok := botSessionsSubArgs(c, dir, !powershell, "merge"); ok {
-			if text := mergePrompt(c, call); text != "" {
-				parts = append(parts, text)
+		for _, sub := range sessionCommands {
+			if call, ok := botSessionsSubArgs(c, dir, !powershell, sub); ok {
+				if text := sessionCommandPrompt(c, call, sub); text != "" {
+					parts = append(parts, text)
+				}
 			}
 		}
 		// An assignment before gh lasts for that command only.
@@ -534,6 +536,9 @@ var (
 	gitPush   = regexp.MustCompile(`\bgit\b[^\n]*\bpush\b`)
 	botIssue  = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\bissue\b`)
 	botSkip   = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\breview-gate\b[^\n]*--skip`)
+	// A word ends at a space, a quote or the line's end, so review-gate
+	// leaves review unmatched.
+	botSession = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\s(` + strings.Join(sessionCommands, "|") + `)(["'\s)]|$)`)
 )
 
 // createCall matches the commands that file an issue: gh issue create and
@@ -578,10 +583,10 @@ func createsIssue(args []string) bool {
 	return issuesEndpoint.MatchString(path)
 }
 
-// mayWrite guesses whether text that guard can't parse writes to GitHub, or
-// skips a failed review.
+// mayWrite guesses whether text that guard can't parse writes to GitHub,
+// skips a failed review, or runs one of sessionCommands.
 func mayWrite(text string) bool {
-	return ghWord.MatchString(text) && writeWord.MatchString(text) || gitPush.MatchString(text) || botIssue.MatchString(text) || botSkip.MatchString(text)
+	return ghWord.MatchString(text) && writeWord.MatchString(text) || gitPush.MatchString(text) || botIssue.MatchString(text) || botSkip.MatchString(text) || botSession.MatchString(text)
 }
 
 var gitBashDrive = regexp.MustCompile(`^/([a-zA-Z])(/.*)?$`)
@@ -1348,21 +1353,27 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 	return p.String()
 }
 
-// mergePrompt describes bot-sessions merge: the repository and each number
-// that it merges. It returns "" for --help, which merges nothing.
-func mergePrompt(c shellCommand, call botSessionsCall) string {
+// sessionCommands are the bot-sessions commands that merge a pull request,
+// approve a plan, or open or close a session. A session that runs one acts
+// for the maintainer, so guard asks first.
+var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "start"}
+
+// sessionCommandPrompt describes bot-sessions sub, one of sessionCommands:
+// the repository and each argument, with issue numbers as #N. It returns ""
+// for --help, which acts on nothing.
+func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) string {
 	p := &promptLines{}
-	p.add("Action", "bot-sessions merge")
+	p.add("Action", "bot-sessions "+sub)
 	args, dir := c.words[call.first:], call.dir
 	expanded := call.dirExpands || slices.Contains(c.expands[call.first:], true)
 	if expanded {
-		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may merge something other than this prompt shows")
+		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may act on something other than this prompt shows")
 	}
 	if call.unresolved != "" {
 		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
 	}
 	// Cobra parses the help flag with pflag too.
-	flags := pflag.NewFlagSet("merge", pflag.ContinueOnError)
+	flags := pflag.NewFlagSet(sub, pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	help := flags.BoolP("help", "h", false, "")
 	if flags.Parse(args) == nil && *help && !expanded {
@@ -1379,14 +1390,17 @@ func mergePrompt(c shellCommand, call botSessionsCall) string {
 		repo = r + " (from the " + remote + " remote)"
 	}
 	p.add("Repository", repo)
-	var numbers []string
+	var arguments []string
 	for _, a := range args {
 		if isDigits(a) {
 			a = "#" + a
 		}
-		numbers = append(numbers, a)
+		arguments = append(arguments, a)
 	}
-	p.add("Numbers", strings.Join(numbers, ", "))
+	if len(arguments) == 0 {
+		arguments = append(arguments, "none")
+	}
+	p.add("Arguments", strings.Join(arguments, ", "))
 	return p.String()
 }
 
