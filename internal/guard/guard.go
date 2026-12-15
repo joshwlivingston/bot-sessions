@@ -110,9 +110,10 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 			continue
 		}
 		dir := g.dir(g.scopeOf(c))
-		args, repo, isGh := ghArgs(c.words)
+		args, repo, ghAt := ghArgs(c.words)
+		isGh := ghAt >= 0
 		if isGh && !isReadOnly(args, c.expands[len(c.words)-len(args):]) {
-			parts = append(parts, g.ghPrompt(c, args, repo, dir))
+			parts = append(parts, g.ghPrompt(c, ghAt, args, repo, dir))
 			creates = creates || createsIssue(args)
 		}
 		if call, ok := botSessionsIssueArgs(c, dir, !powershell); ok {
@@ -635,8 +636,8 @@ func isProgram(word, name string) bool {
 // xargs and the PowerShell & operator can't hide it. It returns the
 // arguments after the -R and --repo flags that precede the subcommand, and
 // the repository that the last -R or --repo flag before -- names, or else a
-// GH_REPO assignment before gh.
-func ghArgs(words []string) (args []string, repo string, ok bool) {
+// GH_REPO assignment before gh. at is gh's index in words, or -1 without gh.
+func ghArgs(words []string) (args []string, repo string, at int) {
 	for i, w := range words {
 		if v, found := strings.CutPrefix(w, "GH_REPO="); found {
 			repo = v
@@ -675,9 +676,9 @@ func ghArgs(words []string) (args []string, repo string, ok bool) {
 				j += n - 1
 			}
 		}
-		return args, repo, true
+		return args, repo, i
 	}
-	return nil, "", false
+	return nil, "", -1
 }
 
 // repoFlag reads a -R or --repo flag at the start of args. It returns the
@@ -1069,7 +1070,8 @@ func positionals(args []string, boolFlags ...string) []string {
 // ghPrompt describes one gh write: the action, the repository and the
 // number, then the title, labels and full text that it sends. Claude Code
 // shows the raw command under the prompt, so the prompt leaves it out.
-func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) string {
+// ghAt is gh's index in c.words.
+func (g *lineGuard) ghPrompt(c shellCommand, ghAt int, args []string, repo, dir string) string {
 	p := &promptLines{}
 	add, addText := p.add, p.addText
 	action := "gh"
@@ -1079,9 +1081,13 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 		action = "gh " + strings.Join(args[:min(2, len(args))], " ")
 	}
 	add("Action", action)
-	// The words after gh hold its arguments and any -R or --repo before them.
-	gh := slices.IndexFunc(c.words, func(w string) bool { return isProgram(w, "gh") })
-	if slices.Contains(c.expands[gh+1:], true) {
+	// The words after gh hold its arguments and any -R or --repo before
+	// them. A GH_REPO assignment before gh names the repository.
+	expanded := slices.Contains(c.expands[ghAt+1:], true)
+	for i, w := range c.words[:ghAt] {
+		expanded = expanded || c.expands[i] && strings.HasPrefix(w, "GH_REPO=")
+	}
+	if expanded {
 		add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may write something other than this prompt shows")
 	}
 	repo, number := ghTarget(args, repo, g.ghRepoSet, dir)
