@@ -124,11 +124,20 @@ func TestVersion(t *testing.T) {
 
 func TestMergedPR(t *testing.T) {
 	stubGh(t)
+	stub := Command
+	var ran []string
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		ran = args
+		return stub(ctx, dir, args...)
+	}
 	for out, want := range map[string]bool{"1\n": true, "0\n": false} {
 		t.Setenv("GH_TEST_STDOUT", out)
 		if got, err := MergedPR("", "feat/x"); err != nil || got != want {
 			t.Errorf("MergedPR with gh printing %q = %v, %v, want %v", out, got, err, want)
 		}
+	}
+	if want := "pr list --head feat/x --state merged --json number --jq length"; strings.Join(ran, " ") != want {
+		t.Errorf("gh %q, want %q", ran, want)
 	}
 }
 
