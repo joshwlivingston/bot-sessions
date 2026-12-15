@@ -73,6 +73,40 @@ func TestProcessesIn(t *testing.T) {
 	}
 }
 
+func TestProcessTableNamesHost(t *testing.T) {
+	base := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
+	table := processTable{
+		entries: map[int]processEntry{
+			1:  {"WindowsTerminal.exe", 0},
+			10: {"cmd.exe", 1},
+			20: {"reused.exe", 0},
+			21: {"cmd.exe", 20},
+			31: {"cmd.exe", 30},
+			41: {"cmd.exe", 1},
+		},
+		created: func(pid int) (time.Time, bool) {
+			created := map[int]time.Time{1: base, 10: base.Add(time.Minute), 20: base.Add(2 * time.Minute), 21: base.Add(time.Minute), 31: base}
+			c, ok := created[pid]
+			return c, ok
+		},
+	}
+	tests := []struct {
+		name string
+		pid  int
+		want process
+	}{
+		{"running parent", 10, process{pid: 10, name: "cmd.exe", host: "WindowsTerminal.exe", started: base.Add(time.Minute)}},
+		{"parent created later", 21, process{pid: 21, name: "cmd.exe", started: base.Add(time.Minute)}},
+		{"ended parent", 31, process{pid: 31, name: "cmd.exe", started: base}},
+		{"unknown start time", 41, process{pid: 41, name: "cmd.exe"}},
+	}
+	for _, tt := range tests {
+		if got := table.process(tt.pid); got != tt.want {
+			t.Errorf("%s: process = %+v, want %+v", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestIdleShell(t *testing.T) {
 	base := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
 	// tree lists each process as its PID, parent and name. A process
