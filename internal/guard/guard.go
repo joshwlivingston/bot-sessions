@@ -161,15 +161,25 @@ func unshown(drafts []draft, chat string) (missing string, unread bool) {
 // the CommonMark fence rules. A fence may sit indented under a list item, so
 // any indent of spaces opens one, and each content line loses up to as many
 // leading spaces as its opening fence had. A fence left open runs to the end
-// of markdown.
+// of markdown. An HTML comment that starts a line runs through the line that
+// holds -->, and chat hides it, so a fence inside it counts as none.
 func codeBlocks(markdown string) []string {
 	var blocks []string
 	var content []string
 	var fence string // the opening fence's characters, or "" outside a block
 	indent := 0
+	comment := false
 	for _, line := range strings.Split(markdown, "\n") {
 		trimmed := strings.TrimLeft(line, " ")
+		if comment {
+			comment = !strings.Contains(line, "-->")
+			continue
+		}
 		if fence == "" {
+			if strings.HasPrefix(trimmed, "<!--") {
+				comment = !strings.Contains(trimmed[len("<!--"):], "-->")
+				continue
+			}
 			if f := openingFence(trimmed); f != "" {
 				fence, indent, content = f, len(line)-len(trimmed), nil
 			}

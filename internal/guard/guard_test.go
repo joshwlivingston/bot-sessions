@@ -1087,6 +1087,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		{"body in a longer fence", fenced, "Fix the guard\n\n````\nRun:\n```\nmake\n```\n````"},
 		{"body in a tilde fence", fenced, "Fix the guard\n\n~~~markdown\nRun:\n```\nmake\n```\n~~~"},
 		{"body in a list item", fenced, "- Title: Fix the guard\n- Body:\n\n    ````\n    Run:\n    ```\n    make\n    ```\n    ````"},
+		{"body after an HTML comment", fenced, "Fix the guard\n\n<!--\nnote\n-->\n\n````\nRun:\n```\nmake\n```\n````"},
 		{"body with a line of mixed fence characters", "Run:\n``` ``\nmake", "Fix the guard\n\n```\nRun:\n``` ``\nmake\n```"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1098,6 +1099,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	for _, tc := range []struct{ name, chat string }{
 		{"body as prose", "Title: Fix the guard\n\nLine one.\n\nLine two."},
 		{"body split across fences", "Fix the guard\n\n```\nLine one.\n```\n\n```\nLine two.\n```"},
+		{"body in a fence inside an HTML comment", "Fix the guard\n\n<!--\n```\nLine one.\n\nLine two.\n```\n-->"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F crlf.md`, chatTranscript(t, tc.chat))
