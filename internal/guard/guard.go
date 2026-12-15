@@ -884,14 +884,18 @@ func apiPath(endpoint string) (host, path string) {
 }
 
 // graphqlEndpoint reports whether a gh api endpoint is GitHub's GraphQL
-// endpoint: graphql, or a full URL to github.com's or a GitHub Enterprise
-// host's GraphQL endpoint.
+// endpoint: graphql, /graphql, or a full URL to github.com's or a GitHub
+// Enterprise host's GraphQL endpoint. gh sends /graphql as a REST POST to the
+// API root, and GitHub runs its query field as GraphQL.
 func graphqlEndpoint(endpoint string) bool {
 	if endpoint == "graphql" {
 		return true
 	}
 	host, path := apiPath(endpoint)
-	return host != "" && (path == "/graphql" || path == "/api/graphql")
+	if host == "" {
+		return strings.TrimPrefix(path, "/") == "graphql"
+	}
+	return path == "/graphql" || path == "/api/graphql"
 }
 
 // mayWrite guesses whether text that guard can't parse writes to GitHub,
