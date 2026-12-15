@@ -604,14 +604,66 @@ func TestEndNamesBlockingSession(t *testing.T) {
 	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
 	recorded, _ := startHelper(t, "sleep")
 	setWrapper(t, wt, recorded, time.Now())
-	_, child := startWrapper(t, wt, 14, "plan")
+	_, child := startWrapper(t, wt, 15, "plan")
 
 	code, _, stderr := runEndCode(t, "14")
-	want := fmt.Sprintf("bot-sessions end: %s stays, because other programs work in it: %s (process %d), the plan session for #14; run bot-sessions -C %s end 14 to stop the session, then run the command again\n", wt, filepath.Base(os.Args[0]), child, shellQuote(root))
+	want := fmt.Sprintf("bot-sessions end: %s stays, because other programs work in it: %s (process %d), the plan session for #15; run bot-sessions -C %s end 15 to stop the session, then run the command again\n", wt, filepath.Base(os.Args[0]), child, shellQuote(root))
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	if !runner.Alive(recorded, time.Time{}) {
 		t.Error("the recorded session was ended")
+	}
+}
+
+func TestEndStopsSecondSessionForIssue(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	recorded, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, recorded, time.Now())
+	wrapper, child := startWrapper(t, wt, 14, "build")
+
+	code, stdout, stderr := runEndCode(t, "14")
+	if code != 0 || !strings.Contains(stdout, "removed "+wt) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and removed %s", code, stdout, stderr, wt)
+	}
+	for _, pid := range []int{recorded, wrapper, child} {
+		if runner.Alive(pid, time.Time{}) {
+			t.Errorf("process %d still runs", pid)
+		}
+	}
+}
+
+func TestSessionFreshNamesBlockingSession(t *testing.T) {
+	wt := startedSession(t)
+	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
+	base := strings.TrimSpace(mustGit(t, wt, "rev-parse", "origin/main"))
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	setStdin(t, "")
+	again := "bot-sessions -C " + shellQuote(root) + " start --mode plan 14"
+	for _, tt := range []struct {
+		issue int
+		then  string
+	}{
+		{14, again},
+		{15, fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(wt), again)},
+	} {
+		_, child := startWrapper(t, wt, tt.issue, "plan")
+		t.Chdir(wt)
+		t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
+		var stdout, errOut strings.Builder
+		code := run([]string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", base, "--", os.Args[0]}, &stdout, &errOut)
+		stderr := errOut.String()
+		want := fmt.Sprintf("bot-sessions session: %s stays, because other programs work in it: %s (process %d), the plan session for #%d; run bot-sessions -C %s end %d to stop the session, then run %s\n", wt, filepath.Base(os.Args[0]), child, tt.issue, shellQuote(root), tt.issue, tt.then)
+		if code != 0 || stderr != want {
+			t.Errorf("#%d: exit code = %d, stderr = %q, want 0 and %q", tt.issue, code, stderr, want)
+		}
+		if p, err := os.FindProcess(child); err == nil {
+			p.Kill()
+		}
 	}
 }

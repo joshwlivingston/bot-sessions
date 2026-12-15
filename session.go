@@ -301,8 +301,9 @@ func startOver(root string, n int, mode, worktree, base string, stdout io.Writer
 	}
 	if others := otherProcesses(sessionRecord{Worktree: worktree}); len(others) > 0 {
 		then := removeAgain
-		// bot-sessions end removes the worktree after it stops the session.
-		if len(sessionIssues(others)) > 0 {
+		// bot-sessions end n removes the worktree after it stops the
+		// session.
+		if slices.Equal(sessionIssues(others), []int{n}) {
 			then = again
 		}
 		return fmt.Errorf("%s stays, because other programs work in it: %s; %s, then run %s", worktree, describeProcesses(others), stopHint(root, others), then)

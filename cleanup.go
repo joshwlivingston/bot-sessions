@@ -31,7 +31,8 @@ func newConfirm(r io.Reader, w io.Writer) func(string) bool {
 }
 
 // closeSession ends a recorded session and removes its worktree. With kill,
-// it first ends the session's wrapper and Claude Code, which closes the tab.
+// it first ends the session's wrapper and Claude Code, which closes the tab,
+// and every other session for the record's issue in the worktree.
 // It asks before removing a worktree that holds uncommitted or unpushed
 // work. It returns false when the worktree stays. It leaves alone a session
 // that another running process is closing.
@@ -81,13 +82,13 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 	// A review's processes work in the worktree until it finishes. Without
 	// another process in the worktree, the unsaved-work question comes
 	// before any wait. Idle shells end before the removal.
-	if exists && len(blocking(rec)) > 0 {
+	if exists && len(blocking(rec, kill)) > 0 {
 		if err := awaitReviews(root, rec.Worktree, stdout); err != nil {
 			release(rec.Worktree)
 			return false, err
 		}
 		// A program found now leaves the session running.
-		if err := checkUnused(root, rec, blocking(rec)); err != nil {
+		if err := checkUnused(root, rec, blocking(rec, kill)); err != nil {
 			return false, err
 		}
 	}
@@ -105,14 +106,20 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		approved = true
 		return true, nil
 	}
-	if kill && rec.WrapperPID > 0 {
+	if kill && (rec.WrapperPID > 0 || len(issueSessions(rec)) > 0) {
 		// Asking first leaves the session running when the answer is no.
 		if exists {
 			if ok, err := proceed(); !ok {
 				return false, err
 			}
 		}
-		if err := endSession(rec); err != nil {
+		if rec.WrapperPID > 0 {
+			if err := endSession(rec); err != nil {
+				return false, err
+			}
+		}
+		if err := endIssueSessions(rec); err != nil {
+			release(rec.Worktree)
 			return false, err
 		}
 	}
@@ -214,11 +221,17 @@ func removeLeftover(root string, rec sessionRecord, kill bool, stdout io.Writer)
 		}
 		return false, fmt.Errorf("%s has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand", rec.Worktree)
 	}
-	if err := checkUnused(root, rec, blocking(rec)); err != nil {
+	if err := checkUnused(root, rec, blocking(rec, kill)); err != nil {
 		return false, err
 	}
 	if kill && rec.WrapperPID > 0 {
 		if err := endSession(rec); err != nil {
+			release(rec.Worktree)
+			return false, err
+		}
+	}
+	if kill {
+		if err := endIssueSessions(rec); err != nil {
 			release(rec.Worktree)
 			return false, err
 		}
@@ -274,9 +287,44 @@ func (s sessionProcess) describe() string {
 }
 
 // blocking lists the processes that keep rec's worktree from being removed.
-// Closing the session ends the idle shells, so they leave them out.
-func blocking(rec sessionRecord) []process {
-	return slices.DeleteFunc(otherProcesses(rec), func(p process) bool { return p.idle })
+// Closing the session ends the idle shells, so they leave them out. With
+// kill, closing the session also ends the other sessions for its issue.
+func blocking(rec sessionRecord, kill bool) []process {
+	return slices.DeleteFunc(otherProcesses(rec), func(p process) bool {
+		return p.idle || kill && sameIssue(rec, p)
+	})
+}
+
+// sameIssue reports whether p belongs to a session for rec's issue other
+// than rec's own. The error that such a session causes names bot-sessions
+// end with rec's issue, so end stops it with rec's session.
+func sameIssue(rec sessionRecord, p process) bool {
+	return rec.Issue > 0 && p.session.wrapper != 0 && p.session.mode != "draft" && p.session.issue == rec.Issue
+}
+
+// issueSessions lists the processes in rec's worktree that belong to
+// another session for rec's issue.
+func issueSessions(rec sessionRecord) []process {
+	return slices.DeleteFunc(otherProcesses(rec), func(p process) bool { return !sameIssue(rec, p) })
+}
+
+// endIssueSessions ends each other session for rec's issue that works in
+// rec's worktree, as endSession ends a recorded one.
+func endIssueSessions(rec sessionRecord) error {
+	ended := map[int]bool{}
+	var errs []error
+	for _, p := range issueSessions(rec) {
+		if ended[p.session.wrapper] {
+			continue
+		}
+		ended[p.session.wrapper] = true
+		s := sessionRecord{WrapperPID: p.session.wrapper, Started: now()}
+		if p.pid != p.session.wrapper {
+			s.ClaudePID = p.pid
+		}
+		errs = append(errs, endSession(s))
+	}
+	return errors.Join(errs...)
 }
 
 // startedLayout writes a start time as the Windows task bar's clock does.
