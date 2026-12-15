@@ -104,6 +104,9 @@ type draftText struct {
 	// known is false when guard can't read the text, such as a variable,
 	// unknown standard input or a missing file.
 	known bool
+	// source names where an unknown text comes from when the shell isn't the
+	// cause, such as gh pr create --fill.
+	source string
 }
 
 // unshown describes each draft whose title or body chat lacks, or returns
@@ -113,6 +116,9 @@ func unshown(drafts []draft, chat string) (missing string, unread bool) {
 	chat = strings.ReplaceAll(chat, "\r\n", "\n")
 	check := func(label string, texts []draftText) string {
 		for _, t := range texts {
+			if !t.known && t.source != "" {
+				return label + ", which " + t.source
+			}
 			if !t.known {
 				unread = true
 				return label + ", which guard can't read"
@@ -1327,12 +1333,32 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 		}
 		if sub == "pr create" {
 			add("Head", flagValues(rest, "--head", "-H")...)
+			if slices.ContainsFunc(rest, isFillFlag) {
+				// gh writes each text that the command leaves out from the
+				// commits, so the chat can't have shown it.
+				filled := draftText{source: "gh pr create --fill writes from the commits; pass it with --title or --body-file instead"}
+				if len(titles) == 0 {
+					add("Title", "(written from the commits)")
+					titles = append(titles, filled)
+				}
+				if len(bodies) == 0 {
+					add("Body", "(written from the commits)")
+					bodies = append(bodies, filled)
+				}
+			}
 		}
 	}
 	if slices.Contains(draftWrites, sub) && len(titles)+len(bodies) > 0 {
 		d = &draft{action: action, repo: repo, titles: titles, bodies: bodies}
 	}
 	return p.String(), d
+}
+
+// isFillFlag reports whether a gh pr create word is --fill, -f,
+// --fill-first or --fill-verbose.
+func isFillFlag(w string) bool {
+	name, _, _ := strings.Cut(w, "=")
+	return name == "-f" || name == "--fill" || name == "--fill-first" || name == "--fill-verbose"
 }
 
 // argWarnings adds a Warning line when the shell expands one of c's words

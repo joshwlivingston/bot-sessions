@@ -998,6 +998,22 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct{ command, missing string }{
+		{"gh pr create --repo o/r --fill", "Missing: title, which gh pr create --fill writes from the commits; pass it with --title or --body-file instead; body, which gh pr create --fill writes from the commits; pass it with --title or --body-file instead"},
+		{`gh pr create --repo o/r -t "Fix the guard" --fill-first`, "Missing: body, which gh pr create --fill writes from the commits; pass it with --title or --body-file instead"},
+	} {
+		t.Run("fill "+tc.command, func(t *testing.T) {
+			_, stdout, _ := decide(t, "PreToolUse", tc.command, shown)
+			reason := denyReason(t, stdout)
+			if !strings.HasSuffix(reason, tc.missing) || strings.Contains(reason, denyUnread) {
+				t.Errorf("reason = %q, want it to end with %q", reason, tc.missing)
+			}
+		})
+	}
+	t.Run("fill with title and body", func(t *testing.T) {
+		_, stdout, _ := decide(t, "PreToolUse", `gh pr create --repo o/r -f -t "Fix the guard" -b "Body text."`, shown)
+		askReason(t, stdout)
+	})
 	t.Run("PowerShell double quote", func(t *testing.T) {
 		command := `gh issue comment 1 --repo o/r --body 'Use "approve" here.'`
 		_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, chatTranscript(t, `Use "approve" here.`)))
