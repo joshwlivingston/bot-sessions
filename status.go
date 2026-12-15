@@ -149,7 +149,7 @@ func missingIssues(items []*item, numbers []int) []int {
 }
 
 // reportMissing prints a line for each number missing from the open issues,
-// and reports whether every number is one.
+// and reports whether every number is an open issue.
 func reportMissing(stderr io.Writer, items []*item, numbers []int) bool {
 	missing := missingIssues(items, numbers)
 	for _, n := range missing {

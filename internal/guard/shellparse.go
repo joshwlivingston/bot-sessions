@@ -274,7 +274,7 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 			p.expanded = true
 		}
 		if p.pos == wordStart {
-			// A character that every rule passes over, such as a stray ).
+			// A character that every rule leaves unconsumed, such as a stray ).
 			p.pos++
 			continue
 		}
