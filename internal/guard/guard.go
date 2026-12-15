@@ -161,11 +161,10 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, creates b
 			continue
 		}
 		dir := g.dir(g.scopeOf(c))
-		args, repo, ghAt := ghArgs(c.words)
-		isGh := ghAt >= 0
+		args, repo, isGh := ghArgs(c.words)
 		argsAt := len(c.words) - len(args)
 		if isGh && !isReadOnly(args, func() bool { return c.changesFrom(argsAt + 1) }) {
-			parts = append(parts, g.ghPrompt(c, ghAt, args, repo, dir))
+			parts = append(parts, g.ghPrompt(c, args, repo, dir))
 			creates = creates || createsIssue(args)
 		}
 		if call, ok := botSessionsIssueArgs(c, dir, !powershell); ok {
@@ -709,8 +708,8 @@ func isProgram(word, name string) bool {
 // xargs and the PowerShell & operator can't hide it. It returns the
 // arguments after the -R and --repo flags that precede the subcommand, and
 // the repository that the last -R or --repo flag before -- names, or else a
-// GH_REPO assignment before gh. at is gh's index in words, or -1 without gh.
-func ghArgs(words []string) (args []string, repo string, at int) {
+// GH_REPO assignment before gh.
+func ghArgs(words []string) (args []string, repo string, ok bool) {
 	for i, w := range words {
 		if v, found := strings.CutPrefix(w, "GH_REPO="); found {
 			repo = v
@@ -749,9 +748,9 @@ func ghArgs(words []string) (args []string, repo string, at int) {
 				j += n - 1
 			}
 		}
-		return args, repo, i
+		return args, repo, true
 	}
-	return nil, "", -1
+	return nil, "", false
 }
 
 // repoFlag reads a -R or --repo flag at the start of args. It returns the
@@ -1141,8 +1140,7 @@ func positionals(args []string, boolFlags ...string) []string {
 // ghPrompt describes one gh write: the action, the repository and the
 // number, then the title, labels and full text that it sends. Claude Code
 // shows the raw command under the prompt, so the prompt leaves it out.
-// ghAt is gh's index in c.words.
-func (g *lineGuard) ghPrompt(c shellCommand, ghAt int, args []string, repo, dir string) string {
+func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) string {
 	p := &promptLines{}
 	add, addText := p.add, p.addText
 	action := "gh"
