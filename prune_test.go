@@ -191,7 +191,7 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 
 	setStdin(t, "\n")
 	code, stdout, stderr := runPruneCode(t)
-	if want := question + "kept " + wt + "\n"; code != 0 || stdout != want {
+	if want := question + "kept " + wt + ", which has uncommitted changes and 1 unpushed commit\n"; code != 0 || stdout != want {
 		t.Errorf("no: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 	if _, err := os.Stat(filepath.Join(wt, "notes.txt")); err != nil {

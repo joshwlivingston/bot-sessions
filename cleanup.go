@@ -98,7 +98,7 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			return err == nil, err
 		}
 		if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", rec.Worktree, work)) {
-			fmt.Fprintf(stdout, "kept %s\n", rec.Worktree)
+			fmt.Fprintf(stdout, "kept %s, which has %s\n", rec.Worktree, work)
 			return false, release(rec.Worktree)
 		}
 		approved = true
