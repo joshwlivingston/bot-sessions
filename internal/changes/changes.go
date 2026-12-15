@@ -2,7 +2,9 @@
 package changes
 
 import (
+	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"strings"
 
@@ -19,6 +21,10 @@ var prSuffix = regexp.MustCompile(`\(#(\d+)\)$`)
 func Since(dir, sha string, results map[string]string) (string, error) {
 	out, err := git.Output(dir, "log", "--first-parent", "--format=%H %h %s", sha)
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return "", fmt.Errorf("git log --first-parent %s: %w: %s", sha, err, strings.TrimSpace(string(exit.Stderr)))
+		}
 		return "", fmt.Errorf("git log --first-parent %s: %w", sha, err)
 	}
 	var commits, prs []string

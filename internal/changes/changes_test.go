@@ -69,7 +69,7 @@ func TestSinceUnknownCommit(t *testing.T) {
 	dir, gitRun := gitRepo(t)
 	commit(gitRun, "feat: first")
 	_, err := Since(dir, "0000000000000000000000000000000000000000", nil)
-	if err == nil || !strings.HasPrefix(err.Error(), "git log --first-parent 0000000000000000000000000000000000000000: ") {
-		t.Errorf("Since on an unknown commit = %v, want a git log error", err)
+	if err == nil || !strings.HasPrefix(err.Error(), "git log --first-parent 0000000000000000000000000000000000000000: ") || !strings.Contains(err.Error(), "fatal: ") {
+		t.Errorf("Since on an unknown commit = %v, want a git log error with git's message", err)
 	}
 }
