@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1247,36 +1248,82 @@ var (
 // subscription keywords outside its comments and strings. A document whose
 // string never ends fails the check.
 func graphqlReadOnly(doc string) bool {
-	var code strings.Builder
-	for len(doc) > 0 {
-		var end int
-		switch {
-		case doc[0] == '#':
-			end = strings.IndexAny(doc, "\r\n")
-			if end < 0 {
-				end = len(doc)
-			}
-		case strings.HasPrefix(doc, `"""`):
-			end = blockStringEnd(doc)
-		case doc[0] == '"':
-			end = stringEnd(doc)
-		default:
-			code.WriteByte(doc[0])
-			doc = doc[1:]
-			continue
-		}
-		if end < 0 {
-			return false
-		}
-		code.WriteByte(' ')
-		doc = doc[end:]
+	tokens, ok := graphqlTokens(doc)
+	if !ok {
+		return false
 	}
-	for _, name := range graphqlName.FindAllString(code.String(), -1) {
-		if strings.EqualFold(name, "mutation") || strings.EqualFold(name, "subscription") {
+	for _, t := range tokens {
+		if t.kind == graphqlNameToken && (strings.EqualFold(t.text, "mutation") || strings.EqualFold(t.text, "subscription")) {
 			return false
 		}
 	}
 	return true
+}
+
+// graphqlToken is a name, a string with its quotes, or one other
+// character of a GraphQL document.
+type graphqlToken struct {
+	kind int
+	text string
+}
+
+const (
+	graphqlNameToken = iota + 1
+	graphqlStringToken
+	graphqlPunctToken
+)
+
+// graphqlTokens splits a GraphQL document into tokens, without its
+// comments, spaces and commas. A $ and the variable's name after it are two
+// tokens. ok is false when a string never ends.
+func graphqlTokens(doc string) (tokens []graphqlToken, ok bool) {
+	for len(doc) > 0 {
+		end, kind := 1, graphqlPunctToken
+		switch {
+		case doc[0] == '#':
+			end, kind = strings.IndexAny(doc, "\r\n"), 0
+			if end < 0 {
+				end = len(doc)
+			}
+		case strings.HasPrefix(doc, `"""`):
+			end, kind = blockStringEnd(doc), graphqlStringToken
+		case doc[0] == '"':
+			end, kind = stringEnd(doc), graphqlStringToken
+		case strings.IndexByte(" \t\r\n,", doc[0]) >= 0:
+			kind = 0
+		default:
+			if m := graphqlName.FindStringIndex(doc); m != nil {
+				end, kind = m[1], graphqlNameToken
+			}
+		}
+		if end < 0 {
+			return nil, false
+		}
+		if kind != 0 {
+			tokens = append(tokens, graphqlToken{kind: kind, text: doc[:end]})
+		}
+		doc = doc[end:]
+	}
+	return tokens, true
+}
+
+// graphqlVars finds the variables that a GraphQL document passes to a
+// free-text argument, such as b in body: $b, and maps each one to the
+// argument's textKind. A string argument written in the document needs no
+// entry, because the whole document counts as a body.
+func graphqlVars(doc string) map[string]string {
+	tokens, _ := graphqlTokens(doc)
+	vars := map[string]string{}
+	for i := 0; i+3 < len(tokens); i++ {
+		name, colon, dollar, v := tokens[i], tokens[i+1], tokens[i+2], tokens[i+3]
+		if name.kind != graphqlNameToken || colon.text != ":" || dollar.text != "$" || v.kind != graphqlNameToken {
+			continue
+		}
+		if kind := textKind(name.text); kind != "" {
+			vars[v.text] = kind
+		}
+	}
+	return vars
 }
 
 // blockStringEnd is the """ string's length at the start of doc, or -1
@@ -1309,7 +1356,7 @@ func stringEnd(doc string) int {
 	return -1
 }
 
-var graphqlName = regexp.MustCompile(`[_A-Za-z][_0-9A-Za-z]*`)
+var graphqlName = regexp.MustCompile(`^[_A-Za-z][_0-9A-Za-z]*`)
 
 // apiField is one -f, -F, --field or --raw-field value, or the --input
 // file. typed is set for -F and --field, which read @file values from a
@@ -1360,21 +1407,48 @@ func apiFlags(args []string, expands []bool) (method string, fields []apiField, 
 	return method, fields, input
 }
 
+// textNames lists the gh api field and JSON key names whose values GitHub
+// stores as prose, in lower case without underscores, by textKind.
+var textNames = map[string]string{
+	"title": "title", "subject": "title", "committitle": "title", "commitheadline": "title", "headline": "title",
+	"body": "body", "message": "body", "description": "body", "notes": "body", "commitmessage": "body", "commitbody": "body",
+}
+
+// textKind is title or body when a gh api field or JSON key names free
+// text, and "" otherwise. A nested key counts by its last segment, so
+// comments[][body] counts as body.
+func textKind(key string) string {
+	if i := strings.LastIndex(key, "["); i >= 0 {
+		key = strings.TrimSuffix(key[i+1:], "]")
+	}
+	return textNames[strings.ReplaceAll(strings.ToLower(key), "_", "")]
+}
+
 // apiTexts collects the titles and bodies that a gh api write sends. fields
 // hold the field values with each @file already read. A field counts when
-// its key is title or body, or ends in [title] or [body]. A graphql call's
-// query counts as a body. input is the --input file's text, which guard
-// decodes as JSON when it can, and otherwise counts whole as a body.
-func apiTexts(endpoint string, fields []apiField, input *draftText) (titles, bodies []draftText) {
+// textKind names its key, or when vars, the GraphQL variables that a
+// free-text argument takes, holds it. A graphql call's query counts as a
+// body. input is the --input file's text, which guard decodes as JSON when
+// it can, and otherwise counts whole as a body.
+func apiTexts(endpoint string, fields []apiField, input *draftText, vars map[string]string) (titles, bodies []draftText) {
 	graphql := endpoint == "graphql"
+	add := func(kind string, t draftText) {
+		switch kind {
+		case "title":
+			titles = append(titles, t)
+		case "body":
+			bodies = append(bodies, t)
+		}
+	}
 	for _, f := range fields {
 		k, v, _ := strings.Cut(f.value, "=")
-		switch {
-		case k == "title" || strings.HasSuffix(k, "[title]"):
-			titles = append(titles, draftText{text: v, known: f.known})
-		case k == "body" || strings.HasSuffix(k, "[body]") || graphql && k == "query":
-			bodies = append(bodies, draftText{text: v, known: f.known})
+		kind := textKind(k)
+		if graphql && k == "query" {
+			kind = "body"
+		} else if graphql && vars[k] != "" {
+			kind = vars[k]
 		}
+		add(kind, draftText{text: v, known: f.known})
 	}
 	if input == nil {
 		return titles, bodies
@@ -1383,27 +1457,39 @@ func apiTexts(endpoint string, fields []apiField, input *draftText) (titles, bod
 	if !input.known || json.Unmarshal([]byte(input.text), &doc) != nil {
 		return titles, append(bodies, *input)
 	}
-	var walk func(key string, v any)
-	walk = func(key string, v any) {
+	// walk adds each string under a free-text key. kind, when set, is the
+	// free-text kind of every string under v.
+	var walk func(key, kind string, v any)
+	walk = func(key, kind string, v any) {
 		switch v := v.(type) {
 		case map[string]any:
 			for k, e := range v {
-				walk(k, e)
+				walk(k, kind, e)
 			}
 		case []any:
 			for _, e := range v {
-				walk(key, e)
+				walk(key, kind, e)
 			}
 		case string:
 			switch {
-			case key == "title":
-				titles = append(titles, draftText{text: v, known: true})
-			case key == "body" || graphql && key == "query":
-				bodies = append(bodies, draftText{text: v, known: true})
+			case kind != "":
+				add(kind, draftText{text: v, known: true})
+			case graphql && key == "query":
+				add("body", draftText{text: v, known: true})
+			default:
+				add(textKind(key), draftText{text: v, known: true})
 			}
 		}
 	}
-	walk("", doc)
+	walk("", "", doc)
+	if req, ok := doc.(map[string]any); ok && graphql {
+		variables, _ := req["variables"].(map[string]any)
+		for name, kind := range vars {
+			if v, ok := variables[name]; ok {
+				walk(name, kind, v)
+			}
+		}
+	}
 	return titles, bodies
 }
 
@@ -1468,8 +1554,7 @@ func positionals(args []string, boolFlags ...string) []string {
 // ghPrompt describes one gh write: the action, the repository and the
 // number, then the title, labels and full text that it sends. Claude Code
 // shows the raw command under the prompt, so the prompt leaves it out. d is
-// the write's draft when the write is one of draftWrites and sends a title
-// or a body.
+// the write's draft when the write sends a title or a body.
 func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (text string, d *draft) {
 	p := &promptLines{}
 	add, addText := p.add, p.addText
@@ -1518,80 +1603,238 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 			addText("Input ("+input.value+")", text)
 			in = &draftText{text: text, known: known && input.known}
 		}
-		titles, bodies = apiTexts(strings.Join(endpoint[:min(1, len(endpoint))], ""), read, in)
-		if len(titles)+len(bodies) > 0 {
-			d = &draft{action: action, repo: repo, titles: titles, bodies: bodies}
+		vars := map[string]string{}
+		for _, f := range read {
+			if q, ok := strings.CutPrefix(f.value, "query="); ok {
+				maps.Copy(vars, graphqlVars(q))
+			}
 		}
+		var req struct{ Query string }
+		if in != nil && json.Unmarshal([]byte(in.text), &req) == nil {
+			maps.Copy(vars, graphqlVars(req.Query))
+		}
+		titles, bodies = apiTexts(strings.Join(endpoint[:min(1, len(endpoint))], ""), read, in, vars)
 	case sub == "label create" || sub == "label edit":
 		add("Name", positionals(rest, "--force", "-f")...)
-		add("Description", flagValues(rest, "--description", "-d")...)
+		var texts []flagText
+		titles, texts = g.ghTexts(c, sub, rest, restExpands, dir)
+		showTexts(p, texts)
+		bodies = draftTexts(texts)
 		add("Color", flagValues(rest, "--color", "-c")...)
 	default:
-		titleFlags := []string{"--title", "-t"}
-		bodyFlags := []string{"--body", "-b"}
-		fileFlags := []string{"--body-file", "-F"}
-		switch sub {
-		case "issue close", "issue reopen", "pr close", "pr reopen":
-			titleFlags, bodyFlags, fileFlags = nil, []string{"--comment", "-c"}, nil
-		case "pr merge":
-			titleFlags = []string{"--subject", "-t"}
-		case "release create", "release edit":
-			bodyFlags, fileFlags = []string{"--notes", "-n"}, []string{"--notes-file", "-F"}
-		case "project item-create", "project item-edit":
-			// -t is --template in gh project.
-			titleFlags, bodyFlags, fileFlags = []string{"--title"}, []string{"--body"}, nil
+		titleTexts, bodyTexts := g.ghTexts(c, sub, rest, restExpands, dir)
+		for _, t := range titleTexts {
+			add("Title", t.text)
 		}
-		add("Title", flagValues(rest, titleFlags...)...)
-		titles = flagTexts(rest, restExpands, titleFlags...)
+		titles = titleTexts
 		if labels := flagValues(rest, "--label", "-l", "--add-label"); len(labels) > 0 {
 			add("Labels", strings.Join(labels, ", "))
 		}
 		if labels := flagValues(rest, "--remove-label"); len(labels) > 0 {
 			add("Labels removed", strings.Join(labels, ", "))
 		}
-		for _, b := range flagTexts(rest, restExpands, bodyFlags...) {
-			addText("Body", b.text)
-			bodies = append(bodies, b)
-		}
-		for _, f := range flagTexts(rest, restExpands, fileFlags...) {
-			text, known := g.fileBody(c, f.text, dir)
-			addText("Body (from "+f.text+")", text)
-			bodies = append(bodies, draftText{text: text, known: known && f.known})
-		}
-		if sub == "release create" {
-			for _, w := range rest {
-				name, _, _ := strings.Cut(w, "=")
-				if name == "--generate-notes" || name == "--notes-from-tag" {
-					// gh writes these notes itself, so the chat can't have
-					// shown them.
-					add("Body", "(written by gh "+name+")")
-					bodies = append(bodies, draftText{source: "gh release create " + name + " writes; pass the notes with --notes-file instead"})
-				}
-			}
-		}
+		showTexts(p, bodyTexts)
+		bodies = draftTexts(bodyTexts)
 		if sub == "pr create" || sub == "pr edit" {
 			add("Base", flagValues(rest, "--base", "-B")...)
 		}
 		if sub == "pr create" {
 			add("Head", flagValues(rest, "--head", "-H")...)
-			if slices.ContainsFunc(rest, isFillFlag) {
-				// gh writes each text that the command leaves out from the
-				// commits, so the chat can't have shown it.
-				if len(titles) == 0 {
-					add("Title", "(written from the commits)")
-					titles = append(titles, draftText{source: "gh pr create --fill writes from the commits; pass the title with --title instead"})
-				}
-				if len(bodies) == 0 {
-					add("Body", "(written from the commits)")
-					bodies = append(bodies, draftText{source: "gh pr create --fill writes from the commits; pass the body with --body-file instead"})
-				}
-			}
 		}
 	}
-	if slices.Contains(draftWrites, sub) && len(titles)+len(bodies) > 0 {
+	if len(titles)+len(bodies) > 0 && !slices.Contains(valueCommands, sub) {
 		d = &draft{action: action, repo: repo, titles: titles, bodies: bodies}
 	}
 	return p.String(), d
+}
+
+// titleFlags and bodyFlags list the long gh flags whose values GitHub
+// stores as prose. Every gh command reads them the same way. A -file
+// flag's text is the file's.
+var (
+	titleFlags = []string{"--title", "--subject"}
+	bodyFlags  = []string{"--body", "--body-file", "--comment", "--notes", "--notes-file", "--description", "--desc"}
+)
+
+// shortTextFlags maps each gh command to its short flags that send free
+// text, and each short flag to its long flag. The map is per command,
+// because gh reuses short flags: -b is --base in gh issue develop, -F is
+// --field in gh workflow run, -d is --draft in gh pr create, and -t is
+// --template in gh project item-create.
+var shortTextFlags = map[string]map[string]string{
+	"issue create":   titleBodyShort,
+	"issue new":      titleBodyShort,
+	"issue edit":     titleBodyShort,
+	"pr create":      titleBodyShort,
+	"pr new":         titleBodyShort,
+	"pr edit":        titleBodyShort,
+	"issue comment":  bodyShort,
+	"pr comment":     bodyShort,
+	"pr review":      bodyShort,
+	"issue close":    {"-c": "--comment"},
+	"issue reopen":   {"-c": "--comment"},
+	"pr close":       {"-c": "--comment"},
+	"pr reopen":      {"-c": "--comment"},
+	"pr merge":       {"-t": "--subject", "-b": "--body", "-F": "--body-file"},
+	"release create": releaseShort,
+	"release edit":   releaseShort,
+	"gist create":    {"-d": "--desc"},
+	"gist edit":      {"-d": "--desc"},
+	"repo create":    {"-d": "--description"},
+	"repo edit":      {"-d": "--description"},
+	"label create":   {"-d": "--description"},
+	"label edit":     {"-d": "--description"},
+	"secret set":     {"-b": "--body"},
+	"variable set":   {"-b": "--body"},
+	"ssh-key add":    {"-t": "--title"},
+	"gpg-key add":    {"-t": "--title"},
+	// gh repo deploy-key add has three words, and sub holds the first two.
+	"repo deploy-key": {"-t": "--title"},
+}
+
+var (
+	titleBodyShort = map[string]string{"-t": "--title", "-b": "--body", "-F": "--body-file"}
+	bodyShort      = map[string]string{"-b": "--body", "-F": "--body-file"}
+	releaseShort   = map[string]string{"-t": "--title", "-n": "--notes", "-F": "--notes-file"}
+)
+
+// valueCommands send a secret's or a variable's value with --body. The
+// value isn't prose, so the chat needn't show it, and the prompt shows it.
+var valueCommands = []string{"secret set", "variable set"}
+
+// flagText is a body that a gh flag sends, with the heading that the
+// prompt shows it under.
+type flagText struct {
+	draftText
+	heading string
+}
+
+// ghTexts finds the titles and bodies in the arguments after gh sub, flag
+// by flag in the order of titleFlags and bodyFlags. expands holds whether
+// the shell expands each argument.
+func (g *lineGuard) ghTexts(c shellCommand, sub string, args []string, expands []bool, dir string) (titles []draftText, bodies []flagText) {
+	args, expands = ungroupFlags(args, expands, append(slices.Clone(ghBoolFlags[sub]), textCommandBools[sub]...))
+	names := func(long string) []string {
+		names := []string{long}
+		for short, l := range shortTextFlags[sub] {
+			if l == long {
+				names = append(names, short)
+			}
+		}
+		return names
+	}
+	for _, f := range titleFlags {
+		titles = append(titles, flagTexts(args, expands, names(f)...)...)
+	}
+	for _, f := range bodyFlags {
+		// gh pr review --comment takes no value.
+		if slices.Contains(ghBoolFlags[sub], f) {
+			continue
+		}
+		heading := "Body"
+		if f == "--description" || f == "--desc" {
+			heading = "Description"
+		}
+		for _, t := range flagTexts(args, expands, names(f)...) {
+			if !strings.HasSuffix(f, "-file") {
+				bodies = append(bodies, flagText{draftText: t, heading: heading})
+				continue
+			}
+			text, known := g.fileBody(c, t.text, dir)
+			bodies = append(bodies, flagText{draftText: draftText{text: text, known: known && t.known}, heading: heading + " (from " + t.text + ")"})
+		}
+	}
+	if sub == "release create" {
+		for _, w := range args {
+			name, _, _ := strings.Cut(w, "=")
+			if name == "--generate-notes" || name == "--notes-from-tag" {
+				// gh writes these notes itself, so the chat can't have
+				// shown them.
+				bodies = append(bodies, flagText{draftText: draftText{text: "(written by gh " + name + ")", source: "gh release create " + name + " writes; pass the notes with --notes-file instead"}, heading: "Body"})
+			}
+		}
+	}
+	if sub == "pr create" && slices.ContainsFunc(args, isFillFlag) {
+		// gh writes each text that the command leaves out from the commits,
+		// so the chat can't have shown it.
+		const fill = "(written from the commits)"
+		if len(titles) == 0 {
+			titles = append(titles, draftText{text: fill, source: "gh pr create --fill writes from the commits; pass the title with --title instead"})
+		}
+		if len(bodies) == 0 {
+			bodies = append(bodies, flagText{draftText: draftText{text: fill, source: "gh pr create --fill writes from the commits; pass the body with --body-file instead"}, heading: "Body"})
+		}
+	}
+	return titles, bodies
+}
+
+// textCommandBools lists the flags without a value of the gh commands with
+// text flags that ghBoolFlags leaves out. They stay out of ghBoolFlags,
+// which positionals uses to find an issue or PR number.
+var textCommandBools = map[string][]string{
+	"pr create":      prCreateBools,
+	"pr new":         prCreateBools,
+	"issue create":   {"-w", "--web", "-e", "--editor"},
+	"issue new":      {"-w", "--web", "-e", "--editor"},
+	"release create": {"-d", "--draft", "-p", "--prerelease", "--generate-notes", "--latest", "--verify-tag", "--notes-from-tag"},
+	"release edit":   {"--draft", "--prerelease", "--latest", "--verify-tag"},
+	"gist create":    {"-p", "--public", "-w", "--web"},
+}
+
+var prCreateBools = []string{"-d", "--draft", "-w", "--web", "-e", "--editor", "-f", "--fill", "--fill-first", "--fill-verbose", "--dry-run", "--no-maintainer-edit"}
+
+// ungroupFlags splits each word that groups short flags after a short flag
+// in bools, such as -st in gh pr merge, into one word per flag. pflag reads
+// the rest of the word after the last of bools as the next flag, with its
+// value glued on or in the next word. A flag's value, and each word after
+// --, stays whole.
+func ungroupFlags(args []string, expands []bool, bools []string) ([]string, []bool) {
+	var outArgs []string
+	var outExpands []bool
+	isValue := false
+	for i, a := range args {
+		if !isValue && a == "--" {
+			return append(outArgs, args[i:]...), append(outExpands, expands[i:]...)
+		}
+		words := []string{a}
+		if !isValue && len(a) > 2 && a[0] == '-' && a[1] != '-' && slices.Contains(bools, a[:2]) {
+			words = nil
+			rest := a[1:]
+			for rest != "" && slices.Contains(bools, "-"+rest[:1]) {
+				words = append(words, "-"+rest[:1])
+				rest = rest[1:]
+			}
+			if rest != "" {
+				words = append(words, "-"+rest)
+			}
+		}
+		for _, w := range words {
+			outArgs = append(outArgs, w)
+			outExpands = append(outExpands, expands[i])
+		}
+		isValue = !isValue && mayTakeValue(words[len(words)-1], bools)
+	}
+	return outArgs, outExpands
+}
+
+// showTexts adds each body to p under its heading. A description takes one
+// line.
+func showTexts(p *promptLines, texts []flagText) {
+	for _, t := range texts {
+		if t.heading == "Description" {
+			p.add(t.heading, t.text)
+			continue
+		}
+		p.addText(t.heading, t.text)
+	}
+}
+
+func draftTexts(texts []flagText) []draftText {
+	var out []draftText
+	for _, t := range texts {
+		out = append(out, t.draftText)
+	}
+	return out
 }
 
 // isFillFlag reports whether a gh pr create word is --fill, --fill-first,
@@ -1616,18 +1859,6 @@ func argWarnings(p *promptLines, c shellCommand, first int, effect string) {
 	if c.splitsFrom(first) {
 		p.add("Warning", "PowerShell splits an argument that holds a double quote, so the command may "+effect)
 	}
-}
-
-// draftWrites lists the gh writes whose title and body the chat must show
-// before they run: each gh write that sends the title or body of an issue, a
-// PR, a comment, a review, a merge commit, a release or a project's draft
-// issue. Settings,
-// such as a project's readme or a label's description, stay out. gh secret
-// set stays out, because its body is a secret.
-var draftWrites = []string{
-	"issue create", "issue new", "issue edit", "issue comment", "issue close", "issue reopen",
-	"pr create", "pr edit", "pr comment", "pr close", "pr reopen", "pr merge", "pr review",
-	"release create", "release edit", "project item-create", "project item-edit",
 }
 
 // promptLines builds a permission prompt's text, one labeled line at a
@@ -1976,14 +2207,8 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	return p.String()
 }
 
-// fileText is the text gh reads from file, or a line that says why the
-// prompt can't show it.
-func (g *lineGuard) fileText(c shellCommand, file, dir string) string {
-	text, _ := g.fileBody(c, file, dir)
-	return text
-}
-
-// fileBody is fileText, and known reports whether guard read the text.
+// fileBody is the text gh reads from file, or a line that says why the
+// prompt can't show it. known reports whether guard read the text.
 func (g *lineGuard) fileBody(c shellCommand, file, dir string) (text string, known bool) {
 	if file == "-" {
 		if c.hasStdin {
