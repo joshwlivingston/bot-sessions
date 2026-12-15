@@ -1336,14 +1336,13 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 			if slices.ContainsFunc(rest, isFillFlag) {
 				// gh writes each text that the command leaves out from the
 				// commits, so the chat can't have shown it.
-				filled := draftText{source: "gh pr create --fill writes from the commits; pass it with --title or --body-file instead"}
 				if len(titles) == 0 {
 					add("Title", "(written from the commits)")
-					titles = append(titles, filled)
+					titles = append(titles, draftText{source: "gh pr create --fill writes from the commits; pass the title with --title instead"})
 				}
 				if len(bodies) == 0 {
 					add("Body", "(written from the commits)")
-					bodies = append(bodies, filled)
+					bodies = append(bodies, draftText{source: "gh pr create --fill writes from the commits; pass the body with --body-file instead"})
 				}
 			}
 		}
@@ -1354,11 +1353,16 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 	return p.String(), d
 }
 
-// isFillFlag reports whether a gh pr create word is --fill, -f,
-// --fill-first or --fill-verbose.
+// isFillFlag reports whether a gh pr create word is --fill, --fill-first,
+// --fill-verbose or -f. pflag reads -f inside a group of short flags too,
+// after -d, -w or -e, which take no value.
 func isFillFlag(w string) bool {
 	name, _, _ := strings.Cut(w, "=")
-	return name == "-f" || name == "--fill" || name == "--fill-first" || name == "--fill-verbose"
+	if name == "--fill" || name == "--fill-first" || name == "--fill-verbose" {
+		return true
+	}
+	short, ok := strings.CutPrefix(w, "-")
+	return ok && !strings.HasPrefix(short, "-") && strings.HasPrefix(strings.TrimLeft(short, "dwe"), "f")
 }
 
 // argWarnings adds a Warning line when the shell expands one of c's words

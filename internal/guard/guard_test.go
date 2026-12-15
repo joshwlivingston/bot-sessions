@@ -999,8 +999,9 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct{ command, missing string }{
-		{"gh pr create --repo o/r --fill", "Missing: title, which gh pr create --fill writes from the commits; pass it with --title or --body-file instead; body, which gh pr create --fill writes from the commits; pass it with --title or --body-file instead"},
-		{`gh pr create --repo o/r -t "Fix the guard" --fill-first`, "Missing: body, which gh pr create --fill writes from the commits; pass it with --title or --body-file instead"},
+		{"gh pr create --repo o/r --fill", "Missing: title, which gh pr create --fill writes from the commits; pass the title with --title instead; body, which gh pr create --fill writes from the commits; pass the body with --body-file instead"},
+		{`gh pr create --repo o/r -t "Fix the guard" --fill-first`, "Missing: body, which gh pr create --fill writes from the commits; pass the body with --body-file instead"},
+		{`gh pr create --repo o/r -t "Fix the guard" -df`, "Missing: body, which gh pr create --fill writes from the commits; pass the body with --body-file instead"},
 	} {
 		t.Run("fill "+tc.command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", tc.command, shown)
@@ -1012,6 +1013,10 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	}
 	t.Run("fill with title and body", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh pr create --repo o/r -f -t "Fix the guard" -b "Body text."`, shown)
+		askReason(t, stdout)
+	})
+	t.Run("title that starts with f", func(t *testing.T) {
+		_, stdout, _ := decide(t, "PreToolUse", `gh pr create --repo o/r "-tFix the guard" -b "Body text."`, shown)
 		askReason(t, stdout)
 	})
 	t.Run("PowerShell double quote", func(t *testing.T) {
