@@ -19,13 +19,10 @@ flowchart TD
 ## Install
 
 Linux or macOS:
-
 ```sh
 curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh
 ```
-
 Windows (PowerShell):
-
 ```powershell
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
@@ -59,6 +56,12 @@ bot-sessions review N
 ```sh
 bot-sessions merge N
 ```
+
+## Go back a step
+```sh
+bot-sessions restart --mode plan N --reason "The plan misses the Windows case."
+```
+A session runs this command itself after you approve it, and `--fresh` starts over from `origin/main`.
 
 ## Clean up
 ```sh

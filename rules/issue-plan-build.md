@@ -20,6 +20,7 @@ N is the issue's number on GitHub.
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
     - If `plans/N.md` already exists, compare it with #N as it is now, and revise it.
+    - A plan session that `restart` opened has a reason in its first prompt. It revises `plans/N.md` for that reason, in `plans/N.draft.md`.
     - If [Choosing the next issue](#checklists) would skip #N, name the dependency. If the dependency isn't recorded as a blocker, show the blocker to add and wait for [approval](#who-does-what). Then stop.
     - If an answer would change the plan, ask and wait.
     - Show the whole plan in chat as formatted markdown. Don't use the tool's plan mode.
@@ -37,7 +38,7 @@ N is the issue's number on GitHub.
 4. The build step is a new session, started with `build N`.
     - Read `plans/N.md` in the main worktree and #N. If the plan file is missing, say so and stop. Don't plan in the build session.
     - Follow [Branch, commit, review, merge](#branch-commit-review-merge).
-    - If the plan is wrong in a way that changes scope, ask the maintainer. Don't re-plan.
+    - If the plan is wrong in a way that changes scope, ask the maintainer with a question that keeps the turn going. After a yes, show `bot-sessions -C <main worktree> restart N --mode plan --reason "<what is wrong>"` in a fenced code block and run it. Don't re-plan.
 5. The review step is a new session, started with `review N`. Follow [Branch review](#branch-review).
 
 ### Branch, commit, review, merge
