@@ -2,5 +2,5 @@ Action: gh issue close
 Warning: PowerShell splits an argument that holds a double quote, so the command may write something other than this prompt shows
 Repository: o/r
 Number: #4
-Body:
+Comment:
 a"b

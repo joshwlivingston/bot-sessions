@@ -83,25 +83,27 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 // noChatWarning starts the prompt when guard can't read the transcript.
 const noChatWarning = "Warning: guard can't read the session's chat, so it didn't check that the draft was shown"
 
-// denyUnshown is guard's message when the chat in the current turn lacks a
-// write's title or body. The permission prompt can cut off a long body, so
-// the chat is where the maintainer reads it.
-const denyUnshown = "bot-sessions guard blocked this write, because the chat in this turn doesn't show its exact title and body. Show the draft as the rules describe: the repository, the title on its own line, and the body in a fenced code block. Then run the command again in the same turn."
+// denyUnshown is guard's message when the chat in the current turn lacks
+// text that a write sends. The permission prompt can cut off a long body,
+// so the chat is where the maintainer reads it.
+const denyUnshown = "bot-sessions guard blocked this write, because the chat in this turn doesn't show its exact text. Show the draft as the rules describe: the repository, the title on its own line, and each other text in a fenced code block. Then run the command again in the same turn."
 
-// denyUnread follows denyUnshown when guard can't read a title or body, so
-// no chat can show it.
-const denyUnread = "bot-sessions guard can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
+// denyUnread follows denyUnshown when guard can't read a text, so no chat
+// can show it.
+const denyUnread = "bot-sessions guard can't read a text that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write it to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
 
-// draft is the text that one GitHub write sends, which the chat must show
-// before the write runs.
+// draft is the free text that one GitHub write sends, which the chat must
+// show before the write runs. Free text is a value that GitHub stores as
+// prose, such as a title, a body, a comment or a commit subject.
 type draft struct {
 	action, repo string
-	titles       []draftText
-	bodies       []draftText
+	texts        []draftText
 }
 
 type draftText struct {
-	text string
+	// label names the text in a deny, such as title or field body.
+	label string
+	text  string
 	// known is false when guard can't read the text, such as a variable,
 	// unknown standard input or a missing file.
 	known bool
@@ -110,12 +112,18 @@ type draftText struct {
 	source string
 }
 
-// unshown describes each draft whose title or body chat lacks, or returns
-// "" when chat shows them all. unread reports whether guard couldn't read
-// one of them.
+// unshown describes each draft whose texts chat lacks, naming each missing
+// label once, or returns "" when chat shows them all. unread reports whether
+// guard couldn't read one of them.
 func unshown(drafts []draft, chat string) (missing string, unread bool) {
 	chat = strings.ReplaceAll(chat, "\r\n", "\n")
-	check := func(label string, texts []draftText) string {
+	check := func(label string, all []draftText) string {
+		var texts []draftText
+		for _, t := range all {
+			if t.label == label {
+				texts = append(texts, t)
+			}
+		}
 		for _, t := range texts {
 			if !t.known && t.source != "" {
 				return label + ", which " + t.source
@@ -134,9 +142,14 @@ func unshown(drafts []draft, chat string) (missing string, unread bool) {
 	}
 	var parts []string
 	for _, d := range drafts {
-		var lacks []string
-		for _, m := range []string{check("title", d.titles), check("body", d.bodies)} {
-			if m != "" {
+		var labels, lacks []string
+		for _, t := range d.texts {
+			if !slices.Contains(labels, t.label) {
+				labels = append(labels, t.label)
+			}
+		}
+		for _, label := range labels {
+			if m := check(label, d.texts); m != "" {
 				lacks = append(lacks, m)
 			}
 		}
@@ -1293,8 +1306,7 @@ func positionals(args []string, boolFlags ...string) []string {
 // ghPrompt describes one gh write: the action, the repository and the
 // number, then the title, labels and full text that it sends. Claude Code
 // shows the raw command under the prompt, so the prompt leaves it out. d is
-// the write's draft when the write is one of draftWrites and sends a title
-// or a body.
+// the write's draft when the write sends free text.
 func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (text string, d *draft) {
 	p := &promptLines{}
 	add, addText := p.add, p.addText
@@ -1313,7 +1325,7 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 		add("Number", number)
 	}
 	sub := strings.Join(args[:min(2, len(args))], " ")
-	var titles, bodies []draftText
+	var texts []draftText
 	rest := args[min(2, len(args)):]
 	restExpands := c.expands[len(c.words)-len(rest):]
 	switch {
@@ -1337,53 +1349,156 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 		}
 	case sub == "label create" || sub == "label edit":
 		add("Name", positionals(rest, "--force", "-f")...)
-		add("Description", flagValues(rest, "--description", "-d")...)
+		flags := g.ghTexts(c, sub, rest, restExpands, dir)
+		showTexts(p, flags, false)
+		texts = draftTexts(flags)
 		add("Color", flagValues(rest, "--color", "-c")...)
 	default:
-		add("Title", flagValues(rest, "--title", "-t")...)
-		titles = flagTexts(rest, restExpands, "--title", "-t")
+		flags := g.ghTexts(c, sub, rest, restExpands, dir)
+		showTexts(p, flags, true)
 		if labels := flagValues(rest, "--label", "-l", "--add-label"); len(labels) > 0 {
 			add("Labels", strings.Join(labels, ", "))
 		}
 		if labels := flagValues(rest, "--remove-label"); len(labels) > 0 {
 			add("Labels removed", strings.Join(labels, ", "))
 		}
-		bodyFlags := []string{"--body", "-b"}
-		if sub == "issue close" || sub == "pr close" || sub == "pr merge" {
-			bodyFlags = []string{"--comment", "-c", "--body", "-b"}
-		}
-		for _, b := range flagTexts(rest, restExpands, bodyFlags...) {
-			addText("Body", b.text)
-			bodies = append(bodies, b)
-		}
-		for _, f := range flagTexts(rest, restExpands, "--body-file", "-F") {
-			text, known := g.fileBody(c, f.text, dir)
-			addText("Body (from "+f.text+")", text)
-			bodies = append(bodies, draftText{text: text, known: known && f.known})
-		}
+		showTexts(p, flags, false)
+		texts = draftTexts(flags)
 		if sub == "pr create" || sub == "pr edit" {
 			add("Base", flagValues(rest, "--base", "-B")...)
 		}
 		if sub == "pr create" {
 			add("Head", flagValues(rest, "--head", "-H")...)
-			if slices.ContainsFunc(rest, isFillFlag) {
-				// gh writes each text that the command leaves out from the
-				// commits, so the chat can't have shown it.
-				if len(titles) == 0 {
-					add("Title", "(written from the commits)")
-					titles = append(titles, draftText{source: "gh pr create --fill writes from the commits; pass the title with --title instead"})
-				}
-				if len(bodies) == 0 {
-					add("Body", "(written from the commits)")
-					bodies = append(bodies, draftText{source: "gh pr create --fill writes from the commits; pass the body with --body-file instead"})
-				}
-			}
 		}
 	}
-	if slices.Contains(draftWrites, sub) && len(titles)+len(bodies) > 0 {
-		d = &draft{action: action, repo: repo, titles: titles, bodies: bodies}
+	if len(texts) > 0 && !slices.Contains(valueCommands, sub) {
+		d = &draft{action: action, repo: repo, texts: texts}
 	}
 	return p.String(), d
+}
+
+// textFlags lists the long gh flags whose values GitHub stores as prose,
+// with the label that names each one. Every gh command reads them the same
+// way.
+var textFlags = []struct{ flag, label string }{
+	{"--title", "title"},
+	{"--body", "body"},
+	{"--body-file", "body"},
+	{"--comment", "comment"},
+	{"--subject", "subject"},
+	{"--notes", "notes"},
+	{"--notes-file", "notes"},
+	{"--description", "description"},
+	{"--desc", "description"},
+}
+
+// shortTextFlags maps each gh command to its short flags that send free
+// text, and each short flag to its long flag. The map is per command,
+// because gh reuses short flags: -b is --base in gh issue develop, -F is
+// --field in gh workflow run, and -d is --draft in gh pr create.
+var shortTextFlags = map[string]map[string]string{
+	"issue create":   titleBodyFlags,
+	"issue new":      titleBodyFlags,
+	"issue edit":     titleBodyFlags,
+	"pr create":      titleBodyFlags,
+	"pr new":         titleBodyFlags,
+	"pr edit":        titleBodyFlags,
+	"issue comment":  bodyFlags,
+	"pr comment":     bodyFlags,
+	"pr review":      bodyFlags,
+	"issue close":    {"-c": "--comment"},
+	"pr close":       {"-c": "--comment"},
+	"pr merge":       {"-t": "--subject", "-b": "--body", "-F": "--body-file"},
+	"release create": releaseFlags,
+	"release edit":   releaseFlags,
+	"gist create":    {"-d": "--desc"},
+	"gist edit":      {"-d": "--desc"},
+	"repo create":    {"-d": "--description"},
+	"repo edit":      {"-d": "--description"},
+	"label create":   {"-d": "--description"},
+	"label edit":     {"-d": "--description"},
+	"secret set":     {"-b": "--body"},
+	"variable set":   {"-b": "--body"},
+}
+
+var (
+	titleBodyFlags = map[string]string{"-t": "--title", "-b": "--body", "-F": "--body-file"}
+	bodyFlags      = map[string]string{"-b": "--body", "-F": "--body-file"}
+	releaseFlags   = map[string]string{"-t": "--title", "-n": "--notes", "-F": "--notes-file"}
+)
+
+// valueCommands send a secret's or a variable's value with --body. The
+// value isn't prose, so the chat needn't show it, and the prompt shows it.
+var valueCommands = []string{"secret set", "variable set"}
+
+// flagText is a text that a gh flag sends, with the heading that the
+// prompt shows it under.
+type flagText struct {
+	draftText
+	heading string
+}
+
+// ghTexts finds the free text in the arguments after gh sub, flag by flag
+// in the order of textFlags. A -file flag's text is the file's. expands
+// holds whether the shell expands each argument.
+func (g *lineGuard) ghTexts(c shellCommand, sub string, args []string, expands []bool, dir string) []flagText {
+	var texts []flagText
+	for _, f := range textFlags {
+		// gh pr review --comment takes no value.
+		if slices.Contains(ghBoolFlags[sub], f.flag) {
+			continue
+		}
+		names := []string{f.flag}
+		for short, long := range shortTextFlags[sub] {
+			if long == f.flag {
+				names = append(names, short)
+			}
+		}
+		heading := strings.ToUpper(f.label[:1]) + f.label[1:]
+		for _, t := range flagTexts(args, expands, names...) {
+			t.label = f.label
+			if !strings.HasSuffix(f.flag, "-file") {
+				texts = append(texts, flagText{draftText: t, heading: heading})
+				continue
+			}
+			text, known := g.fileBody(c, t.text, dir)
+			texts = append(texts, flagText{draftText: draftText{label: f.label, text: text, known: known && t.known}, heading: heading + " (from " + t.text + ")"})
+		}
+	}
+	if sub == "pr create" && slices.ContainsFunc(args, isFillFlag) {
+		// gh writes each text that the command leaves out from the commits,
+		// so the chat can't have shown it.
+		var fill []flagText
+		for _, f := range []struct{ label, heading, flag string }{{"title", "Title", "--title"}, {"body", "Body", "--body-file"}} {
+			if !slices.ContainsFunc(texts, func(t flagText) bool { return t.label == f.label }) {
+				fill = append(fill, flagText{draftText: draftText{label: f.label, text: "(written from the commits)", source: "gh pr create --fill writes from the commits; pass the " + f.label + " with " + f.flag + " instead"}, heading: f.heading})
+			}
+		}
+		texts = append(fill, texts...)
+	}
+	return texts
+}
+
+// showTexts adds each text labeled title to p when titles is set, and each
+// other text otherwise. A title, a subject and a description take one line.
+func showTexts(p *promptLines, texts []flagText, titles bool) {
+	for _, t := range texts {
+		switch {
+		case (t.label == "title") != titles:
+		case t.label == "title" || t.label == "subject" || t.label == "description":
+			p.add(t.heading, t.text)
+		default:
+			p.addText(t.heading, t.text)
+		}
+	}
+}
+
+func draftTexts(texts []flagText) []draftText {
+	var out []draftText
+	for _, t := range texts {
+		out = append(out, t.draftText)
+	}
+	return out
 }
 
 // isFillFlag reports whether a gh pr create word is --fill, --fill-first,
@@ -1409,10 +1524,6 @@ func argWarnings(p *promptLines, c shellCommand, first int, effect string) {
 		p.add("Warning", "PowerShell splits an argument that holds a double quote, so the command may "+effect)
 	}
 }
-
-// draftWrites lists the gh writes whose title and body the chat must show
-// before they run.
-var draftWrites = []string{"issue create", "issue new", "issue edit", "issue comment", "pr create", "pr edit", "pr comment"}
 
 // promptLines builds a permission prompt's text, one labeled line at a
 // time.
@@ -1548,8 +1659,8 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) (string, *dra
 	text, known := g.fileBody(c, req.BodyFile, dir)
 	p.addText("Body (from "+req.BodyFile+")", text)
 	argExpands := c.expands[call.first:]
-	title := draftText{text: req.Title, known: allKnown(flagTexts(args, argExpands, "--title", "-t"))}
-	body := draftText{text: text, known: known && !slices.Contains(c.expands[call.start:call.sub], true) && allKnown(flagTexts(args, argExpands, "--body-file", "-F"))}
+	title := draftText{label: "title", text: req.Title, known: allKnown(flagTexts(args, argExpands, "--title", "-t"))}
+	body := draftText{label: "body", text: text, known: known && !slices.Contains(c.expands[call.start:call.sub], true) && allKnown(flagTexts(args, argExpands, "--body-file", "-F"))}
 	if len(req.Blockers) > 0 {
 		var refs []string
 		for _, b := range req.Blockers {
@@ -1560,7 +1671,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) (string, *dra
 	if req.Parent != "" {
 		p.add("Parent", "#"+req.Parent)
 	}
-	return p.String(), &draft{action: "bot-sessions issue create", repo: repo, titles: []draftText{title}, bodies: []draftText{body}}
+	return p.String(), &draft{action: "bot-sessions issue create", repo: repo, texts: []draftText{title, body}}
 }
 
 // findJob is a variable so tests can supply a fixed job.

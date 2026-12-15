@@ -119,7 +119,7 @@ func hookInput(t *testing.T, event, tool, command, cwd string) string {
 	_, drafts, _ := guardReason(command, psExe, cwd)
 	var shown []string
 	for _, d := range drafts {
-		for _, text := range append(d.titles, d.bodies...) {
+		for _, text := range d.texts {
 			shown = append(shown, text.text)
 		}
 	}
@@ -1004,6 +1004,15 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`bot-sessions issue create --repo o/r --title "Fix the guard" --body-file body.md`,
 		`bash -c "gh issue comment 1 --repo o/r -b 'Body text.'"`,
 		`pwsh -Command "gh issue comment 1 --repo o/r -b 'Body text.'"`,
+		`gh pr review 2 --repo o/r -b "Body text."`,
+		`gh pr review 2 --repo o/r -c -b "Body text."`,
+		`gh issue close 1 --repo o/r -c "Body text."`,
+		`gh pr close 2 --repo o/r --comment "Body text."`,
+		`gh pr merge 2 --repo o/r -t "Fix the guard" -F body.md`,
+		`gh release create v1 --repo o/r -t "Fix the guard" -n "Body text."`,
+		`gh release edit v1 --repo o/r --notes-file body.md`,
+		`gh repo edit o/r -d "Fix the guard"`,
+		`gh gist create -d "Fix the guard" body.md`,
 	} {
 		t.Run(command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, unshownChat)
@@ -1095,7 +1104,14 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want the draft deny", code, stdout, stderr)
 		}
 	})
-	for _, command := range []string{"gh issue edit 1 --repo o/r --add-label bug", "gh issue close 1 --repo o/r"} {
+	for _, command := range []string{
+		"gh issue edit 1 --repo o/r --add-label bug",
+		"gh issue close 1 --repo o/r",
+		"gh pr review 2 --repo o/r --approve",
+		"gh secret set X --repo o/r -b v",
+		"gh workflow run w --repo o/r -F a=b",
+		"gh issue develop 1 --repo o/r -b main",
+	} {
 		t.Run("without text "+command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, "")
 			if reason := askReason(t, stdout); strings.HasPrefix(reason, noChatWarning) {

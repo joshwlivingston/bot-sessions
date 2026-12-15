@@ -1,7 +1,7 @@
 Action: gh issue close
 Repository: o/r
 Number: #4
-Body:
+Comment:
 Done in #5.
 
 Action: gh api
