@@ -121,13 +121,13 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 				creates = true
 			}
 		}
-		if call, ok := botSessionsReviewGateArgs(c, dir, !powershell); ok {
+		if call, ok := botSessionsSubArgs(c, dir, !powershell, "review-gate"); ok {
 			if text := reviewGatePrompt(c, call); text != "" {
 				parts = append(parts, text)
 			}
 		}
-		if first, ok := botSessionsMergeArgs(c); ok {
-			if text := mergePrompt(c, first, dir); text != "" {
+		if call, ok := botSessionsSubArgs(c, dir, !powershell, "merge"); ok {
+			if text := mergePrompt(c, call); text != "" {
 				parts = append(parts, text)
 			}
 		}
@@ -1280,36 +1280,35 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) string {
 // findJob is a variable so tests can supply a fixed job.
 var findJob = roborev.FindJob
 
-// reviewGateCall is a bot-sessions review-gate command that
-// botSessionsReviewGateArgs finds.
-type reviewGateCall struct {
+// botSessionsCall is a bot-sessions command that botSessionsSubArgs finds.
+type botSessionsCall struct {
 	botSessionsDir
 	// first is the index of the first argument.
 	first int
 }
 
-// botSessionsReviewGateArgs finds bot-sessions review-gate in c, run from
-// dir. botSessionsIssueArgs already asks when the shell expands the
+// botSessionsSubArgs finds bot-sessions sub in c, run from dir, after any -C
+// DIR pairs. botSessionsIssueArgs already asks when the shell expands the
 // subcommand word.
-func botSessionsReviewGateArgs(c shellCommand, dir string, posix bool) (reviewGateCall, bool) {
+func botSessionsSubArgs(c shellCommand, dir string, posix bool, sub string) (botSessionsCall, bool) {
 	for i, w := range c.words {
 		if !isProgram(w, "bot-sessions") {
 			continue
 		}
-		call := reviewGateCall{botSessionsDir: botSessionsDir{dir: dir}}
+		call := botSessionsCall{botSessionsDir: botSessionsDir{dir: dir}}
 		j := call.skipDirs(c, i+1, posix)
-		if j < len(c.words) && !c.expands[j] && c.words[j] == "review-gate" {
+		if j < len(c.words) && !c.expands[j] && c.words[j] == sub {
 			call.first = j + 1
 			return call, true
 		}
 	}
-	return reviewGateCall{}, false
+	return botSessionsCall{}, false
 }
 
 // reviewGatePrompt describes bot-sessions review-gate --skip: the failed job
 // that the gate stops blocking on. It returns "" for a command without
 // --skip, and for help, because those leave the gate as it is.
-func reviewGatePrompt(c shellCommand, call reviewGateCall) string {
+func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 	args := c.words[call.first:]
 	expanded := call.dirExpands || slices.Contains(c.expands[call.first:], true)
 	// Cobra parses the command's flags with pflag too.
@@ -1352,27 +1351,18 @@ func reviewGatePrompt(c shellCommand, call reviewGateCall) string {
 	return p.String()
 }
 
-// botSessionsMergeArgs finds bot-sessions merge in c and returns the index of
-// the first argument. botSessionsIssueArgs already asks when the shell
-// expands the subcommand word.
-func botSessionsMergeArgs(c shellCommand) (first int, ok bool) {
-	for i, w := range c.words {
-		if isProgram(w, "bot-sessions") && i+1 < len(c.words) && !c.expands[i+1] && c.words[i+1] == "merge" {
-			return i + 2, true
-		}
-	}
-	return 0, false
-}
-
 // mergePrompt describes bot-sessions merge: the repository and each number
 // that it merges. It returns "" for --help, which merges nothing.
-func mergePrompt(c shellCommand, first int, dir string) string {
+func mergePrompt(c shellCommand, call botSessionsCall) string {
 	p := &promptLines{}
 	p.add("Action", "bot-sessions merge")
-	args := c.words[first:]
-	expanded := slices.Contains(c.expands[first:], true)
+	args, dir := c.words[call.first:], call.dir
+	expanded := call.dirExpands || slices.Contains(c.expands[call.first:], true)
 	if expanded {
 		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may merge something other than this prompt shows")
+	}
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
 	}
 	// Cobra parses the help flag with pflag too.
 	flags := pflag.NewFlagSet("merge", pflag.ContinueOnError)
