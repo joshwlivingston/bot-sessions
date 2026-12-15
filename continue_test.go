@@ -463,3 +463,18 @@ func TestContinueSkipsWorktreeThatGitCantRead(t *testing.T) {
 		t.Errorf("continue opened tabs: %q", *argvs)
 	}
 }
+
+func TestContinueInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
+	_, _, argvs := continuePlans(t, []int{14}, []int{14})
+	wt := worktreeOf(t, 14)
+	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	setPRs(t, nil, errors.New("gh is offline"))
+	t.Chdir(wt)
+	code, _, stderr := runContinueCode("14", "99")
+	if code != 1 || !strings.Contains(stderr, "gh is offline") || !strings.HasSuffix(stderr, "#14's session stays open, so these errors stay readable; run the command again for #14\n") {
+		t.Errorf("exit code = %d, stderr = %q, want 1, the lookup error and #14 kept open", code, stderr)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("continue opened tabs: %q", *argvs)
+	}
+}

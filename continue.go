@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,14 +68,12 @@ func runContinue(all bool, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
+	err := lookupErr
 	if all || len(issues) > 0 || lookupErr == nil {
-		if err := continueSessions(issues, all, stdout); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
-			return 1
-		}
+		err = continueSessions(issues, all, lookupErr, stdout)
 	}
-	if lookupErr != nil {
-		fmt.Fprintf(stderr, "bot-sessions continue: %v\n", lookupErr)
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
 		return 1
 	}
 	return 0
@@ -113,15 +112,42 @@ func resolveRecorded(numbers []int, stdout io.Writer) (issues []int, lookupErr, 
 // continueSessions opens a build session for each recorded plan session
 // whose plan file is saved and current, among the named issues or, with all,
 // among every recorded plan session. A plan session that another process is
-// closing stays as it is.
-func continueSessions(issues []int, all bool, stdout io.Writer) error {
+// closing stays as it is. earlier is an error from before continue, which it
+// reports with its own.
+func continueSessions(issues []int, all bool, earlier error, stdout io.Writer) error {
+	ready, onBranch, err := readyToContinue(issues, all, stdout)
+	if err != nil {
+		return errors.Join(earlier, err)
+	}
+	if len(ready)+len(onBranch) == 0 {
+		fmt.Fprintln(stdout, "no plan session is ready to continue")
+		return earlier
+	}
+	errs := []error{earlier}
+	if len(ready) > 0 {
+		// The plans were checked, so build mode skips a second lookup on
+		// GitHub.
+		errs = append(errs, start(ready, "build", true, stdout))
+	}
+	// A plan session on a branch came from restart, and its worktree holds
+	// the build work. start would remove that worktree. restart keeps it,
+	// and goes last because it may end the session that continue runs in.
+	if len(onBranch) > 0 {
+		return restart(onBranch, "build", "", false, errors.Join(errs...), stdout)
+	}
+	return errors.Join(errs...)
+}
+
+// readyToContinue returns the issues whose plan sessions continue: ready
+// ones in a detached worktree, and onBranch ones in a worktree on a branch.
+func readyToContinue(issues []int, all bool, stdout io.Writer) (ready, onBranch []int, err error) {
 	root, err := startRoot()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	records, err := loadSessions()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	isCandidate := func(r sessionRecord) bool { return r.Mode == "plan" && !r.closing() }
 	var candidates []int
@@ -159,14 +185,14 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 	}
 	sessions, err := plannedSessions(root, candidates, "", stdout)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	var ready, onBranch []int
 	for _, s := range sessions {
 		branch := false
 		if s.mode == "build" {
 			if branch, err = hasBranch(s.dir); err != nil {
-				fmt.Fprintf(stdout, "#%d stays in planning: %v\n", s.issue, err)
+				num := strconv.Itoa(s.issue)
+				fmt.Fprintf(stdout, "#%d stays in planning: %v; run %s, then %s\n", s.issue, err, selfCommand("end", num), selfCommand("start", num))
 				continue
 			}
 		}
@@ -181,23 +207,7 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "#%d is still planning: its plan is older than the issue's last change\n", s.issue)
 		}
 	}
-	if len(ready)+len(onBranch) == 0 {
-		fmt.Fprintln(stdout, "no plan session is ready to continue")
-		return nil
-	}
-	var errs []error
-	if len(ready) > 0 {
-		// The plans were checked, so build mode skips a second lookup on
-		// GitHub.
-		errs = append(errs, start(ready, "build", true, stdout))
-	}
-	// A plan session on a branch came from restart, and its worktree holds
-	// the build work. start would remove that worktree. restart keeps it,
-	// and goes last because it may end the session that continue runs in.
-	if len(onBranch) > 0 {
-		errs = append(errs, restart(onBranch, "build", "", false, nil, stdout))
-	}
-	return errors.Join(errs...)
+	return ready, onBranch, nil
 }
 
 // hasBranch reports whether worktree has a branch checked out. start
@@ -207,6 +217,10 @@ func hasBranch(worktree string) (bool, error) {
 	// start creates a missing worktree again.
 	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
 		return false, nil
+	}
+	// Without its .git entry, git in the folder reads the main worktree.
+	if _, err := os.Lstat(filepath.Join(worktree, ".git")); err != nil {
+		return false, fmt.Errorf("%s lacks a readable .git entry: %v", worktree, err)
 	}
 	out, err := git.Command(context.Background(), worktree, "symbolic-ref", "-q", "HEAD").CombinedOutput()
 	var exit *exec.ExitError
