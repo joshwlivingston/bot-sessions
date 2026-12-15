@@ -40,7 +40,9 @@ const denyCreate = `Only a session that bot-sessions draft opens can file an iss
 
 // Run makes Claude Code ask before a shell command writes to GitHub,
 // and shows the full text that each write sends. The permission prompt is
-// the only approval. A skill's shell command can't ask, so guard blocks it.
+// the only approval. Guard denies a write whose title or body the current
+// turn's chat lacks, and a body counts only inside a fenced code block.
+// A skill's shell command can't ask, so guard blocks it.
 // Any input guard can't read asks too, because a GitHub write must never
 // pass unseen.
 //
@@ -111,11 +113,13 @@ type draftText struct {
 }
 
 // unshown describes each draft whose title or body chat lacks, or returns
-// "" when chat shows them all. unread reports whether guard couldn't read
-// one of them.
+// "" when chat shows them all. A title counts anywhere in chat. A body counts
+// only inside one fenced code block, because chat renders prose as markdown,
+// which hides link targets and HTML comments. unread reports whether guard
+// couldn't read one of them.
 func unshown(drafts []draft, chat string) (missing string, unread bool) {
 	chat = strings.ReplaceAll(chat, "\r\n", "\n")
-	check := func(label string, texts []draftText) string {
+	check := func(label string, texts []draftText, places []string) string {
 		for _, t := range texts {
 			if !t.known && t.source != "" {
 				return label + ", which " + t.source
@@ -126,16 +130,22 @@ func unshown(drafts []draft, chat string) (missing string, unread bool) {
 			}
 		}
 		for _, t := range texts {
-			if !strings.Contains(chat, strings.TrimSpace(strings.ReplaceAll(t.text, "\r\n", "\n"))) {
+			text := strings.TrimSpace(strings.ReplaceAll(t.text, "\r\n", "\n"))
+			if !slices.ContainsFunc(places, func(p string) bool { return strings.Contains(p, text) }) {
 				return label
 			}
 		}
 		return ""
 	}
+	blocks := codeBlocks(chat)
+	if len(blocks) == 0 {
+		// An empty body needs no block to show it.
+		blocks = []string{""}
+	}
 	var parts []string
 	for _, d := range drafts {
 		var lacks []string
-		for _, m := range []string{check("title", d.titles), check("body", d.bodies)} {
+		for _, m := range []string{check("title", d.titles, []string{chat}), check("body", d.bodies, blocks)} {
 			if m != "" {
 				lacks = append(lacks, m)
 			}
@@ -145,6 +155,52 @@ func unshown(drafts []draft, chat string) (missing string, unread bool) {
 		}
 	}
 	return strings.Join(parts, "\n\n"), unread
+}
+
+// codeBlocks returns the content of each fenced code block in markdown, by
+// the CommonMark fence rules. A fence may sit indented under a list item, so
+// any indent of spaces opens one, and each content line loses up to as many
+// leading spaces as its opening fence had. A fence left open runs to the end
+// of markdown.
+func codeBlocks(markdown string) []string {
+	var blocks []string
+	var content []string
+	var fence string // the opening fence's characters, or "" outside a block
+	indent := 0
+	for _, line := range strings.Split(markdown, "\n") {
+		trimmed := strings.TrimLeft(line, " ")
+		if fence == "" {
+			if f := openingFence(trimmed); f != "" {
+				fence, indent, content = f, len(line)-len(trimmed), nil
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]+" \t") == "" {
+			blocks = append(blocks, strings.Join(content, "\n"))
+			fence = ""
+			continue
+		}
+		lead := len(line) - len(trimmed)
+		content = append(content, line[min(lead, indent):])
+	}
+	if fence != "" {
+		blocks = append(blocks, strings.Join(content, "\n"))
+	}
+	return blocks
+}
+
+// openingFence returns the run of three or more backticks or tildes that
+// opens a code block at the start of line, or "" when line opens none. A
+// backtick fence's info string can't hold a backtick.
+func openingFence(line string) string {
+	if line == "" || (line[0] != '`' && line[0] != '~') {
+		return ""
+	}
+	n := len(line) - len(strings.TrimLeft(line, line[:1]))
+	if n < 3 || (line[0] == '`' && strings.Contains(line[n:], "`")) {
+		return ""
+	}
+	return line[:n]
 }
 
 // guardDeny writes a deny as the hook's output. A skill's shell command is

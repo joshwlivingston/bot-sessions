@@ -109,7 +109,7 @@ func runGuardInput(t *testing.T, input string) (int, string, string) {
 }
 
 // hookInput is a hook's input whose transcript shows, in the current turn,
-// the title and body of each write in command.
+// the title of each write in command as a line and its body in a fence.
 func hookInput(t *testing.T, event, tool, command, cwd string) string {
 	t.Helper()
 	psExe := ""
@@ -119,8 +119,15 @@ func hookInput(t *testing.T, event, tool, command, cwd string) string {
 	_, drafts, _ := guardReason(command, psExe, cwd)
 	var shown []string
 	for _, d := range drafts {
-		for _, text := range append(d.titles, d.bodies...) {
-			shown = append(shown, text.text)
+		for _, title := range d.titles {
+			shown = append(shown, title.text)
+		}
+		for _, body := range d.bodies {
+			fence := "```"
+			for strings.Contains(body.text, fence) {
+				fence += "`"
+			}
+			shown = append(shown, fence+"\n"+body.text+"\n"+fence)
 		}
 	}
 	return hookInputWith(event, tool, command, cwd, chatTranscript(t, strings.Join(shown, "\n\n")))
@@ -1068,13 +1075,35 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	})
 	t.Run("PowerShell double quote", func(t *testing.T) {
 		command := `gh issue comment 1 --repo o/r --body 'Use "approve" here.'`
-		_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, chatTranscript(t, `Use "approve" here.`)))
+		_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, chatTranscript(t, "```\nUse \"approve\" here.\n```")))
 		askReason(t, stdout)
 		_, stdout, _ = runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, unshownChat))
 		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
 			t.Errorf("reason = %q, want a deny for the unshown body", reason)
 		}
 	})
+	for _, tc := range []struct{ name, chat string }{
+		{"body in a longer fence", "Fix the guard\n\n````\nRun:\n```\nmake\n```\n````"},
+		{"body in a tilde fence", "Fix the guard\n\n~~~markdown\nRun:\n```\nmake\n```\n~~~"},
+		{"body in a list item", "- Title: Fix the guard\n- Body:\n\n    ````\n    Run:\n    ```\n    make\n    ```\n    ````"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeFile(t, filepath.Join(dir, "fenced.md"), "Run:\n```\nmake\n```\n")
+			_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F fenced.md`, chatTranscript(t, tc.chat))
+			askReason(t, stdout)
+		})
+	}
+	for _, tc := range []struct{ name, chat string }{
+		{"body as prose", "Title: Fix the guard\n\nLine one.\n\nLine two."},
+		{"body split across fences", "Fix the guard\n\n```\nLine one.\n```\n\n```\nLine two.\n```"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F crlf.md`, chatTranscript(t, tc.chat))
+			if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+				t.Errorf("reason = %q, want Missing: body", reason)
+			}
+		})
+	}
 	t.Run("unread message", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue comment 1 --repo o/r -b "$B"`, shown)
 		assertGolden(t, "guard-draft-unread", denyReason(t, stdout))
