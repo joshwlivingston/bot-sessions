@@ -86,8 +86,8 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			return false, err
 		}
 		// A program found now leaves the session running.
-		if len(blocking(rec)) > 0 {
-			return false, checkUnused(rec)
+		if err := checkUnused(rec, blocking(rec)); err != nil {
+			return false, err
 		}
 	}
 	approved := false
@@ -136,7 +136,7 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			return false, err
 		}
 		// A program may have started during the question or the wait.
-		if err := checkUnused(rec); err != nil {
+		if err := checkUnused(rec, otherProcesses(rec)); err != nil {
 			return false, err
 		}
 		args := []string{"worktree", "remove"}
@@ -213,8 +213,8 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 		}
 		return false, fmt.Errorf("%s has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand", rec.Worktree)
 	}
-	if len(blocking(rec)) > 0 {
-		return false, checkUnused(rec)
+	if err := checkUnused(rec, blocking(rec)); err != nil {
+		return false, err
 	}
 	if kill && rec.WrapperPID > 0 {
 		if err := endSession(rec); err != nil {
@@ -230,7 +230,7 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 		release(rec.Worktree)
 		return false, err
 	}
-	if err := checkUnused(rec); err != nil {
+	if err := checkUnused(rec, otherProcesses(rec)); err != nil {
 		return false, err
 	}
 	if err := os.RemoveAll(rec.Worktree); err != nil {
@@ -279,12 +279,11 @@ func describeProcesses(others []process) string {
 	return strings.Join(names, ", ")
 }
 
-// checkUnused releases the claim on rec and returns an error that names the
-// programs that work in its worktree, other than the session's own. On
+// checkUnused releases the claim on rec and returns an error that names
+// others, the programs that work in its worktree, when there are any. On
 // Windows, git worktree remove deletes the files of a worktree that another
 // program works in, and then fails to delete the folder.
-func checkUnused(rec sessionRecord) error {
-	others := otherProcesses(rec)
+func checkUnused(rec sessionRecord, others []process) error {
 	if len(others) == 0 {
 		return nil
 	}
