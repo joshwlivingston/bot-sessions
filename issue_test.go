@@ -168,9 +168,9 @@ func TestIssueAlonePrintsHelp(t *testing.T) {
 	assertGolden(t, "help-issue", stdout.String())
 }
 
-func runIssueDraftCode(args ...string) (int, string, string) {
+func runDraftCode(args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"issue", "draft"}, args...), &stdout, &stderr)
+	code := run(append([]string{"draft"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -192,7 +192,7 @@ func TestIssueDraftOpensASession(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := newStartRepo(t)
 			argvs := fakeStart(t, "windows")
-			code, stdout, stderr := runIssueDraftCode(args(t)...)
+			code, stdout, stderr := runDraftCode(args(t)...)
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
@@ -211,11 +211,30 @@ func TestIssueDraftOpensASession(t *testing.T) {
 	}
 }
 
+func TestIssueDraftRunsAsDraft(t *testing.T) {
+	for _, args := range [][]string{{"issue", "draft", "x"}, {"draft", "x"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			dir := newStartRepo(t)
+			argvs := fakeStart(t, "windows")
+			var stdout, stderr bytes.Buffer
+			if code := run(args, &stdout, &stderr); code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+			}
+			if len(*argvs) != 1 {
+				t.Errorf("commands = %q, want one tab", *argvs)
+			}
+			if got, want := readFile(t, draftPromptFile(dir, 1)), draftPrompt("x"); got != want {
+				t.Errorf("prompt = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestIssueDraftTakesTheNextFreeNumber(t *testing.T) {
 	newStartRepo(t)
 	argvs := fakeStart(t, "windows")
 	for _, want := range []string{"draft-1", "draft-2"} {
-		if code, stdout, stderr := runIssueDraftCode("x"); code != 0 || !strings.Contains(stdout, "/"+want+" (draft)") {
+		if code, stdout, stderr := runDraftCode("x"); code != 0 || !strings.Contains(stdout, "/"+want+" (draft)") {
 			t.Fatalf("exit code = %d, stdout = %q, stderr:\n%s", code, stdout, stderr)
 		}
 	}
@@ -232,7 +251,7 @@ func TestIssueDraftKeepsAPromptFileLeftFromAFailedStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, kept, "kept message")
-	if code, _, stderr := runIssueDraftCode("x"); code != 0 {
+	if code, _, stderr := runDraftCode("x"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got := readFile(t, kept); got != "kept message" {
@@ -244,7 +263,7 @@ func TestIssueDraftKeepsAPromptFileLeftFromAFailedStart(t *testing.T) {
 }
 
 func TestIssueDraftRefusesBadArguments(t *testing.T) {
-	const usage = "usage: bot-sessions issue draft \"MESSAGE\"\n       bot-sessions issue draft --file PATH\n"
+	const usage = "usage: bot-sessions draft \"MESSAGE\"\n       bot-sessions draft --file PATH\n"
 	empty := filepath.Join(t.TempDir(), "empty.md")
 	writeFile(t, empty, " \n")
 	for name, c := range map[string]struct {
@@ -260,8 +279,8 @@ func TestIssueDraftRefusesBadArguments(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			newStartRepo(t)
 			argvs := fakeStart(t, "windows")
-			code, _, stderr := runIssueDraftCode(c.args...)
-			if want := "bot-sessions issue draft: " + c.msg + "\n" + usage; code != 2 || stderr != want {
+			code, _, stderr := runDraftCode(c.args...)
+			if want := "bot-sessions draft: " + c.msg + "\n" + usage; code != 2 || stderr != want {
 				t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, want)
 			}
 			if len(*argvs) != 0 {
@@ -272,7 +291,7 @@ func TestIssueDraftRefusesBadArguments(t *testing.T) {
 	t.Run("missing file", func(t *testing.T) {
 		newStartRepo(t)
 		argvs := fakeStart(t, "windows")
-		code, _, stderr := runIssueDraftCode("--file", filepath.Join(t.TempDir(), "missing.md"))
+		code, _, stderr := runDraftCode("--file", filepath.Join(t.TempDir(), "missing.md"))
 		if code != 1 || !strings.Contains(stderr, "missing.md") || len(*argvs) != 0 {
 			t.Errorf("exit code = %d, stderr = %q, ran %q", code, stderr, *argvs)
 		}
@@ -283,7 +302,7 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
 	fakeRunnerOf(t).fail = func([]string) error { return errors.New("exit status 1") }
-	if code, _, stderr := runIssueDraftCode("x"); code != 1 || stderr != "bot-sessions issue draft: wt: exit status 1\n" {
+	if code, _, stderr := runDraftCode("x"); code != 1 || stderr != "bot-sessions draft: wt: exit status 1\n" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
 	for _, path := range []string{draftPromptFile(dir, 1), filepath.Join(dir, ".claude", "worktrees", "draft-1")} {

@@ -71,6 +71,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newBuildCmd(),
 		newContinueCmd(),
 		newDoctorCmd(),
+		newDraftCmd(),
 		newEndCmd(),
 		newGuardCmd(),
 		newInterruptCmd(),

@@ -9,6 +9,7 @@ Available Commands:
   completion    Generate the autocompletion script for the specified shell
   continue      open a build session for each plan session whose plan is saved, or for every one with --all
   doctor        check the tools that bot-sessions needs, and how to fix them
+  draft         open a session that drafts an issue, or a set of linked issues, from a message and files them
   end           close each issue's recorded sessions and remove their worktrees
   help          Help about any command
   issue         draft and file issues

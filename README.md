@@ -9,7 +9,7 @@ flowchart TD
     build
     review
     end
-    any -. "finds" .-> finding{{Finding}} -- "issue draft" --> draft
+    any -. "finds" .-> finding{{Finding}} -- "draft" --> draft
     main([main]) -. "scheduled run" .-> ci([CI]) -. "fails" .-> finding
     draft["Draft<br>↻ answer questions"] == "plan N" ==> plan
     plan["Plan<br>↻ ask for changes"] == "build N" ==> build
@@ -37,7 +37,7 @@ bot-sessions doctor
 
 ## Draft an issue
 ```sh
-bot-sessions issue draft "The README skips the install step."
+bot-sessions draft "The README skips the install step."
 ```
 
 ## Plan the issue

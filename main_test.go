@@ -474,7 +474,7 @@ func TestDashCIssueDraftReadsFileFromDir(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "finding.md"), "The README skips install.\nIt needs a section.\n")
 	other := t.TempDir()
 	writeFile(t, filepath.Join(other, "finding.md"), "The wrong finding.\n")
-	code, _, stderr := runFrom(t, other, "-C", dir, "issue", "draft", "--file", "finding.md")
+	code, _, stderr := runFrom(t, other, "-C", dir, "draft", "--file", "finding.md")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}

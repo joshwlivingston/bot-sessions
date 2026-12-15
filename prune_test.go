@@ -489,7 +489,7 @@ func TestPruneClosesEndedDraftSessions(t *testing.T) {
 	newStartRepo(t)
 	fakeStart(t, "windows")
 	for range 2 {
-		if code, _, stderr := runIssueDraftCode("x"); code != 0 {
+		if code, _, stderr := runDraftCode("x"); code != 0 {
 			t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 		}
 	}

@@ -33,7 +33,7 @@ const ModeEnv = "BOT_SESSIONS_MODE"
 
 // denyCreate is guard's message when a session other than a draft session
 // tries to file an issue.
-const denyCreate = `Only a session that bot-sessions issue draft opens can file an issue. Run bot-sessions issue draft "<the finding>", or bot-sessions issue draft --file <path>, and keep working.`
+const denyCreate = `Only a session that bot-sessions draft opens can file an issue. Run bot-sessions draft "<the finding>", or bot-sessions draft --file <path>, and keep working.`
 
 // Run makes Claude Code ask before a shell command writes to GitHub,
 // and shows the full text that each write sends. The permission prompt is
