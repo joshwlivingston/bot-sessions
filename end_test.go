@@ -55,6 +55,43 @@ func TestEnd(t *testing.T) {
 
 // startPlans starts plan sessions for 12, 14 and 16, with a running wrapper
 // for each.
+func TestEndHandsOffInsideReviewSession(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runStartCode("12", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	wrapper, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, wrapper, time.Now())
+	if _, err := updateRecord(wt, func(r *sessionRecord) { r.Mode = "review" }); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(worktreeEnv, wt)
+	code, stdout, stderr := runEndCode(t, "12", "14")
+	if want := "the review session for #14 closes when this turn ends, and then bot-sessions end 12 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
+	}
+	if !runner.Alive(wrapper, time.Time{}) {
+		t.Error("the review session was ended")
+	}
+	for _, n := range []int{12, 14} {
+		if _, err := os.Stat(worktreeOf(t, n)); err != nil {
+			t.Errorf("the worktree for %d is gone: %v", n, err)
+		}
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := recordedIssues(t); !slices.Equal(got, []int{12, 14}) {
+		t.Errorf("recorded issues = %v, want 12 and 14", got)
+	}
+	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == 14 }); i < 0 || !slices.Equal(records[i].Next, []string{"end", "12", "14"}) {
+		t.Errorf("records = %+v, want #14's session with end 12 14 as its next command", records)
+	}
+}
+
 func startPlans(t *testing.T) map[int]int {
 	t.Helper()
 	newStartRepo(t)

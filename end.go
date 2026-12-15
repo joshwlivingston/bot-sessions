@@ -17,13 +17,16 @@ func newEndCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         strings.TrimPrefix(endSynopsis, "bot-sessions "),
 		Short:       "close each issue's recorded sessions and remove their worktrees",
-		Long:        "close each issue's recorded sessions and remove their worktrees\n\n" + numbersHelp,
+		Long:        "close each issue's recorded sessions and remove their worktrees\n\n" + numbersHelp + " " + endInsideHelp,
 		Annotations: toolsAnnotation("git"),
 		RunE:        runE(runEnd),
 	}
 }
 
 const endSynopsis = "bot-sessions end N..."
+
+// endInsideHelp explains end inside one of the sessions that it closes.
+const endInsideHelp = "Run inside a named session, end waits for the session's turn to end, ends the session, and then runs in the session's tab."
 
 const endUsage = "usage: " + endSynopsis + "\n" + numbersHelp
 
@@ -121,6 +124,15 @@ func end(issues []int, stdout io.Writer) error {
 	records, err := loadSessions()
 	if err != nil {
 		return err
+	}
+	// Inside a named session, the whole command runs once, from that
+	// session's tab after its turn ends.
+	for _, r := range records {
+		if slices.Contains(issues, r.Issue) {
+			if ok, err := handOff(r, stdout); ok || err != nil {
+				return err
+			}
+		}
 	}
 	confirm := newConfirm(stdin, stdout)
 	var errs []error
