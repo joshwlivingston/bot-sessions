@@ -195,12 +195,46 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 		return err
 	}
 	if next != nil {
-		return runNext(self, root, next)
+		if err := runNext(self, root, next); err != nil {
+			return err
+		}
+		return removeEphemeral(root, stdout)
 	}
 	// Nobody may be at the tab to answer, and the claim would block every
 	// other command while the question waits. end and prune ask instead.
-	_, err = closeSession(root, rec, false, false, func(string) bool { return false }, stdout)
-	return err
+	if _, err := closeSession(root, rec, false, false, func(string) bool { return false }, stdout); err != nil {
+		return err
+	}
+	return removeEphemeral(root, stdout)
+}
+
+// ephemeralMarker is a file in the records' folder. It marks a clone that
+// bot-sessions test --draft made for a draft session.
+const ephemeralMarker = "ephemeral"
+
+// removeEphemeral removes the marked clone at root once it holds no
+// session record. A clone without the marker stays.
+func removeEphemeral(root string, stdout io.Writer) error {
+	dir, err := sessionsDir()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(dir, ephemeralMarker)); err != nil {
+		return nil
+	}
+	records, err := loadSessions()
+	if err != nil || len(records) > 0 {
+		return err
+	}
+	// Windows refuses to remove a folder that a process works in.
+	if err := os.Chdir(filepath.Dir(root)); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(root); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "removed %s\n", root)
+	return nil
 }
 
 // handOffPoll is how often the wrapper checks its record for a hand-off.
