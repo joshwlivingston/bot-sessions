@@ -175,13 +175,40 @@ func TestSessionKeepsUnmarkedRepository(t *testing.T) {
 
 func TestSessionKeepsMarkedCloneWithAnotherSession(t *testing.T) {
 	wt, root := markedSession(t, true)
-	addRecord(t, sessionRecord{Issue: 15, Mode: "plan", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15")})
+	addRecord(t, sessionRecord{Issue: 15, Mode: "plan", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), Started: time.Now()})
 	code, stdout, stderr := runSessionCode(t, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" || stdout != "removed "+wt+"\n" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	if _, err := os.Stat(root); err != nil {
 		t.Errorf("the marked clone was removed while another session is recorded: %v", err)
+	}
+}
+
+func TestSessionRemovesMarkedCloneWithEndedSession(t *testing.T) {
+	wt, root := markedSession(t, true)
+	addRecord(t, sessionRecord{Mode: "draft", Worktree: filepath.Join(root, ".claude", "worktrees", "draft-1"), Started: time.Now(), HandOff: true})
+	code, _, stderr := runSessionCode(t, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Errorf("the marked clone %s is still there after its last running session: %v", root, err)
+	}
+}
+
+func TestSessionRemovesMarkedCloneAfterHandOff(t *testing.T) {
+	wt, root := markedSession(t, true)
+	oldSelf, oldInterrupt := selfPath, interrupt
+	t.Cleanup(func() { selfPath, interrupt = oldSelf, oldInterrupt })
+	selfPath = func() (string, error) { return os.Args[0], nil }
+	interrupt = func(int) error { return errors.New("tests send no Ctrl+C") }
+	code, _, stderr := runSessionCode(t, wt, "claude-handoff")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Errorf("the marked clone %s is still there after the hand-off: %v", root, err)
 	}
 }
 

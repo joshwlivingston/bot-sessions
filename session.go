@@ -212,9 +212,14 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 // bot-sessions test --draft made for a draft session.
 const ephemeralMarker = "ephemeral"
 
-// removeEphemeral removes the marked clone at root once it holds no
-// session record. A clone without the marker stays.
+// removeEphemeral removes the marked clone at root once no session in it
+// runs or is starting. A session whose wrapper handed off has ended. A clone
+// without the marker stays.
 func removeEphemeral(root string, stdout io.Writer) error {
+	// Another session's wrapper may have removed the clone already.
+	if _, err := os.Stat(root); err != nil {
+		return nil
+	}
 	dir, err := sessionsDir()
 	if err != nil {
 		return err
@@ -223,7 +228,7 @@ func removeEphemeral(root string, stdout io.Writer) error {
 		return nil
 	}
 	records, err := loadSessions()
-	if err != nil || len(records) > 0 {
+	if err != nil || slices.ContainsFunc(records, sessionRunning) {
 		return err
 	}
 	// Windows refuses to remove a folder that a process works in.
