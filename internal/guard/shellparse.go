@@ -134,6 +134,10 @@ type shellParser struct {
 	expanded bool
 	// brace is set while parseWord reads a word with an unquoted {.
 	brace bool
+	// single is set when the word that parseWord last read is one
+	// single-quoted string and nothing else. PowerShell expands nothing in
+	// it, even a " or $ inside the quotes.
+	single bool
 }
 
 // nested parses a list until closer in a new scope.
@@ -313,7 +317,7 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 		}
 		first := string(p.src[wordStart:min(wordStart+2, len(p.src))])
 		literal = len(words) == 0 && (first[0] == '\'' || first[0] == '"' || first == "@'" || first == `@"`)
-		singleQuoted = literal && (first[0] == '\'' || first == "@'") && !strings.ContainsRune(string(p.src[wordStart:p.pos]), '"')
+		singleQuoted = literal && p.single
 		words = append(words, w)
 		expands = append(expands, p.expanded)
 		quotes = append(quotes, p.ps && strings.Contains(w, `"`))
@@ -412,13 +416,25 @@ func (p *shellParser) readHeredocs() error {
 func (p *shellParser) parseWord(stop rune) (string, error) {
 	var b strings.Builder
 	start := p.pos
+	parts, single := 0, true
+	// A nested parse sets p.single for its own words, so it is set on return.
+	done := func() (string, error) {
+		p.single = parts == 1 && single
+		return b.String(), nil
+	}
 	for {
 		r := p.peek(0)
 		switch {
 		case r == ' ' || r == '\t' || r == '\r' || r == '>' || r == '<' || r == '(' || r == ')' || p.endsCommand(r, stop):
-			return b.String(), nil
+			return done()
 		case p.ps && r == '}' && stop == '}':
-			return b.String(), nil
+			return done()
+		}
+		parts++
+		if r != '\'' && !(p.ps && r == '@' && p.pos == start && p.peek(1) == '\'') {
+			single = false
+		}
+		switch {
 		case r == '\'':
 			s, err := p.singleQuoted()
 			if err != nil {
