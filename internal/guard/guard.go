@@ -1590,8 +1590,10 @@ func argWarnings(p *promptLines, c shellCommand, first int, effect string) {
 }
 
 // draftWrites lists the gh writes whose title and body the chat must show
-// before they run: each gh write that sends a title or body. gh secret set
-// stays out, because its body is a secret.
+// before they run: each gh write that sends the title or body of an issue, a
+// PR, a comment, a review, a release or a project's draft issue. Settings,
+// such as a project's readme or a label's description, stay out. gh secret
+// set stays out, because its body is a secret.
 var draftWrites = []string{
 	"issue create", "issue new", "issue edit", "issue comment", "issue close", "issue reopen",
 	"pr create", "pr edit", "pr comment", "pr close", "pr reopen", "pr merge", "pr review",
