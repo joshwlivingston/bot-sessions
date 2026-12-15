@@ -173,7 +173,10 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, creates b
 		dir := g.dir(g.scopeOf(c))
 		args, repo, isGh := ghArgs(c.words)
 		argsAt := len(c.words) - len(args)
-		if isGh && !isReadOnly(args, func() bool { return c.changesFrom(argsAt + 1) }) {
+		// The read-only check counts a " in a PowerShell argument as a change
+		// in every edition, without asking PowerShell.
+		changed := func() bool { return c.expandsFrom(argsAt+1) || slices.Contains(c.quotes[argsAt+1:], true) }
+		if isGh && !isReadOnly(args, changed) {
 			parts = append(parts, g.ghPrompt(c, args, repo, dir))
 			creates = creates || createsIssue(args)
 		}
@@ -944,7 +947,7 @@ func isReadOnly(args []string, changed func() bool) bool {
 // lists, because gh reads an unknown flag, such as -if, in ways that guard
 // can't follow. An argument that the shell may expand or split could add a
 // field or a flag, so such an argument fails the check. changed reports
-// whether one does. It runs last, because it may ask PowerShell.
+// whether one does.
 func isGraphqlQuery(args []string, changed func() bool) bool {
 	var endpoint []string
 	queries := 0

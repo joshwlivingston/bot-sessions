@@ -210,7 +210,7 @@ func TestGuardDecisions(t *testing.T) {
 		{"graphql input", "PreToolUse", "Bash", `gh api graphql --input q.json`, "ask"},
 		{"graphql two queries", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -f 'query={ y }'`, "ask"},
 		{"graphql without a query", "PreToolUse", "Bash", `gh api graphql -f owner=o`, "ask"},
-		{"graphql quote in PowerShell", "PreToolUse", "PowerShell", `gh api graphql -f 'query={ a } " -F query=@m.graphql -F x="'`, "none"},
+		{"graphql quote in PowerShell", "PreToolUse", "PowerShell", `gh api graphql -f 'query={ a } " -F query=@m.graphql -F x="'`, "ask"},
 		{"graphql stop-parsing token", "PreToolUse", "PowerShell", `gh api graphql --% -f query=%Q%`, "ask"},
 		{"graphql combined short flags", "PreToolUse", "Bash", `gh api graphql -f 'query={ viewer { login } }' -if 'query=mutation { x }'`, "ask"},
 		{"graphql short flag with equals", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -f='query=mutation { x }'`, "ask"},
@@ -270,12 +270,6 @@ func denyReason(t *testing.T, stdout string) string {
 		t.Fatalf("output = %+v, want a PreToolUse deny", h)
 	}
 	return h.PermissionDecisionReason
-}
-
-func TestGuardGraphqlQuoteInWindowsPowerShell(t *testing.T) {
-	stubPowerShell(t, false, "", nil)
-	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "PowerShell", `gh api graphql -f 'query={ a } " -F query=@m.graphql -F x="'`, t.TempDir()))
-	askReason(t, stdout)
 }
 
 func TestSplitsQuotes(t *testing.T) {
