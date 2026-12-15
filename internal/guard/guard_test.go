@@ -1040,6 +1040,8 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`gh api graphql --input gqlreview.json`,
 		`gh api graphql --input gqlvars.json`,
 		`gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "X", commitHeadline: "Fix the guard", commitBody: "Body text."}) { clientMutationId } }'`,
+		`gh api graphql -f query='mutation($b: String = "Body text.") { addComment(input: {subjectId: "X", body: $b}) { clientMutationId } }'`,
+		`gh api graphql -f query='mutation { createCommitOnBranch(input: {branch: {branchName: "x"}, expectedHeadOid: "Y", message: {headline: "Fix the guard"}}) { clientMutationId } }'`,
 		`gh api graphql -f query='mutation { addComment(input: {subjectId: "X", body: "Line one.\n\nLine two."}) { clientMutationId } }'`,
 		"gh api graphql -f query='mutation { addComment(input: {subjectId: \"X\", body: \"\"\"\n      Line one.\n\n      Line two.\n    \"\"\"}) { clientMutationId } }'",
 	} {

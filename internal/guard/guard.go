@@ -1204,12 +1204,28 @@ func graphqlTokens(doc string) (tokens []graphqlToken, ok bool) {
 // graphqlTexts finds the free text in a GraphQL document: each string
 // argument whose name isTextName accepts, such as body: "...", labeled
 // query argument body. vars holds the variables that such an argument
-// takes, such as b in body: $b. ok is false when a string never ends or
+// takes, such as b in body: $b. A default string in such a variable's
+// definition is free text too. ok is false when a string never ends or
 // can't be decoded.
 func graphqlTexts(doc string) (texts []draftText, vars []string, ok bool) {
 	tokens, ok := graphqlTokens(doc)
 	if !ok {
 		return nil, nil, false
+	}
+	defaults := map[string]string{}
+	for i := 0; i+2 < len(tokens); i++ {
+		if tokens[i].text != "$" || tokens[i+1].kind != graphqlNameToken || tokens[i+2].text != ":" {
+			continue
+		}
+		// The variable's type runs up to its default's =, the next
+		// variable's $ or the definitions' closing ).
+		j := i + 3
+		for j < len(tokens) && tokens[j].text != "=" && tokens[j].text != "$" && tokens[j].text != ")" {
+			j++
+		}
+		if j+1 < len(tokens) && tokens[j].text == "=" && tokens[j+1].kind == graphqlStringToken {
+			defaults[tokens[i+1].text] = tokens[j+1].text
+		}
 	}
 	for i := 0; i+2 < len(tokens); i++ {
 		name, colon, value := tokens[i], tokens[i+1], tokens[i+2]
@@ -1225,6 +1241,15 @@ func graphqlTexts(doc string) (texts []draftText, vars []string, ok bool) {
 			texts = append(texts, draftText{label: "query argument " + name.text, text: s, known: true})
 		case value.text == "$" && i+3 < len(tokens) && tokens[i+3].kind == graphqlNameToken:
 			vars = append(vars, tokens[i+3].text)
+		}
+	}
+	for _, name := range vars {
+		if d, found := defaults[name]; found {
+			s, ok := graphqlString(d)
+			if !ok {
+				return nil, nil, false
+			}
+			texts = append(texts, draftText{label: "query variable " + name + " default", text: s, known: true})
 		}
 	}
 	return texts, vars, true
@@ -1378,7 +1403,7 @@ func apiFlags(args []string) (method string, fields []apiField, input apiField) 
 
 // textNames lists the gh api field and JSON key names whose values GitHub
 // stores as prose, in lower case without underscores.
-var textNames = []string{"title", "body", "message", "description", "notes", "subject", "committitle", "commitmessage", "commitheadline", "commitbody"}
+var textNames = []string{"title", "body", "message", "description", "notes", "subject", "committitle", "commitmessage", "commitheadline", "commitbody", "headline"}
 
 // isTextName reports whether a gh api field or JSON key names free text. A
 // nested key counts by its last segment, so comments[][body] counts as body.
