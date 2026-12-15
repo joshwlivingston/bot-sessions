@@ -129,6 +129,28 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 			return err
 		}
 	}
+	rec := sessionRecord{
+		Issue:      opts.issue,
+		Mode:       opts.mode,
+		WrapperPID: os.Getpid(),
+		Worktree:   worktree,
+		Started:    now(),
+	}
+	if err := claim(rec); err != nil {
+		return err
+	}
+	// A wrapper that fails before Claude Code starts waits for Enter, and
+	// its claim would block the next wrapper in the worktree until then.
+	started := false
+	defer func() {
+		if !started {
+			updateRecord(worktree, func(r *sessionRecord) {
+				if samePath(r.Worktree, worktree) && r.WrapperPID == rec.WrapperPID {
+					r.WrapperPID = 0
+				}
+			})
+		}
+	}()
 
 	// Ctrl+C belongs to Claude Code. Notify, unlike Ignore, leaves the
 	// child's handling as it is.
@@ -149,19 +171,13 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	started = true
 	// The file stays until Claude Code starts, so a failed start keeps the
 	// message.
 	if opts.promptFile != "" {
 		os.Remove(opts.promptFile)
 	}
-	rec := sessionRecord{
-		Issue:      opts.issue,
-		Mode:       opts.mode,
-		WrapperPID: os.Getpid(),
-		ClaudePID:  cmd.Process.Pid,
-		Worktree:   worktree,
-		Started:    now(),
-	}
+	rec.ClaudePID = cmd.Process.Pid
 	if err := register(rec); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
 	}
@@ -336,8 +352,28 @@ func withSessionSettings(argv []string, self, mode string, repoGuard bool, repoR
 	return claude.WithSettings(argv, h)
 }
 
-// register fills in the record that start wrote, or adds one when it is
-// missing.
+// claim puts rec in place of the worktree's record before Claude Code
+// starts. It refuses when another wrapper that still runs holds the record,
+// because the sessions file keeps one record per worktree, and a second
+// session would run unrecorded.
+func claim(rec sessionRecord) error {
+	return updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		for i, r := range records {
+			if !samePath(r.Worktree, rec.Worktree) {
+				continue
+			}
+			if r.WrapperPID > 0 && r.WrapperPID != os.Getpid() && sessionRunning(r) {
+				return nil, fmt.Errorf("%s already has a %s session in %s (process %d)", r.label(), r.Mode, r.Worktree, r.WrapperPID)
+			}
+			records[i] = rec
+			return records, nil
+		}
+		return append(records, rec), nil
+	})
+}
+
+// register fills in Claude Code's process on the record that claim wrote,
+// or adds the record when it is missing.
 func register(rec sessionRecord) error {
 	return updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {

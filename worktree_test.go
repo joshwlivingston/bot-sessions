@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -130,6 +131,45 @@ func TestPlanRefusesTakenWorktreePath(t *testing.T) {
 			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 		}
 	})
+}
+
+func TestAddWorktreeRefusesRecordedPath(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	wt := worktreeOf(t, 14)
+	addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt})
+	before, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = addWorktree(dir, session{issue: 14, mode: "plan", dir: wt}, "HEAD")
+	if want := "issue 14 already has a plan session in " + wt + "; end it or run bot-sessions prune"; err == nil || err.Error() != want {
+		t.Errorf("addWorktree = %v, want %q", err, want)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("addWorktree created %s: %v", wt, err)
+	}
+	if after, err := loadSessions(); err != nil || !reflect.DeepEqual(after, before) {
+		t.Errorf("records = %+v, %v, want %+v", after, err, before)
+	}
+}
+
+func TestAddWorktreeDropsRecordWhenGitFails(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	s := session{issue: 14, mode: "plan", dir: worktreeOf(t, 14)}
+	if err := addWorktree(dir, s, "refs/heads/missing"); err == nil || !strings.HasPrefix(err.Error(), "git worktree add ") {
+		t.Errorf("addWorktree = %v, want a git worktree add error", err)
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 0 {
+		t.Errorf("records = %+v, %v, want none", records, err)
+	}
+	if err := addWorktree(dir, s, "HEAD"); err != nil {
+		t.Fatalf("addWorktree at HEAD = %v", err)
+	}
+	if got, want := recordedModes(t), "14 plan"; got != want {
+		t.Errorf("records = %q, want %q", got, want)
+	}
 }
 
 func TestContinueClosesPlanSession(t *testing.T) {
