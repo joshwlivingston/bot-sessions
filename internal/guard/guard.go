@@ -3,6 +3,7 @@ package guard
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -858,7 +859,7 @@ func createsIssue(args []string) bool {
 		return false
 	}
 	if endpoint[0] == "graphql" {
-		_, fields, _ := apiFlags(args[1:])
+		_, fields, _ := apiFlags(args[1:], nil)
 		return slices.ContainsFunc(fields, func(f apiField) bool {
 			query, ok := strings.CutPrefix(f.value, "query=")
 			return ok && createMutation.MatchString(query)
@@ -1116,14 +1117,14 @@ func isReadOnly(args []string, changed func() bool) bool {
 		return true
 	}
 	if len(args) > 0 && args[0] == "api" {
-		method, fields, input := apiFlags(args[1:])
+		method, fields, input := apiFlags(args[1:], nil)
 		if isGraphqlQuery(args[1:], changed) {
 			return true
 		}
 		if method != "" {
 			return strings.EqualFold(method, "GET")
 		}
-		return len(fields) == 0 && input == ""
+		return len(fields) == 0 && input.value == ""
 	}
 	for _, r := range readOnly {
 		if len(args) >= len(r) && slices.Equal(args[:len(r)], r) {
@@ -1260,45 +1261,100 @@ func stringEnd(doc string) int {
 
 var graphqlName = regexp.MustCompile(`[_A-Za-z][_0-9A-Za-z]*`)
 
-// apiField is one -f, -F, --field or --raw-field value. typed is set for
-// -F and --field, which read @file values from a file.
+// apiField is one -f, -F, --field or --raw-field value, or the --input
+// file. typed is set for -F and --field, which read @file values from a
+// file. known is set when the shell leaves the value's word as written.
 type apiField struct {
 	value string
 	typed bool
+	known bool
 }
 
-// apiFlags reads gh api's method, its fields and its --input file.
-func apiFlags(args []string) (method string, fields []apiField, input string) {
+// apiFlags reads gh api's method, its fields and its --input file. expands
+// holds, for each of args, whether the shell may change it. A nil expands
+// leaves every word as written.
+func apiFlags(args []string, expands []bool) (method string, fields []apiField, input apiField) {
+	known := func(i int) bool { return expands == nil || !expands[i] }
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		next := func() string {
+		next := func() (string, bool) {
 			if i+1 < len(args) {
 				i++
-				return args[i]
+				return args[i], known(i)
 			}
-			return ""
+			return "", true
 		}
 		switch {
 		case a == "-X" || a == "--method":
-			method = next()
+			method, _ = next()
 		case strings.HasPrefix(a, "--method="):
 			method = strings.TrimPrefix(a, "--method=")
 		case strings.HasPrefix(a, "-X"):
 			method = a[2:]
 		case a == "-f" || a == "-F" || a == "--field" || a == "--raw-field":
-			fields = append(fields, apiField{next(), a == "-F" || a == "--field"})
+			v, k := next()
+			fields = append(fields, apiField{v, a == "-F" || a == "--field", k})
 		case strings.HasPrefix(a, "--field=") || strings.HasPrefix(a, "--raw-field="):
 			name, v, _ := strings.Cut(a, "=")
-			fields = append(fields, apiField{v, name == "--field"})
+			fields = append(fields, apiField{v, name == "--field", known(i)})
 		case (strings.HasPrefix(a, "-f") || strings.HasPrefix(a, "-F")) && len(a) > 2:
-			fields = append(fields, apiField{a[2:], a[1] == 'F'})
+			// pflag reads -fVALUE and -f=VALUE alike.
+			fields = append(fields, apiField{strings.TrimPrefix(a[2:], "="), a[1] == 'F', known(i)})
 		case a == "--input":
-			input = next()
+			v, k := next()
+			input = apiField{value: v, known: k}
 		case strings.HasPrefix(a, "--input="):
-			input = strings.TrimPrefix(a, "--input=")
+			input = apiField{value: strings.TrimPrefix(a, "--input="), known: known(i)}
 		}
 	}
 	return method, fields, input
+}
+
+// apiTexts collects the titles and bodies that a gh api write sends. fields
+// hold the field values with each @file already read. A field counts when
+// its key is title or body, or ends in [title] or [body]. A graphql call's
+// query counts as a body. input is the --input file's text, which guard
+// decodes as JSON when it can, and otherwise counts whole as a body.
+func apiTexts(endpoint string, fields []apiField, input *draftText) (titles, bodies []draftText) {
+	graphql := endpoint == "graphql"
+	for _, f := range fields {
+		k, v, _ := strings.Cut(f.value, "=")
+		switch {
+		case k == "title" || strings.HasSuffix(k, "[title]"):
+			titles = append(titles, draftText{text: v, known: f.known})
+		case k == "body" || strings.HasSuffix(k, "[body]") || graphql && k == "query":
+			bodies = append(bodies, draftText{text: v, known: f.known})
+		}
+	}
+	if input == nil {
+		return titles, bodies
+	}
+	var doc any
+	if !input.known || json.Unmarshal([]byte(input.text), &doc) != nil {
+		return titles, append(bodies, *input)
+	}
+	var walk func(key string, v any)
+	walk = func(key string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, e := range v {
+				walk(k, e)
+			}
+		case []any:
+			for _, e := range v {
+				walk(key, e)
+			}
+		case string:
+			switch {
+			case key == "title":
+				titles = append(titles, draftText{text: v, known: true})
+			case key == "body" || graphql && key == "query":
+				bodies = append(bodies, draftText{text: v, known: true})
+			}
+		}
+	}
+	walk("", doc)
+	return titles, bodies
 }
 
 // flagValues returns each named flag's values, in the --flag value,
@@ -1387,22 +1443,34 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 	restExpands := c.expands[len(c.words)-len(rest):]
 	switch {
 	case len(args) > 0 && args[0] == "api":
-		method, fields, input := apiFlags(args[1:])
+		method, fields, input := apiFlags(args[1:], c.expands[len(c.words)-len(args)+1:])
 		if method == "" {
 			method = "POST"
 		}
 		add("Method", strings.ToUpper(method))
-		add("Endpoint", positionals(args[1:], apiBoolFlags...)...)
+		endpoint := positionals(args[1:], apiBoolFlags...)
+		add("Endpoint", endpoint...)
+		var read []apiField
 		for _, f := range fields {
 			k, v, _ := strings.Cut(f.value, "=")
 			if file, ok := strings.CutPrefix(v, "@"); ok && f.typed {
-				addText("Field "+k+" (from "+file+")", g.fileText(c, file, dir))
+				text, known := g.fileBody(c, file, dir)
+				addText("Field "+k+" (from "+file+")", text)
+				read = append(read, apiField{value: k + "=" + text, known: known && f.known})
 				continue
 			}
 			add("Field "+k, v)
+			read = append(read, f)
 		}
-		if input != "" {
-			addText("Input ("+input+")", g.fileText(c, input, dir))
+		var in *draftText
+		if input.value != "" {
+			text, known := g.fileBody(c, input.value, dir)
+			addText("Input ("+input.value+")", text)
+			in = &draftText{text: text, known: known && input.known}
+		}
+		titles, bodies = apiTexts(strings.Join(endpoint[:min(1, len(endpoint))], ""), read, in)
+		if len(titles)+len(bodies) > 0 {
+			d = &draft{action: action, repo: repo, titles: titles, bodies: bodies}
 		}
 	case sub == "label create" || sub == "label edit":
 		add("Name", positionals(rest, "--force", "-f")...)
