@@ -1,7 +1,9 @@
 package claude
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -194,5 +196,17 @@ func TestBlockStop(t *testing.T) {
 	BlockStop(&b, "wait")
 	if want := `{"decision":"block","reason":"wait"}` + "\n"; b.String() != want {
 		t.Errorf("BlockStop wrote %q, want %q", b.String(), want)
+	}
+}
+
+func TestVersion(t *testing.T) {
+	old := Command
+	t.Cleanup(func() { Command = old })
+	// git stands in for Claude Code, because every test machine has git.
+	Command = func(ctx context.Context, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "git", args...)
+	}
+	if info, err := Version(); err != nil || !strings.HasPrefix(info.Line, "git version ") || info.Number == "" {
+		t.Errorf("Version() = %+v, %v, want git's version line and number", info, err)
 	}
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -315,24 +314,24 @@ func release(worktree string) error {
 // unsavedWork describes the uncommitted files and the commits that no
 // remote branch holds, or returns "" when there are none.
 func unsavedWork(worktree string) (string, error) {
-	status, err := git.Command(context.Background(), worktree, "status", "--porcelain").Output()
+	dirty, err := git.Dirty(worktree)
 	if err != nil {
 		return "", fmt.Errorf("git status in %s: %v", worktree, err)
 	}
-	commits, err := git.Command(context.Background(), worktree, "rev-list", "HEAD", "--not", "--remotes").Output()
+	unpushed, err := git.Unpushed(worktree)
 	if err != nil {
 		return "", fmt.Errorf("git rev-list in %s: %v", worktree, err)
 	}
 	var parts []string
-	if strings.TrimSpace(string(status)) != "" {
+	if dirty {
 		parts = append(parts, "uncommitted changes")
 	}
-	switch n := len(strings.Fields(string(commits))); n {
+	switch unpushed {
 	case 0:
 	case 1:
 		parts = append(parts, "1 unpushed commit")
 	default:
-		parts = append(parts, fmt.Sprintf("%d unpushed commits", n))
+		parts = append(parts, fmt.Sprintf("%d unpushed commits", unpushed))
 	}
 	return strings.Join(parts, " and "), nil
 }
@@ -351,12 +350,8 @@ var waitReviews = func(dir string, ids []int, timeout time.Duration) {
 // worktreeReviews returns the ids of the queued or running roborev jobs
 // whose worktree is worktree.
 func worktreeReviews(root, worktree string) ([]int, error) {
-	out, err := listReviews(root, "--all-branches")
+	jobs, err := listReviews(root, "--all-branches")
 	if err != nil {
-		return nil, err
-	}
-	var jobs []reviewJob
-	if err := json.Unmarshal(out, &jobs); err != nil {
 		return nil, err
 	}
 	var ids []int

@@ -3,10 +3,8 @@ package main
 import (
 	"bytes"
 	"errors"
-	"maps"
 	"slices"
 	"testing"
-	"time"
 )
 
 func setPRs(t *testing.T, prs map[int][]int, err error) *[][]int {
@@ -19,45 +17,6 @@ func setPRs(t *testing.T, prs map[int][]int, err error) *[][]int {
 		return prs, err
 	}
 	return &calls
-}
-
-func TestParseChanged(t *testing.T) {
-	out := `{"data":{"repository":{` +
-		`"n12":{"updatedAt":"2026-01-01T00:00:00Z","lastEditedAt":null,"timelineItems":{"updatedAt":"2026-01-03T00:00:00Z"}},` +
-		`"n14":{"updatedAt":"2026-01-02T00:00:00Z","lastEditedAt":null,"timelineItems":{"updatedAt":null}}}}}`
-	got, err := parseChanged([]byte(out), []int{12, 14})
-	want := map[int]time.Time{
-		12: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC),
-		14: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
-	}
-	if err != nil || !maps.EqualFunc(got, want, time.Time.Equal) {
-		t.Errorf("parseChanged = %v, %v, want %v", got, err, want)
-	}
-	if got, err := parseChanged([]byte(out), []int{12, 99}); err == nil || err.Error() != "the gh api graphql output lacks #99" {
-		t.Errorf("parseChanged = %v, %v, want the missing issue error", got, err)
-	}
-}
-
-func TestParseNumbers(t *testing.T) {
-	// gh prints this, and exits with status 1, when one number names nothing.
-	out := `{"data":{"repository":{"nameWithOwner":"o/app",` +
-		`"n20":{"__typename":"PullRequest","closingIssuesReferences":{"nodes":[{"number":14,"repository":{"nameWithOwner":"o/app"}},{"number":3,"repository":{"nameWithOwner":"o/other"}},{"number":15,"repository":{"nameWithOwner":"O/App"}}]}},` +
-		`"n21":{"__typename":"PullRequest","closingIssuesReferences":{"nodes":[]}},` +
-		`"n12":{"__typename":"Issue"},"n99999":null}},` +
-		`"errors":[{"type":"NOT_FOUND","path":["repository","n99999"],"message":"Could not resolve to an issue or pull request with the number of 99999."}]}`
-	got, err := parseNumbers([]byte(out), []int{20, 21, 12, 99999})
-	want := map[int][]int{20: {14, 15}, 21: {}}
-	if err != nil || !maps.EqualFunc(got, want, slices.Equal) {
-		t.Errorf("parseNumbers = %v, %v, want %v", got, err, want)
-	}
-	noRepo := `{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","path":["repository"],"message":"Could not resolve to a Repository"}]}`
-	if got, err := parseNumbers([]byte(noRepo), []int{20}); err == nil || err.Error() != "the gh api graphql output names no repository" {
-		t.Errorf("parseNumbers = %v, %v, want the missing repository error", got, err)
-	}
-	forbidden := `{"data":{"repository":{"nameWithOwner":"o/app","n20":null}},"errors":[{"type":"FORBIDDEN","path":["repository","n20"],"message":"Resource not accessible by integration"}]}`
-	if got, err := parseNumbers([]byte(forbidden), []int{20}); err == nil || err.Error() != "gh api graphql: Resource not accessible by integration" {
-		t.Errorf("parseNumbers = %v, %v, want the FORBIDDEN error", got, err)
-	}
 }
 
 func TestExpandPRs(t *testing.T) {

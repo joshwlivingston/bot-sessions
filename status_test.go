@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 )
@@ -22,27 +23,56 @@ import (
 // fakeStatusTools makes every tool look installed and gh signed in.
 func fakeStatusTools(t *testing.T) {
 	t.Helper()
-	oldLookPath, oldRunTool := lookPath, runTool
-	t.Cleanup(func() { lookPath, runTool = oldLookPath, oldRunTool })
+	oldLookPath, oldVersion, oldAuth := lookPath, toolVersion, ghAuth
+	t.Cleanup(func() { lookPath, toolVersion, ghAuth = oldLookPath, oldVersion, oldAuth })
 	lookPath = func(file string) (string, error) { return file, nil }
-	runTool = fakeVersions
+	toolVersion, ghAuth = fakeVersions, ghSignedIn
 }
 
-// setPages makes fetchRepo return one page per call, in order.
+// setPages makes gh.GraphQL return one page per call, in order.
 func setPages(t *testing.T, pages ...[]byte) {
 	t.Helper()
 	fakeStatusTools(t)
-	old := fetchRepo
-	var cursors []string
-	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
-		cursors = append(cursors, cursor)
-		if len(cursors) > len(pages) {
-			t.Fatalf("fetchRepo called %d times, want %d", len(cursors), len(pages))
+	stubGhRepo(t)
+	old := gh.GraphQL
+	calls := 0
+	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+		calls++
+		if calls > len(pages) {
+			t.Fatalf("gh.GraphQL called %d times, want %d", calls, len(pages))
 		}
-		return pages[len(cursors)-1], nil
+		return pages[calls-1], nil
 	}
-	t.Cleanup(func() { fetchRepo = old })
+	t.Cleanup(func() { gh.GraphQL = old })
 	setProjects(t, t.TempDir())
+}
+
+// stubGhRepo makes every remote name github.com/o/r, because a test remote
+// is a local folder or missing.
+func stubGhRepo(t *testing.T) {
+	t.Helper()
+	old := ghRepo
+	ghRepo = func(root, remote string) (string, string, error) { return "github.com", "github.com/o/r", nil }
+	t.Cleanup(func() { ghRepo = old })
+}
+
+// repoResponse is one page of the output that gh.OpenWork reads.
+type repoResponse struct {
+	Data struct {
+		Repository struct {
+			NameWithOwner string `json:"nameWithOwner"`
+			Issues        struct {
+				PageInfo struct {
+					HasNextPage bool   `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
+				Nodes []gh.Issue `json:"nodes"`
+			} `json:"issues"`
+			PullRequests struct {
+				Nodes []gh.PR `json:"nodes"`
+			} `json:"pullRequests"`
+		} `json:"repository"`
+	} `json:"data"`
 }
 
 func setProjects(t *testing.T, dir string) {
@@ -127,7 +157,7 @@ func TestStatusBuildSessions(t *testing.T) {
 			if err != nil || len(worktrees) != 2 {
 				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 			}
-			setRepo(t, []ghIssue{issue(9)}, nil)
+			setRepo(t, []gh.Issue{issue(9)}, nil)
 			projects := t.TempDir()
 			setProjects(t, projects)
 			tt.write(t, projects, worktrees[0], worktrees[1])
@@ -138,8 +168,8 @@ func TestStatusBuildSessions(t *testing.T) {
 	}
 }
 
-// setRepo makes fetchRepo return the issues and pull requests of repository o/r.
-func setRepo(t *testing.T, issues []ghIssue, prs []ghPR) {
+// setRepo makes gh.GraphQL return the issues and pull requests of repository o/r.
+func setRepo(t *testing.T, issues []gh.Issue, prs []gh.PR) {
 	t.Helper()
 	var resp repoResponse
 	resp.Data.Repository.NameWithOwner = "o/r"
@@ -152,34 +182,34 @@ func setRepo(t *testing.T, issues []ghIssue, prs []ghPR) {
 	setPages(t, b)
 }
 
-func ref(n int, state string) issueRef {
+func ref(n int, state string) gh.IssueRef {
 	return refIn("o/r", n, state)
 }
 
-func refIn(repo string, n int, state string) issueRef {
-	r := issueRef{Number: n, State: state}
+func refIn(repo string, n int, state string) gh.IssueRef {
+	r := gh.IssueRef{Number: n, State: state}
 	r.Repository.NameWithOwner = repo
 	return r
 }
 
-func issue(n int, refs ...func(*ghIssue)) ghIssue {
-	is := ghIssue{Number: n, Title: "Issue " + strconv.Itoa(n)}
+func issue(n int, refs ...func(*gh.Issue)) gh.Issue {
+	is := gh.Issue{Number: n, Title: "Issue " + strconv.Itoa(n)}
 	for _, f := range refs {
 		f(&is)
 	}
 	return is
 }
 
-func blockedBy(rs ...issueRef) func(*ghIssue) {
-	return func(is *ghIssue) { is.BlockedBy.Nodes = append(is.BlockedBy.Nodes, rs...) }
+func blockedBy(rs ...gh.IssueRef) func(*gh.Issue) {
+	return func(is *gh.Issue) { is.BlockedBy.Nodes = append(is.BlockedBy.Nodes, rs...) }
 }
 
-func parentOf(n int) func(*ghIssue) {
-	return func(is *ghIssue) { p := ref(n, "OPEN"); is.Parent = &p }
+func parentOf(n int) func(*gh.Issue) {
+	return func(is *gh.Issue) { p := ref(n, "OPEN"); is.Parent = &p }
 }
 
-func labeled(names ...string) func(*ghIssue) {
-	return func(is *ghIssue) {
+func labeled(names ...string) func(*gh.Issue) {
+	return func(is *gh.Issue) {
 		for _, n := range names {
 			is.Labels.Nodes = append(is.Labels.Nodes, struct {
 				Name string `json:"name"`
@@ -188,12 +218,12 @@ func labeled(names ...string) func(*ghIssue) {
 	}
 }
 
-func titled(title string) func(*ghIssue) {
-	return func(is *ghIssue) { is.Title = title }
+func titled(title string) func(*gh.Issue) {
+	return func(is *gh.Issue) { is.Title = title }
 }
 
-func subIssues(rs ...issueRef) func(*ghIssue) {
-	return func(is *ghIssue) { is.SubIssues.Nodes = append(is.SubIssues.Nodes, rs...) }
+func subIssues(rs ...gh.IssueRef) func(*gh.Issue) {
+	return func(is *gh.Issue) { is.SubIssues.Nodes = append(is.SubIssues.Nodes, rs...) }
 }
 
 // writeNested writes a file and creates its folders.
@@ -251,7 +281,7 @@ func TestStatusStalePlan(t *testing.T) {
 	before, after := saved.Add(-time.Hour), saved.Add(time.Hour)
 	tests := []struct {
 		name    string
-		changes changeTimes
+		changes gh.ChangeTimes
 		want    string
 	}{
 		{"every change before the plan", changed(before, &before, &before), "#2 planned Issue 2"},
@@ -265,7 +295,7 @@ func TestStatusStalePlan(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
 			planSavedAt(t, dir, 2, saved)
-			setRepo(t, []ghIssue{issue(2, func(is *ghIssue) { is.changeTimes = tt.changes })}, nil)
+			setRepo(t, []gh.Issue{issue(2, func(is *gh.Issue) { is.ChangeTimes = tt.changes })}, nil)
 			if got := statusLine(t, runStatusOK(t), 2); got != tt.want {
 				t.Errorf("row = %q, want %q", got, tt.want)
 			}
@@ -273,8 +303,8 @@ func TestStatusStalePlan(t *testing.T) {
 	}
 }
 
-func changed(updated time.Time, edited, timeline *time.Time) changeTimes {
-	c := changeTimes{UpdatedAt: updated, LastEditedAt: edited}
+func changed(updated time.Time, edited, timeline *time.Time) gh.ChangeTimes {
+	c := gh.ChangeTimes{UpdatedAt: updated, LastEditedAt: edited}
 	c.Timeline.UpdatedAt = timeline
 	return c
 }
@@ -291,7 +321,7 @@ func planSavedAt(t *testing.T, dir string, n int, saved time.Time) {
 
 func TestStatusClosedBlockerLeavesIssueReady(t *testing.T) {
 	newRepo(t)
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		issue(2, blockedBy(ref(1, "CLOSED"))),
 		issue(3, blockedBy(ref(2, "OPEN"))),
 	}, nil)
@@ -306,7 +336,7 @@ func TestStatusClosedBlockerLeavesIssueReady(t *testing.T) {
 
 func TestStatusParentBlockerBlocksChild(t *testing.T) {
 	newRepo(t)
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		issue(1, blockedBy(ref(4, "OPEN")), subIssues(ref(2, "OPEN"))),
 		issue(2, parentOf(1)),
 		issue(4),
@@ -323,9 +353,9 @@ func TestStatusParentBlockerBlocksChild(t *testing.T) {
 func TestStatusIgnoresParentsInOtherRepositories(t *testing.T) {
 	newRepo(t)
 	foreign := refIn("x/y", 1, "OPEN")
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		issue(1, blockedBy(ref(4, "OPEN"))),
-		issue(2, func(is *ghIssue) { is.Parent = &foreign }),
+		issue(2, func(is *gh.Issue) { is.Parent = &foreign }),
 		issue(3, subIssues(refIn("x/y", 7, "OPEN"))),
 		issue(4),
 	}, nil)
@@ -357,7 +387,7 @@ func TestStatusIgnoresBodyReference(t *testing.T) {
 func TestStatusBareRepository(t *testing.T) {
 	mainWT, _, _ := newBareLayout(t)
 	writeNested(t, filepath.Join(mainWT, "plans", "2.md"), "plan\n")
-	setRepo(t, []ghIssue{issue(2), issue(3)}, nil)
+	setRepo(t, []gh.Issue{issue(2), issue(3)}, nil)
 	out := runStatusOK(t)
 	if got, want := statusLine(t, out, 2), "#2 planned Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
@@ -379,7 +409,7 @@ func TestStatusMarkdown(t *testing.T) {
 
 func setSearchRepo(t *testing.T) {
 	newRepo(t)
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		issue(1, titled("Prune old worktrees")),
 		// #2 matches, and its blocker #3 doesn't.
 		issue(2, titled("prune asks first"), blockedBy(ref(3, "OPEN"))),
@@ -397,7 +427,7 @@ func setSearchRepo(t *testing.T) {
 		// The parent and its sub-issue both match.
 		issue(25, titled("Prune docs"), subIssues(ref(26, "OPEN"))),
 		issue(26, titled("Prune the README"), parentOf(25)),
-	}, []ghPR{{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}}})
+	}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(6, "OPEN")}}}})
 }
 
 func TestStatusSearch(t *testing.T) {
@@ -433,7 +463,7 @@ func TestStatusSearchNoMatch(t *testing.T) {
 
 func setLabelRepo(t *testing.T) {
 	newRepo(t)
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		issue(1, labeled("bug")),
 		// #2 matches, and its blocker #3 doesn't.
 		issue(2, labeled("Bug"), blockedBy(ref(3, "OPEN"))),
@@ -450,7 +480,7 @@ func setLabelRepo(t *testing.T) {
 		issue(20, labeled("bug"), subIssues(ref(21, "OPEN"), ref(22, "OPEN"))),
 		issue(21, parentOf(20)),
 		issue(22, labeled("feat"), parentOf(20)),
-	}, []ghPR{{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}}})
+	}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(6, "OPEN")}}}})
 }
 
 func TestStatusLabel(t *testing.T) {
@@ -479,7 +509,7 @@ func TestStatusLabelAndSearch(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			newRepo(t)
-			setRepo(t, []ghIssue{
+			setRepo(t, []gh.Issue{
 				issue(1, titled("Prune old worktrees"), labeled("bug")),
 				// #2 has only the label, and #3 has only the title.
 				issue(2, titled("Fix the guard"), labeled("bug")),
@@ -589,7 +619,7 @@ func setWrapRepo(t *testing.T) {
 	parent.Title = "Parent heading with a long title"
 	child := issue(3, parentOf(2))
 	child.Title = "Nested sub-issue with a title that wraps"
-	setRepo(t, []ghIssue{long, parent, child}, nil)
+	setRepo(t, []gh.Issue{long, parent, child}, nil)
 }
 
 func TestStatusWrapsLongTitles(t *testing.T) {
@@ -611,7 +641,7 @@ func setLongStateRepo(t *testing.T) {
 	newRepo(t)
 	blocked := issue(9, blockedBy(ref(1, "OPEN"), ref(2, "OPEN"), ref(3, "OPEN"), ref(4, "OPEN"), ref(5, "OPEN")), labeled("enhancement", "good first issue"))
 	blocked.Title = "Run each session detached in a terminal multiplexer and read session state from it"
-	setRepo(t, []ghIssue{issue(1), issue(2), issue(3), issue(4), issue(5), blocked}, nil)
+	setRepo(t, []gh.Issue{issue(1), issue(2), issue(3), issue(4), issue(5), blocked}, nil)
 }
 
 func TestStatusWrapsLongStates(t *testing.T) {
@@ -634,7 +664,7 @@ func TestStatusKeepsLongStateWholeWhenRowsFit(t *testing.T) {
 
 func TestStatusWithoutLabelsLeavesColumnOut(t *testing.T) {
 	newRepo(t)
-	setRepo(t, []ghIssue{issue(1)}, nil)
+	setRepo(t, []gh.Issue{issue(1)}, nil)
 	out := runStatusOK(t)
 	if want := "  #1  unplanned  Issue 1\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
@@ -657,7 +687,7 @@ func TestStatusMarkdownShowsFullTitles(t *testing.T) {
 	newRepo(t)
 	is := issue(2)
 	is.Title = "Show what is planned, building and ready next in a repository"
-	setRepo(t, []ghIssue{is, issue(3), issue(4, labeled("bug", "good first issue"))}, nil)
+	setRepo(t, []gh.Issue{is, issue(3), issue(4, labeled("bug", "good first issue"))}, nil)
 	out := runStatusOK(t, "--md")
 	if want := "- #4 Issue 4 `bug` `good first issue` (unplanned)\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
@@ -674,7 +704,7 @@ func TestStatusMarkdownEscapesTitles(t *testing.T) {
 	newRepo(t)
 	is := issue(2)
 	is.Title = "Fix *glob* <details> in [docs] for `run_all`"
-	setRepo(t, []ghIssue{is, issue(3)}, nil)
+	setRepo(t, []gh.Issue{is, issue(3)}, nil)
 	out := runStatusOK(t, "--md")
 	if want := "- #2 Fix \\*glob\\* \\<details\\> in \\[docs\\] for `run_all` (unplanned)\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
@@ -688,7 +718,7 @@ func TestStatusMarkdownEscapesUnpairedBacktick(t *testing.T) {
 	newRepo(t)
 	is := issue(2, labeled("bug"))
 	is.Title = "Fix ` parsing"
-	setRepo(t, []ghIssue{is, issue(3, labeled("bug"))}, nil)
+	setRepo(t, []gh.Issue{is, issue(3, labeled("bug"))}, nil)
 	out := runStatusOK(t, "--md")
 	if want := "- #2 Fix \\` parsing `bug` (unplanned)\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
@@ -712,7 +742,7 @@ func setGroupsRepo(t *testing.T) {
 	dir := newRepo(t)
 	saved := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	planSavedAt(t, dir, 7, saved)
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		// A chain: #1, then #2, then #3.
 		issue(1, labeled("bug", "docs")),
 		issue(2, blockedBy(ref(1, "OPEN"))),
@@ -723,7 +753,7 @@ func setGroupsRepo(t *testing.T) {
 		issue(5, blockedBy(ref(6, "OPEN"))),
 		issue(6, labeled("bug")),
 		// #7 changed after its plan was saved.
-		issue(7, func(is *ghIssue) { is.UpdatedAt = saved.Add(time.Hour) }),
+		issue(7, func(is *gh.Issue) { is.UpdatedAt = saved.Add(time.Hour) }),
 		// #8 is building and blocked by #1.
 		issue(8, blockedBy(ref(1, "OPEN"))),
 		// The parent's blocker #1 blocks both sub-issues.
@@ -743,10 +773,10 @@ func setGroupsRepo(t *testing.T) {
 		issue(21, blockedBy(ref(20, "OPEN"))),
 		issue(22, blockedBy(ref(21, "OPEN"))),
 		issue(23, labeled("good first issue"), blockedBy(refIn("x/y", 3, "OPEN"))),
-	}, []ghPR{
-		{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}},
-		{Number: 31, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(8, "OPEN")}}},
-		{Number: 32, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(18, "OPEN")}}},
+	}, []gh.PR{
+		{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(6, "OPEN")}}},
+		{Number: 31, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(8, "OPEN")}}},
+		{Number: 32, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(18, "OPEN")}}},
 	})
 }
 
@@ -769,7 +799,7 @@ func TestStatusReadsEveryPage(t *testing.T) {
 	page := func(n int, next bool) []byte {
 		var resp repoResponse
 		resp.Data.Repository.NameWithOwner = "o/r"
-		resp.Data.Repository.Issues.Nodes = []ghIssue{issue(n)}
+		resp.Data.Repository.Issues.Nodes = []gh.Issue{issue(n)}
 		resp.Data.Repository.Issues.PageInfo.HasNextPage = next
 		resp.Data.Repository.Issues.PageInfo.EndCursor = "after-" + strconv.Itoa(n)
 		b, _ := json.Marshal(resp)
@@ -777,10 +807,10 @@ func TestStatusReadsEveryPage(t *testing.T) {
 	}
 	setPages(t, page(1, true), page(2, false))
 	var cursors []string
-	inner := fetchRepo
-	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
-		cursors = append(cursors, cursor)
-		return inner(ctx, root, remote, cursor)
+	inner := gh.GraphQL
+	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+		cursors = append(cursors, vars["cursor"])
+		return inner(ctx, host, repo, query, vars)
 	}
 	out := runStatusOK(t)
 	statusLine(t, out, 1)
@@ -793,7 +823,7 @@ func TestStatusReadsEveryPage(t *testing.T) {
 // setNumbersRepo names #1, #6, #10 and #21 in the tests that use it.
 func setNumbersRepo(t *testing.T) {
 	newRepo(t)
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		// Named #1 is blocked by #2, which isn't named.
 		issue(1, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(2, "OPEN"))),
 		issue(2),
@@ -810,9 +840,9 @@ func setNumbersRepo(t *testing.T) {
 		issue(20, subIssues(ref(21, "OPEN"), ref(22, "OPEN"))),
 		issue(21, titled("Prune closed sessions"), labeled("bug"), parentOf(20)),
 		issue(22, parentOf(20)),
-	}, []ghPR{
-		{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}},
-		{Number: 31, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(7, "OPEN")}}},
+	}, []gh.PR{
+		{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(6, "OPEN")}}},
+		{Number: 31, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(7, "OPEN")}}},
 	})
 }
 
@@ -848,7 +878,7 @@ func TestStatusNumbersExpandSearch(t *testing.T) {
 
 func setChainRepo(t *testing.T) {
 	newRepo(t)
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		// Three levels: #1 waits on #2, #2 on #3, and #3 on another repository.
 		issue(1, blockedBy(ref(2, "OPEN"))),
 		issue(2, parentOf(20), blockedBy(ref(3, "OPEN"))),
@@ -892,7 +922,7 @@ func TestStatusChainWatch(t *testing.T) {
 
 func setAroundRepo(t *testing.T) {
 	newRepo(t)
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		issue(2, blockedBy(ref(3, "OPEN"))),
 		issue(3, blockedBy(ref(4, "OPEN"))),
 		issue(4),
@@ -940,7 +970,7 @@ func TestStatusAroundWatch(t *testing.T) {
 
 func setBlockedByRepo(t *testing.T) {
 	newRepo(t)
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		issue(1),
 		issue(2, blockedBy(ref(1, "OPEN"))),
 		// #3 keeps its whole blocker note.
@@ -958,7 +988,7 @@ func setBlockedByRepo(t *testing.T) {
 		issue(20, blockedBy(ref(1, "OPEN")), subIssues(ref(21, "OPEN"), ref(22, "OPEN"))),
 		issue(21, parentOf(20)),
 		issue(22, parentOf(20)),
-	}, []ghPR{{Number: 30, ClosingIssuesReferences: refList{Nodes: []issueRef{ref(6, "OPEN")}}}})
+	}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(6, "OPEN")}}}})
 }
 
 func TestStatusBlockedBy(t *testing.T) {
@@ -986,7 +1016,7 @@ func TestStatusBlockedByWatch(t *testing.T) {
 
 func setBlockedBySearchRepo(t *testing.T) {
 	newRepo(t)
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		issue(1),
 		issue(2, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
 		// #3 lacks the label, #4 the title and #5 the blocker.
@@ -1078,7 +1108,7 @@ func TestStatusNumbersNotOpen(t *testing.T) {
 		"bot-sessions status: #9 is not an open issue in this repository\n"
 	for _, args := range [][]string{nil, {"--watch"}} {
 		newRepo(t)
-		setRepo(t, []ghIssue{issue(1, subIssues(ref(2, "CLOSED")))}, nil)
+		setRepo(t, []gh.Issue{issue(1, subIssues(ref(2, "CLOSED")))}, nil)
 		setWatchClock(t, 0)
 		setTerminal(t, false)
 		var stdout, stderr bytes.Buffer
@@ -1093,7 +1123,7 @@ func TestStatusNumbersNotOpen(t *testing.T) {
 		}
 	}
 	newRepo(t)
-	setRepo(t, []ghIssue{issue(1)}, nil)
+	setRepo(t, []gh.Issue{issue(1)}, nil)
 	statusLine(t, runStatusOK(t, "1"), 1)
 }
 
@@ -1124,21 +1154,21 @@ func TestStatusArgumentErrors(t *testing.T) {
 	}
 	t.Run("--md 142", func(t *testing.T) {
 		newRepo(t)
-		setRepo(t, []ghIssue{issue(142)}, nil)
+		setRepo(t, []gh.Issue{issue(142)}, nil)
 		if got, want := runStatusOK(t, "--md", "142"), "## Ready now\n\n- #142 Issue 142 (unplanned)\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
 	})
 	t.Run("--blocked-by 1", func(t *testing.T) {
 		newRepo(t)
-		setRepo(t, []ghIssue{issue(1), issue(2, blockedBy(ref(1, "OPEN")))}, nil)
+		setRepo(t, []gh.Issue{issue(1), issue(2, blockedBy(ref(1, "OPEN")))}, nil)
 		if got, want := runStatusOK(t, "--blocked-by", "1"), "Blocked\n  #2  #1  Issue 2\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
 	})
 	t.Run("--expand 10", func(t *testing.T) {
 		newRepo(t)
-		setRepo(t, []ghIssue{issue(10)}, nil)
+		setRepo(t, []gh.Issue{issue(10)}, nil)
 		if got, want := runStatusOK(t, "--expand", "10"), "Ready now\n  #10  unplanned  Issue 10\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
@@ -1178,7 +1208,7 @@ func setWatchClock(t *testing.T, refreshes int) {
 	t.Cleanup(func() { now, sleep = oldNow, oldSleep })
 }
 
-func repoPage(t *testing.T, issues ...ghIssue) []byte {
+func repoPage(t *testing.T, issues ...gh.Issue) []byte {
 	t.Helper()
 	var resp repoResponse
 	resp.Data.Repository.NameWithOwner = "o/r"
@@ -1212,14 +1242,14 @@ func TestStatusWatchPlainRefreshes(t *testing.T) {
 func TestStatusWatchPlainFailedRefresh(t *testing.T) {
 	newRepo(t)
 	setPages(t, repoPage(t, issue(1)))
-	inner := fetchRepo
+	inner := gh.GraphQL
 	calls := 0
-	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
+	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		calls++
 		if calls == 2 {
 			return nil, errors.New("gh api graphql: exit status 1: rate limited")
 		}
-		return inner(ctx, root, remote, cursor)
+		return inner(ctx, host, repo, query, vars)
 	}
 	setWatchClock(t, 1)
 	setTerminal(t, false)
@@ -1238,10 +1268,10 @@ func TestStatusWatchPlainHidesSpinner(t *testing.T) {
 	setWatchClock(t, 0)
 	setTerminal(t, false)
 	spinEvery = time.Millisecond
-	inner := fetchRepo
-	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
+	inner := gh.GraphQL
+	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		time.Sleep(50 * time.Millisecond)
-		return inner(ctx, root, remote, cursor)
+		return inner(ctx, host, repo, query, vars)
 	}
 	out := runStatusOK(t, "--watch")
 	want := "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\nReady now\n  #1  unplanned  Issue 1\n"
@@ -1264,10 +1294,10 @@ func TestStatusWatchIntervalIncludesFetchTime(t *testing.T) {
 	t.Cleanup(func() { now, sleep = oldNow, oldSleep })
 	clock := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
 	now = func() time.Time { return clock }
-	inner := fetchRepo
-	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
+	inner := gh.GraphQL
+	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		clock = clock.Add(3 * time.Second)
-		return inner(ctx, root, remote, cursor)
+		return inner(ctx, host, repo, query, vars)
 	}
 	var waits []time.Duration
 	sleep = func(ctx context.Context, d time.Duration) bool {
@@ -1284,14 +1314,14 @@ func TestStatusWatchIntervalIncludesFetchTime(t *testing.T) {
 func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
 	newRepo(t)
 	setPages(t, repoPage(t, issue(1)))
-	inner := fetchRepo
+	inner := gh.GraphQL
 	calls := 0
-	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
+	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		calls++
 		if calls == 2 {
 			return nil, errors.New("gh api graphql: exit status 1: rate limited")
 		}
-		return inner(ctx, root, remote, cursor)
+		return inner(ctx, host, repo, query, vars)
 	}
 	setWatchClock(t, 1)
 	out := runStatusOK(t, "--watch", "--interval", "10s")
@@ -1309,15 +1339,15 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 	setPages(t, repoPage(t, issue(1)))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	inner := fetchRepo
+	inner := gh.GraphQL
 	calls := 0
-	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
+	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		calls++
 		if calls == 2 {
 			cancel()
 			return nil, errors.New("gh api graphql: exit status 1: interrupted")
 		}
-		return inner(ctx, root, remote, cursor)
+		return inner(ctx, host, repo, query, vars)
 	}
 	setWatchClock(t, 1)
 	var stdout, stderr bytes.Buffer
@@ -1338,16 +1368,16 @@ func TestStatusWatchStopsWithoutWaitingForAHungRefresh(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	release := make(chan struct{})
 	defer close(release)
-	inner := fetchRepo
+	inner := gh.GraphQL
 	calls := 0
-	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
+	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		calls++
 		if calls == 2 {
 			cancel()
 			<-release
 			return nil, errors.New("gh api graphql: interrupted")
 		}
-		return inner(ctx, root, remote, cursor)
+		return inner(ctx, host, repo, query, vars)
 	}
 	setWatchClock(t, 1)
 	code := make(chan int, 1)
@@ -1365,10 +1395,11 @@ func TestStatusWatchStopsWithoutWaitingForAHungRefresh(t *testing.T) {
 func TestStatusWatchStopsQuietlyWhenInterruptedDuringFirstFetch(t *testing.T) {
 	newRepo(t)
 	setProjects(t, t.TempDir())
-	old := fetchRepo
-	t.Cleanup(func() { fetchRepo = old })
+	stubGhRepo(t)
+	old := gh.GraphQL
+	t.Cleanup(func() { gh.GraphQL = old })
 	ctx, cancel := context.WithCancel(context.Background())
-	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
+	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		cancel()
 		<-ctx.Done()
 		return nil, errors.New("gh api graphql: exit status 1: interrupted")
@@ -1388,10 +1419,10 @@ func TestStatusWatchSpinnerTurnsDuringASlowRefresh(t *testing.T) {
 	setPages(t, repoPage(t, issue(1)))
 	setWatchClock(t, 0)
 	spinEvery = time.Millisecond
-	inner := fetchRepo
-	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
+	inner := gh.GraphQL
+	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		time.Sleep(50 * time.Millisecond)
-		return inner(ctx, root, remote, cursor)
+		return inner(ctx, host, repo, query, vars)
 	}
 	out := runStatusOK(t, "--watch")
 	if want := "Refreshing |\rRefreshing /\rRefreshing -\rRefreshing \\"; !strings.HasPrefix(out, want) {
@@ -1402,11 +1433,12 @@ func TestStatusWatchSpinnerTurnsDuringASlowRefresh(t *testing.T) {
 func TestStatusWatchFirstFetchFails(t *testing.T) {
 	newRepo(t)
 	fakeStatusTools(t)
-	old := fetchRepo
-	fetchRepo = func(context.Context, string, string, string) ([]byte, error) {
-		return nil, errors.New("gh is not installed or not on PATH")
+	stubGhRepo(t)
+	old := gh.GraphQL
+	gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
+		return nil, gh.ErrNotInstalled
 	}
-	t.Cleanup(func() { fetchRepo = old })
+	t.Cleanup(func() { gh.GraphQL = old })
 	setProjects(t, t.TempDir())
 	setWatchClock(t, 0)
 	var stdout, stderr bytes.Buffer
@@ -1574,7 +1606,7 @@ func TestStatusWatchFlagErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			newRepo(t)
-			setRepo(t, []ghIssue{issue(1)}, nil)
+			setRepo(t, []gh.Issue{issue(1)}, nil)
 			setWatchClock(t, 0)
 			var stdout, stderr bytes.Buffer
 			if code := run(append([]string{"status"}, tt.args...), &stdout, &stderr); code != 2 {
@@ -1587,7 +1619,7 @@ func TestStatusWatchFlagErrors(t *testing.T) {
 	}
 	t.Run("--watch", func(t *testing.T) {
 		newRepo(t)
-		setRepo(t, []ghIssue{issue(1)}, nil)
+		setRepo(t, []gh.Issue{issue(1)}, nil)
 		setWatchClock(t, 0)
 		if out := runStatusOK(t, "--watch"); !strings.HasPrefix(out, spun+enterAltScreen+clearScreen+"Updated 15:04:05. Refreshes every 30s.") || !strings.HasSuffix(out, leaveAltScreen) {
 			t.Errorf("output = %q", out)
@@ -1621,7 +1653,7 @@ func TestStatusReportsUnreadableVersion(t *testing.T) {
 	oldGOOS := goos
 	t.Cleanup(func() { goos = oldGOOS })
 	goos = "darwin"
-	runTool = fakeVersionOutput("gh", "gh dev\n", fakeVersions)
+	toolVersion = fakeVersionOutput("gh", "gh dev\n")
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
@@ -1637,7 +1669,7 @@ func TestStatusReportsUnreadableVersion(t *testing.T) {
 func TestStatusReportsSignedOutGh(t *testing.T) {
 	newRepo(t)
 	setPages(t)
-	runTool = ghSignedOut
+	ghAuth = ghSignedOut
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
@@ -1653,23 +1685,25 @@ func TestStatusReportsSignedOutGh(t *testing.T) {
 func TestStatusReadsUpstreamRepository(t *testing.T) {
 	dir := newRepo(t)
 	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
+	realGhRepo := ghRepo
 	setPages(t, repoPage(t, issue(1)))
-	var remotes []string
-	inner := fetchRepo
-	fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
-		remotes = append(remotes, remote)
-		return inner(ctx, root, remote, cursor)
+	ghRepo = realGhRepo
+	var repos []string
+	inner := gh.GraphQL
+	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+		repos = append(repos, repo)
+		return inner(ctx, host, repo, query, vars)
 	}
 	runStatusOK(t)
-	if got := strings.Join(remotes, ","); got != "upstream" {
-		t.Errorf("remotes = %q, want upstream", got)
+	if got := strings.Join(repos, ","); got != "github.com/o/u" {
+		t.Errorf("repositories = %q, want github.com/o/u", got)
 	}
 }
 
 func setUnblockedRepo(t *testing.T) {
 	dir := newRepo(t)
 	writeNested(t, filepath.Join(dir, "plans", "5.md"), "plan\n")
-	setRepo(t, []ghIssue{
+	setRepo(t, []gh.Issue{
 		issue(1, blockedBy(ref(90, "CLOSED"), ref(91, "CLOSED"))),
 		// #2 still waits on #92.
 		issue(2, blockedBy(ref(90, "CLOSED"), ref(92, "OPEN"))),
@@ -1722,7 +1756,7 @@ func TestStatusUnblockedWithFilters(t *testing.T) {
 	for _, c := range cases {
 		t.Run(strings.Join(c.flags, " "), func(t *testing.T) {
 			newRepo(t)
-			setRepo(t, []ghIssue{
+			setRepo(t, []gh.Issue{
 				issue(1, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(9, "CLOSED"))),
 				// #2 fails --label, #3 fails --search and #4 fails --unblocked-by.
 				issue(2, titled("Prune closed sessions"), labeled("feat"), blockedBy(ref(9, "CLOSED"))),

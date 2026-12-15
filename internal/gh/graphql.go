@@ -1,0 +1,475 @@
+package gh
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+)
+
+// IssueRef is an issue that another issue or a pull request names.
+type IssueRef struct {
+	Number     int    `json:"number"`
+	State      string `json:"state"`
+	Repository struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"repository"`
+}
+
+// RefList is a GraphQL connection of issue references.
+type RefList struct {
+	Nodes []IssueRef `json:"nodes"`
+}
+
+// Issue is an open issue as bot-sessions status reads it.
+type Issue struct {
+	Number    int       `json:"number"`
+	Title     string    `json:"title"`
+	Parent    *IssueRef `json:"parent"`
+	BlockedBy RefList   `json:"blockedBy"`
+	SubIssues RefList   `json:"subIssues"`
+	Labels    struct {
+		Nodes []struct {
+			Name string `json:"name"`
+		} `json:"nodes"`
+	} `json:"labels"`
+	ChangeTimes
+}
+
+// ChangeTimes are the GitHub fields that together tell when an issue last
+// changed. updatedAt misses labels, blockers, the parent and sub-issues,
+// which show up only as timeline events.
+type ChangeTimes struct {
+	UpdatedAt    time.Time  `json:"updatedAt"`
+	LastEditedAt *time.Time `json:"lastEditedAt"`
+	Timeline     struct {
+		UpdatedAt *time.Time `json:"updatedAt"`
+	} `json:"timelineItems"`
+}
+
+// Changed returns when the issue last changed.
+func (c ChangeTimes) Changed() time.Time {
+	latest := c.UpdatedAt
+	later := func(t *time.Time) {
+		if t != nil && t.After(latest) {
+			latest = *t
+		}
+	}
+	later(c.LastEditedAt)
+	later(c.Timeline.UpdatedAt)
+	return latest
+}
+
+// PR is an open pull request with the issues it closes.
+type PR struct {
+	Number                  int     `json:"number"`
+	ClosingIssuesReferences RefList `json:"closingIssuesReferences"`
+}
+
+// Repo is a repository's open issues and open pull requests.
+type Repo struct {
+	// Name is the repository as OWNER/NAME.
+	Name   string
+	Issues []Issue
+	PRs    []PR
+}
+
+// MergeTarget is what GitHub knows about one number.
+type MergeTarget struct {
+	// IsPR is true when the number names a pull request, and false when it
+	// names an issue.
+	IsPR bool
+	// State is a pull request's state: OPEN, CLOSED or MERGED.
+	State string
+	// OpenPRs lists, for an issue, the open pull requests in this repository
+	// that close it.
+	OpenPRs []int
+}
+
+const refFields = `number state repository { nameWithOwner }`
+
+const changeFields = `updatedAt lastEditedAt timelineItems(last: 1) { updatedAt }`
+
+const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    issues(states: OPEN, first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title ` + changeFields + `
+        parent { ` + refFields + ` }
+        blockedBy(first: 50) { nodes { ` + refFields + ` } }
+        subIssues(first: 100) { nodes { ` + refFields + ` } }
+        labels(first: 20, orderBy: {field: NAME, direction: ASC}) { nodes { name } }
+      }
+    }
+    pullRequests(states: OPEN, first: 100) {
+      nodes { number closingIssuesReferences(first: 50) { nodes { ` + refFields + ` } } }
+    }
+  }
+}`
+
+type repoResponse struct {
+	Data struct {
+		Repository struct {
+			NameWithOwner string `json:"nameWithOwner"`
+			Issues        struct {
+				PageInfo struct {
+					HasNextPage bool   `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
+				Nodes []Issue `json:"nodes"`
+			} `json:"issues"`
+			PullRequests struct {
+				Nodes []PR `json:"nodes"`
+			} `json:"pullRequests"`
+		} `json:"repository"`
+	} `json:"data"`
+}
+
+// OpenWork reads repo's open issues, page by page, and its open pull
+// requests.
+func OpenWork(ctx context.Context, host, repo string) (Repo, error) {
+	var r Repo
+	cursor := ""
+	for {
+		var vars map[string]string
+		if cursor != "" {
+			vars = map[string]string{"cursor": cursor}
+		}
+		out, err := GraphQL(ctx, host, repo, repoQuery, vars)
+		if err != nil {
+			return Repo{}, err
+		}
+		var resp repoResponse
+		if err := json.Unmarshal(out, &resp); err != nil {
+			return Repo{}, fmt.Errorf("reading the gh api graphql output: %v", err)
+		}
+		page := resp.Data.Repository
+		if cursor == "" {
+			r.Name = page.NameWithOwner
+			r.PRs = page.PullRequests.Nodes
+		}
+		r.Issues = append(r.Issues, page.Issues.Nodes...)
+		if !page.Issues.PageInfo.HasNextPage {
+			return r, nil
+		}
+		cursor = page.Issues.PageInfo.EndCursor
+	}
+}
+
+// repositoryQuery wraps fields in a query on the repository that $owner and
+// $name name.
+func repositoryQuery(fields string) string {
+	return `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {` + fields + ` } }`
+}
+
+// partial runs query and parses its output. A number that names nothing
+// fails the command, but gh still prints the results for the others, so
+// output that parses wins over the error.
+func partial[T any](ctx context.Context, host, repo, query string, parse func([]byte) (T, error)) (T, error) {
+	out, err := GraphQL(ctx, host, repo, query, nil)
+	if errors.Is(err, ErrNotInstalled) {
+		return *new(T), err
+	}
+	v, perr := parse(out)
+	if perr == nil {
+		return v, nil
+	}
+	var zero T
+	if err != nil {
+		return zero, err
+	}
+	return zero, perr
+}
+
+// IssueStates returns OPEN or CLOSED for each of the numbers that names an
+// issue in repo.
+func IssueStates(ctx context.Context, host, repo string, numbers []int) (map[int]string, error) {
+	var fields strings.Builder
+	for _, n := range numbers {
+		fmt.Fprintf(&fields, " i%d: issue(number: %d) { state }", n, n)
+	}
+	return partial(ctx, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int]string, error) {
+		return parseIssueStates(out, numbers)
+	})
+}
+
+func parseIssueStates(out []byte, numbers []int) (map[int]string, error) {
+	var resp struct {
+		Data struct {
+			Repository map[string]*struct {
+				State string `json:"state"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("reading the gh api graphql output: %v", err)
+	}
+	if resp.Data.Repository == nil {
+		return nil, errors.New("the gh api graphql output names no repository")
+	}
+	states := map[int]string{}
+	for _, n := range numbers {
+		if is := resp.Data.Repository[fmt.Sprintf("i%d", n)]; is != nil {
+			states[n] = is.State
+		}
+	}
+	return states, nil
+}
+
+// PullRequestClosings finds which of the numbers name pull requests in
+// repo, and returns each pull request's closing issues in repo. A number
+// that names an issue, or nothing, is left out.
+func PullRequestClosings(ctx context.Context, host, repo string, numbers []int) (map[int][]int, error) {
+	var fields strings.Builder
+	fields.WriteString(" nameWithOwner")
+	for _, n := range numbers {
+		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } } } }", n, n)
+	}
+	return partial(ctx, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int][]int, error) {
+		return parseNumbers(out, numbers)
+	})
+}
+
+// graphQLResponse is a response whose repository fields have aliases, with
+// the errors that GitHub reports.
+type graphQLResponse struct {
+	Data struct {
+		Repository map[string]json.RawMessage `json:"repository"`
+	} `json:"data"`
+	Errors []struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"errors"`
+}
+
+// readAliased reads out and returns its repository's fields with the
+// repository's OWNER/NAME. A number that names nothing is NOT_FOUND. Any
+// other error may hide a pull request, which would then count as an issue.
+func readAliased(out []byte) (map[string]json.RawMessage, string, error) {
+	var resp graphQLResponse
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, "", fmt.Errorf("reading the gh api graphql output: %v", err)
+	}
+	for _, e := range resp.Errors {
+		if e.Type != "NOT_FOUND" {
+			return nil, "", fmt.Errorf("gh api graphql: %s", e.Message)
+		}
+	}
+	var repo string
+	if raw, ok := resp.Data.Repository["nameWithOwner"]; !ok || json.Unmarshal(raw, &repo) != nil || repo == "" {
+		return nil, "", errors.New("the gh api graphql output names no repository")
+	}
+	return resp.Data.Repository, repo, nil
+}
+
+func parseNumbers(out []byte, numbers []int) (map[int][]int, error) {
+	fields, repo, err := readAliased(out)
+	if err != nil {
+		return nil, err
+	}
+	prs := map[int][]int{}
+	for _, n := range numbers {
+		var item *struct {
+			Typename string `json:"__typename"`
+			Closing  struct {
+				Nodes []struct {
+					Number     int `json:"number"`
+					Repository struct {
+						NameWithOwner string `json:"nameWithOwner"`
+					} `json:"repository"`
+				} `json:"nodes"`
+			} `json:"closingIssuesReferences"`
+		}
+		raw, ok := fields[fmt.Sprintf("n%d", n)]
+		if !ok {
+			continue
+		}
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return nil, fmt.Errorf("reading the gh api graphql output for #%d: %v", n, err)
+		}
+		if item == nil || item.Typename != "PullRequest" {
+			continue
+		}
+		closes := []int{}
+		for _, c := range item.Closing.Nodes {
+			if strings.EqualFold(c.Repository.NameWithOwner, repo) {
+				closes = append(closes, c.Number)
+			}
+		}
+		prs[n] = closes
+	}
+	return prs, nil
+}
+
+// Changed returns when each issue in repo last changed.
+func Changed(ctx context.Context, host, repo string, issues []int) (map[int]time.Time, error) {
+	var fields strings.Builder
+	for _, n := range issues {
+		fmt.Fprintf(&fields, " n%d: issue(number: %d) { %s }", n, n, changeFields)
+	}
+	out, err := GraphQL(ctx, host, repo, repositoryQuery(fields.String()), nil)
+	if err != nil {
+		return nil, err
+	}
+	return parseChanged(out, issues)
+}
+
+func parseChanged(out []byte, issues []int) (map[int]time.Time, error) {
+	var resp struct {
+		Data struct {
+			Repository map[string]*ChangeTimes `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("reading the gh api graphql output: %v", err)
+	}
+	changed := map[int]time.Time{}
+	for _, n := range issues {
+		c := resp.Data.Repository[fmt.Sprintf("n%d", n)]
+		if c == nil {
+			return nil, fmt.Errorf("the gh api graphql output lacks #%d", n)
+		}
+		changed[n] = c.Changed()
+	}
+	return changed, nil
+}
+
+// MergeTargets finds what each number names in repo. A number that names
+// nothing is left out.
+func MergeTargets(ctx context.Context, host, repo string, numbers []int) (map[int]MergeTarget, error) {
+	var fields strings.Builder
+	fields.WriteString(" nameWithOwner")
+	for _, n := range numbers {
+		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { state } ... on Issue { closedByPullRequestsReferences(first: 50, includeClosedPrs: false) { nodes { number state repository { nameWithOwner } } } } }", n, n)
+	}
+	return partial(ctx, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int]MergeTarget, error) {
+		return parseMergeTargets(out, numbers)
+	})
+}
+
+func parseMergeTargets(out []byte, numbers []int) (map[int]MergeTarget, error) {
+	fields, repo, err := readAliased(out)
+	if err != nil {
+		return nil, err
+	}
+	targets := map[int]MergeTarget{}
+	for _, n := range numbers {
+		var item *struct {
+			Typename string `json:"__typename"`
+			State    string `json:"state"`
+			ClosedBy struct {
+				Nodes []struct {
+					Number     int    `json:"number"`
+					State      string `json:"state"`
+					Repository struct {
+						NameWithOwner string `json:"nameWithOwner"`
+					} `json:"repository"`
+				} `json:"nodes"`
+			} `json:"closedByPullRequestsReferences"`
+		}
+		raw, ok := fields[fmt.Sprintf("n%d", n)]
+		if !ok {
+			continue
+		}
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return nil, fmt.Errorf("reading the gh api graphql output for #%d: %v", n, err)
+		}
+		switch {
+		case item == nil:
+		case item.Typename == "PullRequest":
+			targets[n] = MergeTarget{IsPR: true, State: item.State}
+		case item.Typename == "Issue":
+			t := MergeTarget{}
+			for _, pr := range item.ClosedBy.Nodes {
+				if pr.State == "OPEN" && strings.EqualFold(pr.Repository.NameWithOwner, repo) {
+					t.OpenPRs = append(t.OpenPRs, pr.Number)
+				}
+			}
+			targets[n] = t
+		}
+	}
+	return targets, nil
+}
+
+// ClosedIssue is an issue that a pull request closes, with its labels.
+type ClosedIssue struct {
+	Number int
+	Title  string
+	Labels []string
+}
+
+// ClosingIssues asks GitHub, for the repository that gh picks in the
+// current folder, for the repository's URL and the issues that the pull
+// requests prs close.
+func ClosingIssues(prs []int) (string, []ClosedIssue, error) {
+	var fields strings.Builder
+	fields.WriteString(" url")
+	for _, n := range prs {
+		fmt.Fprintf(&fields, " p%d: pullRequest(number: %d) { closingIssuesReferences(first: 50) { nodes { number title labels(first: 20) { nodes { name } } } } }", n, n)
+	}
+	out, err := GraphQL(context.Background(), "", "", repositoryQuery(fields.String()), nil)
+	if err != nil {
+		return "", nil, err
+	}
+	return parseClosingIssues(out)
+}
+
+func parseClosingIssues(out []byte) (string, []ClosedIssue, error) {
+	type labelNodes struct {
+		Nodes []struct {
+			Name string `json:"name"`
+		} `json:"nodes"`
+	}
+	type pullRequest struct {
+		ClosingIssuesReferences struct {
+			Nodes []struct {
+				Number int        `json:"number"`
+				Title  string     `json:"title"`
+				Labels labelNodes `json:"labels"`
+			} `json:"nodes"`
+		} `json:"closingIssuesReferences"`
+	}
+	var resp struct {
+		Data struct {
+			Repository map[string]json.RawMessage `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return "", nil, fmt.Errorf("reading the gh api graphql output: %v", err)
+	}
+	repo := resp.Data.Repository
+	var repoURL string
+	if raw, ok := repo["url"]; !ok || json.Unmarshal(raw, &repoURL) != nil || repoURL == "" {
+		return "", nil, errors.New("the gh api graphql output names no repository")
+	}
+	keys := make([]string, 0, len(repo))
+	for k := range repo {
+		if k != "url" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var issues []ClosedIssue
+	for _, k := range keys {
+		var pr *pullRequest
+		if err := json.Unmarshal(repo[k], &pr); err != nil {
+			return "", nil, fmt.Errorf("reading pull request %s: %v", strings.TrimPrefix(k, "p"), err)
+		}
+		if pr == nil {
+			continue
+		}
+		for _, n := range pr.ClosingIssuesReferences.Nodes {
+			is := ClosedIssue{Number: n.Number, Title: n.Title}
+			for _, l := range n.Labels.Nodes {
+				is.Labels = append(is.Labels, l.Name)
+			}
+			issues = append(issues, is)
+		}
+	}
+	return repoURL, issues, nil
+}

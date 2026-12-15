@@ -12,6 +12,8 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	// main.go's version variable holds the build's own version.
+	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
 // versionOutputs holds each tool's real version output, at or above the
@@ -24,22 +26,14 @@ var versionOutputs = map[string]string{
 	"tmux":    "tmux 3.4\n",
 }
 
-// fakeVersions makes each tool print its real version output and gh signed
-// in.
-func fakeVersions(name string, args ...string) (string, error) {
-	if name == "gh" && len(args) > 0 && args[0] == "auth" {
-		return "token\n", nil
-	}
-	return versionOutputs[name], nil
+// fakeVersions makes each tool print its real version output.
+func fakeVersions(name string) (vers.Info, error) {
+	return vers.Parse(versionOutputs[name]), nil
 }
 
-// ghSignedOut is fakeVersions with gh signed out.
-func ghSignedOut(name string, args ...string) (string, error) {
-	if name == "gh" && len(args) > 0 && args[0] == "auth" {
-		return "", errors.New("exit status 1")
-	}
-	return fakeVersions(name, args...)
-}
+func ghSignedIn() error { return nil }
+
+func ghSignedOut() error { return errors.New("exit status 1") }
 
 func runDoctorCode(t *testing.T) (int, string, string) {
 	t.Helper()
@@ -77,7 +71,7 @@ func TestDoctorOptIn(t *testing.T) {
 				writeFile(t, filepath.Join(dir, ".claude", "settings.json"), tt.settings)
 			}
 			fakeStart(t, "linux")
-			runTool = fakeVersions
+			toolVersion = fakeVersions
 			code, stdout, stderr := runDoctorCode(t)
 			if code != 0 || stderr != "" {
 				t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
@@ -97,7 +91,7 @@ func TestDoctorAllTools(t *testing.T) {
 				t.Fatal(err)
 			}
 			fakeStart(t, system)
-			runTool = fakeVersions
+			toolVersion = fakeVersions
 			code, stdout, stderr := runDoctorCode(t)
 			if code != 0 || stderr != "" || strings.Contains(stdout, "->") {
 				t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, no fixes and empty stderr", code, stdout, stderr)
@@ -111,7 +105,7 @@ func TestDoctorProblems(t *testing.T) {
 	newRepo(t)
 	fakeStart(t, "darwin")
 	lookPath = missingTool("claude", "git")
-	runTool = ghSignedOut
+	ghAuth = ghSignedOut
 	code, stdout, stderr := runDoctorCode(t)
 	if code != 1 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 1 and empty", code, stderr)
@@ -119,14 +113,10 @@ func TestDoctorProblems(t *testing.T) {
 	assertGolden(t, "doctor-problems", stdout)
 }
 
-// fakeOutputs makes each tool print the given version output and gh signed
-// in.
-func fakeOutputs(outputs map[string]string) func(string, ...string) (string, error) {
-	return func(name string, args ...string) (string, error) {
-		if name == "gh" && len(args) > 0 && args[0] == "auth" {
-			return "token\n", nil
-		}
-		return outputs[name], nil
+// fakeOutputs makes each tool print the given version output.
+func fakeOutputs(outputs map[string]string) func(string) (vers.Info, error) {
+	return func(name string) (vers.Info, error) {
+		return vers.Parse(outputs[name]), nil
 	}
 }
 
@@ -135,7 +125,7 @@ func TestDoctorOldTools(t *testing.T) {
 		t.Run(system, func(t *testing.T) {
 			newRepo(t)
 			fakeStart(t, system)
-			runTool = fakeOutputs(map[string]string{
+			toolVersion = fakeOutputs(map[string]string{
 				"git":     "git version 2.30.2\n",
 				"gh":      "gh version 2.16.1 (2022-09-28)\n",
 				"roborev": "roborev v0.43.0\n",
@@ -154,7 +144,7 @@ func TestDoctorOldTools(t *testing.T) {
 func TestDoctorUnreadableVersion(t *testing.T) {
 	newRepo(t)
 	fakeStart(t, "linux")
-	runTool = fakeVersionOutput("roborev", "roborev dev\n", fakeVersions)
+	toolVersion = fakeVersionOutput("roborev", "roborev dev\n")
 	code, stdout, _ := runDoctorCode(t)
 	want := "fail roborev: roborev version printed \"roborev dev\", which lacks a version number\n     -> roborev update\n"
 	if code != 1 || !strings.Contains(stdout, want) {
@@ -165,11 +155,11 @@ func TestDoctorUnreadableVersion(t *testing.T) {
 func TestDoctorFailedVersionCommand(t *testing.T) {
 	newRepo(t)
 	fakeStart(t, "linux")
-	runTool = func(name string, args ...string) (string, error) {
+	toolVersion = func(name string) (vers.Info, error) {
 		if name == "claude" {
-			return "", errors.New("exit status 1")
+			return vers.Info{}, errors.New("exit status 1")
 		}
-		return fakeVersions(name, args...)
+		return fakeVersions(name)
 	}
 	code, stdout, _ := runDoctorCode(t)
 	want := "\nfail claude: claude --version failed: exit status 1\n     -> claude update\nok   tmux: tmux 3.4\n"
@@ -189,7 +179,7 @@ func TestDoctorMinimumVersions(t *testing.T) {
 			outputs[tl.name] = tl.name + " " + tl.minVersion + "\n"
 		}
 	}
-	runTool = fakeOutputs(outputs)
+	toolVersion = fakeOutputs(outputs)
 	code, stdout, stderr := runDoctorCode(t)
 	if code != 0 || stderr != "" || strings.Contains(stdout, "->") {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0, no fixes and empty stderr", code, stdout, stderr)
@@ -205,7 +195,7 @@ func TestDoctorOutsideRepository(t *testing.T) {
 	if err := os.RemoveAll(".git"); err != nil {
 		t.Fatal(err)
 	}
-	runTool = fakeVersions
+	toolVersion = fakeVersions
 	code, stdout, stderr := runDoctorCode(t)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
@@ -246,7 +236,7 @@ func TestDoctorWarnsAboutSeveralBinaries(t *testing.T) {
 		t.Run(tc.system, func(t *testing.T) {
 			newRepo(t)
 			fakeStart(t, tc.system)
-			runTool = fakeVersions
+			toolVersion = fakeVersions
 			pathBinaries = func(string) []string { return tc.paths }
 			code, stdout, stderr := runDoctorCode(t)
 			if code != 0 || stderr != "" {
@@ -276,7 +266,7 @@ func TestRemoveCommand(t *testing.T) {
 func TestDoctorOneBinary(t *testing.T) {
 	newRepo(t)
 	fakeStart(t, "linux")
-	runTool = fakeVersions
+	toolVersion = fakeVersions
 	code, stdout, _ := runDoctorCode(t)
 	if code != 0 || strings.Contains(stdout, "binaries on PATH") {
 		t.Errorf("exit code = %d, stdout = %q; want 0 and no warning about binaries", code, stdout)

@@ -9,7 +9,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
@@ -521,154 +520,14 @@ func status(ctx context.Context) ([]*item, error) {
 	return classify(repo, planSaved, sessions), nil
 }
 
-type issueRef struct {
-	Number     int    `json:"number"`
-	State      string `json:"state"`
-	Repository struct {
-		NameWithOwner string `json:"nameWithOwner"`
-	} `json:"repository"`
-}
-
-type refList struct {
-	Nodes []issueRef `json:"nodes"`
-}
-
-type ghIssue struct {
-	Number    int       `json:"number"`
-	Title     string    `json:"title"`
-	Parent    *issueRef `json:"parent"`
-	BlockedBy refList   `json:"blockedBy"`
-	SubIssues refList   `json:"subIssues"`
-	Labels    struct {
-		Nodes []struct {
-			Name string `json:"name"`
-		} `json:"nodes"`
-	} `json:"labels"`
-	changeTimes
-}
-
-// changeTimes are the GitHub fields that together tell when an issue last
-// changed. updatedAt misses labels, blockers, the parent and sub-issues,
-// which show up only as timeline events.
-type changeTimes struct {
-	UpdatedAt    time.Time  `json:"updatedAt"`
-	LastEditedAt *time.Time `json:"lastEditedAt"`
-	Timeline     struct {
-		UpdatedAt *time.Time `json:"updatedAt"`
-	} `json:"timelineItems"`
-}
-
-// changed returns when the issue last changed.
-func (c changeTimes) changed() time.Time {
-	latest := c.UpdatedAt
-	later := func(t *time.Time) {
-		if t != nil && t.After(latest) {
-			latest = *t
-		}
-	}
-	later(c.LastEditedAt)
-	later(c.Timeline.UpdatedAt)
-	return latest
-}
-
-type ghPR struct {
-	Number                  int     `json:"number"`
-	ClosingIssuesReferences refList `json:"closingIssuesReferences"`
-}
-
-type repoData struct {
-	name   string
-	issues []ghIssue
-	prs    []ghPR
-}
-
-type repoResponse struct {
-	Data struct {
-		Repository struct {
-			NameWithOwner string `json:"nameWithOwner"`
-			Issues        struct {
-				PageInfo struct {
-					HasNextPage bool   `json:"hasNextPage"`
-					EndCursor   string `json:"endCursor"`
-				} `json:"pageInfo"`
-				Nodes []ghIssue `json:"nodes"`
-			} `json:"issues"`
-			PullRequests struct {
-				Nodes []ghPR `json:"nodes"`
-			} `json:"pullRequests"`
-		} `json:"repository"`
-	} `json:"data"`
-}
-
-const refFields = `number state repository { nameWithOwner }`
-
-const changeFields = `updatedAt lastEditedAt timelineItems(last: 1) { updatedAt }`
-
-const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    nameWithOwner
-    issues(states: OPEN, first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        number title ` + changeFields + `
-        parent { ` + refFields + ` }
-        blockedBy(first: 50) { nodes { ` + refFields + ` } }
-        subIssues(first: 100) { nodes { ` + refFields + ` } }
-        labels(first: 20, orderBy: {field: NAME, direction: ASC}) { nodes { name } }
-      }
-    }
-    pullRequests(states: OPEN, first: 100) {
-      nodes { number closingIssuesReferences(first: 50) { nodes { ` + refFields + ` } } }
-    }
-  }
-}`
-
-// fetchRepo runs one page of repoQuery. Tests replace it.
-var fetchRepo = func(ctx context.Context, root, remote, cursor string) ([]byte, error) {
-	// gh fills in {owner} and {repo} from GH_REPO.
-	args := []string{"graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query=" + repoQuery}
-	if cursor != "" {
-		args = append(args, "-f", "cursor="+cursor)
-	}
-	cmd, err := ghAPI(ctx, root, remote, args...)
+// loadRepo reads the open issues and pull requests of the remote's
+// repository.
+func loadRepo(ctx context.Context, root, remote string) (gh.Repo, error) {
+	host, repo, err := ghRepo(root, remote)
 	if err != nil {
-		return nil, err
+		return gh.Repo{}, err
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return nil, gh.ErrNotInstalled
-	}
-	if err != nil {
-		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	return out, nil
-}
-
-func loadRepo(ctx context.Context, root, remote string) (repoData, error) {
-	var repo repoData
-	cursor := ""
-	for {
-		out, err := fetchRepo(ctx, root, remote, cursor)
-		if err != nil {
-			return repoData{}, err
-		}
-		var resp repoResponse
-		if err := json.Unmarshal(out, &resp); err != nil {
-			return repoData{}, fmt.Errorf("reading the gh api graphql output: %v", err)
-		}
-		r := resp.Data.Repository
-		if cursor == "" {
-			repo.name = r.NameWithOwner
-			repo.prs = r.PullRequests.Nodes
-		}
-		repo.issues = append(repo.issues, r.Issues.Nodes...)
-		if !r.Issues.PageInfo.HasNextPage {
-			return repo, nil
-		}
-		cursor = r.Issues.PageInfo.EndCursor
-	}
+	return gh.OpenWork(ctx, host, repo)
 }
 
 // claudeProjectsDir returns the folder where Claude Code keeps one folder of
@@ -720,7 +579,7 @@ const (
 
 // item is one open issue and what the view shows about it.
 type item struct {
-	ghIssue
+	gh.Issue
 	state string
 	pr    int
 	// session is set when a Claude Code session started with the issue's
@@ -746,15 +605,15 @@ type item struct {
 
 // classify sorts the issues into states. planSaved returns when the issue's
 // plan file was last saved, and false when the file is missing.
-func classify(repo repoData, planSaved func(int) (time.Time, bool), sessions map[int]bool) []*item {
-	open := map[int]*ghIssue{}
-	for i := range repo.issues {
-		open[repo.issues[i].Number] = &repo.issues[i]
+func classify(repo gh.Repo, planSaved func(int) (time.Time, bool), sessions map[int]bool) []*item {
+	open := map[int]*gh.Issue{}
+	for i := range repo.Issues {
+		open[repo.Issues[i].Number] = &repo.Issues[i]
 	}
 	prs := map[int]int{}
-	for _, pr := range repo.prs {
+	for _, pr := range repo.PRs {
 		for _, ref := range pr.ClosingIssuesReferences.Nodes {
-			if ref.Repository.NameWithOwner == repo.name {
+			if ref.Repository.NameWithOwner == repo.Name {
 				if _, ok := prs[ref.Number]; !ok {
 					prs[ref.Number] = pr.Number
 				}
@@ -763,19 +622,19 @@ func classify(repo repoData, planSaved func(int) (time.Time, bool), sessions map
 	}
 
 	var items []*item
-	for _, is := range repo.issues {
-		it := &item{ghIssue: is, pr: prs[is.Number], session: sessions[is.Number]}
-		it.blockers = blockers(repo.name, open, &is)
+	for _, is := range repo.Issues {
+		it := &item{Issue: is, pr: prs[is.Number], session: sessions[is.Number]}
+		it.blockers = blockers(repo.Name, open, &is)
 		for _, ref := range is.BlockedBy.Nodes {
-			if ref.State == "OPEN" && ref.Repository.NameWithOwner == repo.name {
+			if ref.State == "OPEN" && ref.Repository.NameWithOwner == repo.Name {
 				it.directBlockers = append(it.directBlockers, ref.Number)
 			}
 		}
-		if is.Parent != nil && is.Parent.Repository.NameWithOwner == repo.name {
+		if is.Parent != nil && is.Parent.Repository.NameWithOwner == repo.Name {
 			it.parentNumber = is.Parent.Number
 		}
 		for _, sub := range is.SubIssues.Nodes {
-			if sub.State == "OPEN" && sub.Repository.NameWithOwner == repo.name {
+			if sub.State == "OPEN" && sub.Repository.NameWithOwner == repo.Name {
 				it.subs = append(it.subs, sub.Number)
 			}
 		}
@@ -786,7 +645,7 @@ func classify(repo repoData, planSaved func(int) (time.Time, bool), sessions map
 			it.state = stateBuilding
 		case len(it.blockers) > 0 || it.parent:
 			it.state = stateBlocked
-		case planned && saved.Before(is.changed()):
+		case planned && saved.Before(is.Changed()):
 			it.state = stateStale
 		case planned:
 			it.state = statePlanned
@@ -800,7 +659,7 @@ func classify(repo repoData, planSaved func(int) (time.Time, bool), sessions map
 
 // blockers lists the issue's open blockers and those of each open parent
 // above it.
-func blockers(repoName string, open map[int]*ghIssue, is *ghIssue) []string {
+func blockers(repoName string, open map[int]*gh.Issue, is *gh.Issue) []string {
 	seen := map[string]bool{}
 	var names []string
 	add := func(name string) {

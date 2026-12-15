@@ -768,13 +768,10 @@ func isDigits(s string) bool {
 // saved by gh repo set-default, then the upstream, github and origin
 // remotes, in that order. It names where the repository came from.
 func defaultRepo(dir string) string {
-	out, _ := git.Output(dir, "config", "--get-regexp", `^remote\..*\.gh-resolved$`)
-	for _, line := range strings.Split(out, "\n") {
-		key, value, ok := strings.Cut(line, " ")
-		if !ok {
-			continue
-		}
-		remote := strings.TrimSuffix(strings.TrimPrefix(key, "remote."), ".gh-resolved")
+	entries, _ := git.ConfigMatches(dir, `^remote\..*\.gh-resolved$`)
+	for _, e := range entries {
+		remote := strings.TrimSuffix(strings.TrimPrefix(e.Key, "remote."), ".gh-resolved")
+		value := e.Value
 		if value == "base" {
 			value = git.RemoteRepo(dir, remote)
 		}
@@ -1374,7 +1371,7 @@ func mergePrompt(c shellCommand, call botSessionsCall) string {
 	// The command uses the upstream remote when it exists, and origin
 	// otherwise. It sets GH_REPO itself.
 	remote := "origin"
-	if out, err := git.Output(dir, "remote"); err == nil && slices.Contains(strings.Fields(out), "upstream") {
+	if remotes, err := git.Remotes(dir); err == nil && slices.Contains(remotes, "upstream") {
 		remote = "upstream"
 	}
 	repo := "unknown; the " + remote + " remote in " + dir + " names no GitHub repository"
