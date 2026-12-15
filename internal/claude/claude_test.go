@@ -47,12 +47,13 @@ func TestProjectSlug(t *testing.T) {
 }
 
 func TestWithSettings(t *testing.T) {
-	got := WithSettings([]string{"claude", "--name", "x"}, Hooks{Shell: "g", Start: []string{"r1", "r2"}, Stop: "s"})
+	got := WithSettings([]string{"claude", "--name", "x"}, Hooks{Shell: "g", Start: []string{"r1", "r2"}, Stop: []string{"s1", "s2"}, Prompt: []string{"p"}})
 	settings := `{"hooks":{` +
 		`"PreSkillShellCommand":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell"}],` +
 		`"PreToolUse":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell|Monitor"}],` +
 		`"SessionStart":[{"hooks":[{"command":"r1","shell":"bash","type":"command"},{"command":"r2","shell":"bash","type":"command"}]}],` +
-		`"Stop":[{"hooks":[{"command":"s","type":"command"}]}]}}`
+		`"Stop":[{"hooks":[{"command":"s1","type":"command"},{"command":"s2","type":"command"}]}],` +
+		`"UserPromptSubmit":[{"hooks":[{"command":"p","type":"command"}]}]}}`
 	if want := []string{"claude", "--settings", settings, "--name", "x"}; !slices.Equal(got, want) {
 		t.Errorf("WithSettings with every hook =\n%q\nwant\n%q", got, want)
 	}
@@ -176,6 +177,17 @@ func TestReadStop(t *testing.T) {
 	}
 	if _, err := ReadStop(strings.NewReader(`{"cwd": `)); err == nil {
 		t.Error("ReadStop with broken JSON returned no error")
+	}
+}
+
+func TestReadTurnEvent(t *testing.T) {
+	input := `{"hook_event_name":"Stop","cwd":"/w","last_assistant_message":"Done.","stop_hook_active":false}`
+	got, err := ReadTurnEvent(strings.NewReader(input))
+	if want := (TurnEvent{Event: "Stop", Cwd: "/w", LastMessage: "Done."}); got != want || err != nil {
+		t.Errorf("ReadTurnEvent = %+v, %v, want %+v", got, err, want)
+	}
+	if _, err := ReadTurnEvent(strings.NewReader(`{"cwd": `)); err == nil {
+		t.Error("ReadTurnEvent with broken JSON returned no error")
 	}
 }
 

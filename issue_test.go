@@ -292,3 +292,56 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 		}
 	}
 }
+
+// fileFrom files an issue from folder sub of one of two draft sessions'
+// worktrees, with mode in the mode variable and extra arguments before the
+// command, and returns the records and stderr afterward.
+func fileFrom(t *testing.T, mode, sub string, before ...string) ([]sessionRecord, string) {
+	t.Helper()
+	setSessionsDir(t)
+	root := newRepo(t)
+	here, other := filepath.Join(root, "draft-1"), filepath.Join(root, "draft-2")
+	addRecord(t, sessionRecord{Mode: "draft", Worktree: here})
+	addRecord(t, sessionRecord{Mode: "draft", Worktree: other})
+	dir := filepath.Join(root, sub)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	t.Setenv(modeEnv, mode)
+	fakeGh(t, map[string]string{"issue create --title T --body-file b.md": "https://github.com/o/r/issues/7\n"}, nil)
+	var stdout, stderr bytes.Buffer
+	args := append(before, "issue", "create", "--title", "T", "--body-file", "b.md")
+	if code := run(args, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return records, stderr.String()
+}
+
+func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
+	records, stderr := fileFrom(t, "draft", filepath.Join("draft-1", "docs"), "-C", filepath.Join("..", ".."))
+	if len(records) != 2 || !records[0].Filed || records[1].Filed || stderr != "" {
+		t.Errorf("records = %+v, stderr = %q, want only draft-1 filed", records, stderr)
+	}
+}
+
+func TestIssueOutsideDraftSessionLeavesRecords(t *testing.T) {
+	records, stderr := fileFrom(t, "", "draft-1")
+	if len(records) != 2 || records[0].Filed || records[1].Filed || stderr != "" {
+		t.Errorf("records = %+v, stderr = %q, want neither filed", records, stderr)
+	}
+}
+
+func TestIssueOutsideDraftWorktreeWarns(t *testing.T) {
+	records, stderr := fileFrom(t, "draft", "elsewhere")
+	if len(records) != 2 || records[0].Filed || records[1].Filed {
+		t.Errorf("records = %+v, want neither filed", records)
+	}
+	if !strings.HasPrefix(stderr, "bot-sessions issue create: warning: recording the filed issue for bot-sessions wait: no draft session's worktree holds ") {
+		t.Errorf("stderr = %q, want the warning", stderr)
+	}
+}

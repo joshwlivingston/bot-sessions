@@ -477,15 +477,18 @@ func addWorktree(root string, s session, base string) error {
 // plannedSessions picks each issue's mode: build when its plan file exists
 // in root, the main worktree, and was saved after the issue last changed,
 // plan otherwise, and mode for every issue when mode is set. Each session
-// opens in its own worktree under root. An approved draft becomes the plan
-// file first.
+// opens in its own worktree under root. Outside plan mode, an approved
+// draft becomes the plan file first. A plan session leaves the draft and
+// its approval as they are, because it may still revise the draft.
 func plannedSessions(root string, issues []int, mode string, stdout io.Writer) ([]session, error) {
 	repo := filepath.Base(root)
 	saved := map[int]time.Time{}
 	var withPlan []int
 	for _, n := range issues {
-		if err := saveApproved(root, n, stdout); err != nil {
-			return nil, err
+		if mode != "plan" {
+			if err := saveApproved(root, n, stdout); err != nil {
+				return nil, err
+			}
 		}
 		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
 		if errors.Is(err, fs.ErrNotExist) {

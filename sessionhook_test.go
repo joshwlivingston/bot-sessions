@@ -1,0 +1,206 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+)
+
+// runSessionHookWith runs session-hook with input as its JSON, and returns
+// its stderr and the records afterward.
+func runSessionHookWith(t *testing.T, input string) (string, []sessionRecord) {
+	t.Helper()
+	old := stdin
+	t.Cleanup(func() { stdin = old })
+	stdin = strings.NewReader(input)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"session-hook"}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stderr.String(), records
+}
+
+func turnInput(event, cwd, last string) string {
+	data, _ := json.Marshal(map[string]any{"hook_event_name": event, "cwd": cwd, "last_assistant_message": last})
+	return string(data)
+}
+
+// stopReady adds rec, runs the Stop hook from a subfolder of rec's worktree
+// with last as the turn's last message, and returns whether rec became
+// ready.
+func stopReady(t *testing.T, rec sessionRecord, last string) bool {
+	t.Helper()
+	setSessionsDir(t)
+	addRecord(t, rec)
+	stderr, records := runSessionHookWith(t, turnInput("Stop", filepath.Join(rec.Worktree, "docs"), last))
+	if stderr != "" {
+		t.Errorf("stderr = %q", stderr)
+	}
+	return records[0].Ready
+}
+
+func TestSessionHookDraft(t *testing.T) {
+	wt := t.TempDir()
+	for _, tc := range []struct {
+		name  string
+		filed bool
+		last  string
+		want  bool
+	}{
+		{"filed", true, "Filed #9.", true},
+		{"unfiled", false, "Filed #9.", false},
+		{"question", true, "Filed #9. Shall I draft another?\n", false},
+		{"question in markdown", true, "Filed #9. **Shall I draft another?**", false},
+		{"question in parentheses", true, "Filed #9. (Shall I draft another?)", false},
+		{"missing message", true, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stopReady(t, sessionRecord{Mode: "draft", Worktree: wt, Filed: tc.filed}, tc.last); got != tc.want {
+				t.Errorf("ready = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSessionHookPlan(t *testing.T) {
+	root := gateRepo(t, "main")
+	started := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	plan := filepath.Join(root, "plans", "14.draft.md")
+	writeFile(t, plan, "# Plan")
+	for _, tc := range []struct {
+		name     string
+		written  time.Time
+		prompted time.Time
+		want     bool
+	}{
+		{"written after start", started.Add(time.Minute), time.Time{}, true},
+		{"written before start", started.Add(-time.Minute), time.Time{}, false},
+		{"written after the last message", started.Add(2 * time.Minute), started.Add(time.Minute), true},
+		{"written before the last message", started.Add(time.Minute), started.Add(2 * time.Minute), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.Chtimes(plan, tc.written, tc.written); err != nil {
+				t.Fatal(err)
+			}
+			rec := sessionRecord{Issue: 14, Mode: "plan", Worktree: root, Started: started, Prompted: tc.prompted}
+			if got := stopReady(t, rec, "Here is the plan."); got != tc.want {
+				t.Errorf("ready = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	t.Run("missing plan", func(t *testing.T) {
+		if got := stopReady(t, sessionRecord{Issue: 15, Mode: "plan", Worktree: root, Started: started}, "Done."); got {
+			t.Error("ready = true, want false")
+		}
+	})
+}
+
+func TestSessionHookBuild(t *testing.T) {
+	for _, tc := range []struct {
+		name, branch, jobs, skipped string
+		want                        bool
+	}{
+		{"every review closed", "feat/x", `[{"id":6,"status":"done","closed":true}]`, "", true},
+		{"review open", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"done","closed":false}]`, "", false},
+		{"review running", "feat/x", `[{"id":7,"status":"running"}]`, "", false},
+		{"review failed", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"failed"}]`, "", false},
+		{"failed review skipped", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"failed"}]`, "7\n", true},
+		{"no reviews", "feat/x", `[]`, "", false},
+		{"default branch", "main", `[{"id":6,"status":"done","closed":true}]`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := gateRepo(t, tc.branch)
+			if tc.skipped != "" {
+				writeFile(t, filepath.Join(dir, ".git", "bot-sessions-skipped-jobs"), tc.skipped)
+			}
+			old := listReviews
+			t.Cleanup(func() { listReviews = old })
+			listReviews = func(string, ...string) ([]roborev.Job, error) { return decodeJobs(t, tc.jobs), nil }
+			if got := stopReady(t, sessionRecord{Issue: 14, Mode: "build", Worktree: dir}, "Run bot-sessions review 14."); got != tc.want {
+				t.Errorf("ready = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSessionHookReview(t *testing.T) {
+	for _, tc := range []struct {
+		name, merged, jobs string
+		branchReview       bool
+		want               bool
+	}{
+		{"merged", "1\n", `[{"id":6,"status":"done","closed":true}]`, true, true},
+		{"unmerged", "0\n", `[{"id":6,"status":"done","closed":true}]`, true, false},
+		{"branch review open", "1\n", `[{"id":6,"status":"done","closed":false}]`, true, false},
+		{"branch review missing", "1\n", `[{"id":6,"status":"done","closed":true}]`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := gateRepo(t, "feat/x")
+			jobs := tc.jobs
+			if tc.branchReview {
+				head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+				jobs = strings.Replace(jobs, `"id":6,`, `"id":6,"git_ref":"`+branchReviewRef(head)+`",`, 1)
+			}
+			oldList, oldGh := listReviews, runGhIn
+			t.Cleanup(func() { listReviews, runGhIn = oldList, oldGh })
+			listReviews = func(string, ...string) ([]roborev.Job, error) { return decodeJobs(t, jobs), nil }
+			runGhIn = func(_ string, args ...string) ([]byte, error) {
+				if want := "pr list --head feat/x --state merged --json number --jq length"; strings.Join(args, " ") != want {
+					t.Errorf("gh %q, want %q", args, want)
+				}
+				return []byte(tc.merged), nil
+			}
+			if got := stopReady(t, sessionRecord{Issue: 14, Mode: "review", Worktree: dir}, "#15 is merged."); got != tc.want {
+				t.Errorf("ready = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSessionHookPromptClearsReady(t *testing.T) {
+	setSessionsDir(t)
+	at := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	old := now
+	t.Cleanup(func() { now = old })
+	now = func() time.Time { return at }
+	wt, other := t.TempDir(), t.TempDir()
+	addRecord(t, sessionRecord{Mode: "draft", Worktree: wt, Ready: true})
+	addRecord(t, sessionRecord{Mode: "draft", Worktree: other, Ready: true})
+	_, records := runSessionHookWith(t, turnInput("UserPromptSubmit", wt, ""))
+	if records[0].Ready || !records[0].Prompted.Equal(at) || !records[1].Ready {
+		t.Errorf("records = %+v, want only the first cleared, prompted at %v", records, at)
+	}
+}
+
+func TestSessionHookLeavesRecordsOnFailure(t *testing.T) {
+	wt := t.TempDir()
+	for _, tc := range []struct{ name, input, stderr string }{
+		{"broken input", `{"cwd": `, "bot-sessions session-hook: reading the hook input: "},
+		{"unknown event", turnInput("SessionStart", wt, ""), "bot-sessions session-hook: hook event \"SessionStart\" is neither Stop nor UserPromptSubmit\n"},
+		{"no record", turnInput("UserPromptSubmit", t.TempDir(), ""), ""},
+		{"no record at stop", turnInput("Stop", t.TempDir(), "Done."), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setSessionsDir(t)
+			addRecord(t, sessionRecord{Mode: "draft", Worktree: wt, Ready: true})
+			before := readFile(t, filepath.Join(dir, sessionsFile))
+			stderr, _ := runSessionHookWith(t, tc.input)
+			if !strings.HasPrefix(stderr, tc.stderr) || (tc.stderr == "") != (stderr == "") {
+				t.Errorf("stderr = %q, want it to start with %q", stderr, tc.stderr)
+			}
+			if after := readFile(t, filepath.Join(dir, sessionsFile)); after != before {
+				t.Errorf("records changed:\n%s\nwant\n%s", after, before)
+			}
+		})
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"runtime/debug"
+	"strconv"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/git"
@@ -75,6 +76,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newIssueCmd(),
 		newMergeCmd(),
 		newOptInCmd(),
+		newPlanCmd(),
 		newPruneCmd(),
 		newRestartCmd(),
 		newReviewCmd(),
@@ -82,9 +84,11 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newReviewGateCmd(),
 		newRulesCmd(),
 		newSessionCmd(),
+		newSessionHookCmd(),
 		newSessionsCmd(),
 		newStartCmd(),
 		newStatusCmd(),
+		newWaitCmd(),
 	)
 	for _, c := range allCommands(root) {
 		// Each Use line already names the command's flags.
@@ -246,7 +250,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		cmd.InitDefaultHelpFlag()
 		if err := singledash.Check(cmd.Flags(), rest); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
-			return 2
+			return usageExit(cmd)
 		}
 	}
 	// Cobra reads os.Args when the arguments are nil.
@@ -260,8 +264,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exit.code
 	default:
 		fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
-		return 2
+		return usageExit(cmd)
 	}
+}
+
+// usageExit is cmd's exit code for a usage error: 2, or the code in its
+// usageExitAnnotation.
+func usageExit(cmd *cobra.Command) int {
+	if n, err := strconv.Atoi(cmd.Annotations[usageExitAnnotation]); err == nil {
+		return n
+	}
+	return 2
 }
 
 // exitCodeError carries a command's nonzero exit code. The command has

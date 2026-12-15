@@ -265,6 +265,9 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	}
 	created := issueflags.Target{Number: number}
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
+	if os.Getenv(modeEnv) == "draft" {
+		markFiled(stderr)
+	}
 	code := 0
 	failed := func(link string, err error) {
 		fmt.Fprintf(stderr, "bot-sessions issue create: created #%s, but linking %s failed: %v\n", created.Number, link, err)
@@ -285,4 +288,19 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 		}
 	}
 	return code
+}
+
+// markFiled records that the draft session in the folder that bot-sessions
+// started in filed an issue, which bot-sessions wait reads. That folder comes
+// before any -C option. A failure only warns, because the issue already
+// exists.
+func markFiled(stderr io.Writer) {
+	dir := callerDir
+	found, err := updateRecord(dir, func(r *sessionRecord) { r.Filed = true })
+	if err == nil && !found {
+		err = fmt.Errorf("no draft session's worktree holds %s", dir)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions issue create: warning: recording the filed issue for bot-sessions wait: %v\n", err)
+	}
 }
