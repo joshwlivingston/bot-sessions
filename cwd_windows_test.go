@@ -110,22 +110,26 @@ func TestProcessTableNamesHost(t *testing.T) {
 func TestIdleShell(t *testing.T) {
 	base := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
 	// tree lists each process as its PID, parent and name. A process
-	// starts one minute after the one before it.
+	// starts one minute after the one before it, unless its start time is
+	// unknown.
 	type node struct {
 		pid, parent int
 		name        string
+		unknown     bool
 	}
 	tests := []struct {
 		name string
 		tree []node
 		want bool
 	}{
-		{"shell without children", []node{{10, 1, "cmd.exe"}}, true},
-		{"shell in a console window", []node{{10, 1, "CMD.EXE"}, {11, 10, "conhost.exe"}}, true},
-		{"Git Bash launcher", []node{{10, 1, "bash.exe"}, {11, 10, "bash.exe"}}, true},
-		{"shell that runs git", []node{{10, 1, "pwsh.exe"}, {11, 10, "conhost.exe"}, {12, 10, "git.exe"}}, false},
-		{"Git Bash that runs git", []node{{10, 1, "bash.exe"}, {11, 10, "bash.exe"}, {12, 11, "git.exe"}}, false},
-		{"other program", []node{{10, 1, "notepad.exe"}}, false},
+		{"shell without children", []node{{10, 1, "cmd.exe", false}}, true},
+		{"shell in a console window", []node{{10, 1, "CMD.EXE", false}, {11, 10, "conhost.exe", false}}, true},
+		{"Git Bash launcher", []node{{10, 1, "bash.exe", false}, {11, 10, "bash.exe", false}}, true},
+		{"shell that runs git", []node{{10, 1, "pwsh.exe", false}, {11, 10, "conhost.exe", false}, {12, 10, "git.exe", false}}, false},
+		{"Git Bash that runs git", []node{{10, 1, "bash.exe", false}, {11, 10, "bash.exe", false}, {12, 11, "git.exe", false}}, false},
+		{"child created before the shell", []node{{11, 10, "git.exe", false}, {10, 1, "cmd.exe", false}}, true},
+		{"child whose start time is unknown", []node{{10, 1, "cmd.exe", false}, {11, 10, "git.exe", true}}, false},
+		{"other program", []node{{10, 1, "notepad.exe", false}}, false},
 	}
 	for _, tt := range tests {
 		table := processTable{entries: map[int]processEntry{}, children: map[int][]int{}}
@@ -133,7 +137,9 @@ func TestIdleShell(t *testing.T) {
 		for i, n := range tt.tree {
 			table.entries[n.pid] = processEntry{n.name, n.parent}
 			table.children[n.parent] = append(table.children[n.parent], n.pid)
-			created[n.pid] = base.Add(time.Duration(i) * time.Minute)
+			if !n.unknown {
+				created[n.pid] = base.Add(time.Duration(i) * time.Minute)
+			}
 		}
 		table.created = func(pid int) (time.Time, bool) {
 			c, ok := created[pid]
