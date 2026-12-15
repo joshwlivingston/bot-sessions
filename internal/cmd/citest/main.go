@@ -4,9 +4,9 @@
 //	go run ./internal/cmd/citest pick < runs.txt
 //	go run ./internal/cmd/citest changes <sha> < runs.txt
 //
-// Both read earlier scheduled runs on stdin, one finished run per line,
-// newest first: "<sha> <conclusion>". The list comes from the CI host's API,
-// such as gh run list on GitHub.
+// Both read earlier scheduled and manual runs on stdin, one finished run per
+// line, newest first: "<sha> <conclusion>". The list comes from the CI host's
+// API, such as gh run list on GitHub.
 //
 // pick prints "sha=<HEAD>" and "run=true" or "run=false" as key=value lines.
 // run is false when HEAD already has a result.
