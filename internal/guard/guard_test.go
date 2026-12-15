@@ -415,6 +415,8 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 			{"REST full URL", "Bash", "gh api https://api.github.com/repos/o/r/issues -f title=T"},
 			{"REST GitHub Enterprise URL", "Bash", "gh api -X POST https://ghe.example.com/api/v3/repos/o/r/issues --input i.json"},
 			{"GraphQL", "Bash", `gh api graphql -f query='mutation { createIssue(input: {repositoryId: "x", title: "T"}) { issue { number } } }'`},
+			{"GraphQL full URL", "Bash", `gh api https://api.github.com/graphql -f query='mutation { createIssue(input: {repositoryId: "x", title: "T"}) { issue { number } } }'`},
+			{"GraphQL GitHub Enterprise URL", "Bash", `gh api https://ghe.example.com/api/graphql -f query='mutation { createIssue(input: {repositoryId: "x", title: "T"}) { issue { number } } }'`},
 			{"substitution", "Bash", "x=$(gh issue create -t T -b B)"},
 			{"unquoted heredoc", "Bash", "cat <<EOF\n$(gh issue create -t T -b B)\nEOF"},
 			{"unparsable", "Bash", `gh issue create --title "x`},
@@ -443,6 +445,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 		"gh api -X PATCH repos/o/r/issues/1 -f state=closed",
 		"gh pr comment 1 -b \"$(cat <<'EOF'\nRun the issue create step, then file it.\nEOF\n)\"",
 		`gh api graphql -f query='mutation($b: String!) { addComment(input: {subjectId: "x", body: $b}) { clientMutationId } }' -f b='Run gh issue new.'`,
+		`gh api https://api.github.com/graphql -f query='{ viewer { login } }'`,
 	} {
 		t.Run("other write "+command, func(t *testing.T) {
 			t.Setenv(ModeEnv, "build")
