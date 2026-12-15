@@ -110,13 +110,14 @@ func contentText(raw json.RawMessage) string {
 	return strings.Join(texts, "\n")
 }
 
-// TurnText reads a transcript and returns the text parts of Claude Code's
-// messages after the last prompt, joined with newlines. Thinking parts and
-// tool inputs are left out.
-func TurnText(path string) (string, error) {
+// TurnTexts reads a transcript and returns the text of each of Claude Code's
+// messages after the last prompt. Chat renders each message on its own, so a
+// code block can't span two of them. Thinking parts and tool inputs are left
+// out.
+func TurnTexts(path string) ([]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -144,7 +145,7 @@ func TurnText(path string) (string, error) {
 			}
 		}
 	}
-	return strings.Join(texts, "\n"), sc.Err()
+	return texts, sc.Err()
 }
 
 // isPrompt reports whether a user message holds more than tool results.

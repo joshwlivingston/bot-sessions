@@ -67,7 +67,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if len(drafts) > 0 {
-		chat, err := claude.TurnText(in.TranscriptPath)
+		chat, err := claude.TurnTexts(in.TranscriptPath)
 		if in.TranscriptPath == "" || err != nil {
 			return guardAsk(in, noChatWarning+"\n\n"+reason, stdout, stderr)
 		}
@@ -112,13 +112,17 @@ type draftText struct {
 	source string
 }
 
-// unshown describes each draft whose title or body chat lacks, or returns
-// "" when chat shows them all. A title counts anywhere in chat. A body counts
-// only inside one fenced code block, because chat renders prose as markdown,
-// which hides link targets and HTML comments. unread reports whether guard
-// couldn't read one of them.
-func unshown(drafts []draft, chat string) (missing string, unread bool) {
-	chat = strings.ReplaceAll(chat, "\r\n", "\n")
+// unshown describes each draft whose title or body chat's messages lack, or
+// returns "" when they show them all. A title counts anywhere in a message. A
+// body counts only inside one fenced code block, because chat renders prose
+// as markdown, which hides link targets and HTML comments. unread reports
+// whether guard couldn't read one of them.
+func unshown(drafts []draft, chat []string) (missing string, unread bool) {
+	var blocks []string
+	for i, message := range chat {
+		chat[i] = strings.ReplaceAll(message, "\r\n", "\n")
+		blocks = append(blocks, codeBlocks(chat[i])...)
+	}
 	check := func(label string, texts []draftText, places []string) string {
 		for _, t := range texts {
 			if !t.known && t.source != "" {
@@ -137,7 +141,6 @@ func unshown(drafts []draft, chat string) (missing string, unread bool) {
 		}
 		return ""
 	}
-	blocks := codeBlocks(chat)
 	if len(blocks) == 0 {
 		// An empty body needs no block to show it.
 		blocks = []string{""}
@@ -145,7 +148,7 @@ func unshown(drafts []draft, chat string) (missing string, unread bool) {
 	var parts []string
 	for _, d := range drafts {
 		var lacks []string
-		for _, m := range []string{check("title", d.titles, []string{chat}), check("body", d.bodies, blocks)} {
+		for _, m := range []string{check("title", d.titles, chat), check("body", d.bodies, blocks)} {
 			if m != "" {
 				lacks = append(lacks, m)
 			}

@@ -1112,6 +1112,19 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue comment 1 --repo o/r -b "$B"`, shown)
 		assertGolden(t, "guard-draft-unread", denyReason(t, stdout))
 	})
+	t.Run("fence left open in an earlier message", func(t *testing.T) {
+		say := func(text string) map[string]any {
+			return map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}}
+		}
+		prompt := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "file it"}}
+		command := `gh issue comment 1 --repo o/r -b "Body text."`
+		_, stdout, _ := decide(t, "PreToolUse", command, writeJSONL(t, prompt, say("Draft:\n```"), say("Body text.")))
+		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+			t.Errorf("reason = %q, want Missing: body", reason)
+		}
+		_, stdout, _ = decide(t, "PreToolUse", command, writeJSONL(t, prompt, say("Draft:"), say("```\nBody text.\n```")))
+		askReason(t, stdout)
+	})
 	t.Run("earlier turn", func(t *testing.T) {
 		earlier := writeJSONL(t,
 			map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "draft it"}},
