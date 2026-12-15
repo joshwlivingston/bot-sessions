@@ -208,7 +208,7 @@ func watchHandOff(rec sessionRecord, exited <-chan struct{}, stderr io.Writer) {
 			continue
 		}
 		if err := endClaude(rec); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
+			fmt.Fprintf(stderr, "bot-sessions session: %v; bot-sessions %s runs after Claude Code exits\n", err, strings.Join(records[i].Next, " "))
 		}
 		return
 	}
