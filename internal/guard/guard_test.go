@@ -246,7 +246,6 @@ func TestGuardDecisions(t *testing.T) {
 		{"graphql input", "PreToolUse", "Bash", `gh api graphql --input q.json`, "ask"},
 		{"graphql two queries", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -f 'query={ y }'`, "ask"},
 		{"graphql without a query", "PreToolUse", "Bash", `gh api graphql -f owner=o`, "ask"},
-		{"graphql quote in PowerShell", "PreToolUse", "PowerShell", `gh api graphql -f 'query={ a } " -F query=@m.graphql -F x="'`, "ask"},
 		{"graphql stop-parsing token", "PreToolUse", "PowerShell", `gh api graphql --% -f query=%Q%`, "ask"},
 		{"graphql combined short flags", "PreToolUse", "Bash", `gh api graphql -f 'query={ viewer { login } }' -if 'query=mutation { x }'`, "ask"},
 		{"graphql short flag with equals", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -f='query=mutation { x }'`, "ask"},
@@ -272,25 +271,30 @@ func TestGuardDecisions(t *testing.T) {
 		{"skill write", "PreSkillShellCommand", "Bash", "gh issue create -t x -b y", "block"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			code, stdout, stderr := runGuardInput(t, hookInput(t, tc.event, tc.tool, tc.command, dir))
-			got := "none"
-			switch {
-			case code == 2 && stdout == "" && strings.Contains(stderr, "blocked"):
-				got = "block"
-			case code == 0 && strings.Contains(stdout, `"permissionDecision":"deny"`):
-				denyReason(t, stdout)
-				got = "deny"
-			case code == 0 && stdout != "":
-				askReason(t, stdout)
-				got = "ask"
-			case code != 0 || stdout != "" || stderr != "":
-				t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
-			}
-			if got != tc.want {
-				t.Errorf("decision = %s, want %s; stdout = %q, stderr = %q", got, tc.want, stdout, stderr)
+			if got := guardDecision(t, tc.event, tc.tool, tc.command, dir); got != tc.want {
+				t.Errorf("decision = %s, want %s", got, tc.want)
 			}
 		})
 	}
+}
+
+// guardDecision runs guard on command and returns none, ask or block.
+func guardDecision(t *testing.T, event, tool, command, dir string) string {
+	t.Helper()
+	code, stdout, stderr := runGuardInput(t, hookInput(t, event, tool, command, dir))
+	switch {
+	case code == 2 && stdout == "" && strings.Contains(stderr, "blocked"):
+		return "block"
+	case code == 0 && strings.Contains(stdout, `"permissionDecision":"deny"`):
+		denyReason(t, stdout)
+		return "deny"
+	case code == 0 && stdout != "":
+		askReason(t, stdout)
+		return "ask"
+	case code != 0 || stdout != "" || stderr != "":
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	return "none"
 }
 
 // denyReason returns the reason when stdout denies, and fails otherwise.
@@ -359,6 +363,29 @@ func TestGuardQuotePrompts(t *testing.T) {
 				t.Errorf("stderr = %q", stderr)
 			}
 			assertGolden(t, "guard-"+tc.name, askReason(t, stdout))
+		})
+	}
+}
+
+func TestGuardGraphqlQuote(t *testing.T) {
+	dir := t.TempDir()
+	query := `gh api graphql -f 'query={ a } " -F query=@m.graphql -F x="'`
+	for _, tc := range []struct {
+		name, prefix, out, want string
+		pwsh                    bool
+	}{
+		{"Windows PowerShell", "", "", "ask", false},
+		{"pwsh before 7.3", "", "", "ask", true},
+		{"pwsh Legacy", "", "Legacy\n", "ask", true},
+		{"pwsh Standard", "", "Standard\n", "none", true},
+		{"pwsh Windows", "", "Windows\n", "none", true},
+		{"line sets Legacy", "$PSNativeCommandArgumentPassing = 'Legacy'; ", "Standard\n", "ask", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubPowerShell(t, tc.pwsh, tc.out, nil)
+			if got := guardDecision(t, "PreToolUse", "PowerShell", tc.prefix+query, dir); got != tc.want {
+				t.Errorf("decision = %s, want %s", got, tc.want)
+			}
 		})
 	}
 }

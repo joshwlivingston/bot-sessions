@@ -255,9 +255,7 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, drafts []
 		dir := g.dir(g.scopeOf(c))
 		args, repo, isGh := ghArgs(c.words)
 		argsAt := len(c.words) - len(args)
-		// The read-only check counts a " in a PowerShell argument as a change
-		// in every edition, without asking PowerShell.
-		changed := func() bool { return c.expandsFrom(argsAt+1) || slices.Contains(c.quotes[argsAt+1:], true) }
+		changed := func() bool { return c.changesFrom(argsAt + 1) }
 		if isGh && !isReadOnly(args, changed) {
 			text, d := g.ghPrompt(c, args, repo, dir)
 			parts = append(parts, text)
