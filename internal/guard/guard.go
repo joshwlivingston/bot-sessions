@@ -504,7 +504,7 @@ func (g *lineGuard) changeDir(c shellCommand) bool {
 }
 
 // recordWrites notes the files that c writes with > or >>, tee, or
-// PowerShell's Set-Content, Out-File and Add-Content.
+// PowerShell's Set-Content, Out-File, Add-Content and Tee-Object.
 func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 	if len(c.words) == 0 {
 		return
@@ -534,22 +534,37 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 		}
 	case "set-content", "out-file", "add-content", "tee-object":
 		named, pos := psParams(args, "-nonewline", "-force", "-append", "-noclobber", "-passthru", "-whatif", "-confirm")
-		_, appendTo := named["-append"]
-		appendTo = appendTo || name == "add-content"
+		_, appending := named["-append"]
+		appending = appending || name == "add-content"
 		paths := pos[:min(1, len(pos))]
 		for _, k := range []string{"-path", "-filepath", "-literalpath"} {
 			if v, ok := named[k]; ok {
-				paths = []string{v}
+				paths = []string{v.value}
 			}
 		}
+		// Out-File and Tee-Object lack -Value and take the text as
+		// -InputObject.
+		valueParam := "-value"
+		if name == "out-file" || name == "tee-object" {
+			valueParam = "-inputobject"
+		}
+		end := "\n"
+		if _, ok := named["-nonewline"]; ok {
+			end = ""
+		}
 		w := writtenFile{}
-		if v, ok := named["-value"]; ok && !appendTo {
-			w = g.literal(v + "\n")
-		} else if c.hasStdin && !appendTo {
+		if v, ok := named[valueParam]; ok {
+			// The +1 skips the command name in c.words.
+			w = writtenFile{v.value + end, !c.expands[v.word+1]}
+		} else if c.hasStdin && !appending {
 			w = g.stdinText(c)
 		}
 		for _, p := range paths {
-			g.record(dir, p, w)
+			if appending {
+				g.appendTo(dir, p, w)
+			} else {
+				g.record(dir, p, w)
+			}
 		}
 	}
 }
@@ -558,6 +573,18 @@ func (g *lineGuard) record(dir, path string, w writtenFile) {
 	if p, ok := resolvePath(dir, path, !g.ps); ok {
 		g.written[p] = w
 	}
+}
+
+// appendTo adds w to a file whose text an earlier command in the line
+// wrote. Guard reads files on disk only when the line leaves them as they
+// are, so an append to any other file leaves its text unknown.
+func (g *lineGuard) appendTo(dir, path string, w writtenFile) {
+	p, ok := resolvePath(dir, path, !g.ps)
+	if !ok {
+		return
+	}
+	old, ok := g.written[p]
+	g.written[p] = writtenFile{old.text + w.text, ok && old.known && w.known}
 }
 
 // stdinText is c's standard input as a file's text. Only a quoted
@@ -583,8 +610,8 @@ func (g *lineGuard) literal(text string) writtenFile {
 // shortened. Each -Name takes the next word as its value unless it is one
 // of switches. Shortened names are returned in full when they match one of
 // knownParams.
-func psParams(args []string, switches ...string) (map[string]string, []string) {
-	named := map[string]string{}
+func psParams(args []string, switches ...string) (map[string]psParam, []string) {
+	named := map[string]psParam{}
 	var pos []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -596,17 +623,24 @@ func psParams(args []string, switches ...string) (map[string]string, []string) {
 		name = expandParam(name, append(slices.Clone(switches), knownParams...))
 		switch {
 		case hasValue:
-			named[name] = a[len(a)-len(value):]
+			named[name] = psParam{a[len(a)-len(value):], i}
 		case slices.Contains(switches, name):
-			named[name] = ""
+			named[name] = psParam{"", i}
 		case i+1 < len(args):
-			named[name] = args[i+1]
+			named[name] = psParam{args[i+1], i + 1}
 			i++
 		default:
-			named[name] = ""
+			named[name] = psParam{"", i}
 		}
 	}
 	return named, pos
+}
+
+// psParam is a PowerShell parameter's value and the index in args of the
+// word that holds it.
+type psParam struct {
+	value string
+	word  int
 }
 
 var knownParams = []string{"-path", "-filepath", "-literalpath", "-value", "-encoding", "-inputobject", "-width"}

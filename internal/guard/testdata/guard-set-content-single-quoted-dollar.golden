@@ -1,0 +1,5 @@
+Action: gh issue create
+Repository: unknown; gh picks it from the folder <dir>
+Title: T
+Body (from body.md):
+Costs $5.
