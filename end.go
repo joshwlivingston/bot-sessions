@@ -155,7 +155,7 @@ func end(issues []int, stdout io.Writer) error {
 			}
 			found = true
 			fmt.Fprintf(stdout, "closing the %s session for #%d\n", r.Mode, r.Issue)
-			if _, err := closeSession(root, r, true, confirm, stdout); err != nil {
+			if _, err := closeSession(root, r, true, true, confirm, stdout); err != nil {
 				errs = append(errs, err)
 			}
 		}

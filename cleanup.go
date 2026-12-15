@@ -31,12 +31,13 @@ func newConfirm(r io.Reader, w io.Writer) func(string) bool {
 }
 
 // closeSession ends a recorded session and removes its worktree. With kill,
-// it first ends the session's wrapper and Claude Code, which closes the tab,
-// and every other session for the record's issue in the worktree.
+// it first ends the session's wrapper and Claude Code, which closes the tab.
+// With issue as well, it also ends every other session for the record's
+// issue in the worktree, as bot-sessions end does.
 // It asks before removing a worktree that holds uncommitted or unpushed
 // work. It returns false when the worktree stays. It leaves alone a session
 // that another running process is closing.
-func closeSession(root string, rec sessionRecord, kill bool, confirm func(string) bool, stdout io.Writer) (bool, error) {
+func closeSession(root string, rec sessionRecord, kill, issue bool, confirm func(string) bool, stdout io.Writer) (bool, error) {
 	found, claimed := false, false
 	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
@@ -76,19 +77,19 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			return false, err
 		}
 		if !registered {
-			return removeLeftover(root, rec, kill, stdout)
+			return removeLeftover(root, rec, kill, issue, stdout)
 		}
 	}
 	// A review's processes work in the worktree until it finishes. Without
 	// another process in the worktree, the unsaved-work question comes
 	// before any wait. Idle shells end before the removal.
-	if exists && len(blocking(rec, kill)) > 0 {
+	if exists && len(blocking(rec, kill && issue)) > 0 {
 		if err := awaitReviews(root, rec.Worktree, stdout); err != nil {
 			release(rec.Worktree)
 			return false, err
 		}
 		// A program found now leaves the session running.
-		if err := checkUnused(root, rec, blocking(rec, kill)); err != nil {
+		if err := checkUnused(root, rec, blocking(rec, kill && issue)); err != nil {
 			return false, err
 		}
 	}
@@ -106,7 +107,8 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		approved = true
 		return true, nil
 	}
-	if kill && (rec.WrapperPID > 0 || len(issueSessions(rec)) > 0) {
+	issue = kill && issue
+	if kill && rec.WrapperPID > 0 || issue && len(issueSessions(rec)) > 0 {
 		// Asking first leaves the session running when the answer is no.
 		if exists {
 			if ok, err := proceed(); !ok {
@@ -118,9 +120,11 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 				return false, err
 			}
 		}
-		if err := endIssueSessions(rec); err != nil {
-			release(rec.Worktree)
-			return false, err
+		if issue {
+			if err := endIssueSessions(rec); err != nil {
+				release(rec.Worktree)
+				return false, err
+			}
 		}
 	}
 	if exists {
@@ -210,7 +214,7 @@ func waitEnded(r runner.Runner, pid int, started time.Time, wait time.Duration) 
 // unregistered. Git deletes the worktree's files before it deletes the
 // folder, so only an emptied folder stays when a process holds it open.
 // Git status in that folder reports the main checkout, so nothing is asked.
-func removeLeftover(root string, rec sessionRecord, kill bool, stdout io.Writer) (bool, error) {
+func removeLeftover(root string, rec sessionRecord, kill, issue bool, stdout io.Writer) (bool, error) {
 	// Git deletes a worktree's .git file before its folder. A folder that
 	// still has one may be a live worktree that git lists by another path
 	// form, such as a short name or a resolved link.
@@ -221,7 +225,7 @@ func removeLeftover(root string, rec sessionRecord, kill bool, stdout io.Writer)
 		}
 		return false, fmt.Errorf("%s has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand", rec.Worktree)
 	}
-	if err := checkUnused(root, rec, blocking(rec, kill)); err != nil {
+	if err := checkUnused(root, rec, blocking(rec, kill && issue)); err != nil {
 		return false, err
 	}
 	if kill && rec.WrapperPID > 0 {
@@ -230,7 +234,7 @@ func removeLeftover(root string, rec sessionRecord, kill bool, stdout io.Writer)
 			return false, err
 		}
 	}
-	if kill {
+	if kill && issue {
 		if err := endIssueSessions(rec); err != nil {
 			release(rec.Worktree)
 			return false, err
@@ -288,10 +292,10 @@ func (s sessionProcess) describe() string {
 
 // blocking lists the processes that keep rec's worktree from being removed.
 // Closing the session ends the idle shells, so they leave them out. With
-// kill, closing the session also ends the other sessions for its issue.
-func blocking(rec sessionRecord, kill bool) []process {
+// issue, closing the session also ends the other sessions for its issue.
+func blocking(rec sessionRecord, issue bool) []process {
 	return slices.DeleteFunc(otherProcesses(rec), func(p process) bool {
-		return p.idle || kill && sameIssue(rec, p)
+		return p.idle || issue && sameIssue(rec, p)
 	})
 }
 

@@ -199,7 +199,7 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	}
 	// Nobody may be at the tab to answer, and the claim would block every
 	// other command while the question waits. end and prune ask instead.
-	_, err = closeSession(root, rec, false, func(string) bool { return false }, stdout)
+	_, err = closeSession(root, rec, false, false, func(string) bool { return false }, stdout)
 	return err
 }
 

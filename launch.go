@@ -109,7 +109,7 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 				continue
 			}
 			// closeSession says why a worktree stays.
-			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, stdout); cerr != nil {
+			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, false, func(string) bool { return false }, stdout); cerr != nil {
 				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
 			}
 		}

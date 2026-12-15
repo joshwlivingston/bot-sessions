@@ -67,7 +67,7 @@ func prune(stdout io.Writer) error {
 		}
 		pruned = true
 		fmt.Fprintf(stdout, "closing the %s session for %s: %s\n", r.Mode, r.label(), reason)
-		if _, err := closeSession(root, r, true, confirm, stdout); err != nil {
+		if _, err := closeSession(root, r, true, false, confirm, stdout); err != nil {
 			errs = append(errs, err)
 		}
 	}

@@ -667,3 +667,16 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 		}
 	}
 }
+
+func TestPruneKeepsSessionForIssue(t *testing.T) {
+	wt := closedPlanSession(t)
+	_, child := startWrapper(t, wt, 14, "plan")
+
+	code, _, stderr := runPruneCode(t)
+	if hint := "end 14 to stop the session"; code != 1 || !strings.Contains(stderr, hint) {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, hint)
+	}
+	if !runner.Alive(child, time.Time{}) {
+		t.Error("the session for #14 was ended")
+	}
+}

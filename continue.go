@@ -389,7 +389,7 @@ func closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) err
 		fmt.Fprintf(stdout, "closing the plan session for #%d\n", r.Issue)
 		// Claude Code may add work until it ends, which closeSession asks about.
 		answer := func(q string) bool { return approved[r.Worktree] || confirm(q) }
-		if _, err := closeSession(root, r, true, answer, stdout); err != nil {
+		if _, err := closeSession(root, r, true, false, answer, stdout); err != nil {
 			return err
 		}
 		if _, err := os.Lstat(r.Worktree); !errors.Is(err, fs.ErrNotExist) {
