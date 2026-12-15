@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -299,6 +300,21 @@ func TestRestartInsideWorktreeKeepsSessionAfterError(t *testing.T) {
 	prompts, _ := filepath.Glob(filepath.Join(sessions, draftsFolder, "restart-14-*"))
 	if len(prompts) != 0 {
 		t.Errorf("prompt files = %q, want #14's removed", prompts)
+	}
+}
+
+func TestRestartInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	fetchNumbers = func(string, string, []int) (map[int][]int, error) { return nil, errors.New("gh is offline") }
+	wt, _, _ := runningSession(t, dir, 14, "build", "feat/x")
+	t.Chdir(wt)
+	code, _, stderr := runRestartCode("14", "99")
+	if code != 1 || !strings.Contains(stderr, "gh is offline") || !strings.HasSuffix(stderr, "#14's session stays open, so these errors stay readable; run the command again for #14\n") {
+		t.Errorf("exit code = %d, stderr = %q, want 1, the lookup error and #14 kept open", code, stderr)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("restart opened tabs: %q", *argvs)
 	}
 }
 

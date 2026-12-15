@@ -56,9 +56,9 @@ func runRestart(mode, reason string, fresh bool, args []string, stdout, stderr i
 	}
 	issues, lookupErr, err := resolveRecorded(numbers, stdout)
 	if err == nil {
-		err = restart(issues, mode, reason, fresh, stdout)
+		err = restart(issues, mode, reason, fresh, lookupErr, stdout)
 	}
-	if err = errors.Join(err, lookupErr); err != nil {
+	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions restart: %v\n", err)
 		return 1
 	}
@@ -71,17 +71,18 @@ func runRestart(mode, reason string, fresh bool, args []string, stdout, stderr i
 // session that it replaces. An issue that can't restart is reported in the
 // error, and the other issues restart. A reason goes into each new
 // session's first prompt. With fresh, each new session's wrapper recreates
-// the worktree from the default branch and deletes the plan files.
-func restart(issues []int, mode, reason string, fresh bool, stdout io.Writer) error {
+// the worktree from the default branch and deletes the plan files. earlier
+// is an error from before restart, which it reports with its own.
+func restart(issues []int, mode, reason string, fresh bool, earlier error, stdout io.Writer) error {
 	root, err := startRoot()
 	if err != nil {
-		return err
+		return errors.Join(earlier, err)
 	}
 	records, err := loadSessions()
 	if err != nil {
-		return err
+		return errors.Join(earlier, err)
 	}
-	var errs []error
+	errs := []error{earlier}
 	var targets []sessionRecord
 	for _, n := range issues {
 		found := false

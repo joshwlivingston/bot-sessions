@@ -195,7 +195,7 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 	// the build work. start would remove that worktree. restart keeps it,
 	// and goes last because it may end the session that continue runs in.
 	if len(onBranch) > 0 {
-		errs = append(errs, restart(onBranch, "build", "", false, stdout))
+		errs = append(errs, restart(onBranch, "build", "", false, nil, stdout))
 	}
 	return errors.Join(errs...)
 }
