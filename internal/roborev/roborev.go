@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -40,6 +41,8 @@ type Job struct {
 	WorktreePath string `json:"worktree_path"`
 	GitRef       string `json:"git_ref"`
 	Error        string `json:"error"`
+	// EnqueuedAt is when roborev queued the job.
+	EnqueuedAt time.Time `json:"enqueued_at"`
 }
 
 // List runs roborev list --json in dir, with args as extra flags, and
