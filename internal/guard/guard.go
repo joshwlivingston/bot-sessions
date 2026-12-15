@@ -1508,6 +1508,9 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 			titleFlags = []string{"--subject", "-t"}
 		case "release create", "release edit":
 			bodyFlags, fileFlags = []string{"--notes", "-n"}, []string{"--notes-file", "-F"}
+		case "project item-create", "project item-edit":
+			// -t is --template in gh project.
+			titleFlags, bodyFlags, fileFlags = []string{"--title"}, []string{"--body"}, nil
 		}
 		add("Title", flagValues(rest, titleFlags...)...)
 		titles = flagTexts(rest, restExpands, titleFlags...)
@@ -1592,7 +1595,7 @@ func argWarnings(p *promptLines, c shellCommand, first int, effect string) {
 var draftWrites = []string{
 	"issue create", "issue new", "issue edit", "issue comment", "issue close", "issue reopen",
 	"pr create", "pr edit", "pr comment", "pr close", "pr reopen", "pr merge", "pr review",
-	"release create", "release edit",
+	"release create", "release edit", "project item-create", "project item-edit",
 }
 
 // promptLines builds a permission prompt's text, one labeled line at a

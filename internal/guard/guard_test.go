@@ -1018,6 +1018,8 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`gh pr merge 2 --repo o/r --squash --subject "Fix the guard" --body-file body.md`,
 		`gh pr review 2 --repo o/r --comment -b "Body text."`,
 		`gh release create v1 --repo o/r -t "Fix the guard" --notes-file body.md`,
+		`gh project item-create 1 --owner o --title "Fix the guard" --body "Body text." --format json -t "{{.id}}"`,
+		`gh project item-edit --id I_1 --title "Fix the guard" --body "Body text."`,
 		`gh api --method POST repos/o/r/issues/1/comments -f body="Body text."`,
 		`gh api repos/o/r/issues -f title="Fix the guard" -F body=@body.md`,
 		`gh api repos/o/r/pulls/2/reviews -f event=COMMENT -f "comments[][body]=Body text."`,
