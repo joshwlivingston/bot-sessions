@@ -413,3 +413,37 @@ func TestContinueRemovesApprovalWithoutDraft(t *testing.T) {
 		t.Errorf("plan files = %q, want none", got)
 	}
 }
+
+func TestContinueKeepsRestartedPlanSessionWorktree(t *testing.T) {
+	dir, pids, argvs := continuePlans(t, []int{14, 16}, []int{16})
+	wt := worktreeOf(t, 14)
+	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	commitAll(t, wt, "work")
+	head := mustGit(t, wt, "rev-parse", "HEAD")
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan 14\n")
+	if code, _, stderr := runApproveCode("14"); code != 0 {
+		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if code, _, stderr := runContinueCode("14", "16"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := []string{"--issue 16 --mode build build 16", "--issue 14 --mode build --replace build 14"}
+	if got := tabs(*argvs); !slices.Equal(got, want) {
+		t.Errorf("tabs = %q, want %q", got, want)
+	}
+	if got := mustGit(t, wt, "symbolic-ref", "--short", "HEAD"); got != "feat/x\n" {
+		t.Errorf("branch = %q, want feat/x", got)
+	}
+	if got := mustGit(t, wt, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD = %q, want %q", got, head)
+	}
+	if got := readFile(t, filepath.Join(dir, "plans", "14.md")); got != "# Plan 14\n" {
+		t.Errorf("plans/14.md = %q, want the approved draft", got)
+	}
+	if !runner.Alive(pids[14], time.Time{}) {
+		t.Error("continue ended the plan session on a branch; its new tab's wrapper ends it")
+	}
+	if runner.Alive(pids[16], time.Time{}) {
+		t.Error("the detached plan session for 16 still runs")
+	}
+}

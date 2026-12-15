@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -155,9 +158,11 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var ready []int
+	var ready, onBranch []int
 	for _, s := range sessions {
 		switch {
+		case s.mode == "build" && hasBranch(s.dir):
+			onBranch = append(onBranch, s.issue)
 		case s.mode == "build":
 			ready = append(ready, s.issue)
 		case !s.planned:
@@ -166,10 +171,27 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "#%d is still planning: its plan is older than the issue's last change\n", s.issue)
 		}
 	}
-	if len(ready) == 0 {
+	if len(ready)+len(onBranch) == 0 {
 		fmt.Fprintln(stdout, "no plan session is ready to continue")
 		return nil
 	}
-	// The plans were checked, so build mode skips a second lookup on GitHub.
-	return start(ready, "build", true, stdout)
+	var errs []error
+	if len(ready) > 0 {
+		// The plans were checked, so build mode skips a second lookup on
+		// GitHub.
+		errs = append(errs, start(ready, "build", true, stdout))
+	}
+	// A plan session on a branch came from restart, and its worktree holds
+	// the build work. start would remove that worktree. restart keeps it,
+	// and goes last because it may end the session that continue runs in.
+	if len(onBranch) > 0 {
+		errs = append(errs, restart(onBranch, "build", "", false, stdout))
+	}
+	return errors.Join(errs...)
+}
+
+// hasBranch reports whether worktree has a branch checked out. start
+// creates each worktree detached.
+func hasBranch(worktree string) bool {
+	return git.Command(context.Background(), worktree, "symbolic-ref", "-q", "HEAD").Run() == nil
 }
