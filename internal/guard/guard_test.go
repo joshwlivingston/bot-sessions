@@ -1025,6 +1025,9 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`gh pr close 2 --repo o/r -dc "Body text."`,
 		`gh ssh-key add key.pub -t "Fix the guard"`,
 		`gh repo deploy-key add key.pub --repo o/r -t "Fix the guard"`,
+		`gh pr create --repo o/r -dt "Fix the guard" -b "Body text."`,
+		`gh release create v1 --repo o/r -dn "Body text."`,
+		`gh gist create -pd "Fix the guard" body.md`,
 		`gh api repos/o/r/issues/1/comments -f body="Body text."`,
 		`gh api repos/o/r/releases -f tag_name=v1 -f body="Body text."`,
 		`gh api https://api.github.com/repos/o/r/issues/1/comments -F body=@body.md`,
@@ -1056,6 +1059,15 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	t.Run("deny message for gh api", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh api repos/o/r/pulls/2/reviews -f "comments[][body]=Body text." --input top.json`, unshownChat)
 		assertGolden(t, "guard-draft-unshown-api", denyReason(t, stdout))
+	})
+	t.Run("value that starts with an on/off flag", func(t *testing.T) {
+		command := `gh pr review 2 --repo o/r -b "-cBody text."`
+		_, stdout, _ := decide(t, "PreToolUse", command, shown)
+		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+			t.Errorf("reason = %q, want Missing: body", reason)
+		}
+		_, stdout, _ = decide(t, "PreToolUse", command, chatTranscript(t, "-cBody text."))
+		askReason(t, stdout)
 	})
 	t.Run("title missing", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix it" -F body.md`, shown)

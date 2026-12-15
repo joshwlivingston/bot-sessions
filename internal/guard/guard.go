@@ -1682,7 +1682,7 @@ type flagText struct {
 // in the order of textFlags. A -file flag's text is the file's. expands
 // holds whether the shell expands each argument.
 func (g *lineGuard) ghTexts(c shellCommand, sub string, args []string, expands []bool, dir string) []flagText {
-	args, expands = ungroupFlags(args, expands, ghBoolFlags[sub])
+	args, expands = ungroupFlags(args, expands, append(slices.Clone(ghBoolFlags[sub]), textCommandBools[sub]...))
 	var texts []flagText
 	for _, f := range textFlags {
 		// gh pr review --comment takes no value.
@@ -1720,16 +1720,36 @@ func (g *lineGuard) ghTexts(c shellCommand, sub string, args []string, expands [
 	return texts
 }
 
+// textCommandBools lists the flags without a value of the gh commands with
+// text flags that ghBoolFlags leaves out. They stay out of ghBoolFlags,
+// which positionals uses to find an issue or PR number.
+var textCommandBools = map[string][]string{
+	"pr create":      prCreateBools,
+	"pr new":         prCreateBools,
+	"issue create":   {"-w", "--web", "-e", "--editor"},
+	"issue new":      {"-w", "--web", "-e", "--editor"},
+	"release create": {"-d", "--draft", "-p", "--prerelease", "--generate-notes", "--latest", "--verify-tag", "--notes-from-tag"},
+	"release edit":   {"--draft", "--prerelease", "--latest", "--verify-tag"},
+	"gist create":    {"-p", "--public", "-w", "--web"},
+}
+
+var prCreateBools = []string{"-d", "--draft", "-w", "--web", "-e", "--editor", "-f", "--fill", "--fill-first", "--fill-verbose", "--dry-run", "--no-maintainer-edit"}
+
 // ungroupFlags splits each word that groups short flags after a short flag
 // in bools, such as -st in gh pr merge, into one word per flag. pflag reads
 // the rest of the word after the last of bools as the next flag, with its
-// value glued on or in the next word.
+// value glued on or in the next word. A flag's value, and each word after
+// --, stays whole.
 func ungroupFlags(args []string, expands []bool, bools []string) ([]string, []bool) {
 	var outArgs []string
 	var outExpands []bool
+	isValue := false
 	for i, a := range args {
+		if !isValue && a == "--" {
+			return append(outArgs, args[i:]...), append(outExpands, expands[i:]...)
+		}
 		words := []string{a}
-		if len(a) > 2 && a[0] == '-' && a[1] != '-' && slices.Contains(bools, a[:2]) {
+		if !isValue && len(a) > 2 && a[0] == '-' && a[1] != '-' && slices.Contains(bools, a[:2]) {
 			words = nil
 			rest := a[1:]
 			for rest != "" && slices.Contains(bools, "-"+rest[:1]) {
@@ -1744,6 +1764,7 @@ func ungroupFlags(args []string, expands []bool, bools []string) ([]string, []bo
 			outArgs = append(outArgs, w)
 			outExpands = append(outExpands, expands[i])
 		}
+		isValue = !isValue && mayTakeValue(words[len(words)-1], bools)
 	}
 	return outArgs, outExpands
 }
