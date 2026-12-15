@@ -266,7 +266,11 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	created := issueflags.Target{Number: number}
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
 	if os.Getenv(modeEnv) == "draft" {
-		markFiled(stderr)
+		here, err := filedHere(url)
+		if err != nil {
+			fmt.Fprintf(stderr, "bot-sessions issue create: warning: checking #%s's repository for bot-sessions start: %v\n", number, err)
+		}
+		markFiled(stderr, number, here)
 	}
 	code := 0
 	failed := func(link string, err error) {
@@ -291,16 +295,37 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 }
 
 // markFiled records that the draft session in the folder that bot-sessions
-// started in filed an issue, which bot-sessions wait reads. That folder comes
-// before any -C option. A failure only warns, because the issue already
-// exists.
-func markFiled(stderr io.Writer) {
+// started in filed an issue, which bot-sessions wait reads. When here is
+// set, it records the issue's number too, which bot-sessions start reads.
+// That folder comes before any -C option. A failure only warns, because the
+// issue already exists.
+func markFiled(stderr io.Writer, number string, here bool) {
 	dir := callerDir
-	found, err := updateRecord(dir, func(r *sessionRecord) { r.Filed = true })
+	found, err := updateRecord(dir, func(r *sessionRecord) {
+		r.Filed = true
+		if n, err := strconv.Atoi(number); err == nil && here {
+			r.FiledIssues = append(r.FiledIssues, n)
+		}
+	})
 	if err == nil && !found {
 		err = fmt.Errorf("no draft session's worktree holds %s", dir)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions issue create: warning: recording the filed issue for bot-sessions wait: %v\n", err)
 	}
+}
+
+// filedHere reports whether url names an issue in the upstream remote's
+// repository, whose numbers bot-sessions start reads. An issue that
+// --repo filed elsewhere has a number from another sequence.
+func filedHere(url string) (bool, error) {
+	root, err := startRoot()
+	if err != nil {
+		return false, err
+	}
+	_, repo, err := ghRepo(root, upstreamRemote(root))
+	if err != nil {
+		return false, err
+	}
+	return strings.HasPrefix(strings.ToLower(url), "https://"+strings.ToLower(repo)+"/issues/"), nil
 }

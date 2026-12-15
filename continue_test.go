@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
@@ -27,11 +28,11 @@ func continuePlans(t *testing.T, issues, saved []int) (string, map[int]int, *[][
 	t.Helper()
 	dir := newStartRepo(t)
 	argvs := fakeStart(t, "windows")
-	args := []string{"--mode", "plan"}
+	var args []string
 	for _, n := range issues {
 		args = append(args, strconv.Itoa(n))
 	}
-	if code, _, stderr := runStartCode(args...); code != 0 {
+	if code, _, stderr := runPlanCode(args...); code != 0 {
 		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	*argvs = nil
@@ -233,7 +234,7 @@ func TestContinueKeepsPlanSession(t *testing.T) {
 	}{
 		{"inside the plan worktree", func(t *testing.T, wt string) {
 			t.Chdir(wt)
-		}, "bot-sessions continue: run bot-sessions start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		}, "bot-sessions continue: run bot-sessions continue outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"removal declined", func(t *testing.T, wt string) {
 			writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
 			setStdin(t, "n\n")
@@ -360,8 +361,13 @@ func TestStartSavesApprovedDraft(t *testing.T) {
 	if code, _, stderr := runApproveCode("14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	setStages(t, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	code, stdout, stderr := runStartCode("14")
+	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !strings.HasPrefix(stdout, "bot-sessions build 14\n") {
+		t.Errorf("stdout = %q, want the build command first", stdout)
 	}
 	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
@@ -378,21 +384,6 @@ func writeApprovedDraft(t *testing.T, dir string, n int) {
 	draft := filepath.Join(dir, filepath.FromSlash(draftFile(n)))
 	writeFile(t, draft, "# Plan\n")
 	writeFile(t, filepath.Join(dir, filepath.FromSlash(approvalFile(n))), hashObject(t, draft)+"\n")
-}
-
-func TestStartPlanModeKeepsApprovedDraft(t *testing.T) {
-	dir := newStartRepo(t)
-	writeApprovedDraft(t, dir, 14)
-	argvs := fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("--mode", "plan", "14"); code != 0 {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
-	}
-	if got, want := prompts(*argvs), "plan 14"; got != want {
-		t.Errorf("prompts = %q, want %q", got, want)
-	}
-	if got, want := planFiles(t, dir), "12.md, 14.approved, 14.draft.md"; got != want {
-		t.Errorf("plan files = %q, want %q", got, want)
-	}
 }
 
 func TestContinueRemovesApprovalWithoutDraft(t *testing.T) {
@@ -511,5 +502,97 @@ func TestContinueInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
 	}
 	if len(*argvs) != 0 {
 		t.Errorf("continue opened tabs: %q", *argvs)
+	}
+}
+
+func TestContinueIgnoresOldConfig(t *testing.T) {
+	dir, _, argvs := continuePlans(t, []int{12, 14}, []int{12})
+	writeFile(t, filepath.Join(dir, ".bot-sessions.json"), `{"planPrompt": "/plan issue {n}", "planFile": "docs/{n}.md"}`)
+	writeNested(t, filepath.Join(dir, "docs", "14.md"), "# Plan\n")
+	code, stdout, stderr := runContinueCode("12", "14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "#14 is still planning: plans/14.md is missing\n"; !strings.HasPrefix(stdout, want) {
+		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	}
+	if got, want := prompts(*argvs), "build 12"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+// setChanged makes fetchChanged report that every issue last changed at
+// changed, and returns the issues of each call.
+func setChanged(t *testing.T, changed time.Time, err error) *[][]int {
+	t.Helper()
+	var calls [][]int
+	fetchChanged = func(_, _ string, issues []int) (map[int]time.Time, error) {
+		calls = append(calls, issues)
+		m := map[int]time.Time{}
+		for _, n := range issues {
+			m[n] = changed
+		}
+		return m, err
+	}
+	return &calls
+}
+
+func TestContinueWithoutPlansSkipsChangeLookup(t *testing.T) {
+	_, _, argvs := continuePlans(t, []int{14}, nil)
+	calls := setChanged(t, time.Time{}, errors.New("unexpected lookup"))
+	code, stdout, stderr := runContinueCode("14")
+	if want := "#14 is still planning: plans/14.md is missing\nno plan session is ready to continue\n"; code != 0 || stdout != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("fetchChanged calls = %v, want none", *calls)
+	}
+}
+
+func TestContinueChangeLookupFails(t *testing.T) {
+	_, pids, argvs := continuePlans(t, []int{12, 14}, []int{12})
+	setChanged(t, time.Time{}, errors.New("gh api graphql: exit status 1: Bad credentials"))
+	code, stdout, stderr := runContinueCode("12", "14")
+	if want := "bot-sessions continue: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want || stdout != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	if !runner.Alive(pids[12], time.Time{}) {
+		t.Error("the plan session for 12 ended")
+	}
+}
+
+func TestContinueFromWorktreeBuildsMainPlan(t *testing.T) {
+	mainWT, wt, argvs := newStartWorktree(t)
+	if code, _, stderr := runPlanCode("12"); code != 0 {
+		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	*argvs = nil
+	// Sessions open in their own worktrees under the main worktree, wherever
+	// continue runs.
+	want := filepath.Join(mainWT, ".claude", "worktrees", "issue-12")
+	pid, _ := startHelper(t, "sleep")
+	setWrapper(t, want, pid, time.Now())
+	writeFile(t, filepath.Join(mainWT, "plans", "12.md"), "# Plan\n")
+	code, stdout, stderr := runContinueCode("12")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "started " + filepath.Base(mainWT) + "/12 (build): build 12\n"; !strings.HasSuffix(stdout, want) {
+		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
+	}
+	if len(*argvs) != 1 {
+		t.Fatalf("commands = %q, want one", *argvs)
+	}
+	if j := slices.Index((*argvs)[0], "-d"); j < 0 || (*argvs)[0][j+1] != want {
+		t.Errorf("argv = %q, want -d %s", (*argvs)[0], want)
+	}
+	if wt == mainWT {
+		t.Fatal("continue ran in the main worktree")
 	}
 }

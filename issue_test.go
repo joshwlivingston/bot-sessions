@@ -298,6 +298,12 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 // command, and returns the records and stderr afterward.
 func fileFrom(t *testing.T, mode, sub string, before ...string) ([]sessionRecord, string) {
 	t.Helper()
+	return fileFromURL(t, "https://github.com/o/r/issues/7", mode, sub, before...)
+}
+
+// fileFromURL is fileFrom with gh printing url for the created issue.
+func fileFromURL(t *testing.T, url, mode, sub string, before ...string) ([]sessionRecord, string) {
+	t.Helper()
 	setSessionsDir(t)
 	root := newRepo(t)
 	here, other := filepath.Join(root, "draft-1"), filepath.Join(root, "draft-2")
@@ -309,7 +315,7 @@ func fileFrom(t *testing.T, mode, sub string, before ...string) ([]sessionRecord
 	}
 	t.Chdir(dir)
 	t.Setenv(modeEnv, mode)
-	fakeGh(t, map[string]string{"issue create --title T --body-file b.md": "https://github.com/o/r/issues/7\n"}, nil)
+	fakeGh(t, map[string]string{"issue create --title T --body-file b.md": url + "\n"}, nil)
 	var stdout, stderr bytes.Buffer
 	args := append(before, "issue", "create", "--title", "T", "--body-file", "b.md")
 	if code := run(args, &stdout, &stderr); code != 0 {
@@ -323,9 +329,32 @@ func fileFrom(t *testing.T, mode, sub string, before ...string) ([]sessionRecord
 }
 
 func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
+	stubGhRepo(t)
 	records, stderr := fileFrom(t, "draft", filepath.Join("draft-1", "docs"), "-C", filepath.Join("..", ".."))
 	if len(records) != 2 || !records[0].Filed || records[1].Filed || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want only draft-1 filed", records, stderr)
+	}
+	if len(records) == 2 && (!slices.Equal(records[0].FiledIssues, []int{7}) || records[1].FiledIssues != nil) {
+		t.Errorf("filed issues = %v and %v, want [7] for draft-1 and none for draft-2", records[0].FiledIssues, records[1].FiledIssues)
+	}
+}
+
+func TestIssueInDraftSessionLeavesOutIssueInAnotherRepository(t *testing.T) {
+	stubGhRepo(t)
+	records, stderr := fileFromURL(t, "https://github.com/o/other/issues/7", "draft", "draft-1")
+	if len(records) != 2 || !records[0].Filed || records[0].FiledIssues != nil || stderr != "" {
+		t.Errorf("records = %+v, stderr = %q, want draft-1 filed without a number", records, stderr)
+	}
+}
+
+func TestIssueInDraftSessionWarnsWhenRepositoryCheckFails(t *testing.T) {
+	// The repository has no remote, so the check fails.
+	records, stderr := fileFrom(t, "draft", "draft-1")
+	if want := "bot-sessions issue create: warning: checking #7's repository for bot-sessions start: "; !strings.HasPrefix(stderr, want) {
+		t.Errorf("stderr = %q, want it to start with %q", stderr, want)
+	}
+	if len(records) != 2 || !records[0].Filed || records[0].FiledIssues != nil {
+		t.Errorf("records = %+v, want draft-1 filed without a number", records)
 	}
 }
 
@@ -337,11 +366,27 @@ func TestIssueOutsideDraftSessionLeavesRecords(t *testing.T) {
 }
 
 func TestIssueOutsideDraftWorktreeWarns(t *testing.T) {
+	stubGhRepo(t)
 	records, stderr := fileFrom(t, "draft", "elsewhere")
 	if len(records) != 2 || records[0].Filed || records[1].Filed {
 		t.Errorf("records = %+v, want neither filed", records)
 	}
 	if !strings.HasPrefix(stderr, "bot-sessions issue create: warning: recording the filed issue for bot-sessions wait: no draft session's worktree holds ") {
 		t.Errorf("stderr = %q, want the warning", stderr)
+	}
+}
+
+func TestFiledHere(t *testing.T) {
+	newRepo(t)
+	stubGhRepo(t)
+	for url, want := range map[string]bool{
+		"https://github.com/o/r/issues/7":     true,
+		"https://github.com/O/R/issues/7":     true,
+		"https://github.com/o/other/issues/7": false,
+		"https://github.com/o/r2/issues/7":    false,
+	} {
+		if got, err := filedHere(url); err != nil || got != want {
+			t.Errorf("filedHere(%q) = %v, %v, want %v", url, got, err, want)
+		}
 	}
 }

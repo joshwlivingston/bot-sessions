@@ -5,12 +5,12 @@ The new session starts a new conversation. Its tab closes the old session before
 Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes.
 
 Usage:
-  bot-sessions restart [--mode plan|build] [--fresh] [--reason TEXT] N...
+  bot-sessions restart [--mode plan|build|review] [--fresh] [--reason TEXT] N...
 
 Flags:
       --fresh           with --mode plan, start over: delete the issue's plan files, and recreate each worktree from the default branch, which discards its uncommitted files
   -h, --help            help for restart
-  -m, --mode string     open every new session in this mode instead: plan or build
+  -m, --mode string     open every new session in this mode instead: plan, build or review
       --reason string   add this reason for going back to each new session's first prompt
 
 Global Flags:

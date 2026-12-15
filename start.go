@@ -2,23 +2,17 @@ package main
 
 import (
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
-	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 )
 
@@ -26,17 +20,18 @@ func newStartCmd() *cobra.Command {
 	var opts startOptions
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(startSynopsis, "bot-sessions "),
-		Short:       "open a plan or build session for each issue, or for the issues a pull request closes",
-		Long:        "open a plan or build session for each issue, or for the issues a pull request closes\n\n" + numbersHelp,
+		Short:       startSummary,
+		Long:        startSummary + "\n\n" + startHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return runStart(opts, args, stdout, stderr)
 		}),
 	}
 	flags := cmd.Flags()
-	flags.StringVarP(&opts.mode, "mode", "m", "", "start every issue in this mode: plan or build")
-	flags.BoolVarP(&opts.all, "all", "a", false, "start every issue that bot-sessions status lists under \"Ready now\"")
-	flags.BoolVarP(&opts.yes, "yes", "y", false, fmt.Sprintf("with --all, start more than %d sessions without asking, and skip the opt-in question", askAbove))
+	flags.StringVarP(&opts.mode, "mode", "m", "", "run this stage's command for each issue instead: plan, build, review, merge or end")
+	flags.BoolVarP(&opts.all, "all", "a", false, "run the next step for every open issue, every issue with a recorded session and every ready draft session")
+	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, run the commands without asking, and skip the opt-in question")
+	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that start would run, and run none of them")
 	return cmd
 }
 
@@ -44,86 +39,458 @@ func newStartCmd() *cobra.Command {
 // it.
 var askOptIn = offerOptIn
 
-const startSynopsis = "bot-sessions start [--mode plan|build] [--yes] (--all | N...)"
+const startSummary = "run the next workflow step for each issue"
 
-const startUsage = "usage: " + startSynopsis + "\n" + numbersHelp
+const startHelp = `Each N is an issue number, or a draft session's label, such as draft-1. For each issue, start uses the first rule that matches:
+
+  1. The issue is closed and has recorded sessions: start runs bot-sessions end N.
+  2. The issue is closed: start prints that the issue is done.
+  3. One open pull request closes the issue, and its branch review is done and closed: start runs bot-sessions merge N.
+  4. A ready build session is recorded, or an open pull request closes the issue and the issue has no recorded session: start runs bot-sessions review N.
+  5. A plan session is recorded, and its plan is approved or saved: start runs bot-sessions build N.
+  6. A session is recorded: start prints that the session is still in progress.
+  7. The issue has open blockers or open sub-issues: start prints them.
+  8. Otherwise, start runs bot-sessions plan N.
+
+A session is ready as bot-sessions wait -h describes. For a draft session's label, start prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed.
+
+With --mode, start runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, start runs bot-sessions restart --mode STAGE N instead.
+
+With --all, start finds the next step for every open issue, every issue with a recorded session and every ready draft session. It prints the line for each issue without a command, lists each command, then asks once before it runs them.
+
+start prints each command before it runs it. With --dry-run, start prints the commands and runs none of them.`
+
+const startSynopsis = "bot-sessions start [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)"
+
+const startUsage = "usage: " + startSynopsis
+
+// startModes lists the stages that start --mode accepts.
+var startModes = []string{"plan", "build", "review", "merge", "end"}
 
 type startOptions struct {
-	mode string
-	all  bool
-	yes  bool
-}
-
-// askAbove is the most sessions that start --all opens without asking.
-const askAbove = 5
-
-type session struct {
-	issue int
-	mode  string
-	// planned is whether the issue's plan file exists.
-	planned bool
-	name    string
-	prompt  string
-	// dir is the session's worktree.
-	dir string
-	// promptFile holds the session's first prompt, in place of prompt.
-	promptFile string
-	// existing is true when the session opens in a worktree that is already
-	// there, which stays when the tab fails to open.
-	existing bool
-	// replace is true when the tab's wrapper ends the session recorded in
-	// the worktree and takes its record. Until then that record stays, so
-	// a tab that fails to open leaves the old session running.
-	replace bool
-	// fresh is the commit that the wrapper recreates a replaced session's
-	// worktree from, after it deletes the issue's plan files.
-	fresh string
+	mode   string
+	all    bool
+	yes    bool
+	dryRun bool
 }
 
 func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
-	if opts.mode != "" && opts.mode != "plan" && opts.mode != "build" {
-		fmt.Fprintf(stderr, "bot-sessions start: --mode is %q; use plan or build\n", opts.mode)
+	usage := func(format string, a ...any) int {
+		fmt.Fprintf(stderr, "bot-sessions start: "+format+"\n%s\n", append(a, startUsage)...)
 		return 2
 	}
-	if opts.yes && !opts.all {
-		fmt.Fprintf(stderr, "bot-sessions start: --yes needs --all\n%s\n", startUsage)
-		return 2
+	switch {
+	case opts.mode != "" && !slices.Contains(startModes, opts.mode):
+		return usage("--mode is %q; use plan, build, review, merge or end", opts.mode)
+	case opts.mode != "" && opts.all:
+		return usage("--all can't be used with --mode")
+	case opts.yes && !opts.all:
+		return usage("--yes needs --all")
+	case opts.all && len(args) > 0:
+		return usage("--all can't be used with numbers")
+	case !opts.all && len(args) == 0:
+		return usage("name at least one issue number or draft label, or use --all")
 	}
-	if opts.all && len(args) > 0 {
-		fmt.Fprintf(stderr, "bot-sessions start: --all can't be used with numbers\n%s\n", startUsage)
-		return 2
-	}
-	if !opts.all && len(args) == 0 {
-		fmt.Fprintf(stderr, "bot-sessions start: name at least one issue or pull request number, or use --all\n%s\n", startUsage)
-		return 2
-	}
-	var issues []int
-	seen := map[int]bool{}
+	var numbers []int
+	var labels []string
 	for _, a := range args {
 		n, err := strconv.Atoi(a)
 		switch {
+		case draftLabel.MatchString(a):
+			if !slices.Contains(labels, a) {
+				labels = append(labels, a)
+			}
 		case err != nil || n < 1:
-			fmt.Fprintf(stderr, "bot-sessions start: %q is not an issue or pull request number\n", a)
-			return 2
-		case !seen[n]:
-			seen[n] = true
-			issues = append(issues, n)
+			return usage("%q is neither an issue number nor a draft label such as draft-1", a)
+		case !slices.Contains(numbers, n):
+			numbers = append(numbers, n)
 		}
+	}
+	if opts.mode != "" && len(labels) > 0 {
+		return usage("--mode can't be used with a draft label")
 	}
 	if !preflight("start", stderr) {
 		return 1
 	}
-	var err error
 	if opts.all {
-		err = startAll(context.Background(), opts.mode, opts.yes, stdout)
-	} else {
-		err = startNumbers(issues, opts.mode, stdout)
+		return startAll(opts.yes, opts.dryRun, stdout, stderr)
 	}
-	if err != nil {
+	steps, ok := startSteps(numbers, labels, opts.mode, stderr)
+	if !ok {
+		return 1
+	}
+	return runSteps(steps, opts.dryRun, true, stdout, stderr)
+}
+
+// step is what start does for one issue or draft session: run the command
+// args, or print note.
+type step struct {
+	args []string
+	note string
+}
+
+// stageFacts is what start knows about one issue.
+type stageFacts struct {
+	open bool
+	// openPRs are the open pull requests in this repository that close the
+	// issue.
+	openPRs []int
+	// reviewPassed is whether the only open pull request's head has a
+	// branch review that is done and closed.
+	reviewPassed bool
+	// records are the issue's recorded sessions of a known mode.
+	records []sessionRecord
+	// planReady is whether the plan session's plan is approved or saved,
+	// and planStale whether that happened before the issue last changed.
+	planReady, planStale bool
+	// blockers are the issue's open blockers and those of its parents.
+	blockers []string
+	// subs are the issue's open sub-issues.
+	subs []int
+}
+
+// nextStep applies start's rules, in order, to issue n.
+func nextStep(n int, f stageFacts) step {
+	num := strconv.Itoa(n)
+	hasMode := func(mode string, ready bool) bool {
+		return slices.ContainsFunc(f.records, func(r sessionRecord) bool { return r.Mode == mode && (r.Ready || !ready) })
+	}
+	switch {
+	case !f.open && len(f.records) > 0:
+		return step{args: []string{"end", num}}
+	case !f.open:
+		return step{note: fmt.Sprintf("#%d is done", n)}
+	case len(f.openPRs) == 1 && f.reviewPassed:
+		return step{args: []string{"merge", num}}
+	case hasMode("build", true), len(f.openPRs) > 0 && len(f.records) == 0:
+		return step{args: []string{"review", num}}
+	case hasMode("plan", false) && f.planReady:
+		return step{args: []string{"build", num}}
+	case hasMode("plan", false) && f.planStale:
+		return step{note: fmt.Sprintf("#%d changed after its plan was approved; run %s", n, selfCommand("restart", "--mode", "plan", num))}
+	case len(f.records) > 0:
+		return step{note: fmt.Sprintf("#%d's %s session is still in progress", n, f.records[0].Mode)}
+	case len(f.blockers) > 0:
+		return step{note: fmt.Sprintf("#%d is blocked by %s", n, strings.Join(f.blockers, ", "))}
+	case len(f.subs) > 0:
+		return step{note: fmt.Sprintf("#%d has open sub-issues: %s", n, refs(f.subs))}
+	}
+	return step{args: []string{"plan", num}}
+}
+
+// draftIssues returns the issues that draft session r filed, or the note
+// that says why start can't plan them yet.
+func draftIssues(r sessionRecord) (filed []int, note string) {
+	switch {
+	case !r.Ready:
+		return nil, fmt.Sprintf("%s's draft session is still in progress", r.label())
+	case len(r.FiledIssues) == 0:
+		return nil, fmt.Sprintf("%s is ready, but its record names no filed issue; run %s for each issue that it filed", r.label(), selfCommand("start", "N"))
+	}
+	return r.FiledIssues, ""
+}
+
+// modeStep is the step that runs stage mode's command for issue n. An issue
+// with a recorded session restarts it in plan, build and review.
+func modeStep(n int, mode string, f stageFacts) step {
+	num := strconv.Itoa(n)
+	if len(f.records) > 0 && mode != "merge" && mode != "end" {
+		return step{args: []string{"restart", "--mode", mode, num}}
+	}
+	return step{args: []string{mode, num}}
+}
+
+// startAll runs the next step for every open issue, every issue with a
+// recorded session and every ready draft session. It lists the commands
+// and asks once before it runs them, unless yes is set. With yes, it skips
+// the opt-in question too.
+func startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
+	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions start: %v\n", err)
 		return 1
 	}
-	return 0
+	root, err := startRoot()
+	if err != nil {
+		return fail(err)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		return fail(err)
+	}
+	work, err := loadRepo(context.Background(), root, upstreamRemote(root))
+	if err != nil {
+		return fail(err)
+	}
+	var numbers []int
+	for _, is := range work.Issues {
+		numbers = append(numbers, is.Number)
+	}
+	for _, r := range records {
+		if r.known() && r.Mode != "draft" {
+			numbers = append(numbers, r.Issue)
+		}
+	}
+	slices.Sort(numbers)
+	numbers = slices.Compact(numbers)
+	var steps []step
+	if len(numbers) > 0 {
+		facts, missing, _, err := loadStageFacts(root, numbers, records, &work)
+		if err != nil {
+			return fail(err)
+		}
+		for _, n := range numbers {
+			if !slices.Contains(missing, n) {
+				steps = append(steps, nextStep(n, facts[n]))
+			}
+		}
+	}
+	// A draft session's open issues are among the open issues.
+	for _, r := range records {
+		if _, note := draftIssues(r); r.Mode == "draft" && r.Ready && note != "" {
+			steps = append(steps, step{note: note})
+		}
+	}
+	var commands []step
+	for _, s := range steps {
+		if s.note != "" {
+			fmt.Fprintln(stdout, s.note)
+		} else {
+			commands = append(commands, s)
+		}
+	}
+	steps = commands
+	if len(steps) == 0 {
+		fmt.Fprintln(stdout, "no issue has a next step")
+		return 0
+	}
+	for _, s := range steps {
+		fmt.Fprintln(stdout, selfCommand(s.args...))
+	}
+	if dryRun {
+		return 0
+	}
+	if !yes && !newConfirm(stdin, stdout)(fmt.Sprintf("Run %d commands?", len(steps))) {
+		fmt.Fprintln(stdout, "ran no command")
+		return 0
+	}
+	return runSteps(steps, false, !yes, stdout, stderr)
+}
+
+// startSteps finds the step for each issue and draft label, or with mode
+// the step that runs that stage. It reports each number that isn't an
+// issue, and each label without a draft session, on stderr, and then ok is
+// false.
+func startSteps(numbers []int, labels []string, mode string, stderr io.Writer) (steps []step, ok bool) {
+	fail := func(format string, a ...any) {
+		fmt.Fprintf(stderr, "bot-sessions start: "+format+"\n", a...)
+		ok = false
+	}
+	root, err := startRoot()
+	if err != nil {
+		fail("%v", err)
+		return nil, false
+	}
+	records, err := loadSessions()
+	if err != nil {
+		fail("%v", err)
+		return nil, false
+	}
+	ok = true
+	// A draft session's issues go through the rules as named numbers.
+	var notes []step
+	for _, l := range labels {
+		i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Mode == "draft" && r.label() == l })
+		if i < 0 {
+			fail("%s has no recorded draft session", l)
+			continue
+		}
+		filed, note := draftIssues(records[i])
+		if note != "" {
+			notes = append(notes, step{note: note})
+		}
+		for _, n := range filed {
+			if !slices.Contains(numbers, n) {
+				numbers = append(numbers, n)
+			}
+		}
+	}
+	var facts map[int]stageFacts
+	if len(numbers) > 0 {
+		var missing []int
+		var repo string
+		facts, missing, repo, err = loadStageFacts(root, numbers, records, nil)
+		if err != nil {
+			fail("%v", err)
+			return nil, false
+		}
+		for _, n := range missing {
+			fail("#%d isn't an issue in %s", n, repo)
+		}
+	}
+	if !ok {
+		return nil, false
+	}
+	for _, n := range numbers {
+		if mode != "" {
+			steps = append(steps, modeStep(n, mode, facts[n]))
+		} else {
+			steps = append(steps, nextStep(n, facts[n]))
+		}
+	}
+	return append(steps, notes...), true
+}
+
+// loadStageFacts reads what start needs about each issue from GitHub,
+// roborev, the records and the plan files. work holds the repository's open
+// issues, or is nil to load them. missing lists the numbers that aren't
+// issues in repo, the upstream repository as OWNER/NAME, and facts leaves
+// them out.
+func loadStageFacts(root string, numbers []int, records []sessionRecord, work *gh.Repo) (facts map[int]stageFacts, missing []int, repo string, err error) {
+	remote := upstreamRemote(root)
+	host, repo, err := ghRepo(root, remote)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	repo = strings.TrimPrefix(repo, host+"/")
+	targets, err := fetchMergeTargets(root, remote, numbers)
+	if err != nil {
+		return nil, nil, repo, err
+	}
+	anyOpen := false
+	for _, n := range numbers {
+		t, found := targets[n]
+		switch {
+		case !found || t.IsPR:
+			missing = append(missing, n)
+		case t.State == "OPEN":
+			anyOpen = true
+		}
+	}
+	byNum := map[int]*item{}
+	if anyOpen && work == nil {
+		loaded, err := loadRepo(context.Background(), root, remote)
+		if err != nil {
+			return nil, nil, repo, err
+		}
+		work = &loaded
+	}
+	if anyOpen {
+		for _, it := range classify(*work, func(int) (time.Time, bool) { return time.Time{}, false }, nil) {
+			byNum[it.Number] = it
+		}
+	}
+	facts = map[int]stageFacts{}
+	for _, n := range numbers {
+		if slices.Contains(missing, n) {
+			continue
+		}
+		t := targets[n]
+		f := stageFacts{open: t.State == "OPEN", openPRs: t.OpenPRs}
+		for _, r := range records {
+			if r.Issue == n && r.known() && r.Mode != "draft" {
+				f.records = append(f.records, r)
+			}
+		}
+		it := byNum[n]
+		if it != nil {
+			f.blockers, f.subs = it.blockers, it.subs
+		}
+		if f.open && len(f.openPRs) == 1 {
+			f.reviewPassed = branchReviewPassed(root, remote, f.openPRs[0])
+		}
+		if i := slices.IndexFunc(f.records, func(r sessionRecord) bool { return r.Mode == "plan" }); f.open && i >= 0 {
+			var changed time.Time
+			if it != nil {
+				changed = it.Changed()
+			}
+			if f.planReady, f.planStale, err = planReady(root, n, changed); err != nil {
+				return nil, nil, repo, err
+			}
+			// A plan session that started after the change is revising the
+			// plan already.
+			f.planStale = f.planStale && f.records[i].Started.Before(changed)
+		}
+		facts[n] = f
+	}
+	return facts, missing, repo, nil
+}
+
+// errReported is a command's failure that the command already printed.
+var errReported = errors.New("the command failed")
+
+// runCommand runs one command that start prints. With ask false, plan and
+// build skip the opt-in question. Tests replace it.
+var runCommand func(args []string, ask bool, stdout, stderr io.Writer) error
+
+func init() {
+	// An initializer would make runCommand depend on every command.
+	runCommand = runStartCommand
+}
+
+// runStartCommand runs the bot-sessions command args in this process,
+// which keeps the -C options and the working directory.
+func runStartCommand(args []string, ask bool, stdout, stderr io.Writer) error {
+	// A session that hands off runs this step's command again after its
+	// turn ends. start's own command line would take the step again from
+	// the beginning, and build would then find no draft to approve.
+	old := runArgs
+	runArgs = args
+	defer func() { runArgs = old }()
+	words, mode := args[1:], ""
+	if args[0] == "restart" {
+		// restart --mode STAGE N
+		words, mode = args[3:], args[2]
+	}
+	var numbers []int
+	for _, a := range words {
+		n, err := strconv.Atoi(a)
+		if err != nil {
+			return fmt.Errorf("%q is not an issue number", a)
+		}
+		numbers = append(numbers, n)
+	}
+	switch args[0] {
+	case "plan":
+		return planSessions(numbers, ask, stdout)
+	case "build":
+		return build(numbers, false, ask, stdout)
+	case "review":
+		return review(numbers[0], stdout)
+	case "merge":
+		if merge(numbers, stdout, stderr) != 0 {
+			return errReported
+		}
+		return nil
+	case "end":
+		return end(numbers, stdout)
+	case "restart":
+		return restart(numbers, mode, "", false, nil, stdout)
+	}
+	return fmt.Errorf("start can't run %s", args[0])
+}
+
+// runSteps prints each step and runs its command, unless dryRun is set.
+// With ask false, plan and build skip the opt-in question. A failed command doesn't
+// stop the steps that follow, and makes the exit code 1.
+func runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer) int {
+	code := 0
+	for _, s := range steps {
+		if s.note != "" {
+			fmt.Fprintln(stdout, s.note)
+			continue
+		}
+		fmt.Fprintln(stdout, selfCommand(s.args...))
+		if dryRun {
+			continue
+		}
+		if err := runCommand(s.args, ask, stdout, stderr); err != nil {
+			if !errors.Is(err, errReported) {
+				fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.args[0], err)
+			}
+			code = 1
+		}
+	}
+	return code
 }
 
 // startRoot returns the main worktree. Plan files are gitignored, so they
@@ -134,662 +501,4 @@ func startRoot() (string, error) {
 		return "", err
 	}
 	return filepath.FromSlash(worktrees[0]), nil
-}
-
-// startAll starts every issue that bot-sessions status lists under "Ready
-// now". It skips an issue with a recorded session, including a plan session
-// that start N would replace, because --all only opens new sessions. It asks
-// before it opens more than askAbove sessions, unless yes is set.
-func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) error {
-	root, err := startRoot()
-	if err != nil {
-		return err
-	}
-	items, err := status(ctx)
-	if err != nil {
-		return err
-	}
-	ready := readyNow(items)
-	if len(ready) == 0 {
-		fmt.Fprintln(stdout, "no issue is ready")
-		return nil
-	}
-	records, err := loadSessions()
-	if err != nil {
-		return err
-	}
-	var issues []int
-	for _, n := range ready {
-		if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.known() }); i >= 0 {
-			fmt.Fprintf(stdout, "skipping #%d: it has a %s session; end it or run %s\n", n, records[i].Mode, selfCommand("prune"))
-			continue
-		}
-		issues = append(issues, n)
-	}
-	if len(issues) == 0 {
-		return nil
-	}
-	if len(issues) > askAbove && !yes {
-		// The preview leaves the messages to the start that follows.
-		sessions, err := plannedSessions(root, issues, mode, io.Discard)
-		if err != nil {
-			return err
-		}
-		for _, s := range sessions {
-			fmt.Fprintf(stdout, "#%d %s\n", s.issue, s.mode)
-		}
-		if !newConfirm(stdin, stdout)(fmt.Sprintf("Start %d sessions?", len(sessions))) {
-			fmt.Fprintln(stdout, "started no session")
-			return nil
-		}
-	}
-	_, err = start(issues, mode, !yes, stdout)
-	return err
-}
-
-// startNumbers starts the issues that the numbers name. A pull request's
-// number starts the issues that it closes.
-func startNumbers(numbers []int, mode string, stdout io.Writer) error {
-	root, err := startRoot()
-	if err != nil {
-		return err
-	}
-	issues, err := expandPRs(root, upstreamRemote(root), numbers, numbers, stdout)
-	if err != nil || len(issues) == 0 {
-		return err
-	}
-	_, err = start(issues, mode, true, stdout)
-	return err
-}
-
-// start opens a session for each issue. With ask false, as under --yes, it
-// skips the opt-in question. handedOff is true when start runs inside a plan
-// session that it replaces, whose tab runs the whole command again after
-// the session's turn ends.
-func start(issues []int, mode string, ask bool, stdout io.Writer) (handedOff bool, err error) {
-	root, err := startRoot()
-	if err != nil {
-		return false, err
-	}
-	sessions, err := plannedSessions(root, issues, mode, stdout)
-	if err != nil {
-		return false, err
-	}
-	records, err := loadSessions()
-	if err != nil {
-		return false, err
-	}
-	// Every check runs before a plan session closes, so a failed start
-	// leaves it running.
-	var plans []sessionRecord
-	for _, s := range sessions {
-		if r, ok := planToReplace(s, records); ok {
-			plans = append(plans, r)
-			continue
-		}
-		if err := checkWorktreePath(s, records); err != nil {
-			return false, err
-		}
-	}
-	// The plan session that start runs inside closes after its turn ends,
-	// and its tab runs this command again.
-	for _, r := range plans {
-		if ok, err := handOff(r, stdout); ok || err != nil {
-			return ok, err
-		}
-	}
-	if err := checkOutside(plans); err != nil {
-		return false, err
-	}
-	if ask {
-		if err := askOptIn(root, stdout); err != nil {
-			return false, err
-		}
-	}
-
-	if err := ensurePlanFolder(root, planDir, stdout); err != nil {
-		return false, err
-	}
-	if err := ensureIgnored(root, worktreesFolder, stdout); err != nil {
-		return false, err
-	}
-	self, err := selfPath()
-	if err != nil {
-		return false, err
-	}
-	base, err := freshBase(root, upstreamRemote(root))
-	if err != nil {
-		return false, err
-	}
-	if err := closePlanSessions(root, plans, stdout); err != nil {
-		return false, err
-	}
-	return false, launch(root, self, base, sessions, stdout)
-}
-
-// launch creates each session's worktree from base, or records the session
-// in its existing worktree, and opens its tab or window. When a tab fails to
-// open, it removes the worktrees, records and prompt files of the sessions
-// that never opened. An existing worktree stays.
-func launch(root, self, base string, sessions []session, stdout io.Writer) (err error) {
-	created, launched := 0, 0
-	defer func() {
-		for _, s := range sessions[launched:] {
-			if s.promptFile != "" {
-				os.Remove(s.promptFile)
-			}
-		}
-		// A worktree whose tab never opened would block the next start.
-		for _, s := range sessions[launched:created] {
-			if s.replace {
-				continue
-			}
-			if s.existing {
-				if derr := dropRecord(s.dir); derr != nil {
-					err = errors.Join(err, derr)
-				}
-				continue
-			}
-			// closeSession says why a worktree stays.
-			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, stdout); cerr != nil {
-				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
-			}
-		}
-	}()
-	for _, s := range sessions {
-		switch {
-		case s.replace:
-			err = nil
-		case s.existing:
-			err = updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
-				return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
-			})
-		default:
-			err = addWorktree(root, s, base)
-		}
-		if err != nil {
-			return err
-		}
-		created++
-	}
-
-	windows := make([]runner.Window, len(sessions))
-	for i, s := range sessions {
-		windows[i] = runner.Window{Name: s.name, Dir: s.dir, Argv: sessionArgs(self, s)}
-	}
-	attach, err := newRunner().Open(windows, func(i int) {
-		launched++
-		if sessions[i].prompt == "" {
-			fmt.Fprintf(stdout, "started %s\n", sessions[i].name)
-		} else {
-			fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].name, sessions[i].prompt)
-		}
-	})
-	if err != nil {
-		return err
-	}
-	if attach != "" {
-		fmt.Fprintf(stdout, "to see the sessions, run: %s\n", attach)
-	}
-	return nil
-}
-
-// planToReplace returns the recorded plan session that s replaces. A
-// build session replaces the plan session once the plan file exists,
-// because the plan is done.
-func planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
-	for _, r := range records {
-		if s.mode == "build" && s.planned && r.Issue == s.issue && r.Mode == "plan" && samePath(r.Worktree, s.dir) {
-			return r, true
-		}
-	}
-	return sessionRecord{}, false
-}
-
-// checkOutside refuses to close a plan session that start runs inside,
-// because ending the session would end start too. It compares only the
-// working directory that start began in. With -C, start runs in another
-// folder, but its process still belongs to the session it began in.
-func checkOutside(plans []sessionRecord) error {
-	wd := callerDir
-	if wd == "" {
-		var err error
-		if wd, err = os.Getwd(); err != nil {
-			return err
-		}
-	}
-	for _, r := range plans {
-		if within(r.Worktree, wd) {
-			hint, err := selfCommandElsewhere("start")
-			if err != nil {
-				return err
-			}
-			return fmt.Errorf("run %s outside %s, because starting the build session for #%d ends the plan session there", hint, r.Worktree, r.Issue)
-		}
-	}
-	return nil
-}
-
-// within reports whether path is dir or inside it.
-func within(dir, path string) bool {
-	rel, err := filepath.Rel(dir, path)
-	if goos == "windows" {
-		rel, err = filepath.Rel(strings.ToLower(dir), strings.ToLower(path))
-	}
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-// closePlanSessions closes the plan sessions that build sessions replace.
-// It asks about every worktree with unsaved work before it closes any, so a
-// no to those questions leaves every plan session running. Work added after
-// the questions is asked about one session at a time.
-func closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) error {
-	confirm := newConfirm(stdin, stdout)
-	approved := map[string]bool{}
-	for _, r := range plans {
-		if _, err := os.Stat(r.Worktree); err != nil {
-			continue
-		}
-		// Git status in an unregistered folder reports the main checkout.
-		registered, err := worktreeRegistered(root, r.Worktree)
-		if err != nil {
-			return err
-		}
-		if !registered {
-			continue
-		}
-		work, err := unsavedWork(r.Worktree)
-		if err != nil {
-			return err
-		}
-		if work == "" {
-			continue
-		}
-		if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", r.Worktree, work)) {
-			return fmt.Errorf("%s stays, so the build session for #%d can't start there", r.Worktree, r.Issue)
-		}
-		approved[r.Worktree] = true
-	}
-	for _, r := range plans {
-		fmt.Fprintf(stdout, "closing the plan session for #%d\n", r.Issue)
-		// Claude Code may add work until it ends, which closeSession asks about.
-		answer := func(q string) bool { return approved[r.Worktree] || confirm(q) }
-		if _, err := closeSession(root, r, true, answer, stdout); err != nil {
-			return err
-		}
-		if _, err := os.Lstat(r.Worktree); !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("%s stays, so the build session for #%d can't start there", r.Worktree, r.Issue)
-		}
-	}
-	return nil
-}
-
-// worktreesFolder holds one worktree per session, relative to the main
-// worktree.
-const worktreesFolder = ".claude/worktrees"
-
-// checkWorktreePath refuses a session whose worktree path is taken, because
-// a worktree left over from an earlier session may be built on an old main.
-func checkWorktreePath(s session, records []sessionRecord) error {
-	for _, r := range records {
-		if r.known() && samePath(r.Worktree, s.dir) {
-			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.dir, selfCommand("prune"))
-		}
-	}
-	if _, err := os.Lstat(s.dir); !errors.Is(err, fs.ErrNotExist) {
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("%s exists, and bot-sessions didn't create it; move or remove it", s.dir)
-	}
-	return nil
-}
-
-func samePath(a, b string) bool {
-	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) && (goos == "windows" || filepath.Clean(a) == filepath.Clean(b))
-}
-
-// freshBase fetches remote and returns the commit that new worktrees start
-// from: remote's default branch, or <remote>/main when <remote>/HEAD is
-// unset. A remote without branches, such as a new GitHub repository, gets
-// its own error, because git remote set-head fails there too. Otherwise the
-// error lists the remote's branches for git remote set-head.
-func freshBase(root, remote string) (string, error) {
-	if out, err := git.Command(context.Background(), root, "fetch", "-q", remote).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
-	}
-	for _, ref := range []string{"refs/remotes/" + remote + "/HEAD", "refs/remotes/" + remote + "/main"} {
-		if commit, err := git.Output(root, "rev-parse", "--verify", "-q", ref+"^{commit}"); err == nil {
-			return commit, nil
-		}
-	}
-	// ls-remote asks the remote itself: a fetch without --prune keeps stale
-	// tracking refs of branches the remote has deleted.
-	branches, err := git.RemoteHeads(root, remote)
-	if err != nil {
-		return "", err
-	}
-	if len(branches) == 0 {
-		return "", fmt.Errorf("%s has no commits; push the first commit to %s before you start a session", remote, remote)
-	}
-	// set-head --auto fails when the remote's HEAD names a missing branch,
-	// so the advice names a branch that exists.
-	return "", fmt.Errorf("%s has neither a default branch nor a main branch; its branches are %s; run: git remote set-head %s <branch>", remote, strings.Join(branches, ", "), remote)
-}
-
-// addWorktree creates the session's worktree, detached at base, and records
-// the session.
-func addWorktree(root string, s session, base string) error {
-	if out, err := git.Command(context.Background(), root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
-		return fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
-	}
-	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
-		// checkWorktreePath let only a record with an unknown mode through.
-		// Left in place, it would share the path, and prune or end would
-		// remove the new session's worktree with it.
-		r = slices.DeleteFunc(r, func(old sessionRecord) bool { return samePath(old.Worktree, s.dir) })
-		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
-	})
-	if err != nil {
-		// An unrecorded worktree would block the next start.
-		if out, rerr := git.Command(context.Background(), root, "worktree", "remove", "--force", s.dir).CombinedOutput(); rerr != nil {
-			err = errors.Join(err, fmt.Errorf("git worktree remove %s: %v: %s", s.dir, rerr, strings.TrimSpace(string(out))))
-		}
-	}
-	return err
-}
-
-// plannedSessions picks each issue's mode: build when its plan file exists
-// in root, the main worktree, and was saved after the issue last changed,
-// plan otherwise, and mode for every issue when mode is set. Each session
-// opens in its own worktree under root. Outside plan mode, an approved
-// draft becomes the plan file first. A plan session leaves the draft and
-// its approval as they are, because it may still revise the draft.
-func plannedSessions(root string, issues []int, mode string, stdout io.Writer) ([]session, error) {
-	repo := filepath.Base(root)
-	saved := map[int]time.Time{}
-	var withPlan []int
-	for _, n := range issues {
-		if mode != "plan" {
-			if err := saveApproved(root, n, stdout); err != nil {
-				return nil, err
-			}
-		}
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		saved[n] = info.ModTime()
-		withPlan = append(withPlan, n)
-	}
-	changed := map[int]time.Time{}
-	// An explicit mode needs nothing from GitHub.
-	if len(withPlan) > 0 && mode == "" {
-		var err error
-		if changed, err = fetchChanged(root, upstreamRemote(root), withPlan); err != nil {
-			return nil, err
-		}
-	}
-	var sessions []session
-	for _, n := range issues {
-		num := strconv.Itoa(n)
-		t, ok := saved[n]
-		current := ok && !t.Before(changed[n])
-		m := mode
-		switch {
-		case m != "":
-		case current:
-			m = "build"
-		default:
-			m = "plan"
-		}
-		sessions = append(sessions, session{
-			issue:   n,
-			mode:    m,
-			planned: ok,
-			name:    fmt.Sprintf("%s/%s (%s)", repo, num, m),
-			prompt:  m + " " + num,
-			dir:     sessionDir(root, n),
-		})
-	}
-	return sessions, nil
-}
-
-// saveApproved renames issue n's draft to its plan file when bot-sessions
-// approve recorded the draft's current hash. The plan file takes the
-// approval's time, so an issue that changed after approval goes back to
-// planning. A draft that changed after approval stays as it is.
-func saveApproved(root string, n int, stdout io.Writer) error {
-	path := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
-	approval := path(approvalFile(n))
-	data, err := os.ReadFile(approval)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	info, err := os.Stat(approval)
-	if err != nil {
-		return err
-	}
-	approved := strings.TrimSpace(string(data))
-	current, err := blobHash(path(draftFile(n)))
-	if errors.Is(err, fs.ErrNotExist) {
-		// Without the draft, the approval can never apply.
-		if err := os.Remove(approval); err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "#%d's approved plan is gone: %s is missing; removed %s\n", n, draftFile(n), approvalFile(n))
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if current != approved {
-		fmt.Fprintf(stdout, "#%d's plan changed after approval; run %s again\n", n, selfCommand("approve", strconv.Itoa(n)))
-		return nil
-	}
-	plan := path(planFile(n))
-	if err := os.Rename(path(draftFile(n)), plan); err != nil {
-		return err
-	}
-	if err := os.Chtimes(plan, info.ModTime(), info.ModTime()); err != nil {
-		return err
-	}
-	return os.Remove(approval)
-}
-
-// sessionDir is the worktree that start opens for issue n.
-func sessionDir(root string, n int) string {
-	return filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+strconv.Itoa(n))
-}
-
-// claudeArgs is the command line that starts Claude Code for session s.
-func claudeArgs(s session) []string {
-	return claude.Args(s.name, s.prompt)
-}
-
-// sessionArgs runs Claude Code through the session wrapper, which records
-// the session and cleans up after it.
-func sessionArgs(self string, s session) []string {
-	argv := []string{self, "session"}
-	if s.mode != "draft" {
-		argv = append(argv, "--issue", strconv.Itoa(s.issue))
-	}
-	argv = append(argv, "--mode", s.mode)
-	if s.promptFile != "" {
-		argv = append(argv, "--prompt-file", s.promptFile)
-	}
-	if s.replace {
-		argv = append(argv, "--replace")
-	}
-	if s.fresh != "" {
-		argv = append(argv, "--fresh", s.fresh)
-	}
-	argv = append(argv, "--")
-	return append(argv, claudeArgs(s)...)
-}
-
-// planDir is the folder in the main worktree that holds the plan files.
-const planDir = "plans"
-
-// planFile is issue n's plan file, relative to the main worktree.
-func planFile(n int) string {
-	return planDir + "/" + strconv.Itoa(n) + ".md"
-}
-
-// draftFile is the plan that issue n's plan session showed last, relative
-// to the main worktree.
-func draftFile(n int) string {
-	return planDir + "/" + strconv.Itoa(n) + ".draft.md"
-}
-
-// approvalFile records a hash of the draft that bot-sessions approve
-// approved, relative to the main worktree.
-func approvalFile(n int) string {
-	return planDir + "/" + strconv.Itoa(n) + ".approved"
-}
-
-// blobHash is Git's blob hash of the file at path, the value that git
-// hash-object --no-filters prints. Computing it in Go keeps it the same on
-// every platform, whatever Git's line ending settings are.
-func blobHash(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	h := sha1.New()
-	fmt.Fprintf(h, "blob %d", len(data))
-	h.Write([]byte{0})
-	h.Write(data)
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// ensurePlanFolder creates a missing plan folder and gitignores it, because
-// plan files stay out of Git.
-func ensurePlanFolder(root, folder string, stdout io.Writer) error {
-	abs := filepath.Join(root, filepath.FromSlash(folder))
-	if _, err := os.Stat(abs); errors.Is(err, fs.ErrNotExist) {
-		if err := os.MkdirAll(abs, 0o755); err != nil {
-			return err
-		}
-		fmt.Fprintln(stdout, "created "+abs)
-	} else if err != nil {
-		return err
-	}
-	return ensureIgnored(root, folder, stdout)
-}
-
-// ensureIgnored gitignores folder unless Git already ignores it.
-func ensureIgnored(root, folder string, stdout io.Writer) error {
-	written, err := ignoreFolder(root, folder)
-	if err == nil && written != "" {
-		fmt.Fprintf(stdout, "created %s\n", written)
-	}
-	return err
-}
-
-// ignoreFolder writes a .gitignore that holds * into folder unless Git
-// already ignores the folder, and returns the file's path relative to root.
-// The file ignores itself as well, so the root .gitignore and every tracked
-// file stay as they are. A .gitignore already in folder stays as it is, and
-// when it leaves the folder's files unignored, ignoreFolder fails.
-func ignoreFolder(root, folder string) (string, error) {
-	// Git reports a tracked file as unignored, so it checks a sample
-	// file instead of the .gitignore itself.
-	sample := folder + "/x"
-	err := git.Command(context.Background(), root, "check-ignore", "-q", sample).Run()
-	var exit *exec.ExitError
-	switch {
-	case err == nil:
-		return "", nil
-	case !errors.As(err, &exit) || exit.ExitCode() != 1:
-		return "", fmt.Errorf("git check-ignore %s: %v", sample, err)
-	}
-	file := folder + "/.gitignore"
-	abs := filepath.Join(root, filepath.FromSlash(file))
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		return "", err
-	}
-	f, err := os.OpenFile(abs, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if errors.Is(err, fs.ErrExist) {
-		return "", fmt.Errorf("%s leaves the files in %s/ unignored; add /%s/ to the root .gitignore", file, folder, folder)
-	}
-	if err != nil {
-		return "", err
-	}
-	_, err = f.WriteString("*\n")
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		// A partial file would pass for the maintainer's own on the next
-		// start.
-		os.Remove(abs)
-		return "", err
-	}
-	return file, nil
-}
-
-// optInDeclined is the file in sessionsDir that records a no to the opt-in
-// question, so start asks only once in each repository.
-const optInDeclined = "opt-in-declined"
-
-// offerOptIn asks once whether to write the opt-in hooks into root's
-// .claude/settings.json. A yes writes them, and an empty line or any other
-// answer records a no. When input ends before an answer, as in a script,
-// nothing is written or recorded, so the question comes back in a terminal.
-func offerOptIn(root string, stdout io.Writer) error {
-	if hasManagedHooks(root) {
-		return nil
-	}
-	dir, err := sessionsDir()
-	if err != nil {
-		return err
-	}
-	marker := filepath.Join(dir, optInDeclined)
-	if _, err := os.Stat(marker); err == nil {
-		return nil
-	}
-	fmt.Fprint(stdout, "Cover every Claude session in this repo? This writes .claude/settings.json. [y/N] ")
-	answer, ok := readLine(stdin)
-	if !ok {
-		fmt.Fprintln(stdout)
-		return nil
-	}
-	if a := strings.ToLower(strings.TrimSpace(answer)); a == "y" || a == "yes" {
-		if _, err := writeOptIn(root); err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "wrote %s; review and commit it\n", claude.SettingsFile)
-		return nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(marker, nil, 0o644)
-}
-
-// readLine reads one line a byte at a time, so the questions that start
-// asks later still get the input that follows it. ok is false when input
-// ends before a line does.
-func readLine(r io.Reader) (line string, ok bool) {
-	var b strings.Builder
-	buf := make([]byte, 1)
-	for {
-		n, err := r.Read(buf)
-		if n == 1 {
-			if buf[0] == '\n' {
-				return b.String(), true
-			}
-			b.WriteByte(buf[0])
-		}
-		if err != nil {
-			return b.String(), b.Len() > 0
-		}
-	}
 }

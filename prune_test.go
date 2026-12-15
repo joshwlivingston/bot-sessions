@@ -55,7 +55,7 @@ func setWrapper(t *testing.T, worktree string, pid int, started time.Time) {
 func TestPrune(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("12", "14", "16"); code != 0 {
+	if code, _, stderr := runPlanCode("12", "14", "16"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	closedWrapper, _ := startHelper(t, "sleep")
@@ -71,7 +71,7 @@ func TestPrune(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	want := "closing the build session for #12: the issue is closed\nremoved " + worktreeOf(t, 12) + "\n" +
+	want := "closing the plan session for #12: the issue is closed\nremoved " + worktreeOf(t, 12) + "\n" +
 		"closing the plan session for #16: its process ended\nremoved " + worktreeOf(t, 16) + "\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
@@ -98,7 +98,7 @@ func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
 	newStartRepo(t)
 	fakeStart(t, runtime.GOOS)
 	t.Setenv("TMUX", "")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
@@ -143,7 +143,7 @@ func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
 func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
 	newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
@@ -178,7 +178,7 @@ func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
 func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
@@ -223,7 +223,7 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 func TestPruneContinuesAfterFailure(t *testing.T) {
 	newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("12", "14"); code != 0 {
+	if code, _, stderr := runPlanCode("12", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	// A file where git expects the worktree's .git file makes the removal fail.
@@ -265,7 +265,7 @@ func TestNewConfirm(t *testing.T) {
 func TestPruneReadsUpstreamRepository(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
@@ -291,7 +291,7 @@ func TestPruneKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
 	}
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
@@ -343,7 +343,7 @@ func TestPruneKeepsWorktreeThatAProgramEntersDuringTheQuestion(t *testing.T) {
 	}
 	newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
@@ -384,7 +384,7 @@ func unregister(t *testing.T, dir, wt string) {
 func TestPruneFinishesUnregisteredWorktree(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("12", "14"); code != 0 {
+	if code, _, stderr := runPlanCode("12", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	unregister(t, dir, worktreeOf(t, 12))
@@ -394,7 +394,7 @@ func TestPruneFinishesUnregisteredWorktree(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	want := "closing the build session for #12: the issue is closed\nremoved " + worktreeOf(t, 12) + "\n" +
+	want := "closing the plan session for #12: the issue is closed\nremoved " + worktreeOf(t, 12) + "\n" +
 		"closing the plan session for #14: the issue is closed\nremoved " + worktreeOf(t, 14) + "\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
@@ -453,7 +453,7 @@ func holdFolder(t *testing.T, wt string) (int, func()) {
 func TestPruneNamesLockedLeftoverFolder(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
@@ -493,7 +493,7 @@ func TestPruneClosesEndedDraftSessions(t *testing.T) {
 			t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 		}
 	}
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	drafts := filepath.Dir(worktreeOf(t, 14))

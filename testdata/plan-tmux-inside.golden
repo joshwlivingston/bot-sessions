@@ -1,10 +1,7 @@
 tmux
-new-session
--d
--s
-bot-sessions
+new-window
 -n
-001/12 (build)
+001/12 (plan)
 -c
 <worktrees>/issue-12
 bot-sessions
@@ -12,18 +9,16 @@ session
 --issue
 12
 --mode
-build
+plan
 --
 claude
---remote-control=001/12 (build)
+--remote-control=001/12 (plan)
 --name
-001/12 (build)
-build 12
+001/12 (plan)
+plan 12
 
 tmux
 new-window
--t
-=bot-sessions:
 -n
 001/14 (plan)
 -c

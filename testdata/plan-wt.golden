@@ -3,7 +3,7 @@ wt
 bot-sessions
 new-tab
 --title
-001/12 (build)
+001/12 (plan)
 -d
 <worktrees>/issue-12
 --
@@ -12,13 +12,13 @@ session
 --issue
 12
 --mode
-build
+plan
 --
 claude
---remote-control=001/12 (build)
+--remote-control=001/12 (plan)
 --name
-001/12 (build)
-build 12
+001/12 (plan)
+plan 12
 
 wt
 -w

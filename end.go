@@ -30,7 +30,7 @@ const endInsideHelp = "Run inside a named session, end waits for the session's t
 
 const endUsage = "usage: " + endSynopsis + "\n" + numbersHelp
 
-// numbersHelp explains the numbers that start and end accept.
+// numbersHelp explains the numbers that plan, end and restart accept.
 const numbersHelp = "Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes."
 
 // runEnd closes sessions on request. Claude Code records nothing when a

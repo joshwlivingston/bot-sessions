@@ -73,7 +73,7 @@ func startedSession(t *testing.T) string {
 	t.Helper()
 	newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode("14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	return worktreeOf(t, 14)
@@ -201,8 +201,8 @@ func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 
 func TestSessionReplaceEndsOldSession(t *testing.T) {
 	wt := startedSession(t)
-	if code, _, stderr := runStartCode("--mode", "plan", "16"); code != 0 {
-		t.Fatalf("start 16: exit code = %d, stderr:\n%s", code, stderr)
+	if code, _, stderr := runPlanCode("16"); code != 0 {
+		t.Fatalf("plan 16: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	other := worktreeOf(t, 16)
 	oldWrapper, _ := startHelper(t, "sleep")

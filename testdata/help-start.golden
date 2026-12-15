@@ -1,15 +1,33 @@
-open a plan or build session for each issue, or for the issues a pull request closes
+run the next workflow step for each issue
 
-Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes.
+Each N is an issue number, or a draft session's label, such as draft-1. For each issue, start uses the first rule that matches:
+
+  1. The issue is closed and has recorded sessions: start runs bot-sessions end N.
+  2. The issue is closed: start prints that the issue is done.
+  3. One open pull request closes the issue, and its branch review is done and closed: start runs bot-sessions merge N.
+  4. A ready build session is recorded, or an open pull request closes the issue and the issue has no recorded session: start runs bot-sessions review N.
+  5. A plan session is recorded, and its plan is approved or saved: start runs bot-sessions build N.
+  6. A session is recorded: start prints that the session is still in progress.
+  7. The issue has open blockers or open sub-issues: start prints them.
+  8. Otherwise, start runs bot-sessions plan N.
+
+A session is ready as bot-sessions wait -h describes. For a draft session's label, start prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed.
+
+With --mode, start runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, start runs bot-sessions restart --mode STAGE N instead.
+
+With --all, start finds the next step for every open issue, every issue with a recorded session and every ready draft session. It prints the line for each issue without a command, lists each command, then asks once before it runs them.
+
+start prints each command before it runs it. With --dry-run, start prints the commands and runs none of them.
 
 Usage:
-  bot-sessions start [--mode plan|build] [--yes] (--all | N...)
+  bot-sessions start [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)
 
 Flags:
-  -a, --all           start every issue that bot-sessions status lists under "Ready now"
+  -a, --all           run the next step for every open issue, every issue with a recorded session and every ready draft session
+  -n, --dry-run       print the commands that start would run, and run none of them
   -h, --help          help for start
-  -m, --mode string   start every issue in this mode: plan or build
-  -y, --yes           with --all, start more than 5 sessions without asking, and skip the opt-in question
+  -m, --mode string   run this stage's command for each issue instead: plan, build, review, merge or end
+  -y, --yes           with --all, run the commands without asking, and skip the opt-in question
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

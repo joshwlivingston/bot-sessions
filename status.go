@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -522,8 +520,8 @@ func status(ctx context.Context) ([]*item, error) {
 }
 
 // loadRepo reads the open issues and pull requests of the remote's
-// repository.
-func loadRepo(ctx context.Context, root, remote string) (gh.Repo, error) {
+// repository. Tests replace it.
+var loadRepo = func(ctx context.Context, root, remote string) (gh.Repo, error) {
 	host, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return gh.Repo{}, err
@@ -948,24 +946,6 @@ func emptyView(gs []group) bool {
 		}
 	}
 	return true
-}
-
-// readyNow lists the issues that the view shows under "Ready now", by
-// number. Parent headings stay out, because a parent never gets a session.
-func readyNow(items []*item) []int {
-	var issues []int
-	for _, g := range groups(items) {
-		if g.title != "Ready now" {
-			continue
-		}
-		for _, e := range g.entries {
-			if !e.heading {
-				issues = append(issues, e.Number)
-			}
-		}
-	}
-	sort.Ints(issues)
-	return issues
 }
 
 // arrange lists the issues without an open parent first, then each parent

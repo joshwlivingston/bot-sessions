@@ -83,7 +83,8 @@ type MergeTarget struct {
 	// IsPR is true when the number names a pull request, and false when it
 	// names an issue.
 	IsPR bool
-	// State is a pull request's state: OPEN, CLOSED or MERGED.
+	// State is a pull request's state, OPEN, CLOSED or MERGED, or an
+	// issue's state, OPEN or CLOSED.
 	State string
 	// OpenPRs lists, for an issue, the open pull requests in this repository
 	// that close it.
@@ -346,7 +347,7 @@ func MergeTargets(ctx context.Context, host, repo string, numbers []int) (map[in
 	var fields strings.Builder
 	fields.WriteString(" nameWithOwner")
 	for _, n := range numbers {
-		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { state } ... on Issue { closedByPullRequestsReferences(first: 50, includeClosedPrs: false) { nodes { number state repository { nameWithOwner } } } } }", n, n)
+		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { state } ... on Issue { state closedByPullRequestsReferences(first: 50, includeClosedPrs: false) { nodes { number state repository { nameWithOwner } } } } }", n, n)
 	}
 	return partial(ctx, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int]MergeTarget, error) {
 		return parseMergeTargets(out, numbers)
@@ -385,7 +386,7 @@ func parseMergeTargets(out []byte, numbers []int) (map[int]MergeTarget, error) {
 		case item.Typename == "PullRequest":
 			targets[n] = MergeTarget{IsPR: true, State: item.State}
 		case item.Typename == "Issue":
-			t := MergeTarget{}
+			t := MergeTarget{State: item.State}
 			for _, pr := range item.ClosedBy.Nodes {
 				if pr.State == "OPEN" && strings.EqualFold(pr.Repository.NameWithOwner, repo) {
 					t.OpenPRs = append(t.OpenPRs, pr.Number)

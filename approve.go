@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -127,4 +128,85 @@ func approve(issues []int, all, hint bool, stdout io.Writer) (missing []int, err
 		}
 	}
 	return missing, nil
+}
+
+// saveApproved renames issue n's draft to its plan file when bot-sessions
+// approve recorded the draft's current hash. The plan file takes the
+// approval's time, so an issue that changed after approval goes back to
+// planning. A draft that changed after approval stays as it is.
+func saveApproved(root string, n int, stdout io.Writer) error {
+	path := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
+	approval := path(approvalFile(n))
+	data, err := os.ReadFile(approval)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(approval)
+	if err != nil {
+		return err
+	}
+	approved := strings.TrimSpace(string(data))
+	current, err := blobHash(path(draftFile(n)))
+	if errors.Is(err, fs.ErrNotExist) {
+		// Without the draft, the approval can never apply.
+		if err := os.Remove(approval); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "#%d's approved plan is gone: %s is missing; removed %s\n", n, draftFile(n), approvalFile(n))
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if current != approved {
+		fmt.Fprintf(stdout, "#%d's plan changed after approval; run %s again\n", n, selfCommand("approve", strconv.Itoa(n)))
+		return nil
+	}
+	plan := path(planFile(n))
+	if err := os.Rename(path(draftFile(n)), plan); err != nil {
+		return err
+	}
+	if err := os.Chtimes(plan, info.ModTime(), info.ModTime()); err != nil {
+		return err
+	}
+	return os.Remove(approval)
+}
+
+// planReady reports whether issue n's plan is approved or saved, no
+// earlier than changed, the issue's last change. It is approved when
+// plans/N.approved holds the draft's hash. It is saved when the draft is
+// missing and the plan file exists. stale is true when the plan is approved
+// or saved before changed.
+func planReady(root string, n int, changed time.Time) (ready, stale bool, err error) {
+	path := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
+	file := path(planFile(n))
+	draft, err := blobHash(path(draftFile(n)))
+	switch {
+	case err == nil:
+		file = path(approvalFile(n))
+		data, err := os.ReadFile(file)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, false, nil
+		}
+		if err != nil {
+			return false, false, err
+		}
+		if strings.TrimSpace(string(data)) != draft {
+			return false, false, nil
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return false, false, err
+	}
+	info, err := os.Stat(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	current := !info.ModTime().Before(changed)
+	return current, !current, nil
 }
