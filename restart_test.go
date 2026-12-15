@@ -35,7 +35,8 @@ func tabs(argvs [][]string) []string {
 	var out []string
 	for _, argv := range argvs {
 		i := slices.Index(argv, "session")
-		out = append(out, strings.Join(argv[i+1:i+5], " ")+" "+argv[len(argv)-1])
+		end := i + slices.Index(argv[i:], "--")
+		out = append(out, strings.Join(argv[i+1:end], " ")+" "+argv[len(argv)-1])
 	}
 	return out
 }
@@ -52,14 +53,14 @@ func TestRestartKeepsWorktreeBranchAndMode(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	want := "ending the plan session for #14 and keeping " + wt + "\nstarted " + filepath.Base(dir) + "/14 (plan): plan 14\n"
-	if stdout != want {
+	if want := "started " + filepath.Base(dir) + "/14 (plan): plan 14\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if runner.Alive(wrapper, time.Time{}) || runner.Alive(claude, time.Time{}) {
-		t.Error("the old session still runs")
+	// The new tab's wrapper ends the old session.
+	if !runner.Alive(wrapper, time.Time{}) || !runner.Alive(claude, time.Time{}) {
+		t.Error("restart ended the old session")
 	}
-	if got, want := tabs(*argvs), []string{"--issue 14 --mode plan plan 14"}; !slices.Equal(got, want) {
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode plan --replace plan 14"}; !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
 	if !strings.Contains(strings.Join((*argvs)[0], " "), "-d "+wt+" ") {
@@ -92,12 +93,12 @@ func TestRestartStoppedSession(t *testing.T) {
 	if want := "started " + filepath.Base(dir) + "/14 (build): build 14\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if got, want := tabs(*argvs), []string{"--issue 14 --mode build build 14"}; !slices.Equal(got, want) {
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode build --replace build 14"}; !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
 	records, err := loadSessions()
-	if err != nil || len(records) != 1 || !records[0].Started.After(old) {
-		t.Errorf("records = %+v, %v, want only the new session", records, err)
+	if err != nil || len(records) != 1 || !records[0].Started.Equal(old) {
+		t.Errorf("records = %+v, %v, want the old record, which the new tab's wrapper drops", records, err)
 	}
 }
 
@@ -116,14 +117,14 @@ func TestRestartMode(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if got, want := tabs(*argvs), []string{"--issue 14 --mode build build 14"}; !slices.Equal(got, want) {
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode build --replace build 14"}; !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
 	if got := readFile(t, filepath.Join(dir, "plans", "14.md")); got != "# Plan\n" {
 		t.Errorf("plans/14.md = %q, want the approved draft", got)
 	}
-	if got := recordedModes(t); got != "14 build" {
-		t.Errorf("records = %q, want one build session", got)
+	if got := recordedModes(t); got != "14 plan" {
+		t.Errorf("records = %q, want the plan session until the new tab's wrapper replaces it", got)
 	}
 }
 
@@ -139,7 +140,7 @@ func TestRestartPullRequestAndSeveralIssues(t *testing.T) {
 	if !strings.HasPrefix(stdout, "PR #30 closes #14, #16\n") {
 		t.Errorf("stdout = %q, want it to name both issues", stdout)
 	}
-	want := []string{"--issue 14 --mode build build 14", "--issue 16 --mode review review 16"}
+	want := []string{"--issue 14 --mode build --replace build 14", "--issue 16 --mode review --replace review 16"}
 	if got := tabs(*argvs); !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
@@ -153,7 +154,7 @@ func TestRestartRefusesUnrecordedIssue(t *testing.T) {
 	if want := "bot-sessions restart: #15 has no recorded session; run bot-sessions start 15\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
-	if got, want := tabs(*argvs), []string{"--issue 14 --mode build build 14"}; !slices.Equal(got, want) {
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode build --replace build 14"}; !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
 }
@@ -167,7 +168,7 @@ func TestRestartSkipsUnknownModeRecords(t *testing.T) {
 	if want := "bot-sessions restart: #15 has no recorded session; run bot-sessions start 15\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
-	if got, want := tabs(*argvs), []string{"--issue 14 --mode build build 14"}; !slices.Equal(got, want) {
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode build --replace build 14"}; !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
 }
@@ -201,21 +202,22 @@ func TestRestartMissingWorktreeHintKeepsDashC(t *testing.T) {
 	}
 }
 
-func TestRestartRefusesInsideWorktree(t *testing.T) {
+func TestRestartInsideWorktree(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, nil, nil, nil)
 	wt, wrapper, _ := runningSession(t, dir, 14, "build", "feat/x")
+	runningSession(t, dir, 16, "build", "feat/y")
 	t.Chdir(wt)
-	code, stdout, stderr := runRestartCode("14")
-	want := "bot-sessions restart: run bot-sessions restart outside " + wt + ", because restarting #14 ends the session there\n"
-	if code != 1 || stdout != "" || stderr != want {
-		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and %q", code, stdout, stderr, want)
+	code, _, stderr := runRestartCode("--mode", "plan", "14", "16")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if !runner.Alive(wrapper, time.Time{}) {
-		t.Error("the session ended")
+		t.Error("restart ended the session that it runs in")
 	}
-	if len(*argvs) != 0 {
-		t.Errorf("restart opened tabs: %q", *argvs)
+	want := []string{"--issue 16 --mode plan --replace plan 16", "--issue 14 --mode plan --replace plan 14"}
+	if got := tabs(*argvs); !slices.Equal(got, want) {
+		t.Errorf("tabs = %q, want %q, with the caller's own session last", got, want)
 	}
 }
 

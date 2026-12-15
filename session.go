@@ -36,10 +36,11 @@ func newSessionCmd() *cobra.Command {
 	flags.IntVar(&opts.issue, "issue", 0, "the session's issue")
 	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, build, review or draft")
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "in draft mode, the file that holds the first prompt")
+	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before Claude Code starts")
 	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review | --mode draft --prompt-file PATH) -- claude ARGS..."
+const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review [--replace] | --mode draft --prompt-file PATH) -- claude ARGS..."
 
 type sessionOptions struct {
 	issue int
@@ -48,6 +49,10 @@ type sessionOptions struct {
 	// it, instead of taking the prompt as an argument, so a message with
 	// newlines skips the quoting that wt and tmux do.
 	promptFile string
+	// replace ends the session recorded in the worktree, as restart asks.
+	// The wrapper runs in a new tab, outside the old session's processes,
+	// so it keeps running after that session ends.
+	replace bool
 }
 
 // modeEnv holds the session's mode, which guard reads.
@@ -59,7 +64,7 @@ const modeEnv = guard.ModeEnv
 func runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) int {
 	valid := opts.issue >= 1 && opts.promptFile == ""
 	if opts.mode == "draft" {
-		valid = opts.issue == 0 && opts.promptFile != ""
+		valid = opts.issue == 0 && opts.promptFile != "" && !opts.replace
 	}
 	if !valid || len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
@@ -100,6 +105,11 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	if err := os.Chdir(root); err != nil {
 		return err
 	}
+	if opts.replace {
+		if err := takeOver(worktree); err != nil {
+			return err
+		}
+	}
 
 	// Ctrl+C belongs to Claude Code. Notify, unlike Ignore, leaves the
 	// child's handling as it is.
@@ -139,6 +149,23 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	cmd.Wait()
 	_, err = closeSession(root, rec, false, newConfirm(stdin, stdout), stdout)
 	return err
+}
+
+// takeOver ends the session recorded in worktree, or drops its record when
+// it stopped. The worktree stays.
+func takeOver(worktree string) error {
+	records, err := loadSessions()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, worktree) })
+	if i < 0 {
+		return nil
+	}
+	if r := records[i]; r.WrapperPID > 0 && sessionRunning(r) {
+		return handOver(r)
+	}
+	return dropRecord(worktree)
 }
 
 // sessionCommand builds the command that runs argv. Claude Code starts

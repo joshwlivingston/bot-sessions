@@ -71,6 +71,10 @@ type session struct {
 	// existing is true when the session opens in a worktree that is already
 	// there, which stays when the tab fails to open.
 	existing bool
+	// replace is true when the tab's wrapper ends the session recorded in
+	// the worktree and takes its record. Until then that record stays, so
+	// a tab that fails to open leaves the old session running.
+	replace bool
 }
 
 func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
@@ -262,6 +266,9 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 		}
 		// A worktree whose tab never opened would block the next start.
 		for _, s := range sessions[launched:created] {
+			if s.replace {
+				continue
+			}
 			if s.existing {
 				if derr := dropRecord(s.dir); derr != nil {
 					err = errors.Join(err, derr)
@@ -275,11 +282,14 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 		}
 	}()
 	for _, s := range sessions {
-		if s.existing {
+		switch {
+		case s.replace:
+			err = nil
+		case s.existing:
 			err = updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
 				return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
 			})
-		} else {
+		default:
 			err = addWorktree(root, s, base)
 		}
 		if err != nil {
@@ -598,10 +608,14 @@ func claudeArgs(s session) []string {
 // sessionArgs runs Claude Code through the session wrapper, which records
 // the session and cleans up after it.
 func sessionArgs(self string, s session) []string {
-	argv := []string{self, "session", "--issue", strconv.Itoa(s.issue), "--mode", s.mode, "--"}
+	argv := []string{self, "session", "--issue", strconv.Itoa(s.issue), "--mode", s.mode}
 	if s.promptFile != "" {
-		argv = []string{self, "session", "--mode", s.mode, "--prompt-file", s.promptFile, "--"}
+		argv = []string{self, "session", "--mode", s.mode, "--prompt-file", s.promptFile}
 	}
+	if s.replace {
+		argv = append(argv, "--replace")
+	}
+	argv = append(argv, "--")
 	return append(argv, claudeArgs(s)...)
 }
 

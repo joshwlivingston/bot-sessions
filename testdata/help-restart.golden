@@ -1,6 +1,6 @@
-close each issue's session and open a new one in its worktree and mode
+open a new session in each issue's worktree and mode, and close the old one
 
-The new session starts a new conversation. The worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.
+The new session starts a new conversation. Its tab closes the old session before Claude Code starts, so a session can restart itself. The worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.
 
 Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes.
 

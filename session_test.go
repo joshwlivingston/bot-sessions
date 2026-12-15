@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 // fakeClaude stands in for Claude Code in a session's tab. It waits until
@@ -124,6 +125,59 @@ func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 	}
 	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != os.Getpid() {
 		t.Errorf("records = %+v, %v, want one closing record", records, err)
+	}
+}
+
+func TestSessionReplaceEndsOldSession(t *testing.T) {
+	wt := startedSession(t)
+	if code, _, stderr := runStartCode("--mode", "plan", "16"); code != 0 {
+		t.Fatalf("start 16: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	other := worktreeOf(t, 16)
+	oldWrapper, _ := startHelper(t, "sleep")
+	oldClaude, _ := startHelper(t, "sleep")
+	otherWrapper, _ := startHelper(t, "sleep")
+	started := time.Now()
+	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		for i := range records {
+			switch {
+			case samePath(records[i].Worktree, wt):
+				records[i].WrapperPID, records[i].ClaudePID, records[i].Started = oldWrapper, oldClaude, started
+			case samePath(records[i].Worktree, other):
+				records[i].WrapperPID, records[i].Started = otherWrapper, started
+			}
+		}
+		return records, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(t.TempDir(), "records.json")
+	t.Chdir(wt)
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
+	var stdout, stderr strings.Builder
+	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--", os.Args[0], copied}
+	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	if runner.Alive(oldWrapper, time.Time{}) || runner.Alive(oldClaude, time.Time{}) {
+		t.Error("the old session still runs")
+	}
+	if !runner.Alive(otherWrapper, time.Time{}) {
+		t.Error("the session in another worktree ended")
+	}
+	var during []sessionRecord
+	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
+		t.Fatal(err)
+	}
+	var mine []sessionRecord
+	for _, r := range during {
+		if samePath(r.Worktree, wt) {
+			mine = append(mine, r)
+		}
+	}
+	if len(during) != 2 || len(mine) != 1 || mine[0].WrapperPID != os.Getpid() || mine[0].ClosingPID != 0 {
+		t.Errorf("records while Claude Code ran = %+v, want the new wrapper's record and the other session's", during)
 	}
 }
 

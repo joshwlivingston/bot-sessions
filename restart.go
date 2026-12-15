@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,11 +16,11 @@ import (
 
 func newRestartCmd() *cobra.Command {
 	var mode string
-	const summary = "close each issue's session and open a new one in its worktree and mode"
+	const summary = "open a new session in each issue's worktree and mode, and close the old one"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(restartSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\nThe new session starts a new conversation. The worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.\n\n" + numbersHelp,
+		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before Claude Code starts, so a session can restart itself. The worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.\n\n" + numbersHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return runRestart(mode, args, stdout, stderr)
@@ -56,9 +57,11 @@ func runRestart(mode string, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// restart closes each issue's recorded session and opens a new one in the
-// same worktree, in mode or else in the closed session's mode. An issue that
-// can't restart is reported in the error, and the other issues restart.
+// restart opens a new session in each issue's recorded worktree, in mode or
+// else in the recorded session's mode. The new tab's wrapper ends the
+// recorded session before Claude Code starts, so restart can run inside the
+// session that it replaces. An issue that can't restart is reported in the
+// error, and the other issues restart.
 func restart(issues []int, mode string, stdout io.Writer) error {
 	root, err := startRoot()
 	if err != nil {
@@ -87,14 +90,13 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 			errs = append(errs, fmt.Errorf("#%d has no recorded session; run %s", n, selfCommand("start", strconv.Itoa(n))))
 		}
 	}
-	// Every check runs before a session closes, so a refusal here leaves
-	// every session running.
-	for _, r := range targets {
-		if err := checkOutsideSession(r, "restart", fmt.Sprintf("restarting #%d ends the session there", r.Issue)); err != nil {
-			return err
-		}
-	}
 	repo := filepath.Base(root)
+	// The new tab ends the session that restart runs in, so that tab opens
+	// last, after every other tab.
+	if i := slices.IndexFunc(targets, runsIn); i >= 0 {
+		own := targets[i]
+		targets = append(slices.Delete(targets, i, i+1), own)
+	}
 	var sessions []session
 	for _, r := range targets {
 		m := mode
@@ -107,16 +109,6 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 				continue
 			}
 		}
-		if sessionRunning(r) {
-			fmt.Fprintf(stdout, "ending the %s session for #%d and keeping %s\n", r.Mode, r.Issue, r.Worktree)
-			err = handOver(r)
-		} else {
-			err = dropRecord(r.Worktree)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("#%d: %v", r.Issue, err))
-			continue
-		}
 		num := strconv.Itoa(r.Issue)
 		sessions = append(sessions, session{
 			issue:    r.Issue,
@@ -125,6 +117,7 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 			prompt:   m + " " + num,
 			dir:      r.Worktree,
 			existing: true,
+			replace:  true,
 		})
 	}
 	if len(sessions) > 0 {
@@ -135,6 +128,15 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// runsIn reports whether restart runs inside r's worktree.
+func runsIn(r sessionRecord) bool {
+	wd := callerDir
+	if wd == "" {
+		wd, _ = os.Getwd()
+	}
+	return wd != "" && within(r.Worktree, wd)
 }
 
 // checkRestartable refuses a session whose worktree is gone or isn't one
