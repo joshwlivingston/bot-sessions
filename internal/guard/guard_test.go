@@ -174,6 +174,8 @@ func TestGuardDecisions(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "f.md"), "F body.\n")
 	writeFile(t, filepath.Join(dir, "b.md"), "B body.\n")
+	writeFile(t, filepath.Join(dir, "f.json"), `{"title":"T"}`)
+	writeFile(t, filepath.Join(dir, "q.json"), `{"query":"mutation { x }"}`)
 	for _, tc := range []struct {
 		name, event, tool, command, want string
 	}{
@@ -988,6 +990,9 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "body.md"), "Body text.\n")
 	writeFile(t, filepath.Join(dir, "crlf.md"), "Line one.\r\n\r\nLine two.\r\n")
+	writeFile(t, filepath.Join(dir, "top.json"), `{"title":"Fix the guard","body":"Body text.","state":"open"}`)
+	writeFile(t, filepath.Join(dir, "review.json"), `{"event":"COMMENT","comments":[{"path":"a.go","body":"Body text."}]}`)
+	writeFile(t, filepath.Join(dir, "bad.json"), "Body text.")
 	shown := chatTranscript(t, "Repository: o/r\nTitle: Fix the guard\n\n```markdown\nBody text.\n```\n\n```\nLine one.\n\nLine two.\n```")
 	unshownChat := chatTranscript(t, "I drafted the issue and will file it now.")
 	decide := func(t *testing.T, event, command, transcript string) (code int, stdout, stderr string) {
@@ -1013,6 +1018,12 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`gh release edit v1 --repo o/r --notes-file body.md`,
 		`gh repo edit o/r -d "Fix the guard"`,
 		`gh gist create -d "Fix the guard" body.md`,
+		`gh api repos/o/r/issues/1/comments -f body="Body text."`,
+		`gh api repos/o/r/releases -f tag_name=v1 -f body="Body text."`,
+		`gh api https://api.github.com/repos/o/r/issues/1/comments -F body=@body.md`,
+		`gh api repos/o/r/pulls/2/reviews -f event=COMMENT -f "comments[][path]=a.go" -f "comments[][body]=Body text."`,
+		`gh api -X PATCH repos/o/r/issues/1 --input top.json`,
+		`gh api repos/o/r/pulls/2/reviews --input review.json`,
 	} {
 		t.Run(command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, unshownChat)
@@ -1026,6 +1037,10 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	t.Run("deny message", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F body.md`, chatTranscript(t, "Title: Fix the guard"))
 		assertGolden(t, "guard-draft-unshown", denyReason(t, stdout))
+	})
+	t.Run("deny message for gh api", func(t *testing.T) {
+		_, stdout, _ := decide(t, "PreToolUse", `gh api repos/o/r/pulls/2/reviews -f "comments[][body]=Body text." --input top.json`, unshownChat)
+		assertGolden(t, "guard-draft-unshown-api", denyReason(t, stdout))
 	})
 	t.Run("title missing", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix it" -F body.md`, shown)
@@ -1045,6 +1060,10 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		{"Bash", `bot-sessions issue create --repo o/r --title "Fix the guard" --body-file "$F"`},
 		{"PowerShell", `gh issue comment 1 --repo o/r --body $env:BODY`},
 		{"Bash", "cat body.md | gh issue comment 1 --repo o/r -F -"},
+		{"Bash", `gh api repos/o/r/issues/1/comments -f "body=$B"`},
+		{"Bash", `gh api repos/o/r/issues/1/comments -F body=@nope.md`},
+		{"Bash", `gh api -X PATCH repos/o/r/issues/1 --input nope.json`},
+		{"Bash", `gh api -X PATCH repos/o/r/issues/1 --input bad.json`},
 	} {
 		t.Run("unread "+tc.command, func(t *testing.T) {
 			chat := chatTranscript(t, "Fix the guard\n$B\n$(cat t.txt)\n$env:BODY\nBody text.")
@@ -1111,6 +1130,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		"gh secret set X --repo o/r -b v",
 		"gh workflow run w --repo o/r -F a=b",
 		"gh issue develop 1 --repo o/r -b main",
+		"gh api -X PATCH repos/o/r/issues/1 -f state=closed",
 	} {
 		t.Run("without text "+command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, "")

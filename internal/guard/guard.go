@@ -3,10 +3,12 @@ package guard
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1067,7 +1069,7 @@ func isReadOnly(args []string, changed func() bool) bool {
 		if method != "" {
 			return strings.EqualFold(method, "GET")
 		}
-		return len(fields) == 0 && input == ""
+		return len(fields) == 0 && input.value == ""
 	}
 	for _, r := range readOnly {
 		if len(args) >= len(r) && slices.Equal(args[:len(r)], r) {
@@ -1204,45 +1206,104 @@ func stringEnd(doc string) int {
 
 var graphqlName = regexp.MustCompile(`[_A-Za-z][_0-9A-Za-z]*`)
 
-// apiField is one -f, -F, --field or --raw-field value. typed is set for
-// -F and --field, which read @file values from a file.
+// apiField is one -f, -F, --field or --raw-field value, or the --input
+// file. typed is set for -F and --field, which read @file values from a
+// file. word is the index in args of the word that holds the value.
 type apiField struct {
 	value string
 	typed bool
+	word  int
 }
 
-// apiFlags reads gh api's method, its fields and its --input file.
-func apiFlags(args []string) (method string, fields []apiField, input string) {
+// apiFlags reads gh api's method, its fields and its --input file. input's
+// value is "" without --input.
+func apiFlags(args []string) (method string, fields []apiField, input apiField) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		next := func() string {
+		next := func() (string, int) {
 			if i+1 < len(args) {
 				i++
-				return args[i]
+				return args[i], i
 			}
-			return ""
+			return "", i
 		}
 		switch {
 		case a == "-X" || a == "--method":
-			method = next()
+			method, _ = next()
 		case strings.HasPrefix(a, "--method="):
 			method = strings.TrimPrefix(a, "--method=")
 		case strings.HasPrefix(a, "-X"):
 			method = a[2:]
 		case a == "-f" || a == "-F" || a == "--field" || a == "--raw-field":
-			fields = append(fields, apiField{next(), a == "-F" || a == "--field"})
+			v, at := next()
+			fields = append(fields, apiField{value: v, typed: a == "-F" || a == "--field", word: at})
 		case strings.HasPrefix(a, "--field=") || strings.HasPrefix(a, "--raw-field="):
 			name, v, _ := strings.Cut(a, "=")
-			fields = append(fields, apiField{v, name == "--field"})
+			fields = append(fields, apiField{value: v, typed: name == "--field", word: i})
 		case (strings.HasPrefix(a, "-f") || strings.HasPrefix(a, "-F")) && len(a) > 2:
-			fields = append(fields, apiField{a[2:], a[1] == 'F'})
+			// pflag reads -fVALUE and -f=VALUE alike.
+			fields = append(fields, apiField{value: strings.TrimPrefix(a[2:], "="), typed: a[1] == 'F', word: i})
 		case a == "--input":
-			input = next()
+			v, at := next()
+			input = apiField{value: v, word: at}
 		case strings.HasPrefix(a, "--input="):
-			input = strings.TrimPrefix(a, "--input=")
+			input = apiField{value: strings.TrimPrefix(a, "--input="), word: i}
 		}
 	}
 	return method, fields, input
+}
+
+// textNames lists the gh api field and JSON key names whose values GitHub
+// stores as prose, in lower case without underscores.
+var textNames = []string{"title", "body", "message", "description", "notes", "subject", "committitle", "commitmessage", "commitheadline", "commitbody"}
+
+// isTextName reports whether a gh api field or JSON key names free text. A
+// nested key counts by its last segment, so comments[][body] counts as body.
+func isTextName(key string) bool {
+	if i := strings.LastIndex(key, "["); i >= 0 {
+		key = strings.TrimSuffix(key[i+1:], "]")
+	}
+	return slices.Contains(textNames, strings.ReplaceAll(strings.ToLower(key), "_", ""))
+}
+
+// inputTexts finds the free text in a gh api --input file's text. known is
+// false when guard can't read the file, and then the file counts as one
+// text that guard can't read. Text that isn't JSON counts the same way.
+func inputTexts(text string, known bool) []draftText {
+	unread := []draftText{{label: "input"}}
+	if !known {
+		return unread
+	}
+	var v any
+	if json.Unmarshal([]byte(text), &v) != nil {
+		return unread
+	}
+	return jsonTexts(v, "")
+}
+
+// jsonTexts finds each string under a free-text key in v, labeled with its
+// path below input, such as input comments[0].body.
+func jsonTexts(v any, path string) []draftText {
+	var texts []draftText
+	switch v := v.(type) {
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			p := k
+			if path != "" {
+				p = path + "." + k
+			}
+			if s, ok := v[k].(string); ok && isTextName(k) {
+				texts = append(texts, draftText{label: "input " + p, text: s, known: true})
+				continue
+			}
+			texts = append(texts, jsonTexts(v[k], p)...)
+		}
+	case []any:
+		for i, e := range v {
+			texts = append(texts, jsonTexts(e, fmt.Sprintf("%s[%d]", path, i))...)
+		}
+	}
+	return texts
 }
 
 // flagValues returns each named flag's values, in the --flag value,
@@ -1336,16 +1397,26 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 		}
 		add("Method", strings.ToUpper(method))
 		add("Endpoint", positionals(args[1:], apiBoolFlags...)...)
+		// at is the index in c.words of args[1], where apiFlags counts from.
+		at := len(c.words) - len(args) + 1
 		for _, f := range fields {
 			k, v, _ := strings.Cut(f.value, "=")
+			known := !c.expands[at+f.word]
 			if file, ok := strings.CutPrefix(v, "@"); ok && f.typed {
-				addText("Field "+k+" (from "+file+")", g.fileText(c, file, dir))
-				continue
+				text, read := g.fileBody(c, file, dir)
+				addText("Field "+k+" (from "+file+")", text)
+				v, known = text, known && read
+			} else {
+				add("Field "+k, v)
 			}
-			add("Field "+k, v)
+			if isTextName(k) {
+				texts = append(texts, draftText{label: "field " + k, text: v, known: known})
+			}
 		}
-		if input != "" {
-			addText("Input ("+input+")", g.fileText(c, input, dir))
+		if input.value != "" {
+			text, read := g.fileBody(c, input.value, dir)
+			addText("Input ("+input.value+")", text)
+			texts = append(texts, inputTexts(text, read && !c.expands[at+input.word])...)
 		}
 	case sub == "label create" || sub == "label edit":
 		add("Name", positionals(rest, "--force", "-f")...)
@@ -1856,14 +1927,8 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	return p.String()
 }
 
-// fileText is the text gh reads from file, or a line that says why the
-// prompt can't show it.
-func (g *lineGuard) fileText(c shellCommand, file, dir string) string {
-	text, _ := g.fileBody(c, file, dir)
-	return text
-}
-
-// fileBody is fileText, and known reports whether guard read the text.
+// fileBody is the text gh reads from file, or a line that says why the
+// prompt can't show it. known reports whether guard read the text.
 func (g *lineGuard) fileBody(c shellCommand, file, dir string) (text string, known bool) {
 	if file == "-" {
 		if c.hasStdin {
