@@ -1,0 +1,7 @@
+Action: bot-sessions issue create
+Repository: o/r
+Title: a "b" c
+Body (from body.md):
+Line one.
+
+- item

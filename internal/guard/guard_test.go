@@ -19,10 +19,30 @@ import (
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 
 // TestMain runs the tests as a draft session, where guard asks before an
-// issue is filed. Tests of other sessions set ModeEnv themselves.
+// issue is filed, with pwsh 7.3 as the PowerShell tool's program. Tests of
+// other sessions set ModeEnv themselves, and stubPowerShell picks another
+// PowerShell.
 func TestMain(m *testing.M) {
 	os.Setenv(ModeEnv, "draft")
+	findPwsh = func() bool { return true }
+	psArgumentPassing = func(string) (string, error) { return "Standard\n", nil }
 	os.Exit(m.Run())
+}
+
+// stubPowerShell makes the PowerShell tool run pwsh when pwsh is set, and
+// Windows PowerShell otherwise. pwsh prints out for
+// $PSNativeCommandArgumentPassing, or fails with err.
+func stubPowerShell(t *testing.T, pwsh bool, out string, err error) {
+	t.Helper()
+	oldFind, oldPassing := findPwsh, psArgumentPassing
+	t.Cleanup(func() { findPwsh, psArgumentPassing = oldFind, oldPassing })
+	findPwsh = func() bool { return pwsh }
+	psArgumentPassing = func(exe string) (string, error) {
+		if exe != "pwsh" {
+			t.Errorf("guard asked %s for $PSNativeCommandArgumentPassing", exe)
+		}
+		return out, err
+	}
 }
 
 // testdataDir is absolute because tests change the working directory.
@@ -252,6 +272,58 @@ func denyReason(t *testing.T, stdout string) string {
 	return h.PermissionDecisionReason
 }
 
+func TestSplitsQuotes(t *testing.T) {
+	for _, tc := range []struct {
+		name, psExe, out string
+		err              error
+		want             bool
+	}{
+		{"POSIX shell", "", "", nil, false},
+		{"Windows PowerShell", "powershell", "", nil, true},
+		{"Standard", "pwsh", "Standard\r\n", nil, false},
+		{"Windows", "pwsh", "Windows\n", nil, false},
+		{"profile output first", "pwsh", "Loading profile\nStandard\n", nil, false},
+		{"Legacy", "pwsh", "Legacy\n", nil, true},
+		{"before 7.3", "pwsh", "", nil, true},
+		{"error", "pwsh", "Standard\n", errors.New("exit status 1"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubPowerShell(t, true, tc.out, tc.err)
+			if got := splitsQuotes(tc.psExe); got != tc.want {
+				t.Errorf("splitsQuotes(%q) with output %q = %v, want %v", tc.psExe, tc.out, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGuardQuotePrompts(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "body.md"), "Line one.\n\n- item\n")
+	ghQuote := `gh issue comment 4 --repo o/r --body 'x" --repo other/r "y'`
+	issueQuote := `bot-sessions issue create --repo o/r --title 'a "b" c' --body-file body.md`
+	for _, tc := range []struct {
+		name, tool, command string
+		pwsh                bool
+	}{
+		{"gh-quote-ps51", "PowerShell", ghQuote, false},
+		{"gh-quote-ps73", "PowerShell", ghQuote, true},
+		{"bot-sessions-issue-quote-ps51", "PowerShell", issueQuote, false},
+		{"bot-sessions-issue-quote-ps73", "PowerShell", issueQuote, true},
+		{"gh-quote-legacy-in-line", "PowerShell", "$PSNativeCommandArgumentPassing = 'Legacy'; " + ghQuote, true},
+		{"gh-quote-inner-powershell", "Bash", `powershell -Command "gh issue close 4 --repo o/r --comment 'a\"b'"`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubPowerShell(t, tc.pwsh, "Standard\n", nil)
+			_, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, dir))
+			if stderr != "" {
+				t.Errorf("stderr = %q", stderr)
+			}
+			assertGolden(t, "guard-"+tc.name, askReason(t, stdout))
+		})
+	}
+}
+
 func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 	dir := t.TempDir()
 	for _, mode := range []string{"", "plan", "build"} {
@@ -369,6 +441,10 @@ func TestGuardPromptText(t *testing.T) {
 		{"bot-sessions-issue-bad-flags", "Bash", `bot-sessions issue create --title T --body-file body.md --parent x`, dir},
 		{"bot-sessions-issue-single-dash", "Bash", `bot-sessions issue create -title x --body-file body.md`, dir},
 		{"bot-sessions-issue-short-flags", "Bash", `bot-sessions issue create -R o/r -t "Fix the thing" -F body.md -l bug -l docs -B 84 -B a/b#12 -P 135`, dir},
+		{"gh-expanded-body", "Bash", `gh issue comment 4 --repo o/r --body $B`, dir},
+		{"gh-expanded-repo", "PowerShell", `gh issue close 4 --repo $R`, dir},
+		{"gh-expanded-gh-repo", "Bash", `GH_REPO=$R gh issue close 4`, dir},
+		{"gh-expanded-env", "Bash", `env $V gh issue close 4 --repo o/r`, dir},
 		{"several-writes", "Bash", `gh issue close 4 --repo o/r --comment "Done in #5." && gh api --method POST repos/o/r/issues/6/dependencies/blocked_by -F issue_id=123 && gh issue close 7 --repo o/r`, dir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

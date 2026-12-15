@@ -1,0 +1,6 @@
+Action: gh issue comment
+Warning: the shell expands some of the arguments, and guard shows them unexpanded, so the command may write something other than this prompt shows
+Repository: o/r
+Number: #4
+Body:
+$B
