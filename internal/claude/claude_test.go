@@ -176,7 +176,7 @@ func TestFirstPrompts(t *testing.T) {
 	}
 }
 
-func TestTurnText(t *testing.T) {
+func TestTurnTexts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	transcript := `{"type":"user","message":{"content":"plan 9"}}
 {"type":"assistant","message":{"content":[{"type":"text","text":"old draft"}]}}
@@ -193,11 +193,11 @@ not json
 	if err := os.WriteFile(path, []byte(transcript), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := TurnText(path); got != "Title: x\nBody: y" || err != nil {
-		t.Errorf("TurnText = %q, %v, want the last turn's text", got, err)
+	if got, err := TurnTexts(path); !slices.Equal(got, []string{"Title: x", "Body: y"}) || err != nil {
+		t.Errorf("TurnTexts = %q, %v, want the last turn's messages", got, err)
 	}
-	if _, err := TurnText(filepath.Join(t.TempDir(), "missing.jsonl")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("TurnText with a missing file returned error %v, want fs.ErrNotExist", err)
+	if _, err := TurnTexts(filepath.Join(t.TempDir(), "missing.jsonl")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("TurnTexts with a missing file returned error %v, want fs.ErrNotExist", err)
 	}
 }
 
