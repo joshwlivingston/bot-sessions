@@ -30,6 +30,15 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	case "sleep":
 		time.Sleep(time.Minute)
+	case "spawn":
+		// Start a sleep helper, print its PID and exit, so the helper's
+		// parent has ended, as a Git Bash command's parent has.
+		child := helperCommand("sleep")
+		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(child.Process.Pid)
 	case "main":
 		// The test binary runs as bot-sessions, and as a Claude Code that
 		// sleeps when its first argument is sleep. A session puts
@@ -48,7 +57,8 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeClaude(os.Getenv("BOT_SESSIONS_HELPER"), os.Args[1:]))
 	case "claude-args":
 		// The arguments go to the file that BOT_SESSIONS_ARGS names, and
-		// the session's mode variable to that name plus .mode.
+		// the session's mode variable to that name plus .mode, and its
+		// worktree variable to that name plus .worktree.
 		data, _ := json.Marshal(os.Args[1:])
 		file := os.Getenv("BOT_SESSIONS_ARGS")
 		if err := os.WriteFile(file, data, 0o644); err != nil {
@@ -56,6 +66,10 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		if err := os.WriteFile(file+".mode", []byte(os.Getenv(modeEnv)), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := os.WriteFile(file+".worktree", []byte(os.Getenv(worktreeEnv)), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
