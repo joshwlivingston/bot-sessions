@@ -47,6 +47,10 @@ func runContinue(all bool, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions continue: name at least one issue or pull request number, or use --all\n%s\n", continueUsage)
 		return 2
 	}
+	args, code, ok := expandRanges("continue", continueUsage, "issue", args, rangeIssues, stdout, stderr)
+	if !ok {
+		return code
+	}
 	var numbers []int
 	for _, a := range args {
 		n, err := strconv.Atoi(a)

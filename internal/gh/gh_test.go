@@ -316,3 +316,58 @@ func TestParseClosingIssues(t *testing.T) {
 		t.Errorf("missing repository: err = %v", err)
 	}
 }
+
+func TestParseIssueNumbers(t *testing.T) {
+	page := func(more bool, numbers ...int) []byte {
+		var nodes []string
+		for _, n := range numbers {
+			nodes = append(nodes, fmt.Sprintf(`{"number":%d}`, n))
+		}
+		return []byte(fmt.Sprintf(`{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":%v,"endCursor":"c1"},"nodes":[%s]}}}}`, more, strings.Join(nodes, ",")))
+	}
+	for _, tc := range []struct {
+		name string
+		out  []byte
+		want []int
+		next string
+	}{
+		{"inside and outside", page(true, 12, 9, 6, 5, 3), []int{9, 6, 5}, "c1"},
+		{"every number above last", page(true, 12, 11), nil, "c1"},
+		{"every number below first", page(true, 4, 3), nil, ""},
+		{"last page", page(false, 5, 4), []int{5}, ""},
+		{"empty page", page(false), nil, ""},
+	} {
+		got, next, err := parseIssueNumbers(tc.out, 5, 10)
+		if err != nil || !slices.Equal(got, tc.want) || next != tc.next {
+			t.Errorf("%s: parseIssueNumbers = %v, %q, %v; want %v, %q", tc.name, got, next, err, tc.want, tc.next)
+		}
+	}
+	if _, _, err := parseIssueNumbers([]byte(`{"data":{"repository":null}}`), 5, 10); err == nil || err.Error() != "the gh api graphql output names no repository" {
+		t.Errorf("missing repository: err = %v", err)
+	}
+}
+
+func TestIssueNumbers(t *testing.T) {
+	old := GraphQL
+	t.Cleanup(func() { GraphQL = old })
+	pages := map[string]string{
+		"":   `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[{"number":12},{"number":9},{"number":7}]}}}}`,
+		"c1": `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":true,"endCursor":"c2"},"nodes":[{"number":6},{"number":3}]}}}}`,
+		"c2": `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":true,"endCursor":"c3"},"nodes":[{"number":2},{"number":1}]}}}}`,
+	}
+	var cursors []string
+	GraphQL = func(_ context.Context, _, _, _ string, vars map[string]string) ([]byte, error) {
+		cursors = append(cursors, vars["cursor"])
+		return []byte(pages[vars["cursor"]]), nil
+	}
+	got, err := IssueNumbers(context.Background(), "", "", 5, 10)
+	if err != nil || !slices.Equal(got, []int{6, 7, 9}) || !slices.Equal(cursors, []string{"", "c1", "c2"}) {
+		t.Errorf("IssueNumbers = %v, %v after cursors %q; want [6 7 9] after \"\", \"c1\", \"c2\"", got, err, cursors)
+	}
+	GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
+		return nil, errors.New("HTTP 401")
+	}
+	if _, err := IssueNumbers(context.Background(), "", "", 5, 10); err == nil || err.Error() != "HTTP 401" {
+		t.Errorf("IssueNumbers after a failed call: err = %v", err)
+	}
+}

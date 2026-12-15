@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -474,4 +475,86 @@ func parseClosingIssues(out []byte) (string, []ClosedIssue, error) {
 		}
 	}
 	return repoURL, issues, nil
+}
+
+const issueNumbersQuery = `query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    issues(states: [OPEN, CLOSED], first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number }
+    }
+  }
+}`
+
+// IssueNumbers lists, sorted, the numbers of repo's issues, open and closed,
+// from first to last. Pull requests share the issues' number sequence, so a
+// number in between can name a pull request or nothing. Issues come newest
+// first, because a range usually names recent issues. The pages stop at the
+// first page whose every number is below first, which relies on numbers
+// rising with creation time. An issue transferred from another repository
+// can break that order.
+func IssueNumbers(ctx context.Context, host, repo string, first, last int) ([]int, error) {
+	var numbers []int
+	cursor := ""
+	for {
+		var vars map[string]string
+		if cursor != "" {
+			vars = map[string]string{"cursor": cursor}
+		}
+		out, err := GraphQL(ctx, host, repo, issueNumbersQuery, vars)
+		if err != nil {
+			return nil, err
+		}
+		page, next, err := parseIssueNumbers(out, first, last)
+		if err != nil {
+			return nil, err
+		}
+		numbers = append(numbers, page...)
+		if next == "" {
+			slices.Sort(numbers)
+			return numbers, nil
+		}
+		cursor = next
+	}
+}
+
+// parseIssueNumbers reads one page of issueNumbersQuery. It returns the
+// page's numbers from first to last, and the cursor of the next page, which
+// is empty when the pages stop.
+func parseIssueNumbers(out []byte, first, last int) (numbers []int, next string, err error) {
+	var resp struct {
+		Data struct {
+			Repository *struct {
+				Issues struct {
+					PageInfo struct {
+						HasNextPage bool   `json:"hasNextPage"`
+						EndCursor   string `json:"endCursor"`
+					} `json:"pageInfo"`
+					Nodes []struct {
+						Number int `json:"number"`
+					} `json:"nodes"`
+				} `json:"issues"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, "", fmt.Errorf("reading the gh api graphql output: %v", err)
+	}
+	if resp.Data.Repository == nil {
+		return nil, "", errors.New("the gh api graphql output names no repository")
+	}
+	issues := resp.Data.Repository.Issues
+	belowFirst := len(issues.Nodes) > 0
+	for _, n := range issues.Nodes {
+		if first <= n.Number && n.Number <= last {
+			numbers = append(numbers, n.Number)
+		}
+		if n.Number >= first {
+			belowFirst = false
+		}
+	}
+	if !issues.PageInfo.HasNextPage || belowFirst {
+		return numbers, "", nil
+	}
+	return numbers, issues.PageInfo.EndCursor, nil
 }

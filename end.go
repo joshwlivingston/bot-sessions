@@ -31,14 +31,17 @@ const endInsideHelp = "Run inside a named session, end waits for the session's t
 const endUsage = "usage: " + endSynopsis + "\n" + numbersHelp
 
 // numbersHelp explains the numbers that plan, end and restart accept.
-const numbersHelp = "Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes."
+const numbersHelp = "Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes. " + rangeHelp
+
+// rangeHelp explains the range that each command accepts in place of N.
+const rangeHelp = "A range FIRST:LAST, such as 395:400, names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts, when stdin is a terminal."
 
 // runEnd closes sessions on request. Claude Code records nothing when a
 // session is archived, so after an archive you run end.
 func runEnd(args []string, stdout, stderr io.Writer) int {
-	numbers, ok := parseNumberArgs("end", endUsage, args, stderr)
+	numbers, code, ok := parseNumberArgs("end", endUsage, args, stdout, stderr)
 	if !ok {
-		return 2
+		return code
 	}
 	if !preflight("end", stderr) {
 		return 1
@@ -85,23 +88,26 @@ func runEnd(args []string, stdout, stderr io.Writer) int {
 }
 
 // parseNumberArgs reads the issue and pull request numbers that the named
-// command takes. It prints the problem and returns false when args names none
-// or holds a word that isn't a number.
-func parseNumberArgs(name, usage string, args []string, stderr io.Writer) ([]int, bool) {
+// command takes. When ok is false, it has printed the problem, and the
+// command returns code.
+func parseNumberArgs(name, usage string, args []string, stdout, stderr io.Writer) (numbers []int, code int, ok bool) {
 	if len(args) == 0 {
 		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue or pull request number\n%s\n", name, usage)
-		return nil, false
+		return nil, 2, false
 	}
-	var numbers []int
+	args, code, ok = expandRanges(name, usage, "issue", args, rangeIssues, stdout, stderr)
+	if !ok {
+		return nil, code, false
+	}
 	for _, a := range args {
 		n, err := strconv.Atoi(a)
 		if err != nil || n < 1 {
 			fmt.Fprintf(stderr, "bot-sessions %s: %q is not an issue or pull request number\n", name, a)
-			return nil, false
+			return nil, 2, false
 		}
 		numbers = append(numbers, n)
 	}
-	return numbers, true
+	return numbers, 0, true
 }
 
 // endRemote is the main worktree and its upstream remote, which the pull

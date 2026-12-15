@@ -47,9 +47,9 @@ func runRestart(mode, reason string, fresh bool, args []string, stdout, stderr i
 		fmt.Fprintf(stderr, "bot-sessions restart: --fresh needs --mode plan\n%s\n", restartUsage)
 		return 2
 	}
-	numbers, ok := parseNumberArgs("restart", restartUsage, args, stderr)
+	numbers, code, ok := parseNumberArgs("restart", restartUsage, args, stdout, stderr)
 	if !ok {
-		return 2
+		return code
 	}
 	if !preflight("restart", stderr) {
 		return 1

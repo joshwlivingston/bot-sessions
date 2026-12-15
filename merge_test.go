@@ -224,6 +224,21 @@ func TestMergeBranchReviewLookupFails(t *testing.T) {
 	}
 }
 
+func TestMergeRejectsRange(t *testing.T) {
+	merged := setMerge(t, nil)
+	for args, want := range map[string]string{
+		"400:395": "bot-sessions merge: \"400:395\" is a range whose FIRST is greater than its LAST\n" + mergeUsage + "\n",
+		"395:":    "bot-sessions merge: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + mergeUsage + "\n",
+	} {
+		if code, _, stderr := runMergeCode("12", args); code != 2 || stderr != want {
+			t.Errorf("merge 12 %s: exit code = %d, stderr = %q, want 2 and %q", args, code, stderr, want)
+		}
+	}
+	if len(*merged) != 0 {
+		t.Errorf("merged = %v, want none", *merged)
+	}
+}
+
 func TestMergeRejectsWord(t *testing.T) {
 	merged := setMerge(t, nil)
 	code, _, stderr := runMergeCode("12", "x")

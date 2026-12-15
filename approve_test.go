@@ -132,6 +132,8 @@ func TestApproveRejectsArguments(t *testing.T) {
 		"--all 14": "bot-sessions approve: --all can't be used with numbers\n",
 		"abc":      "bot-sessions approve: \"abc\" is not an issue number\n",
 		"0":        "bot-sessions approve: \"0\" is not an issue number\n",
+		"400:395":  "bot-sessions approve: \"400:395\" is a range whose FIRST is greater than its LAST\nusage: bot-sessions approve (--all | N...)\n",
+		"395:":     "bot-sessions approve: \"395:\" is not a range FIRST:LAST of two positive issue numbers\nusage: bot-sessions approve (--all | N...)\n",
 		"--mode x": "bot-sessions approve: unknown flag: --mode\nUsage:\n",
 	} {
 		code, _, stderr := runApproveCode(strings.Fields(args)...)

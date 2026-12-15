@@ -41,7 +41,7 @@ var askOptIn = offerOptIn
 
 const startSummary = "run the next workflow step for each issue"
 
-const startHelp = `Each N is an issue number, or a draft session's label, such as draft-1. For each issue, start uses the first rule that matches:
+const startHelp = `Each N is an issue number, or a draft session's label, such as draft-1. ` + rangeHelp + ` For each issue, start uses the first rule that matches:
 
   1. The issue is closed and has recorded sessions: start runs bot-sessions end N.
   2. The issue is closed: start prints that the issue is done.
@@ -90,6 +90,10 @@ func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
 		return usage("--all can't be used with numbers")
 	case !opts.all && len(args) == 0:
 		return usage("name at least one issue number or draft label, or use --all")
+	}
+	args, code, ok := expandRanges("start", startUsage, "issue", args, rangeIssues, stdout, stderr)
+	if !ok {
+		return code
 	}
 	var numbers []int
 	var labels []string

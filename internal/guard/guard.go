@@ -20,6 +20,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/pflag"
 )
@@ -1492,16 +1493,26 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 	p.add("Repository", repo)
 	var arguments []string
 	for _, a := range args {
-		if isDigits(a) {
-			a = "#" + a
-		}
-		arguments = append(arguments, a)
+		arguments = append(arguments, issueRef(a))
 	}
 	if len(arguments) == 0 {
 		arguments = append(arguments, "none")
 	}
 	p.add("Arguments", strings.Join(arguments, ", "))
 	return p.String()
+}
+
+// issueRef shows an issue number as #N, and a range FIRST:LAST by its ends.
+// guard can't tell which numbers inside a range name issues without asking
+// GitHub. A malformed range shows as written, because the command rejects it.
+func issueRef(arg string) string {
+	if isDigits(arg) {
+		return "#" + arg
+	}
+	if r, isRange, err := issuerange.Parse(arg); isRange && err == nil {
+		return fmt.Sprintf("issues #%d to #%d", r.First, r.Last)
+	}
+	return arg
 }
 
 // restartPrompt describes bot-sessions restart: the folder, each number,
@@ -1535,10 +1546,7 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	}
 	var numbers []string
 	for _, a := range flags.Args() {
-		if isDigits(a) {
-			a = "#" + a
-		}
-		numbers = append(numbers, a)
+		numbers = append(numbers, issueRef(a))
 	}
 	p.add("Numbers", strings.Join(numbers, ", "))
 	if *mode == "" {

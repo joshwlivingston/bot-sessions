@@ -28,12 +28,12 @@ const mergeSynopsis = "bot-sessions merge N..."
 const mergeUsage = "usage: " + mergeSynopsis + "\n" + mergeNumbersHelp
 
 // mergeNumbersHelp explains the numbers that merge accepts.
-const mergeNumbersHelp = "Each N is an issue number or a pull request number. An issue number names the open pull request in this repository that closes the issue."
+const mergeNumbersHelp = "Each N is an issue number or a pull request number. An issue number names the open pull request in this repository that closes the issue. " + rangeHelp
 
 func runMerge(args []string, stdout, stderr io.Writer) int {
-	numbers, ok := parseNumberArgs("merge", mergeUsage, args, stderr)
+	numbers, code, ok := parseNumberArgs("merge", mergeUsage, args, stdout, stderr)
 	if !ok {
-		return 2
+		return code
 	}
 	if !preflight("merge", stderr) {
 		return 1
