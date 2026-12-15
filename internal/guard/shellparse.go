@@ -63,8 +63,8 @@ var errUnterminated = errors.New("unterminated quote, substitution or here-docum
 
 // splitCommands returns every simple command in a Bash or PowerShell command
 // line, in source order. It reads quoting, escapes, substitutions and
-// here-documents well enough to find each command's words. It expands no
-// variables.
+// here-documents well enough to find each command's words. It leaves
+// variables unexpanded.
 func splitCommands(line string, powershell bool) (shellLine, error) {
 	p := &shellParser{src: []rune(line), ps: powershell, parents: []int{-1}}
 	if _, err := p.parseList(0); err != nil {
@@ -142,8 +142,8 @@ func (p *shellParser) skipBlanks() {
 	}
 }
 
-// parseList reads commands until stop, or the end of the input when stop is
-// 0, and returns the indexes of the commands at its own level.
+// parseList reads commands until stop, or until the input ends when stop is
+// 0, and returns the indexes of its own level's commands.
 func (p *shellParser) parseList(stop rune) ([]int, error) {
 	var top []int
 	pipeFrom := -1
@@ -274,7 +274,7 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 			p.expanded = true
 		}
 		if p.pos == wordStart {
-			// A character no rule consumes, such as a stray ).
+			// A character that every rule leaves unconsumed, such as a stray ).
 			p.pos++
 			continue
 		}
@@ -343,7 +343,7 @@ func (p *shellParser) parseRedirect(idx int) error {
 	return err
 }
 
-// readHeredocs reads the bodies of the here-documents opened on the line
+// readHeredocs reads the body of each here-document opened on the line
 // that just ended.
 func (p *shellParser) readHeredocs() error {
 	for _, h := range p.pending {
@@ -608,7 +608,7 @@ func (p *shellParser) backtick() (string, error) {
 	}
 }
 
-// psEscape is the character that a PowerShell backtick escape stands for.
+// psEscape returns the character that a PowerShell backtick escape means.
 func psEscape(r rune) rune {
 	switch r {
 	case '0':

@@ -111,14 +111,14 @@ func review(n int, stdout io.Writer) error {
 
 // reviewTarget resolves n to the session's issue, the first one that n
 // names, and the open pull request that closes it. pr is 0 when the issue
-// has no open pull request.
+// lacks an open pull request.
 func reviewTarget(root, remote string, n int, stdout io.Writer) (issue, pr int, err error) {
 	issues, err := expandPRs(root, remote, []int{n}, []int{n}, stdout)
 	if err != nil {
 		return 0, 0, err
 	}
 	if len(issues) == 0 {
-		// expandPRs said why.
+		// expandPRs has printed each pull request that lacks a closing issue.
 		return 0, 0, errors.New("found no issue to review")
 	}
 	issue = issues[0]

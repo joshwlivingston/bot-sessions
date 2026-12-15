@@ -55,7 +55,7 @@ func newIssueDraftCmd() *cobra.Command {
 }
 
 // runIssueDraft reads the message before it opens anything, so a bad
-// argument leaves no worktree.
+// argument fails before any worktree exists.
 func runIssueDraft(file string, args []string, stdout, stderr io.Writer) int {
 	fail := func(msg string) int {
 		fmt.Fprintf(stderr, "bot-sessions issue draft: %s\n%s\n", msg, issueDraftUsage)
@@ -146,9 +146,9 @@ func draft(message string, stdout io.Writer) error {
 	return launch(root, self, base, []session{s}, stdout)
 }
 
-// reserveDraft writes prompt to the prompt file of the lowest free draft-n
-// in the prompts folder, and returns n. A number is free when its worktree
-// folder and prompt file are missing and it has no record. The file is
+// reserveDraft writes prompt to the lowest free draft-n's prompt file in
+// the prompts folder, and returns n. A number is free when its worktree
+// folder and prompt file are missing and it lacks a record. The file is
 // created only when missing, so two drafts at once get different numbers,
 // and a prompt kept from a failed start stays as it is.
 func reserveDraft(root, prompts string, records []sessionRecord, prompt string) (int, error) {
@@ -191,7 +191,7 @@ func newIssueCreateCmd() *cobra.Command {
 		Short:       "file an issue with its labels, blockers and parent",
 		Annotations: toolsAnnotation("gh"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Guard runs the same checks, so the prompt shows what the
+			// Guard also runs Validate, so the prompt shows what the
 			// command files.
 			if err := issueflags.Validate(&req, args); err != nil {
 				return err

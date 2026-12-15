@@ -133,7 +133,7 @@ func runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int 
 	return 0
 }
 
-// missingIssues lists the numbers that are not open issues in items.
+// missingIssues lists the numbers missing from the open issues in items.
 func missingIssues(items []*item, numbers []int) []int {
 	open := map[int]bool{}
 	for _, it := range items {
@@ -148,8 +148,8 @@ func missingIssues(items []*item, numbers []int) []int {
 	return missing
 }
 
-// reportMissing prints a line for each number that is not an open issue,
-// and reports whether every number is one.
+// reportMissing prints a line for each number missing from the open issues,
+// and reports whether every number is an open issue.
 func reportMissing(stderr io.Writer, items []*item, numbers []int) bool {
 	missing := missingIssues(items, numbers)
 	for _, n := range missing {
@@ -158,7 +158,7 @@ func reportMissing(stderr io.Writer, items []*item, numbers []int) bool {
 	return len(missing) == 0
 }
 
-// clearScreen moves the cursor home and clears to the end of the screen.
+// clearScreen moves the cursor home and clears to the screen's end.
 // Clearing the whole screen with 2J pushes the old frame into the scrollback
 // on some terminals.
 const clearScreen = "\x1b[H\x1b[J"
@@ -195,7 +195,7 @@ var watchKeys = func() (<-chan keys.Key, func()) {
 }
 
 // screen draws the watch's frames and spinner. On the alternate screen with a
-// known height, it shows the window of the frame that starts at row top, and
+// known height, it shows a window into the frame, starting at row top, and
 // the spinner on the last row. A line wider than the terminal fills several
 // rows. Otherwise each frame is written whole, and the
 // spinner follows it. A mutex orders the key goroutine's redraws with the
@@ -218,7 +218,8 @@ type screen struct {
 	spinning string
 }
 
-// enter switches to the alternate screen.
+// enter switches to the alternate screen, and turns on alternate scroll
+// mode when s.wheel is set.
 func (s *screen) enter() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -743,7 +744,7 @@ func groups(items []*item) []group {
 }
 
 // noOpenIssues tells the reader that an empty view comes from an empty
-// repository and not from a failed run.
+// repository rather than from a failed run.
 const noOpenIssues = "This repository has no open issues."
 
 // statusFilter holds the --search, --label, --blocked-by, --unblocked-by,
@@ -891,8 +892,8 @@ func filtered(items []*item, f statusFilter) []*item {
 
 // chainNumbers lists the numbers and every open issue they wait on, at every
 // level: each issue in a blocker note and each open sub-issue of a parent.
-// A blocker in another repository stays out, because its blockers are
-// unknown here.
+// A blocker in another repository stays out, because status reads
+// blockers only from this repository.
 func chainNumbers(numbers []int, byNum map[int]*item) []int {
 	seen := map[int]bool{}
 	var chain []int
@@ -950,7 +951,7 @@ func emptyView(gs []group) bool {
 }
 
 // readyNow lists the issues that the view shows under "Ready now", by
-// number. Parent headings stay out, because a parent gets no session.
+// number. Parent headings stay out, because a parent never gets a session.
 func readyNow(items []*item) []int {
 	var issues []int
 	for _, g := range groups(items) {
@@ -1034,7 +1035,7 @@ func (e entry) number() string {
 	return "#" + strconv.Itoa(e.Number)
 }
 
-// termWidth returns the width of the terminal that w writes to, or 0 when w
+// termWidth returns the width of w's terminal, or 0 when w
 // isn't a terminal. Tests replace it.
 var termWidth = func(w io.Writer) int {
 	if f, ok := w.(*os.File); ok {
@@ -1044,7 +1045,7 @@ var termWidth = func(w io.Writer) int {
 	return 0
 }
 
-// termHeight returns the height of the terminal that w writes to, or 0 when
+// termHeight returns the height of w's terminal, or 0 when
 // w isn't a terminal. Tests replace it.
 var termHeight = func(w io.Writer) int {
 	if f, ok := w.(*os.File); ok {

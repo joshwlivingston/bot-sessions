@@ -21,8 +21,8 @@ import (
 // tool is a program bot-sessions runs but doesn't ship.
 type tool struct {
 	name string
-	// versionArgs are the arguments of the version command that the tool's
-	// adapter runs, as messages show them. Without them, doctor runs
+	// versionArgs are the arguments that the tool's adapter passes to its
+	// version command, as messages show them. Without them, doctor runs
 	// nothing.
 	versionArgs []string
 	// fix maps an operating system to the command that installs the tool.
@@ -32,7 +32,7 @@ type tool struct {
 	// any version passes.
 	minVersion string
 	// update maps an operating system to the command or page that updates
-	// the tool, in the same form as fix.
+	// the tool, in fix's form.
 	update map[string]string
 	// system limits the tool to one operating system, or to every other
 	// operating system when it starts with !.
@@ -277,7 +277,7 @@ func preflight(name string, stderr io.Writer) bool {
 	return ok
 }
 
-// ghStatus uses gh auth token because it needs no network. The token is
+// ghStatus uses gh auth token because it works offline. The token is
 // never printed.
 func ghStatus() (string, problem) {
 	if err := ghAuth(); err != nil {
@@ -290,12 +290,12 @@ func ghStatus() (string, problem) {
 // repository there is nothing to review, and the command reports that
 // itself.
 func roborevStatus() (string, problem) {
-	// The git line already gives the fix.
+	// The git line already names the fix.
 	if _, err := lookPath("git"); err != nil {
 		return "repository not checked because git is not installed", problem{}
 	}
 	// Outside a work tree, as in a bare repository or a .git folder, there
-	// are no files to review.
+	// is nothing to review.
 	root, err := git.Root("")
 	if err != nil {
 		return "outside a Git repository", problem{}

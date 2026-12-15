@@ -50,7 +50,8 @@ type ChangeTimes struct {
 	} `json:"timelineItems"`
 }
 
-// Changed returns when the issue last changed.
+// Changed returns the latest of c's times, which is when the issue last
+// changed.
 func (c ChangeTimes) Changed() time.Time {
 	latest := c.UpdatedAt
 	later := func(t *time.Time) {

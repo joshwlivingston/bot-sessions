@@ -49,7 +49,7 @@ func Run(dir string, args ...string) error {
 	return nil
 }
 
-// Root is the top folder of the working tree that holds dir.
+// Root is the top folder of dir's working tree.
 func Root(dir string) (string, error) {
 	out, err := Output(dir, "rev-parse", "--show-toplevel")
 	if errors.Is(err, exec.ErrNotFound) {
@@ -61,7 +61,7 @@ func Root(dir string) (string, error) {
 	return out, nil
 }
 
-// CommonDir is the absolute path of the Git common directory for the
+// CommonDir is the absolute path to the Git common directory for the
 // repository that holds dir. Every worktree of the repository shares it.
 func CommonDir(dir string) (string, error) {
 	out, err := Output(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -109,7 +109,7 @@ func listWorktrees(dir string) ([]worktree, error) {
 	return parseWorktrees(out), nil
 }
 
-// WorktreePaths lists the worktrees of the repository that holds dir, the
+// WorktreePaths lists the worktrees in the repository that holds dir, the
 // main one first. The main one holds the plan files and the config. In a
 // bare repository, it is the linked worktree on the branch that the bare
 // HEAD names, and the bare folder leaves the list, since it lacks a working
@@ -248,13 +248,13 @@ func Dirty(dir string) (bool, error) {
 	return out != "", err
 }
 
-// Unpushed counts the commits in dir's HEAD that no remote branch holds.
+// Unpushed counts the commits in dir's HEAD that every remote branch lacks.
 func Unpushed(dir string) (int, error) {
 	out, err := Output(dir, "rev-list", "HEAD", "--not", "--remotes")
 	return len(strings.Fields(out)), err
 }
 
-// Remotes lists the remotes of the repository that holds dir.
+// Remotes lists the remotes in the repository that holds dir.
 func Remotes(dir string) ([]string, error) {
 	out, err := Output(dir, "remote")
 	return strings.Fields(out), err
@@ -267,7 +267,7 @@ type ConfigEntry struct {
 
 // ConfigMatches lists the config entries in dir whose keys match the
 // regular expression pattern, in git's order. git exits with an error when
-// no key matches.
+// the pattern matches nothing.
 func ConfigMatches(dir, pattern string) ([]ConfigEntry, error) {
 	out, err := Output(dir, "config", "--get-regexp", pattern)
 	var entries []ConfigEntry
@@ -303,7 +303,7 @@ func CheckRepo() error {
 	return err
 }
 
-// Subjects lists the subjects of the commits in logRange, newest first. The
+// Subjects lists each commit's subject in logRange, newest first. The
 // error names the command and quotes git's stderr.
 func Subjects(dir, logRange string) ([]string, error) {
 	cmd := Command(context.Background(), dir, "log", "--format=%s", logRange)

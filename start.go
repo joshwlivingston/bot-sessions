@@ -126,9 +126,9 @@ func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// startRoot returns the main worktree.
+// startRoot returns the main worktree. Plan files are gitignored, so they
+// live in the main worktree only.
 func startRoot() (string, error) {
-	// Plan files are gitignored, so they live in the main worktree only.
 	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return "", err
@@ -187,7 +187,8 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 	return err
 }
 
-// startNumbers starts the issues that the numbers name.
+// startNumbers starts the issues that the numbers name. A pull request's
+// number starts the issues that it closes.
 func startNumbers(numbers []int, mode string, stdout io.Writer) error {
 	root, err := startRoot()
 	if err != nil {
@@ -607,7 +608,7 @@ func sessionDir(root string, n int) string {
 	return filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+strconv.Itoa(n))
 }
 
-// claudeArgs starts Claude Code for session s.
+// claudeArgs is the command line that starts Claude Code for session s.
 func claudeArgs(s session) []string {
 	return claude.Args(s.name, s.prompt)
 }
@@ -647,7 +648,7 @@ func draftFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".draft.md"
 }
 
-// approvalFile records the hash of the draft that bot-sessions approve
+// approvalFile records a hash of the draft that bot-sessions approve
 // approved, relative to the main worktree.
 func approvalFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".approved"
@@ -698,7 +699,7 @@ func ensureIgnored(root, folder string, stdout io.Writer) error {
 // file stay as they are. A .gitignore already in folder stays as it is, and
 // when it leaves the folder's files unignored, ignoreFolder fails.
 func ignoreFolder(root, folder string) (string, error) {
-	// Git reports a tracked file as not ignored, so it checks a sample
+	// Git reports a tracked file as unignored, so it checks a sample
 	// file instead of the .gitignore itself.
 	sample := folder + "/x"
 	err := git.Command(context.Background(), root, "check-ignore", "-q", sample).Run()
@@ -726,7 +727,8 @@ func ignoreFolder(root, folder string) (string, error) {
 		err = cerr
 	}
 	if err != nil {
-		// A partial file would pass for the user's own on the next start.
+		// A partial file would pass for the maintainer's own on the next
+		// start.
 		os.Remove(abs)
 		return "", err
 	}

@@ -12,8 +12,8 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// Request is what bot-sessions issue create files. The guard reads the same
-// flags to show it in the permission prompt.
+// Request is what bot-sessions issue create files. The guard parses these
+// flags with Parse to show the request in the permission prompt.
 type Request struct {
 	Repo     string
 	Title    string

@@ -78,7 +78,8 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		}
 	}
 	// A review's processes work in the worktree until it finishes. Without
-	// such a program, the unsaved-work question comes before any wait.
+	// another process in the worktree, the unsaved-work question comes
+	// before any wait.
 	if exists && len(otherProcesses(rec)) > 0 {
 		if err := awaitReviews(root, rec.Worktree, stdout); err != nil {
 			release(rec.Worktree)
@@ -237,7 +238,7 @@ type process struct {
 
 // checkUnused releases the claim on rec and returns an error that names the
 // programs that work in its worktree, other than the session's own. On
-// Windows, git worktree remove deletes the files of a worktree that such a
+// Windows, git worktree remove deletes the files of a worktree that another
 // program works in, and then fails to delete the folder.
 func checkUnused(rec sessionRecord) error {
 	others := otherProcesses(rec)
@@ -261,7 +262,6 @@ func worktreeRegistered(root, dir string) (bool, error) {
 	return slices.ContainsFunc(paths, func(p string) bool { return samePath(p, dir) }), nil
 }
 
-// dropRecord deletes the session record for worktree.
 func dropRecord(worktree string) error {
 	return updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		kept := records[:0]
@@ -322,8 +322,8 @@ func release(worktree string) error {
 	})
 }
 
-// unsavedWork describes the uncommitted files and the commits that no
-// remote branch holds, or returns "" when there are none.
+// unsavedWork describes the uncommitted files and the commits that every
+// remote branch lacks, or returns "" when there are none.
 func unsavedWork(worktree string) (string, error) {
 	dirty, err := git.Dirty(worktree)
 	if err != nil {
@@ -358,8 +358,8 @@ var waitReviews = func(dir string, ids []int, timeout time.Duration) {
 	roborev.Wait(ctx, dir, ids)
 }
 
-// worktreeReviews returns the ids of the queued or running roborev jobs
-// whose worktree is worktree.
+// worktreeReviews returns the queued or running roborev jobs' ids for
+// worktree.
 func worktreeReviews(root, worktree string) ([]int, error) {
 	jobs, err := listReviews(root, "--all-branches")
 	if err != nil {

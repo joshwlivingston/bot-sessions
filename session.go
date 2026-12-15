@@ -273,7 +273,7 @@ func startOver(root string, n int, mode, worktree, base string) error {
 			return err
 		}
 	}
-	// The tab has no -C, and the maintainer may run the command elsewhere.
+	// The tab lacks -C, and the maintainer may run the command elsewhere.
 	again := "bot-sessions -C " + shellQuote(root) + " start --mode plan " + strconv.Itoa(n)
 	removeAgain := fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(worktree), again)
 	// On Windows, git worktree remove deletes the files of a worktree that

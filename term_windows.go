@@ -14,8 +14,8 @@ type consoleScreenBufferInfo struct {
 	maxWindowSize            [2]int16
 }
 
-// consoleSize returns the visible size of the console window that f writes
-// to, or zeros when f isn't a console.
+// consoleSize returns the size of f's visible console window, or zeros
+// when f isn't a console.
 func consoleSize(f *os.File) (width, height int) {
 	var info consoleScreenBufferInfo
 	if r, _, _ := procGetConsoleScreenBufferInfo.Call(f.Fd(), uintptr(unsafe.Pointer(&info))); r == 0 {

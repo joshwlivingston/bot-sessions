@@ -11,7 +11,7 @@ import (
 // remoteGitHubRepo reads remote's URL in dir and returns the host that
 // serves its API and its owner/name path. It accepts scp-style
 // (git@host:o/n.git), ssh:// and http(s):// URLs. A local path or a URL
-// without an owner/name path gives an error.
+// without an owner/name path returns an error.
 func remoteGitHubRepo(dir, remote string) (host, nwo string, err error) {
 	host, nwo, ssh, err := git.ReadRemote(dir, remote)
 	if err != nil {

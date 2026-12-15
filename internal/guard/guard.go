@@ -22,7 +22,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// goos is runtime.GOOS. Tests replace it to stand in for Windows.
+// goos is runtime.GOOS. Tests replace it to act as Windows.
 var goos = runtime.GOOS
 
 // ModeEnv names the environment variable that holds the session's mode:
@@ -61,7 +61,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 // guardDeny writes a deny as the hook's output. A skill's shell command is
-// blocked with the same reason.
+// blocked, and reason goes to stderr.
 func guardDeny(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
 	if in.FromSkill() {
 		fmt.Fprintln(stderr, "bot-sessions guard blocked this command. "+reason)
@@ -170,8 +170,8 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 	return parts, creates
 }
 
-// setsGhRepo reports whether words may set GH_REPO for the rest of the
-// line. Any mention counts, because a shell has many ways to set it.
+// setsGhRepo reports whether words may set GH_REPO for the line's later
+// commands. Any mention counts, because a shell has many ways to set it.
 func setsGhRepo(words []string) bool {
 	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(strings.ToUpper(w), "GH_REPO") })
 }
@@ -401,8 +401,8 @@ func (g *lineGuard) stdinText(c shellCommand) writtenFile {
 	return g.literal(c.stdin)
 }
 
-// literal is text that came from command words. The parser expands no
-// variables or substitutions, so text with $ is unknown.
+// literal is text that came from command words. The parser leaves variables
+// and substitutions unexpanded, so text with $ is unknown.
 func (g *lineGuard) literal(text string) writtenFile {
 	return writtenFile{text, !strings.Contains(text, "$") && (g.ps || !strings.Contains(text, "`"))}
 }
@@ -604,7 +604,7 @@ var cygpath = func(path string) (string, error) {
 
 // resolvePath joins a relative path to dir. On Windows, a Bash path such as
 // /c/Users or /tmp is converted to a Windows path when posix is set. ok is
-// false when such a path can't be converted.
+// false when a Bash path can't be converted.
 func resolvePath(dir, path string, posix bool) (string, bool) {
 	if goos == "windows" && posix && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") {
 		if m := gitBashDrive.FindStringSubmatch(path); m != nil {
@@ -700,7 +700,7 @@ func repoFlag(args []string) (repo string, n int) {
 }
 
 // mayTakeValue reports whether the flag word may take the next word as its
-// value, by the same guess that positionals makes.
+// value. positionals uses it to skip flag values.
 func mayTakeValue(word string, boolFlags []string) bool {
 	return strings.HasPrefix(word, "-") && !strings.Contains(word, "=") && !slices.Contains(boolFlags, word) &&
 		(strings.HasPrefix(word, "--") || len(word) == 2)
@@ -713,8 +713,8 @@ var (
 )
 
 // ghTarget finds the repository and the issue or PR number that a gh write
-// acts on, without a network call. It returns the text of the prompt's
-// Repository and Number lines. The repository comes from, in order: an
+// acts on, without a network call. It returns the prompt's Repository and
+// Number lines as text. The repository comes from, in order: an
 // issue or PR URL, a literal gh api endpoint, repo from --repo or a GH_REPO
 // assignment, the GH_REPO environment variable, and the remotes in dir.
 // ghRepoSet means an earlier command in the line sets GH_REPO, which guard
@@ -856,7 +856,7 @@ func isReadOnly(args []string, expands []bool) bool {
 // GraphQL query that lacks a mutation. It accepts only the flags that it
 // lists, because gh reads an unknown flag, such as -if, in ways that guard
 // can't follow. An argument that the shell may expand could add a field or
-// a flag, so any such argument fails the check.
+// a flag, so an argument that the shell may expand fails the check.
 func isGraphqlQuery(args []string, expands []bool) bool {
 	if slices.Contains(expands, true) {
 		return false
@@ -949,7 +949,7 @@ func graphqlReadOnly(doc string) bool {
 	return true
 }
 
-// blockStringEnd is the length of the """ string that starts doc, or -1
+// blockStringEnd is the """ string's length at the start of doc, or -1
 // when it never ends.
 func blockStringEnd(doc string) int {
 	for j := 3; j < len(doc); j++ {
@@ -963,7 +963,7 @@ func blockStringEnd(doc string) int {
 	return -1
 }
 
-// stringEnd is the length of the " string that starts doc, or -1 when it
+// stringEnd is the " string's length at the start of doc, or -1 when it
 // never ends on its line.
 func stringEnd(doc string) int {
 	for j := 1; j < len(doc); j++ {
@@ -1022,7 +1022,7 @@ func apiFlags(args []string) (method string, fields []apiField, input string) {
 	return method, fields, input
 }
 
-// flagValues returns the values of the named flags, in the --flag value,
+// flagValues returns each named flag's values, in the --flag value,
 // --flag=value and -fvalue forms.
 func flagValues(args []string, names ...string) []string {
 	var values []string
@@ -1149,7 +1149,7 @@ func (p *promptLines) add(label string, values ...string) {
 	}
 }
 
-// addText shows text in full.
+// addText adds label on its own line and text in full below it.
 func (p *promptLines) addText(label, text string) {
 	// The prompt shows a carriage return as a stray character.
 	text = strings.ReplaceAll(text, "\r\n", "\n")
@@ -1188,8 +1188,8 @@ func (d *botSessionsDir) skipDirs(c shellCommand, j int, posix bool) int {
 // finds.
 type botIssueCall struct {
 	botSessionsDir
-	// sub is the index of the issue word, and first the index of the first
-	// argument.
+	// sub is the issue word's index, and first is the first argument's
+	// index.
 	sub, first int
 	// repo is the repository that a GH_REPO assignment before the command names.
 	repo string
@@ -1289,7 +1289,7 @@ var findJob = roborev.FindJob
 // botSessionsCall is a bot-sessions command that botSessionsSubArgs finds.
 type botSessionsCall struct {
 	botSessionsDir
-	// first is the index of the first argument.
+	// first is the first argument's index.
 	first int
 }
 

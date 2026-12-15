@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// KillError reports a process that failed to end, with the output of the
+// KillError reports a process that failed to end, with the output from the
 // command that tried to end it.
 type KillError struct {
 	PID    int

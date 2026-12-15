@@ -19,8 +19,8 @@ type ToolUse struct {
 	ToolInput string
 }
 
-// FromSkill reports whether a skill's shell command started the hook. Such a
-// command can only run or be blocked.
+// FromSkill reports whether a skill's shell command started the hook. A
+// skill's shell command can only run or be blocked.
 func (u ToolUse) FromSkill() bool {
 	return u.Event == "PreSkillShellCommand"
 }

@@ -35,7 +35,7 @@ func (t Terminal) Open(windows []Window, opened func(i int)) (attach string, err
 	inTmux := os.Getenv("TMUX") != ""
 	haveSession := false
 	if t.GOOS != "windows" && !inTmux {
-		// The error only says that no server runs.
+		// The error only says that the server is missing.
 		haveSession = exec.Command("tmux", "has-session", "-t", "="+tmuxSession).Run() == nil
 	}
 	argvs, attach := Commands(t.GOOS, inTmux, haveSession, windows)
@@ -70,7 +70,7 @@ func Commands(goos string, inTmux, haveSession bool, windows []Window) (argvs []
 
 // tmuxCommands opens one tmux window per item in target, or in the current
 // tmux session when target is empty. With create, the first window creates
-// the detached session tmuxSession instead, so it holds no extra window with
+// the detached session tmuxSession instead, so it lacks an extra window with
 // a shell.
 func tmuxCommands(windows []Window, target string, create bool) [][]string {
 	var argvs [][]string

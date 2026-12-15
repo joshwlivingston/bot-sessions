@@ -123,7 +123,8 @@ func IssueThreads(dir, repo string, issues []int) ([]IssueThread, error) {
 	return threads, nil
 }
 
-// PRHead reads pull request pr's head from repo.
+// PRHead reads pull request pr's head branch, commit and repository from
+// repo.
 func PRHead(dir, repo string, pr int) (Head, error) {
 	var v struct {
 		HeadRefName string `json:"headRefName"`
