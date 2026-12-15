@@ -20,10 +20,12 @@ type sessionRecord struct {
 	Mode  string `json:"mode"`
 	// WrapperPID is the bot-sessions session process that runs Claude Code
 	// in the session's tab. It stays 0 until the wrapper starts.
-	WrapperPID int       `json:"wrapperPid"`
-	ClaudePID  int       `json:"claudePid"`
-	Worktree   string    `json:"worktree"`
-	Started    time.Time `json:"started"`
+	WrapperPID int    `json:"wrapperPid"`
+	ClaudePID  int    `json:"claudePid"`
+	Worktree   string `json:"worktree"`
+	// Started follows the creation of the wrapper and Claude Code, because
+	// the PID checks reject a process created after it.
+	Started time.Time `json:"started"`
 	// ClosingPID is the process that is cleaning up the session, and
 	// ClosingStarted is when it claimed the session. Another process leaves
 	// the session alone while that process runs.

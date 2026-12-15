@@ -178,6 +178,9 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 		os.Remove(opts.promptFile)
 	}
 	rec.ClaudePID = cmd.Process.Pid
+	// On Windows, the PID checks treat a process created after Started as a
+	// reused PID, so Started follows Claude Code's creation.
+	rec.Started = now()
 	if err := register(rec); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
 	}
