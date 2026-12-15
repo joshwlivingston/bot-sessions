@@ -95,7 +95,7 @@ func parseNumberArgs(name, usage string, args []string, stdout, stderr io.Writer
 		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue or pull request number\n%s\n", name, usage)
 		return nil, 2, false
 	}
-	args, code, ok = expandRanges(name, usage, args, rangeIssues, stdout, stderr)
+	args, code, ok = expandRanges(name, usage, "issue", args, rangeIssues, stdout, stderr)
 	if !ok {
 		return nil, code, false
 	}

@@ -34,11 +34,12 @@ var rangeIssues = func(first, last int) ([]int, error) {
 var stdinIsTerminal = stdinTerminal
 
 // expandRanges replaces each range FIRST:LAST in args with the numbers that
-// lookup lists from FIRST to LAST, and drops each repeated word. lookup runs
+// lookup lists from FIRST to LAST, and drops each repeated word. what names
+// the things that lookup lists, such as "issue". lookup runs
 // once, from the smallest FIRST to the largest LAST. When ok is false, the
 // command returns code: 2 after a usage error, 1 after another error, and 0
 // when the person declined a large range.
-func expandRanges(name, usage string, args []string, lookup func(first, last int) ([]int, error), stdout, stderr io.Writer) (words []string, code int, ok bool) {
+func expandRanges(name, usage, what string, args []string, lookup func(first, last int) ([]int, error), stdout, stderr io.Writer) (words []string, code int, ok bool) {
 	ranges := map[int]issuerange.Range{}
 	var span issuerange.Range
 	for i, a := range args {
@@ -82,7 +83,7 @@ func expandRanges(name, usage string, args []string, lookup func(first, last int
 			}
 		}
 		if len(inside) == 0 {
-			fmt.Fprintf(stderr, "bot-sessions %s: %q names no issue\n", name, a)
+			fmt.Fprintf(stderr, "bot-sessions %s: %q names no %s\n", name, a, what)
 			return nil, 1, false
 		}
 		if len(inside) > largeRange {

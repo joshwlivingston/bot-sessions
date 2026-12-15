@@ -82,7 +82,7 @@ func TestExpandRanges(t *testing.T) {
 			lookups := setRangeIssues(t, tc.issues...)
 			setRangeAnswer(t, tc.answer)
 			var stdout, stderr bytes.Buffer
-			got, code, ok := expandRanges("start", startUsage, tc.args, rangeIssues, &stdout, &stderr)
+			got, code, ok := expandRanges("start", startUsage, "issue", tc.args, rangeIssues, &stdout, &stderr)
 			if !slices.Equal(got, tc.want) || code != tc.code || ok != tc.ok {
 				t.Errorf("expandRanges(%q) = %q, %d, %v; want %q, %d, %v", tc.args, got, code, ok, tc.want, tc.code, tc.ok)
 			}

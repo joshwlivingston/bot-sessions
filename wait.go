@@ -78,7 +78,7 @@ func runWait(opts waitOptions, args []string, stdout, stderr io.Writer) int {
 	}
 	// wait's exit code 0 means a session is ready, so a declined range
 	// exits 1 too.
-	args, _, ok := expandRanges("wait", "usage: "+waitSynopsis, args, recordedRangeIssues, stdout, stderr)
+	args, _, ok := expandRanges("wait", "usage: "+waitSynopsis, "recorded session", args, recordedRangeIssues, stdout, stderr)
 	if !ok {
 		return 1
 	}

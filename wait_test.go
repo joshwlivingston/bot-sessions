@@ -124,6 +124,8 @@ func TestWaitFailures(t *testing.T) {
 			"bot-sessions wait: \"x\" is neither an issue number nor a draft label such as draft-1\nusage: " + waitSynopsis + "\n"},
 		{"reversed range", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"400:395"},
 			"bot-sessions wait: \"400:395\" is a range whose FIRST is greater than its LAST\nusage: " + waitSynopsis + "\n"},
+		{"range without sessions", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"2:5"},
+			"bot-sessions wait: \"2:5\" names no recorded session\n"},
 		{"negative timeout", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"--timeout", "-1s"},
 			"bot-sessions wait: --timeout is -1s; give a positive duration\n"},
 		{"unknown issue", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"75", "9"},

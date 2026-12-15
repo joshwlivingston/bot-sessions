@@ -91,7 +91,7 @@ func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
 	case !opts.all && len(args) == 0:
 		return usage("name at least one issue number or draft label, or use --all")
 	}
-	args, code, ok := expandRanges("start", startUsage, args, rangeIssues, stdout, stderr)
+	args, code, ok := expandRanges("start", startUsage, "issue", args, rangeIssues, stdout, stderr)
 	if !ok {
 		return code
 	}
