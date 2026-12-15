@@ -343,8 +343,8 @@ func (p *shellParser) parseRedirect(idx int) error {
 	return err
 }
 
-// readHeredocs reads each here-document's body that the line that just
-// ended opened.
+// readHeredocs reads the body of each here-document opened on the line
+// that just ended.
 func (p *shellParser) readHeredocs() error {
 	for _, h := range p.pending {
 		var body strings.Builder

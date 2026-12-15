@@ -195,7 +195,7 @@ var watchKeys = func() (<-chan keys.Key, func()) {
 }
 
 // screen draws the watch's frames and spinner. On the alternate screen with a
-// known height, it shows a window into the frame that starts at row top, and
+// known height, it shows a window into the frame, starting at row top, and
 // the spinner on the last row. A line wider than the terminal fills several
 // rows. Otherwise each frame is written whole, and the
 // spinner follows it. A mutex orders the key goroutine's redraws with the
@@ -1034,7 +1034,7 @@ func (e entry) number() string {
 	return "#" + strconv.Itoa(e.Number)
 }
 
-// termWidth returns the terminal's width that w writes to, or 0 when w
+// termWidth returns the width of w's terminal, or 0 when w
 // isn't a terminal. Tests replace it.
 var termWidth = func(w io.Writer) int {
 	if f, ok := w.(*os.File); ok {
@@ -1044,7 +1044,7 @@ var termWidth = func(w io.Writer) int {
 	return 0
 }
 
-// termHeight returns the terminal's height that w writes to, or 0 when
+// termHeight returns the height of w's terminal, or 0 when
 // w isn't a terminal. Tests replace it.
 var termHeight = func(w io.Writer) int {
 	if f, ok := w.(*os.File); ok {

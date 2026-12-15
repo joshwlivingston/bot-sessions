@@ -636,7 +636,7 @@ func draftFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".draft.md"
 }
 
-// approvalFile records the draft's hash that bot-sessions approve
+// approvalFile records a hash of the draft that bot-sessions approve
 // approved, relative to the main worktree.
 func approvalFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".approved"

@@ -61,8 +61,8 @@ func (r sessionRecord) closing() bool {
 	return r.ClosingPID != 0 && runner.Alive(r.ClosingPID, r.ClosingStarted)
 }
 
-// recordIndex returns the record's index whose worktree holds dir, or
-// -1 when none does. Claude Code can run a command in a subfolder of a
+// recordIndex finds the record whose worktree holds dir and returns its
+// index, or -1 when none does. Claude Code can run a command in a subfolder of a
 // worktree.
 func recordIndex(records []sessionRecord, dir string) int {
 	for d := filepath.Clean(dir); ; {
