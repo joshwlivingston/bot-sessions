@@ -4,94 +4,94 @@
 
 ### Breaking changes
 
-- Run `bot-sessions` commands on Cobra ([#233](https://github.com/joshwlivingston/bot-sessions/issues/233)).
-- Remove .bot-sessions.json and read the remotes from the clone ([#241](https://github.com/joshwlivingston/bot-sessions/issues/241)).
-- Pass the hooks and rules when a session starts instead of writing them into the repository ([#244](https://github.com/joshwlivingston/bot-sessions/issues/244)).
-- Move `bot-sessions` issue behind a create subcommand ([#248](https://github.com/joshwlivingston/bot-sessions/issues/248)).
-- Draft an issue in a new session with `bot-sessions` issue draft ([#249](https://github.com/joshwlivingston/bot-sessions/issues/249)).
-- Rename the workflow's execute step to build ([#274](https://github.com/joshwlivingston/bot-sessions/issues/274)).
-- Split the shared rules into one file per topic instead of size-cut parts ([#305](https://github.com/joshwlivingston/bot-sessions/issues/305)).
-- Run the next workflow step for an issue with `bot-sessions start` N ([#363](https://github.com/joshwlivingston/bot-sessions/issues/363)).
+- Long flags take two dashes, such as `--mode`, and a long flag with one dash, such as `-mode`, fails with an error that names it. Rewrite each script and alias that passes a long flag with one dash ([#233](https://github.com/joshwlivingston/bot-sessions/issues/233)).
+- bot-sessions reads the upstream and push remotes from the clone, and ignores `.bot-sessions.json`. Delete `.bot-sessions.json` from each repository ([#241](https://github.com/joshwlivingston/bot-sessions/issues/241)).
+- Sessions that bot-sessions opens get the guard hooks and the shared rules at launch, and `bot-sessions init` and `bot-sessions sync` are removed. Delete the hooks that older versions wrote into `.claude/settings.json`, or run `bot-sessions opt-in` to replace them with the current hooks ([#244](https://github.com/joshwlivingston/bot-sessions/issues/244)).
+- `bot-sessions issue create` files an issue, and `bot-sessions issue` without a subcommand files nothing. Replace `bot-sessions issue` with `bot-sessions issue create` in each script that files issues ([#248](https://github.com/joshwlivingston/bot-sessions/issues/248)).
+- `bot-sessions issue draft` opens a session that drafts and files an issue, and guard blocks `bot-sessions issue create` and `gh issue create` in every other session. File each finding from a session with `bot-sessions issue draft "<finding>"` ([#249](https://github.com/joshwlivingston/bot-sessions/issues/249)).
+- The workflow's third step is called build. Sessions for it start with `build N`, `--mode build` replaces `--mode execute`, and `bot-sessions status` lists these issues under "Building". Replace `--mode execute` with `--mode build`, and end each execute session that an older version opened ([#274](https://github.com/joshwlivingston/bot-sessions/issues/274)).
+- The shared rules live in one file per topic, and `bot-sessions rules TOPIC` prints one topic. Replace each `bot-sessions rules N` call with `bot-sessions rules TOPIC`, and find the topics with `bot-sessions rules list` ([#305](https://github.com/joshwlivingston/bot-sessions/issues/305)).
+- `bot-sessions start N` finds issue N's step and runs its command, which can be `plan`, `build`, `review`, `merge` or `end`. `start --all` lists the commands and asks once before running them. Add `--yes` to each script that runs `start --all`, and use `--dry-run` to see the commands without running them ([#363](https://github.com/joshwlivingston/bot-sessions/issues/363)).
 
 ### Features
 
-- Add `bot-sessions` plan N to open a plan session ([#120](https://github.com/joshwlivingston/bot-sessions/issues/120)).
-- Show only the issues that one issue blocks in `bot-sessions status` ([#143](https://github.com/joshwlivingston/bot-sessions/issues/143)).
-- Inject the shared rules at session start instead of writing them into AGENTS.md ([#227](https://github.com/joshwlivingston/bot-sessions/issues/227)).
-- Add one-letter short flags to `bot-sessions` commands ([#228](https://github.com/joshwlivingston/bot-sessions/issues/228)).
-- Restart an issue's session in its worktree with `bot-sessions` restart ([#229](https://github.com/joshwlivingston/bot-sessions/issues/229)).
-- Show the stale plan state as stale in `bot-sessions status` ([#232](https://github.com/joshwlivingston/bot-sessions/issues/232)).
-- --version prints dev for binaries installed with go install ([#246](https://github.com/joshwlivingston/bot-sessions/issues/246)).
-- Add short forms for the remaining `bot-sessions` flags ([#254](https://github.com/joshwlivingston/bot-sessions/issues/254)).
-- Shorten the first prompt of a draft session to match plan and execute ([#258](https://github.com/joshwlivingston/bot-sessions/issues/258)).
-- Let a repository opt in so every Claude session in it gets the rules and the guard ([#264](https://github.com/joshwlivingston/bot-sessions/issues/264)).
-- Show what one issue waits on and what it blocks in one `bot-sessions status` run ([#267](https://github.com/joshwlivingston/bot-sessions/issues/267)).
-- Run any `bot-sessions` command on another repository with -C ([#268](https://github.com/joshwlivingston/bot-sessions/issues/268)).
-- Merge an issue's pull request with `bot-sessions` merge ([#271](https://github.com/joshwlivingston/bot-sessions/issues/271)).
-- Approve a plan session's plan with `bot-sessions` approve ([#272](https://github.com/joshwlivingston/bot-sessions/issues/272)).
-- Review an issue's branch against the issue and fix the findings with `bot-sessions` review ([#276](https://github.com/joshwlivingston/bot-sessions/issues/276)).
-- Scroll the view during `bot-sessions status` --watch ([#282](https://github.com/joshwlivingston/bot-sessions/issues/282)).
-- Approve a plan and open its execute session with one command ([#285](https://github.com/joshwlivingston/bot-sessions/issues/285)).
-- Show only the issues whose blockers have all closed in `bot-sessions status` ([#297](https://github.com/joshwlivingston/bot-sessions/issues/297)).
-- Approve a plan and open its execute session with `bot-sessions` build ([#311](https://github.com/joshwlivingston/bot-sessions/issues/311)).
-- Go back a step from inside a session with `bot-sessions` restart ([#312](https://github.com/joshwlivingston/bot-sessions/issues/312)).
-- Override and add shared-rules topics at the repo, user and machine levels ([#322](https://github.com/joshwlivingston/bot-sessions/issues/322)).
-- Wait until a session is ready for the next step with `bot-sessions` wait ([#357](https://github.com/joshwlivingston/bot-sessions/issues/357)).
-- Ask before `bot-sessions` commands that approve a plan or open or close a session ([#372](https://github.com/joshwlivingston/bot-sessions/issues/372)).
-- Open the next session from inside the session it replaces ([#373](https://github.com/joshwlivingston/bot-sessions/issues/373)).
-- Sessions run the command that opens the next step ([#374](https://github.com/joshwlivingston/bot-sessions/issues/374)).
+- `bot-sessions plan N` opens a plan session for issue N ([#120](https://github.com/joshwlivingston/bot-sessions/issues/120)).
+- `bot-sessions status --blocked-by N` lists only the issues that issue N blocks directly ([#143](https://github.com/joshwlivingston/bot-sessions/issues/143)).
+- Sessions get the shared rules when they start, and bot-sessions leaves `AGENTS.md` as it is ([#227](https://github.com/joshwlivingston/bot-sessions/issues/227)).
+- `bot-sessions` commands accept one-letter short flags, such as `-m` for `--mode` ([#228](https://github.com/joshwlivingston/bot-sessions/issues/228)).
+- `bot-sessions restart N` reopens issue N's session in its worktree ([#229](https://github.com/joshwlivingston/bot-sessions/issues/229)).
+- `bot-sessions status` shows an issue whose plan is older than the issue with the state `stale` ([#232](https://github.com/joshwlivingston/bot-sessions/issues/232)).
+- `bot-sessions --version` prints `dev` for a binary installed with `go install` ([#246](https://github.com/joshwlivingston/bot-sessions/issues/246)).
+- The remaining `bot-sessions` flags also have one-letter short forms, and `bot-sessions <command> -h` lists them ([#254](https://github.com/joshwlivingston/bot-sessions/issues/254)).
+- A draft session's first prompt is `draft an issue`, with the finding after `Message:` ([#258](https://github.com/joshwlivingston/bot-sessions/issues/258)).
+- `bot-sessions opt-in` writes hooks into the repository's `.claude/settings.json`, and every Claude session in the repository then gets the shared rules and the guard ([#264](https://github.com/joshwlivingston/bot-sessions/issues/264)).
+- `bot-sessions status --around N` lists issue N, every open issue it waits on, and every open issue it blocks directly ([#267](https://github.com/joshwlivingston/bot-sessions/issues/267)).
+- The global `-C DIR` flag runs any `bot-sessions` command on the repository in DIR ([#268](https://github.com/joshwlivingston/bot-sessions/issues/268)).
+- `bot-sessions merge N` squash-merges the open pull request that closes issue N ([#271](https://github.com/joshwlivingston/bot-sessions/issues/271)).
+- `bot-sessions approve N` approves the plan that issue N's plan session wrote ([#272](https://github.com/joshwlivingston/bot-sessions/issues/272)).
+- `bot-sessions review N` opens a review session that checks issue N's branch against the issue and fixes the findings ([#276](https://github.com/joshwlivingston/bot-sessions/issues/276)).
+- The view in `bot-sessions status --watch` scrolls ([#282](https://github.com/joshwlivingston/bot-sessions/issues/282)).
+- A plan session ends each plan with one command that approves the plan and opens the build session ([#285](https://github.com/joshwlivingston/bot-sessions/issues/285)).
+- `bot-sessions status --unblocked-by` lists only the issues whose blockers have all closed ([#297](https://github.com/joshwlivingston/bot-sessions/issues/297)).
+- `bot-sessions build N` approves issue N's plan and opens its build session ([#311](https://github.com/joshwlivingston/bot-sessions/issues/311)).
+- A session goes back a step by running `bot-sessions restart N --mode <step>` itself, and the command closes the session that ran it ([#312](https://github.com/joshwlivingston/bot-sessions/issues/312)).
+- Shared-rules topics can be overridden and added at the repo, user and machine levels, and `bot-sessions rules list` shows where each topic comes from ([#322](https://github.com/joshwlivingston/bot-sessions/issues/322)).
+- `bot-sessions wait N` waits until issue N's session is ready for the next step ([#357](https://github.com/joshwlivingston/bot-sessions/issues/357)).
+- Guard asks before each `bot-sessions` command that approves a plan or opens or closes a session ([#372](https://github.com/joshwlivingston/bot-sessions/issues/372)).
+- `bot-sessions build N` and `bot-sessions review N`, run inside issue N's session, open the next session and close the session that ran them ([#373](https://github.com/joshwlivingston/bot-sessions/issues/373)).
+- Each session shows the command that opens the next step and runs it after guard's prompt ([#374](https://github.com/joshwlivingston/bot-sessions/issues/374)).
 
 ### Fixes
 
-- start fails with a wrong fix when origin has no commits ([#118](https://github.com/joshwlivingston/bot-sessions/issues/118)).
-- `bot-sessions status` -watch leaves old frames in the scrollback when the view is taller than the window ([#121](https://github.com/joshwlivingston/bot-sessions/issues/121)).
-- Sessions end by naming a prompt instead of the `bot-sessions` command that opens the next session ([#129](https://github.com/joshwlivingston/bot-sessions/issues/129)).
-- Execute sessions end without saying the work is done or naming `bot-sessions end` ([#164](https://github.com/joshwlivingston/bot-sessions/issues/164)).
-- end refuses to close a session whose own shell commands work in its worktree ([#223](https://github.com/joshwlivingston/bot-sessions/issues/223)).
-- PowerShell completion prints a debug line in Windows PowerShell 5.1 ([#238](https://github.com/joshwlivingston/bot-sessions/issues/238)).
-- Completion requests still print flag errors to stderr ([#243](https://github.com/joshwlivingston/bot-sessions/issues/243)).
-- Draft sessions file issues with open questions about behavior that only the maintainer can answer ([#273](https://github.com/joshwlivingston/bot-sessions/issues/273)).
-- Help golden files for approve and merge lack the Global Flags section ([#287](https://github.com/joshwlivingston/bot-sessions/issues/287)).
-- Issues can leave out acceptance criteria under an exemption in the rules ([#288](https://github.com/joshwlivingston/bot-sessions/issues/288)).
-- Plan sessions write the pull request's title and body into the plan ([#292](https://github.com/joshwlivingston/bot-sessions/issues/292)).
-- Printed `bot-sessions` commands leave out the -C that the maintainer gave ([#294](https://github.com/joshwlivingston/bot-sessions/issues/294)).
-- TestRulesOpenThePullRequestOnce looks for gh pr create in the wrong rules section ([#304](https://github.com/joshwlivingston/bot-sessions/issues/304)).
-- TestOptInHooksDoNothingWithoutBotSessions runs WSL bash instead of Git Bash on Windows ([#307](https://github.com/joshwlivingston/bot-sessions/issues/307)).
-- The review gate blocks on a roborev job that failed without a review ([#355](https://github.com/joshwlivingston/bot-sessions/issues/355)).
-- Guard skips its prompt for `bot-sessions` merge when -C comes first ([#369](https://github.com/joshwlivingston/bot-sessions/issues/369)).
-- A review session re-reviews its own fixes instead of restarting ([#381](https://github.com/joshwlivingston/bot-sessions/issues/381)).
-- The root package's tests fail to compile because `sessionRecord` can't be compared ([#384](https://github.com/joshwlivingston/bot-sessions/issues/384)).
+- `bot-sessions start` in a repository whose `origin` lacks commits says that the first commit must be pushed to `origin` ([#118](https://github.com/joshwlivingston/bot-sessions/issues/118)).
+- `bot-sessions status --watch` clears old frames from the scrollback when the view is taller than the window ([#121](https://github.com/joshwlivingston/bot-sessions/issues/121)).
+- Sessions end with the `bot-sessions` command that opens the next session ([#129](https://github.com/joshwlivingston/bot-sessions/issues/129)).
+- A build session's last message says that the work is done and names the next command ([#164](https://github.com/joshwlivingston/bot-sessions/issues/164)).
+- `bot-sessions end` closes a session whose own shell commands work in its worktree ([#223](https://github.com/joshwlivingston/bot-sessions/issues/223)).
+- PowerShell completion in Windows PowerShell 5.1 prints only the completions ([#238](https://github.com/joshwlivingston/bot-sessions/issues/238)).
+- Completion requests leave flag errors out of stderr ([#243](https://github.com/joshwlivingston/bot-sessions/issues/243)).
+- Draft sessions ask the maintainer each question about behavior before filing the issue ([#273](https://github.com/joshwlivingston/bot-sessions/issues/273)).
+- The help tests for `approve` and `merge` cover the Global Flags section ([#287](https://github.com/joshwlivingston/bot-sessions/issues/287)).
+- Every issue lists acceptance criteria, and the rules drop the exemption ([#288](https://github.com/joshwlivingston/bot-sessions/issues/288)).
+- Plan sessions leave the pull request's title and body out of the plan ([#292](https://github.com/joshwlivingston/bot-sessions/issues/292)).
+- A printed `bot-sessions` command repeats the `-C` value that the maintainer typed ([#294](https://github.com/joshwlivingston/bot-sessions/issues/294)).
+- `TestRulesOpenThePullRequestOnce` reads the rules section that holds `gh pr create` ([#304](https://github.com/joshwlivingston/bot-sessions/issues/304)).
+- `TestOptInHooksDoNothingWithoutBotSessions` runs Git Bash on Windows ([#307](https://github.com/joshwlivingston/bot-sessions/issues/307)).
+- A roborev job that failed without a review blocks the turn until a later job reviews the same commit, or until `bot-sessions review-gate --skip <id>` skips it ([#355](https://github.com/joshwlivingston/bot-sessions/issues/355)).
+- Guard asks before `bot-sessions merge` when `-C` comes first ([#369](https://github.com/joshwlivingston/bot-sessions/issues/369)).
+- A review session that commits fixes runs `bot-sessions restart N`, and a new review session reviews the fixed branch ([#381](https://github.com/joshwlivingston/bot-sessions/issues/381)).
+- The root package's tests compile ([#384](https://github.com/joshwlivingston/bot-sessions/issues/384)).
 
 ### Documentation
 
-- The issue checklist leaves out the duplicate search and the parent and blockers ([#217](https://github.com/joshwlivingston/bot-sessions/issues/217)).
-- Mark breaking changes in the changelog ([#237](https://github.com/joshwlivingston/bot-sessions/issues/237)).
-- Sessions run the full test suite and builds after every change ([#296](https://github.com/joshwlivingston/bot-sessions/issues/296)).
-- Trim the README to a diagram and one command per step, and keep it there with a rule ([#306](https://github.com/joshwlivingston/bot-sessions/issues/306)).
-- Draft and file linked issues together in one draft session ([#316](https://github.com/joshwlivingston/bot-sessions/issues/316)).
-- Sessions run no builds or tests on the maintainer's machine ([#317](https://github.com/joshwlivingston/bot-sessions/issues/317)).
-- The rules files break the writing rules they state ([#341](https://github.com/joshwlivingston/bot-sessions/issues/341)).
-- Command help text breaks the writing rules ([#342](https://github.com/joshwlivingston/bot-sessions/issues/342)).
-- The README leaves N unexplained and names `bot-sessions` a workflow ([#343](https://github.com/joshwlivingston/bot-sessions/issues/343)).
-- Code comments break the writing rules ([#344](https://github.com/joshwlivingston/bot-sessions/issues/344)).
-- The release skill says "in the same turn" instead of the rules' wording ([#345](https://github.com/joshwlivingston/bot-sessions/issues/345)).
-- The doctor opt-in warning breaks the writing rules ([#346](https://github.com/joshwlivingston/bot-sessions/issues/346)).
-- The prune summary uses "the ___ of the ___" wording ([#348](https://github.com/joshwlivingston/bot-sessions/issues/348)).
-- Show the workflow as a diagram in the README, and require it in the README rule ([#356](https://github.com/joshwlivingston/bot-sessions/issues/356)).
-- Show the whole workflow cycle in the README diagram ([#366](https://github.com/joshwlivingston/bot-sessions/issues/366)).
-- Show each next-step command in the rules with -C and the current command names ([#371](https://github.com/joshwlivingston/bot-sessions/issues/371)).
-- Show in the README diagram that a finding can come from any session or from CI ([#383](https://github.com/joshwlivingston/bot-sessions/issues/383)).
+- The issue checklist includes the search for duplicate issues and the check for a parent and blockers ([#217](https://github.com/joshwlivingston/bot-sessions/issues/217)).
+- The changelog lists breaking changes under "Breaking changes", before every other heading ([#237](https://github.com/joshwlivingston/bot-sessions/issues/237)).
+- The shared rules say when a session runs tests and builds ([#296](https://github.com/joshwlivingston/bot-sessions/issues/296)).
+- The README shows a diagram and one command per step, and a rule keeps it that short ([#306](https://github.com/joshwlivingston/bot-sessions/issues/306)).
+- One draft session drafts and files a set of linked issues ([#316](https://github.com/joshwlivingston/bot-sessions/issues/316)).
+- Sessions run no builds or tests on the maintainer's machine, and tests run in the scheduled run on `main` ([#317](https://github.com/joshwlivingston/bot-sessions/issues/317)).
+- The rules files follow the writing rules they state ([#341](https://github.com/joshwlivingston/bot-sessions/issues/341)).
+- Command help text follows the writing rules ([#342](https://github.com/joshwlivingston/bot-sessions/issues/342)).
+- The README explains N and calls bot-sessions a command-line program ([#343](https://github.com/joshwlivingston/bot-sessions/issues/343)).
+- Code comments follow the writing rules ([#344](https://github.com/joshwlivingston/bot-sessions/issues/344)).
+- The release skill uses the rules' wording ([#345](https://github.com/joshwlivingston/bot-sessions/issues/345)).
+- The `bot-sessions doctor` opt-in warning follows the writing rules ([#346](https://github.com/joshwlivingston/bot-sessions/issues/346)).
+- The `bot-sessions prune` summary avoids "the ___ of the ___" wording ([#348](https://github.com/joshwlivingston/bot-sessions/issues/348)).
+- The README shows the workflow as a diagram, and the README rule requires it ([#356](https://github.com/joshwlivingston/bot-sessions/issues/356)).
+- The README diagram shows the whole workflow cycle ([#366](https://github.com/joshwlivingston/bot-sessions/issues/366)).
+- The rules show each next-step command with `-C` and the current command names ([#371](https://github.com/joshwlivingston/bot-sessions/issues/371)).
+- The README diagram shows that a finding can come from any session or from CI ([#383](https://github.com/joshwlivingston/bot-sessions/issues/383)).
 
 ### CI
 
-- Run the full test suite on main every 30 minutes ([#314](https://github.com/joshwlivingston/bot-sessions/issues/314)).
+- The full test suite runs on `main` every 30 minutes ([#314](https://github.com/joshwlivingston/bot-sessions/issues/314)).
 
 ### Other
 
-- Move Claude Code's flags, settings, hook formats and transcript reading into internal/claude ([#328](https://github.com/joshwlivingston/bot-sessions/issues/328)).
-- Move the remaining gh, git and roborev calls and output parsing into their adapters ([#329](https://github.com/joshwlivingston/bot-sessions/issues/329)).
-- Open, find and end sessions through one session-runner interface in internal/runner ([#331](https://github.com/joshwlivingston/bot-sessions/issues/331)).
-- Add the git, gh, roborev and claude adapter packages and a test that guards them ([#335](https://github.com/joshwlivingston/bot-sessions/issues/335)).
+- `internal/claude` holds Claude Code's flags, settings, hook formats and transcript reading ([#328](https://github.com/joshwlivingston/bot-sessions/issues/328)).
+- The gh, git and roborev adapters hold every call to their programs and parse their output ([#329](https://github.com/joshwlivingston/bot-sessions/issues/329)).
+- `internal/runner` opens, finds and ends sessions through one session-runner interface ([#331](https://github.com/joshwlivingston/bot-sessions/issues/331)).
+- The git, gh, roborev and claude adapter packages start their programs, and a test fails when other code starts one ([#335](https://github.com/joshwlivingston/bot-sessions/issues/335)).
 
 ## v0.3.0-alpha
 
