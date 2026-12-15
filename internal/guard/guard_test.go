@@ -652,6 +652,42 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 	}
 }
 
+func TestGuardRestartPrompt(t *testing.T) {
+	repo := branchRepo(t, "main")
+	other := t.TempDir()
+	prompt := func(command string) string {
+		t.Helper()
+		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo))
+		return askReason(t, stdout)
+	}
+	got := prompt("bot-sessions -C " + filepath.ToSlash(other) + " restart 14 --mode plan --fresh --reason 'The plan misses Windows.'")
+	for _, want := range []string{"Action: bot-sessions restart\n", "Folder: " + filepath.Clean(other) + "\n", "Numbers: #14\n", "Mode: plan\n", "Fresh: yes", "Reason:\nThe plan misses Windows."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reason = %q, want it to contain %q", got, want)
+		}
+	}
+	got = prompt("bot-sessions restart 14 16")
+	if want := "Numbers: #14, #16\nMode: each session's current mode"; !strings.Contains(got, want) || strings.Contains(got, "Fresh") || strings.Contains(got, "Reason") {
+		t.Errorf("reason = %q, want it to contain %q, without Fresh or Reason", got, want)
+	}
+	for _, tc := range []struct{ command, want string }{
+		{"bot-sessions restart 14 --fresh", "Problem: --fresh needs --mode plan, so the command restarts nothing"},
+		{"bot-sessions restart $N", "Warning: the shell expands some of the arguments"},
+		{"bot-sessions restart 14 --mode", "Problem: the arguments don't parse"},
+	} {
+		if got := prompt(tc.command); !strings.Contains(got, tc.want) || (strings.Contains(tc.command, "fresh") && strings.Contains(got, "Fresh:")) {
+			t.Errorf("%s: reason = %q, want it to contain %q", tc.command, got, tc.want)
+		}
+	}
+	for _, command := range []string{"bot-sessions restart -h", "bot-sessions -C " + filepath.ToSlash(other) + " restart --help", "bot-sessions status"} {
+		t.Run(command, func(t *testing.T) {
+			if _, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo)); stdout != "" {
+				t.Errorf("stdout = %q, want no prompt", stdout)
+			}
+		})
+	}
+}
+
 func TestGuardReviewGatePrompt(t *testing.T) {
 	cwd, other := t.TempDir(), t.TempDir()
 	var lookedIn string

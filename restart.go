@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,28 +15,36 @@ import (
 )
 
 func newRestartCmd() *cobra.Command {
-	var mode string
-	const summary = "close each issue's session and open a new one in its worktree and mode"
+	var mode, reason string
+	var fresh bool
+	const summary = "open a new session in each issue's worktree and mode, and close the old one"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(restartSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\nThe new session starts a new conversation. The worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.\n\n" + numbersHelp,
+		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before Claude Code starts, so a session can restart itself. Without --fresh, the worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.\n\n" + numbersHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return runRestart(mode, args, stdout, stderr)
+			return runRestart(mode, reason, fresh, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().StringVarP(&mode, "mode", "m", "", "open every new session in this mode instead: plan or build")
+	cmd.Flags().BoolVar(&fresh, "fresh", false, "with --mode plan, start over: delete the issue's plan files, and recreate each worktree from the default branch, which discards its uncommitted files")
+	cmd.Flags().StringVar(&reason, "reason", "", "add this reason for going back to each new session's first prompt")
 	return cmd
 }
 
-const restartSynopsis = "bot-sessions restart [--mode plan|build] N..."
+const restartSynopsis = "bot-sessions restart [--mode plan|build] [--fresh] [--reason TEXT] N..."
 
 const restartUsage = "usage: " + restartSynopsis + "\n" + numbersHelp
 
-func runRestart(mode string, args []string, stdout, stderr io.Writer) int {
+func runRestart(mode, reason string, fresh bool, args []string, stdout, stderr io.Writer) int {
 	if mode != "" && mode != "plan" && mode != "build" {
 		fmt.Fprintf(stderr, "bot-sessions restart: --mode is %q; use plan or build\n", mode)
+		return 2
+	}
+	// A build session needs the plan file that --fresh deletes.
+	if fresh && mode != "plan" {
+		fmt.Fprintf(stderr, "bot-sessions restart: --fresh needs --mode plan\n%s\n", restartUsage)
 		return 2
 	}
 	numbers, ok := parseNumberArgs("restart", restartUsage, args, stderr)
@@ -47,28 +56,33 @@ func runRestart(mode string, args []string, stdout, stderr io.Writer) int {
 	}
 	issues, lookupErr, err := resolveRecorded(numbers, stdout)
 	if err == nil {
-		err = restart(issues, mode, stdout)
+		err = restart(issues, mode, reason, fresh, lookupErr, stdout)
 	}
-	if err = errors.Join(err, lookupErr); err != nil {
+	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions restart: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-// restart closes each issue's recorded session and opens a new one in the
-// same worktree, in mode or else in the closed session's mode. An issue that
-// can't restart is reported in the error, and the other issues restart.
-func restart(issues []int, mode string, stdout io.Writer) error {
+// restart opens a new session in each issue's recorded worktree, in mode or
+// else in the recorded session's mode. The new tab's wrapper ends the
+// recorded session before Claude Code starts, so restart can run inside the
+// session that it replaces. An issue that can't restart is reported in the
+// error, and the other issues restart. A reason goes into each new
+// session's first prompt. With fresh, each new session's wrapper recreates
+// the worktree from the default branch and deletes the plan files. earlier
+// is an error from before restart, which it reports with its own.
+func restart(issues []int, mode, reason string, fresh bool, earlier error, stdout io.Writer) error {
 	root, err := startRoot()
 	if err != nil {
-		return err
+		return errors.Join(earlier, err)
 	}
 	records, err := loadSessions()
 	if err != nil {
-		return err
+		return errors.Join(earlier, err)
 	}
-	var errs []error
+	errs := []error{earlier}
 	var targets []sessionRecord
 	for _, n := range issues {
 		found := false
@@ -87,12 +101,15 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 			errs = append(errs, fmt.Errorf("#%d has no recorded session; run %s", n, selfCommand("start", strconv.Itoa(n))))
 		}
 	}
-	// Every check runs before a session closes, so a refusal here leaves
-	// every session running.
-	for _, r := range targets {
-		if err := checkOutsideSession(r, "restart", fmt.Sprintf("restarting #%d ends the session there", r.Issue)); err != nil {
-			return err
+	var base string
+	if fresh && len(targets) > 0 {
+		if base, err = freshBase(root, upstreamRemote(root)); err != nil {
+			return errors.Join(append(errs, err)...)
 		}
+	}
+	self, err := selfPath()
+	if err != nil {
+		return errors.Join(append(errs, err)...)
 	}
 	repo := filepath.Base(root)
 	var sessions []session
@@ -107,34 +124,87 @@ func restart(issues []int, mode string, stdout io.Writer) error {
 				continue
 			}
 		}
-		if sessionRunning(r) {
-			fmt.Fprintf(stdout, "ending the %s session for #%d and keeping %s\n", r.Mode, r.Issue, r.Worktree)
-			err = handOver(r)
-		} else {
-			err = dropRecord(r.Worktree)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("#%d: %v", r.Issue, err))
-			continue
-		}
 		num := strconv.Itoa(r.Issue)
-		sessions = append(sessions, session{
+		s := session{
 			issue:    r.Issue,
 			mode:     m,
 			name:     fmt.Sprintf("%s/%s (%s)", repo, num, m),
 			prompt:   m + " " + num,
 			dir:      r.Worktree,
 			existing: true,
-		})
+			replace:  true,
+			fresh:    base,
+		}
+		if reason != "" {
+			file, err := writeRestartPrompt(r.Issue, s.prompt+"\n\nReason for going back: "+reason)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("#%d: %v", r.Issue, err))
+				continue
+			}
+			s.prompt, s.promptFile = "", file
+		}
+		sessions = append(sessions, s)
+	}
+	if len(sessions) == 0 {
+		return errors.Join(errs...)
+	}
+	// The new tab of the session that restart runs in ends restart, so
+	// that tab opens last. It stays closed after an error, which then stays
+	// readable in the session.
+	var own []session
+	if i := slices.IndexFunc(sessions, func(s session) bool { return runsIn(s.dir) }); i >= 0 {
+		own = sessions[i : i+1]
+		sessions = slices.Delete(slices.Clone(sessions), i, i+1)
 	}
 	if len(sessions) > 0 {
-		self, err := selfPath()
-		if err == nil {
-			err = launch(root, self, "", sessions, stdout)
-		}
-		errs = append(errs, err)
+		errs = append(errs, launch(root, self, "", sessions, stdout))
 	}
-	return errors.Join(errs...)
+	if len(own) == 0 {
+		return errors.Join(errs...)
+	}
+	if err := errors.Join(errs...); err != nil {
+		if own[0].promptFile != "" {
+			os.Remove(own[0].promptFile)
+		}
+		return fmt.Errorf("%w\n#%d's session stays open, so these errors stay readable; run the command again for #%d", err, own[0].issue, own[0].issue)
+	}
+	return launch(root, self, "", own, stdout)
+}
+
+// writeRestartPrompt writes prompt to a new file in the drafts folder, which
+// the session wrapper reads and deletes. A file keeps the reason's newlines
+// and quotes out of the tab's command line.
+func writeRestartPrompt(n int, prompt string) (string, error) {
+	dir, err := sessionsDir()
+	if err != nil {
+		return "", err
+	}
+	prompts := filepath.Join(dir, draftsFolder)
+	if err := os.MkdirAll(prompts, 0o755); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(prompts, "restart-"+strconv.Itoa(n)+"-*.md")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(prompt)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// runsIn reports whether restart runs inside worktree.
+func runsIn(worktree string) bool {
+	wd := callerDir
+	if wd == "" {
+		wd, _ = os.Getwd()
+	}
+	return wd != "" && within(worktree, wd)
 }
 
 // checkRestartable refuses a session whose worktree is gone or isn't one

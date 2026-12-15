@@ -133,6 +133,11 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 				}
 			}
 		}
+		if call, ok := botSessionsSubArgs(c, dir, !powershell, "restart"); ok {
+			if text := restartPrompt(c, call); text != "" {
+				parts = append(parts, text)
+			}
+		}
 		// An assignment before gh lasts for that command only.
 		if !isGh && setsGhRepo(c.words) {
 			g.ghRepoSet = true
@@ -1400,6 +1405,62 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 		arguments = append(arguments, "none")
 	}
 	p.add("Arguments", strings.Join(arguments, ", "))
+	return p.String()
+}
+
+// restartPrompt describes bot-sessions restart: the folder, each number,
+// the new mode, what --fresh discards and the reason. A restart ends a
+// session, so it asks even though it writes nothing to GitHub. It returns ""
+// for help, which restarts nothing.
+func restartPrompt(c shellCommand, call botSessionsCall) string {
+	args := c.words[call.first:]
+	expanded := call.dirExpands || slices.Contains(c.expands[call.first:], true)
+	// Cobra parses the command's flags with pflag too.
+	flags := pflag.NewFlagSet("restart", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	mode := flags.StringP("mode", "m", "", "")
+	fresh := flags.Bool("fresh", false, "")
+	reason := flags.String("reason", "", "")
+	help := flags.BoolP("help", "h", false, "")
+	err := flags.Parse(args)
+	if err == nil && *help && !expanded {
+		return ""
+	}
+	p := &promptLines{}
+	p.add("Action", "bot-sessions restart")
+	if expanded {
+		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may restart something other than this prompt shows")
+	}
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path", call.unresolved))
+	}
+	p.add("Folder", call.dir)
+	if err != nil {
+		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v)", err))
+		return p.String()
+	}
+	var numbers []string
+	for _, a := range flags.Args() {
+		if isDigits(a) {
+			a = "#" + a
+		}
+		numbers = append(numbers, a)
+	}
+	p.add("Numbers", strings.Join(numbers, ", "))
+	if *mode == "" {
+		p.add("Mode", "each session's current mode")
+	} else {
+		p.add("Mode", *mode)
+	}
+	switch {
+	case *fresh && *mode == "plan":
+		p.add("Fresh", "yes: each worktree is recreated from the default branch, and its branch checkout, uncommitted files and plan files are discarded")
+	case *fresh:
+		p.add("Problem", "--fresh needs --mode plan, so the command restarts nothing")
+	}
+	if *reason != "" {
+		p.addText("Reason", *reason)
+	}
 	return p.String()
 }
 

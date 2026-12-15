@@ -7,6 +7,7 @@ A review session checks the branch against #N and every issue that its PR closes
     - Finish each unmet criterion in a new commit.
     - Remove each change outside every criterion in a new commit, and send it to `bot-sessions issue draft`.
     - Decline a finding with a one-line reason when it names an exempt change, misreads a criterion, or asks for a criterion that the branch can't meet. Record the reason with `roborev comment <id> "<reason>"`. The PR lists each declined unmet criterion as a deviation.
+    - When the plan is wrong, run `bot-sessions -C <main worktree> restart N --mode plan --reason "<text>"`. When a finding needs planned work that the build session left undone, run the same command with `--mode build`. Show the command in a fenced code block first.
 3. Run `roborev close <id>`.
 4. Open the PR when the review passed, or when each finding was declined without a new commit.
     - Run `roborev list --open`, and resolve or close everything on the branch. Run the [Before opening a PR](#checklists) checklist.

@@ -413,3 +413,85 @@ func TestContinueRemovesApprovalWithoutDraft(t *testing.T) {
 		t.Errorf("plan files = %q, want none", got)
 	}
 }
+
+func TestContinueKeepsRestartedPlanSessionWorktree(t *testing.T) {
+	dir, pids, argvs := continuePlans(t, []int{14, 16}, []int{16})
+	wt := worktreeOf(t, 14)
+	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	commitAll(t, wt, "work")
+	head := mustGit(t, wt, "rev-parse", "HEAD")
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan 14\n")
+	if code, _, stderr := runApproveCode("14"); code != 0 {
+		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if code, _, stderr := runContinueCode("14", "16"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := []string{"--issue 16 --mode build build 16", "--issue 14 --mode build --replace build 14"}
+	if got := tabs(*argvs); !slices.Equal(got, want) {
+		t.Errorf("tabs = %q, want %q", got, want)
+	}
+	if got := mustGit(t, wt, "symbolic-ref", "--short", "HEAD"); got != "feat/x\n" {
+		t.Errorf("branch = %q, want feat/x", got)
+	}
+	if got := mustGit(t, wt, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD = %q, want %q", got, head)
+	}
+	if got := readFile(t, filepath.Join(dir, "plans", "14.md")); got != "# Plan 14\n" {
+		t.Errorf("plans/14.md = %q, want the approved draft", got)
+	}
+	if !runner.Alive(pids[14], time.Time{}) {
+		t.Error("continue ended the plan session on a branch; its new tab's wrapper ends it")
+	}
+	if runner.Alive(pids[16], time.Time{}) {
+		t.Error("the detached plan session for 16 still runs")
+	}
+}
+
+func TestContinueSkipsWorktreeThatGitCantRead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		damage func(t *testing.T, wt string)
+		want   string
+	}{
+		"broken .git file": {func(t *testing.T, wt string) {
+			writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(t.TempDir(), "gone")+"\n")
+		}, ": git symbolic-ref HEAD in "},
+		"missing .git file": {func(t *testing.T, wt string) {
+			if err := os.Remove(filepath.Join(wt, ".git")); err != nil {
+				t.Fatal(err)
+			}
+		}, " lacks a readable .git entry: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, argvs := continuePlans(t, []int{14}, []int{14})
+			wt := worktreeOf(t, 14)
+			tc.damage(t, wt)
+			code, stdout, stderr := runContinueCode("14")
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			hint := "; run bot-sessions end 14, then bot-sessions start 14\nno plan session is ready to continue\n"
+			if !strings.HasPrefix(stdout, "#14 stays in planning") || !strings.Contains(stdout, tc.want) || !strings.HasSuffix(stdout, hint) {
+				t.Errorf("stdout = %q, want #14 kept in planning with %q and the hint %q", stdout, tc.want, hint)
+			}
+			if len(*argvs) != 0 {
+				t.Errorf("continue opened tabs: %q", *argvs)
+			}
+		})
+	}
+}
+
+func TestContinueInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
+	_, _, argvs := continuePlans(t, []int{14}, []int{14})
+	wt := worktreeOf(t, 14)
+	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	setPRs(t, nil, errors.New("gh is offline"))
+	t.Chdir(wt)
+	code, _, stderr := runContinueCode("14", "99")
+	if code != 1 || !strings.Contains(stderr, "gh is offline") || !strings.HasSuffix(stderr, "#14's session stays open, so these errors stay readable; run the command again for #14\n") {
+		t.Errorf("exit code = %d, stderr = %q, want 1, the lookup error and #14 kept open", code, stderr)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("continue opened tabs: %q", *argvs)
+	}
+}

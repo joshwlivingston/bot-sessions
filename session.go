@@ -3,13 +3,16 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
@@ -35,19 +38,29 @@ func newSessionCmd() *cobra.Command {
 	flags.SetInterspersed(false)
 	flags.IntVar(&opts.issue, "issue", 0, "the session's issue")
 	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, build, review or draft")
-	flags.StringVar(&opts.promptFile, "prompt-file", "", "in draft mode, the file that holds the first prompt")
+	flags.StringVar(&opts.promptFile, "prompt-file", "", "the file that holds the first prompt, which draft mode needs")
+	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before Claude Code starts")
+	flags.StringVar(&opts.fresh, "fresh", "", "with --replace, recreate the worktree at this commit and delete the issue's plan files")
 	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review | --mode draft --prompt-file PATH) -- claude ARGS..."
+const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH) -- claude ARGS..."
 
 type sessionOptions struct {
 	issue int
 	mode  string
-	// promptFile holds a draft session's first prompt. The wrapper reads
-	// it, instead of taking the prompt as an argument, so a message with
+	// promptFile holds the first prompt of a draft session, or of a
+	// session that restart opened with a reason. The wrapper reads it,
+	// instead of taking the prompt as an argument, so a message with
 	// newlines skips the quoting that wt and tmux do.
 	promptFile string
+	// replace ends the session recorded in the worktree, as restart asks.
+	// The wrapper runs in a new tab, outside the old session's processes,
+	// so it keeps running after that session ends.
+	replace bool
+	// fresh is the commit that a replacing wrapper recreates the worktree
+	// from.
+	fresh string
 }
 
 // modeEnv holds the session's mode, which guard reads.
@@ -62,9 +75,9 @@ const worktreeEnv = "BOT_SESSIONS_WORKTREE"
 // records its own PID and Claude Code's, waits for Claude Code to exit and
 // cleans up. It exits with status 0 so the terminal closes the tab.
 func runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) int {
-	valid := opts.issue >= 1 && opts.promptFile == ""
+	valid := opts.issue >= 1 && (opts.fresh == "" || opts.replace)
 	if opts.mode == "draft" {
-		valid = opts.issue == 0 && opts.promptFile != ""
+		valid = opts.issue == 0 && opts.promptFile != "" && !opts.replace
 	}
 	if !valid || len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
@@ -105,6 +118,16 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	if err := os.Chdir(root); err != nil {
 		return err
 	}
+	if opts.replace {
+		if err := takeOver(worktree); err != nil {
+			return err
+		}
+	}
+	if opts.fresh != "" {
+		if err := startOver(root, opts.issue, opts.mode, worktree, opts.fresh); err != nil {
+			return err
+		}
+	}
 
 	// Ctrl+C belongs to Claude Code. Notify, unlike Ignore, leaves the
 	// child's handling as it is.
@@ -144,6 +167,56 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	cmd.Wait()
 	_, err = closeSession(root, rec, false, newConfirm(stdin, stdout), stdout)
 	return err
+}
+
+// takeOver ends the session recorded in worktree, or drops its record when
+// it stopped. The worktree stays.
+func takeOver(worktree string) error {
+	records, err := loadSessions()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, worktree) })
+	if i < 0 {
+		return nil
+	}
+	if r := records[i]; r.WrapperPID > 0 && sessionRunning(r) {
+		return handOver(r)
+	}
+	return dropRecord(worktree)
+}
+
+// startOver deletes issue n's plan files and recreates worktree, detached at
+// base, with a record in mode. The worktree's branch stays in the
+// repository. The old session's record is gone by then, so an error after
+// the worktree goes names the command that starts the issue again.
+func startOver(root string, n int, mode, worktree, base string) error {
+	for _, rel := range []string{planFile(n), draftFile(n), approvalFile(n)} {
+		if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	// The tab has no -C, and the maintainer may run the command elsewhere.
+	again := "bot-sessions -C " + shellQuote(root) + " start --mode plan " + strconv.Itoa(n)
+	removeAgain := fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(worktree), again)
+	// On Windows, git worktree remove deletes the files of a worktree that
+	// another program works in, and then fails on the folder.
+	if others := otherProcesses(sessionRecord{Worktree: worktree}); len(others) > 0 {
+		names := make([]string, len(others))
+		for i, p := range others {
+			names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
+		}
+		return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run %s", worktree, strings.Join(names, ", "), removeAgain)
+	}
+	if out, err := git.Command(context.Background(), root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
+		// A failed remove may have deleted the .git file, which git
+		// worktree remove then refuses to work without.
+		return fmt.Errorf("git worktree remove %s: %v: %s; delete the folder, run git -C %s worktree prune, then run %s", worktree, err, strings.TrimSpace(string(out)), shellQuote(root), again)
+	}
+	if err := addWorktree(root, session{issue: n, mode: mode, dir: worktree}, base); err != nil {
+		return fmt.Errorf("%v; run %s", err, again)
+	}
+	return nil
 }
 
 // sessionCommand builds the command that runs argv. Claude Code starts

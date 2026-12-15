@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 // fakeClaude stands in for Claude Code in a session's tab. It waits until
@@ -127,6 +128,146 @@ func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 	}
 }
 
+func TestSessionReplaceEndsOldSession(t *testing.T) {
+	wt := startedSession(t)
+	if code, _, stderr := runStartCode("--mode", "plan", "16"); code != 0 {
+		t.Fatalf("start 16: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	other := worktreeOf(t, 16)
+	oldWrapper, _ := startHelper(t, "sleep")
+	oldClaude, _ := startHelper(t, "sleep")
+	otherWrapper, _ := startHelper(t, "sleep")
+	started := time.Now()
+	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		for i := range records {
+			switch {
+			case samePath(records[i].Worktree, wt):
+				records[i].WrapperPID, records[i].ClaudePID, records[i].Started = oldWrapper, oldClaude, started
+			case samePath(records[i].Worktree, other):
+				records[i].WrapperPID, records[i].Started = otherWrapper, started
+			}
+		}
+		return records, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(t.TempDir(), "records.json")
+	t.Chdir(wt)
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
+	var stdout, stderr strings.Builder
+	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--", os.Args[0], copied}
+	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	if runner.Alive(oldWrapper, time.Time{}) || runner.Alive(oldClaude, time.Time{}) {
+		t.Error("the old session still runs")
+	}
+	if !runner.Alive(otherWrapper, time.Time{}) {
+		t.Error("the session in another worktree ended")
+	}
+	var during []sessionRecord
+	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
+		t.Fatal(err)
+	}
+	var mine []sessionRecord
+	for _, r := range during {
+		if samePath(r.Worktree, wt) {
+			mine = append(mine, r)
+		}
+	}
+	if len(during) != 2 || len(mine) != 1 || mine[0].WrapperPID != os.Getpid() || mine[0].ClosingPID != 0 {
+		t.Errorf("records while Claude Code ran = %+v, want the new wrapper's record and the other session's", during)
+	}
+}
+
+func TestSessionReplaceDropsStoppedSession(t *testing.T) {
+	wt := startedSession(t)
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	copied := filepath.Join(t.TempDir(), "records.json")
+	t.Chdir(wt)
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
+	var stdout, stderr strings.Builder
+	argv := []string{"session", "--issue", "14", "--mode", "build", "--replace", "--", os.Args[0], copied}
+	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	var during []sessionRecord
+	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
+		t.Fatal(err)
+	}
+	if len(during) != 1 || during[0].WrapperPID != os.Getpid() || during[0].Mode != "build" {
+		t.Errorf("records while Claude Code ran = %+v, want only the new build session", during)
+	}
+}
+
+func TestSessionFresh(t *testing.T) {
+	wt := startedSession(t)
+	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
+	base := strings.TrimSpace(mustGit(t, wt, "rev-parse", "origin/main"))
+	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	writeFile(t, filepath.Join(wt, "done.txt"), "done\n")
+	commitAll(t, wt, "work")
+	writeFile(t, filepath.Join(wt, "wip.txt"), "unsaved\n")
+	for _, name := range []string{"14.md", "14.draft.md", "14.approved"} {
+		writeFile(t, filepath.Join(root, "plans", name), "x\n")
+	}
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	t.Chdir(wt)
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
+	var stdout, stderr strings.Builder
+	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", base, "--", os.Args[0]}
+	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	if got := strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD")); got != base {
+		t.Errorf("HEAD = %q, want %q", got, base)
+	}
+	if err := exec.Command("git", "-C", wt, "symbolic-ref", "-q", "HEAD").Run(); err == nil {
+		t.Error("the worktree has a branch checked out, want it detached")
+	}
+	for _, name := range []string{"done.txt", "wip.txt"} {
+		if _, err := os.Stat(filepath.Join(wt, name)); !os.IsNotExist(err) {
+			t.Errorf("%s: %v, want it gone", name, err)
+		}
+	}
+	for _, name := range []string{"14.md", "14.draft.md", "14.approved"} {
+		if _, err := os.Stat(filepath.Join(root, "plans", name)); !os.IsNotExist(err) {
+			t.Errorf("plans/%s: %v, want it deleted", name, err)
+		}
+	}
+	if got := readFile(t, filepath.Join(root, "plans", "12.md")); got != "# Plan\n" {
+		t.Errorf("plans/12.md = %q, want another issue's plan kept", got)
+	}
+	mustGit(t, root, "rev-parse", "--verify", "-q", "feat/x")
+	if got := recordedModes(t); got != "14 plan" {
+		t.Errorf("records = %q, want one plan session", got)
+	}
+}
+
+func TestSessionFreshFailureNamesTheRecovery(t *testing.T) {
+	wt := startedSession(t)
+	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
+	writeFile(t, filepath.Join(root, "plans", "14.md"), "x\n")
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	old := stdin
+	t.Cleanup(func() { stdin = old })
+	stdin = strings.NewReader("\n")
+	t.Chdir(wt)
+	var stdout, stderr strings.Builder
+	missing := strings.Repeat("1", 40)
+	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", missing, "--", os.Args[0]}
+	if code := run(argv, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; run bot-sessions -C "+shellQuote(root)+" start --mode plan 14\n") {
+		t.Errorf("exit code = %d, stderr = %q, want the command that starts #14 again", code, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "plans", "14.md")); !os.IsNotExist(err) {
+		t.Errorf("plans/14.md: %v, want it deleted", err)
+	}
+	if got := recordedModes(t); got != "" {
+		t.Errorf("records = %q, want none", got)
+	}
+}
+
 // sessionArgv runs a session in mode and returns the arguments Claude Code
 // received.
 func sessionArgv(t *testing.T, mode string) []string {
@@ -213,6 +354,19 @@ func TestDraftSessionPassesThePromptLast(t *testing.T) {
 	}
 }
 
+func TestIssueSessionPassesThePromptFileLast(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "restart-14.md")
+	prompt := "plan 14\n\nReason for going back: \"x\""
+	writeFile(t, file, prompt)
+	args, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "plan", "--prompt-file", file}, func(string) {})
+	if len(args) == 0 || args[len(args)-1] != prompt {
+		t.Errorf("args = %q, want them to end with %q", args, prompt)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Errorf("prompt file still exists: %v", err)
+	}
+}
+
 func TestDraftSessionKeepsThePromptWhenClaudeFailsToStart(t *testing.T) {
 	t.Chdir(startedSession(t))
 	old := stdin
@@ -264,7 +418,7 @@ func TestSessionRefusesMismatchedFlags(t *testing.T) {
 		"draft without prompt file": {"--mode", "draft"},
 		"draft with issue":          {"--issue", "14", "--mode", "draft", "--prompt-file", "p.md"},
 		"plan without issue":        {"--mode", "plan"},
-		"plan with prompt file":     {"--issue", "14", "--mode", "plan", "--prompt-file", "p.md"},
+		"draft with replace":        {"--mode", "draft", "--prompt-file", "p.md", "--replace"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr strings.Builder
