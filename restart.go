@@ -21,14 +21,14 @@ func newRestartCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(restartSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before Claude Code starts, so a session can restart itself. The worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.\n\n" + numbersHelp,
+		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before Claude Code starts, so a session can restart itself. Without --fresh, the worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.\n\n" + numbersHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return runRestart(mode, reason, fresh, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().StringVarP(&mode, "mode", "m", "", "open every new session in this mode instead: plan or build")
-	cmd.Flags().BoolVar(&fresh, "fresh", false, "with --mode plan, start over: recreate each worktree from the default branch and delete the issue's plan files")
+	cmd.Flags().BoolVar(&fresh, "fresh", false, "with --mode plan, start over: delete the issue's plan files, and recreate each worktree from the default branch, which discards its uncommitted files")
 	cmd.Flags().StringVar(&reason, "reason", "", "add this reason for going back to each new session's first prompt")
 	return cmd
 }

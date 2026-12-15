@@ -245,6 +245,29 @@ func TestSessionFresh(t *testing.T) {
 	}
 }
 
+func TestSessionFreshFailureNamesTheRecovery(t *testing.T) {
+	wt := startedSession(t)
+	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
+	writeFile(t, filepath.Join(root, "plans", "14.md"), "x\n")
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	old := stdin
+	t.Cleanup(func() { stdin = old })
+	stdin = strings.NewReader("\n")
+	t.Chdir(wt)
+	var stdout, stderr strings.Builder
+	missing := strings.Repeat("1", 40)
+	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", missing, "--", os.Args[0]}
+	if code := run(argv, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; run bot-sessions start --mode plan 14\n") {
+		t.Errorf("exit code = %d, stderr = %q, want the command that starts #14 again", code, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "plans", "14.md")); !os.IsNotExist(err) {
+		t.Errorf("plans/14.md: %v, want it deleted", err)
+	}
+	if got := recordedModes(t); got != "" {
+		t.Errorf("records = %q, want none", got)
+	}
+}
+
 // sessionArgv runs a session in mode and returns the arguments Claude Code
 // received.
 func sessionArgv(t *testing.T, mode string) []string {

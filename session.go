@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
@@ -182,17 +183,31 @@ func takeOver(worktree string) error {
 
 // startOver deletes issue n's plan files and recreates worktree, detached at
 // base, with a record in mode. The worktree's branch stays in the
-// repository.
+// repository. The old session's record is gone by then, so an error after
+// the worktree goes names the command that starts the issue again.
 func startOver(root string, n int, mode, worktree, base string) error {
-	if out, err := git.Command(context.Background(), root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
-		return fmt.Errorf("git worktree remove %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
-	}
 	for _, rel := range []string{planFile(n), draftFile(n), approvalFile(n)} {
 		if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
-	return addWorktree(root, session{issue: n, mode: mode, dir: worktree}, base)
+	// On Windows, git worktree remove deletes the files of a worktree that
+	// another program works in, and then fails on the folder.
+	if others := otherProcesses(sessionRecord{Worktree: worktree}); len(others) > 0 {
+		names := make([]string, len(others))
+		for i, p := range others {
+			names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
+		}
+		return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run %s", worktree, strings.Join(names, ", "), selfCommand("restart", "--mode", "plan", "--fresh", strconv.Itoa(n)))
+	}
+	again := selfCommand("start", "--mode", "plan", strconv.Itoa(n))
+	if out, err := git.Command(context.Background(), root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
+		return fmt.Errorf("git worktree remove %s: %v: %s; remove the folder, then run %s", worktree, err, strings.TrimSpace(string(out)), again)
+	}
+	if err := addWorktree(root, session{issue: n, mode: mode, dir: worktree}, base); err != nil {
+		return fmt.Errorf("%v; run %s", err, again)
+	}
+	return nil
 }
 
 // sessionCommand builds the command that runs argv. Claude Code starts
