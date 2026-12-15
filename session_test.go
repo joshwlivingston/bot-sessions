@@ -138,20 +138,22 @@ func sessionArgv(t *testing.T, mode string) []string {
 // starts.
 func sessionArgvWith(t *testing.T, mode string, setup func(wt string)) []string {
 	t.Helper()
-	got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, setup)
+	got, _, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, setup)
 	return got
 }
 
 // runWrappedSession runs the session wrapper with flags and returns the
-// arguments Claude Code received and its mode variable. An outer session's
-// mode variable is set to draft, which the wrapper must replace.
-func runWrappedSession(t *testing.T, flags []string, setup func(wt string)) ([]string, string) {
+// arguments Claude Code received, its mode variable and its worktree
+// variable. An outer session's mode variable is set to draft and its
+// worktree variable to elsewhere, which the wrapper must replace.
+func runWrappedSession(t *testing.T, flags []string, setup func(wt string)) ([]string, string, string) {
 	t.Helper()
 	wt := startedSession(t)
 	setup(wt)
 	t.Chdir(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-args")
 	t.Setenv(modeEnv, "draft")
+	t.Setenv(worktreeEnv, "elsewhere")
 	file := filepath.Join(t.TempDir(), "args.json")
 	t.Setenv("BOT_SESSIONS_ARGS", file)
 	old := selfPath
@@ -166,16 +168,24 @@ func runWrappedSession(t *testing.T, flags []string, setup func(wt string)) ([]s
 	if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil {
 		t.Fatal(err)
 	}
-	return got, readFile(t, file+".mode")
+	return got, readFile(t, file+".mode"), readFile(t, file+".worktree")
 }
 
 func TestSessionSetsModeVariable(t *testing.T) {
 	for _, mode := range []string{"plan", "build"} {
 		t.Run(mode, func(t *testing.T) {
-			if _, got := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, func(string) {}); got != mode {
+			if _, got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, func(string) {}); got != mode {
 				t.Errorf("%s = %q, want %q", modeEnv, got, mode)
 			}
 		})
+	}
+}
+
+func TestSessionSetsWorktreeVariable(t *testing.T) {
+	var wt string
+	_, _, got := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(dir string) { wt = dir })
+	if !samePath(got, wt) {
+		t.Errorf("%s = %q, want %q", worktreeEnv, got, wt)
 	}
 }
 
@@ -185,7 +195,7 @@ func draftSession(t *testing.T, prompt string) ([]string, string, string) {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "draft-1.md")
 	writeFile(t, file, prompt)
-	args, mode := runWrappedSession(t, []string{"--mode", "draft", "--prompt-file", file}, func(string) {})
+	args, mode, _ := runWrappedSession(t, []string{"--mode", "draft", "--prompt-file", file}, func(string) {})
 	return args, mode, file
 }
 
@@ -272,7 +282,7 @@ func TestSessionRejectsExecuteMode(t *testing.T) {
 	if want := "bot-sessions session: --mode is \"execute\"; use plan, build, review or draft\n"; code != 2 || stderr.String() != want {
 		t.Errorf("exit code = %d, stderr = %q, want %q", code, stderr.String(), want)
 	}
-	if _, got := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(string) {}); got != "build" {
+	if _, got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(string) {}); got != "build" {
 		t.Errorf("%s = %q, want build", modeEnv, got)
 	}
 }

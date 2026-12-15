@@ -53,6 +53,11 @@ type sessionOptions struct {
 // modeEnv holds the session's mode, which guard reads.
 const modeEnv = guard.ModeEnv
 
+// worktreeEnv holds the session's worktree. Every process that Claude Code
+// starts inherits it, so end can tell the session's own processes from
+// other programs, even after their parent has exited.
+const worktreeEnv = "BOT_SESSIONS_WORKTREE"
+
 // runSession is the program in each tab that start or issue draft opens. It
 // records its own PID and Claude Code's, waits for Claude Code to exit and
 // cleans up. It exits with status 0 so the terminal closes the tab.
@@ -113,9 +118,9 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	argv = withSessionSettings(argv, self, opts.mode, repoGuard, repoRules)
 	cmd := sessionCommand(argv)
 	cmd.Dir = worktree
-	// A later value wins, so a mode inherited from an outer session is
-	// replaced.
-	cmd.Env = append(os.Environ(), modeEnv+"="+opts.mode)
+	// A later value wins, so a mode or worktree inherited from an outer
+	// session is replaced.
+	cmd.Env = append(os.Environ(), modeEnv+"="+opts.mode, worktreeEnv+"="+worktree)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
