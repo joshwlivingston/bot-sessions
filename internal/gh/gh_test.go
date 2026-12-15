@@ -293,6 +293,12 @@ func TestCreatedIssue(t *testing.T) {
 	}
 }
 
+func TestIssueID(t *testing.T) {
+	if got := IssueID([]byte("1084\n")); got != "1084" {
+		t.Errorf("IssueID = %q, want 1084", got)
+	}
+}
+
 func TestParseClosingIssues(t *testing.T) {
 	out := []byte(`{"data":{"repository":{"url":"https://github.com/o/r",
 		"p90":{"closingIssuesReferences":{"nodes":[{"number":81,"title":"Close the session","labels":{"nodes":[{"name":"bug"}]}}]}},

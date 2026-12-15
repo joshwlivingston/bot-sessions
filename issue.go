@@ -236,7 +236,7 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "bot-sessions issue create: blocker %s: %v\n", b, err)
 			return 1
 		}
-		blockerIDs[i] = strings.TrimSpace(string(out))
+		blockerIDs[i] = gh.IssueID(out)
 	}
 	parent := issueflags.Target{Number: req.Parent}
 	if req.Parent != "" {
@@ -281,7 +281,7 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	if req.Parent != "" {
 		id, err := runGh("api", endpoint(created), "--jq", ".id")
 		if err == nil {
-			_, err = runGh("api", "--method", "POST", endpoint(parent)+"/sub_issues", "-F", "sub_issue_id="+strings.TrimSpace(string(id)))
+			_, err = runGh("api", "--method", "POST", endpoint(parent)+"/sub_issues", "-F", "sub_issue_id="+gh.IssueID(id))
 		}
 		if err != nil {
 			failed("parent "+parent.String(), err)

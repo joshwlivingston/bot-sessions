@@ -141,6 +141,12 @@ func PRHead(dir, repo string, pr int) (Head, error) {
 	return Head{Branch: v.HeadRefName, SHA: v.HeadRefOid, Repo: v.Owner.Login + "/" + v.Repo.Name}, nil
 }
 
+// IssueID reads the id that gh api repos/OWNER/NAME/issues/N --jq .id
+// prints. Blocker and sub-issue links take this id instead of the number.
+func IssueID(out []byte) string {
+	return strings.TrimSpace(string(out))
+}
+
 var createdURL = regexp.MustCompile(`https?://\S+/issues/(\d+)\s*$`)
 
 // CreatedIssue reads the number and URL of the issue that gh issue create
