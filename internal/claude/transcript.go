@@ -124,13 +124,15 @@ func TurnText(path string) (string, error) {
 	var texts []string
 	for sc.Scan() {
 		var line struct {
-			Type    string `json:"type"`
-			IsMeta  bool   `json:"isMeta"`
-			Message struct {
+			Type   string `json:"type"`
+			IsMeta bool   `json:"isMeta"`
+			// A subagent's messages stay out of the main chat.
+			IsSidechain bool `json:"isSidechain"`
+			Message     struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
-		if json.Unmarshal(sc.Bytes(), &line) != nil {
+		if json.Unmarshal(sc.Bytes(), &line) != nil || line.IsSidechain {
 			continue
 		}
 		switch {

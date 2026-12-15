@@ -185,6 +185,8 @@ func TestTurnText(t *testing.T) {
 {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"gh issue create"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}
 {"type":"user","isMeta":true,"message":{"content":"<system-reminder>"}}
+{"type":"user","isSidechain":true,"message":{"content":"subagent task"}}
+{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"subagent text"}]}}
 not json
 {"type":"assistant","message":{"content":[{"type":"text","text":"Body: y"}]}}
 `
