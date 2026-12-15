@@ -255,13 +255,13 @@ var findPwsh = func() bool {
 }
 
 // psArgumentPassing returns the output of $PSNativeCommandArgumentPassing in
-// exe, with the profile loaded, because a profile may change it. It is a
+// pwsh, with the profile loaded, because a profile may change it. It is a
 // variable so tests can skip starting PowerShell.
-var psArgumentPassing = func(exe string) (string, error) {
+var psArgumentPassing = func() (string, error) {
 	// A profile that hangs would stall every prompt.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, "-NonInteractive", "-Command", "$PSNativeCommandArgumentPassing")
+	cmd := exec.CommandContext(ctx, "pwsh", "-NonInteractive", "-Command", "$PSNativeCommandArgumentPassing")
 	// A process that the profile starts may keep the output pipe open.
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
@@ -280,7 +280,7 @@ func splitsQuotes(psExe string) bool {
 	case "":
 		return false
 	case "pwsh":
-		out, err := psArgumentPassing(psExe)
+		out, err := psArgumentPassing()
 		if err != nil {
 			return true
 		}
