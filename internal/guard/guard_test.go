@@ -844,13 +844,14 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 
 func TestGuardHandOffPrompt(t *testing.T) {
 	repo := branchRepo(t, "main")
-	const line = "Session: this session closes after this turn when it is ready, and the command then runs in its tab"
+	const line = "Session: when this session's step is done, the session closes after this turn and the command runs in its tab; otherwise the command runs at once"
 	for _, tc := range []struct {
 		name, mode, command string
 		want                bool
 	}{
 		{"plan in a session", "draft", "bot-sessions plan 50", true},
 		{"restart in a session", "build", "bot-sessions restart --mode review 14", true},
+		{"restart that doesn't parse", "build", "bot-sessions restart 14 --mode", false},
 		{"approve in a session", "draft", "bot-sessions approve 50", false},
 		{"plan outside a session", "", "bot-sessions plan 50", false},
 	} {

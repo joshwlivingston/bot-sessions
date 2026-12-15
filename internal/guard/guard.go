@@ -1850,11 +1850,11 @@ var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "
 // after a turn that ends with the session ready.
 var handOffCommands = []string{"build", "continue", "end", "plan", "restart", "review", "start"}
 
-// addHandOff says that a session that runs bot-sessions sub closes when it
-// is ready. Outside a session, the command runs at once.
+// addHandOff says when a session that runs bot-sessions sub hands its tab
+// to the command. Outside a session, the command runs at once.
 func addHandOff(p *promptLines, sub string) {
 	if os.Getenv(ModeEnv) != "" && slices.Contains(handOffCommands, sub) {
-		p.add("Session", "this session closes after this turn when it is ready, and the command then runs in its tab")
+		p.add("Session", "when this session's step is done, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
 	}
 }
 
@@ -1938,11 +1938,11 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path", call.unresolved))
 	}
 	p.add("Folder", call.dir)
-	addHandOff(p, "restart")
 	if err != nil {
 		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v)", err))
 		return p.String()
 	}
+	addHandOff(p, "restart")
 	var numbers []string
 	for _, a := range flags.Args() {
 		numbers = append(numbers, issueRef(a))
