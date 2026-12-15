@@ -14,10 +14,10 @@ func endClaude(rec sessionRecord) error {
 	// Once Claude Code exits, its processes are missing from its tree, and
 	// one can hold the worktree open.
 	children := runner.Descendants(rec.ClaudePID)
-	if interrupt(rec.ClaudePID) != nil || runner.WaitDead(rec.ClaudePID, rec.Started) != nil {
-		return runner.Force(rec.ClaudePID, rec.Started)
-	}
 	var errs []error
+	if interrupt(rec.ClaudePID) != nil || runner.WaitDead(rec.ClaudePID, rec.Started) != nil {
+		errs = append(errs, runner.Force(rec.ClaudePID, rec.Started))
+	}
 	for pid, created := range children {
 		errs = append(errs, runner.Force(pid, created))
 	}
