@@ -316,6 +316,7 @@ func TestGuardQuotePrompts(t *testing.T) {
 		{"gh-quote-ps73", "PowerShell", ghQuote, true},
 		{"bot-sessions-issue-quote-ps51", "PowerShell", issueQuote, false},
 		{"bot-sessions-issue-quote-ps73", "PowerShell", issueQuote, true},
+		{"gh-quote-legacy-in-line", "PowerShell", "$PSNativeCommandArgumentPassing = 'Legacy'; " + ghQuote, true},
 		{"gh-quote-inner-powershell", "Bash", `powershell -Command "gh issue close 4 --repo o/r --comment 'a\"b'"`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

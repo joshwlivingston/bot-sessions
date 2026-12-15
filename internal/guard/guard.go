@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
@@ -105,7 +107,10 @@ var findPwsh = func() bool {
 // exe, with the profile loaded, because a profile may change it. It is a
 // variable so tests can skip starting PowerShell.
 var psArgumentPassing = func(exe string) (string, error) {
-	out, err := exec.Command(exe, "-NonInteractive", "-Command", "$PSNativeCommandArgumentPassing").Output()
+	// A profile that hangs would stall every prompt.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, exe, "-NonInteractive", "-Command", "$PSNativeCommandArgumentPassing").Output()
 	return string(out), err
 }
 
@@ -113,7 +118,9 @@ var psArgumentPassing = func(exe string) (string, error) {
 // a " unescaped, so the program splits the argument there. Windows PowerShell
 // and pwsh before 7.3 lack $PSNativeCommandArgumentPassing and split it. In
 // pwsh 7.3 and later, Standard and Windows pass the argument whole, and
-// Legacy splits it.
+// Legacy splits it. Windows mode still splits it for a .cmd or .bat program,
+// which guard leaves unchecked, because gh and bot-sessions install as .exe
+// files.
 func splitsQuotes(psExe string) bool {
 	switch psExe {
 	case "":
@@ -154,7 +161,7 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, creates b
 		}
 		return nil, mayCreate(command)
 	}
-	g := &lineGuard{ps: powershell, psExe: psExe, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
+	g := &lineGuard{ps: powershell, psExe: psExe, command: command, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
 	for _, c := range line.cmds {
 		c.splitsQuotes = g.splitsQuotes
 		if g.changeDir(c) {
@@ -234,6 +241,8 @@ type lineGuard struct {
 	// psExe is the PowerShell program that runs the line, or "" for a POSIX
 	// shell.
 	psExe string
+	// command is the line's source.
+	command string
 	// splits caches splitsQuotes once it is known.
 	splits *bool
 	line   shellLine
@@ -255,10 +264,12 @@ type writtenFile struct {
 }
 
 // splitsQuotes reports whether the line's PowerShell splits an argument at
-// a ". It asks PowerShell at most once per line.
+// a ". It asks PowerShell at most once per line. A line that names
+// $PSNativeCommandArgumentPassing may set it to Legacy before gh runs, so it
+// splits.
 func (g *lineGuard) splitsQuotes() bool {
 	if g.splits == nil {
-		s := splitsQuotes(g.psExe)
+		s := g.psExe != "" && strings.Contains(strings.ToLower(g.command), "psnativecommandargumentpassing") || splitsQuotes(g.psExe)
 		g.splits = &s
 	}
 	return *g.splits
