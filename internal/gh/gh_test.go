@@ -316,3 +316,32 @@ func TestParseClosingIssues(t *testing.T) {
 		t.Errorf("missing repository: err = %v", err)
 	}
 }
+
+func TestParseIssueNumbers(t *testing.T) {
+	page := func(more bool, numbers ...int) []byte {
+		var nodes []string
+		for _, n := range numbers {
+			nodes = append(nodes, fmt.Sprintf(`{"number":%d}`, n))
+		}
+		return []byte(fmt.Sprintf(`{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":%v,"endCursor":"c1"},"nodes":[%s]}}}}`, more, strings.Join(nodes, ",")))
+	}
+	for _, tc := range []struct {
+		name string
+		out  []byte
+		want []int
+		next string
+	}{
+		{"inside and outside", page(true, 3, 5, 6, 9, 12), []int{5, 6, 9}, "c1"},
+		{"every number above last", page(true, 11, 12), nil, ""},
+		{"last page", page(false, 4, 5), []int{5}, ""},
+		{"empty page", page(false), nil, ""},
+	} {
+		got, next, err := parseIssueNumbers(tc.out, 5, 10)
+		if err != nil || !slices.Equal(got, tc.want) || next != tc.next {
+			t.Errorf("%s: parseIssueNumbers = %v, %q, %v; want %v, %q", tc.name, got, next, err, tc.want, tc.next)
+		}
+	}
+	if _, _, err := parseIssueNumbers([]byte(`{"data":{"repository":null}}`), 5, 10); err == nil || err.Error() != "the gh api graphql output names no repository" {
+		t.Errorf("missing repository: err = %v", err)
+	}
+}
