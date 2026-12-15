@@ -4,16 +4,19 @@ bot-sessions is a command-line program for coding with Claude Code. Each change 
 
 ```mermaid
 flowchart TD
-    main([main]) -- "scheduled test run fails:<br>issue draft" --> draft
-    finding([Finding]) -- "issue draft" --> draft
+    subgraph any["any session"]
+    plan
+    build
+    review
+    end
+    any -. "finds" .-> finding{{Finding}} -- "issue draft" --> draft
+    main([main]) -. "scheduled run" .-> ci([CI]) -. "fails" .-> finding
     draft["Draft<br>↻ answer questions"] == "plan N" ==> plan
     plan["Plan<br>↻ ask for changes"] == "build N" ==> build
     build["Build<br>↻ fix roborev findings"] == "review N" ==> review
-    review["Review<br>↻ fix findings"] == "merge N" ==> merged([Merged])
-    merged == "prune" ==> main
-    build -. "restart --mode plan N" .-> plan
+    review["Review<br>↻ fix findings"] == "merge N" ==> main
     review -. "restart --mode build N" .-> build
-    review -. "restart --mode plan N" .-> plan
+    build & review -. "restart --mode plan N" .-> plan
 ```
 
 ## Install
