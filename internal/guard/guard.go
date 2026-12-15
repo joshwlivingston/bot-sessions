@@ -795,8 +795,21 @@ func createsIssue(args []string) bool {
 			return ok && createMutation.MatchString(query)
 		})
 	}
-	path, _, _ := strings.Cut(endpoint[0], "?")
+	_, path := apiPath(endpoint[0])
 	return issuesEndpoint.MatchString(path)
+}
+
+var apiURL = regexp.MustCompile(`^https?://([^/?]+)(/api/v3)?(/[^?]*)?`)
+
+// apiPath splits a gh api endpoint into its host and its path without the
+// query. gh api accepts a full URL as well as a repos/... path. host is
+// empty for a path.
+func apiPath(endpoint string) (host, path string) {
+	endpoint, _, _ = strings.Cut(endpoint, "?")
+	if m := apiURL.FindStringSubmatch(endpoint); m != nil {
+		return strings.ToLower(m[1]), m[3]
+	}
+	return "", endpoint
 }
 
 // mayWrite guesses whether text that guard can't parse writes to GitHub,
@@ -935,10 +948,15 @@ func ghTarget(args []string, repo string, ghRepoSet bool, dir string) (string, s
 	number := ""
 	if len(args) > 0 && args[0] == "api" {
 		if endpoint := positionals(args[1:], apiBoolFlags...); len(endpoint) > 0 {
-			if m := apiRepo.FindStringSubmatch(endpoint[0]); m != nil {
-				return m[1], apiNumberOf(endpoint[0])
+			host, path := apiPath(endpoint[0])
+			if m := apiRepo.FindStringSubmatch(path); m != nil {
+				if host != "" && host != "api.github.com" {
+					// gh names a repository on another host as HOST/OWNER/REPO.
+					return host + "/" + m[1], apiNumberOf(path)
+				}
+				return m[1], apiNumberOf(path)
 			}
-			number = apiNumberOf(endpoint[0])
+			number = apiNumberOf(path)
 		}
 	} else if len(args) > 1 && (args[0] == "issue" || args[0] == "pr") && args[1] != "create" && args[1] != "list" {
 		rest := args[2:]
