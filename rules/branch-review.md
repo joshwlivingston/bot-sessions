@@ -15,7 +15,7 @@ A review session checks the branch against #N and every issue that its PR closes
     - Otherwise, ask the maintainer to push the branch. Then open the PR against `{baseBranch}` with `gh pr create --repo {upstreamRepo} --base {baseBranch} --title "..." --body-file <path>`, using the final title and body from [Pull requests](#pull-requests). Its title and body need [approval](#who-does-what).
 5. After the maintainer merges the PR, check with `gh pr view` and `gh issue view` that the PR is merged and each issue it closes is closed. Then send the session's last message:
     - The first line names the merged PR and each closed issue, e.g. `#17 is merged, and #16 is closed.`
-    - The second line is the command that closes the session, in a fenced code block, such as `bot-sessions -C C:\projects\app end 16`, with the main worktree's full path.
+    - After the first line comes the command that closes the session, in a fenced code block, such as `bot-sessions -C C:\projects\app end 16`, with the main worktree's full path.
     - Next comes a list with one item for each step that the maintainer still does by hand. When every step is done, the list says `Nothing is left to do.`
     - Evidence, such as CI runs, comes after that list.
     - After the message, run the command that closes the session, as [Draft, plan, build, review](#draft-plan-build-review) describes.
