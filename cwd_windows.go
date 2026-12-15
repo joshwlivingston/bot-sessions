@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"strings"
 	"syscall"
@@ -94,13 +96,18 @@ func ownedBy(pid int, worktree string) bool {
 // endLeftovers ends the session's own processes that still work in rec's
 // worktree after Claude Code has ended, and the processes they started.
 // A leftover shares the session's console, so Ctrl+C can't reach it alone.
-func endLeftovers(rec sessionRecord) error {
+// It names each process that it ends on stdout.
+func endLeftovers(rec sessionRecord, stdout io.Writer) error {
 	// A process created after the listing has reused a PID, and Force
 	// leaves it alone.
 	listed := time.Now()
 	var errs []error
 	for _, p := range ownProcesses(rec) {
-		errs = append(errs, runner.Force(p.pid, listed))
+		if err := runner.Force(p.pid, listed); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		fmt.Fprintf(stdout, "ended %s (process %d) in %s\n", p.name, p.pid, rec.Worktree)
 	}
 	return errors.Join(errs...)
 }

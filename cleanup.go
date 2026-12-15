@@ -127,7 +127,7 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		// Claude Code has ended, and the reviews have finished, so each
 		// process left with the session's worktree variable is a leftover
 		// shell command.
-		if err := endLeftovers(rec); err != nil {
+		if err := endLeftovers(rec, stdout); err != nil {
 			release(rec.Worktree)
 			return false, err
 		}
@@ -218,7 +218,7 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 			return false, err
 		}
 	}
-	if err := endLeftovers(rec); err != nil {
+	if err := endLeftovers(rec, stdout); err != nil {
 		release(rec.Worktree)
 		return false, err
 	}
