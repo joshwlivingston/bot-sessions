@@ -506,7 +506,7 @@ func (g *lineGuard) changeDir(c shellCommand) bool {
 }
 
 // recordWrites notes the files that c writes with > or >>, tee, or
-// PowerShell's Set-Content, Out-File and Add-Content.
+// PowerShell's Set-Content, Out-File, Add-Content and Tee-Object.
 func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 	if len(c.words) == 0 {
 		return
@@ -541,12 +541,19 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 		paths := pos[:min(1, len(pos))]
 		for _, k := range []string{"-path", "-filepath", "-literalpath"} {
 			if v, ok := named[k]; ok {
-				paths = []string{v}
+				paths = []string{v.value}
 			}
 		}
+		// Out-File and Tee-Object lack -Value and take the text as
+		// -InputObject.
+		valueParam := "-value"
+		if name == "out-file" || name == "tee-object" {
+			valueParam = "-inputobject"
+		}
 		w := writtenFile{}
-		if v, ok := named["-value"]; ok && !appendTo {
-			w = g.literal(v + "\n")
+		if v, ok := named[valueParam]; ok && !appendTo {
+			// The +1 skips the command name in c.words.
+			w = writtenFile{v.value + "\n", !c.expands[v.word+1]}
 		} else if c.hasStdin && !appendTo {
 			w = g.stdinText(c)
 		}
@@ -585,8 +592,8 @@ func (g *lineGuard) literal(text string) writtenFile {
 // shortened. Each -Name takes the next word as its value unless it is one
 // of switches. Shortened names are returned in full when they match one of
 // knownParams.
-func psParams(args []string, switches ...string) (map[string]string, []string) {
-	named := map[string]string{}
+func psParams(args []string, switches ...string) (map[string]psParam, []string) {
+	named := map[string]psParam{}
 	var pos []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -598,17 +605,24 @@ func psParams(args []string, switches ...string) (map[string]string, []string) {
 		name = expandParam(name, append(slices.Clone(switches), knownParams...))
 		switch {
 		case hasValue:
-			named[name] = a[len(a)-len(value):]
+			named[name] = psParam{a[len(a)-len(value):], i}
 		case slices.Contains(switches, name):
-			named[name] = ""
+			named[name] = psParam{"", i}
 		case i+1 < len(args):
-			named[name] = args[i+1]
+			named[name] = psParam{args[i+1], i + 1}
 			i++
 		default:
-			named[name] = ""
+			named[name] = psParam{"", i}
 		}
 	}
 	return named, pos
+}
+
+// psParam is a PowerShell parameter's value and the index in args of the
+// word that holds it.
+type psParam struct {
+	value string
+	word  int
 }
 
 var knownParams = []string{"-path", "-filepath", "-literalpath", "-value", "-encoding", "-inputobject", "-width"}
