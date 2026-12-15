@@ -12,8 +12,8 @@ import (
 )
 
 // TestMain runs the test binary as roborev when ROBOREV_TEST_HELPER is
-// set. The fake roborev prints one job for --all-branches, and fails when
-// its last argument is "fail". With ROBOREV_TEST_LIST set, it prints that
+// set. The fake roborev prints one job for --all-branches, prints a version
+// for version, and fails when its last argument is "fail". With ROBOREV_TEST_LIST set, it prints that
 // variable. Otherwise it prints a receipt whose job id is its stdin's
 // length.
 func TestMain(m *testing.M) {
@@ -23,6 +23,9 @@ func TestMain(m *testing.M) {
 		case "fail":
 			fmt.Fprintln(os.Stderr, "daemon is not running")
 			os.Exit(1)
+		case "version":
+			fmt.Println("roborev v0.69.0")
+			os.Exit(0)
 		case "--all-branches":
 			fmt.Print(`[{"id":7,"status":"running","closed":false,"worktree_path":"/w","git_ref":"abc"}]`)
 			os.Exit(0)
@@ -102,6 +105,19 @@ func TestList(t *testing.T) {
 	}
 	if _, err := List(""); !errors.Is(err, ErrNotInstalled) {
 		t.Errorf("List without roborev = %v, want %v", err, ErrNotInstalled)
+	}
+}
+
+func TestVersion(t *testing.T) {
+	stubRoborev(t)
+	if info, err := Version(); err != nil || info.Line != "roborev v0.69.0" || info.Number != "0.69.0" {
+		t.Errorf("Version() = %+v, %v, want roborev v0.69.0", info, err)
+	}
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, os.Args[0], "fail")
+	}
+	if info, err := Version(); err == nil || err.Error() != "exit status 1" || info.Line != "" {
+		t.Errorf("Version() when roborev fails = %+v, %v, want exit status 1", info, err)
 	}
 }
 

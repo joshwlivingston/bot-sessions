@@ -30,7 +30,6 @@ var adapters = map[string]string{
 // a program whose name a variable holds, as FILE:FUNCTION, with the reason
 // each one is safe.
 var adapterAllowlist = map[string]string{
-	"tools.go:toolCommand":           "switches git, gh, roborev, Claude Code and tmux to their adapters first",
 	"session.go:sessionCommand":      "sends claude.Program to claude.Command first",
 	"interrupt_windows.go:interrupt": "runs bot-sessions itself",
 }
@@ -157,8 +156,8 @@ func TestAdapterViolations(t *testing.T) {
 		{"literal gh outside an adapter", "status.go", `func f() { exec.Command("gh", "pr", "list") }`, 1},
 		{"variable outside an adapter", "status.go", `func f(name string) { exec.Command(name) }`, 1},
 		{"variable in a package-level func literal", "status.go", `var f = func(name string) { exec.CommandContext(ctx, name) }`, 1},
-		{"allowlisted function", "tools.go", `func toolCommand(name string) { exec.Command(name) }`, 0},
-		{"allowlisted name in another file", "internal/foo/foo.go", `func toolCommand(name string) { exec.Command(name) }`, 1},
+		{"allowlisted function", "session.go", `func sessionCommand(name string) { exec.Command(name) }`, 0},
+		{"allowlisted name in another file", "internal/foo/foo.go", `func sessionCommand(name string) { exec.Command(name) }`, 1},
 		{"call inside internal/gh", "internal/gh/gh.go", `func f(name string) { exec.Command("gh"); exec.Command(name) }`, 0},
 		{"literal program without an adapter", "remotes.go", `func f() { exec.Command("ssh", "-G", "x") }`, 0},
 	} {

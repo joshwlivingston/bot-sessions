@@ -60,9 +60,9 @@ func fakeRunnerOf(t *testing.T) *fakeRunner {
 func fakeStart(t *testing.T, system string) *[][]string {
 	t.Helper()
 	var argvs [][]string
-	oldGOOS, oldLookPath, oldRunTool, oldRunner, oldSelf, oldBinaries, oldFetch, oldChanged, oldAsk := goos, lookPath, runTool, newRunner, selfPath, pathBinaries, fetchNumbers, fetchChanged, askOptIn
+	oldGOOS, oldLookPath, oldVersion, oldAuth, oldRunner, oldSelf, oldBinaries, oldFetch, oldChanged, oldAsk := goos, lookPath, toolVersion, ghAuth, newRunner, selfPath, pathBinaries, fetchNumbers, fetchChanged, askOptIn
 	t.Cleanup(func() {
-		goos, lookPath, runTool, newRunner, selfPath, pathBinaries, fetchNumbers, fetchChanged, askOptIn = oldGOOS, oldLookPath, oldRunTool, oldRunner, oldSelf, oldBinaries, oldFetch, oldChanged, oldAsk
+		goos, lookPath, toolVersion, ghAuth, newRunner, selfPath, pathBinaries, fetchNumbers, fetchChanged, askOptIn = oldGOOS, oldLookPath, oldVersion, oldAuth, oldRunner, oldSelf, oldBinaries, oldFetch, oldChanged, oldAsk
 	})
 	// The opt-in question has its own tests.
 	askOptIn = func(string, io.Writer) error { return nil }
@@ -75,7 +75,7 @@ func fakeStart(t *testing.T, system string) *[][]string {
 	writeRoborevHook(t, ".git/hooks")
 	goos = system
 	lookPath = func(file string) (string, error) { return file, nil }
-	runTool = fakeVersions
+	toolVersion, ghAuth = fakeVersions, ghSignedIn
 	fake := &fakeRunner{Terminal: runner.Terminal{GOOS: system, Interrupt: interrupt}, argvs: &argvs}
 	newRunner = func() runner.Runner { return fake }
 	return &argvs

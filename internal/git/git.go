@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
 // Command builds a git command that runs in dir, or in the current folder
@@ -30,6 +32,12 @@ var ErrNotInstalled = errors.New("git is not installed or not on PATH")
 func Output(dir string, args ...string) (string, error) {
 	out, err := Command(context.Background(), dir, args...).Output()
 	return strings.TrimSpace(string(out)), err
+}
+
+// Version runs git --version and reads its output. The error is exec's.
+func Version() (version.Info, error) {
+	out, err := Output("", "--version")
+	return version.Parse(out), err
 }
 
 // Run runs git in dir. The error names the command and quotes git's output.

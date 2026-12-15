@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
 // Command builds a roborev command that runs in dir, or in the current
@@ -23,6 +25,12 @@ var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 // ErrNotInstalled replaces exec.ErrNotFound, whose text names only the
 // program's file.
 var ErrNotInstalled = errors.New("roborev is not installed or not on PATH")
+
+// Version runs roborev version and reads its output. The error is exec's.
+func Version() (version.Info, error) {
+	out, err := Command(context.Background(), "", "version").Output()
+	return version.Parse(string(out)), err
+}
 
 // Job is one roborev job as roborev list --json prints it.
 type Job struct {

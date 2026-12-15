@@ -15,14 +15,18 @@ import (
 )
 
 // TestMain runs the test binary as gh when GH_TEST_HELPER is set. The fake
-// gh prints its arguments and GH_REPO, and fails when its first argument
-// is "fail".
+// gh prints its arguments and GH_REPO, prints a version for --version, and
+// fails when its first argument is "fail".
 func TestMain(m *testing.M) {
 	if os.Getenv("GH_TEST_HELPER") == "1" {
 		args := os.Args[1:]
 		if len(args) > 0 && args[0] == "fail" {
 			fmt.Fprintln(os.Stderr, "HTTP 404: Not Found")
 			os.Exit(1)
+		}
+		if len(args) > 0 && args[0] == "--version" {
+			fmt.Println("gh version 2.40.0 (2023-12-07)")
+			os.Exit(0)
 		}
 		fmt.Printf("%s GH_REPO=%s", strings.Join(args, " "), os.Getenv("GH_REPO"))
 		os.Exit(0)
@@ -97,6 +101,19 @@ func TestOutput(t *testing.T) {
 	var ge *Error
 	if !errors.As(err, &ge) || ge.Err.Error() != "exit status 1" {
 		t.Errorf("Output(fail) error = %#v, want an *Error with exit status 1", err)
+	}
+}
+
+func TestVersion(t *testing.T) {
+	stubGh(t)
+	if info, err := Version(); err != nil || info.Line != "gh version 2.40.0 (2023-12-07)" || info.Number != "2.40.0" {
+		t.Errorf("Version() = %+v, %v, want gh version 2.40.0", info, err)
+	}
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "gh-does-not-exist", args...)
+	}
+	if _, err := Version(); err != ErrNotInstalled {
+		t.Errorf("Version() without gh = %v, want %v", err, ErrNotInstalled)
 	}
 }
 

@@ -23,10 +23,10 @@ import (
 // fakeStatusTools makes every tool look installed and gh signed in.
 func fakeStatusTools(t *testing.T) {
 	t.Helper()
-	oldLookPath, oldRunTool := lookPath, runTool
-	t.Cleanup(func() { lookPath, runTool = oldLookPath, oldRunTool })
+	oldLookPath, oldVersion, oldAuth := lookPath, toolVersion, ghAuth
+	t.Cleanup(func() { lookPath, toolVersion, ghAuth = oldLookPath, oldVersion, oldAuth })
 	lookPath = func(file string) (string, error) { return file, nil }
-	runTool = fakeVersions
+	toolVersion, ghAuth = fakeVersions, ghSignedIn
 }
 
 // setPages makes gh.GraphQL return one page per call, in order.
@@ -1653,7 +1653,7 @@ func TestStatusReportsUnreadableVersion(t *testing.T) {
 	oldGOOS := goos
 	t.Cleanup(func() { goos = oldGOOS })
 	goos = "darwin"
-	runTool = fakeVersionOutput("gh", "gh dev\n", fakeVersions)
+	toolVersion = fakeVersionOutput("gh", "gh dev\n")
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
@@ -1669,7 +1669,7 @@ func TestStatusReportsUnreadableVersion(t *testing.T) {
 func TestStatusReportsSignedOutGh(t *testing.T) {
 	newRepo(t)
 	setPages(t)
-	runTool = ghSignedOut
+	ghAuth = ghSignedOut
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)

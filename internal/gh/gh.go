@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
 // Command builds a gh command that runs in dir, or in the current folder
@@ -74,6 +76,12 @@ func run(ctx context.Context, dir string, env []string, stdout, stderr io.Writer
 // output. A failure other than a missing gh is an *Error.
 func Output(dir string, env []string, args ...string) ([]byte, error) {
 	return run(context.Background(), dir, env, nil, nil, args...)
+}
+
+// Version runs gh --version and reads its output.
+func Version() (version.Info, error) {
+	out, err := Output("", nil, "--version")
+	return version.Parse(string(out)), err
 }
 
 // Stream runs gh in dir with env added to the environment, and sends its

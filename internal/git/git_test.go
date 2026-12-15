@@ -280,3 +280,17 @@ func TestSubjects(t *testing.T) {
 		t.Errorf("Subjects of a missing ref = %v, want the git log error", err)
 	}
 }
+
+func TestVersion(t *testing.T) {
+	if info, err := Version(); err != nil || !strings.HasPrefix(info.Line, "git version ") || len(info.Parts) < 2 {
+		t.Errorf("Version() = %+v, %v, want git's version line and number", info, err)
+	}
+	old := Command
+	t.Cleanup(func() { Command = old })
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "git", "no-such-command")
+	}
+	if info, err := Version(); err == nil || info.Line != "" {
+		t.Errorf("Version() when git fails = %+v, %v, want an error and no line", info, err)
+	}
+}
