@@ -154,6 +154,24 @@ func TestAddWorktreeRefusesRecordedPath(t *testing.T) {
 	}
 }
 
+func TestAddWorktreeDropsRecordWhenGitFails(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	s := session{issue: 14, mode: "plan", dir: worktreeOf(t, 14)}
+	if err := addWorktree(dir, s, "refs/heads/missing"); err == nil || !strings.HasPrefix(err.Error(), "git worktree add ") {
+		t.Errorf("addWorktree = %v, want a git worktree add error", err)
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 0 {
+		t.Errorf("records = %+v, %v, want none", records, err)
+	}
+	if err := addWorktree(dir, s, "HEAD"); err != nil {
+		t.Fatalf("addWorktree at HEAD = %v", err)
+	}
+	if got, want := recordedModes(t), "14 plan"; got != want {
+		t.Errorf("records = %q, want %q", got, want)
+	}
+}
+
 func TestContinueClosesPlanSession(t *testing.T) {
 	dir := newStartRepo(t)
 	fakeStart(t, "windows")
