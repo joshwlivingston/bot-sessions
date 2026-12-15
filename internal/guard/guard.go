@@ -121,7 +121,7 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 				creates = true
 			}
 		}
-		if call, ok := botSessionsReviewGateArgs(c, dir, !powershell); ok {
+		if call, ok := botSessionsSubcommandArgs(c, dir, !powershell, "review-gate"); ok {
 			if text := reviewGatePrompt(c, call); text != "" {
 				parts = append(parts, text)
 			}
@@ -131,7 +131,7 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 				parts = append(parts, text)
 			}
 		}
-		if call, ok := botSessionsRestartArgs(c, dir, !powershell); ok {
+		if call, ok := botSessionsSubcommandArgs(c, dir, !powershell, "restart"); ok {
 			if text := restartPrompt(c, call); text != "" {
 				parts = append(parts, text)
 			}
@@ -1285,36 +1285,37 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) string {
 // findJob is a variable so tests can supply a fixed job.
 var findJob = roborev.FindJob
 
-// reviewGateCall is a bot-sessions review-gate command that
-// botSessionsReviewGateArgs finds.
-type reviewGateCall struct {
+// botSessionsCall is a bot-sessions command that botSessionsSubcommandArgs
+// finds.
+type botSessionsCall struct {
 	botSessionsDir
 	// first is the index of the first argument.
 	first int
 }
 
-// botSessionsReviewGateArgs finds bot-sessions review-gate in c, run from
-// dir. botSessionsIssueArgs already asks when the shell expands the
-// subcommand word.
-func botSessionsReviewGateArgs(c shellCommand, dir string, posix bool) (reviewGateCall, bool) {
+// botSessionsSubcommandArgs finds bot-sessions with the subcommand name in
+// c, run from dir. It skips -C DIR pairs after bot-sessions, as
+// bot-sessions itself does. botSessionsIssueArgs already asks when the
+// shell expands the subcommand word.
+func botSessionsSubcommandArgs(c shellCommand, dir string, posix bool, name string) (botSessionsCall, bool) {
 	for i, w := range c.words {
 		if !isProgram(w, "bot-sessions") {
 			continue
 		}
-		call := reviewGateCall{botSessionsDir: botSessionsDir{dir: dir}}
+		call := botSessionsCall{botSessionsDir: botSessionsDir{dir: dir}}
 		j := call.skipDirs(c, i+1, posix)
-		if j < len(c.words) && !c.expands[j] && c.words[j] == "review-gate" {
+		if j < len(c.words) && !c.expands[j] && c.words[j] == name {
 			call.first = j + 1
 			return call, true
 		}
 	}
-	return reviewGateCall{}, false
+	return botSessionsCall{}, false
 }
 
 // reviewGatePrompt describes bot-sessions review-gate --skip: the failed job
 // that the gate stops blocking on. It returns "" for a command without
 // --skip, and for help, because those leave the gate as it is.
-func reviewGatePrompt(c shellCommand, call reviewGateCall) string {
+func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 	args := c.words[call.first:]
 	expanded := call.dirExpands || slices.Contains(c.expands[call.first:], true)
 	// Cobra parses the command's flags with pflag too.
@@ -1408,28 +1409,11 @@ func mergePrompt(c shellCommand, first int, dir string) string {
 	return p.String()
 }
 
-// botSessionsRestartArgs finds bot-sessions restart in c, run from dir. It
-// skips -C DIR pairs after bot-sessions, as bot-sessions itself does.
-func botSessionsRestartArgs(c shellCommand, dir string, posix bool) (reviewGateCall, bool) {
-	for i, w := range c.words {
-		if !isProgram(w, "bot-sessions") {
-			continue
-		}
-		call := reviewGateCall{botSessionsDir: botSessionsDir{dir: dir}}
-		j := call.skipDirs(c, i+1, posix)
-		if j < len(c.words) && !c.expands[j] && c.words[j] == "restart" {
-			call.first = j + 1
-			return call, true
-		}
-	}
-	return reviewGateCall{}, false
-}
-
 // restartPrompt describes bot-sessions restart: the folder, each number,
 // the new mode, what --fresh discards and the reason. A restart ends a
 // session, so it asks even though it writes nothing to GitHub. It returns ""
 // for help, which restarts nothing.
-func restartPrompt(c shellCommand, call reviewGateCall) string {
+func restartPrompt(c shellCommand, call botSessionsCall) string {
 	args := c.words[call.first:]
 	expanded := call.dirExpands || slices.Contains(c.expands[call.first:], true)
 	// Cobra parses the command's flags with pflag too.
