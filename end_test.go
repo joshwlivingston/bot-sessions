@@ -56,7 +56,7 @@ func TestEnd(t *testing.T) {
 func TestEndHandsOffInsideReviewSession(t *testing.T) {
 	newStartRepo(t)
 	fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("12", "14"); code != 0 {
+	if code, _, stderr := runPlanCode("12", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
