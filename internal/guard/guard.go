@@ -854,7 +854,7 @@ func createsIssue(args []string) bool {
 	if len(args) == 0 || args[0] != "api" {
 		return false
 	}
-	endpoint := positionals(args[1:], apiBoolFlags...)
+	endpoint := apiPositionals(args[1:])
 	if len(endpoint) == 0 {
 		return false
 	}
@@ -1017,7 +1017,7 @@ var (
 func ghTarget(args []string, repo string, ghRepoSet bool, dir string) (string, string) {
 	number := ""
 	if len(args) > 0 && args[0] == "api" {
-		if endpoint := positionals(args[1:], apiBoolFlags...); len(endpoint) > 0 {
+		if endpoint := apiPositionals(args[1:]); len(endpoint) > 0 {
 			host, path := apiPath(endpoint[0])
 			if m := apiRepo.FindStringSubmatch(path); m != nil {
 				if host != "" && host != "api.github.com" {
