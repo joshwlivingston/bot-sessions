@@ -217,10 +217,12 @@ func freshBase(root, remote string) (string, error) {
 // addWorktree creates the session's worktree, detached at base, and records
 // the session.
 func addWorktree(root string, s session, base string) error {
-	if out, err := git.Command(context.Background(), root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
-		return fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
-	}
+	// The check runs again under the lock, because another start for the
+	// same issue can pass the first check while this one fetches.
 	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+		if err := checkWorktreePath(s, r); err != nil {
+			return nil, err
+		}
 		// checkWorktreePath let only a record with an unknown mode through.
 		// Left in place, it would share the path, and prune or end would
 		// remove the new session's worktree with it.
@@ -228,12 +230,14 @@ func addWorktree(root string, s session, base string) error {
 		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
 	})
 	if err != nil {
-		// An unrecorded worktree would block the next start.
-		if out, rerr := git.Command(context.Background(), root, "worktree", "remove", "--force", s.dir).CombinedOutput(); rerr != nil {
-			err = errors.Join(err, fmt.Errorf("git worktree remove %s: %v: %s", s.dir, rerr, strings.TrimSpace(string(out))))
-		}
+		return err
 	}
-	return err
+	if out, err := git.Command(context.Background(), root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
+		err = fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
+		// A record without a worktree would block the next start.
+		return errors.Join(err, dropRecord(s.dir))
+	}
+	return nil
 }
 
 // sessionDir is the worktree that start opens for issue n.
