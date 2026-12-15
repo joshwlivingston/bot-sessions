@@ -127,7 +127,13 @@ func continueSessions(issues []int, all bool, earlier error, stdout io.Writer) e
 	if len(ready) > 0 {
 		// The plans were checked, so build mode skips a second lookup on
 		// GitHub.
-		errs = append(errs, start(ready, "build", true, stdout))
+		handedOff, err := start(ready, "build", true, stdout)
+		// The recorded command does the rest after the session's turn
+		// ends.
+		if handedOff {
+			return errors.Join(errs...)
+		}
+		errs = append(errs, err)
 	}
 	// A plan session on a branch came from restart, and its worktree holds
 	// the build work. start would remove that worktree. restart keeps it,
