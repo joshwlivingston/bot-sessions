@@ -363,6 +363,8 @@ func TestGuardPromptText(t *testing.T) {
 		{"bot-sessions-issue-bad-flags", "Bash", `bot-sessions issue create --title T --body-file body.md --parent x`, dir},
 		{"bot-sessions-issue-single-dash", "Bash", `bot-sessions issue create -title x --body-file body.md`, dir},
 		{"bot-sessions-issue-short-flags", "Bash", `bot-sessions issue create -R o/r -t "Fix the thing" -F body.md -l bug -l docs -B 84 -B a/b#12 -P 135`, dir},
+		{"gh-expanded-body", "Bash", `gh issue comment 4 --repo o/r --body $B`, dir},
+		{"gh-expanded-repo", "PowerShell", `gh issue close 4 --repo $R`, dir},
 		{"several-writes", "Bash", `gh issue close 4 --repo o/r --comment "Done in #5." && gh api --method POST repos/o/r/issues/6/dependencies/blocked_by -F issue_id=123 && gh issue close 7 --repo o/r`, dir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

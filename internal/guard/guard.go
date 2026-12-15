@@ -1079,6 +1079,11 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 		action = "gh " + strings.Join(args[:min(2, len(args))], " ")
 	}
 	add("Action", action)
+	// The words after gh hold its arguments and any -R or --repo before them.
+	gh := slices.IndexFunc(c.words, func(w string) bool { return isProgram(w, "gh") })
+	if slices.Contains(c.expands[gh+1:], true) {
+		add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may write something other than this prompt shows")
+	}
 	repo, number := ghTarget(args, repo, g.ghRepoSet, dir)
 	add("Repository", repo)
 	if number != "" {
