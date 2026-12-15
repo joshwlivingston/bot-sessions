@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -286,24 +287,36 @@ func (e unknownRefError) Error() string {
 	return e.ref + " names neither a branch on " + e.remote + " nor a commit"
 }
 
-// checkout fetches the remote and checks out ref detached. ref is a branch
-// on the remote, or else any commit that git can resolve.
+// checkout fetches ref from the remote and checks it out detached. ref is
+// a branch on the remote, or else a commit's hash. A local branch never
+// stands in for a remote one.
 func (ws *workspace) checkout(ref string) (string, error) {
-	if err := git.Run(ws.dir, "fetch", "--quiet", "--prune", ws.remote); err != nil {
-		return "", err
-	}
-	sha, err := git.Output(ws.dir, "rev-parse", "--verify", "--quiet", "refs/remotes/"+ws.remote+"/"+ref+"^{commit}")
-	if err != nil {
-		sha, err = git.Output(ws.dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-	}
-	if err != nil {
-		return "", unknownRefError{ref, ws.remote}
+	var sha string
+	if err := git.Run(ws.dir, "fetch", "--quiet", ws.remote, "refs/heads/"+ref); err == nil {
+		sha, err = git.Output(ws.dir, "rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}")
+		if err != nil {
+			return "", fmt.Errorf("git rev-parse FETCH_HEAD after fetching %s: %v", ref, err)
+		}
+	} else {
+		// The branch is missing, or the remote is unreachable.
+		if err := git.Run(ws.dir, "fetch", "--quiet", ws.remote); err != nil {
+			return "", err
+		}
+		if !commitHash.MatchString(ref) {
+			return "", unknownRefError{ref, ws.remote}
+		}
+		if sha, err = git.Output(ws.dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+			return "", unknownRefError{ref, ws.remote}
+		}
 	}
 	if err := git.Run(ws.dir, "checkout", "--quiet", "--force", "--detach", sha); err != nil {
 		return "", err
 	}
 	return sha, nil
 }
+
+// commitHash matches a full or abbreviated commit hash.
+var commitHash = regexp.MustCompile(`^[0-9a-fA-F]{4,64}$`)
 
 // goTest builds the go test command. Tests replace it.
 var goTest = func(ctx context.Context, dir string) *exec.Cmd {

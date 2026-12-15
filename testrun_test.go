@@ -263,7 +263,7 @@ func TestTestWatchKeepsPollingAfterFailedFetch(t *testing.T) {
 	if got := testedCommits(stdout); !slices.Equal(got, []string{first, second}) {
 		t.Errorf("tested %q, want %q", got, []string{first, second})
 	}
-	if !strings.HasPrefix(stderr, "bot-sessions test: git fetch --quiet --prune origin: ") {
+	if !strings.HasPrefix(stderr, "bot-sessions test: git fetch --quiet origin: ") {
 		t.Errorf("stderr = %q, want the failed fetch", stderr)
 	}
 }
@@ -299,6 +299,10 @@ func TestTestWatchKeepsPollingAfterRefGoesAway(t *testing.T) {
 	dir, _ := testFixture(t, goModule(passingTest))
 	mustGit(t, dir, "push", "-q", "origin", "main:topic")
 	first := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	// A local branch of the same name stays untested.
+	mustGit(t, dir, "checkout", "-q", "-b", "topic")
+	commitFiles(t, dir, goModule(failingTest))
+	mustGit(t, dir, "checkout", "-q", "main")
 	var second string
 	watchPolls(t,
 		func() { mustGit(t, dir, "push", "-q", "origin", "--delete", "topic") },
