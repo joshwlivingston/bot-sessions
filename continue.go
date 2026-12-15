@@ -262,7 +262,6 @@ func openBuildSessions(issues []int, stdout io.Writer) error {
 	var plans []sessionRecord
 	for i, n := range issues {
 		sessions[i] = newSession(root, n, "build")
-		sessions[i].planned = true
 		if r, ok := planToReplace(sessions[i], records); ok {
 			plans = append(plans, r)
 			continue
@@ -305,7 +304,7 @@ func hasBranch(worktree string) (bool, error) {
 // because the plan is done.
 func planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
 	for _, r := range records {
-		if s.mode == "build" && s.planned && r.Issue == s.issue && r.Mode == "plan" && samePath(r.Worktree, s.dir) {
+		if s.mode == "build" && r.Issue == s.issue && r.Mode == "plan" && samePath(r.Worktree, s.dir) {
 			return r, true
 		}
 	}

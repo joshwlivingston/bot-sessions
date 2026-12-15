@@ -21,12 +21,10 @@ import (
 )
 
 type session struct {
-	issue int
-	mode  string
-	// planned is whether the issue's plan file exists.
-	planned bool
-	name    string
-	prompt  string
+	issue  int
+	mode   string
+	name   string
+	prompt string
 	// dir is the session's worktree.
 	dir string
 	// promptFile holds the session's first prompt, in place of prompt.

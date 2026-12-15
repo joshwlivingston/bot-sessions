@@ -5,14 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
@@ -30,8 +29,8 @@ func newStartCmd() *cobra.Command {
 	}
 	flags := cmd.Flags()
 	flags.StringVarP(&opts.mode, "mode", "m", "", "run this stage's command for each issue instead: plan, build, review, merge or end")
-	flags.BoolVarP(&opts.all, "all", "a", false, "start every issue that bot-sessions status lists under \"Ready now\"")
-	flags.BoolVarP(&opts.yes, "yes", "y", false, fmt.Sprintf("with --all, start more than %d sessions without asking, and skip the opt-in question", askAbove))
+	flags.BoolVarP(&opts.all, "all", "a", false, "run the next step for every open issue, every issue with a recorded session and every ready draft session")
+	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, run the commands without asking, and skip the opt-in question")
 	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that start would run, and run none of them")
 	return cmd
 }
@@ -57,6 +56,8 @@ A session is ready as bot-sessions wait -h describes. For a draft session's labe
 
 With --mode, start runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, start runs bot-sessions restart --mode STAGE N instead.
 
+With --all, start finds the next step for every open issue, every issue with a recorded session and every ready draft session. It lists each command, then asks once before it runs them.
+
 start prints each command before it runs it. With --dry-run, start prints the commands and runs none of them.`
 
 const startSynopsis = "bot-sessions start [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)"
@@ -72,9 +73,6 @@ type startOptions struct {
 	yes    bool
 	dryRun bool
 }
-
-// askAbove is the most sessions that start --all opens without asking.
-const askAbove = 5
 
 func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
 	usage := func(format string, a ...any) int {
@@ -115,17 +113,13 @@ func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if opts.all {
-		if err := startAll(context.Background(), "", opts.yes, stdout); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions start: %v\n", err)
-			return 1
-		}
-		return 0
+		return startAll(opts.yes, opts.dryRun, stdout, stderr)
 	}
 	steps, ok := startSteps(numbers, labels, opts.mode, stderr)
 	if !ok {
 		return 1
 	}
-	return runSteps(steps, opts.dryRun, stdout, stderr)
+	return runSteps(steps, opts.dryRun, true, stdout, stderr)
 }
 
 // step is what start does for one issue or draft session: run the command
@@ -206,6 +200,73 @@ func modeStep(n int, mode string, f stageFacts) step {
 	return step{args: []string{mode, num}}
 }
 
+// startAll runs the next step for every open issue, every issue with a
+// recorded session and every ready draft session. It lists the commands
+// and asks once before it runs them, unless yes is set. With yes, it skips
+// the opt-in question too.
+func startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, "bot-sessions start: %v\n", err)
+		return 1
+	}
+	root, err := startRoot()
+	if err != nil {
+		return fail(err)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		return fail(err)
+	}
+	work, err := loadRepo(context.Background(), root, upstreamRemote(root))
+	if err != nil {
+		return fail(err)
+	}
+	var numbers []int
+	for _, is := range work.Issues {
+		numbers = append(numbers, is.Number)
+	}
+	for _, r := range records {
+		if r.known() && r.Mode != "draft" {
+			numbers = append(numbers, r.Issue)
+		}
+	}
+	slices.Sort(numbers)
+	numbers = slices.Compact(numbers)
+	var steps []step
+	if len(numbers) > 0 {
+		facts, missing, _, err := loadStageFacts(root, numbers, records, &work)
+		if err != nil {
+			return fail(err)
+		}
+		for _, n := range numbers {
+			if !slices.Contains(missing, n) {
+				steps = append(steps, nextStep(n, facts[n]))
+			}
+		}
+	}
+	for _, r := range records {
+		if r.Mode == "draft" && r.Ready {
+			steps = append(steps, draftStep(r))
+		}
+	}
+	steps = slices.DeleteFunc(steps, func(s step) bool { return s.args == nil })
+	if len(steps) == 0 {
+		fmt.Fprintln(stdout, "no issue has a next step")
+		return 0
+	}
+	for _, s := range steps {
+		fmt.Fprintln(stdout, selfCommand(s.args...))
+	}
+	if dryRun {
+		return 0
+	}
+	if !yes && !newConfirm(stdin, stdout)(fmt.Sprintf("Run %d commands?", len(steps))) {
+		fmt.Fprintln(stdout, "ran no command")
+		return 0
+	}
+	return runSteps(steps, false, !yes, stdout, stderr)
+}
+
 // startSteps finds the step for each issue and draft label, or with mode
 // the step that runs that stage. It reports each number that isn't an
 // issue, and each label without a draft session, on stderr, and then ok is
@@ -239,7 +300,7 @@ func startSteps(numbers []int, labels []string, mode string, stderr io.Writer) (
 	if len(numbers) > 0 {
 		var missing []int
 		var repo string
-		facts, missing, repo, err = loadStageFacts(root, numbers, records)
+		facts, missing, repo, err = loadStageFacts(root, numbers, records, nil)
 		if err != nil {
 			fail("%v", err)
 			return nil, false
@@ -265,10 +326,11 @@ func startSteps(numbers []int, labels []string, mode string, stderr io.Writer) (
 }
 
 // loadStageFacts reads what start needs about each issue from GitHub,
-// roborev, the records and the plan files. missing lists the numbers that
-// aren't issues in repo, the upstream repository as OWNER/NAME. When any
-// number is missing, facts is nil.
-func loadStageFacts(root string, numbers []int, records []sessionRecord) (facts map[int]stageFacts, missing []int, repo string, err error) {
+// roborev, the records and the plan files. work holds the repository's open
+// issues, or is nil to load them. missing lists the numbers that aren't
+// issues in repo, the upstream repository as OWNER/NAME, and facts leaves
+// them out.
+func loadStageFacts(root string, numbers []int, records []sessionRecord, work *gh.Repo) (facts map[int]stageFacts, missing []int, repo string, err error) {
 	remote := upstreamRemote(root)
 	host, repo, err := ghRepo(root, remote)
 	if err != nil {
@@ -289,21 +351,24 @@ func loadStageFacts(root string, numbers []int, records []sessionRecord) (facts 
 			anyOpen = true
 		}
 	}
-	if len(missing) > 0 {
-		return nil, missing, repo, nil
-	}
 	byNum := map[int]*item{}
-	if anyOpen {
-		work, err := loadRepo(context.Background(), root, remote)
+	if anyOpen && work == nil {
+		loaded, err := loadRepo(context.Background(), root, remote)
 		if err != nil {
 			return nil, nil, repo, err
 		}
-		for _, it := range classify(work, func(int) (time.Time, bool) { return time.Time{}, false }, nil) {
+		work = &loaded
+	}
+	if anyOpen {
+		for _, it := range classify(*work, func(int) (time.Time, bool) { return time.Time{}, false }, nil) {
 			byNum[it.Number] = it
 		}
 	}
 	facts = map[int]stageFacts{}
 	for _, n := range numbers {
+		if slices.Contains(missing, n) {
+			continue
+		}
 		t := targets[n]
 		f := stageFacts{open: t.State == "OPEN", openPRs: t.OpenPRs}
 		for _, r := range records {
@@ -329,14 +394,15 @@ func loadStageFacts(root string, numbers []int, records []sessionRecord) (facts 
 		}
 		facts[n] = f
 	}
-	return facts, nil, repo, nil
+	return facts, missing, repo, nil
 }
 
 // errReported is a command's failure that the command already printed.
 var errReported = errors.New("the command failed")
 
-// runCommand runs one command that start prints. Tests replace it.
-var runCommand func(args []string, stdout, stderr io.Writer) error
+// runCommand runs one command that start prints. With ask false, plan skips
+// the opt-in question. Tests replace it.
+var runCommand func(args []string, ask bool, stdout, stderr io.Writer) error
 
 func init() {
 	// An initializer would make runCommand depend on every command.
@@ -345,7 +411,7 @@ func init() {
 
 // runStartCommand runs the bot-sessions command args in this process,
 // which keeps the -C options and the working directory.
-func runStartCommand(args []string, stdout, stderr io.Writer) error {
+func runStartCommand(args []string, ask bool, stdout, stderr io.Writer) error {
 	words, mode := args[1:], ""
 	if args[0] == "restart" {
 		// restart --mode STAGE N
@@ -361,7 +427,7 @@ func runStartCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	switch args[0] {
 	case "plan":
-		return planSessions(numbers, true, stdout)
+		return planSessions(numbers, ask, stdout)
 	case "build":
 		return build(numbers, false, stdout)
 	case "review":
@@ -379,10 +445,10 @@ func runStartCommand(args []string, stdout, stderr io.Writer) error {
 	return fmt.Errorf("start can't run %s", args[0])
 }
 
-// runSteps prints each step and runs its command, unless dryRun is set. A
-// failed command doesn't stop the steps that follow, and makes the exit
-// code 1.
-func runSteps(steps []step, dryRun bool, stdout, stderr io.Writer) int {
+// runSteps prints each step and runs its command, unless dryRun is set.
+// With ask false, plan skips the opt-in question. A failed command doesn't
+// stop the steps that follow, and makes the exit code 1.
+func runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer) int {
 	code := 0
 	for _, s := range steps {
 		if s.note != "" {
@@ -393,7 +459,7 @@ func runSteps(steps []step, dryRun bool, stdout, stderr io.Writer) int {
 		if dryRun {
 			continue
 		}
-		if err := runCommand(s.args, stdout, stderr); err != nil {
+		if err := runCommand(s.args, ask, stdout, stderr); err != nil {
 			if !errors.Is(err, errReported) {
 				fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.args[0], err)
 			}
@@ -411,146 +477,4 @@ func startRoot() (string, error) {
 		return "", err
 	}
 	return filepath.FromSlash(worktrees[0]), nil
-}
-
-// startAll starts every issue that bot-sessions status lists under "Ready
-// now". It skips an issue with a recorded session, including a plan session
-// that start N would replace, because --all only opens new sessions. It asks
-// before it opens more than askAbove sessions, unless yes is set.
-func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) error {
-	root, err := startRoot()
-	if err != nil {
-		return err
-	}
-	items, err := status(ctx)
-	if err != nil {
-		return err
-	}
-	ready := readyNow(items)
-	if len(ready) == 0 {
-		fmt.Fprintln(stdout, "no issue is ready")
-		return nil
-	}
-	records, err := loadSessions()
-	if err != nil {
-		return err
-	}
-	var issues []int
-	for _, n := range ready {
-		if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.known() }); i >= 0 {
-			fmt.Fprintf(stdout, "skipping #%d: it has a %s session; end it or run %s\n", n, records[i].Mode, selfCommand("prune"))
-			continue
-		}
-		issues = append(issues, n)
-	}
-	if len(issues) == 0 {
-		return nil
-	}
-	if len(issues) > askAbove && !yes {
-		// The preview leaves the messages to the start that follows.
-		sessions, err := plannedSessions(root, issues, mode, io.Discard)
-		if err != nil {
-			return err
-		}
-		for _, s := range sessions {
-			fmt.Fprintf(stdout, "#%d %s\n", s.issue, s.mode)
-		}
-		if !newConfirm(stdin, stdout)(fmt.Sprintf("Start %d sessions?", len(sessions))) {
-			fmt.Fprintln(stdout, "started no session")
-			return nil
-		}
-	}
-	return start(issues, mode, !yes, stdout)
-}
-
-// start opens a session for each issue. With ask false, as under --yes, it
-// skips the opt-in question.
-func start(issues []int, mode string, ask bool, stdout io.Writer) error {
-	root, err := startRoot()
-	if err != nil {
-		return err
-	}
-	sessions, err := plannedSessions(root, issues, mode, stdout)
-	if err != nil {
-		return err
-	}
-	records, err := loadSessions()
-	if err != nil {
-		return err
-	}
-	// Every check runs before a plan session closes, so a failed start
-	// leaves it running.
-	var plans []sessionRecord
-	for _, s := range sessions {
-		if r, ok := planToReplace(s, records); ok {
-			plans = append(plans, r)
-			continue
-		}
-		if err := checkWorktreePath(s, records); err != nil {
-			return err
-		}
-	}
-	if err := checkOutside(plans); err != nil {
-		return err
-	}
-	return openNew(root, sessions, ask, func() error { return closePlanSessions(root, plans, stdout) }, stdout)
-}
-
-// plannedSessions picks each issue's mode: build when its plan file exists
-// in root, the main worktree, and was saved after the issue last changed,
-// plan otherwise, and mode for every issue when mode is set. Each session
-// opens in its own worktree under root. Outside plan mode, an approved
-// draft becomes the plan file first. A plan session leaves the draft and
-// its approval as they are, because it may still revise the draft.
-func plannedSessions(root string, issues []int, mode string, stdout io.Writer) ([]session, error) {
-	repo := filepath.Base(root)
-	saved := map[int]time.Time{}
-	var withPlan []int
-	for _, n := range issues {
-		if mode != "plan" {
-			if err := saveApproved(root, n, stdout); err != nil {
-				return nil, err
-			}
-		}
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		saved[n] = info.ModTime()
-		withPlan = append(withPlan, n)
-	}
-	changed := map[int]time.Time{}
-	// An explicit mode needs nothing from GitHub.
-	if len(withPlan) > 0 && mode == "" {
-		var err error
-		if changed, err = fetchChanged(root, upstreamRemote(root), withPlan); err != nil {
-			return nil, err
-		}
-	}
-	var sessions []session
-	for _, n := range issues {
-		num := strconv.Itoa(n)
-		t, ok := saved[n]
-		current := ok && !t.Before(changed[n])
-		m := mode
-		switch {
-		case m != "":
-		case current:
-			m = "build"
-		default:
-			m = "plan"
-		}
-		sessions = append(sessions, session{
-			issue:   n,
-			mode:    m,
-			planned: ok,
-			name:    fmt.Sprintf("%s/%s (%s)", repo, num, m),
-			prompt:  m + " " + num,
-			dir:     sessionDir(root, n),
-		})
-	}
-	return sessions, nil
 }
