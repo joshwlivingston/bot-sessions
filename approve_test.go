@@ -155,31 +155,32 @@ func TestPlanReady(t *testing.T) {
 		name  string
 		setup func(t *testing.T, dir string)
 		want  bool
+		stale bool
 	}{
-		{"nothing", func(t *testing.T, dir string) {}, false},
-		{"approved", func(t *testing.T, dir string) { writeApprovedDraft(t, dir, 14) }, true},
+		{"nothing", func(t *testing.T, dir string) {}, false, false},
+		{"approved", func(t *testing.T, dir string) { writeApprovedDraft(t, dir, 14) }, true, false},
 		{"approved before the issue changed", func(t *testing.T, dir string) {
 			writeApprovedDraft(t, dir, 14)
 			setTime(t, filepath.Join(dir, "plans", "14.approved"), changed.Add(-time.Minute))
-		}, false},
+		}, false, true},
 		{"draft edited after approval", func(t *testing.T, dir string) {
 			writeApprovedDraft(t, dir, 14)
 			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan, revised\n")
-		}, false},
+		}, false, false},
 		{"unapproved draft", func(t *testing.T, dir string) {
 			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
-		}, false},
+		}, false, false},
 		{"saved", func(t *testing.T, dir string) {
 			writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
-		}, true},
+		}, true, false},
 		{"saved before the issue changed", func(t *testing.T, dir string) {
 			writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 			setTime(t, filepath.Join(dir, "plans", "14.md"), changed.Add(-time.Minute))
-		}, false},
+		}, false, true},
 		{"saved with a draft beside it", func(t *testing.T, dir string) {
 			writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan, revised\n")
-		}, false},
+		}, false, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -189,8 +190,8 @@ func TestPlanReady(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.setup(t, dir)
-			if got, err := planReady(dir, 14, changed); err != nil || got != tt.want {
-				t.Errorf("planReady = %v, %v, want %v", got, err, tt.want)
+			if got, stale, err := planReady(dir, 14, changed); err != nil || got != tt.want || stale != tt.stale {
+				t.Errorf("planReady = %v, %v, %v, want %v, %v", got, stale, err, tt.want, tt.stale)
 			}
 		})
 	}

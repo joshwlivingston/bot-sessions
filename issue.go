@@ -266,7 +266,11 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	created := issueflags.Target{Number: number}
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
 	if os.Getenv(modeEnv) == "draft" {
-		markFiled(stderr, number, filedHere(url))
+		here, err := filedHere(url)
+		if err != nil {
+			fmt.Fprintf(stderr, "bot-sessions issue create: warning: checking #%s's repository for bot-sessions start: %v\n", number, err)
+		}
+		markFiled(stderr, number, here)
 	}
 	code := 0
 	failed := func(link string, err error) {
@@ -314,14 +318,14 @@ func markFiled(stderr io.Writer, number string, here bool) {
 // filedHere reports whether url names an issue in the upstream remote's
 // repository, whose numbers bot-sessions start reads. An issue that
 // --repo filed elsewhere has a number from another sequence.
-func filedHere(url string) bool {
+func filedHere(url string) (bool, error) {
 	root, err := startRoot()
 	if err != nil {
-		return false
+		return false, err
 	}
 	_, repo, err := ghRepo(root, upstreamRemote(root))
 	if err != nil {
-		return false
+		return false, err
 	}
-	return strings.HasPrefix(strings.ToLower(url), "https://"+strings.ToLower(repo)+"/issues/")
+	return strings.HasPrefix(strings.ToLower(url), "https://"+strings.ToLower(repo)+"/issues/"), nil
 }

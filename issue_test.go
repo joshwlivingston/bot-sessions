@@ -298,6 +298,12 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 // command, and returns the records and stderr afterward.
 func fileFrom(t *testing.T, mode, sub string, before ...string) ([]sessionRecord, string) {
 	t.Helper()
+	return fileFromURL(t, "https://github.com/o/r/issues/7", mode, sub, before...)
+}
+
+// fileFromURL is fileFrom with gh printing url for the created issue.
+func fileFromURL(t *testing.T, url, mode, sub string, before ...string) ([]sessionRecord, string) {
+	t.Helper()
 	setSessionsDir(t)
 	root := newRepo(t)
 	here, other := filepath.Join(root, "draft-1"), filepath.Join(root, "draft-2")
@@ -309,7 +315,7 @@ func fileFrom(t *testing.T, mode, sub string, before ...string) ([]sessionRecord
 	}
 	t.Chdir(dir)
 	t.Setenv(modeEnv, mode)
-	fakeGh(t, map[string]string{"issue create --title T --body-file b.md": "https://github.com/o/r/issues/7\n"}, nil)
+	fakeGh(t, map[string]string{"issue create --title T --body-file b.md": url + "\n"}, nil)
 	var stdout, stderr bytes.Buffer
 	args := append(before, "issue", "create", "--title", "T", "--body-file", "b.md")
 	if code := run(args, &stdout, &stderr); code != 0 {
@@ -333,6 +339,14 @@ func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
 	}
 }
 
+func TestIssueInDraftSessionLeavesOutIssueInAnotherRepository(t *testing.T) {
+	stubGhRepo(t)
+	records, stderr := fileFromURL(t, "https://github.com/o/other/issues/7", "draft", "draft-1")
+	if len(records) != 2 || !records[0].Filed || records[0].FiledIssues != nil || stderr != "" {
+		t.Errorf("records = %+v, stderr = %q, want draft-1 filed without a number", records, stderr)
+	}
+}
+
 func TestIssueOutsideDraftSessionLeavesRecords(t *testing.T) {
 	records, stderr := fileFrom(t, "", "draft-1")
 	if len(records) != 2 || records[0].Filed || records[1].Filed || stderr != "" {
@@ -341,6 +355,7 @@ func TestIssueOutsideDraftSessionLeavesRecords(t *testing.T) {
 }
 
 func TestIssueOutsideDraftWorktreeWarns(t *testing.T) {
+	stubGhRepo(t)
 	records, stderr := fileFrom(t, "draft", "elsewhere")
 	if len(records) != 2 || records[0].Filed || records[1].Filed {
 		t.Errorf("records = %+v, want neither filed", records)
@@ -359,8 +374,8 @@ func TestFiledHere(t *testing.T) {
 		"https://github.com/o/other/issues/7": false,
 		"https://github.com/o/r2/issues/7":    false,
 	} {
-		if got := filedHere(url); got != want {
-			t.Errorf("filedHere(%q) = %v, want %v", url, got, want)
+		if got, err := filedHere(url); err != nil || got != want {
+			t.Errorf("filedHere(%q) = %v, %v, want %v", url, got, err, want)
 		}
 	}
 }

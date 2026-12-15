@@ -215,6 +215,7 @@ func TestNextStep(t *testing.T) {
 		{"working review session", stageFacts{open: true, openPRs: []int{30}, records: []sessionRecord{review}}, step{note: "#12's review session is still in progress"}},
 		{"plan approved", stageFacts{open: true, records: []sessionRecord{plan}, planReady: true}, step{args: []string{"build", "12"}}},
 		{"plan unapproved", stageFacts{open: true, records: []sessionRecord{plan}}, step{note: "#12's plan session is still in progress"}},
+		{"plan stale", stageFacts{open: true, records: []sessionRecord{plan}, planStale: true}, step{note: "#12 changed after its plan was approved; run bot-sessions restart --mode plan 12"}},
 		{"working build session", stageFacts{open: true, records: []sessionRecord{build}}, step{note: "#12's build session is still in progress"}},
 		{"blocked", stageFacts{open: true, blockers: []string{"#5", "o/x#3"}}, step{note: "#12 is blocked by #5, o/x#3"}},
 		{"parent", stageFacts{open: true, subs: []int{8, 9}}, step{note: "#12 has open sub-issues: #8, #9"}},

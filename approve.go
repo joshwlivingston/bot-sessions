@@ -178,8 +178,9 @@ func saveApproved(root string, n int, stdout io.Writer) error {
 // planReady reports whether issue n's plan is approved or saved, no
 // earlier than changed, the issue's last change. It is approved when
 // plans/N.approved holds the draft's hash. It is saved when the draft is
-// missing and the plan file exists.
-func planReady(root string, n int, changed time.Time) (bool, error) {
+// missing and the plan file exists. stale is true when the plan is approved
+// or saved before changed.
+func planReady(root string, n int, changed time.Time) (ready, stale bool, err error) {
 	path := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
 	file := path(planFile(n))
 	draft, err := blobHash(path(draftFile(n)))
@@ -188,23 +189,24 @@ func planReady(root string, n int, changed time.Time) (bool, error) {
 		file = path(approvalFile(n))
 		data, err := os.ReadFile(file)
 		if errors.Is(err, fs.ErrNotExist) {
-			return false, nil
+			return false, false, nil
 		}
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if strings.TrimSpace(string(data)) != draft {
-			return false, nil
+			return false, false, nil
 		}
 	case !errors.Is(err, fs.ErrNotExist):
-		return false, err
+		return false, false, err
 	}
 	info, err := os.Stat(file)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return false, false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	return !info.ModTime().Before(changed), nil
+	current := !info.ModTime().Before(changed)
+	return current, !current, nil
 }

@@ -140,8 +140,9 @@ type stageFacts struct {
 	reviewPassed bool
 	// records are the issue's recorded sessions of a known mode.
 	records []sessionRecord
-	// planReady is whether the plan session's plan is approved or saved.
-	planReady bool
+	// planReady is whether the plan session's plan is approved or saved,
+	// and planStale whether that happened before the issue last changed.
+	planReady, planStale bool
 	// blockers are the issue's open blockers and those of its parents.
 	blockers []string
 	// subs are the issue's open sub-issues.
@@ -165,6 +166,8 @@ func nextStep(n int, f stageFacts) step {
 		return step{args: []string{"review", num}}
 	case hasMode("plan", false) && f.planReady:
 		return step{args: []string{"build", num}}
+	case hasMode("plan", false) && f.planStale:
+		return step{note: fmt.Sprintf("#%d changed after its plan was approved; run %s", n, selfCommand("restart", "--mode", "plan", num))}
 	case len(f.records) > 0:
 		return step{note: fmt.Sprintf("#%d's %s session is still in progress", n, f.records[0].Mode)}
 	case len(f.blockers) > 0:
@@ -398,7 +401,7 @@ func loadStageFacts(root string, numbers []int, records []sessionRecord, work *g
 			if it != nil {
 				changed = it.Changed()
 			}
-			if f.planReady, err = planReady(root, n, changed); err != nil {
+			if f.planReady, f.planStale, err = planReady(root, n, changed); err != nil {
 				return nil, nil, repo, err
 			}
 		}
