@@ -25,7 +25,7 @@ var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 func TestMain(m *testing.M) {
 	os.Setenv(ModeEnv, "draft")
 	findPwsh = func() bool { return true }
-	psArgumentPassing = func(string) (string, error) { return "Standard\n", nil }
+	psArgumentPassing = func() (string, error) { return "Standard\n", nil }
 	os.Exit(m.Run())
 }
 
@@ -37,12 +37,7 @@ func stubPowerShell(t *testing.T, pwsh bool, out string, err error) {
 	oldFind, oldPassing := findPwsh, psArgumentPassing
 	t.Cleanup(func() { findPwsh, psArgumentPassing = oldFind, oldPassing })
 	findPwsh = func() bool { return pwsh }
-	psArgumentPassing = func(exe string) (string, error) {
-		if exe != "pwsh" {
-			t.Errorf("guard asked %s for $PSNativeCommandArgumentPassing", exe)
-		}
-		return out, err
-	}
+	psArgumentPassing = func() (string, error) { return out, err }
 }
 
 // testdataDir is absolute because tests change the working directory.
