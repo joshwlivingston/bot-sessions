@@ -353,6 +353,7 @@ func TestIssueNumbers(t *testing.T) {
 	pages := map[string]string{
 		"":   `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[{"number":12},{"number":9},{"number":7}]}}}}`,
 		"c1": `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":true,"endCursor":"c2"},"nodes":[{"number":6},{"number":3}]}}}}`,
+		"c2": `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":true,"endCursor":"c3"},"nodes":[{"number":2},{"number":1}]}}}}`,
 	}
 	var cursors []string
 	GraphQL = func(_ context.Context, _, _, _ string, vars map[string]string) ([]byte, error) {
@@ -360,8 +361,8 @@ func TestIssueNumbers(t *testing.T) {
 		return []byte(pages[vars["cursor"]]), nil
 	}
 	got, err := IssueNumbers(context.Background(), "", "", 5, 10)
-	if err != nil || !slices.Equal(got, []int{6, 7, 9}) || !slices.Equal(cursors, []string{"", "c1"}) {
-		t.Errorf("IssueNumbers = %v, %v after cursors %q; want [6 7 9] after \"\", \"c1\"", got, err, cursors)
+	if err != nil || !slices.Equal(got, []int{6, 7, 9}) || !slices.Equal(cursors, []string{"", "c1", "c2"}) {
+		t.Errorf("IssueNumbers = %v, %v after cursors %q; want [6 7 9] after \"\", \"c1\", \"c2\"", got, err, cursors)
 	}
 	GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
 		return nil, errors.New("HTTP 401")
