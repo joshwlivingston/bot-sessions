@@ -32,33 +32,35 @@ func newIssueCmd() *cobra.Command {
 			return cmd.Help()
 		},
 	}
-	cmd.AddCommand(newIssueCreateCmd(), newIssueDraftCmd())
+	cmd.AddCommand(newIssueCreateCmd(), newDraftCmd())
 	return cmd
 }
 
-const issueDraftUsage = `usage: bot-sessions issue draft "MESSAGE"
-       bot-sessions issue draft --file PATH`
+const draftUsage = `usage: bot-sessions draft "MESSAGE"
+       bot-sessions draft --file PATH`
 
-func newIssueDraftCmd() *cobra.Command {
+// newDraftCmd builds the draft command. The root and the issue command each
+// add a copy, so bot-sessions issue draft keeps working.
+func newDraftCmd() *cobra.Command {
 	var file string
 	cmd := &cobra.Command{
 		Use:         `draft ("MESSAGE" | --file PATH)`,
 		Short:       "open a session that drafts an issue, or a set of linked issues, from a message and files them",
-		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions start does. Guard lets only a session that bot-sessions issue draft opened file an issue.",
+		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions start does. Guard lets only a session that bot-sessions draft opened file an issue.",
 		Annotations: toolsAnnotation("git", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return runIssueDraft(file, args, stdout, stderr)
+			return runDraft(file, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "read the message from this file")
 	return cmd
 }
 
-// runIssueDraft reads the message before it opens anything, so a bad
-// argument fails before any worktree exists.
-func runIssueDraft(file string, args []string, stdout, stderr io.Writer) int {
+// runDraft reads the message before it opens anything, so a bad argument
+// fails before any worktree exists.
+func runDraft(file string, args []string, stdout, stderr io.Writer) int {
 	fail := func(msg string) int {
-		fmt.Fprintf(stderr, "bot-sessions issue draft: %s\n%s\n", msg, issueDraftUsage)
+		fmt.Fprintf(stderr, "bot-sessions draft: %s\n%s\n", msg, draftUsage)
 		return 2
 	}
 	var message string
@@ -72,7 +74,7 @@ func runIssueDraft(file string, args []string, stdout, stderr io.Writer) int {
 	case file != "":
 		data, err := os.ReadFile(file)
 		if err != nil {
-			fmt.Fprintf(stderr, "bot-sessions issue draft: %v\n", err)
+			fmt.Fprintf(stderr, "bot-sessions draft: %v\n", err)
 			return 1
 		}
 		message = string(data)
@@ -83,11 +85,11 @@ func runIssueDraft(file string, args []string, stdout, stderr io.Writer) int {
 	if message == "" {
 		return fail("the message is empty")
 	}
-	if !preflight("issue draft", stderr) {
+	if !preflight("draft", stderr) {
 		return 1
 	}
 	if err := draft(message, stdout); err != nil {
-		fmt.Fprintf(stderr, "bot-sessions issue draft: %v\n", err)
+		fmt.Fprintf(stderr, "bot-sessions draft: %v\n", err)
 		return 1
 	}
 	return 0

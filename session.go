@@ -28,7 +28,7 @@ func newSessionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:    strings.TrimPrefix(sessionSynopsis, "bot-sessions "),
 		Short:  summary,
-		Long:   summary + "\n\nEach tab that bot-sessions start or bot-sessions issue draft opens runs this command.",
+		Long:   summary + "\n\nEach tab that bot-sessions start or bot-sessions draft opens runs this command.",
 		Hidden: true,
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return runSession(opts, args, stdout, stderr)
@@ -72,7 +72,7 @@ const modeEnv = guard.ModeEnv
 // other programs, even after their parent has exited.
 const worktreeEnv = "BOT_SESSIONS_WORKTREE"
 
-// runSession is the program in each tab that start or issue draft opens. It
+// runSession is the program in each tab that start or draft opens. It
 // records its own PID and Claude Code's, waits for Claude Code to exit and
 // cleans up. It exits with status 0 so the terminal closes the tab.
 func runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) int {
