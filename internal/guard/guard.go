@@ -1268,15 +1268,15 @@ func isTextName(key string) bool {
 
 // inputTexts finds the free text in a gh api --input file's text. known is
 // false when guard can't read the file, and then the file counts as one
-// text that guard can't read. Text that isn't JSON counts the same way.
+// text that guard can't read. A file that isn't JSON, such as a release
+// asset, lacks named fields, so it holds no free text.
 func inputTexts(text string, known bool) []draftText {
-	unread := []draftText{{label: "input"}}
 	if !known {
-		return unread
+		return []draftText{{label: "input"}}
 	}
 	var v any
 	if json.Unmarshal([]byte(text), &v) != nil {
-		return unread
+		return nil
 	}
 	return jsonTexts(v, "")
 }
