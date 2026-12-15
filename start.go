@@ -229,10 +229,6 @@ func startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 		if r.known() && r.Mode != "draft" {
 			numbers = append(numbers, r.Issue)
 		}
-		if r.Mode == "draft" {
-			filed, _ := draftIssues(r)
-			numbers = append(numbers, filed...)
-		}
 	}
 	slices.Sort(numbers)
 	numbers = slices.Compact(numbers)
@@ -246,6 +242,12 @@ func startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 			if !slices.Contains(missing, n) {
 				steps = append(steps, nextStep(n, facts[n]))
 			}
+		}
+	}
+	// A draft session's open issues are among the open issues.
+	for _, r := range records {
+		if _, note := draftIssues(r); r.Mode == "draft" && r.Ready && note != "" {
+			steps = append(steps, step{note: note})
 		}
 	}
 	var commands []step

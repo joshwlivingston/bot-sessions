@@ -425,8 +425,9 @@ func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 }
 
 // setStartAll gives start --all one issue for each step: #12 to plan,
-// #14 to merge, #16 to review and #20 to end, a ready draft session that
-// filed #41, and #18 and #22, which have no step.
+// #14 to merge, #16 to review and #20 to end, #41 that a ready draft
+// session filed, and #18 and #22, which have no step. draft-2 is ready but
+// names no filed issue, and draft-3 is still working.
 func setStartAll(t *testing.T, dir string) {
 	t.Helper()
 	setStages(t, map[int]gh.MergeTarget{
@@ -441,9 +442,12 @@ func setStartAll(t *testing.T, dir string) {
 	addRecord(t, sessionRecord{Issue: 20, Mode: "review", Worktree: filepath.Join(dir, "wt-20")})
 	addRecord(t, sessionRecord{Issue: 22, Mode: "build", Worktree: filepath.Join(dir, "wt-22")})
 	addRecord(t, sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, "draft-1"), Ready: true, FiledIssues: []int{41}})
+	addRecord(t, sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, "draft-2"), Ready: true})
+	addRecord(t, sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, "draft-3")})
 }
 
 const startAllList = "#18 is blocked by #12\n#22's build session is still in progress\n" +
+	"draft-2 is ready, but its record names no filed issue; run bot-sessions start N for each issue that it filed\n" +
 	"bot-sessions plan 12\nbot-sessions merge 14\nbot-sessions review 16\nbot-sessions end 20\nbot-sessions plan 41\n"
 
 func TestStartAll(t *testing.T) {
