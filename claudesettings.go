@@ -101,7 +101,7 @@ func isManagedHandler(command string) bool {
 
 // hasManagedHooks reports whether root's .claude/settings.json holds any
 // bot-sessions hook, which marks the repository as opted in. A missing or
-// unreadable file counts as not opted in. The hooks can be outdated,
+// unreadable file counts as opted out. The hooks can be outdated,
 // because doctor reports that. A broken file that names the hooks still
 // counts, so doctor reports the parse error instead of start asking again.
 func hasManagedHooks(root string) bool {

@@ -126,7 +126,13 @@ func continueSessions(issues []int, all, ask bool, earlier error, stdout io.Writ
 	}
 	errs := []error{earlier}
 	if len(ready) > 0 {
-		errs = append(errs, openBuildSessions(ready, ask, stdout))
+		handedOff, err := openBuildSessions(ready, ask, stdout)
+		// The recorded command does the rest after the session's turn
+		// ends.
+		if handedOff {
+			return errors.Join(errs...)
+		}
+		errs = append(errs, err)
 	}
 	// A plan session on a branch came from restart, and its worktree holds
 	// the build work. openBuildSessions would remove that worktree. restart keeps it,
@@ -249,14 +255,17 @@ func planCurrent(root string, issues []int, stdout io.Writer) (planned, current 
 // saved and current, and closes the issue's plan session in the same
 // worktree. Every check runs before a plan session closes, so a failure
 // leaves it running. With ask false, it skips the opt-in question.
-func openBuildSessions(issues []int, ask bool, stdout io.Writer) error {
+// handedOff is true when openBuildSessions runs inside a plan session that
+// it replaces, whose tab runs the whole command again after the session's
+// turn ends.
+func openBuildSessions(issues []int, ask bool, stdout io.Writer) (handedOff bool, err error) {
 	root, err := startRoot()
 	if err != nil {
-		return err
+		return false, err
 	}
 	records, err := loadSessions()
 	if err != nil {
-		return err
+		return false, err
 	}
 	sessions := make([]session, len(issues))
 	var plans []sessionRecord
@@ -267,13 +276,18 @@ func openBuildSessions(issues []int, ask bool, stdout io.Writer) error {
 			continue
 		}
 		if err := checkWorktreePath(sessions[i], records); err != nil {
-			return err
+			return false, err
+		}
+	}
+	for _, r := range plans {
+		if ok, err := handOff(r, stdout); ok || err != nil {
+			return ok, err
 		}
 	}
 	if err := checkOutside(plans); err != nil {
-		return err
+		return false, err
 	}
-	return openNew(root, sessions, ask, func() error { return closePlanSessions(root, plans, stdout) }, stdout)
+	return false, openNew(root, sessions, ask, func() error { return closePlanSessions(root, plans, stdout) }, stdout)
 }
 
 // hasBranch reports whether worktree has a branch checked out. start

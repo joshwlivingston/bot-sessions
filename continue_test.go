@@ -405,6 +405,24 @@ func TestContinueRemovesApprovalWithoutDraft(t *testing.T) {
 	}
 }
 
+func TestContinueAllHandsOffBeforeRestarting(t *testing.T) {
+	_, pids, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
+	mustGit(t, worktreeOf(t, 16), "checkout", "-q", "-b", "feat/x")
+	t.Setenv(worktreeEnv, worktreeOf(t, 14))
+	code, stdout, stderr := runContinueCode("--all")
+	if want := "the plan session for #14 closes when this turn ends, and then bot-sessions continue --all runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	for _, n := range []int{14, 16} {
+		if !runner.Alive(pids[n], time.Time{}) {
+			t.Errorf("the plan session for %d was ended", n)
+		}
+	}
+}
+
 func TestContinueKeepsRestartedPlanSessionWorktree(t *testing.T) {
 	dir, pids, argvs := continuePlans(t, []int{14, 16}, []int{16})
 	wt := worktreeOf(t, 14)

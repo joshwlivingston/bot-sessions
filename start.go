@@ -487,9 +487,9 @@ func runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer) int {
 	return code
 }
 
-// startRoot returns the main worktree.
+// startRoot returns the main worktree. Plan files are gitignored, so they
+// live in the main worktree only.
 func startRoot() (string, error) {
-	// Plan files are gitignored, so they live in the main worktree only.
 	worktrees, err := git.WorktreePaths("")
 	if err != nil {
 		return "", err

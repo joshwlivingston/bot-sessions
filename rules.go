@@ -20,11 +20,11 @@ import (
 //go:embed rules/*.md
 var ruleTopicFiles embed.FS
 
-// ruleTopics lists the topics of the shared rules in the order sessions
+// ruleTopics lists the shared rules' topics in the order sessions
 // receive them. Each topic is one file under rules/ and one SessionStart
 // hook, because Claude Code shows a hook's output over 10,000 characters
-// only as a preview. The order lives here, so a topic file's size has no
-// bearing on the other files.
+// only as a preview. This list sets the order, so a topic file's size
+// leaves the other files unaffected.
 var ruleTopics = []string{
 	"shared-rules",
 	"writing-style",
@@ -70,9 +70,9 @@ type rulesParams struct {
 	UpstreamRepo string
 }
 
-// unknownRepo fills {upstreamRepo} when the upstream remote's URL names no
-// GitHub repository. It reads as a value for the agent to fill in, as <path>
-// does. gh would reject {owner}/{repo} in --repo.
+// unknownRepo fills {upstreamRepo} when the upstream remote's URL fails to
+// name a GitHub repository. It reads as a value for the agent to fill in,
+// as <path> does. gh would reject {owner}/{repo} in --repo.
 const unknownRepo = "<owner>/<repo>"
 
 // rulesParamsFor reads the placeholder values for the repository at root.
@@ -108,7 +108,6 @@ func remoteDefaultBranch(dir, remote string) (string, bool) {
 // placeholders lists the names that renderRules fills.
 var placeholders = []string{"pushRemote", "upstreamRemote", "baseBranch", "upstreamRepo"}
 
-// renderRules fills the placeholders.
 func renderRules(rules string, p rulesParams) string {
 	return strings.NewReplacer(
 		"{pushRemote}", p.PushRemote,
@@ -159,7 +158,7 @@ var machineRulesDir = func() string {
 
 // ruleLevels returns the levels for the repository at root, from the one
 // that wins to the one that loses. A user whose config folder is unknown
-// has no user level.
+// lacks a user level.
 func ruleLevels(root string) []ruleLevel {
 	levels := []ruleLevel{{"repo", filepath.Join(filepath.FromSlash(root), ".bot-sessions", "rules")}}
 	if dir, err := userRulesDir(); err == nil {
@@ -168,7 +167,7 @@ func ruleLevels(root string) []ruleLevel {
 	return append(levels, ruleLevel{"machine", machineRulesDir()})
 }
 
-// builtInLevel names the source of a topic that no level overrides.
+// builtInLevel names the source of a topic without an override at any level.
 const builtInLevel = "default"
 
 // ruleSource names where a topic's text comes from: a level and its file,
@@ -180,7 +179,7 @@ type ruleSource struct {
 
 // resolveTopic returns topic's text before rendering, from the first level
 // whose override folder holds the topic, or else the built-in default. It
-// only reads files. A missing file or folder counts as no override.
+// only reads files. A missing file or folder counts as a missing override.
 func resolveTopic(root, topic string) (string, ruleSource, error) {
 	for _, l := range ruleLevels(root) {
 		path := filepath.Join(l.dir, "override", topic+".md")
@@ -205,7 +204,8 @@ func exportHeader(topic string) string {
 	return fmt.Sprintf("<!-- bot-sessions rules export: %s sha256:%x -->", topic, sha256.Sum256([]byte(normalizeRules(text))))
 }
 
-// exportHeaderLine matches exportHeader.
+// exportHeaderLine matches an export header at the start of text, with
+// its line ending.
 var exportHeaderLine = regexp.MustCompile(`\A<!-- bot-sessions rules export: [\w.-]+ sha256:[0-9a-f]{64} -->(\r?\n|\z)`)
 
 // stripExportHeader removes the export header from text's first line.
@@ -270,7 +270,7 @@ func withoutBOM(data []byte) string {
 	return strings.TrimPrefix(string(data), string(rune(0xFEFF)))
 }
 
-// isOff reports whether text turns its topic off.
+// isOff reports whether text turns its topic off, as a blank file does.
 func isOff(text string) bool {
 	return strings.TrimSpace(text) == ""
 }

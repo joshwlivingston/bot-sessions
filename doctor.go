@@ -76,7 +76,7 @@ func failed(name, text string, p problem) doctorCheck {
 
 // optInCheck warns when the repository's .claude/settings.json lacks the
 // current opt-in hooks. It reports false outside a Git repository, and
-// when git is missing, because the git line already gives the fix.
+// when git is missing, because the git line already names the fix.
 func optInCheck() (doctorCheck, bool) {
 	const name = "opt-in"
 	if _, err := lookPath("git"); err != nil {
@@ -161,7 +161,6 @@ func binariesOnPath(name string) []string {
 	return paths
 }
 
-// toolUsed says whether any command uses the tool.
 func toolUsed(name string) bool {
 	return slices.ContainsFunc(allCommands(newRootCmd(io.Discard, io.Discard)), func(c *cobra.Command) bool {
 		return slices.Contains(commandTools(c), name)

@@ -107,7 +107,7 @@ func gateReason(jobs []roborev.Job, skipped map[int]bool) string {
 }
 
 // reviewedLater reports whether a job with a higher id than failed is done
-// on the same git_ref. An empty git_ref names no commit to match.
+// on failed's git_ref. An empty git_ref matches nothing.
 func reviewedLater(jobs []roborev.Job, failed roborev.Job) bool {
 	if failed.GitRef == "" {
 		return false
@@ -149,7 +149,7 @@ func skipFile(dir string) (string, error) {
 	return filepath.Join(common, "bot-sessions-skipped-jobs"), nil
 }
 
-// skippedJobs reads the ids in the skip file. A missing file skips no job.
+// skippedJobs reads the ids in the skip file. A missing file skips nothing.
 func skippedJobs(dir string) (map[int]bool, error) {
 	path, err := skipFile(dir)
 	if err != nil {

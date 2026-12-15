@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 func runBuildCode(args ...string) (int, string, string) {
@@ -52,6 +56,51 @@ func TestBuildAll(t *testing.T) {
 	}
 	if got, want := recordedModes(t), "16 plan, 14 build"; got != want {
 		t.Errorf("records = %q, want %q", got, want)
+	}
+}
+
+func TestBuildHandsOffInsidePlanSession(t *testing.T) {
+	dir, pids, argvs := continuePlans(t, []int{14}, nil)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	wt := worktreeOf(t, 14)
+	t.Setenv(worktreeEnv, wt)
+	code, stdout, stderr := runBuildCode("14")
+	if want := "approved #14\nthe plan session for #14 closes when this turn ends, and then bot-sessions continue 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	if !runner.Alive(pids[14], time.Time{}) {
+		t.Error("the plan session was ended")
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("the plan worktree is gone: %v", err)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || !slices.Equal(records[0].Next, []string{"continue", "14"}) || records[0].HandOff {
+		t.Fatalf("records = %+v, want the plan session with continue 14 as its next command", records)
+	}
+
+	// The wrapper runs the next command after the turn ends, outside the
+	// session.
+	os.Unsetenv(worktreeEnv)
+	if _, err := updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run(next, &out, &errOut); code != 0 {
+		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
+	}
+	if got, want := prompts(*argvs), "build 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }
 

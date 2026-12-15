@@ -71,8 +71,8 @@ func otherProcesses(rec sessionRecord) []process {
 
 // ownProcesses lists the processes in rec's worktree that the session
 // started: their BOT_SESSIONS_WORKTREE names the worktree. Git Bash runs
-// each command as a process whose parent has already exited, so such a
-// process is missing from Claude Code's descendants.
+// each command as a process whose parent has already exited, so the
+// command's process is missing from Claude Code's descendants.
 func ownProcesses(rec sessionRecord) []process {
 	var own []process
 	for _, p := range processesIn(rec.Worktree) {

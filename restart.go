@@ -209,7 +209,8 @@ func writeRestartPrompt(n int, prompt string) (string, error) {
 	return f.Name(), nil
 }
 
-// runsIn reports whether restart runs inside worktree.
+// runsIn reports whether the folder that bot-sessions started in, before
+// any -C, is inside worktree.
 func runsIn(worktree string) bool {
 	wd := callerDir
 	if wd == "" {

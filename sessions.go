@@ -38,6 +38,12 @@ type sessionRecord struct {
 	// the session a message.
 	Ready    bool      `json:"ready,omitempty"`
 	Prompted time.Time `json:"prompted,omitzero"`
+	// Next holds the arguments of a bot-sessions command that ran inside
+	// the session and replaces it. The session's wrapper runs the command
+	// after Claude Code exits. HandOff is true once the turn that recorded
+	// Next has ended, and stays true after the wrapper takes Next.
+	Next    []string `json:"next,omitempty"`
+	HandOff bool     `json:"handOff,omitempty"`
 }
 
 // sessionModes lists the modes that session accepts.
@@ -63,9 +69,9 @@ func (r sessionRecord) closing() bool {
 	return r.ClosingPID != 0 && runner.Alive(r.ClosingPID, r.ClosingStarted)
 }
 
-// recordIndex returns the index of the record whose worktree holds dir, or
-// -1 when none does. Claude Code can run a command in a subfolder of the
-// worktree.
+// recordIndex finds the record whose worktree holds dir and returns its
+// index, or -1 when none does. Claude Code can run a command in a
+// subfolder of a worktree.
 func recordIndex(records []sessionRecord, dir string) int {
 	for d := filepath.Clean(dir); ; {
 		for i, r := range records {
@@ -82,7 +88,7 @@ func recordIndex(records []sessionRecord, dir string) int {
 }
 
 // updateRecord passes the record whose worktree holds dir to change, and
-// saves it. found is false when no record holds dir.
+// saves it. found is false when dir lies outside every record's worktree.
 func updateRecord(dir string, change func(*sessionRecord)) (found bool, err error) {
 	err = updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		i := recordIndex(records, dir)

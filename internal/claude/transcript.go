@@ -17,9 +17,9 @@ type Prompt struct {
 }
 
 // FirstPrompts reads each transcript in the folders of projects that Claude
-// Code names after dirs, and returns each one's first user message that
-// Claude Code didn't add. A transcript that fails to read is skipped. A
-// missing projects folder yields no prompts.
+// Code names after dirs, and returns each one's first user message, skipping
+// the ones that Claude Code adds. A transcript that fails to read is skipped.
+// A missing projects folder yields an empty list.
 func FirstPrompts(projects string, dirs []string) ([]Prompt, error) {
 	if projects == "" {
 		return nil, nil
@@ -61,8 +61,9 @@ func FirstPrompts(projects string, dirs []string) ([]Prompt, error) {
 	return prompts, nil
 }
 
-// firstPrompt reads a transcript up to its first user message that Claude
-// Code did not add itself. ok is false when the transcript lacks one.
+// firstPrompt reads a transcript up to its first user message, skipping the
+// ones that Claude Code adds itself. ok is false when the transcript lacks
+// one.
 func firstPrompt(path string) (p Prompt, ok bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {

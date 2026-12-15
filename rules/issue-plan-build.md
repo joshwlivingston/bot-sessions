@@ -4,7 +4,9 @@ All work goes through GitHub issues and pull requests. Each issue passes through
 
 N is the issue's number on GitHub.
 
-1. The capture step happens during other work. A finding outside the task goes to `bot-sessions issue draft`, which opens a new session that drafts an issue, or a set of linked issues, and files them after [approval](#who-does-what). See [Incidental findings](#incidental-findings). The work continues. A session that files an issue doesn't plan or start that issue.
+Each session ends with the command that opens the next step. The session shows the command in a fenced code block and runs it in the same turn. Guard asks the maintainer before the command runs. When the maintainer denies the prompt for this command, the turn ends with the command in a fenced code block.
+
+1. The capture step happens during other work. A finding outside the task goes to `bot-sessions issue draft`, which opens a new session that drafts an issue, or a set of linked issues, and files them after [approval](#who-does-what). See [Incidental findings](#incidental-findings). The work continues. The session that sends the finding doesn't plan or start the issues that the draft session files.
 2. The draft step is a new session, started with `draft an issue`. The text after `Message:` is the finding. The session drafts and files one issue, or one set of linked issues. In a linked set, each issue is linked to another issue in the set by a blocker, or by a parent and sub-issue.
     - Search existing issues for one that covers the message, as [Before presenting an issue](#checklists) describes. If one covers the whole message, name it and stop. If one covers part of it, name it and leave that part out of the set.
     - When the message holds more than one issue, propose the split before drafting. Name each issue and each link inside the set. Ask the maintainer to confirm it with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool.
@@ -16,7 +18,7 @@ N is the issue's number on GitHub.
     - Run the [Before presenting an issue](#checklists) checklist for each issue.
     - After the last answer, save each body in a file outside the repository. File each blocker and each parent before the issues that depend on it, with one `bot-sessions issue create` per issue. Pass the numbers that earlier commands printed with `--blocked-by` and `--parent`.
     - Show each issue's draft as [Who does what](#who-does-what) describes, and run its `bot-sessions issue create` without waiting for a reply.
-    - The session ends after it files the last issue in its set. End with one command for each new issue that [Choosing the next issue](#checklists) would pick. The command plans the issue, such as `bot-sessions -C C:\projects\app plan 126`, with the main worktree's full path, as the plan step defines it. Don't plan or start the issues.
+    - The session ends after it files the last issue in its set. For each new issue that [Choosing the next issue](#checklists) would pick, show and run the command that opens its plan session, as [Draft, plan, build, review](#draft-plan-build-review) describes. The command names the main worktree's full path, as the plan step defines it, such as `bot-sessions -C C:\projects\app plan 126`. Don't plan the issues.
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
     - If `plans/N.md` already exists, compare it with #N as it is now, and revise it.
@@ -28,13 +30,13 @@ N is the issue's number on GitHub.
     - The plan refers to #N. It never rewrites #N.
     - Change nothing in the repository. Don't create a worktree, branch or commit, and don't edit code or docs. In the repository, `plans/N.draft.md` is the only file written. A plan session never writes `plans/N.md`.
     - A GitHub change, such as filing a new issue or editing another one, waits for [approval](#who-does-what) of its exact text. Don't create a new label.
-    - End each plan you show with one command in a fenced code block, never in prose. The command approves the plan and opens the build session. It names the main worktree's full path with `-C`, such as:
+    - End each plan you show with one command in a fenced code block, never in prose, and run it, as [Draft, plan, build, review](#draft-plan-build-review) describes. The command approves the plan and opens the build session. It names the main worktree's full path with `-C`, such as:
 
         ```
         bot-sessions -C C:\projects\app build 60
         ```
 
-    - `bot-sessions approve N` and `bot-sessions build N` are the only ways to approve a plan. When the maintainer replies "approved" or similar, answer with the command in a fenced code block. Don't save the plan. See [Implementation plans](#implementation-plans).
+    - `bot-sessions approve N` and `bot-sessions build N` are the only ways to approve a plan. When the maintainer replies "approved" or similar, show the command in a fenced code block again and run it. Don't save the plan. See [Implementation plans](#implementation-plans).
 4. The build step is a new session, started with `build N`.
     - Read `plans/N.md` in the main worktree and #N. If the plan file is missing, say so and stop. Don't plan in the build session.
     - Follow [Branch, commit, review, merge](#branch-commit-review-merge).
@@ -55,7 +57,7 @@ N is the issue's number on GitHub.
         - add cases for inputs that users never write,
         - harden one function for the third time.
     - If unsure, ask the maintainer. Don't add code.
-4. After the last review is closed, end with the command that reviews the branch, such as `bot-sessions -C C:\projects\app review 60`, with the main worktree's full path. The review session pushes and opens the PR.
+4. After the last review is closed, show and run the command that reviews the branch, as [Draft, plan, build, review](#draft-plan-build-review) describes. The command names the main worktree's full path, such as `bot-sessions -C C:\projects\app review 60`. The review session pushes and opens the PR.
 5. Review with roborev and by hand. Squash-merge the PR. The issue closes itself.
 
 The branch types are `feat`, `fix`, `docs`, `refactor`, `perf`, `style`, `test`, `ci` and `chore`. Labels match the types, except that `fix` uses the `bug` label.

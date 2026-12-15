@@ -28,7 +28,7 @@ func newSessionHookCmd() *cobra.Command {
 }
 
 // runSessionHook marks the session in the hook's folder ready when a turn
-// ends with the step's work done, and not ready when the maintainer sends a
+// ends with the step's work done, and unready when the maintainer sends a
 // message. Any failure leaves the record as it is and exits 0, so a broken
 // hook never traps a session.
 func runSessionHook(stderr io.Writer) int {
@@ -55,7 +55,14 @@ func runSessionHook(stderr io.Writer) int {
 			return 0
 		}
 		ready := turnEndsDone(ev.LastMessage) && stepDone(records[i], stderr)
-		change = func(r *sessionRecord) { r.Ready = ready }
+		change = func(r *sessionRecord) {
+			r.Ready = ready
+			// The turn's last message has reached the maintainer, so
+			// the wrapper can end the session.
+			if len(r.Next) > 0 {
+				r.HandOff = true
+			}
+		}
 	default:
 		return fail(fmt.Errorf("hook event %q is neither Stop nor UserPromptSubmit", ev.Event))
 	}
@@ -71,7 +78,7 @@ var mergedPR = gh.MergedPR
 
 // turnEndsDone reports whether the turn's last message hands the session
 // back without a question. A missing message counts as unknown, so the
-// session stays not ready.
+// session stays unready.
 func turnEndsDone(last string) bool {
 	// Markdown and quotes can close a question, as in **Proceed?**.
 	last = strings.TrimRight(strings.TrimSpace(last), "*_`)]\"'")
@@ -79,7 +86,7 @@ func turnEndsDone(last string) bool {
 }
 
 // stepDone reports whether rec's session finished its step's work. A
-// failure counts as not done.
+// failure counts as unfinished.
 func stepDone(rec sessionRecord, stderr io.Writer) bool {
 	dir := rec.Worktree
 	warn := func(err error) bool {

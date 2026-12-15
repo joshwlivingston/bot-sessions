@@ -20,8 +20,8 @@ import (
 var version = "dev"
 
 // versionFrom returns the version set at build time, or else the module
-// version from the build info. A binary from go install has no version set,
-// and its module version names the commit it came from.
+// version from the build info. A binary from go install lacks a build-time
+// version, and its module version names the commit it came from.
 func versionFrom(set string, info *debug.BuildInfo, ok bool) string {
 	if set != "dev" {
 		return set
@@ -52,7 +52,8 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	root.SetVersionTemplate("{{.Version}}\n")
 	root.Flags().BoolP("version", "v", false, "print the version")
 	// run handles -C before Cobra parses. The flag is declared so that each
-	// command's help lists it, and so that -C after the command fails here.
+	// command's help lists it, and so that -C after the command fails in
+	// PersistentPreRunE.
 	root.PersistentFlags().StringP("C", "C", "", "run as if bot-sessions started in `DIR`")
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		if cmd.Flags().Changed("C") {
@@ -60,7 +61,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		}
 		return nil
 	}
-	// pflag has no flag with only a short name, and -C has no long form.
+	// pflag lacks flags with only a short name, and -C lacks a long form.
 	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(), "FlagUsages |", "FlagUsages | shortOnlyC |"))
 	// Cobra adds the help flag only to the command it runs, and the usage
 	// for an unknown command would leave it out.
@@ -109,6 +110,10 @@ var callerDir string
 // callerDirs holds the -C values as typed, so that a printed command runs
 // from the same folder as the command that printed it.
 var callerDirs []string
+
+// runArgs holds this run's arguments after the -C options, so that a
+// session's wrapper can run the command again after the session ends.
+var runArgs []string
 
 // selfCommand returns the bot-sessions command line that runs args with the
 // same -C options as this run.
@@ -200,6 +205,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	dirs, args := cutDirs(args)
 	callerDirs = dirs
 	defer func() { callerDirs = nil }()
+	runArgs = args
+	defer func() { runArgs = nil }()
 	if len(dirs) > 0 {
 		if err := enterDir(dirs); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
