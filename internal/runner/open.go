@@ -70,7 +70,7 @@ func Commands(goos string, inTmux, haveSession bool, windows []Window) (argvs []
 
 // tmuxCommands opens one tmux window per item in target, or in the current
 // tmux session when target is empty. With create, the first window creates
-// the detached session tmuxSession instead, so it holds no extra window with
+// the detached session tmuxSession instead, so it lacks an extra window with
 // a shell.
 func tmuxCommands(windows []Window, target string, create bool) [][]string {
 	var argvs [][]string

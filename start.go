@@ -687,7 +687,7 @@ func ensureIgnored(root, folder string, stdout io.Writer) error {
 // file stay as they are. A .gitignore already in folder stays as it is, and
 // when it leaves the folder's files unignored, ignoreFolder fails.
 func ignoreFolder(root, folder string) (string, error) {
-	// Git reports a tracked file as not ignored, so it checks a sample
+	// Git reports a tracked file as unignored, so it checks a sample
 	// file instead of the .gitignore itself.
 	sample := folder + "/x"
 	err := git.Command(context.Background(), root, "check-ignore", "-q", sample).Run()

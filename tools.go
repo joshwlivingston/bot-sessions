@@ -277,7 +277,7 @@ func preflight(name string, stderr io.Writer) bool {
 	return ok
 }
 
-// ghStatus uses gh auth token because it needs no network. The token is
+// ghStatus uses gh auth token because it works offline. The token is
 // never printed.
 func ghStatus() (string, problem) {
 	if err := ghAuth(); err != nil {
@@ -295,7 +295,7 @@ func roborevStatus() (string, problem) {
 		return "repository not checked because git is not installed", problem{}
 	}
 	// Outside a work tree, as in a bare repository or a .git folder, there
-	// are no files to review.
+	// is nothing to review.
 	root, err := git.Root("")
 	if err != nil {
 		return "outside a Git repository", problem{}

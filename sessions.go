@@ -80,7 +80,7 @@ func recordIndex(records []sessionRecord, dir string) int {
 }
 
 // updateRecord passes the record whose worktree holds dir to change, and
-// saves it. found is false when no record holds dir.
+// saves it. found is false when dir lies outside every record's worktree.
 func updateRecord(dir string, change func(*sessionRecord)) (found bool, err error) {
 	err = updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		i := recordIndex(records, dir)

@@ -133,7 +133,7 @@ func runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int 
 	return 0
 }
 
-// missingIssues lists the numbers that are not open issues in items.
+// missingIssues lists the numbers missing from the open issues in items.
 func missingIssues(items []*item, numbers []int) []int {
 	open := map[int]bool{}
 	for _, it := range items {
@@ -148,7 +148,7 @@ func missingIssues(items []*item, numbers []int) []int {
 	return missing
 }
 
-// reportMissing prints a line for each number that is not an open issue,
+// reportMissing prints a line for each number missing from the open issues,
 // and reports whether every number is one.
 func reportMissing(stderr io.Writer, items []*item, numbers []int) bool {
 	missing := missingIssues(items, numbers)
@@ -743,7 +743,7 @@ func groups(items []*item) []group {
 }
 
 // noOpenIssues tells the reader that an empty view comes from an empty
-// repository and not from a failed run.
+// repository rather than from a failed run.
 const noOpenIssues = "This repository has no open issues."
 
 // statusFilter holds the --search, --label, --blocked-by, --unblocked-by,
@@ -950,7 +950,7 @@ func emptyView(gs []group) bool {
 }
 
 // readyNow lists the issues that the view shows under "Ready now", by
-// number. Parent headings stay out, because a parent gets no session.
+// number. Parent headings stay out, because a parent never gets a session.
 func readyNow(items []*item) []int {
 	var issues []int
 	for _, g := range groups(items) {

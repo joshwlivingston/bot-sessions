@@ -38,7 +38,7 @@ var shellMatchers = map[string]string{
 	"PreSkillShellCommand": "Bash|PowerShell",
 }
 
-// events returns h's hook groups, by event. The settings add no ask rules,
+// events returns h's hook groups, by event. The settings leave out ask rules,
 // because Claude Code shows a matching rule in the prompt in place of the
 // hook's text.
 func (h Hooks) events() map[string]any {
@@ -55,7 +55,7 @@ func (h Hooks) events() map[string]any {
 		for _, c := range h.Start {
 			handlers = append(handlers, bashHandler(c))
 		}
-		// The group has no matcher, so the hooks run again after /compact.
+		// The group lacks a matcher, so the hooks run again after /compact.
 		hooks["SessionStart"] = []any{map[string]any{"hooks": handlers}}
 	}
 	for event, commands := range map[string][]string{"Stop": h.Stop, "UserPromptSubmit": h.Prompt} {

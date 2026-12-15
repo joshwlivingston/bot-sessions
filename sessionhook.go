@@ -79,7 +79,7 @@ func turnEndsDone(last string) bool {
 }
 
 // stepDone reports whether rec's session finished its step's work. A
-// failure counts as not done.
+// failure counts as unfinished.
 func stepDone(rec sessionRecord, stderr io.Writer) bool {
 	dir := rec.Worktree
 	warn := func(err error) bool {

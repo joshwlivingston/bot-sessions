@@ -248,7 +248,7 @@ func Dirty(dir string) (bool, error) {
 	return out != "", err
 }
 
-// Unpushed counts the commits in dir's HEAD that no remote branch holds.
+// Unpushed counts the commits in dir's HEAD that every remote branch lacks.
 func Unpushed(dir string) (int, error) {
 	out, err := Output(dir, "rev-list", "HEAD", "--not", "--remotes")
 	return len(strings.Fields(out)), err
@@ -267,7 +267,7 @@ type ConfigEntry struct {
 
 // ConfigMatches lists the config entries in dir whose keys match the
 // regular expression pattern, in git's order. git exits with an error when
-// no key matches.
+// the pattern matches nothing.
 func ConfigMatches(dir, pattern string) ([]ConfigEntry, error) {
 	out, err := Output(dir, "config", "--get-regexp", pattern)
 	var entries []ConfigEntry

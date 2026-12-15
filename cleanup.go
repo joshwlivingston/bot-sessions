@@ -323,8 +323,8 @@ func release(worktree string) error {
 	})
 }
 
-// unsavedWork describes the uncommitted files and the commits that no
-// remote branch holds, or returns "" when there are none.
+// unsavedWork describes the uncommitted files and the commits that every
+// remote branch lacks, or returns "" when there are none.
 func unsavedWork(worktree string) (string, error) {
 	dirty, err := git.Dirty(worktree)
 	if err != nil {

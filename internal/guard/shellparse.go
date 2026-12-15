@@ -63,8 +63,8 @@ var errUnterminated = errors.New("unterminated quote, substitution or here-docum
 
 // splitCommands returns every simple command in a Bash or PowerShell command
 // line, in source order. It reads quoting, escapes, substitutions and
-// here-documents well enough to find each command's words. It expands no
-// variables.
+// here-documents well enough to find each command's words. It leaves
+// variables unexpanded.
 func splitCommands(line string, powershell bool) (shellLine, error) {
 	p := &shellParser{src: []rune(line), ps: powershell, parents: []int{-1}}
 	if _, err := p.parseList(0); err != nil {
@@ -274,7 +274,7 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 			p.expanded = true
 		}
 		if p.pos == wordStart {
-			// A character no rule consumes, such as a stray ).
+			// A character that every rule passes over, such as a stray ).
 			p.pos++
 			continue
 		}

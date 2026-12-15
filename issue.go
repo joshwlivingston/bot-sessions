@@ -55,7 +55,7 @@ func newIssueDraftCmd() *cobra.Command {
 }
 
 // runIssueDraft reads the message before it opens anything, so a bad
-// argument leaves no worktree.
+// argument fails before any worktree exists.
 func runIssueDraft(file string, args []string, stdout, stderr io.Writer) int {
 	fail := func(msg string) int {
 		fmt.Fprintf(stderr, "bot-sessions issue draft: %s\n%s\n", msg, issueDraftUsage)
@@ -148,7 +148,7 @@ func draft(message string, stdout io.Writer) error {
 
 // reserveDraft writes prompt to the prompt file of the lowest free draft-n
 // in the prompts folder, and returns n. A number is free when its worktree
-// folder and prompt file are missing and it has no record. The file is
+// folder and prompt file are missing and it lacks a record. The file is
 // created only when missing, so two drafts at once get different numbers,
 // and a prompt kept from a failed start stays as it is.
 func reserveDraft(root, prompts string, records []sessionRecord, prompt string) (int, error) {

@@ -20,7 +20,7 @@ import (
 var version = "dev"
 
 // versionFrom returns the version set at build time, or else the module
-// version from the build info. A binary from go install has no version set,
+// version from the build info. A binary from go install lacks a build-time version,
 // and its module version names the commit it came from.
 func versionFrom(set string, info *debug.BuildInfo, ok bool) string {
 	if set != "dev" {
@@ -61,7 +61,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		}
 		return nil
 	}
-	// pflag has no flag with only a short name, and -C has no long form.
+	// pflag lacks flags with only a short name, and -C lacks a long form.
 	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(), "FlagUsages |", "FlagUsages | shortOnlyC |"))
 	// Cobra adds the help flag only to the command it runs, and the usage
 	// for an unknown command would leave it out.

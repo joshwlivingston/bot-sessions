@@ -401,8 +401,8 @@ func (g *lineGuard) stdinText(c shellCommand) writtenFile {
 	return g.literal(c.stdin)
 }
 
-// literal is text that came from command words. The parser expands no
-// variables or substitutions, so text with $ is unknown.
+// literal is text that came from command words. The parser leaves variables
+// and substitutions unexpanded, so text with $ is unknown.
 func (g *lineGuard) literal(text string) writtenFile {
 	return writtenFile{text, !strings.Contains(text, "$") && (g.ps || !strings.Contains(text, "`"))}
 }
