@@ -450,13 +450,13 @@ func TestContinueKeepsRestartedPlanSessionWorktree(t *testing.T) {
 
 func TestContinueSkipsWorktreeThatGitCantRead(t *testing.T) {
 	for name, tc := range map[string]struct {
-		damage func(wt string)
+		damage func(t *testing.T, wt string)
 		want   string
 	}{
-		"broken .git file": {func(wt string) {
+		"broken .git file": {func(t *testing.T, wt string) {
 			writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(t.TempDir(), "gone")+"\n")
 		}, ": git symbolic-ref HEAD in "},
-		"missing .git file": {func(wt string) {
+		"missing .git file": {func(t *testing.T, wt string) {
 			if err := os.Remove(filepath.Join(wt, ".git")); err != nil {
 				t.Fatal(err)
 			}
@@ -465,7 +465,7 @@ func TestContinueSkipsWorktreeThatGitCantRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, _, argvs := continuePlans(t, []int{14}, []int{14})
 			wt := worktreeOf(t, 14)
-			tc.damage(wt)
+			tc.damage(t, wt)
 			code, stdout, stderr := runContinueCode("14")
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
