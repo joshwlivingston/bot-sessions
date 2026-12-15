@@ -322,8 +322,11 @@ func wrapperSession(pid int) (sessionProcess, bool) {
 		return sessionProcess{}, false
 	}
 	s, ok := parseSessionArgs(argv)
+	if !ok {
+		return sessionProcess{}, false
+	}
 	s.wrapper = pid
-	return s, ok
+	return s, true
 }
 
 // processArgs reads pid's command line and splits it as Windows programs
