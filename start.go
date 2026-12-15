@@ -430,6 +430,12 @@ func init() {
 // runStartCommand runs the bot-sessions command args in this process,
 // which keeps the -C options and the working directory.
 func runStartCommand(args []string, ask bool, stdout, stderr io.Writer) error {
+	// A session that hands off runs this step's command again after its
+	// turn ends. start's own command line would take the step again from
+	// the beginning, and build would then find no draft to approve.
+	old := runArgs
+	runArgs = args
+	defer func() { runArgs = old }()
 	words, mode := args[1:], ""
 	if args[0] == "restart" {
 		// restart --mode STAGE N

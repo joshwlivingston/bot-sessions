@@ -382,6 +382,44 @@ func TestStartStalePlan(t *testing.T) {
 	}
 }
 
+func TestStartHandsOffInsidePlanSession(t *testing.T) {
+	dir, _, argvs := continuePlans(t, []int{14}, nil)
+	setStages(t, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	writeApprovedDraft(t, dir, 14)
+	wt := worktreeOf(t, 14)
+	t.Setenv(worktreeEnv, wt)
+	code, stdout, stderr := runStartCode("14")
+	if want := "then bot-sessions continue 14 runs in its tab\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || !slices.Equal(records[0].Next, []string{"continue", "14"}) {
+		t.Fatalf("records = %+v, want the plan session with continue 14 as its next command", records)
+	}
+
+	os.Unsetenv(worktreeEnv)
+	if _, err := updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run(next, &out, &errOut); code != 0 || strings.Contains(out.String(), "shown no plan") {
+		t.Fatalf("%q: exit code = %d, stdout = %q, stderr:\n%s", next, code, out.String(), errOut.String())
+	}
+	if got, want := prompts(*argvs), "build 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
 func TestStartDryRun(t *testing.T) {
 	newStartRepo(t)
 	fakeStart(t, "windows")
