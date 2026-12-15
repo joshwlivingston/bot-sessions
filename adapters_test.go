@@ -175,7 +175,7 @@ func TestAdapterViolations(t *testing.T) {
 }
 
 // claudeFormats lists string literals that only Claude Code's formats use.
-var claudeFormats = []string{"--settings", "hookSpecificOutput", "hook_event_name", "tool_input", "PreToolUse", "PreSkillShellCommand", "SessionStart", "Stop", ".claude/settings.json", ".jsonl"}
+var claudeFormats = []string{"--settings", "hookSpecificOutput", "hook_event_name", "tool_input", "PreToolUse", "PreSkillShellCommand", "SessionStart", "Stop", "UserPromptSubmit", ".claude/settings.json", ".jsonl"}
 
 // TestClaudeFormats fails when code outside internal/claude holds a string
 // literal that names one of Claude Code's flags, settings, hook fields or

@@ -41,11 +41,11 @@ func runSessionHook(stderr io.Writer) int {
 		return fail(fmt.Errorf("reading the hook input: %v", err))
 	}
 	var change func(*sessionRecord)
-	switch ev.Event {
-	case "UserPromptSubmit":
+	switch {
+	case ev.Prompt():
 		at := now()
 		change = func(r *sessionRecord) { r.Ready, r.Prompted = false, at }
-	case "Stop":
+	case ev.Stop():
 		records, err := loadSessions()
 		if err != nil {
 			return fail(err)
