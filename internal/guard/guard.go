@@ -1409,26 +1409,44 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 		add("Description", flagValues(rest, "--description", "-d")...)
 		add("Color", flagValues(rest, "--color", "-c")...)
 	default:
-		add("Title", flagValues(rest, "--title", "-t")...)
-		titles = flagTexts(rest, restExpands, "--title", "-t")
+		titleFlags := []string{"--title", "-t"}
+		bodyFlags := []string{"--body", "-b"}
+		fileFlags := []string{"--body-file", "-F"}
+		switch sub {
+		case "issue close", "pr close":
+			titleFlags, bodyFlags, fileFlags = nil, []string{"--comment", "-c"}, nil
+		case "pr merge":
+			titleFlags = []string{"--subject", "-t"}
+		case "release create", "release edit":
+			bodyFlags, fileFlags = []string{"--notes", "-n"}, []string{"--notes-file", "-F"}
+		}
+		add("Title", flagValues(rest, titleFlags...)...)
+		titles = flagTexts(rest, restExpands, titleFlags...)
 		if labels := flagValues(rest, "--label", "-l", "--add-label"); len(labels) > 0 {
 			add("Labels", strings.Join(labels, ", "))
 		}
 		if labels := flagValues(rest, "--remove-label"); len(labels) > 0 {
 			add("Labels removed", strings.Join(labels, ", "))
 		}
-		bodyFlags := []string{"--body", "-b"}
-		if sub == "issue close" || sub == "pr close" || sub == "pr merge" {
-			bodyFlags = []string{"--comment", "-c", "--body", "-b"}
-		}
 		for _, b := range flagTexts(rest, restExpands, bodyFlags...) {
 			addText("Body", b.text)
 			bodies = append(bodies, b)
 		}
-		for _, f := range flagTexts(rest, restExpands, "--body-file", "-F") {
+		for _, f := range flagTexts(rest, restExpands, fileFlags...) {
 			text, known := g.fileBody(c, f.text, dir)
 			addText("Body (from "+f.text+")", text)
 			bodies = append(bodies, draftText{text: text, known: known && f.known})
+		}
+		if sub == "release create" {
+			for _, w := range rest {
+				name, _, _ := strings.Cut(w, "=")
+				if name == "--generate-notes" || name == "--notes-from-tag" {
+					// gh writes these notes itself, so the chat can't have
+					// shown them.
+					add("Body", "(written by gh "+name+")")
+					bodies = append(bodies, draftText{source: "gh release create " + name + " writes; pass the notes with --notes-file instead"})
+				}
+			}
 		}
 		if sub == "pr create" || sub == "pr edit" {
 			add("Base", flagValues(rest, "--base", "-B")...)
@@ -1480,8 +1498,13 @@ func argWarnings(p *promptLines, c shellCommand, first int, effect string) {
 }
 
 // draftWrites lists the gh writes whose title and body the chat must show
-// before they run.
-var draftWrites = []string{"issue create", "issue new", "issue edit", "issue comment", "pr create", "pr edit", "pr comment"}
+// before they run: each gh write that sends a title or body. gh secret set
+// stays out, because its body is a secret.
+var draftWrites = []string{
+	"issue create", "issue new", "issue edit", "issue comment", "issue close",
+	"pr create", "pr edit", "pr comment", "pr close", "pr merge", "pr review",
+	"release create", "release edit",
+}
 
 // promptLines builds a permission prompt's text, one labeled line at a
 // time.

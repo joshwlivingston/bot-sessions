@@ -1009,6 +1009,11 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`gh pr edit 2 --repo o/r --body-file crlf.md`,
 		`gh pr comment 2 --repo o/r --body "Body text."`,
 		`bot-sessions issue create --repo o/r --title "Fix the guard" --body-file body.md`,
+		`gh issue close 1 --repo o/r --comment "Body text."`,
+		`gh pr close 2 --repo o/r -c "Body text."`,
+		`gh pr merge 2 --repo o/r --squash --subject "Fix the guard" --body-file body.md`,
+		`gh pr review 2 --repo o/r --comment -b "Body text."`,
+		`gh release create v1 --repo o/r -t "Fix the guard" --notes-file body.md`,
 		`bash -c "gh issue comment 1 --repo o/r -b 'Body text.'"`,
 		`pwsh -Command "gh issue comment 1 --repo o/r -b 'Body text.'"`,
 	} {
@@ -1063,6 +1068,23 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 			if !strings.HasSuffix(reason, tc.missing) || strings.Contains(reason, denyUnread) {
 				t.Errorf("reason = %q, want it to end with %q", reason, tc.missing)
 			}
+		})
+	}
+	t.Run("generated release notes", func(t *testing.T) {
+		_, stdout, _ := decide(t, "PreToolUse", `gh release create v1 --repo o/r --generate-notes`, shown)
+		want := "Missing: body, which gh release create --generate-notes writes; pass the notes with --notes-file instead"
+		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, want) {
+			t.Errorf("reason = %q, want it to end with %q", reason, want)
+		}
+	})
+	for _, command := range []string{
+		`gh pr merge 2 --repo o/r --squash`,
+		`gh issue close 1 --repo o/r`,
+		`gh secret set TOKEN --repo o/r -b "Body text."`,
+	} {
+		t.Run("no draft "+command, func(t *testing.T) {
+			_, stdout, _ := decide(t, "PreToolUse", command, unshownChat)
+			askReason(t, stdout)
 		})
 	}
 	t.Run("fill with title and body", func(t *testing.T) {
