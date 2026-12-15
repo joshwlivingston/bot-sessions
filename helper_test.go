@@ -27,6 +27,15 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	case "sleep":
 		time.Sleep(time.Minute)
+	case "spawn":
+		// Start a sleep helper, print its PID and exit, so the helper's
+		// parent has ended, as a Git Bash command's parent has.
+		child := helperCommand("sleep")
+		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(child.Process.Pid)
 	case "main":
 		// The test binary runs as bot-sessions, and as a Claude Code that
 		// sleeps when its first argument is sleep. A session puts

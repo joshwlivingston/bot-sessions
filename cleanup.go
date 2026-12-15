@@ -124,6 +124,13 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			release(rec.Worktree)
 			return false, err
 		}
+		// Claude Code has ended, and the reviews have finished, so each
+		// process left with the session's worktree variable is a leftover
+		// shell command.
+		if err := endLeftovers(rec); err != nil {
+			release(rec.Worktree)
+			return false, err
+		}
 		// A program may have started during the question or the wait.
 		if err := checkUnused(rec); err != nil {
 			return false, err
@@ -210,6 +217,10 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 			release(rec.Worktree)
 			return false, err
 		}
+	}
+	if err := endLeftovers(rec); err != nil {
+		release(rec.Worktree)
+		return false, err
 	}
 	if err := os.RemoveAll(rec.Worktree); err != nil {
 		release(rec.Worktree)

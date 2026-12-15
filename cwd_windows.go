@@ -1,8 +1,11 @@
 package main
 
 import (
+	"errors"
 	"os"
+	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -14,6 +17,9 @@ const (
 	processBasicInformation   = 0
 	processWow64Information   = 26
 	maxCurrentDirectoryLength = 32767 * 2
+	// maxEnvironmentSize caps the environment block read from another
+	// process, which may have set any size.
+	maxEnvironmentSize = 1 << 20
 )
 
 var (
@@ -24,20 +30,22 @@ var (
 )
 
 // Offsets into the process environment block (PEB) and its process
-// parameters. A 32-bit process on 64-bit Windows keeps its current folder in
-// its own 32-bit block, which uses 4-byte pointers.
+// parameters, from RTL_USER_PROCESS_PARAMETERS. A 32-bit process on 64-bit
+// Windows keeps its current folder and environment in its own 32-bit block,
+// which uses 4-byte pointers.
 var (
-	peb64 = pebLayout{parameters: 0x20, currentDir: 0x38, buffer: 8, pointer: 8}
-	peb32 = pebLayout{parameters: 0x10, currentDir: 0x24, buffer: 4, pointer: 4}
+	peb64 = pebLayout{parameters: 0x20, currentDir: 0x38, buffer: 8, pointer: 8, environment: 0x80, environmentSize: 0x3F0}
+	peb32 = pebLayout{parameters: 0x10, currentDir: 0x24, buffer: 4, pointer: 4, environment: 0x48, environmentSize: 0x290}
 )
 
 type pebLayout struct {
-	parameters, currentDir, buffer, pointer uintptr
+	parameters, currentDir, buffer, pointer, environment, environmentSize uintptr
 }
 
 // otherProcesses lists the processes that work in rec's worktree, other than
-// bot-sessions, the session's running wrapper and Claude Code, and the
-// processes those two started. Closing the session ends those.
+// bot-sessions, the session's running wrapper and Claude Code, the processes
+// those two started, and the session's own processes that ownProcesses
+// lists. Closing the session ends those.
 func otherProcesses(rec sessionRecord) []process {
 	skip := map[int]bool{os.Getpid(): true}
 	r := newRunner()
@@ -52,11 +60,48 @@ func otherProcesses(rec sessionRecord) []process {
 	}
 	var others []process
 	for _, p := range processesIn(rec.Worktree) {
-		if !skip[p.pid] {
+		if !skip[p.pid] && !ownedBy(p.pid, rec.Worktree) {
 			others = append(others, p)
 		}
 	}
 	return others
+}
+
+// ownProcesses lists the processes in rec's worktree that the session
+// started: their BOT_SESSIONS_WORKTREE names the worktree. Git Bash runs
+// each command as a process whose parent has already exited, so such a
+// process is missing from Claude Code's descendants.
+func ownProcesses(rec sessionRecord) []process {
+	var own []process
+	for _, p := range processesIn(rec.Worktree) {
+		if ownedBy(p.pid, rec.Worktree) {
+			own = append(own, p)
+		}
+	}
+	return own
+}
+
+// ownedBy reports whether pid is a process that the session in worktree
+// started, other than bot-sessions itself.
+func ownedBy(pid int, worktree string) bool {
+	if pid == os.Getpid() {
+		return false
+	}
+	wt, ok := sessionWorktree(pid)
+	return ok && samePath(wt, worktree)
+}
+
+// endLeftovers ends the session's own processes that still work in rec's
+// worktree after Claude Code has ended, and the processes they started.
+// A leftover shares the session's console, so Ctrl+C can't reach it alone.
+func endLeftovers(rec sessionRecord) error {
+	var errs []error
+	for _, p := range ownProcesses(rec) {
+		// processesIn has just found the process, so a zero start time
+		// leaves only a few milliseconds for its PID to be reused.
+		errs = append(errs, runner.Force(p.pid, time.Time{}))
+	}
+	return errors.Join(errs...)
 }
 
 // processesIn lists the running processes whose current folder is dir or a
@@ -104,6 +149,23 @@ func longPath(path string) string {
 
 // currentDir reads pid's current folder from its process environment block.
 func currentDir(pid int) (string, bool) {
+	return readPEB(pid, readCurrentDir)
+}
+
+// sessionWorktree reads pid's BOT_SESSIONS_WORKTREE from its environment.
+func sessionWorktree(pid int) (string, bool) {
+	return readPEB(pid, func(h syscall.Handle, peb uintptr, l pebLayout) (string, bool) {
+		block, ok := readEnvironment(h, peb, l)
+		if !ok {
+			return "", false
+		}
+		return envValue(block, worktreeEnv)
+	})
+}
+
+// readPEB opens pid, finds its process environment block and its layout,
+// and passes them to read.
+func readPEB(pid int, read func(h syscall.Handle, peb uintptr, l pebLayout) (string, bool)) (string, bool) {
 	h, err := syscall.OpenProcess(processQueryInformation|processVMRead, false, uint32(pid))
 	if err != nil {
 		return "", false
@@ -114,7 +176,7 @@ func currentDir(pid int) (string, bool) {
 		return "", false
 	}
 	if wow64 != 0 {
-		return readCurrentDir(h, wow64, peb32)
+		return read(h, wow64, peb32)
 	}
 	var info struct {
 		exitStatus uintptr
@@ -124,7 +186,62 @@ func currentDir(pid int) (string, bool) {
 	if !queryProcess(h, processBasicInformation, unsafe.Pointer(&info), unsafe.Sizeof(info)) {
 		return "", false
 	}
-	return readCurrentDir(h, info.peb, peb64)
+	return read(h, info.peb, peb64)
+}
+
+// readEnvironment reads the process's environment block as UTF-16.
+func readEnvironment(h syscall.Handle, peb uintptr, l pebLayout) ([]uint16, bool) {
+	params, ok := readPointer(h, peb+l.parameters, l.pointer)
+	if !ok {
+		return nil, false
+	}
+	size, ok := readPointer(h, params+l.environmentSize, l.pointer)
+	if !ok {
+		return nil, false
+	}
+	chars := environmentChars(uint64(size))
+	if chars == 0 {
+		return nil, false
+	}
+	env, ok := readPointer(h, params+l.environment, l.pointer)
+	if !ok {
+		return nil, false
+	}
+	block := make([]uint16, chars)
+	if !readMemory(h, env, unsafe.Pointer(&block[0]), uintptr(chars)*2) {
+		return nil, false
+	}
+	return block, true
+}
+
+// environmentChars is the number of UTF-16 characters to read for an
+// environment block of size bytes, or 0 when size is unusable.
+func environmentChars(size uint64) int {
+	if size > maxEnvironmentSize {
+		return 0
+	}
+	return int(size / 2)
+}
+
+// envValue finds name in an environment block of NAME=value strings, each
+// ending in a zero. Windows matches names without regard to case.
+func envValue(block []uint16, name string) (string, bool) {
+	for len(block) > 0 {
+		end := 0
+		for end < len(block) && block[end] != 0 {
+			end++
+		}
+		if end == 0 {
+			break
+		}
+		entry := syscall.UTF16ToString(block[:end])
+		// A name may start with =, as in the =C: entries that cmd keeps.
+		if i := strings.Index(entry[1:], "="); i >= 0 && strings.EqualFold(entry[:i+1], name) {
+			return entry[i+2:], true
+		}
+		block = block[min(end+1, len(block)):]
+	}
+	return "", false
 }
 
 func readCurrentDir(h syscall.Handle, peb uintptr, l pebLayout) (string, bool) {

@@ -78,6 +78,13 @@ func killTree(pid int, started time.Time, interrupt func(pid int) error) error {
 	return force(pid, started, "/T")
 }
 
+// Force ends pid and every process it started at once, without Ctrl+C, and
+// waits for pid to end. It leaves alone a process that Alive rejects for
+// started.
+func Force(pid int, started time.Time) error {
+	return force(pid, started, "/T")
+}
+
 func force(pid int, started time.Time, flags ...string) error {
 	if !Alive(pid, started) {
 		return nil
