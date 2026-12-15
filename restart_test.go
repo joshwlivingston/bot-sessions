@@ -282,6 +282,32 @@ func TestRestartInsideWorktree(t *testing.T) {
 	}
 }
 
+func TestRestartHandsOffInsideReadySession(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	wt, wrapper, _ := runningSession(t, dir, 14, "build", "feat/x")
+	readyReviews(t, wt)
+	t.Setenv(worktreeEnv, wt)
+	t.Chdir(wt)
+	code, stdout, stderr := runRestartCode("--mode", "review", "14")
+	if want := "the build session for #14 closes after this turn when it is ready, and then bot-sessions restart --mode review 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("tabs = %q, want none", tabs(*argvs))
+	}
+	if !runner.Alive(wrapper, time.Time{}) {
+		t.Error("restart ended the session that it runs in")
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || !slices.Equal(records[0].Next, []string{"restart", "--mode", "review", "14"}) || records[0].Restarted {
+		t.Errorf("records = %+v, want the build session with restart --mode review 14 as its next command", records)
+	}
+}
+
 // restartedIssues lists the issues whose records restart marked.
 func restartedIssues(t *testing.T) []int {
 	t.Helper()
