@@ -1022,6 +1022,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`gh api repos/o/r/pulls/2/reviews -f event=COMMENT -f "comments[][body]=Body text."`,
 		`gh api repos/o/r/issues --input issue.json`,
 		`gh api repos/o/r/issues/1/comments -if body="Body text."`,
+		`gh api -if body="Body text." repos/o/r/issues/1/comments`,
 		`bash -c "gh issue comment 1 --repo o/r -b 'Body text.'"`,
 		`pwsh -Command "gh issue comment 1 --repo o/r -b 'Body text.'"`,
 	} {
@@ -1088,6 +1089,10 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		}
 		_, stdout, _ = decide(t, "PreToolUse", command, chatTranscript(t, "```graphql\n"+query+"\n```"))
 		askReason(t, stdout)
+		_, stdout, _ = decide(t, "PreToolUse", `gh api -if query='`+query+`' graphql`, chatTranscript(t, "Body text."))
+		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+			t.Errorf("reason = %q, want Missing: body", reason)
+		}
 	})
 	t.Run("api write without a title or body", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh api --method POST repos/o/r/issues/3/dependencies/blocked_by -F issue_id=5`, unshownChat)

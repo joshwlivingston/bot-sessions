@@ -854,7 +854,7 @@ func createsIssue(args []string) bool {
 	if len(args) == 0 || args[0] != "api" {
 		return false
 	}
-	endpoint := positionals(args[1:], apiBoolFlags...)
+	endpoint := apiPositionals(args[1:])
 	if len(endpoint) == 0 {
 		return false
 	}
@@ -1004,7 +1004,7 @@ var (
 func ghTarget(args []string, repo string, ghRepoSet bool, dir string) (string, string) {
 	number := ""
 	if len(args) > 0 && args[0] == "api" {
-		if endpoint := positionals(args[1:], apiBoolFlags...); len(endpoint) > 0 {
+		if endpoint := apiPositionals(args[1:]); len(endpoint) > 0 {
 			if m := apiRepo.FindStringSubmatch(endpoint[0]); m != nil {
 				return m[1], apiNumberOf(endpoint[0])
 			}
@@ -1079,6 +1079,27 @@ func defaultRepo(dir string) string {
 }
 
 var apiBoolFlags = []string{"--paginate", "--include", "-i", "--silent", "--verbose", "--slurp"}
+
+// apiWord is a gh api word with each -i dropped from the front of a group
+// of short flags, because pflag reads -if as -i -f.
+func apiWord(a string) string {
+	if len(a) > 2 && a[0] == '-' && a[1] != '-' {
+		if rest := strings.TrimLeft(a[1:], "i"); rest != "" {
+			return "-" + rest
+		}
+	}
+	return a
+}
+
+// apiPositionals returns the gh api arguments that aren't flags or flag
+// values: the endpoint.
+func apiPositionals(args []string) []string {
+	words := make([]string, len(args))
+	for i, a := range args {
+		words[i] = apiWord(a)
+	}
+	return positionals(words, apiBoolFlags...)
+}
 
 // ghBoolFlags lists the flags without a value for each issue and pr write,
 // so the number after one isn't read as its value.
@@ -1276,13 +1297,7 @@ type apiField struct {
 func apiFlags(args []string, expands []bool) (method string, fields []apiField, input apiField) {
 	known := func(i int) bool { return expands == nil || !expands[i] }
 	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if len(a) > 2 && a[0] == '-' && a[1] != '-' {
-			// pflag reads a group of short flags, such as -if, as -i -f.
-			if rest := strings.TrimLeft(a[1:], "i"); rest != "" {
-				a = "-" + rest
-			}
-		}
+		a := apiWord(args[i])
 		next := func() (string, bool) {
 			if i+1 < len(args) {
 				i++
@@ -1454,7 +1469,7 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 			method = "POST"
 		}
 		add("Method", strings.ToUpper(method))
-		endpoint := positionals(args[1:], apiBoolFlags...)
+		endpoint := apiPositionals(args[1:])
 		add("Endpoint", endpoint...)
 		var read []apiField
 		for _, f := range fields {
