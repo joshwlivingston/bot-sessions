@@ -35,7 +35,7 @@ Go is the only supported language. test runs go test ./... in a module whose go.
 
 test prints the commit it tested and the result. It exits 0 when the tests pass, and 1 when they fail or cannot run.
 
-With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. Ctrl+C stops the watch, and test exits 0.`,
+With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. When REF names neither a branch nor a commit before its first test, test exits 1. Ctrl+C stops the watch, and test exits 0.`,
 		Annotations: toolsAnnotation("git"),
 		Args:        cobra.NoArgs,
 	}
@@ -174,7 +174,7 @@ func (e unknownRefError) Error() string {
 // checkout fetches the remote and checks out ref detached. ref is a branch
 // on the remote, or else any commit that git can resolve.
 func (ws *workspace) checkout(ref string) (string, error) {
-	if err := git.Run(ws.dir, "fetch", "--quiet", ws.remote); err != nil {
+	if err := git.Run(ws.dir, "fetch", "--quiet", "--prune", ws.remote); err != nil {
 		return "", err
 	}
 	sha, err := git.Output(ws.dir, "rev-parse", "--verify", "--quiet", "refs/remotes/"+ws.remote+"/"+ref+"^{commit}")

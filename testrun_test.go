@@ -262,7 +262,7 @@ func TestTestWatchKeepsPollingAfterFailedFetch(t *testing.T) {
 	if got := testedCommits(stdout); !slices.Equal(got, []string{first, second}) {
 		t.Errorf("tested %q, want %q", got, []string{first, second})
 	}
-	if !strings.HasPrefix(stderr, "bot-sessions test: git fetch --quiet origin: ") {
+	if !strings.HasPrefix(stderr, "bot-sessions test: git fetch --quiet --prune origin: ") {
 		t.Errorf("stderr = %q, want the failed fetch", stderr)
 	}
 }
@@ -291,5 +291,29 @@ func TestTestRejectsNonPositiveInterval(t *testing.T) {
 	want := "bot-sessions test: --interval is 0s; give a positive duration\nusage: " + testSynopsis + "\n"
 	if code != 2 || stderr != want {
 		t.Errorf("test --watch --interval 0 = %d %q, want 2 %q", code, stderr, want)
+	}
+}
+
+func TestTestWatchKeepsPollingAfterRefGoesAway(t *testing.T) {
+	dir, _ := testFixture(t, goModule(passingTest))
+	mustGit(t, dir, "push", "-q", "origin", "main:topic")
+	first := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	var second string
+	watchPolls(t,
+		func() { mustGit(t, dir, "push", "-q", "origin", "--delete", "topic") },
+		func() {
+			second = commitFiles(t, dir, goModule(passingTest))
+			mustGit(t, dir, "push", "-q", "origin", "main:topic")
+		},
+	)
+	code, stdout, stderr := runTestCmd(t, "--watch", "--ref", "topic")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
+	}
+	if got := testedCommits(stdout); !slices.Equal(got, []string{first, second}) {
+		t.Errorf("tested %q, want %q", got, []string{first, second})
+	}
+	if want := "bot-sessions test: topic names neither a branch on origin nor a commit\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 }
