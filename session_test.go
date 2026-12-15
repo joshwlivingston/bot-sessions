@@ -181,6 +181,50 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 	}
 }
 
+func TestSessionFresh(t *testing.T) {
+	wt := startedSession(t)
+	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
+	base := strings.TrimSpace(mustGit(t, wt, "rev-parse", "origin/main"))
+	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	writeFile(t, filepath.Join(wt, "done.txt"), "done\n")
+	commitAll(t, wt, "work")
+	writeFile(t, filepath.Join(wt, "wip.txt"), "unsaved\n")
+	for _, name := range []string{"14.md", "14.draft.md", "14.approved"} {
+		writeFile(t, filepath.Join(root, "plans", name), "x\n")
+	}
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	t.Chdir(wt)
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
+	var stdout, stderr strings.Builder
+	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", base, "--", os.Args[0]}
+	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	if got := strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD")); got != base {
+		t.Errorf("HEAD = %q, want %q", got, base)
+	}
+	if err := exec.Command("git", "-C", wt, "symbolic-ref", "-q", "HEAD").Run(); err == nil {
+		t.Error("the worktree has a branch checked out, want it detached")
+	}
+	for _, name := range []string{"done.txt", "wip.txt"} {
+		if _, err := os.Stat(filepath.Join(wt, name)); !os.IsNotExist(err) {
+			t.Errorf("%s: %v, want it gone", name, err)
+		}
+	}
+	for _, name := range []string{"14.md", "14.draft.md", "14.approved"} {
+		if _, err := os.Stat(filepath.Join(root, "plans", name)); !os.IsNotExist(err) {
+			t.Errorf("plans/%s: %v, want it deleted", name, err)
+		}
+	}
+	if got := readFile(t, filepath.Join(root, "plans", "12.md")); got != "# Plan\n" {
+		t.Errorf("plans/12.md = %q, want another issue's plan kept", got)
+	}
+	mustGit(t, root, "rev-parse", "--verify", "-q", "feat/x")
+	if got := recordedModes(t); got != "14 plan" {
+		t.Errorf("records = %q, want one plan session", got)
+	}
+}
+
 // sessionArgv runs a session in mode and returns the arguments Claude Code
 // received.
 func sessionArgv(t *testing.T, mode string) []string {

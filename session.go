@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -37,10 +39,11 @@ func newSessionCmd() *cobra.Command {
 	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, build, review or draft")
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "the file that holds the first prompt, which draft mode needs")
 	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before Claude Code starts")
+	flags.StringVar(&opts.fresh, "fresh", "", "with --replace, recreate the worktree at this commit and delete the issue's plan files")
 	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review [--replace] [--prompt-file PATH] | --mode draft --prompt-file PATH) -- claude ARGS..."
+const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH) -- claude ARGS..."
 
 type sessionOptions struct {
 	issue int
@@ -54,6 +57,9 @@ type sessionOptions struct {
 	// The wrapper runs in a new tab, outside the old session's processes,
 	// so it keeps running after that session ends.
 	replace bool
+	// fresh is the commit that a replacing wrapper recreates the worktree
+	// from.
+	fresh string
 }
 
 // modeEnv holds the session's mode, which guard reads.
@@ -63,7 +69,7 @@ const modeEnv = guard.ModeEnv
 // records its own PID and Claude Code's, waits for Claude Code to exit and
 // cleans up. It exits with status 0 so the terminal closes the tab.
 func runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) int {
-	valid := opts.issue >= 1
+	valid := opts.issue >= 1 && (opts.fresh == "" || opts.replace)
 	if opts.mode == "draft" {
 		valid = opts.issue == 0 && opts.promptFile != "" && !opts.replace
 	}
@@ -108,6 +114,11 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	}
 	if opts.replace {
 		if err := takeOver(worktree); err != nil {
+			return err
+		}
+	}
+	if opts.fresh != "" {
+		if err := startOver(root, opts.issue, opts.mode, worktree, opts.fresh); err != nil {
 			return err
 		}
 	}
@@ -167,6 +178,21 @@ func takeOver(worktree string) error {
 		return handOver(r)
 	}
 	return dropRecord(worktree)
+}
+
+// startOver deletes issue n's plan files and recreates worktree, detached at
+// base, with a record in mode. The worktree's branch stays in the
+// repository.
+func startOver(root string, n int, mode, worktree, base string) error {
+	if out, err := git.Command(context.Background(), root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
+		return fmt.Errorf("git worktree remove %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
+	}
+	for _, rel := range []string{planFile(n), draftFile(n), approvalFile(n)} {
+		if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return addWorktree(root, session{issue: n, mode: mode, dir: worktree}, base)
 }
 
 // sessionCommand builds the command that runs argv. Claude Code starts

@@ -75,6 +75,9 @@ type session struct {
 	// the worktree and takes its record. Until then that record stays, so
 	// a tab that fails to open leaves the old session running.
 	replace bool
+	// fresh is the commit that the wrapper recreates a replaced session's
+	// worktree from, after it deletes the issue's plan files.
+	fresh string
 }
 
 func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
@@ -618,6 +621,9 @@ func sessionArgs(self string, s session) []string {
 	}
 	if s.replace {
 		argv = append(argv, "--replace")
+	}
+	if s.fresh != "" {
+		argv = append(argv, "--fresh", s.fresh)
 	}
 	argv = append(argv, "--")
 	return append(argv, claudeArgs(s)...)

@@ -3,9 +3,10 @@ run Claude Code in a session's tab and clean up when it exits
 Each tab that bot-sessions start or bot-sessions issue draft opens runs this command.
 
 Usage:
-  bot-sessions session (--issue N --mode plan|build|review [--replace] [--prompt-file PATH] | --mode draft --prompt-file PATH) -- claude ARGS...
+  bot-sessions session (--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH) -- claude ARGS...
 
 Flags:
+      --fresh string         with --replace, recreate the worktree at this commit and delete the issue's plan files
   -h, --help                 help for session
       --issue int            the session's issue
       --mode string          the session's mode: plan, build, review or draft

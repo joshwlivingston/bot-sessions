@@ -157,6 +157,34 @@ func TestRestartReason(t *testing.T) {
 	}
 }
 
+func TestRestartFresh(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	runningSession(t, dir, 14, "build", "feat/x")
+	base := strings.TrimSpace(mustGit(t, dir, "rev-parse", "origin/main"))
+	if code, _, stderr := runRestartCode("--mode", "plan", "--fresh", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode plan --replace --fresh " + base + " plan 14"}; !slices.Equal(got, want) {
+		t.Errorf("tabs = %q, want %q", got, want)
+	}
+}
+
+func TestRestartFreshNeedsPlanMode(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	runningSession(t, dir, 14, "plan", "feat/x")
+	for _, args := range [][]string{{"--mode", "build", "--fresh", "14"}, {"--fresh", "14"}} {
+		code, stdout, stderr := runRestartCode(args...)
+		if want := "bot-sessions restart: --fresh needs --mode plan\n" + restartUsage + "\n"; code != 2 || stdout != "" || stderr != want {
+			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q, want 2 and %q", args, code, stdout, stderr, want)
+		}
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("restart opened tabs: %q", *argvs)
+	}
+}
+
 func TestRestartPullRequestAndSeveralIssues(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, map[int][]int{30: {14, 16}}, nil, nil)

@@ -16,6 +16,7 @@ import (
 
 func newRestartCmd() *cobra.Command {
 	var mode, reason string
+	var fresh bool
 	const summary = "open a new session in each issue's worktree and mode, and close the old one"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(restartSynopsis, "bot-sessions "),
@@ -23,21 +24,27 @@ func newRestartCmd() *cobra.Command {
 		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before Claude Code starts, so a session can restart itself. The worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.\n\n" + numbersHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return runRestart(mode, reason, args, stdout, stderr)
+			return runRestart(mode, reason, fresh, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().StringVarP(&mode, "mode", "m", "", "open every new session in this mode instead: plan or build")
+	cmd.Flags().BoolVar(&fresh, "fresh", false, "with --mode plan, start over: recreate each worktree from the default branch and delete the issue's plan files")
 	cmd.Flags().StringVar(&reason, "reason", "", "add this reason for going back to each new session's first prompt")
 	return cmd
 }
 
-const restartSynopsis = "bot-sessions restart [--mode plan|build] [--reason TEXT] N..."
+const restartSynopsis = "bot-sessions restart [--mode plan|build] [--fresh] [--reason TEXT] N..."
 
 const restartUsage = "usage: " + restartSynopsis + "\n" + numbersHelp
 
-func runRestart(mode, reason string, args []string, stdout, stderr io.Writer) int {
+func runRestart(mode, reason string, fresh bool, args []string, stdout, stderr io.Writer) int {
 	if mode != "" && mode != "plan" && mode != "build" {
 		fmt.Fprintf(stderr, "bot-sessions restart: --mode is %q; use plan or build\n", mode)
+		return 2
+	}
+	// A build session needs the plan file that --fresh deletes.
+	if fresh && mode != "plan" {
+		fmt.Fprintf(stderr, "bot-sessions restart: --fresh needs --mode plan\n%s\n", restartUsage)
 		return 2
 	}
 	numbers, ok := parseNumberArgs("restart", restartUsage, args, stderr)
@@ -49,7 +56,7 @@ func runRestart(mode, reason string, args []string, stdout, stderr io.Writer) in
 	}
 	issues, lookupErr, err := resolveRecorded(numbers, stdout)
 	if err == nil {
-		err = restart(issues, mode, reason, stdout)
+		err = restart(issues, mode, reason, fresh, stdout)
 	}
 	if err = errors.Join(err, lookupErr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions restart: %v\n", err)
@@ -63,8 +70,9 @@ func runRestart(mode, reason string, args []string, stdout, stderr io.Writer) in
 // recorded session before Claude Code starts, so restart can run inside the
 // session that it replaces. An issue that can't restart is reported in the
 // error, and the other issues restart. A reason goes into each new
-// session's first prompt.
-func restart(issues []int, mode, reason string, stdout io.Writer) error {
+// session's first prompt. With fresh, each new session's wrapper recreates
+// the worktree from the default branch and deletes the plan files.
+func restart(issues []int, mode, reason string, fresh bool, stdout io.Writer) error {
 	root, err := startRoot()
 	if err != nil {
 		return err
@@ -90,6 +98,12 @@ func restart(issues []int, mode, reason string, stdout io.Writer) error {
 		}
 		if !found {
 			errs = append(errs, fmt.Errorf("#%d has no recorded session; run %s", n, selfCommand("start", strconv.Itoa(n))))
+		}
+	}
+	var base string
+	if fresh && len(targets) > 0 {
+		if base, err = freshBase(root, upstreamRemote(root)); err != nil {
+			return errors.Join(append(errs, err)...)
 		}
 	}
 	repo := filepath.Base(root)
@@ -120,6 +134,7 @@ func restart(issues []int, mode, reason string, stdout io.Writer) error {
 			dir:      r.Worktree,
 			existing: true,
 			replace:  true,
+			fresh:    base,
 		}
 		if reason != "" {
 			file, err := writeRestartPrompt(r.Issue, s.prompt+"\n\nReason for going back: "+reason)
