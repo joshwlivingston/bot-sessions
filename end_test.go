@@ -65,9 +65,11 @@ func TestEndHandsOffInsideReviewSession(t *testing.T) {
 	if _, err := updateRecord(wt, func(r *sessionRecord) { r.Mode = "review" }); err != nil {
 		t.Fatal(err)
 	}
+	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	readyReviews(t, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runEndCode(t, "12", "14")
-	if want := "the review session for #14 closes when this turn ends, and then bot-sessions end 12 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "the review session for #14 closes after this turn when it is ready, and then bot-sessions end 12 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if !runner.Alive(wrapper, time.Time{}) {
@@ -87,6 +89,59 @@ func TestEndHandsOffInsideReviewSession(t *testing.T) {
 	}
 	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == 14 }); i < 0 || !slices.Equal(records[i].Next, []string{"end", "12", "14"}) {
 		t.Errorf("records = %+v, want #14's session with end 12 14 as its next command", records)
+	}
+}
+
+func TestEndInsideReviewSessionRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ready bool
+		next  []string
+		want  string
+	}{
+		{"step unfinished", false, nil, "its step isn't done"},
+		{"next command recorded", true, []string{"plan", "50"}, "already hands off to bot-sessions plan 50"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			endInsideReviewSession(t, tc.ready, tc.next, tc.want)
+		})
+	}
+}
+
+func endInsideReviewSession(t *testing.T, ready bool, next []string, reason string) {
+	t.Helper()
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	wrapper, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, wrapper, time.Now())
+	if _, err := updateRecord(wt, func(r *sessionRecord) { r.Mode, r.Next = "review", next }); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	if ready {
+		readyReviews(t, wt)
+	}
+	t.Setenv(worktreeEnv, wt)
+	code, stdout, stderr := runEndCode(t, "14")
+	if want := "bot-sessions end: the review session for #14 runs this command and " + reason + ", so it stays open\n"; code != 1 || stdout != "" || stderr != want {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+	}
+	if !runner.Alive(wrapper, time.Time{}) {
+		t.Error("the review session was ended")
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || !slices.Equal(records[0].Next, next) {
+		t.Errorf("records = %+v, want the review session with next command %q", records, next)
 	}
 }
 

@@ -230,6 +230,27 @@ func TestIssueDraftRunsAsDraft(t *testing.T) {
 	}
 }
 
+func TestIssueDraftInsideFiledDraftSessionOpensAtOnce(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	wt := t.TempDir()
+	addRecord(t, sessionRecord{Mode: "draft", Worktree: wt, Filed: true, Ready: true})
+	t.Setenv(worktreeEnv, wt)
+	if code, _, stderr := runDraftCode("x"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if len(*argvs) != 1 {
+		t.Errorf("commands = %q, want one tab", *argvs)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, wt) }); i < 0 || len(records[i].Next) != 0 {
+		t.Errorf("records = %+v, want the filed draft session without a next command", records)
+	}
+}
+
 func TestIssueDraftTakesTheNextFreeNumber(t *testing.T) {
 	newStartRepo(t)
 	argvs := fakeStart(t, "windows")

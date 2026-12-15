@@ -47,7 +47,8 @@ func runPlan(args []string, stdout, stderr io.Writer) int {
 
 // planSessions opens a plan session for each issue that the numbers name. A
 // pull request number names the issues that the pull request closes. With
-// ask false, it skips the opt-in question.
+// ask false, it skips the opt-in question. Inside a ready session, it
+// records the command for the session's tab instead.
 func planSessions(numbers []int, ask bool, stdout io.Writer) error {
 	root, err := startRoot()
 	if err != nil {
@@ -67,6 +68,11 @@ func planSessions(numbers []int, ask bool, stdout io.Writer) error {
 		if err := checkWorktreePath(sessions[i], records); err != nil {
 			return err
 		}
+	}
+	// Inside a ready session, the session's tab runs the command after the
+	// session's turn ends.
+	if ok, err := handOff(stdout); ok || err != nil {
+		return err
 	}
 	return openNew(root, sessions, ask, nil, stdout)
 }

@@ -259,9 +259,8 @@ func planCurrent(root string, issues []int, stdout io.Writer) (planned, current 
 // saved and current, and closes the issue's plan session in the same
 // worktree. Every check runs before a plan session closes, so a failure
 // leaves it running. With ask false, it skips the opt-in question.
-// handedOff is true when openBuildSessions runs inside a plan session that
-// it replaces, whose tab runs the whole command again after the session's
-// turn ends.
+// handedOff is true when openBuildSessions runs inside a ready session,
+// whose tab runs the whole command again after the session's turn ends.
 func openBuildSessions(issues []int, ask bool, stdout io.Writer) (handedOff bool, err error) {
 	root, err := startRoot()
 	if err != nil {
@@ -283,10 +282,8 @@ func openBuildSessions(issues []int, ask bool, stdout io.Writer) (handedOff bool
 			return false, err
 		}
 	}
-	for _, r := range plans {
-		if ok, err := handOff(r, stdout); ok || err != nil {
-			return ok, err
-		}
+	if ok, err := handOff(stdout); ok || err != nil {
+		return ok, err
 	}
 	if err := checkOutside(plans); err != nil {
 		return false, err

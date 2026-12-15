@@ -142,7 +142,7 @@ func reviewTarget(root, remote string, n int, stdout io.Writer) (issue, pr int, 
 // prepareWorktree checks the issue's existing worktree: git lists it, and
 // it is on pull request pr's head branch, or on any branch when pr is 0. It
 // hands over a running build session there, and drops the record of a
-// session that ended. handedOff is true when review runs inside the build
+// session that ended. handedOff is true when review runs inside a ready
 // session, whose tab runs review again after the session's turn ends.
 func prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdout io.Writer) (handedOff bool, err error) {
 	// Git in an unlisted folder acts on the main checkout.
@@ -160,6 +160,9 @@ func prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdou
 	if pr != 0 && branch != head.Branch {
 		return false, fmt.Errorf("%s is on %s, but PR #%d's branch is %s", dir, branch, pr, head.Branch)
 	}
+	if ok, err := handOff(stdout); ok || err != nil {
+		return ok, err
+	}
 	records, err := loadSessions()
 	if err != nil {
 		return false, err
@@ -176,9 +179,6 @@ func prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdou
 		case r.Mode != "build":
 			return false, fmt.Errorf("#%d has a running %s session in %s; end it first", issue, r.Mode, dir)
 		default:
-			if ok, err := handOff(r, stdout); ok || err != nil {
-				return ok, err
-			}
 			if err := checkOutsideSession(r, "review", fmt.Sprintf("reviewing #%d ends the build session there", issue)); err != nil {
 				return false, err
 			}
