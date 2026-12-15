@@ -42,7 +42,7 @@ func runSessionHook(stderr io.Writer) int {
 	}
 	var change func(*sessionRecord)
 	switch {
-	case ev.Prompt():
+	case ev.Event == "UserPromptSubmit":
 		at := now()
 		change = func(r *sessionRecord) { r.Ready, r.Prompted = false, at }
 	case ev.Stop():

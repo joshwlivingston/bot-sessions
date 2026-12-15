@@ -191,18 +191,11 @@ func TestReadTurnEvent(t *testing.T) {
 	}
 }
 
-func TestTurnEventKind(t *testing.T) {
-	for _, tt := range []struct {
-		event        string
-		stop, prompt bool
-	}{
-		{"Stop", true, false},
-		{"UserPromptSubmit", false, true},
-		{"SessionStart", false, false},
-	} {
-		ev, err := ReadTurnEvent(strings.NewReader(`{"hook_event_name":"` + tt.event + `"}`))
-		if err != nil || ev.Stop() != tt.stop || ev.Prompt() != tt.prompt {
-			t.Errorf("%s: Stop() = %v, Prompt() = %v, err %v, want %v, %v", tt.event, ev.Stop(), ev.Prompt(), err, tt.stop, tt.prompt)
+func TestTurnEventStop(t *testing.T) {
+	for event, want := range map[string]bool{"Stop": true, "UserPromptSubmit": false} {
+		ev, err := ReadTurnEvent(strings.NewReader(`{"hook_event_name":"` + event + `"}`))
+		if err != nil || ev.Stop() != want {
+			t.Errorf("%s: Stop() = %v, err %v, want %v", event, ev.Stop(), err, want)
 		}
 	}
 }
