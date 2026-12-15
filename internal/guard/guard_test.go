@@ -443,6 +443,7 @@ func TestGuardPromptText(t *testing.T) {
 		{"gh-expanded-body", "Bash", `gh issue comment 4 --repo o/r --body $B`, dir},
 		{"gh-expanded-repo", "PowerShell", `gh issue close 4 --repo $R`, dir},
 		{"gh-expanded-gh-repo", "Bash", `GH_REPO=$R gh issue close 4`, dir},
+		{"gh-expanded-env", "Bash", `env $V gh issue close 4 --repo o/r`, dir},
 		{"several-writes", "Bash", `gh issue close 4 --repo o/r --comment "Done in #5." && gh api --method POST repos/o/r/issues/6/dependencies/blocked_by -F issue_id=123 && gh issue close 7 --repo o/r`, dir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

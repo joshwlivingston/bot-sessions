@@ -1152,15 +1152,8 @@ func (g *lineGuard) ghPrompt(c shellCommand, ghAt int, args []string, repo, dir 
 		action = "gh " + strings.Join(args[:min(2, len(args))], " ")
 	}
 	add("Action", action)
-	// The words after gh hold its arguments and any -R or --repo before
-	// them. A GH_REPO assignment before gh names the repository.
-	first := ghAt + 1
-	for i, w := range c.words[:ghAt] {
-		if c.expands[i] && strings.HasPrefix(w, "GH_REPO=") {
-			first = i
-		}
-	}
-	argWarnings(p, c, first, "write something other than this prompt shows")
+	// A word before gh, such as $V in env $V gh, may set GH_REPO.
+	argWarnings(p, c, 0, "write something other than this prompt shows")
 	repo, number := ghTarget(args, repo, g.ghRepoSet, dir)
 	add("Repository", repo)
 	if number != "" {
