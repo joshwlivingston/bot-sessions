@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
@@ -209,7 +210,10 @@ func skipJob(dir string, id int, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// branchGate reads HEAD and the worktree's status for branchGateReason.
+// branchGate reads HEAD, the worktree's status and the session's record
+// for branchGateReason. A record that fails to load is returned as the
+// error next to the reason, and counts as one that restart left unmarked
+// and that never reviewed the branch.
 func branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (string, error) {
 	head, err := git.Output(dir, "rev-parse", "HEAD")
 	if err != nil {
@@ -219,22 +223,67 @@ func branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (string, e
 	if err != nil {
 		return "", fmt.Errorf("git status: %v", err)
 	}
-	return branchGateReason(jobs, skipped, head, dirty), nil
+	rec, recErr := gateRecord(dir)
+	// The new session reviews the branch that this one leaves.
+	if rec != nil && rec.Restarted {
+		return "", recErr
+	}
+	restartCmd := ""
+	if rec != nil && reviewedSince(jobs, rec.Started) {
+		worktrees, err := git.WorktreePaths(dir)
+		if err != nil {
+			recErr = errors.Join(recErr, err)
+		} else {
+			restartCmd = fmt.Sprintf("bot-sessions -C %s restart %d --reason \"<what was fixed>\"", shellQuote(filepath.FromSlash(worktrees[0])), rec.Issue)
+		}
+	}
+	return branchGateReason(jobs, skipped, head, dirty, restartCmd), recErr
+}
+
+// gateRecord returns the record of the session whose worktree holds dir,
+// or nil when no record does.
+func gateRecord(dir string) (*sessionRecord, error) {
+	records, err := loadSessions()
+	if err != nil {
+		return nil, fmt.Errorf("reading the session records: %v", err)
+	}
+	if i := recordIndex(records, dir); i >= 0 {
+		return &records[i], nil
+	}
+	return nil, nil
+}
+
+// reviewedSince reports whether a branch review was queued after started,
+// which tells a session that already reviewed the branch from one that
+// has yet to review it.
+func reviewedSince(jobs []roborev.Job, started time.Time) bool {
+	for _, j := range jobs {
+		if strings.HasPrefix(j.GitRef, branchReviewPrefix) && j.EnqueuedAt.After(started) {
+			return true
+		}
+	}
+	return false
 }
 
 // branchGateReason says what keeps a review session's turn going: changes
 // left uncommitted, or HEAD without a branch review that finished. It is
 // empty when the newest branch review of HEAD is done, or when it failed and
 // its id is in skipped. gateReason covers a review that runs or stays open.
-func branchGateReason(jobs []roborev.Job, skipped map[int]bool, head string, dirty bool) string {
-	if line := branchGateLine(jobs, skipped, head, dirty); line != "" {
+// restartCmd is set when the session already reviewed the branch, and a
+// new review session reviews it after the fixes.
+func branchGateReason(jobs []roborev.Job, skipped map[int]bool, head string, dirty bool, restartCmd string) string {
+	if line := branchGateLine(jobs, skipped, head, dirty, restartCmd); line != "" {
 		return "This review session ends its turn only after the newest branch review of HEAD is done and closed. Keep the turn going and send the maintainer nothing until then.\n- " + line
 	}
 	return ""
 }
 
-func branchGateLine(jobs []roborev.Job, skipped map[int]bool, head string, dirty bool) string {
+func branchGateLine(jobs []roborev.Job, skipped map[int]bool, head string, dirty bool, restartCmd string) string {
+	restart := fmt.Sprintf("show `%s` in a fenced code block and run it. If `bot-sessions restart` fails, ask the maintainer with a question tool that keeps the turn going, such as `AskUserQuestion`.", restartCmd)
 	if dirty {
+		if restartCmd != "" {
+			return "The worktree has uncommitted changes. Commit each fix, and after each commit review is closed, " + restart
+		}
 		return "The worktree has uncommitted changes. Commit each fix, then run `bot-sessions review-branch`."
 	}
 	var newest *roborev.Job
@@ -248,6 +297,8 @@ func branchGateLine(jobs []roborev.Job, skipped map[int]bool, head string, dirty
 		short = short[:7]
 	}
 	switch {
+	case newest == nil && restartCmd != "":
+		return fmt.Sprintf("HEAD %s lacks a branch review, and this session already reviewed the branch. A new review session reviews the branch. After each commit review is closed, %s", short, restart)
 	case newest == nil:
 		return fmt.Sprintf("HEAD %s lacks a branch review. Run `bot-sessions review-branch`, then `roborev wait --job <id>`, and handle the review as \"Branch review\" in the rules describes."+askOnFailure, short)
 	case newest.Status == "done", newest.Status == "failed" && skipped[newest.ID]:

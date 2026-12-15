@@ -168,7 +168,22 @@ func restart(issues []int, mode, reason string, fresh bool, earlier error, stdou
 		}
 		return fmt.Errorf("%w\n#%d's session stays open, so these errors stay readable; run the command again for #%d", err, own[0].issue, own[0].issue)
 	}
-	return launch(root, self, "", own, stdout)
+	// The new tab's wrapper can end this session before or after its turn
+	// ends, so the mark goes on before the tab opens.
+	mark := func(on bool) error {
+		_, err := updateRecord(own[0].dir, func(r *sessionRecord) { r.Restarted = on })
+		return err
+	}
+	if err := mark(true); err != nil {
+		if own[0].promptFile != "" {
+			os.Remove(own[0].promptFile)
+		}
+		return err
+	}
+	if err := launch(root, self, "", own, stdout); err != nil {
+		return errors.Join(err, mark(false))
+	}
+	return nil
 }
 
 // writeRestartPrompt writes prompt to a new file in the drafts folder, which

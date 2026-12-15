@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
@@ -17,6 +19,7 @@ import (
 // branch.
 func gateRepo(t *testing.T, branch string) string {
 	t.Helper()
+	setSessionsDir(t)
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q", "-b", "main")
 	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
@@ -242,24 +245,28 @@ func TestBranchGateReason(t *testing.T) {
 	head := "abcdef0123456789"
 	ref := "branch-review:" + head
 	for _, tc := range []struct {
-		name  string
-		jobs  []roborev.Job
-		dirty bool
-		want  string
+		name    string
+		jobs    []roborev.Job
+		dirty   bool
+		want    string
+		restart string
 	}{
-		{"closed review of HEAD", []roborev.Job{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, false, ""},
-		{"open review of HEAD", []roborev.Job{{ID: 3, Status: "done", GitRef: ref}}, false, ""},
-		{"newer review after a failed one", []roborev.Job{{ID: 3, Status: "failed", Closed: true, GitRef: ref}, {ID: 4, Status: "done", Closed: true, GitRef: ref}}, false, ""},
-		{"no review", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: head}}, false, "HEAD abcdef0 lacks a branch review."},
-		{"review of an older commit", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: "branch-review:0123"}}, false, "HEAD abcdef0 lacks a branch review."},
-		{"failed review", []roborev.Job{{ID: 4, Status: "done", Closed: true, GitRef: ref}, {ID: 6, Status: "failed", Closed: true, GitRef: ref}}, false, "Branch review job 6 of HEAD abcdef0 ended with status failed."},
-		{"skipped failed review", []roborev.Job{{ID: 5, Status: "failed", GitRef: ref}}, false, ""},
-		{"running review", []roborev.Job{{ID: 6, Status: "running", GitRef: ref}}, false, "Branch review job 6 of HEAD abcdef0 is running."},
-		{"review with another status", []roborev.Job{{ID: 7, Status: "skipped", GitRef: ref}}, false, "Branch review job 7 of HEAD abcdef0 ended with status skipped."},
-		{"uncommitted changes", []roborev.Job{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, true, "The worktree has uncommitted changes."},
+		{"closed review of HEAD", []roborev.Job{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, false, "", ""},
+		{"open review of HEAD", []roborev.Job{{ID: 3, Status: "done", GitRef: ref}}, false, "", ""},
+		{"newer review after a failed one", []roborev.Job{{ID: 3, Status: "failed", Closed: true, GitRef: ref}, {ID: 4, Status: "done", Closed: true, GitRef: ref}}, false, "", ""},
+		{"no review", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: head}}, false, "HEAD abcdef0 lacks a branch review.", ""},
+		{"review of an older commit", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: "branch-review:0123"}}, false, "HEAD abcdef0 lacks a branch review.", ""},
+		{"failed review", []roborev.Job{{ID: 4, Status: "done", Closed: true, GitRef: ref}, {ID: 6, Status: "failed", Closed: true, GitRef: ref}}, false, "Branch review job 6 of HEAD abcdef0 ended with status failed.", ""},
+		{"skipped failed review", []roborev.Job{{ID: 5, Status: "failed", GitRef: ref}}, false, "", ""},
+		{"running review", []roborev.Job{{ID: 6, Status: "running", GitRef: ref}}, false, "Branch review job 6 of HEAD abcdef0 is running.", ""},
+		{"review with another status", []roborev.Job{{ID: 7, Status: "skipped", GitRef: ref}}, false, "Branch review job 7 of HEAD abcdef0 ended with status skipped.", ""},
+		{"uncommitted changes", []roborev.Job{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, true, "The worktree has uncommitted changes.", ""},
+		{"no review after a fix", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: "branch-review:0123"}}, false, "HEAD abcdef0 lacks a branch review, and this session already reviewed the branch. A new review session reviews the branch. After each commit review is closed, show `RESTART` in a fenced code block and run it. If `bot-sessions restart` fails, ask the maintainer", "RESTART"},
+		{"uncommitted fix", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: "branch-review:0123"}}, true, "The worktree has uncommitted changes. Commit each fix, and after each commit review is closed, show `RESTART` in a fenced code block and run it. If `bot-sessions restart` fails, ask the maintainer", "RESTART"},
+		{"closed review of HEAD after a fix", []roborev.Job{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, false, "", "RESTART"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := branchGateReason(tc.jobs, map[int]bool{5: true}, head, tc.dirty)
+			got := branchGateReason(tc.jobs, map[int]bool{5: true}, head, tc.dirty, tc.restart)
 			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
 				t.Errorf("reason = %q, want one with %q", got, tc.want)
 			}
@@ -268,16 +275,22 @@ func TestBranchGateReason(t *testing.T) {
 }
 
 func TestReviewGateBranchBlocks(t *testing.T) {
+	started := time.Now().Add(-time.Hour)
+	reviewed := started.Add(time.Minute).UTC().Format(time.RFC3339)
 	for _, tc := range []struct{ name, jobs string }{
 		{"missing", `[]`},
 		{"failed", `[{"id":5,"status":"failed","closed":true,"git_ref":"branch-review:HEAD","error":"agent: claude exited: exit status 1"}]`},
 		{"dirty", `[]`},
+		{"fixed", `[{"id":4,"status":"done","closed":true,"git_ref":"branch-review:0123","enqueued_at":"` + reviewed + `"}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := gateRepo(t, "feat/x")
 			head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 			if tc.name == "dirty" {
 				writeFile(t, dir+"/a.txt", "a\n")
+			}
+			if tc.name == "fixed" {
+				addRecord(t, sessionRecord{Issue: 14, Mode: "review", Worktree: dir, Started: started})
 			}
 			stdout, stderr := runGate(t, dir, strings.ReplaceAll(tc.jobs, "branch-review:HEAD", "branch-review:"+head), "--branch")
 			if stderr != "" {
@@ -290,7 +303,40 @@ func TestReviewGateBranchBlocks(t *testing.T) {
 			if got.Decision != "block" {
 				t.Errorf("decision = %q, want block", got.Decision)
 			}
-			assertGolden(t, "review-gate-branch-"+tc.name, strings.ReplaceAll(got.Reason, head[:7], "HEADSHA"))
+			worktrees, err := git.WorktreePaths(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reason := strings.ReplaceAll(got.Reason, shellQuote(filepath.FromSlash(worktrees[0])), "MAIN")
+			assertGolden(t, "review-gate-branch-"+tc.name, strings.ReplaceAll(reason, head[:7], "HEADSHA"))
+		})
+	}
+}
+
+func TestReviewGateBranchAllowsRestartedSession(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		restarted bool
+		jobs      string
+		block     bool
+	}{
+		{"restarted", true, `[]`, false},
+		{"restarted with a queued commit review", true, `[{"id":6,"status":"queued"}]`, true},
+		{"not restarted", false, `[]`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := gateRepo(t, "feat/x")
+			addRecord(t, sessionRecord{Issue: 14, Mode: "review", Worktree: dir, Started: time.Now(), Restarted: tc.restarted})
+			stdout, stderr := runGate(t, dir, tc.jobs, "--branch")
+			if stderr != "" {
+				t.Errorf("stderr = %q", stderr)
+			}
+			if got := strings.Contains(stdout, `"block"`); got != tc.block {
+				t.Errorf("stdout = %q, want block = %v", stdout, tc.block)
+			}
+			if tc.restarted && strings.Contains(stdout, "branch review") {
+				t.Errorf("stdout = %q, want only the commit review's line", stdout)
+			}
 		})
 	}
 }

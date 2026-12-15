@@ -1,6 +1,6 @@
 ## Branch review
 
-A review session checks the branch against #N and every issue that its PR closes. After any new commit, wait for its commit reviews as [Branch, commit, review, merge](#branch-commit-review-merge) describes, and run the branch review again with `bot-sessions review-branch`, without a round limit.
+A review session checks the branch against #N and every issue that its PR closes. After fix commits, wait for their commit reviews as [Branch, commit, review, merge](#branch-commit-review-merge) describes. Then show `bot-sessions -C <main worktree> restart N --reason "<what was fixed>"` in a fenced code block and run it. A new review session reviews the branch from a clean context, without a round limit.
 
 1. Run `bot-sessions review-branch`. Wait with `roborev wait --job <id>`, and read the review with `roborev show --job <id>`.
 2. On `Verdict: fail`, handle each finding:
@@ -20,4 +20,4 @@ A review session checks the branch against #N and every issue that its PR closes
     - Evidence, such as CI runs, comes after that list.
     - After the message, run the command that closes the session, as [Draft, plan, build, review](#draft-plan-build-review) describes.
 
-A Stop hook lets the turn end only after the newest branch review of HEAD is done and closed. When that review failed, the turn can also end after the maintainer approves `bot-sessions review-gate --skip <id>`.
+A Stop hook lets the turn end only after the newest branch review of HEAD is done and closed. When that review failed, the turn can also end after the maintainer approves `bot-sessions review-gate --skip <id>`. After `restart`, the turn ends without a branch review of HEAD.
