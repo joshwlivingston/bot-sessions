@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"sort"
@@ -311,6 +312,51 @@ func TestSessionReplaceDropsStoppedSession(t *testing.T) {
 	}
 	if len(during) != 1 || during[0].WrapperPID != os.Getpid() || during[0].Mode != "build" {
 		t.Errorf("records while Claude Code ran = %+v, want only the new build session", during)
+	}
+}
+
+func TestSessionRefusesWhenAnotherWrapperRuns(t *testing.T) {
+	wt := startedSession(t)
+	other, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, other, time.Now())
+	before, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	setStdin(t, "\n")
+	copied := filepath.Join(t.TempDir(), "records.json")
+	code, stdout, stderr := runSessionCode(t, wt, "claude-copy", copied)
+	if want := fmt.Sprintf("bot-sessions session: #14 already has a plan session in %s (process %d)\n", wt, other); code != 0 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and %q", code, stderr, want)
+	}
+	if want := "Press Enter to close this tab."; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if _, err := os.Stat(copied); !os.IsNotExist(err) {
+		t.Errorf("Claude Code started: %v", err)
+	}
+	if after, err := loadSessions(); err != nil || !reflect.DeepEqual(after, before) {
+		t.Errorf("records = %+v, %v, want %+v", after, err, before)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("worktree removed: %v", err)
+	}
+}
+
+func TestSessionReplacesStoppedWrapperRecord(t *testing.T) {
+	wt := startedSession(t)
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	copied := filepath.Join(t.TempDir(), "records.json")
+	code, _, stderr := runSessionCode(t, wt, "claude-copy", copied)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	var during []sessionRecord
+	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
+		t.Fatal(err)
+	}
+	if len(during) != 1 || during[0].WrapperPID != os.Getpid() {
+		t.Errorf("records while Claude Code ran = %+v, want this wrapper's record", during)
 	}
 }
 
