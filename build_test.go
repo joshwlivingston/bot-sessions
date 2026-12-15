@@ -132,6 +132,19 @@ func TestBuildLeavesFiles(t *testing.T) {
 	}
 }
 
+func TestBuildSavedPlan(t *testing.T) {
+	dir, _, argvs := continuePlans(t, []int{14}, []int{14})
+	code, stdout, stderr := runBuildCode("14")
+	want := "#14's plan is already saved in plans/14.md\nclosing the plan session for #14\nremoved " + worktreeOf(t, 14) + "\n" +
+		"started " + filepath.Base(dir) + "/14 (build): build 14\n"
+	if code != 0 || stdout != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if got, want := prompts(*argvs), "build 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
 func TestBuildRejectsArguments(t *testing.T) {
 	for args, want := range map[string]string{
 		"":         "bot-sessions build: name at least one issue number, or use --all\nusage: bot-sessions build (--all | N...)\n",

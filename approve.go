@@ -116,7 +116,17 @@ func approve(issues []int, all, hint bool, stdout io.Writer) (missing []int, err
 		}
 		hash, err := blobHash(filepath.Join(root, filepath.FromSlash(draftFile(n))))
 		if errors.Is(err, fs.ErrNotExist) {
-			fmt.Fprintf(stdout, "#%d's plan session has shown no plan yet: %s is missing\n", n, draftFile(n))
+			_, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
+			switch {
+			case err == nil && hint:
+				fmt.Fprintf(stdout, "#%d's plan is already saved in %s; next: %s\n", n, planFile(n), selfCommand("continue", strconv.Itoa(n)))
+			case err == nil:
+				fmt.Fprintf(stdout, "#%d's plan is already saved in %s\n", n, planFile(n))
+			case errors.Is(err, fs.ErrNotExist):
+				fmt.Fprintf(stdout, "#%d's plan session has shown no plan yet: %s is missing\n", n, draftFile(n))
+			default:
+				return missing, err
+			}
 			continue
 		}
 		if err != nil {
