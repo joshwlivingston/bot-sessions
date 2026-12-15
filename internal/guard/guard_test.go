@@ -119,9 +119,8 @@ func hookInput(t *testing.T, event, tool, command, cwd string) string {
 	_, drafts, _ := guardReason(command, psExe, cwd)
 	var shown []string
 	for _, d := range drafts {
-		shown = append(shown, d.titles...)
-		for _, b := range d.bodies {
-			shown = append(shown, b.text)
+		for _, text := range append(d.titles, d.bodies...) {
+			shown = append(shown, text.text)
 		}
 	}
 	return hookInputWith(event, tool, command, cwd, chatTranscript(t, strings.Join(shown, "\n\n")))
@@ -205,7 +204,7 @@ func TestGuardDecisions(t *testing.T) {
 		{"powershell view", "PreToolUse", "PowerShell", "gh issue view 1 --json title", "none"},
 		{"powershell create", "PreToolUse", "PowerShell", "& gh issue create --title 'T' --body-file f.md", "ask"},
 		{"powershell script block", "PreToolUse", "PowerShell", "1,2 | ForEach-Object { gh issue close $_ }", "ask"},
-		{"powershell here-string", "PreToolUse", "PowerShell", "$b = @'\ngh issue view\n'@; gh pr edit 2 --body $b", "ask"},
+		{"powershell here-string", "PreToolUse", "PowerShell", "$b = @'\ngh issue view\n'@; gh pr edit 2 --body $b", "deny"},
 		{"powershell backtick", "PreToolUse", "PowerShell", "gh issue `\n  comment 1 -b x", "ask"},
 		{"monitor", "PreToolUse", "Monitor", "gh pr comment 1 -b x", "ask"},
 		{"bash -c", "PreToolUse", "Bash", `bash -lc "gh issue close 1"`, "ask"},
@@ -278,6 +277,9 @@ func TestGuardDecisions(t *testing.T) {
 			switch {
 			case code == 2 && stdout == "" && strings.Contains(stderr, "blocked"):
 				got = "block"
+			case code == 0 && strings.Contains(stdout, `"permissionDecision":"deny"`):
+				denyReason(t, stdout)
+				got = "deny"
 			case code == 0 && stdout != "":
 				askReason(t, stdout)
 				got = "ask"
@@ -402,7 +404,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 		"gh issue edit 1 --title T",
 		"gh api repos/o/r/issues/1/comments -f body=B",
 		"gh api -X PATCH repos/o/r/issues/1 -f state=closed",
-		"gh pr comment 1 -b \"$(cat <<EOF\nRun the issue create step, then file it.\nEOF\n)\"",
+		"gh pr comment 1 -b \"$(cat <<'EOF'\nRun the issue create step, then file it.\nEOF\n)\"",
 		`gh api graphql -f query='mutation($b: String!) { addComment(input: {subjectId: "x", body: $b}) { clientMutationId } }' -f b='Run gh issue new.'`,
 	} {
 		t.Run("other write "+command, func(t *testing.T) {
@@ -487,7 +489,7 @@ func TestGuardPromptText(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			input := hookInput(t, "PreToolUse", tc.tool, tc.command, tc.cwd)
 			// The chat can't show a body that guard can't read.
-			if tc.name == "stdin-unknown" || tc.name == "missing-body-file" {
+			if tc.name == "stdin-unknown" || tc.name == "missing-body-file" || tc.name == "gh-expanded-body" {
 				input = hookInputWith("PreToolUse", tc.tool, tc.command, tc.cwd, "")
 			}
 			_, stdout, stderr := runGuardInput(t, input)
@@ -974,11 +976,30 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 			t.Errorf("reason = %q, want Missing: title", reason)
 		}
 	})
-	t.Run("unread body", func(t *testing.T) {
+	t.Run("missing body file", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F nope.md`, shown)
-		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
-			t.Errorf("reason = %q, want Missing: body", reason)
+		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body, which guard can't read") {
+			t.Errorf("reason = %q, want Missing: body, which guard can't read", reason)
 		}
+	})
+	for _, tc := range []struct{ tool, command string }{
+		{"Bash", `gh issue comment 1 --repo o/r -b "$B"`},
+		{"Bash", `gh issue create --repo o/r -t "$(cat t.txt)" -F body.md`},
+		{"Bash", `bot-sessions issue create --repo o/r --title "Fix the guard" --body-file "$F"`},
+		{"PowerShell", `gh issue comment 1 --repo o/r --body $env:BODY`},
+		{"Bash", "cat body.md | gh issue comment 1 --repo o/r -F -"},
+	} {
+		t.Run("unread "+tc.command, func(t *testing.T) {
+			chat := chatTranscript(t, "Fix the guard\n$B\n$(cat t.txt)\n$env:BODY\nBody text.")
+			_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", tc.tool, tc.command, dir, chat))
+			if reason := denyReason(t, stdout); !strings.Contains(reason, denyUnread) || !strings.Contains(reason, "which guard can't read") {
+				t.Errorf("reason = %q, want the unread deny", reason)
+			}
+		})
+	}
+	t.Run("unread message", func(t *testing.T) {
+		_, stdout, _ := decide(t, "PreToolUse", `gh issue comment 1 --repo o/r -b "$B"`, shown)
+		assertGolden(t, "guard-draft-unread", denyReason(t, stdout))
 	})
 	t.Run("earlier turn", func(t *testing.T) {
 		earlier := writeJSONL(t,

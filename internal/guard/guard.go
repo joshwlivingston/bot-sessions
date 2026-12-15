@@ -68,8 +68,12 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		if in.TranscriptPath == "" || err != nil {
 			return guardAsk(in, noChatWarning+"\n\n"+reason, stdout, stderr)
 		}
-		if missing := unshown(drafts, chat); missing != "" {
-			return guardDeny(in, denyUnshown+"\n\n"+missing, stdout, stderr)
+		if missing, unread := unshown(drafts, chat); missing != "" {
+			msg := denyUnshown
+			if unread {
+				msg += " " + denyUnread
+			}
+			return guardDeny(in, msg+"\n\n"+missing, stdout, stderr)
 		}
 	}
 	return guardAsk(in, reason, stdout, stderr)
@@ -83,42 +87,57 @@ const noChatWarning = "Warning: guard can't read the session's chat, so it didn'
 // the chat is where the maintainer reads it.
 const denyUnshown = "bot-sessions guard blocked this write, because the chat in this turn doesn't show its exact title and body. Show the draft as the rules describe: the repository, the title on its own line, and the body in a fenced code block. Then run the command again in the same turn."
 
+// denyUnread follows denyUnshown when guard can't read a title or body, so
+// no chat can show it.
+const denyUnread = "bot-sessions guard can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file with a quoted here-document."
+
 // draft is the text that one GitHub write sends, which the chat must show
 // before the write runs.
 type draft struct {
 	action, repo string
-	titles       []string
-	bodies       []draftBody
+	titles       []draftText
+	bodies       []draftText
 }
 
-type draftBody struct {
+type draftText struct {
 	text string
-	// known is false when guard can't read the body, such as unknown
-	// standard input or a missing file.
+	// known is false when guard can't read the text, such as a variable,
+	// unknown standard input or a missing file.
 	known bool
 }
 
 // unshown describes each draft whose title or body chat lacks, or returns
-// "" when chat shows them all.
-func unshown(drafts []draft, chat string) string {
+// "" when chat shows them all. unread reports whether guard couldn't read
+// one of them.
+func unshown(drafts []draft, chat string) (missing string, unread bool) {
 	chat = strings.ReplaceAll(chat, "\r\n", "\n")
-	shows := func(text string) bool {
-		return strings.Contains(chat, strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n")))
+	check := func(label string, texts []draftText) string {
+		for _, t := range texts {
+			if !t.known {
+				unread = true
+				return label + ", which guard can't read"
+			}
+		}
+		for _, t := range texts {
+			if !strings.Contains(chat, strings.TrimSpace(strings.ReplaceAll(t.text, "\r\n", "\n"))) {
+				return label
+			}
+		}
+		return ""
 	}
 	var parts []string
 	for _, d := range drafts {
-		var missing []string
-		if slices.ContainsFunc(d.titles, func(t string) bool { return !shows(t) }) {
-			missing = append(missing, "title")
+		var lacks []string
+		for _, m := range []string{check("title", d.titles), check("body", d.bodies)} {
+			if m != "" {
+				lacks = append(lacks, m)
+			}
 		}
-		if slices.ContainsFunc(d.bodies, func(b draftBody) bool { return !b.known || !shows(b.text) }) {
-			missing = append(missing, "body")
-		}
-		if len(missing) > 0 {
-			parts = append(parts, "Action: "+d.action+"\nRepository: "+d.repo+"\nMissing: "+strings.Join(missing, ", "))
+		if len(lacks) > 0 {
+			parts = append(parts, "Action: "+d.action+"\nRepository: "+d.repo+"\nMissing: "+strings.Join(lacks, "; "))
 		}
 	}
-	return strings.Join(parts, "\n\n")
+	return strings.Join(parts, "\n\n"), unread
 }
 
 // guardDeny writes a deny as the hook's output. A skill's shell command is
@@ -1178,16 +1197,26 @@ func apiFlags(args []string) (method string, fields []apiField, input string) {
 // --flag=value and -fvalue forms.
 func flagValues(args []string, names ...string) []string {
 	var values []string
+	for _, t := range flagTexts(args, make([]bool, len(args)), names...) {
+		values = append(values, t.text)
+	}
+	return values
+}
+
+// flagTexts is flagValues, with each value known when expands shows that
+// the shell leaves its word as written.
+func flagTexts(args []string, expands []bool, names ...string) []draftText {
+	var values []draftText
 	for i := 0; i < len(args); i++ {
 		for _, n := range names {
 			switch {
 			case args[i] == n && i+1 < len(args):
-				values = append(values, args[i+1])
+				values = append(values, draftText{args[i+1], !expands[i+1]})
 				i++
 			case strings.HasPrefix(n, "--") && strings.HasPrefix(args[i], n+"="):
-				values = append(values, args[i][len(n)+1:])
+				values = append(values, draftText{args[i][len(n)+1:], !expands[i]})
 			case !strings.HasPrefix(n, "--") && strings.HasPrefix(args[i], n) && len(args[i]) > len(n):
-				values = append(values, args[i][len(n):])
+				values = append(values, draftText{args[i][len(n):], !expands[i]})
 			default:
 				continue
 			}
@@ -1195,6 +1224,10 @@ func flagValues(args []string, names ...string) []string {
 		}
 	}
 	return values
+}
+
+func allKnown(texts []draftText) bool {
+	return !slices.ContainsFunc(texts, func(t draftText) bool { return !t.known })
 }
 
 // positionals returns the arguments after the subcommand that aren't flags
@@ -1241,9 +1274,9 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 		add("Number", number)
 	}
 	sub := strings.Join(args[:min(2, len(args))], " ")
-	var titles []string
-	var bodies []draftBody
+	var titles, bodies []draftText
 	rest := args[min(2, len(args)):]
+	restExpands := c.expands[len(c.words)-len(rest):]
 	switch {
 	case len(args) > 0 && args[0] == "api":
 		method, fields, input := apiFlags(args[1:])
@@ -1268,8 +1301,8 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 		add("Description", flagValues(rest, "--description", "-d")...)
 		add("Color", flagValues(rest, "--color", "-c")...)
 	default:
-		titles = flagValues(rest, "--title", "-t")
-		add("Title", titles...)
+		add("Title", flagValues(rest, "--title", "-t")...)
+		titles = flagTexts(rest, restExpands, "--title", "-t")
 		if labels := flagValues(rest, "--label", "-l", "--add-label"); len(labels) > 0 {
 			add("Labels", strings.Join(labels, ", "))
 		}
@@ -1280,14 +1313,14 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 		if sub == "issue close" || sub == "pr close" || sub == "pr merge" {
 			bodyFlags = []string{"--comment", "-c", "--body", "-b"}
 		}
-		for _, b := range flagValues(rest, bodyFlags...) {
-			addText("Body", b)
-			bodies = append(bodies, draftBody{b, true})
+		for _, b := range flagTexts(rest, restExpands, bodyFlags...) {
+			addText("Body", b.text)
+			bodies = append(bodies, b)
 		}
-		for _, f := range flagValues(rest, "--body-file", "-F") {
-			text, known := g.fileBody(c, f, dir)
-			addText("Body (from "+f+")", text)
-			bodies = append(bodies, draftBody{text, known})
+		for _, f := range flagTexts(rest, restExpands, "--body-file", "-F") {
+			text, known := g.fileBody(c, f.text, dir)
+			addText("Body (from "+f.text+")", text)
+			bodies = append(bodies, draftText{text, known && f.known})
 		}
 		if sub == "pr create" || sub == "pr edit" {
 			add("Base", flagValues(rest, "--base", "-B")...)
@@ -1451,6 +1484,9 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) (string, *dra
 	}
 	text, known := g.fileBody(c, req.BodyFile, dir)
 	p.addText("Body (from "+req.BodyFile+")", text)
+	argExpands := c.expands[call.first:]
+	title := draftText{req.Title, allKnown(flagTexts(args, argExpands, "--title", "-t"))}
+	body := draftText{text, known && !slices.Contains(c.expands[call.start:call.first], true) && allKnown(flagTexts(args, argExpands, "--body-file", "-F"))}
 	if len(req.Blockers) > 0 {
 		var refs []string
 		for _, b := range req.Blockers {
@@ -1461,7 +1497,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) (string, *dra
 	if req.Parent != "" {
 		p.add("Parent", "#"+req.Parent)
 	}
-	return p.String(), &draft{action: "bot-sessions issue create", repo: repo, titles: []string{req.Title}, bodies: []draftBody{{text, known}}}
+	return p.String(), &draft{action: "bot-sessions issue create", repo: repo, titles: []draftText{title}, bodies: []draftText{body}}
 }
 
 // findJob is a variable so tests can supply a fixed job.
