@@ -73,6 +73,44 @@ func TestProcessesIn(t *testing.T) {
 	}
 }
 
+func TestIdleShell(t *testing.T) {
+	base := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
+	// tree lists each process as its PID, parent and name. A process
+	// starts one minute after the one before it.
+	type node struct {
+		pid, parent int
+		name        string
+	}
+	tests := []struct {
+		name string
+		tree []node
+		want bool
+	}{
+		{"shell without children", []node{{10, 1, "cmd.exe"}}, true},
+		{"shell in a console window", []node{{10, 1, "CMD.EXE"}, {11, 10, "conhost.exe"}}, true},
+		{"Git Bash launcher", []node{{10, 1, "bash.exe"}, {11, 10, "bash.exe"}}, true},
+		{"shell that runs git", []node{{10, 1, "pwsh.exe"}, {11, 10, "conhost.exe"}, {12, 10, "git.exe"}}, false},
+		{"Git Bash that runs git", []node{{10, 1, "bash.exe"}, {11, 10, "bash.exe"}, {12, 11, "git.exe"}}, false},
+		{"other program", []node{{10, 1, "notepad.exe"}}, false},
+	}
+	for _, tt := range tests {
+		table := processTable{entries: map[int]processEntry{}, children: map[int][]int{}}
+		created := map[int]time.Time{}
+		for i, n := range tt.tree {
+			table.entries[n.pid] = processEntry{n.name, n.parent}
+			table.children[n.parent] = append(table.children[n.parent], n.pid)
+			created[n.pid] = base.Add(time.Duration(i) * time.Minute)
+		}
+		table.created = func(pid int) (time.Time, bool) {
+			c, ok := created[pid]
+			return c, ok
+		}
+		if got := idleShell(10, table); got != tt.want {
+			t.Errorf("%s: idleShell = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestOtherProcessesAsksTheRunner(t *testing.T) {
 	dir := t.TempDir()
 	wrapper := helperCommand("sleep")
@@ -211,5 +249,148 @@ func TestEndStopsTheSessionsOwnCommands(t *testing.T) {
 	}
 	if runner.Alive(orphan, time.Time{}) {
 		t.Errorf("the session's command, process %d, still runs", orphan)
+	}
+}
+
+// startShell starts cmd.exe with args in dir, with its input held open, and
+// returns its PID. A helper that cmd.exe starts sleeps.
+func startShell(t *testing.T, dir string, args ...string) int {
+	t.Helper()
+	shell := exec.Command("cmd.exe", args...)
+	shell.Dir = dir
+	shell.Env = envWithout("sleep")
+	in, err := shell.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shell.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := shell.Process.Pid
+	started, _ := runner.Created(pid)
+	t.Cleanup(func() {
+		in.Close()
+		runner.Force(pid, started)
+		shell.Wait()
+	})
+	return pid
+}
+
+// waitForIdleShell waits until pid works in dir as an idle shell.
+func waitForIdleShell(t *testing.T, dir string, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		found := otherProcesses(sessionRecord{Worktree: dir})
+		if slices.ContainsFunc(found, func(p process) bool { return p.pid == pid && p.idle }) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("otherProcesses = %+v, want the idle shell %d", found, pid)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// closedPlanSession starts a plan session for #14, whose issue is closed,
+// and returns its worktree.
+func closedPlanSession(t *testing.T) string {
+	t.Helper()
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	setIssueStates(t, map[int]string{14: "CLOSED"})
+	return worktreeOf(t, 14)
+}
+
+func TestPruneStopsIdleShell(t *testing.T) {
+	wt := closedPlanSession(t)
+	shell := startShell(t, wt, "/k")
+	waitForIdleShell(t, wt, shell)
+
+	code, stdout, stderr := runPruneCode(t)
+	if want := fmt.Sprintf("ended cmd.exe (process %d) in %s\nremoved %s\n", shell, wt, wt); code != 0 || !strings.Contains(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("the worktree still exists: %v", err)
+	}
+}
+
+func TestPruneKeepsShellWithAChild(t *testing.T) {
+	wt := closedPlanSession(t)
+	shell := startShell(t, wt, "/c", os.Args[0])
+	self := filepath.Base(os.Args[0])
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		found := otherProcesses(sessionRecord{Worktree: wt})
+		if slices.ContainsFunc(found, func(p process) bool { return p.name == self }) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("otherProcesses = %+v, want the helper that cmd.exe started", found)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	code, _, stderr := runPruneCode(t)
+	shellNamed := fmt.Sprintf("cmd.exe (process %d)", shell)
+	if code != 1 || !strings.Contains(stderr, shellNamed) || !strings.Contains(stderr, self+" (process ") {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and an error that names %s and %s", code, stderr, shellNamed, self)
+	}
+	if !runner.Alive(shell, time.Time{}) {
+		t.Error("the shell was ended")
+	}
+	if _, err := os.Stat(filepath.Join(wt, ".git")); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
+	}
+}
+
+func TestEndStopsIdleShell(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	wrapper, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, wrapper, time.Now())
+	shell := startShell(t, wt, "/k")
+	waitForIdleShell(t, wt, shell)
+
+	code, stdout, stderr := runEndCode(t, "14")
+	if want := fmt.Sprintf("ended cmd.exe (process %d) in %s\n", shell, wt); code != 0 || !strings.Contains(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("the worktree still exists: %v", err)
+	}
+}
+
+func TestSessionFreshStopsIdleShell(t *testing.T) {
+	wt := startedSession(t)
+	base := strings.TrimSpace(mustGit(t, wt, "rev-parse", "origin/main"))
+	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	shell := startShell(t, wt, "/k")
+	waitForIdleShell(t, wt, shell)
+	t.Chdir(wt)
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
+
+	var stdout, stderr strings.Builder
+	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", base, "--", os.Args[0]}
+	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	if want := fmt.Sprintf("ended cmd.exe (process %d) in %s\n", shell, wt); !strings.Contains(stdout.String(), want) {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+	if got := strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD")); got != base {
+		t.Errorf("HEAD = %q, want %q", got, base)
+	}
+	if err := exec.Command("git", "-C", wt, "symbolic-ref", "-q", "HEAD").Run(); err == nil {
+		t.Error("the worktree has a branch checked out, want it recreated detached")
 	}
 }

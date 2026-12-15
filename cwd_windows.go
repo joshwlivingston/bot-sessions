@@ -118,6 +118,26 @@ func endLeftovers(rec sessionRecord, stdout io.Writer) error {
 	return errors.Join(errs...)
 }
 
+// endIdleShells ends the idle shells in rec's worktree, other than the
+// session's own, and names each one on stdout.
+func endIdleShells(rec sessionRecord, stdout io.Writer) error {
+	// A process created after the listing has reused a PID, and Force
+	// leaves it alone.
+	listed := time.Now()
+	var errs []error
+	for _, p := range otherProcesses(rec) {
+		if !p.idle || !runner.Alive(p.pid, listed) {
+			continue
+		}
+		if err := runner.Force(p.pid, listed); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		fmt.Fprintf(stdout, "ended %s (process %d) in %s\n", p.name, p.pid, rec.Worktree)
+	}
+	return errors.Join(errs...)
+}
+
 // processesIn lists the running processes whose current folder is dir or a
 // folder inside it, with each one's host program and start time. It skips a
 // process that it can't open, such as one that runs elevated.
@@ -127,7 +147,9 @@ func processesIn(dir string) []process {
 	var found []process
 	for pid := range table.entries {
 		if cwd, ok := currentDir(pid); ok && within(dir, longPath(cwd)) {
-			found = append(found, table.process(pid))
+			p := table.process(pid)
+			p.idle = idleShell(pid, table)
+			found = append(found, p)
 		}
 	}
 	slices.SortFunc(found, func(a, b process) int { return a.pid - b.pid })
@@ -166,6 +188,38 @@ func snapshot() processTable {
 		table.children[parent] = append(table.children[parent], pid)
 	}
 	return table
+}
+
+// shells are the programs that wait for a command when they are idle.
+var shells = []string{"cmd.exe", "powershell.exe", "pwsh.exe", "bash.exe"}
+
+// idleShell reports whether pid is a shell whose only children are
+// conhost.exe and idle shells. A shell in a console window has a conhost.exe
+// child, and Git Bash runs its shell as a child of a bash.exe launcher. A
+// child created before pid has only inherited a reused PID. A child whose
+// start time is unknown keeps the shell busy.
+func idleShell(pid int, t processTable) bool {
+	e, ok := t.entries[pid]
+	if !ok || !slices.ContainsFunc(shells, func(s string) bool { return strings.EqualFold(s, e.name) }) {
+		return false
+	}
+	started, ok := t.created(pid)
+	if !ok {
+		return false
+	}
+	for _, c := range t.children[pid] {
+		created, ok := t.created(c)
+		switch {
+		case c == pid:
+		case !ok:
+			return false
+		case created.Before(started):
+		case strings.EqualFold(t.entries[c].name, "conhost.exe"), idleShell(c, t):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // process names pid with its host program and start time. A process keeps

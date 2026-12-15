@@ -79,15 +79,15 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 	}
 	// A review's processes work in the worktree until it finishes. Without
 	// another process in the worktree, the unsaved-work question comes
-	// before any wait.
-	if exists && len(otherProcesses(rec)) > 0 {
+	// before any wait. Idle shells end before the removal.
+	if exists && len(blocking(rec)) > 0 {
 		if err := awaitReviews(root, rec.Worktree, stdout); err != nil {
 			release(rec.Worktree)
 			return false, err
 		}
 		// A program found now leaves the session running.
-		if err := checkUnused(rec); err != nil {
-			return false, err
+		if len(blocking(rec)) > 0 {
+			return false, checkUnused(rec)
 		}
 	}
 	approved := false
@@ -128,6 +128,10 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		// process left with the session's worktree variable is a leftover
 		// shell command.
 		if err := endLeftovers(rec, stdout); err != nil {
+			release(rec.Worktree)
+			return false, err
+		}
+		if err := endIdleShells(rec, stdout); err != nil {
 			release(rec.Worktree)
 			return false, err
 		}
@@ -209,8 +213,8 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 		}
 		return false, fmt.Errorf("%s has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand", rec.Worktree)
 	}
-	if err := checkUnused(rec); err != nil {
-		return false, err
+	if len(blocking(rec)) > 0 {
+		return false, checkUnused(rec)
 	}
 	if kill && rec.WrapperPID > 0 {
 		if err := endSession(rec); err != nil {
@@ -220,6 +224,13 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 	}
 	if err := endLeftovers(rec, stdout); err != nil {
 		release(rec.Worktree)
+		return false, err
+	}
+	if err := endIdleShells(rec, stdout); err != nil {
+		release(rec.Worktree)
+		return false, err
+	}
+	if err := checkUnused(rec); err != nil {
 		return false, err
 	}
 	if err := os.RemoveAll(rec.Worktree); err != nil {
@@ -232,12 +243,20 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 
 // process is a running program that another command may need to name.
 // host is the program that started it, and stays empty when that program
-// has ended. A zero started means the start time is unknown.
+// has ended. A zero started means the start time is unknown. An idle
+// process is a shell that waits for a command.
 type process struct {
 	pid     int
 	name    string
 	host    string
 	started time.Time
+	idle    bool
+}
+
+// blocking lists the processes that keep rec's worktree from being removed.
+// Closing the session ends the idle shells, so they leave them out.
+func blocking(rec sessionRecord) []process {
+	return slices.DeleteFunc(otherProcesses(rec), func(p process) bool { return p.idle })
 }
 
 // startedLayout writes a start time as the Windows task bar's clock does.
