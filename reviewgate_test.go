@@ -32,14 +32,14 @@ func runGate(t *testing.T, dir, jobs string, flags ...string) (string, string) {
 	t.Helper()
 	oldList, oldStdin := listReviews, stdin
 	t.Cleanup(func() { listReviews, stdin = oldList, oldStdin })
-	listReviews = func(got string, _ ...string) ([]byte, error) {
+	listReviews = func(got string, _ ...string) ([]roborev.Job, error) {
 		if got != dir {
 			t.Errorf("roborev ran in %q, want %q", got, dir)
 		}
 		if jobs == "" {
 			return nil, errors.New("exit status 1: daemon not running")
 		}
-		return []byte(jobs), nil
+		return decodeJobs(t, jobs), nil
 	}
 	input, _ := json.Marshal(map[string]any{"cwd": dir, "hook_event_name": "Stop", "stop_hook_active": true})
 	stdin = bytes.NewReader(input)
@@ -48,6 +48,16 @@ func runGate(t *testing.T, dir, jobs string, flags ...string) (string, string) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
 	return stdout.String(), stderr.String()
+}
+
+// decodeJobs reads jobs as roborev list --json prints them.
+func decodeJobs(t *testing.T, jobs string) []roborev.Job {
+	t.Helper()
+	var decoded []roborev.Job
+	if err := json.Unmarshal([]byte(jobs), &decoded); err != nil {
+		t.Fatalf("decoding %s: %v", jobs, err)
+	}
+	return decoded
 }
 
 func TestReviewGateBlocks(t *testing.T) {
@@ -233,20 +243,20 @@ func TestBranchGateReason(t *testing.T) {
 	ref := "branch-review:" + head
 	for _, tc := range []struct {
 		name  string
-		jobs  []reviewJob
+		jobs  []roborev.Job
 		dirty bool
 		want  string
 	}{
-		{"closed review of HEAD", []reviewJob{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, false, ""},
-		{"open review of HEAD", []reviewJob{{ID: 3, Status: "done", GitRef: ref}}, false, ""},
-		{"newer review after a failed one", []reviewJob{{ID: 3, Status: "failed", Closed: true, GitRef: ref}, {ID: 4, Status: "done", Closed: true, GitRef: ref}}, false, ""},
-		{"no review", []reviewJob{{ID: 2, Status: "done", Closed: true, GitRef: head}}, false, "HEAD abcdef0 lacks a branch review."},
-		{"review of an older commit", []reviewJob{{ID: 2, Status: "done", Closed: true, GitRef: "branch-review:0123"}}, false, "HEAD abcdef0 lacks a branch review."},
-		{"failed review", []reviewJob{{ID: 4, Status: "done", Closed: true, GitRef: ref}, {ID: 6, Status: "failed", Closed: true, GitRef: ref}}, false, "Branch review job 6 of HEAD abcdef0 ended with status failed."},
-		{"skipped failed review", []reviewJob{{ID: 5, Status: "failed", GitRef: ref}}, false, ""},
-		{"running review", []reviewJob{{ID: 6, Status: "running", GitRef: ref}}, false, "Branch review job 6 of HEAD abcdef0 is running."},
-		{"review with another status", []reviewJob{{ID: 7, Status: "skipped", GitRef: ref}}, false, "Branch review job 7 of HEAD abcdef0 ended with status skipped."},
-		{"uncommitted changes", []reviewJob{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, true, "The worktree has uncommitted changes."},
+		{"closed review of HEAD", []roborev.Job{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, false, ""},
+		{"open review of HEAD", []roborev.Job{{ID: 3, Status: "done", GitRef: ref}}, false, ""},
+		{"newer review after a failed one", []roborev.Job{{ID: 3, Status: "failed", Closed: true, GitRef: ref}, {ID: 4, Status: "done", Closed: true, GitRef: ref}}, false, ""},
+		{"no review", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: head}}, false, "HEAD abcdef0 lacks a branch review."},
+		{"review of an older commit", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: "branch-review:0123"}}, false, "HEAD abcdef0 lacks a branch review."},
+		{"failed review", []roborev.Job{{ID: 4, Status: "done", Closed: true, GitRef: ref}, {ID: 6, Status: "failed", Closed: true, GitRef: ref}}, false, "Branch review job 6 of HEAD abcdef0 ended with status failed."},
+		{"skipped failed review", []roborev.Job{{ID: 5, Status: "failed", GitRef: ref}}, false, ""},
+		{"running review", []roborev.Job{{ID: 6, Status: "running", GitRef: ref}}, false, "Branch review job 6 of HEAD abcdef0 is running."},
+		{"review with another status", []roborev.Job{{ID: 7, Status: "skipped", GitRef: ref}}, false, "Branch review job 7 of HEAD abcdef0 ended with status skipped."},
+		{"uncommitted changes", []roborev.Job{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, true, "The worktree has uncommitted changes."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := branchGateReason(tc.jobs, map[int]bool{5: true}, head, tc.dirty)

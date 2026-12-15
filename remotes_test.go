@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
-	"strings"
+	"errors"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 func TestRemoteGitHubRepo(t *testing.T) {
@@ -77,18 +79,19 @@ func TestRemoteNames(t *testing.T) {
 	}
 }
 
-func TestGhAPITargetsUpstreamHost(t *testing.T) {
+func TestGraphQLTargetsUpstreamHost(t *testing.T) {
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
 	mustGit(t, dir, "remote", "add", "upstream", "https://ghe.example.com/o/n.git")
-	cmd, err := ghAPI(context.Background(), dir, "upstream", "graphql")
-	if err != nil {
-		t.Fatal(err)
+	old := gh.GraphQL
+	t.Cleanup(func() { gh.GraphQL = old })
+	var gotHost, gotRepo string
+	gh.GraphQL = func(_ context.Context, host, repo, _ string, _ map[string]string) ([]byte, error) {
+		gotHost, gotRepo = host, repo
+		return nil, errors.New("stop")
 	}
-	if got, want := strings.Join(cmd.Args[1:], " "), "api --hostname ghe.example.com graphql"; got != want {
-		t.Errorf("args = %q, want %q", got, want)
-	}
-	if got := cmd.Env[len(cmd.Env)-1]; got != "GH_REPO=ghe.example.com/o/n" {
-		t.Errorf("last env entry = %q, want GH_REPO=ghe.example.com/o/n", got)
+	fetchChanged(dir, "upstream", []int{1})
+	if gotHost != "ghe.example.com" || gotRepo != "ghe.example.com/o/n" {
+		t.Errorf("host, repo = %q, %q, want ghe.example.com and ghe.example.com/o/n", gotHost, gotRepo)
 	}
 }

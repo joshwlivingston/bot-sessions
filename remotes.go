@@ -1,12 +1,10 @@
 package main
 
 import (
-	"context"
 	"os/exec"
 	"slices"
 	"strings"
 
-	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
@@ -46,23 +44,14 @@ var sshHostname = func(alias string) string {
 }
 
 // ghRepo is the host and the HOST/OWNER/NAME of the upstream remote's
-// repository. GH_REPO takes the second form.
-func ghRepo(root, remote string) (host, repo string, err error) {
+// repository. GH_REPO takes the second form. Tests replace it, because a
+// test remote is a local folder.
+var ghRepo = func(root, remote string) (host, repo string, err error) {
 	host, nwo, err := remoteGitHubRepo(root, remote)
 	if err != nil {
 		return "", "", err
 	}
 	return host, host + "/" + nwo, nil
-}
-
-// ghAPI builds a gh api command that acts on the upstream remote's
-// repository.
-func ghAPI(ctx context.Context, root, remote string, args ...string) (*exec.Cmd, error) {
-	host, repo, err := ghRepo(root, remote)
-	if err != nil {
-		return nil, err
-	}
-	return gh.API(ctx, host, repo, args...), nil
 }
 
 // upstreamRemote is the remote whose repository holds the base branch,
@@ -85,6 +74,6 @@ func pushRemote(root string) string {
 }
 
 func hasRemote(root, name string) bool {
-	out, err := git.Output(root, "remote")
-	return err == nil && slices.Contains(strings.Fields(out), name)
+	remotes, err := git.Remotes(root)
+	return err == nil && slices.Contains(remotes, name)
 }

@@ -7,19 +7,28 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"testing"
 )
 
 // TestMain runs the test binary as roborev when ROBOREV_TEST_HELPER is
-// set. The fake roborev echoes its stdin as the job's label, and fails
-// when the label is "fail". With ROBOREV_TEST_LIST set, it prints that
-// variable.
+// set. The fake roborev prints one job for --all-branches, prints a version
+// for version, and fails when its last argument is "fail". With ROBOREV_TEST_LIST set, it prints that
+// variable. Otherwise it prints a receipt whose job id is its stdin's
+// length.
 func TestMain(m *testing.M) {
 	if os.Getenv("ROBOREV_TEST_HELPER") == "1" {
 		in, _ := io.ReadAll(os.Stdin)
-		if os.Args[len(os.Args)-1] == "fail" {
+		switch os.Args[len(os.Args)-1] {
+		case "fail":
 			fmt.Fprintln(os.Stderr, "daemon is not running")
 			os.Exit(1)
+		case "version":
+			fmt.Println("roborev v0.69.0")
+			os.Exit(0)
+		case "--all-branches":
+			fmt.Print(`[{"id":7,"status":"running","closed":false,"worktree_path":"/w","git_ref":"abc"}]`)
+			os.Exit(0)
 		}
 		if list := os.Getenv("ROBOREV_TEST_LIST"); list != "" {
 			fmt.Print(list)
@@ -80,9 +89,12 @@ func TestParseRunReceipt(t *testing.T) {
 
 func TestList(t *testing.T) {
 	stubRoborev(t)
-	out, err := List("", "--all-branches")
-	if want := `{"job_id":0}`; err != nil || string(out) != want {
-		t.Errorf("List = %q, %v, want %q", out, err, want)
+	jobs, err := List("", "--all-branches")
+	if want := []Job{{ID: 7, Status: "running", WorktreePath: "/w", GitRef: "abc"}}; err != nil || !slices.Equal(jobs, want) {
+		t.Errorf("List = %+v, %v, want %+v", jobs, err, want)
+	}
+	if _, err := List(""); err == nil || err.Error() != "json: cannot unmarshal object into Go value of type []roborev.Job" {
+		t.Errorf("List of output that isn't a job list = %v, want the decoder's error", err)
 	}
 	_, err = List("", "fail")
 	if want := "exit status 1: daemon is not running"; err == nil || err.Error() != want {
@@ -93,6 +105,19 @@ func TestList(t *testing.T) {
 	}
 	if _, err := List(""); !errors.Is(err, ErrNotInstalled) {
 		t.Errorf("List without roborev = %v, want %v", err, ErrNotInstalled)
+	}
+}
+
+func TestVersion(t *testing.T) {
+	stubRoborev(t)
+	if info, err := Version(); err != nil || info.Line != "roborev v0.69.0" || info.Number != "0.69.0" {
+		t.Errorf("Version() = %+v, %v, want roborev v0.69.0", info, err)
+	}
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, os.Args[0], "fail")
+	}
+	if info, err := Version(); err == nil || err.Error() != "exit status 1" || info.Line != "" {
+		t.Errorf("Version() when roborev fails = %+v, %v, want exit status 1", info, err)
 	}
 }
 

@@ -588,6 +588,10 @@ func TestGuardMergePrompt(t *testing.T) {
 		{"upstream remote", "Bash", "bot-sessions merge 3", fork, "Repository: them/r (from the upstream remote)"},
 		{"expanded number", "Bash", "bot-sessions merge $N", repo, "Warning: the shell expands some of the arguments"},
 		{"expanded help", "Bash", "bot-sessions merge $N --help", repo, "Numbers: $N, --help"},
+		{"dash C", "Bash", "bot-sessions -C " + filepath.ToSlash(fork) + " merge 3", repo, "Repository: them/r (from the upstream remote)\nNumbers: #3"},
+		{"dash C in PowerShell", "PowerShell", "bot-sessions -C '" + fork + "' merge 3", repo, "Repository: them/r (from the upstream remote)\nNumbers: #3"},
+		{"repeated dash C", "Bash", "bot-sessions -C " + filepath.ToSlash(filepath.Dir(fork)) + " -C " + filepath.Base(fork) + " merge 3", repo, "Repository: them/r (from the upstream remote)\nNumbers: #3"},
+		{"expanded dash C", "Bash", "bot-sessions -C $D merge 3", repo, "Warning: the shell expands some of the arguments"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, tc.cwd))
@@ -596,7 +600,17 @@ func TestGuardMergePrompt(t *testing.T) {
 			}
 		})
 	}
-	for _, command := range []string{"bot-sessions merge -h", "bot-sessions merge --help", "bot-sessions status"} {
+	t.Run("unconverted dash C", func(t *testing.T) {
+		oldGoos, oldCygpath := goos, cygpath
+		t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })
+		goos = "windows"
+		cygpath = func(string) (string, error) { return "", errors.New("no cygpath") }
+		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "bot-sessions -C /tmp/x merge 3", repo))
+		if want := "Warning: guard can't find the folder -C /tmp/x, because cygpath couldn't convert the path"; !strings.Contains(askReason(t, stdout), want) {
+			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
+		}
+	})
+	for _, command := range []string{"bot-sessions merge -h", "bot-sessions merge --help", "bot-sessions status", "bot-sessions -C " + filepath.ToSlash(fork) + " merge --help", "bot-sessions -C " + filepath.ToSlash(fork) + " status"} {
 		t.Run(command, func(t *testing.T) {
 			if _, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo)); stdout != "" {
 				t.Errorf("stdout = %q, want no prompt", stdout)

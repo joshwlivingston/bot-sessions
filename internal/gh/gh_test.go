@@ -4,22 +4,34 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMain runs the test binary as gh when GH_TEST_HELPER is set. The fake
-// gh prints its arguments and GH_REPO, and fails when its first argument
-// is "fail".
+// gh prints GH_TEST_STDOUT when it is set. Otherwise it prints its
+// arguments and GH_REPO, prints a version for --version, and fails when its
+// first argument is "fail".
 func TestMain(m *testing.M) {
 	if os.Getenv("GH_TEST_HELPER") == "1" {
+		if out := os.Getenv("GH_TEST_STDOUT"); out != "" {
+			fmt.Print(out)
+			os.Exit(0)
+		}
 		args := os.Args[1:]
 		if len(args) > 0 && args[0] == "fail" {
 			fmt.Fprintln(os.Stderr, "HTTP 404: Not Found")
 			os.Exit(1)
+		}
+		if len(args) > 0 && args[0] == "--version" {
+			fmt.Println("gh version 2.40.0 (2023-12-07)")
+			os.Exit(0)
 		}
 		fmt.Printf("%s GH_REPO=%s", strings.Join(args, " "), os.Getenv("GH_REPO"))
 		os.Exit(0)
@@ -39,15 +51,45 @@ func stubGh(t *testing.T) {
 	}
 }
 
-func TestAPI(t *testing.T) {
+func TestGraphQL(t *testing.T) {
 	stubGh(t)
-	cmd := API(context.Background(), "ghe.example.com", "ghe.example.com/o/r", "graphql")
-	if want := []string{"api", "--hostname", "ghe.example.com", "graphql"}; !slices.Equal(cmd.Args[1:], want) {
-		t.Errorf("args = %q, want %q", cmd.Args[1:], want)
+	out, err := GraphQL(context.Background(), "ghe.example.com", "ghe.example.com/o/r", "Q", map[string]string{"cursor": "c1"})
+	if want := "api --hostname ghe.example.com graphql -F owner={owner} -F name={repo} -f query=Q -f cursor=c1 GH_REPO=ghe.example.com/o/r"; err != nil || string(out) != want {
+		t.Errorf("GraphQL = %q, %v, want %q", out, err, want)
 	}
-	out, err := cmd.Output()
-	if want := "api --hostname ghe.example.com graphql GH_REPO=ghe.example.com/o/r"; err != nil || string(out) != want {
-		t.Errorf("output = %q, %v, want %q", out, err, want)
+	t.Setenv("GH_REPO", "")
+	out, err = GraphQL(context.Background(), "", "", "Q", nil)
+	if want := "api graphql -F owner={owner} -F name={repo} -f query=Q GH_REPO="; err != nil || string(out) != want {
+		t.Errorf("GraphQL without a repository = %q, %v, want %q", out, err, want)
+	}
+}
+
+func TestGraphQLQuotesExitStatusAndStderr(t *testing.T) {
+	old := Command
+	t.Cleanup(func() { Command = old })
+	t.Setenv("GH_TEST_HELPER", "1")
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, os.Args[0], "fail")
+	}
+	_, err := GraphQL(context.Background(), "", "", "Q", nil)
+	if want := "gh api graphql: exit status 1: HTTP 404: Not Found"; err == nil || err.Error() != want {
+		t.Errorf("GraphQL error = %v, want %q", err, want)
+	}
+}
+
+func TestStream(t *testing.T) {
+	stubGh(t)
+	var stdout, stderr strings.Builder
+	if err := Stream("", []string{"GH_REPO=o/r"}, &stdout, &stderr, "pr", "merge"); err != nil || stdout.String() != "pr merge GH_REPO=o/r" {
+		t.Errorf("Stream(pr merge) = %v, stdout %q, want pr merge GH_REPO=o/r", err, stdout.String())
+	}
+	stdout.Reset()
+	err := Stream("", nil, &stdout, &stderr, "fail")
+	if stderr.String() != "HTTP 404: Not Found\n" || stdout.String() != "" {
+		t.Errorf("Stream(fail) stdout %q, stderr %q, want gh's stderr passed through", stdout.String(), stderr.String())
+	}
+	if err == nil || err.Error() != "exit status 1" {
+		t.Errorf("Stream(fail) error = %v, want exit status 1", err)
 	}
 }
 
@@ -67,6 +109,38 @@ func TestOutput(t *testing.T) {
 	}
 }
 
+func TestVersion(t *testing.T) {
+	stubGh(t)
+	if info, err := Version(); err != nil || info.Line != "gh version 2.40.0 (2023-12-07)" || info.Number != "2.40.0" {
+		t.Errorf("Version() = %+v, %v, want gh version 2.40.0", info, err)
+	}
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "gh-does-not-exist", args...)
+	}
+	if _, err := Version(); err != ErrNotInstalled {
+		t.Errorf("Version() without gh = %v, want %v", err, ErrNotInstalled)
+	}
+}
+
+func TestMergedPR(t *testing.T) {
+	stubGh(t)
+	stub := Command
+	var ran []string
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		ran = args
+		return stub(ctx, dir, args...)
+	}
+	for out, want := range map[string]bool{"1\n": true, "0\n": false} {
+		t.Setenv("GH_TEST_STDOUT", out)
+		if got, err := MergedPR("", "feat/x"); err != nil || got != want {
+			t.Errorf("MergedPR with gh printing %q = %v, %v, want %v", out, got, err, want)
+		}
+	}
+	if want := "pr list --head feat/x --state merged --json number --jq length"; strings.Join(ran, " ") != want {
+		t.Errorf("gh %q, want %q", ran, want)
+	}
+}
+
 func TestOutputMissingGh(t *testing.T) {
 	old := Command
 	t.Cleanup(func() { Command = old })
@@ -76,5 +150,169 @@ func TestOutputMissingGh(t *testing.T) {
 	out, err := Output("", nil, "pr", "list")
 	if !errors.Is(err, ErrNotInstalled) || out != nil {
 		t.Errorf("Output without gh = %q, %v, want %v", out, err, ErrNotInstalled)
+	}
+	if _, err := GraphQL(context.Background(), "", "", "Q", nil); err != ErrNotInstalled {
+		t.Errorf("GraphQL without gh = %v, want %v", err, ErrNotInstalled)
+	}
+}
+
+func TestParseChanged(t *testing.T) {
+	out := `{"data":{"repository":{` +
+		`"n12":{"updatedAt":"2026-01-01T00:00:00Z","lastEditedAt":null,"timelineItems":{"updatedAt":"2026-01-03T00:00:00Z"}},` +
+		`"n14":{"updatedAt":"2026-01-02T00:00:00Z","lastEditedAt":null,"timelineItems":{"updatedAt":null}}}}}`
+	got, err := parseChanged([]byte(out), []int{12, 14})
+	want := map[int]time.Time{
+		12: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC),
+		14: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
+	}
+	if err != nil || !maps.EqualFunc(got, want, time.Time.Equal) {
+		t.Errorf("parseChanged = %v, %v, want %v", got, err, want)
+	}
+	if got, err := parseChanged([]byte(out), []int{12, 99}); err == nil || err.Error() != "the gh api graphql output lacks #99" {
+		t.Errorf("parseChanged = %v, %v, want the missing issue error", got, err)
+	}
+}
+
+func TestParseNumbers(t *testing.T) {
+	// gh prints this, and exits with status 1, when one number names nothing.
+	out := `{"data":{"repository":{"nameWithOwner":"o/app",` +
+		`"n20":{"__typename":"PullRequest","closingIssuesReferences":{"nodes":[{"number":14,"repository":{"nameWithOwner":"o/app"}},{"number":3,"repository":{"nameWithOwner":"o/other"}},{"number":15,"repository":{"nameWithOwner":"O/App"}}]}},` +
+		`"n21":{"__typename":"PullRequest","closingIssuesReferences":{"nodes":[]}},` +
+		`"n12":{"__typename":"Issue"},"n99999":null}},` +
+		`"errors":[{"type":"NOT_FOUND","path":["repository","n99999"],"message":"Could not resolve to an issue or pull request with the number of 99999."}]}`
+	got, err := parseNumbers([]byte(out), []int{20, 21, 12, 99999})
+	want := map[int][]int{20: {14, 15}, 21: {}}
+	if err != nil || !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("parseNumbers = %v, %v, want %v", got, err, want)
+	}
+	noRepo := `{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","path":["repository"],"message":"Could not resolve to a Repository"}]}`
+	if got, err := parseNumbers([]byte(noRepo), []int{20}); err == nil || err.Error() != "the gh api graphql output names no repository" {
+		t.Errorf("parseNumbers = %v, %v, want the missing repository error", got, err)
+	}
+	forbidden := `{"data":{"repository":{"nameWithOwner":"o/app","n20":null}},"errors":[{"type":"FORBIDDEN","path":["repository","n20"],"message":"Resource not accessible by integration"}]}`
+	if got, err := parseNumbers([]byte(forbidden), []int{20}); err == nil || err.Error() != "gh api graphql: Resource not accessible by integration" {
+		t.Errorf("parseNumbers = %v, %v, want the FORBIDDEN error", got, err)
+	}
+}
+
+func TestParseIssueStatesKeepsKnownIssues(t *testing.T) {
+	// gh prints this, and exits with status 1, when one number names no issue.
+	out := `{"data":{"repository":{"i35":{"state":"OPEN"},"i36":{"state":"CLOSED"},"i99999":null}},"errors":[{"type":"NOT_FOUND","path":["repository","i99999"],"message":"Could not resolve to an Issue with the number of 99999."}]}`
+	got, err := parseIssueStates([]byte(out), []int{35, 36, 99999})
+	if want := map[int]string{35: "OPEN", 36: "CLOSED"}; err != nil || !maps.Equal(got, want) {
+		t.Errorf("states = %v, %v, want %v", got, err, want)
+	}
+	if _, err := parseIssueStates([]byte(`{"errors":[{"message":"Bad credentials"}]}`), []int{35}); err == nil {
+		t.Error("parseIssueStates accepted output without a repository")
+	}
+}
+
+func TestParseMergeTargets(t *testing.T) {
+	// gh prints this, and exits with status 1, when one number names nothing.
+	out := `{"data":{"repository":{"nameWithOwner":"o/app",` +
+		`"n12":{"__typename":"Issue","closedByPullRequestsReferences":{"nodes":[` +
+		`{"number":20,"state":"OPEN","repository":{"nameWithOwner":"O/App"}},` +
+		`{"number":21,"state":"CLOSED","repository":{"nameWithOwner":"o/app"}},` +
+		`{"number":23,"state":"MERGED","repository":{"nameWithOwner":"o/app"}},` +
+		`{"number":5,"state":"OPEN","repository":{"nameWithOwner":"me/app"}}]}},` +
+		`"n14":{"__typename":"Issue","closedByPullRequestsReferences":{"nodes":[]}},` +
+		`"n22":{"__typename":"PullRequest","state":"MERGED"},"n99999":null}},` +
+		`"errors":[{"type":"NOT_FOUND","path":["repository","n99999"],"message":"Could not resolve to an issue or pull request with the number of 99999."}]}`
+	got, err := parseMergeTargets([]byte(out), []int{12, 14, 22, 99999})
+	want := map[int]MergeTarget{
+		12: {OpenPRs: []int{20}},
+		14: {},
+		22: {IsPR: true, State: "MERGED"},
+	}
+	if err != nil || !maps.EqualFunc(got, want, func(a, b MergeTarget) bool { return reflect.DeepEqual(a, b) }) {
+		t.Errorf("parseMergeTargets = %+v, %v, want %+v", got, err, want)
+	}
+	forbidden := `{"data":{"repository":{"nameWithOwner":"o/app","n20":null}},"errors":[{"type":"FORBIDDEN","path":["repository","n20"],"message":"Resource not accessible by integration"}]}`
+	if got, err := parseMergeTargets([]byte(forbidden), []int{20}); err == nil || err.Error() != "gh api graphql: Resource not accessible by integration" {
+		t.Errorf("parseMergeTargets = %v, %v, want the FORBIDDEN error", got, err)
+	}
+}
+
+func TestParseBranchPRs(t *testing.T) {
+	out := `[
+		{"number": 30, "headRepositoryOwner": {"login": "Me"}, "closingIssuesReferences": [
+			{"number": 12, "repository": {"name": "r", "owner": {"login": "o"}}},
+			{"number": 5, "repository": {"name": "other", "owner": {"login": "o"}}}
+		]},
+		{"number": 31, "headRepositoryOwner": {"login": "someone"}, "closingIssuesReferences": [
+			{"number": 14, "repository": {"name": "r", "owner": {"login": "o"}}}
+		]}
+	]`
+	got, err := parseBranchPRs([]byte(out), "O/R", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Number != 30 || !slices.Equal(got[0].Issues, []int{12}) {
+		t.Errorf("prs = %+v, want PR 30 closing [12]", got)
+	}
+}
+
+func TestReadJSONQuotesExitStatusAndStderr(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	old := Command
+	t.Cleanup(func() { Command = old })
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "nosuchref")
+		cmd.Dir = dir
+		return cmd
+	}
+	var v []int
+	err := readJSON(dir, "github.com/o/r", &v, "pr", "list")
+	if want := "gh pr list: exit status 128: fatal: Needed a single revision"; err == nil || err.Error() != want {
+		t.Errorf("readJSON = %v, want %q", err, want)
+	}
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "git", "-c", "x.y=[1]", "config", "x.y")
+	}
+	if err := readJSON(dir, "github.com/o/r", &v, "pr", "list"); err != nil || len(v) != 1 || v[0] != 1 {
+		t.Errorf("readJSON on success = %v, %v, want [1]", v, err)
+	}
+	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "git", "-c", "x.y=[", "config", "x.y")
+	}
+	if err := readJSON(dir, "github.com/o/r", &v, "pr", "list"); err == nil || err.Error() != "reading the gh pr list output: unexpected end of JSON input" {
+		t.Errorf("readJSON on bad output = %v, want the reading error", err)
+	}
+}
+
+func TestCreatedIssue(t *testing.T) {
+	number, url, ok := CreatedIssue([]byte("Creating issue in o/r\n\nhttps://github.com/o/r/issues/42\n"))
+	if !ok || number != "42" || url != "https://github.com/o/r/issues/42" {
+		t.Errorf("CreatedIssue = %q, %q, %v, want 42 and its URL", number, url, ok)
+	}
+	if number, url, ok := CreatedIssue([]byte("could not create the issue\n")); ok || number != "" || url != "" {
+		t.Errorf("CreatedIssue without a URL = %q, %q, %v, want nothing", number, url, ok)
+	}
+}
+
+func TestIssueID(t *testing.T) {
+	if got := IssueID([]byte("1084\n")); got != "1084" {
+		t.Errorf("IssueID = %q, want 1084", got)
+	}
+}
+
+func TestParseClosingIssues(t *testing.T) {
+	out := []byte(`{"data":{"repository":{"url":"https://github.com/o/r",
+		"p90":{"closingIssuesReferences":{"nodes":[{"number":81,"title":"Close the session","labels":{"nodes":[{"name":"bug"}]}}]}},
+		"p88":{"closingIssuesReferences":{"nodes":[]}},
+		"p95":null}}}`)
+	url, issues, err := parseClosingIssues(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ClosedIssue{{Number: 81, Title: "Close the session", Labels: []string{"bug"}}}
+	if url != "https://github.com/o/r" || !reflect.DeepEqual(issues, want) {
+		t.Errorf("parseClosingIssues = %q, %+v", url, issues)
+	}
+	if _, _, err := parseClosingIssues([]byte(`{"data":{"repository":null}}`)); err == nil || err.Error() != "the gh api graphql output names no repository" {
+		t.Errorf("missing repository: err = %v", err)
 	}
 }

@@ -9,8 +9,11 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
 // TestMain lets tests run the test binary as a helper process, chosen by
@@ -20,7 +23,7 @@ func TestMain(m *testing.M) {
 	case "":
 		// Tests that close sessions would otherwise ask the developer's
 		// roborev daemon for jobs.
-		listReviews = func(string, ...string) ([]byte, error) { return []byte("[]"), nil }
+		listReviews = func(string, ...string) ([]roborev.Job, error) { return nil, nil }
 		// The developer's own rules would change what rules prints.
 		userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
 		machineRulesDir = func() string { return filepath.Join(os.TempDir(), "bot-sessions-tests-lack-a-machine-level") }
@@ -77,6 +80,11 @@ func TestMain(m *testing.M) {
 		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_MARKER"), nil, 0o644); err != nil {
 			os.Exit(1)
 		}
+	case "stdout":
+		fmt.Println(strings.Join(os.Args[1:], " "))
+	case "stderr":
+		fmt.Fprintln(os.Stderr, strings.Join(os.Args[1:], " "))
+		os.Exit(1)
 	case "lock":
 		if _, busy, err := tryLock(os.Args[1]); err != nil || busy {
 			fmt.Fprintln(os.Stderr, "lock:", busy, err)

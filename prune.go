@@ -1,15 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
-	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
@@ -101,52 +97,9 @@ func issueStates(root string, records []sessionRecord) (map[int]string, error) {
 
 // fetchIssueStates asks GitHub for the issues' states. Tests replace it.
 var fetchIssueStates = func(root, remote string, numbers []int) (map[int]string, error) {
-	var fields strings.Builder
-	for _, n := range numbers {
-		fmt.Fprintf(&fields, " i%d: issue(number: %d) { state }", n, n)
-	}
-	query := `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {` + fields.String() + ` } }`
-	cmd, err := ghAPI(context.Background(), root, remote, "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query="+query)
+	host, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return nil, err
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return nil, gh.ErrNotInstalled
-	}
-	// A number that names no issue fails the command, but gh still prints
-	// the states of the others.
-	states, perr := parseIssueStates(out, numbers)
-	if perr == nil {
-		return states, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("gh api graphql: %v: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	return nil, perr
-}
-
-func parseIssueStates(out []byte, numbers []int) (map[int]string, error) {
-	var resp struct {
-		Data struct {
-			Repository map[string]*struct {
-				State string `json:"state"`
-			} `json:"repository"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, fmt.Errorf("reading the gh api graphql output: %v", err)
-	}
-	if resp.Data.Repository == nil {
-		return nil, errors.New("the gh api graphql output names no repository")
-	}
-	states := map[int]string{}
-	for _, n := range numbers {
-		if is := resp.Data.Repository[fmt.Sprintf("i%d", n)]; is != nil {
-			states[n] = is.State
-		}
-	}
-	return states, nil
+	return gh.IssueStates(context.Background(), host, repo, numbers)
 }

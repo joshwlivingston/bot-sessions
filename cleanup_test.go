@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
@@ -127,18 +127,18 @@ func TestCloseSessionClaim(t *testing.T) {
 // fakeReviews makes roborev list the jobs and makes roborev wait run finish
 // with the ids it got. It fails the test when roborev wait runs but finish is
 // nil.
-func fakeReviews(t *testing.T, jobs *[]reviewJob, listErr error, finish func(ids []int)) {
+func fakeReviews(t *testing.T, jobs *[]roborev.Job, listErr error, finish func(ids []int)) {
 	t.Helper()
 	oldList, oldWait := listReviews, waitReviews
 	t.Cleanup(func() { listReviews, waitReviews = oldList, oldWait })
-	listReviews = func(_ string, args ...string) ([]byte, error) {
+	listReviews = func(_ string, args ...string) ([]roborev.Job, error) {
 		if !slices.Contains(args, "--all-branches") {
 			t.Errorf("roborev list args = %q, want --all-branches", args)
 		}
 		if listErr != nil {
 			return nil, listErr
 		}
-		return json.Marshal(*jobs)
+		return *jobs, nil
 	}
 	waitReviews = func(_ string, ids []int, timeout time.Duration) {
 		if finish == nil {
@@ -165,7 +165,7 @@ func closeStarted(t *testing.T, wt string) (bool, string, error) {
 
 func TestCloseSessionWaitsForReviews(t *testing.T) {
 	wt := startedSession(t)
-	jobs := []reviewJob{{ID: 7, Status: "running", WorktreePath: wt}}
+	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}}
 	var waited []int
 	fakeReviews(t, &jobs, nil, func(ids []int) {
 		waited = ids
@@ -195,7 +195,7 @@ func TestCloseSessionWaitsForReviewThatWorksInTheWorktree(t *testing.T) {
 	}
 	wt := startedSession(t)
 	_, reviewEnds := runIn(t, wt)
-	jobs := []reviewJob{{ID: 7, Status: "running", WorktreePath: wt}}
+	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}}
 	fakeReviews(t, &jobs, nil, func([]int) {
 		reviewEnds()
 		jobs[0].Status = "done"
@@ -215,7 +215,7 @@ func TestCloseSessionWaitsForReviewThatWorksInTheWorktree(t *testing.T) {
 func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
 	wt := startedSession(t)
 	writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
-	jobs := []reviewJob{{ID: 7, Status: "running", WorktreePath: wt}}
+	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}}
 	var steps []string
 	fakeReviews(t, &jobs, nil, func([]int) {
 		steps = append(steps, "wait")
@@ -236,7 +236,7 @@ func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
 
 func TestCloseSessionReportsRunningReview(t *testing.T) {
 	wt := startedSession(t)
-	jobs := []reviewJob{{ID: 7, Status: "running", WorktreePath: wt}, {ID: 8, Status: "queued", WorktreePath: wt}}
+	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}, {ID: 8, Status: "queued", WorktreePath: wt}}
 	fakeReviews(t, &jobs, nil, func([]int) { jobs[1].Status = "running" })
 	removed, _, err := closeStarted(t, wt)
 	want := "roborev review 7 8 still runs in " + wt + "; run the command again after it finishes"
@@ -253,7 +253,7 @@ func TestCloseSessionReportsRunningReview(t *testing.T) {
 
 func TestCloseSessionIgnoresOtherReviews(t *testing.T) {
 	wt := startedSession(t)
-	jobs := []reviewJob{
+	jobs := []roborev.Job{
 		{ID: 5, Status: "running", WorktreePath: t.TempDir()},
 		{ID: 6, Status: "queued"},
 		{ID: 7, Status: "done", WorktreePath: wt},

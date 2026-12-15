@@ -121,17 +121,17 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 				creates = true
 			}
 		}
-		if call, ok := botSessionsSubcommandArgs(c, dir, !powershell, "review-gate"); ok {
+		if call, ok := botSessionsSubArgs(c, dir, !powershell, "review-gate"); ok {
 			if text := reviewGatePrompt(c, call); text != "" {
 				parts = append(parts, text)
 			}
 		}
-		if first, ok := botSessionsMergeArgs(c); ok {
-			if text := mergePrompt(c, first, dir); text != "" {
+		if call, ok := botSessionsSubArgs(c, dir, !powershell, "merge"); ok {
+			if text := mergePrompt(c, call); text != "" {
 				parts = append(parts, text)
 			}
 		}
-		if call, ok := botSessionsSubcommandArgs(c, dir, !powershell, "restart"); ok {
+		if call, ok := botSessionsSubArgs(c, dir, !powershell, "restart"); ok {
 			if text := restartPrompt(c, call); text != "" {
 				parts = append(parts, text)
 			}
@@ -773,13 +773,10 @@ func isDigits(s string) bool {
 // saved by gh repo set-default, then the upstream, github and origin
 // remotes, in that order. It names where the repository came from.
 func defaultRepo(dir string) string {
-	out, _ := git.Output(dir, "config", "--get-regexp", `^remote\..*\.gh-resolved$`)
-	for _, line := range strings.Split(out, "\n") {
-		key, value, ok := strings.Cut(line, " ")
-		if !ok {
-			continue
-		}
-		remote := strings.TrimSuffix(strings.TrimPrefix(key, "remote."), ".gh-resolved")
+	entries, _ := git.ConfigMatches(dir, `^remote\..*\.gh-resolved$`)
+	for _, e := range entries {
+		remote := strings.TrimSuffix(strings.TrimPrefix(e.Key, "remote."), ".gh-resolved")
+		value := e.Value
 		if value == "base" {
 			value = git.RemoteRepo(dir, remote)
 		}
@@ -1285,26 +1282,24 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) string {
 // findJob is a variable so tests can supply a fixed job.
 var findJob = roborev.FindJob
 
-// botSessionsCall is a bot-sessions command that botSessionsSubcommandArgs
-// finds.
+// botSessionsCall is a bot-sessions command that botSessionsSubArgs finds.
 type botSessionsCall struct {
 	botSessionsDir
 	// first is the index of the first argument.
 	first int
 }
 
-// botSessionsSubcommandArgs finds bot-sessions with the subcommand name in
-// c, run from dir. It skips -C DIR pairs after bot-sessions, as
-// bot-sessions itself does. botSessionsIssueArgs already asks when the
-// shell expands the subcommand word.
-func botSessionsSubcommandArgs(c shellCommand, dir string, posix bool, name string) (botSessionsCall, bool) {
+// botSessionsSubArgs finds bot-sessions sub in c, run from dir, after any -C
+// DIR pairs. botSessionsIssueArgs already asks when the shell expands the
+// subcommand word.
+func botSessionsSubArgs(c shellCommand, dir string, posix bool, sub string) (botSessionsCall, bool) {
 	for i, w := range c.words {
 		if !isProgram(w, "bot-sessions") {
 			continue
 		}
 		call := botSessionsCall{botSessionsDir: botSessionsDir{dir: dir}}
 		j := call.skipDirs(c, i+1, posix)
-		if j < len(c.words) && !c.expands[j] && c.words[j] == name {
+		if j < len(c.words) && !c.expands[j] && c.words[j] == sub {
 			call.first = j + 1
 			return call, true
 		}
@@ -1358,27 +1353,18 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 	return p.String()
 }
 
-// botSessionsMergeArgs finds bot-sessions merge in c and returns the index of
-// the first argument. botSessionsIssueArgs already asks when the shell
-// expands the subcommand word.
-func botSessionsMergeArgs(c shellCommand) (first int, ok bool) {
-	for i, w := range c.words {
-		if isProgram(w, "bot-sessions") && i+1 < len(c.words) && !c.expands[i+1] && c.words[i+1] == "merge" {
-			return i + 2, true
-		}
-	}
-	return 0, false
-}
-
 // mergePrompt describes bot-sessions merge: the repository and each number
 // that it merges. It returns "" for --help, which merges nothing.
-func mergePrompt(c shellCommand, first int, dir string) string {
+func mergePrompt(c shellCommand, call botSessionsCall) string {
 	p := &promptLines{}
 	p.add("Action", "bot-sessions merge")
-	args := c.words[first:]
-	expanded := slices.Contains(c.expands[first:], true)
+	args, dir := c.words[call.first:], call.dir
+	expanded := call.dirExpands || slices.Contains(c.expands[call.first:], true)
 	if expanded {
 		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may merge something other than this prompt shows")
+	}
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
 	}
 	// Cobra parses the help flag with pflag too.
 	flags := pflag.NewFlagSet("merge", pflag.ContinueOnError)
@@ -1390,7 +1376,7 @@ func mergePrompt(c shellCommand, first int, dir string) string {
 	// The command uses the upstream remote when it exists, and origin
 	// otherwise. It sets GH_REPO itself.
 	remote := "origin"
-	if out, err := git.Output(dir, "remote"); err == nil && slices.Contains(strings.Fields(out), "upstream") {
+	if remotes, err := git.Remotes(dir); err == nil && slices.Contains(remotes, "upstream") {
 		remote = "upstream"
 	}
 	repo := "unknown; the " + remote + " remote in " + dir + " names no GitHub repository"

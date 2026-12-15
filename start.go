@@ -447,22 +447,15 @@ func freshBase(root, remote string) (string, error) {
 		return "", fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
 	for _, ref := range []string{"refs/remotes/" + remote + "/HEAD", "refs/remotes/" + remote + "/main"} {
-		out, err := git.Command(context.Background(), root, "rev-parse", "--verify", "-q", ref+"^{commit}").Output()
-		if err == nil {
-			return strings.TrimSpace(string(out)), nil
+		if commit, err := git.Output(root, "rev-parse", "--verify", "-q", ref+"^{commit}"); err == nil {
+			return commit, nil
 		}
 	}
 	// ls-remote asks the remote itself: a fetch without --prune keeps stale
 	// tracking refs of branches the remote has deleted.
-	out, err := git.Command(context.Background(), root, "ls-remote", "--heads", remote).CombinedOutput()
+	branches, err := git.RemoteHeads(root, remote)
 	if err != nil {
-		return "", fmt.Errorf("git ls-remote %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
-	}
-	var branches []string
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if _, ref, ok := strings.Cut(line, "\t"); ok {
-			branches = append(branches, strings.TrimPrefix(ref, "refs/heads/"))
-		}
+		return "", err
 	}
 	if len(branches) == 0 {
 		return "", fmt.Errorf("%s has no commits; push the first commit to %s before you start a session", remote, remote)

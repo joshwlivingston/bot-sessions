@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -44,15 +43,6 @@ var findJob = roborev.FindJob
 // extra flags for roborev list.
 var listReviews = roborev.List
 
-type reviewJob struct {
-	ID           int    `json:"id"`
-	Status       string `json:"status"`
-	Closed       bool   `json:"closed"`
-	WorktreePath string `json:"worktree_path"`
-	GitRef       string `json:"git_ref"`
-	Error        string `json:"error"`
-}
-
 // runReviewGate blocks the end of a turn while a roborev review on the
 // current branch is running or unhandled. With branch, it also blocks until
 // a branch review of HEAD is done and closed. Any failure lets the turn end,
@@ -70,7 +60,7 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 	if branch == defaultBranch(cwd) {
 		return 0
 	}
-	jobs, err := branchJobs(cwd)
+	jobs, err := listReviews(cwd)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: roborev list: %v\n", err)
 		return 0
@@ -94,21 +84,11 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// branchJobs lists the roborev jobs on dir's branch.
-func branchJobs(dir string) ([]reviewJob, error) {
-	out, err := listReviews(dir)
-	var jobs []reviewJob
-	if err == nil {
-		err = json.Unmarshal(out, &jobs)
-	}
-	return jobs, err
-}
-
 // gateReason lists the jobs that keep the turn going, with the command to
 // run next for each. It is empty when every job is handled. A failed job
 // stops blocking once a later job on its git_ref is done, or once its id is
 // in skipped.
-func gateReason(jobs []reviewJob, skipped map[int]bool) string {
+func gateReason(jobs []roborev.Job, skipped map[int]bool) string {
 	var lines []string
 	for _, j := range jobs {
 		switch {
@@ -128,7 +108,7 @@ func gateReason(jobs []reviewJob, skipped map[int]bool) string {
 
 // reviewedLater reports whether a job with a higher id than failed is done
 // on the same git_ref. An empty git_ref names no commit to match.
-func reviewedLater(jobs []reviewJob, failed reviewJob) bool {
+func reviewedLater(jobs []roborev.Job, failed roborev.Job) bool {
 	if failed.GitRef == "" {
 		return false
 	}
@@ -143,7 +123,7 @@ func reviewedLater(jobs []reviewJob, failed reviewJob) bool {
 // failedJobLine tells the agent to review the failed job's ref again, and to
 // skip the job when the new review fails too. A job without a git_ref goes
 // straight to the skip.
-func failedJobLine(j reviewJob) string {
+func failedJobLine(j roborev.Job) string {
 	line := fmt.Sprintf("- Job %d failed without a review", j.ID)
 	if e := strings.TrimSuffix(roborev.ErrorLine(j.Error), "."); e != "" {
 		line += ": " + e
@@ -162,7 +142,7 @@ func failedJobLine(j reviewJob) string {
 // skipping, one per line. Job ids are unique across the repository, so
 // every worktree shares the file in the common Git directory.
 func skipFile(dir string) (string, error) {
-	common, err := git.Output(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	common, err := git.CommonDir(dir)
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse --git-common-dir: %v", err)
 	}
@@ -230,34 +210,34 @@ func skipJob(dir string, id int, stdout, stderr io.Writer) int {
 }
 
 // branchGate reads HEAD and the worktree's status for branchGateReason.
-func branchGate(dir string, jobs []reviewJob, skipped map[int]bool) (string, error) {
+func branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (string, error) {
 	head, err := git.Output(dir, "rev-parse", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse HEAD: %v", err)
 	}
-	status, err := git.Output(dir, "status", "--porcelain")
+	dirty, err := git.Dirty(dir)
 	if err != nil {
 		return "", fmt.Errorf("git status: %v", err)
 	}
-	return branchGateReason(jobs, skipped, head, status != ""), nil
+	return branchGateReason(jobs, skipped, head, dirty), nil
 }
 
 // branchGateReason says what keeps a review session's turn going: changes
 // left uncommitted, or HEAD without a branch review that finished. It is
 // empty when the newest branch review of HEAD is done, or when it failed and
 // its id is in skipped. gateReason covers a review that runs or stays open.
-func branchGateReason(jobs []reviewJob, skipped map[int]bool, head string, dirty bool) string {
+func branchGateReason(jobs []roborev.Job, skipped map[int]bool, head string, dirty bool) string {
 	if line := branchGateLine(jobs, skipped, head, dirty); line != "" {
 		return "This review session ends its turn only after the newest branch review of HEAD is done and closed. Keep the turn going and send the maintainer nothing until then.\n- " + line
 	}
 	return ""
 }
 
-func branchGateLine(jobs []reviewJob, skipped map[int]bool, head string, dirty bool) string {
+func branchGateLine(jobs []roborev.Job, skipped map[int]bool, head string, dirty bool) string {
 	if dirty {
 		return "The worktree has uncommitted changes. Commit each fix, then run `bot-sessions review-branch`."
 	}
-	var newest *reviewJob
+	var newest *roborev.Job
 	for i, j := range jobs {
 		if j.GitRef == branchReviewRef(head) && (newest == nil || j.ID > newest.ID) {
 			newest = &jobs[i]

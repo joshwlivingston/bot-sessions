@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -218,18 +217,6 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	}
 	if records, err := loadSessions(); err != nil || len(records) != 0 {
 		t.Errorf("yes: records = %+v, %v, want none", records, err)
-	}
-}
-
-func TestParseIssueStatesKeepsKnownIssues(t *testing.T) {
-	// gh prints this, and exits with status 1, when one number names no issue.
-	out := `{"data":{"repository":{"i35":{"state":"OPEN"},"i36":{"state":"CLOSED"},"i99999":null}},"errors":[{"type":"NOT_FOUND","path":["repository","i99999"],"message":"Could not resolve to an Issue with the number of 99999."}]}`
-	got, err := parseIssueStates([]byte(out), []int{35, 36, 99999})
-	if want := map[int]string{35: "OPEN", 36: "CLOSED"}; err != nil || !maps.Equal(got, want) {
-		t.Errorf("states = %v, %v, want %v", got, err, want)
-	}
-	if _, err := parseIssueStates([]byte(`{"errors":[{"message":"Bad credentials"}]}`), []int{35}); err == nil {
-		t.Error("parseIssueStates accepted output without a repository")
 	}
 }
 

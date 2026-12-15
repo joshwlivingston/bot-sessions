@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -66,10 +65,9 @@ func runSessionHook(stderr io.Writer) int {
 	return 0
 }
 
-// runGhIn runs gh in dir and returns its output. Tests replace it.
-var runGhIn = func(dir string, args ...string) ([]byte, error) {
-	return gh.Output(dir, nil, args...)
-}
+// mergedPR reports whether a merged pull request has the branch as its
+// head. Tests replace it.
+var mergedPR = gh.MergedPR
 
 // turnEndsDone reports whether the turn's last message hands the session
 // back without a question. A missing message counts as unknown, so the
@@ -113,7 +111,7 @@ func stepDone(rec sessionRecord, stderr io.Writer) bool {
 		}
 		// The review-gate hook can keep the turn going, so its checks
 		// come first.
-		jobs, err := branchJobs(dir)
+		jobs, err := listReviews(dir)
 		if err != nil {
 			return warn(fmt.Errorf("roborev list: %v", err))
 		}
@@ -134,12 +132,11 @@ func stepDone(rec sessionRecord, stderr io.Writer) bool {
 		if reason != "" {
 			return false
 		}
-		out, err := runGhIn(dir, "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--jq", "length")
+		merged, err := mergedPR(dir, branch)
 		if err != nil {
 			return warn(fmt.Errorf("gh pr list: %v", err))
 		}
-		n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-		return n > 0
+		return merged
 	}
 	return false
 }

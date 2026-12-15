@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,34 +36,16 @@ func branchReviewRef(sha string) string {
 	return branchReviewPrefix + sha
 }
 
-// issueText is one issue as the branch review reads it.
-type issueText struct {
-	Number   int            `json:"number"`
-	Title    string         `json:"title"`
-	Body     string         `json:"body"`
-	Comments []issueComment `json:"comments"`
-}
-
-type issueComment struct {
-	Author struct {
-		Login string `json:"login"`
-	} `json:"author"`
-	Body string `json:"body"`
-}
-
-// branchPR is an open pull request whose head is the current branch, with
-// the issues in the upstream repository that it closes.
-type branchPR struct {
-	number int
-	issues []int
-}
-
 // These are variables so tests can run review-branch without GitHub or
 // roborev.
 var (
 	// listBranchPRs returns the open pull requests whose head is branch, in
 	// the upstream remote's repository.
-	listBranchPRs = func(root, remote, branch string) ([]branchPR, error) {
+	listBranchPRs = func(root, remote, branch string) ([]gh.BranchPR, error) {
+		_, repo, err := ghRepo(root, remote)
+		if err != nil {
+			return nil, err
+		}
 		_, nwo, err := remoteGitHubRepo(root, remote)
 		if err != nil {
 			return nil, err
@@ -74,90 +55,20 @@ var (
 			return nil, err
 		}
 		owner, _, _ := strings.Cut(pushNWO, "/")
-		var out json.RawMessage
-		if err := ghJSON(root, remote, &out, "pr", "list", "--head", branch, "--state", "open", "--json", "number,headRepositoryOwner,closingIssuesReferences"); err != nil {
-			return nil, err
-		}
-		return parseBranchPRs(out, nwo, owner)
+		return gh.BranchPRs(root, repo, branch, nwo, owner)
 	}
 	// fetchIssueTexts reads each issue's title, body and comments.
-	fetchIssueTexts = func(root, remote string, issues []int) ([]issueText, error) {
-		var texts []issueText
-		for _, n := range issues {
-			var t issueText
-			if err := ghJSON(root, remote, &t, "issue", "view", fmt.Sprint(n), "--json", "number,title,body,comments"); err != nil {
-				return nil, err
-			}
-			texts = append(texts, t)
+	fetchIssueTexts = func(root, remote string, issues []int) ([]gh.IssueThread, error) {
+		_, repo, err := ghRepo(root, remote)
+		if err != nil {
+			return nil, err
 		}
-		return texts, nil
+		return gh.IssueThreads(root, repo, issues)
 	}
 	// enqueueRun queues prompt as a roborev task labeled label, from dir, and
 	// returns the job's id.
 	enqueueRun = roborev.Enqueue
 )
-
-// parseBranchPRs reads gh pr list's output. It keeps the pull requests whose
-// head belongs to headOwner, because gh matches a head branch by name in
-// every fork. It keeps the closing issues in the repository nwo.
-func parseBranchPRs(out []byte, nwo, headOwner string) ([]branchPR, error) {
-	var list []struct {
-		Number    int `json:"number"`
-		HeadOwner struct {
-			Login string `json:"login"`
-		} `json:"headRepositoryOwner"`
-		Closing []struct {
-			Number     int `json:"number"`
-			Repository struct {
-				Name  string `json:"name"`
-				Owner struct {
-					Login string `json:"login"`
-				} `json:"owner"`
-			} `json:"repository"`
-		} `json:"closingIssuesReferences"`
-	}
-	if err := json.Unmarshal(out, &list); err != nil {
-		return nil, fmt.Errorf("reading the gh pr list output: %v", err)
-	}
-	var prs []branchPR
-	for _, p := range list {
-		if !strings.EqualFold(p.HeadOwner.Login, headOwner) {
-			continue
-		}
-		pr := branchPR{number: p.Number}
-		for _, c := range p.Closing {
-			if strings.EqualFold(c.Repository.Owner.Login+"/"+c.Repository.Name, nwo) {
-				pr.issues = append(pr.issues, c.Number)
-			}
-		}
-		prs = append(prs, pr)
-	}
-	return prs, nil
-}
-
-// ghJSON runs a gh command against the upstream remote's repository and
-// reads its JSON output into v.
-func ghJSON(root, remote string, v any, args ...string) error {
-	_, repo, err := ghRepo(root, remote)
-	if err != nil {
-		return err
-	}
-	out, err := gh.Output(root, []string{"GH_REPO=" + repo}, args...)
-	if errors.Is(err, gh.ErrNotInstalled) {
-		return err
-	}
-	var ge *gh.Error
-	if errors.As(err, &ge) {
-		return fmt.Errorf("gh %s %s: %v: %s", args[0], args[1], ge.Err, ge.Stderr)
-	}
-	if err != nil {
-		return fmt.Errorf("gh %s %s: %v", args[0], args[1], err)
-	}
-	if err := json.Unmarshal(out, v); err != nil {
-		return fmt.Errorf("reading the gh %s %s output: %v", args[0], args[1], err)
-	}
-	return nil
-}
 
 func runReviewBranch(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
@@ -186,11 +97,11 @@ func reviewBranch(stdout io.Writer) error {
 	if err != nil {
 		return errors.New("HEAD is detached; check out the issue's branch, because roborev files each review under a branch")
 	}
-	status, err := git.Output(dir, "status", "--porcelain")
+	dirty, err := git.Dirty(dir)
 	if err != nil {
 		return fmt.Errorf("git status: %v", err)
 	}
-	if status != "" {
+	if dirty {
 		return errors.New("the worktree has uncommitted changes; commit each fix first, because the review covers commits only")
 	}
 	worktrees, err := git.WorktreePaths("")
@@ -242,15 +153,15 @@ func reviewIssues(root, remote, branch, worktree string) ([]int, error) {
 	if len(prs) > 1 {
 		numbers := make([]int, len(prs))
 		for i, p := range prs {
-			numbers[i] = p.number
+			numbers[i] = p.Number
 		}
 		return nil, fmt.Errorf("%s is the head of several open pull requests: %s", branch, refs(numbers))
 	}
 	if len(prs) == 1 {
-		if len(prs[0].issues) == 0 {
-			return nil, fmt.Errorf("PR #%d closes no issue in this repository; add Closes #N to its body", prs[0].number)
+		if len(prs[0].Issues) == 0 {
+			return nil, fmt.Errorf("PR #%d closes no issue in this repository; add Closes #N to its body", prs[0].Number)
 		}
-		return prs[0].issues, nil
+		return prs[0].Issues, nil
 	}
 	records, err := loadSessions()
 	if err != nil {
@@ -266,7 +177,7 @@ func reviewIssues(root, remote, branch, worktree string) ([]int, error) {
 
 // branchReviewPrompt asks roborev to measure the diff from base to head
 // against the issues.
-func branchReviewPrompt(issues []issueText, base, head, diff string) string {
+func branchReviewPrompt(issues []gh.IssueThread, base, head, diff string) string {
 	var b strings.Builder
 	b.WriteString(`You review a branch against the GitHub issues that it closes. Compare the diff with each issue's acceptance criteria, and with its body and comments. When an issue lists no acceptance criteria, measure the diff against the issue's stated outcome.
 

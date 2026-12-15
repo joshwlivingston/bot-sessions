@@ -7,8 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
@@ -16,12 +14,16 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	// main.go's version variable holds the build's own version.
+	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
 // tool is a program bot-sessions runs but doesn't ship.
 type tool struct {
 	name string
-	// versionArgs print the version. Without them, doctor runs nothing.
+	// versionArgs are the arguments of the version command that the tool's
+	// adapter runs, as messages show them. Without them, doctor runs
+	// nothing.
 	versionArgs []string
 	// fix maps an operating system to the command that installs the tool.
 	// A URL is a page to read instead. Other systems use the linux entry.
@@ -150,30 +152,30 @@ var tools = []tool{
 // These are variables so tests can fake the tools.
 var (
 	lookPath = exec.LookPath
-	runTool  = func(name string, args ...string) (string, error) {
-		out, err := toolCommand(name, args...).Output()
-		return string(out), err
+	// toolVersion runs the named tool's version command through its
+	// adapter.
+	toolVersion = func(name string) (vers.Info, error) {
+		switch name {
+		case "git":
+			return git.Version()
+		case "gh":
+			return gh.Version()
+		case "roborev":
+			return roborev.Version()
+		case claude.Program:
+			return claude.Version()
+		case "tmux":
+			out, err := runner.Tmux(context.Background(), "-V").Output()
+			return vers.Parse(string(out)), err
+		}
+		return vers.Info{}, fmt.Errorf("bot-sessions runs no version command for %s", name)
+	}
+	// ghAuth runs gh auth token, which fails when gh is signed out.
+	ghAuth = func() error {
+		_, err := gh.Output("", nil, "auth", "token")
+		return err
 	}
 )
-
-// toolCommand builds the command that runs a tool. git, gh, roborev and
-// Claude Code start through their adapters, and tmux through internal/runner.
-func toolCommand(name string, args ...string) *exec.Cmd {
-	ctx := context.Background()
-	switch name {
-	case "git":
-		return git.Command(ctx, "", args...)
-	case "gh":
-		return gh.Command(ctx, "", args...)
-	case "roborev":
-		return roborev.Command(ctx, "", args...)
-	case claude.Program:
-		return claude.Command(ctx, args...)
-	case "tmux":
-		return runner.Tmux(ctx, args...)
-	}
-	return exec.Command(name, args...)
-}
 
 func (t tool) onThisSystem() bool {
 	if not, ok := strings.CutPrefix(t.system, "!"); ok {
@@ -194,25 +196,6 @@ func (t tool) missing() problem {
 	return problem{msg: t.name + " is not installed", fix: fixFor(t.fix), verb: "install"}
 }
 
-var versionPattern = regexp.MustCompile(`\d+(\.\d+)+`)
-
-// parseVersion reads the first dotted number in a tool's version output.
-func parseVersion(out string) ([]int, bool) {
-	match := versionPattern.FindString(out)
-	if match == "" {
-		return nil, false
-	}
-	var parts []int
-	for _, p := range strings.Split(match, ".") {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			return nil, false
-		}
-		parts = append(parts, n)
-	}
-	return parts, true
-}
-
 // versionAtLeast compares one part at a time. A missing part counts as 0.
 func versionAtLeast(have, want []int) bool {
 	for i := range max(len(have), len(want)) {
@@ -230,35 +213,31 @@ func versionAtLeast(have, want []int) bool {
 	return true
 }
 
-// versionCheck runs the tool's version command. It returns the output's
-// first line, and a problem when the version is unreadable or older than
+// versionCheck runs the tool's version command. It returns the version
+// output, and a problem when the version is unreadable or older than
 // minVersion.
-func (t tool) versionCheck() (string, problem) {
-	out, err := runTool(t.name, t.versionArgs...)
-	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
-	first = strings.TrimSpace(first)
+func (t tool) versionCheck() (vers.Info, problem) {
+	info, err := toolVersion(t.name)
 	command := t.name + " " + strings.Join(t.versionArgs, " ")
-	if err != nil && first == "" {
-		return "", problem{msg: fmt.Sprintf("%s failed: %v", command, err), fix: fixFor(t.update), verb: "update"}
+	if err != nil && info.Line == "" {
+		return vers.Info{}, problem{msg: fmt.Sprintf("%s failed: %v", command, err), fix: fixFor(t.update), verb: "update"}
 	}
-	have, ok := parseVersion(first)
-	if !ok {
-		return first, problem{
-			msg:  fmt.Sprintf("%s printed %q, which lacks a version number", command, strings.TrimSpace(out)),
+	if info.Number == "" {
+		return info, problem{
+			msg:  fmt.Sprintf("%s printed %q, which lacks a version number", command, info.Output),
 			fix:  fixFor(t.update),
 			verb: "update",
 		}
 	}
-	want, _ := parseVersion(t.minVersion)
-	if !versionAtLeast(have, want) {
-		return first, problem{
+	if !versionAtLeast(info.Parts, vers.Parse(t.minVersion).Parts) {
+		return info, problem{
 			msg: fmt.Sprintf("%s %s is older than %s, the oldest version bot-sessions works with",
-				t.name, versionPattern.FindString(first), t.minVersion),
+				t.name, info.Number, t.minVersion),
 			fix:  fixFor(t.update),
 			verb: "update",
 		}
 	}
-	return first, problem{}
+	return info, problem{}
 }
 
 // toolsFor returns the tools that the named command uses on this system.
@@ -301,7 +280,7 @@ func preflight(name string, stderr io.Writer) bool {
 // ghStatus uses gh auth token because it needs no network. The token is
 // never printed.
 func ghStatus() (string, problem) {
-	if _, err := runTool("gh", "auth", "token"); err != nil {
+	if err := ghAuth(); err != nil {
 		return "", problem{msg: "gh is signed out", fix: "gh auth login", verb: "run"}
 	}
 	return "signed in", problem{}
@@ -324,11 +303,11 @@ func roborevStatus() (string, problem) {
 	root = filepath.FromSlash(root)
 	// --git-path follows core.hooksPath and finds the shared hooks from a
 	// worktree. Its path is relative to the working directory.
-	out, err := git.Command(context.Background(), "", "rev-parse", "--git-path", "hooks").Output()
+	hooks, err := git.Output("", "rev-parse", "--git-path", "hooks")
 	if err != nil {
 		return "outside a Git repository", problem{}
 	}
-	hook, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(out)), "post-commit"))
+	hook, err := os.ReadFile(filepath.Join(hooks, "post-commit"))
 	if err != nil || !strings.Contains(string(hook), "roborev") {
 		return "", problem{msg: "roborev does not review " + root, fix: "roborev init", verb: "run"}
 	}

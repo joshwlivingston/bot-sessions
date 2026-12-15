@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
 // Command builds a roborev command that runs in dir, or in the current
@@ -24,9 +26,26 @@ var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 // program's file.
 var ErrNotInstalled = errors.New("roborev is not installed or not on PATH")
 
+// Version runs roborev version and reads its output. The error is exec's.
+func Version() (version.Info, error) {
+	out, err := Command(context.Background(), "", "version").Output()
+	return version.Parse(string(out)), err
+}
+
+// Job is one roborev job as roborev list --json prints it.
+type Job struct {
+	ID           int    `json:"id"`
+	Status       string `json:"status"`
+	Closed       bool   `json:"closed"`
+	WorktreePath string `json:"worktree_path"`
+	GitRef       string `json:"git_ref"`
+	Error        string `json:"error"`
+}
+
 // List runs roborev list --json in dir, with args as extra flags, and
-// returns its output. The error quotes roborev's stderr.
-func List(dir string, args ...string) ([]byte, error) {
+// returns the jobs. The error quotes roborev's stderr, or is the JSON
+// decoder's error when the output fails to decode.
+func List(dir string, args ...string) ([]Job, error) {
 	cmd := Command(context.Background(), dir, append([]string{"list", "--json", "--limit", "1000"}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -35,17 +54,13 @@ func List(dir string, args ...string) ([]byte, error) {
 		return nil, ErrNotInstalled
 	}
 	if err != nil {
-		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	return out, err
-}
-
-// Job is one job that roborev list prints.
-type Job struct {
-	ID     int    `json:"id"`
-	Status string `json:"status"`
-	GitRef string `json:"git_ref"`
-	Error  string `json:"error"`
+	var jobs []Job
+	if err := json.Unmarshal(out, &jobs); err != nil {
+		return nil, err
+	}
+	return jobs, nil
 }
 
 // ErrJobMissing means that roborev list lacks the job.
@@ -53,13 +68,9 @@ var ErrJobMissing = errors.New("roborev list lacks the job")
 
 // FindJob returns the job with id from roborev list in dir.
 func FindJob(dir string, id int) (Job, error) {
-	out, err := List(dir)
+	jobs, err := List(dir)
 	if err != nil {
 		return Job{}, fmt.Errorf("roborev list: %w", err)
-	}
-	var jobs []Job
-	if err := json.Unmarshal(out, &jobs); err != nil {
-		return Job{}, fmt.Errorf("reading the roborev list output: %v", err)
 	}
 	for _, j := range jobs {
 		if j.ID == id {

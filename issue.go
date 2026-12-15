@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -212,8 +211,6 @@ var runGh = func(args ...string) ([]byte, error) {
 	return gh.Output("", nil, args...)
 }
 
-var createdURL = regexp.MustCompile(`https?://\S+/issues/(\d+)\s*$`)
-
 // runIssue files an issue, then links each blocker and the parent. The gh
 // calls it makes never reach guard, so the maintainer approves the whole
 // issue in the prompt for this one command.
@@ -239,7 +236,7 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "bot-sessions issue create: blocker %s: %v\n", b, err)
 			return 1
 		}
-		blockerIDs[i] = strings.TrimSpace(string(out))
+		blockerIDs[i] = gh.IssueID(out)
 	}
 	parent := issueflags.Target{Number: req.Parent}
 	if req.Parent != "" {
@@ -261,13 +258,13 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions issue create: gh issue create: %v\n", err)
 		return 1
 	}
-	m := createdURL.FindStringSubmatch(strings.TrimSpace(string(out)))
-	if m == nil {
+	number, url, ok := gh.CreatedIssue(out)
+	if !ok {
 		fmt.Fprintf(stderr, "bot-sessions issue create: gh issue create printed no issue URL, so nothing was linked: %s\n", strings.TrimSpace(string(out)))
 		return 1
 	}
-	created := issueflags.Target{Number: m[1]}
-	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, m[0])
+	created := issueflags.Target{Number: number}
+	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
 	if os.Getenv(modeEnv) == "draft" {
 		markFiled(stderr)
 	}
@@ -284,7 +281,7 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	if req.Parent != "" {
 		id, err := runGh("api", endpoint(created), "--jq", ".id")
 		if err == nil {
-			_, err = runGh("api", "--method", "POST", endpoint(parent)+"/sub_issues", "-F", "sub_issue_id="+strings.TrimSpace(string(id)))
+			_, err = runGh("api", "--method", "POST", endpoint(parent)+"/sub_issues", "-F", "sub_issue_id="+gh.IssueID(id))
 		}
 		if err != nil {
 			failed("parent "+parent.String(), err)

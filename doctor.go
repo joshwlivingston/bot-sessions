@@ -174,19 +174,17 @@ func toolCheck(t tool) doctorCheck {
 	}
 	version := "installed"
 	if t.minVersion != "" {
-		first, p := t.versionCheck()
+		info, p := t.versionCheck()
 		if !p.isZero() {
-			if _, ok := parseVersion(first); ok {
-				return failed(t.name, first+"; ", p)
+			if info.Number != "" {
+				return failed(t.name, info.Line+"; ", p)
 			}
 			return failed(t.name, "", p)
 		}
-		version = first
+		version = info.Line
 	} else if t.versionArgs != nil {
-		if out, err := runTool(t.name, t.versionArgs...); err == nil {
-			if first, _, _ := strings.Cut(strings.TrimSpace(out), "\n"); first != "" {
-				version = strings.TrimSpace(first)
-			}
+		if info, err := toolVersion(t.name); err == nil && info.Line != "" {
+			version = info.Line
 		}
 	}
 	if t.status == nil {

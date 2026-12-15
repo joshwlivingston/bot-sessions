@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
 // Program is the name of Claude Code's executable.
@@ -18,6 +20,12 @@ const Program = "claude"
 // Tests replace it to stub Claude Code.
 var Command = func(ctx context.Context, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, Program, args...)
+}
+
+// Version runs claude --version and reads its output. The error is exec's.
+func Version() (version.Info, error) {
+	out, err := Command(context.Background(), "--version").Output()
+	return version.Parse(string(out)), err
 }
 
 // Args is the command line that starts a named Claude Code session with an
