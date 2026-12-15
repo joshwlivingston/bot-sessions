@@ -119,6 +119,12 @@ func commitAll(t *testing.T, dir, message string) {
 // repository, which becomes origin with main as its default branch.
 func addOrigin(t *testing.T, dir string) string {
 	t.Helper()
+	if isEmptyRepo(t, dir) {
+		if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		return copyOriginFixture(t, fixtures.pushed, dir)
+	}
 	origin := t.TempDir()
 	mustGit(t, origin, "init", "-q", "--bare", "-b", "main")
 	commitAll(t, dir, "init")
@@ -132,14 +138,26 @@ func addOrigin(t *testing.T, dir string) string {
 // for 14, and an origin. It already ignores the plan and worktree folders.
 func newStartRepo(t *testing.T) string {
 	t.Helper()
-	dir := newRepo(t)
-	writeFile(t, filepath.Join(dir, ".gitignore"), "/plans/\n/.claude/worktrees/\n")
-	addOrigin(t, dir)
-	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(dir, "plans", "12.md"), "# Plan\n")
+	dir := t.TempDir()
+	copyOriginFixture(t, fixtures.start, dir)
+	t.Chdir(dir)
 	return dir
+}
+
+// isEmptyRepo reports whether dir holds only a repository without commits,
+// as newRepo makes it.
+func isEmptyRepo(t *testing.T, dir string) bool {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != ".git" || !entries[0].IsDir() {
+		return false
+	}
+	heads, err := os.ReadDir(filepath.Join(dir, ".git", "refs", "heads"))
+	if err != nil || len(heads) > 0 {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(dir, ".git", "packed-refs"))
+	return os.IsNotExist(err)
 }
 
 func TestStartMissingSetup(t *testing.T) {

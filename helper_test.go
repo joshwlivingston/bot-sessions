@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 		// The developer's own rules would change what rules prints.
 		userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
 		machineRulesDir = func() string { return filepath.Join(os.TempDir(), "bot-sessions-tests-lack-a-machine-level") }
-		os.Exit(m.Run())
+		os.Exit(runTests(m))
 	case "sleep":
 		time.Sleep(time.Minute)
 	case "spawn":
@@ -128,6 +128,21 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 	}
 	os.Exit(0)
+}
+
+// runTests runs the tests with the fixtures built once in a temporary folder.
+func runTests(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "bot-sessions-fixtures-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	if err := buildFixtures(dir); err != nil {
+		fmt.Fprintln(os.Stderr, "build fixtures:", err)
+		return 1
+	}
+	return m.Run()
 }
 
 func helperCommand(mode string, args ...string) *exec.Cmd {

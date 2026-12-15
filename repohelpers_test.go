@@ -1,17 +1,117 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+// originFixture is a repository whose origin is the bare repository origin.
+type originFixture struct{ repo, origin string }
+
+// fixtures are Git repositories that TestMain builds once. Tests copy them,
+// because starting git for each test's setup makes the suite slow.
+var fixtures struct {
+	// empty is an empty repository on main.
+	empty string
+	// pushed is an empty repository after addOrigin.
+	pushed originFixture
+	// start is the repository that newStartRepo returns.
+	start originFixture
+}
+
+// buildFixtures builds the fixtures in dir.
+func buildFixtures(dir string) error {
+	fixtures.empty = filepath.Join(dir, "empty")
+	fixtures.pushed = originFixture{filepath.Join(dir, "pushed"), filepath.Join(dir, "pushed-origin")}
+	fixtures.start = originFixture{filepath.Join(dir, "start"), filepath.Join(dir, "start-origin")}
+	if err := fixtureGit(dir, "init", "-q", "-b", "main", fixtures.empty); err != nil {
+		return err
+	}
+	if err := buildOriginFixture(fixtures.pushed, nil); err != nil {
+		return err
+	}
+	ignore := map[string]string{".gitignore": "/plans/\n/.claude/worktrees/\n"}
+	if err := buildOriginFixture(fixtures.start, ignore); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(fixtures.start.repo, "plans"), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(fixtures.start.repo, "plans", "12.md"), []byte("# Plan\n"), 0o644)
+}
+
+// buildOriginFixture commits files in a new repository and pushes them to a
+// new bare origin, as addOrigin does.
+func buildOriginFixture(f originFixture, files map[string]string) error {
+	if err := fixtureGit("", "init", "-q", "-b", "main", f.repo); err != nil {
+		return err
+	}
+	if err := fixtureGit("", "init", "-q", "--bare", "-b", "main", f.origin); err != nil {
+		return err
+	}
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(f.repo, name), []byte(data), 0o644); err != nil {
+			return err
+		}
+	}
+	for _, args := range [][]string{
+		{"add", "-A"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "init"},
+		{"remote", "add", "origin", f.origin},
+		{"push", "-q", "origin", "HEAD:refs/heads/main"},
+		{"remote", "set-head", "origin", "main"},
+	} {
+		if err := fixtureGit(f.repo, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func fixtureGit(dir string, args ...string) error {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git %v: %v\n%s", args, err, out)
+	}
+	return nil
+}
+
+// copyFixture copies the fixture src into dst.
+func copyFixture(t *testing.T, src, dst string) {
+	t.Helper()
+	if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// copyOriginFixture copies f's repository into repo and its origin into a new
+// folder, and points the copy at the new origin. It returns the new origin.
+func copyOriginFixture(t *testing.T, f originFixture, repo string) string {
+	t.Helper()
+	copyFixture(t, f.repo, repo)
+	origin := t.TempDir()
+	copyFixture(t, f.origin, origin)
+	// Git writes each backslash in a config value as two.
+	escape := func(path string) string { return strings.ReplaceAll(path, `\`, `\\`) }
+	config := filepath.Join(repo, ".git", "config")
+	text := readFile(t, config)
+	if !strings.Contains(text, escape(f.origin)) {
+		t.Fatalf("%s lacks the fixture's origin %s:\n%s", config, f.origin, text)
+	}
+	writeFile(t, config, strings.Replace(text, escape(f.origin), escape(origin), 1))
+	return origin
+}
 
 // newRepo creates an empty Git repository and makes it the working directory.
 func newRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	mustGit(t, dir, "init", "-q", "-b", "main")
+	copyFixture(t, fixtures.empty, dir)
 	t.Chdir(dir)
 	return dir
 }
