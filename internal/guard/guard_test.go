@@ -1021,6 +1021,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`gh api repos/o/r/issues -f title="Fix the guard" -F body=@body.md`,
 		`gh api repos/o/r/pulls/2/reviews -f event=COMMENT -f "comments[][body]=Body text."`,
 		`gh api repos/o/r/issues --input issue.json`,
+		`gh api repos/o/r/issues/1/comments -if body="Body text."`,
 		`bash -c "gh issue comment 1 --repo o/r -b 'Body text.'"`,
 		`pwsh -Command "gh issue comment 1 --repo o/r -b 'Body text.'"`,
 	} {

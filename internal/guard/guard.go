@@ -1277,6 +1277,12 @@ func apiFlags(args []string, expands []bool) (method string, fields []apiField, 
 	known := func(i int) bool { return expands == nil || !expands[i] }
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if len(a) > 2 && a[0] == '-' && a[1] != '-' {
+			// pflag reads a group of short flags, such as -if, as -i -f.
+			if rest := strings.TrimLeft(a[1:], "i"); rest != "" {
+				a = "-" + rest
+			}
+		}
 		next := func() (string, bool) {
 			if i+1 < len(args) {
 				i++
