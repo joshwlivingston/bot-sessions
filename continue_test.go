@@ -449,18 +449,35 @@ func TestContinueKeepsRestartedPlanSessionWorktree(t *testing.T) {
 }
 
 func TestContinueSkipsWorktreeThatGitCantRead(t *testing.T) {
-	_, _, argvs := continuePlans(t, []int{14}, []int{14})
-	wt := worktreeOf(t, 14)
-	writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(t.TempDir(), "gone")+"\n")
-	code, stdout, stderr := runContinueCode("14")
-	if code != 0 {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
-	}
-	if !strings.HasPrefix(stdout, "#14 stays in planning: git symbolic-ref HEAD in "+wt+": ") {
-		t.Errorf("stdout = %q, want #14 kept in planning", stdout)
-	}
-	if len(*argvs) != 0 {
-		t.Errorf("continue opened tabs: %q", *argvs)
+	for name, tc := range map[string]struct {
+		damage func(wt string)
+		want   string
+	}{
+		"broken .git file": {func(wt string) {
+			writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(t.TempDir(), "gone")+"\n")
+		}, ": git symbolic-ref HEAD in "},
+		"missing .git file": {func(wt string) {
+			if err := os.Remove(filepath.Join(wt, ".git")); err != nil {
+				t.Fatal(err)
+			}
+		}, " lacks a readable .git entry: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, argvs := continuePlans(t, []int{14}, []int{14})
+			wt := worktreeOf(t, 14)
+			tc.damage(wt)
+			code, stdout, stderr := runContinueCode("14")
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			hint := "; run bot-sessions end 14, then bot-sessions start 14\nno plan session is ready to continue\n"
+			if !strings.HasPrefix(stdout, "#14 stays in planning") || !strings.Contains(stdout, tc.want) || !strings.HasSuffix(stdout, hint) {
+				t.Errorf("stdout = %q, want #14 kept in planning with %q and the hint %q", stdout, tc.want, hint)
+			}
+			if len(*argvs) != 0 {
+				t.Errorf("continue opened tabs: %q", *argvs)
+			}
+		})
 	}
 }
 
