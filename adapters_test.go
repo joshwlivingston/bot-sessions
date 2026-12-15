@@ -32,6 +32,7 @@ var adapters = map[string]string{
 var adapterAllowlist = map[string]string{
 	"session.go:sessionCommand":      "sends claude.Program to claude.Command first",
 	"interrupt_windows.go:interrupt": "runs bot-sessions itself",
+	"session.go:runNext":             "runs bot-sessions itself",
 }
 
 // TestAdapters fails when code outside an adapter starts git, gh, claude,
