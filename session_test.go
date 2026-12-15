@@ -257,7 +257,7 @@ func TestSessionFreshFailureNamesTheRecovery(t *testing.T) {
 	var stdout, stderr strings.Builder
 	missing := strings.Repeat("1", 40)
 	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", missing, "--", os.Args[0]}
-	if code := run(argv, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; run bot-sessions start --mode plan 14\n") {
+	if code := run(argv, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; run bot-sessions -C "+shellQuote(root)+" start --mode plan 14\n") {
 		t.Errorf("exit code = %d, stderr = %q, want the command that starts #14 again", code, stderr.String())
 	}
 	if _, err := os.Stat(filepath.Join(root, "plans", "14.md")); !os.IsNotExist(err) {

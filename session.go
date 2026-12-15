@@ -191,6 +191,9 @@ func startOver(root string, n int, mode, worktree, base string) error {
 			return err
 		}
 	}
+	// The tab has no -C, and the maintainer may run the command elsewhere.
+	again := "bot-sessions -C " + shellQuote(root) + " start --mode plan " + strconv.Itoa(n)
+	removeAgain := fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(worktree), again)
 	// On Windows, git worktree remove deletes the files of a worktree that
 	// another program works in, and then fails on the folder.
 	if others := otherProcesses(sessionRecord{Worktree: worktree}); len(others) > 0 {
@@ -198,11 +201,10 @@ func startOver(root string, n int, mode, worktree, base string) error {
 		for i, p := range others {
 			names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
 		}
-		return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run %s", worktree, strings.Join(names, ", "), selfCommand("restart", "--mode", "plan", "--fresh", strconv.Itoa(n)))
+		return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run %s", worktree, strings.Join(names, ", "), removeAgain)
 	}
-	again := selfCommand("start", "--mode", "plan", strconv.Itoa(n))
 	if out, err := git.Command(context.Background(), root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
-		return fmt.Errorf("git worktree remove %s: %v: %s; remove the folder, then run %s", worktree, err, strings.TrimSpace(string(out)), again)
+		return fmt.Errorf("git worktree remove %s: %v: %s; run %s", worktree, err, strings.TrimSpace(string(out)), removeAgain)
 	}
 	if err := addWorktree(root, session{issue: n, mode: mode, dir: worktree}, base); err != nil {
 		return fmt.Errorf("%v; run %s", err, again)
