@@ -20,7 +20,7 @@ N is the issue's number on GitHub.
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
     - If `plans/N.md` already exists, compare it with #N as it is now, and revise it.
-    - A plan session that `restart` opened has a reason in its first prompt. It revises `plans/N.md` for that reason, in `plans/N.draft.md`.
+    - A plan session that `restart` opened has a reason in its first prompt. It revises `plans/N.md` for that reason, in `plans/N.draft.md`. After `restart --fresh`, `plans/N.md` is gone, and the session writes a new plan.
     - If [Choosing the next issue](#checklists) would skip #N, name the dependency. If the dependency isn't recorded as a blocker, show the blocker to add and wait for [approval](#who-does-what). Then stop.
     - If an answer would change the plan, ask and wait.
     - Show the whole plan in chat as formatted markdown. Don't use the tool's plan mode.

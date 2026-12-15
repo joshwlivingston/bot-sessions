@@ -61,7 +61,7 @@ bot-sessions merge N
 ```sh
 bot-sessions restart --mode plan N --reason "The plan misses the Windows case."
 ```
-A session runs this command itself after you approve it, and `--fresh` starts over from `origin/main`.
+A session runs this command itself after you approve it, and `--fresh` starts over from the default branch.
 
 ## Clean up
 ```sh
