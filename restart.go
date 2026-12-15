@@ -106,6 +106,10 @@ func restart(issues []int, mode, reason string, fresh bool, stdout io.Writer) er
 			return errors.Join(append(errs, err)...)
 		}
 	}
+	self, err := selfPath()
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
 	repo := filepath.Base(root)
 	var sessions []session
 	for _, r := range targets {
@@ -151,11 +155,9 @@ func restart(issues []int, mode, reason string, fresh bool, stdout io.Writer) er
 		own = sessions[i : i+1]
 		sessions = slices.Delete(slices.Clone(sessions), i, i+1)
 	}
-	self, err := selfPath()
-	if err == nil && len(sessions) > 0 {
-		err = launch(root, self, "", sessions, stdout)
+	if len(sessions) > 0 {
+		errs = append(errs, launch(root, self, "", sessions, stdout))
 	}
-	errs = append(errs, err)
 	if len(own) == 0 {
 		return errors.Join(errs...)
 	}
