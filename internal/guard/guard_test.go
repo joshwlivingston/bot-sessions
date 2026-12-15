@@ -607,7 +607,7 @@ func TestGuardBodyFileSource(t *testing.T) {
 		{"Add-Content after Set-Content", "PowerShell", "Set-Content body.md -Value 'a'; Add-Content body.md -Value 'Costs $5.'; gh issue create -t T -F body.md", "Body (from body.md):\na\nCosts $5."},
 		{"Out-File -Append after Set-Content", "PowerShell", "Set-Content body.md -Value 'a'; Out-File body.md -Append -InputObject 'Costs $5.'; gh issue create -t T -F body.md", "Body (from body.md):\na\nCosts $5."},
 		{"Add-Content after Set-Content -NoNewline", "PowerShell", "Set-Content body.md -Value 'Costs' -NoNewline; Add-Content body.md -Value ' $5.'; gh issue create -t T -F body.md", "Body (from body.md):\nCosts $5."},
-		{"Add-Content alone","PowerShell", "Add-Content body.md -Value 'Costs $5.'; gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"Add-Content alone", "PowerShell", "Add-Content body.md -Value 'Costs $5.'; gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"Add-Content variable after Set-Content", "PowerShell", "Set-Content body.md -Value 'a'; Add-Content body.md -Value $x; gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"cd in a subshell", "Bash", "(cd sub && ls); gh issue create -t T -F body.md", "Body (from body.md):\nold body"},
 		{"cd", "Bash", "cd sub && gh issue create -t T -F body.md", "Body (from body.md):\nsub body"},
