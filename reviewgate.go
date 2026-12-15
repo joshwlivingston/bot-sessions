@@ -279,7 +279,7 @@ func branchGateReason(jobs []roborev.Job, skipped map[int]bool, head string, dir
 }
 
 func branchGateLine(jobs []roborev.Job, skipped map[int]bool, head string, dirty bool, restartCmd string) string {
-	restart := fmt.Sprintf("show `%s` in a fenced code block and run it.", restartCmd)
+	restart := fmt.Sprintf("show `%s` in a fenced code block and run it. If `bot-sessions restart` fails, ask the maintainer with a question tool that keeps the turn going, such as `AskUserQuestion`.", restartCmd)
 	if dirty {
 		if restartCmd != "" {
 			return "The worktree has uncommitted changes. Commit each fix, and after each commit review is closed, " + restart
@@ -298,7 +298,7 @@ func branchGateLine(jobs []roborev.Job, skipped map[int]bool, head string, dirty
 	}
 	switch {
 	case newest == nil && restartCmd != "":
-		return fmt.Sprintf("HEAD %s lacks a branch review, and this session already reviewed the branch. After each commit review is closed, %s A new review session reviews the branch.", short, restart)
+		return fmt.Sprintf("HEAD %s lacks a branch review, and this session already reviewed the branch. A new review session reviews the branch. After each commit review is closed, %s", short, restart)
 	case newest == nil:
 		return fmt.Sprintf("HEAD %s lacks a branch review. Run `bot-sessions review-branch`, then `roborev wait --job <id>`, and handle the review as \"Branch review\" in the rules describes."+askOnFailure, short)
 	case newest.Status == "done", newest.Status == "failed" && skipped[newest.ID]:

@@ -261,8 +261,8 @@ func TestBranchGateReason(t *testing.T) {
 		{"running review", []roborev.Job{{ID: 6, Status: "running", GitRef: ref}}, false, "Branch review job 6 of HEAD abcdef0 is running.", ""},
 		{"review with another status", []roborev.Job{{ID: 7, Status: "skipped", GitRef: ref}}, false, "Branch review job 7 of HEAD abcdef0 ended with status skipped.", ""},
 		{"uncommitted changes", []roborev.Job{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, true, "The worktree has uncommitted changes.", ""},
-		{"no review after a fix", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: "branch-review:0123"}}, false, "HEAD abcdef0 lacks a branch review, and this session already reviewed the branch. After each commit review is closed, show `RESTART` in a fenced code block and run it.", "RESTART"},
-		{"uncommitted fix", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: "branch-review:0123"}}, true, "The worktree has uncommitted changes. Commit each fix, and after each commit review is closed, show `RESTART` in a fenced code block and run it.", "RESTART"},
+		{"no review after a fix", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: "branch-review:0123"}}, false, "HEAD abcdef0 lacks a branch review, and this session already reviewed the branch. A new review session reviews the branch. After each commit review is closed, show `RESTART` in a fenced code block and run it. If `bot-sessions restart` fails, ask the maintainer", "RESTART"},
+		{"uncommitted fix", []roborev.Job{{ID: 2, Status: "done", Closed: true, GitRef: "branch-review:0123"}}, true, "The worktree has uncommitted changes. Commit each fix, and after each commit review is closed, show `RESTART` in a fenced code block and run it. If `bot-sessions restart` fails, ask the maintainer", "RESTART"},
 		{"closed review of HEAD after a fix", []roborev.Job{{ID: 3, Status: "done", Closed: true, GitRef: ref}}, false, "", "RESTART"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
