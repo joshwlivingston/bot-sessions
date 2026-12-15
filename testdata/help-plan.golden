@@ -1,6 +1,6 @@
 open a plan session for each issue, or for the issues a pull request closes
 
-Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes. A range FIRST:LAST, such as 395:400, names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts.
+Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes. A range FIRST:LAST, such as 395:400, names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts, when stdin is a terminal.
 
 Usage:
   bot-sessions plan N...

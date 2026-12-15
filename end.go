@@ -34,7 +34,7 @@ const endUsage = "usage: " + endSynopsis + "\n" + numbersHelp
 const numbersHelp = "Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes. " + rangeHelp
 
 // rangeHelp explains the range that each command accepts in place of N.
-const rangeHelp = "A range FIRST:LAST, such as 395:400, names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts."
+const rangeHelp = "A range FIRST:LAST, such as 395:400, names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts, when stdin is a terminal."
 
 // runEnd closes sessions on request. Claude Code records nothing when a
 // session is archived, so after an archive you run end.
