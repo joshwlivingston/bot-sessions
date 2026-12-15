@@ -221,7 +221,8 @@ func watchHandOff(rec sessionRecord, exited <-chan struct{}, stderr io.Writer) {
 func takeNext(worktree string) ([]string, error) {
 	var next []string
 	_, err := updateRecord(worktree, func(r *sessionRecord) {
-		if !r.HandOff || len(r.Next) == 0 || r.closing() {
+		// updateRecord also matches a record of an enclosing folder.
+		if !samePath(r.Worktree, worktree) || !r.HandOff || len(r.Next) == 0 || r.closing() {
 			return
 		}
 		next = r.Next
