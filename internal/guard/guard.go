@@ -558,7 +558,7 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 		if v, ok := named[valueParam]; ok {
 			// The +1 skips the command name in c.words.
 			w = writtenFile{v.value + end, !c.expands[v.word+1]}
-		} else if c.hasStdin {
+		} else if c.hasStdin && !appending {
 			w = g.stdinText(c)
 		}
 		for _, p := range paths {
