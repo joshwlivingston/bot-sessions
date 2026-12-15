@@ -139,6 +139,18 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	if err := claim(rec); err != nil {
 		return err
 	}
+	// A wrapper that fails before Claude Code starts waits for Enter, and
+	// its claim would block the next wrapper in the worktree until then.
+	started := false
+	defer func() {
+		if !started {
+			updateRecord(worktree, func(r *sessionRecord) {
+				if samePath(r.Worktree, worktree) && r.WrapperPID == rec.WrapperPID {
+					r.WrapperPID = 0
+				}
+			})
+		}
+	}()
 
 	// Ctrl+C belongs to Claude Code. Notify, unlike Ignore, leaves the
 	// child's handling as it is.
@@ -159,6 +171,7 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	started = true
 	// The file stays until Claude Code starts, so a failed start keeps the
 	// message.
 	if opts.promptFile != "" {

@@ -343,6 +343,21 @@ func TestSessionRefusesWhenAnotherWrapperRuns(t *testing.T) {
 	}
 }
 
+func TestSessionReleasesClaimWhenClaudeFailsToStart(t *testing.T) {
+	wt := startedSession(t)
+	setStdin(t, "\n")
+	t.Chdir(wt)
+	var stdout, stderr strings.Builder
+	missing := filepath.Join(t.TempDir(), "missing-claude")
+	argv := []string{"session", "--issue", "14", "--mode", "plan", "--", missing}
+	if code := run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "missing-claude") {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and the start error", code, stderr.String())
+	}
+	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].ClaudePID != 0 {
+		t.Errorf("records = %+v, %v, want the record without a wrapper", records, err)
+	}
+}
+
 func TestSessionReplacesStoppedWrapperRecord(t *testing.T) {
 	wt := startedSession(t)
 	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
