@@ -39,7 +39,7 @@ func runBuild(all bool, args []string, stdout, stderr io.Writer) int {
 	if !preflight("build", stderr) {
 		return 1
 	}
-	if err := build(issues, all, stdout); err != nil {
+	if err := build(issues, all, true, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions build: %v\n", err)
 		return 1
 	}
@@ -47,8 +47,9 @@ func runBuild(all bool, args []string, stdout, stderr io.Writer) int {
 }
 
 // build approves the plan of each issue's plan session, or of every plan
-// session with all, and opens the build sessions.
-func build(issues []int, all bool, stdout io.Writer) error {
+// session with all, and opens the build sessions. With ask false, it skips
+// the opt-in question.
+func build(issues []int, all, ask bool, stdout io.Writer) error {
 	missing, err := approve(issues, all, false, stdout)
 	if err != nil {
 		return err
@@ -58,5 +59,5 @@ func build(issues []int, all bool, stdout io.Writer) error {
 	if !all && len(issues) == 0 {
 		return nil
 	}
-	return continueSessions(issues, all, nil, stdout)
+	return continueSessions(issues, all, ask, nil, stdout)
 }

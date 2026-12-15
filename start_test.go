@@ -442,7 +442,8 @@ func setStartAll(t *testing.T, dir string) {
 	addRecord(t, sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, "draft-1"), Ready: true, FiledIssues: []int{41}})
 }
 
-const startAllList = "bot-sessions plan 12\nbot-sessions merge 14\nbot-sessions review 16\nbot-sessions end 20\nbot-sessions plan 41\n"
+const startAllList = "#18 is blocked by #12\n#22's build session is still in progress\n" +
+	"bot-sessions plan 12\nbot-sessions merge 14\nbot-sessions review 16\nbot-sessions end 20\nbot-sessions plan 41\n"
 
 func TestStartAll(t *testing.T) {
 	tests := []struct {
@@ -487,11 +488,38 @@ func TestStartAllWithoutSteps(t *testing.T) {
 	setStages(t, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12, blockedBy(refIn("o/other", 1, "OPEN")))})
 	ran := recordCommands(t)
 	code, stdout, stderr := runStartCode("--all")
-	if want := "no issue has a next step\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "#12 is blocked by o/other#1\nno issue has a next step\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 	if len(*ran) != 0 {
 		t.Errorf("commands = %q, want none", *ran)
+	}
+}
+
+func TestStartAllYesSkipsOptInQuestion(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("12"); code != 0 {
+		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	*argvs = nil
+	pid, _ := startHelper(t, "sleep")
+	setWrapper(t, worktreeOf(t, 12), pid, time.Now())
+	setStages(t, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
+	askOptIn = offerOptIn
+	setStdin(t, "")
+	code, stdout, stderr := runStartCode("--yes", "--all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if strings.Contains(stdout, optInQuestion) {
+		t.Errorf("stdout = %q, want no question", stdout)
+	}
+	if settings, declined := optInState(t, dir); settings || declined {
+		t.Errorf("settings written = %v, declined = %v, want false, false", settings, declined)
+	}
+	if got, want := prompts(*argvs), "build 12, plan 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }
 

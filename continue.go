@@ -71,7 +71,7 @@ func runContinue(all bool, args []string, stdout, stderr io.Writer) int {
 	}
 	err := lookupErr
 	if all || len(issues) > 0 || lookupErr == nil {
-		err = continueSessions(issues, all, lookupErr, stdout)
+		err = continueSessions(issues, all, true, lookupErr, stdout)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
@@ -113,9 +113,9 @@ func resolveRecorded(numbers []int, stdout io.Writer) (issues []int, lookupErr, 
 // continueSessions opens a build session for each recorded plan session
 // whose plan file is saved and current, among the named issues or, with all,
 // among every recorded plan session. A plan session that another process is
-// closing stays as it is. earlier is an error from before continue, which it
-// reports with its own.
-func continueSessions(issues []int, all bool, earlier error, stdout io.Writer) error {
+// closing stays as it is. With ask false, it skips the opt-in question.
+// earlier is an error from before continue, which it reports with its own.
+func continueSessions(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
 	ready, onBranch, err := readyToContinue(issues, all, stdout)
 	if err != nil {
 		return errors.Join(earlier, err)
@@ -126,7 +126,7 @@ func continueSessions(issues []int, all bool, earlier error, stdout io.Writer) e
 	}
 	errs := []error{earlier}
 	if len(ready) > 0 {
-		errs = append(errs, openBuildSessions(ready, stdout))
+		errs = append(errs, openBuildSessions(ready, ask, stdout))
 	}
 	// A plan session on a branch came from restart, and its worktree holds
 	// the build work. openBuildSessions would remove that worktree. restart keeps it,
@@ -248,8 +248,8 @@ func planCurrent(root string, issues []int, stdout io.Writer) (planned, current 
 // openBuildSessions opens a build session for each issue, whose plan is
 // saved and current, and closes the issue's plan session in the same
 // worktree. Every check runs before a plan session closes, so a failure
-// leaves it running.
-func openBuildSessions(issues []int, stdout io.Writer) error {
+// leaves it running. With ask false, it skips the opt-in question.
+func openBuildSessions(issues []int, ask bool, stdout io.Writer) error {
 	root, err := startRoot()
 	if err != nil {
 		return err
@@ -273,7 +273,7 @@ func openBuildSessions(issues []int, stdout io.Writer) error {
 	if err := checkOutside(plans); err != nil {
 		return err
 	}
-	return openNew(root, sessions, true, func() error { return closePlanSessions(root, plans, stdout) }, stdout)
+	return openNew(root, sessions, ask, func() error { return closePlanSessions(root, plans, stdout) }, stdout)
 }
 
 // hasBranch reports whether worktree has a branch checked out. start

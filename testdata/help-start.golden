@@ -15,7 +15,7 @@ A session is ready as bot-sessions wait -h describes. For a draft session's labe
 
 With --mode, start runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, start runs bot-sessions restart --mode STAGE N instead.
 
-With --all, start finds the next step for every open issue, every issue with a recorded session and every ready draft session. It lists each command, then asks once before it runs them.
+With --all, start finds the next step for every open issue, every issue with a recorded session and every ready draft session. It prints the line for each issue without a command, lists each command, then asks once before it runs them.
 
 start prints each command before it runs it. With --dry-run, start prints the commands and runs none of them.
 

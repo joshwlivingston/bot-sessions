@@ -56,7 +56,7 @@ A session is ready as bot-sessions wait -h describes. For a draft session's labe
 
 With --mode, start runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, start runs bot-sessions restart --mode STAGE N instead.
 
-With --all, start finds the next step for every open issue, every issue with a recorded session and every ready draft session. It lists each command, then asks once before it runs them.
+With --all, start finds the next step for every open issue, every issue with a recorded session and every ready draft session. It prints the line for each issue without a command, lists each command, then asks once before it runs them.
 
 start prints each command before it runs it. With --dry-run, start prints the commands and runs none of them.`
 
@@ -245,7 +245,15 @@ func startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 			}
 		}
 	}
-	steps = slices.DeleteFunc(steps, func(s step) bool { return s.args == nil })
+	var commands []step
+	for _, s := range steps {
+		if s.note != "" {
+			fmt.Fprintln(stdout, s.note)
+		} else {
+			commands = append(commands, s)
+		}
+	}
+	steps = commands
 	if len(steps) == 0 {
 		fmt.Fprintln(stdout, "no issue has a next step")
 		return 0
@@ -402,8 +410,8 @@ func loadStageFacts(root string, numbers []int, records []sessionRecord, work *g
 // errReported is a command's failure that the command already printed.
 var errReported = errors.New("the command failed")
 
-// runCommand runs one command that start prints. With ask false, plan skips
-// the opt-in question. Tests replace it.
+// runCommand runs one command that start prints. With ask false, plan and
+// build skip the opt-in question. Tests replace it.
 var runCommand func(args []string, ask bool, stdout, stderr io.Writer) error
 
 func init() {
@@ -431,7 +439,7 @@ func runStartCommand(args []string, ask bool, stdout, stderr io.Writer) error {
 	case "plan":
 		return planSessions(numbers, ask, stdout)
 	case "build":
-		return build(numbers, false, stdout)
+		return build(numbers, false, ask, stdout)
 	case "review":
 		return review(numbers[0], stdout)
 	case "merge":
@@ -448,7 +456,7 @@ func runStartCommand(args []string, ask bool, stdout, stderr io.Writer) error {
 }
 
 // runSteps prints each step and runs its command, unless dryRun is set.
-// With ask false, plan skips the opt-in question. A failed command doesn't
+// With ask false, plan and build skip the opt-in question. A failed command doesn't
 // stop the steps that follow, and makes the exit code 1.
 func runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer) int {
 	code := 0
