@@ -16,7 +16,7 @@ N is the issue's number on GitHub.
     - Run the [Before presenting an issue](#checklists) checklist for each issue.
     - After the last answer, save each body in a file outside the repository. File each blocker and each parent before the issues that depend on it, with one `bot-sessions issue create` per issue. Pass the numbers that earlier commands printed with `--blocked-by` and `--parent`.
     - Show each issue's draft as [Who does what](#who-does-what) describes, and run its `bot-sessions issue create` without waiting for a reply.
-    - The session ends after it files the last issue in its set. End with one command for each new issue that [Choosing the next issue](#checklists) would pick. The command plans the issue, such as `cd C:\projects\app && bot-sessions start 126`, with the main worktree's full path, as the plan step defines it. Don't plan or start the issues.
+    - The session ends after it files the last issue in its set. End with one command for each new issue that [Choosing the next issue](#checklists) would pick. The command plans the issue, such as `bot-sessions -C C:\projects\app plan 126`, with the main worktree's full path, as the plan step defines it. Don't plan or start the issues.
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
     - If `plans/N.md` already exists, compare it with #N as it is now, and revise it.
@@ -46,7 +46,7 @@ N is the issue's number on GitHub.
 2. Commit each logical unit as you go. Reference the issue.
 3. roborev reviews each commit. Handle each review when it finishes (`roborev show --job <id>`). Fix findings in a new commit. Then run `roborev comment` and `roborev close`.
     - After the first commit, start one background monitor. It polls `roborev list` every 15 seconds and prints a line for each finished review. Handle each one when it arrives. Run one monitor only. Restart it when it expires, until the last review is closed.
-    - While a review is running or unhandled, keep the turn going. Wait with `roborev wait --job <id>` and handle the result. Send the maintainer one message, after the last review on the branch is closed. The rule covers every message, including a hand-over, a summary, a status line, and a request to push, tag or run a command. A question about an open finding or a denied prompt is exempt. Ask it with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. In a build session that `bot-sessions start` opened, a Stop hook enforces the rule.
+    - While a review is running or unhandled, keep the turn going. Wait with `roborev wait --job <id>` and handle the result. Send the maintainer one message, after the last review on the branch is closed. The rule covers every message, including a hand-over, a summary, a status line, and a request to push, tag or run a command. A question about an open finding or a denied prompt is exempt. Ask it with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. In a build session that bot-sessions opened, a Stop hook enforces the rule.
     - Before ending with `bot-sessions review N`, run `roborev list --open`. Resolve or close everything on the branch.
     - A finding is only a suggestion. Fix real bugs, missing behavior tests and misleading user-facing output. Decline the rest with a one-line reason, especially fixes that:
         - test implementation details, such as internal flags or mocked helpers,
@@ -54,7 +54,7 @@ N is the issue's number on GitHub.
         - add cases for inputs that users never write,
         - harden one function for the third time.
     - If unsure, ask the maintainer. Don't add code.
-4. After the last review is closed, end with the command that reviews the branch, such as `cd C:\projects\app && bot-sessions review 60`, with the main worktree's full path. The review session pushes and opens the PR.
+4. After the last review is closed, end with the command that reviews the branch, such as `bot-sessions -C C:\projects\app review 60`, with the main worktree's full path. The review session pushes and opens the PR.
 5. Review with roborev and by hand. Squash-merge the PR. The issue closes itself.
 
 The branch types are `feat`, `fix`, `docs`, `refactor`, `perf`, `style`, `test`, `ci` and `chore`. Labels match the types, except that `fix` uses the `bug` label.
