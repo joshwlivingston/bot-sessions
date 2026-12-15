@@ -15,14 +15,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newReviewCmd() *cobra.Command {
+func newReviewCmd(e *env) *cobra.Command {
 	const summary = "open a review session that checks an issue's branch against the issue"
 	return &cobra.Command{
 		Use:         strings.TrimPrefix(reviewSynopsis, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\n" + reviewNumbersHelp + " " + reviewInsideHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
-		RunE:        runE(runReview),
+		RunE:        runE(e.runReview),
 	}
 }
 
@@ -53,8 +53,8 @@ var pushRepository = func(root string) (remote, repo string, err error) {
 	return remote, repo, err
 }
 
-func runReview(args []string, stdout, stderr io.Writer) int {
-	numbers, code, ok := parseNumberArgs("review", reviewUsage, args, stdout, stderr)
+func (e *env) runReview(args []string, stdout, stderr io.Writer) int {
+	numbers, code, ok := e.parseNumberArgs("review", reviewUsage, args, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -62,18 +62,18 @@ func runReview(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions review: name one issue or pull request number\n%s\n", reviewUsage)
 		return 2
 	}
-	if !preflight("review", stderr) {
+	if !e.preflight("review", stderr) {
 		return 1
 	}
-	if err := review(numbers[0], stdout); err != nil {
+	if err := e.review(numbers[0], stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func review(n int, stdout io.Writer) error {
-	root, err := startRoot()
+func (e *env) review(n int, stdout io.Writer) error {
+	root, err := e.startRoot()
 	if err != nil {
 		return err
 	}
@@ -90,7 +90,7 @@ func review(n int, stdout io.Writer) error {
 		}
 	}
 	if _, err := os.Lstat(dir); err == nil {
-		handedOff, err := prepareWorktree(root, issue, pr, head, dir, stdout)
+		handedOff, err := e.prepareWorktree(root, issue, pr, head, dir, stdout)
 		if handedOff || err != nil {
 			return err
 		}
@@ -106,7 +106,7 @@ func review(n int, stdout io.Writer) error {
 	num := fmt.Sprint(issue)
 	name := fmt.Sprintf("%s/%s (review)", filepath.Base(root), num)
 	s := session{issue: issue, mode: "review", name: name, prompt: "review " + num, dir: dir, existing: true}
-	return launch(root, self, "", []session{s}, stdout)
+	return e.launch(root, self, "", []session{s}, stdout)
 }
 
 // reviewTarget resolves n to the session's issue, the first one that n
@@ -144,14 +144,14 @@ func reviewTarget(root, remote string, n int, stdout io.Writer) (issue, pr int, 
 // hands over a running build session there, and drops the record of a
 // session that ended. handedOff is true when review runs inside a ready
 // session, whose tab runs review again after the session's turn ends.
-func prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdout io.Writer) (handedOff bool, err error) {
+func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdout io.Writer) (handedOff bool, err error) {
 	// Git in an unlisted folder acts on the main checkout.
 	registered, err := worktreeRegistered(root, dir)
 	if err != nil {
 		return false, err
 	}
 	if !registered {
-		return false, fmt.Errorf("%s exists, but git doesn't list it as a worktree; remove it or run %s", dir, selfCommand("prune"))
+		return false, fmt.Errorf("%s exists, but git doesn't list it as a worktree; remove it or run %s", dir, e.selfCommand("prune"))
 	}
 	branch, err := git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
@@ -160,10 +160,10 @@ func prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdou
 	if pr != 0 && branch != head.Branch {
 		return false, fmt.Errorf("%s is on %s, but PR #%d's branch is %s", dir, branch, pr, head.Branch)
 	}
-	if ok, err := handOff(stdout); ok || err != nil {
+	if ok, err := e.handOff(stdout); ok || err != nil {
 		return ok, err
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		return false, err
 	}
@@ -173,17 +173,17 @@ func prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdou
 		}
 		switch {
 		case !sessionRunning(r):
-			if err := dropRecord(r.Worktree); err != nil {
+			if err := e.dropRecord(r.Worktree); err != nil {
 				return false, err
 			}
 		case r.Mode != "build":
 			return false, fmt.Errorf("#%d has a running %s session in %s; end it first", issue, r.Mode, dir)
 		default:
-			if err := checkOutsideSession(r, "review", fmt.Sprintf("reviewing #%d ends the build session there", issue)); err != nil {
+			if err := e.checkOutsideSession(r, "review", fmt.Sprintf("reviewing #%d ends the build session there", issue)); err != nil {
 				return false, err
 			}
 			fmt.Fprintf(stdout, "ending the build session for #%d and keeping %s\n", issue, dir)
-			if err := handOver(r); err != nil {
+			if err := e.handOver(r); err != nil {
 				return false, err
 			}
 		}
@@ -194,19 +194,13 @@ func prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdou
 // checkOutsideSession refuses to end a session that the named command runs
 // inside, because ending the session would end the command too. reason
 // completes the message.
-func checkOutsideSession(r sessionRecord, command, reason string) error {
-	wd := callerDir
+func (e *env) checkOutsideSession(r sessionRecord, command, reason string) error {
+	wd := e.callerDir
 	if wd == "" {
-		var err error
-		if wd, err = os.Getwd(); err != nil {
-			return err
-		}
+		wd = e.dir
 	}
 	if within(r.Worktree, wd) {
-		hint, err := selfCommandElsewhere(command)
-		if err != nil {
-			return err
-		}
+		hint := e.selfCommandElsewhere(command)
 		return fmt.Errorf("run %s outside %s, because %s", hint, r.Worktree, reason)
 	}
 	return nil

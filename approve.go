@@ -15,7 +15,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newApproveCmd() *cobra.Command {
+func newApproveCmd(e *env) *cobra.Command {
 	var all bool
 	const summary = "approve the plan that each named issue's plan session showed last, or every plan session's plan with --all"
 	cmd := &cobra.Command{
@@ -24,7 +24,7 @@ func newApproveCmd() *cobra.Command {
 		Long:        summary + "\n\n" + approveHelp,
 		Annotations: toolsAnnotation("git"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return runApprove(all, args, stdout, stderr)
+			return e.runApprove(all, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "approve every recorded plan session's plan")
@@ -37,15 +37,15 @@ const approveHelp = "Each N is an issue number. " + rangeHelp + " A plan session
 
 const approveUsage = "usage: " + approveSynopsis
 
-func runApprove(all bool, args []string, stdout, stderr io.Writer) int {
-	issues, code, ok := parseIssueArgs("approve", all, args, approveUsage, stdout, stderr)
+func (e *env) runApprove(all bool, args []string, stdout, stderr io.Writer) int {
+	issues, code, ok := e.parseIssueArgs("approve", all, args, approveUsage, stdout, stderr)
 	if !ok {
 		return code
 	}
-	if !preflight("approve", stderr) {
+	if !e.preflight("approve", stderr) {
 		return 1
 	}
-	if _, err := approve(issues, all, true, stdout); err != nil {
+	if _, err := e.approve(issues, all, true, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions approve: %v\n", err)
 		return 1
 	}
@@ -55,7 +55,7 @@ func runApprove(all bool, args []string, stdout, stderr io.Writer) int {
 // parseIssueArgs reads issue numbers for the named command. When ok is
 // false, the command returns code. parseIssueArgs reports each error on
 // stderr.
-func parseIssueArgs(name string, all bool, args []string, usage string, stdout, stderr io.Writer) (issues []int, code int, ok bool) {
+func (e *env) parseIssueArgs(name string, all bool, args []string, usage string, stdout, stderr io.Writer) (issues []int, code int, ok bool) {
 	if all && len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions %s: --all can't be used with numbers\n%s\n", name, usage)
 		return nil, 2, false
@@ -64,7 +64,7 @@ func parseIssueArgs(name string, all bool, args []string, usage string, stdout, 
 		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue number, or use --all\n%s\n", name, usage)
 		return nil, 2, false
 	}
-	args, code, ok = expandRanges(name, usage, "issue", args, rangeIssues, stdout, stderr)
+	args, code, ok = e.expandRanges(name, usage, "issue", args, rangeIssues, stdout, stderr)
 	if !ok {
 		return nil, code, false
 	}
@@ -85,12 +85,12 @@ func parseIssueArgs(name string, all bool, args []string, usage string, stdout, 
 // issues or, with all, among every recorded plan session. With hint, each
 // approval names the command that continues the issue. approve returns the
 // named issues that lack a recorded plan session.
-func approve(issues []int, all, hint bool, stdout io.Writer) (missing []int, err error) {
-	root, err := startRoot()
+func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing []int, err error) {
+	root, err := e.startRoot()
 	if err != nil {
 		return nil, err
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +119,7 @@ func approve(issues []int, all, hint bool, stdout io.Writer) (missing []int, err
 			_, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
 			switch {
 			case err == nil && hint:
-				fmt.Fprintf(stdout, "#%d's plan is already saved in %s; next: %s\n", n, planFile(n), selfCommand("continue", strconv.Itoa(n)))
+				fmt.Fprintf(stdout, "#%d's plan is already saved in %s; next: %s\n", n, planFile(n), e.selfCommand("continue", strconv.Itoa(n)))
 			case err == nil:
 				fmt.Fprintf(stdout, "#%d's plan is already saved in %s\n", n, planFile(n))
 			case errors.Is(err, fs.ErrNotExist):
@@ -136,7 +136,7 @@ func approve(issues []int, all, hint bool, stdout io.Writer) (missing []int, err
 			return missing, err
 		}
 		if hint {
-			fmt.Fprintf(stdout, "approved #%d; next: %s\n", n, selfCommand("continue", strconv.Itoa(n)))
+			fmt.Fprintf(stdout, "approved #%d; next: %s\n", n, e.selfCommand("continue", strconv.Itoa(n)))
 		} else {
 			fmt.Fprintf(stdout, "approved #%d\n", n)
 		}
@@ -148,7 +148,7 @@ func approve(issues []int, all, hint bool, stdout io.Writer) (missing []int, err
 // approve recorded the draft's current hash. The plan file takes the
 // approval's time, so an issue that changed after approval goes back to
 // planning. A draft that changed after approval stays as it is.
-func saveApproved(root string, n int, stdout io.Writer) error {
+func (e *env) saveApproved(root string, n int, stdout io.Writer) error {
 	path := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
 	approval := path(approvalFile(n))
 	data, err := os.ReadFile(approval)
@@ -176,7 +176,7 @@ func saveApproved(root string, n int, stdout io.Writer) error {
 		return err
 	}
 	if current != approved {
-		fmt.Fprintf(stdout, "#%d's plan changed after approval; run %s again\n", n, selfCommand("approve", strconv.Itoa(n)))
+		fmt.Fprintf(stdout, "#%d's plan changed after approval; run %s again\n", n, e.selfCommand("approve", strconv.Itoa(n)))
 		return nil
 	}
 	plan := path(planFile(n))

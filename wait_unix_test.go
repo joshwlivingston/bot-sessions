@@ -9,10 +9,11 @@ import (
 )
 
 func TestWaitStopsOnInterrupt(t *testing.T) {
-	waitRecords(t, sessionRecord{Issue: 75, Mode: "plan"})
+	e := testEnv(t, t.TempDir())
+	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"})
 	go func() {
 		time.Sleep(100 * time.Millisecond)
 		syscall.Kill(syscall.Getpid(), syscall.SIGINT)
 	}()
-	checkWait(t, []string{"75", "--timeout", "10s"}, 1, "", "bot-sessions wait: interrupted\n")
+	checkWait(t, e, []string{"75", "--timeout", "10s"}, 1, "", "bot-sessions wait: interrupted\n")
 }

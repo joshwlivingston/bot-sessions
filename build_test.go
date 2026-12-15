@@ -12,19 +12,19 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
-func runBuildCode(args ...string) (int, string, string) {
+func runBuildCode(e *env, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"build"}, args...), &stdout, &stderr)
+	code := e.run(append([]string{"build"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 func TestBuild(t *testing.T) {
-	dir, _, argvs := continuePlans(t, []int{14, 16}, nil)
+	e, dir, _, argvs := continuePlans(t, []int{14, 16}, nil)
 	drafts := map[string]string{"14": "# Plan\r\n\r\n- Step one\r\n", "16": "# Plan\n"}
 	for n, body := range drafts {
 		writeFile(t, filepath.Join(dir, "plans", n+".draft.md"), body)
 	}
-	code, stdout, stderr := runBuildCode("14", "16")
+	code, stdout, stderr := runBuildCode(e, "14", "16")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -45,26 +45,26 @@ func TestBuild(t *testing.T) {
 }
 
 func TestBuildAll(t *testing.T) {
-	dir, _, argvs := continuePlans(t, []int{14, 16}, nil)
+	e, dir, _, argvs := continuePlans(t, []int{14, 16}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
-	code, stdout, stderr := runBuildCode("--all")
+	code, stdout, stderr := runBuildCode(e, "--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q, stdout:\n%s", got, want, stdout)
 	}
-	if got, want := recordedModes(t), "16 plan, 14 build"; got != want {
+	if got, want := recordedModes(t, e), "16 plan, 14 build"; got != want {
 		t.Errorf("records = %q, want %q", got, want)
 	}
 }
 
 func TestBuildHandsOffInsidePlanSession(t *testing.T) {
-	dir, pids, argvs := continuePlans(t, []int{14}, nil)
+	e, dir, pids, argvs := continuePlans(t, []int{14}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
-	code, stdout, stderr := runBuildCode("14")
+	code, stdout, stderr := runBuildCode(e, "14")
 	if want := "approved #14\nthe plan session for #14 closes after this turn when it is ready, and then bot-sessions continue 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
@@ -77,7 +77,7 @@ func TestBuildHandsOffInsidePlanSession(t *testing.T) {
 	if _, err := os.Stat(wt); err != nil {
 		t.Errorf("the plan worktree is gone: %v", err)
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,15 +88,15 @@ func TestBuildHandsOffInsidePlanSession(t *testing.T) {
 	// The wrapper runs the next command after the turn ends, outside the
 	// session.
 	os.Unsetenv(worktreeEnv)
-	if _, err := updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
 		t.Fatal(err)
 	}
-	next, err := takeNext(wt)
+	next, err := e.takeNext(wt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	if code := run(next, &out, &errOut); code != 0 {
+	if code := e.run(next, &out, &errOut); code != 0 {
 		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
 	}
 	if got, want := prompts(*argvs), "build 14"; got != want {
@@ -115,8 +115,8 @@ func TestBuildLeavesFiles(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir, _, argvs := continuePlans(t, []int{14}, nil)
-			code, stdout, stderr := runBuildCode(tt.args...)
+			e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+			code, stdout, stderr := runBuildCode(e, tt.args...)
 			if code != 0 || stdout != tt.want {
 				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, tt.want)
 			}
@@ -133,9 +133,9 @@ func TestBuildLeavesFiles(t *testing.T) {
 }
 
 func TestBuildSavedPlan(t *testing.T) {
-	dir, _, argvs := continuePlans(t, []int{14}, []int{14})
-	code, stdout, stderr := runBuildCode("14")
-	want := "#14's plan is already saved in plans/14.md\nclosing the plan session for #14\nremoved " + worktreeOf(t, 14) + "\n" +
+	e, dir, _, argvs := continuePlans(t, []int{14}, []int{14})
+	code, stdout, stderr := runBuildCode(e, "14")
+	want := "#14's plan is already saved in plans/14.md\nclosing the plan session for #14\nremoved " + worktreeOf(t, e, 14) + "\n" +
 		"started " + filepath.Base(dir) + "/14 (build): build 14\n"
 	if code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
@@ -146,6 +146,7 @@ func TestBuildSavedPlan(t *testing.T) {
 }
 
 func TestBuildRejectsArguments(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	for args, want := range map[string]string{
 		"":         "bot-sessions build: name at least one issue number, or use --all\nusage: bot-sessions build (--all | N...)\n",
 		"--all 14": "bot-sessions build: --all can't be used with numbers\n",
@@ -154,7 +155,7 @@ func TestBuildRejectsArguments(t *testing.T) {
 		"400:395":  "bot-sessions build: \"400:395\" is a range whose FIRST is greater than its LAST\nusage: bot-sessions build (--all | N...)\n",
 		"395:":     "bot-sessions build: \"395:\" is not a range FIRST:LAST of two positive issue numbers\nusage: bot-sessions build (--all | N...)\n",
 	} {
-		code, _, stderr := runBuildCode(strings.Fields(args)...)
+		code, _, stderr := runBuildCode(e, strings.Fields(args)...)
 		if code != 2 || !strings.HasPrefix(stderr, want) {
 			t.Errorf("build %s: exit code = %d, stderr = %q, want 2 and %q", args, code, stderr, want)
 		}

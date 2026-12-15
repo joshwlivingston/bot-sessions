@@ -15,13 +15,13 @@ func setSessionsDir(t *testing.T) string {
 	dir := filepath.Join(t.TempDir(), "bot-sessions")
 	old := sessionsDir
 	t.Cleanup(func() { sessionsDir = old })
-	sessionsDir = func() (string, error) { return dir, nil }
+	sessionsDir = func(*env) (string, error) { return dir, nil }
 	return dir
 }
 
-func addRecord(t *testing.T, rec sessionRecord) {
+func addRecord(t *testing.T, e *env, rec sessionRecord) {
 	t.Helper()
-	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
 		return append(r, rec), nil
 	})
 	if err != nil {
@@ -30,6 +30,7 @@ func addRecord(t *testing.T, rec sessionRecord) {
 }
 
 func TestSessionsRoundTrip(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	dir := setSessionsDir(t)
 	want := sessionRecord{
 		Issue:          12,
@@ -41,8 +42,8 @@ func TestSessionsRoundTrip(t *testing.T) {
 		ClosingPID:     102,
 		ClosingStarted: time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC),
 	}
-	addRecord(t, want)
-	got, err := loadSessions()
+	addRecord(t, e, want)
+	got, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,8 +54,9 @@ func TestSessionsRoundTrip(t *testing.T) {
 }
 
 func TestSessionsMissingFile(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	dir := setSessionsDir(t)
-	got, err := loadSessions()
+	got, err := e.loadSessions()
 	if err != nil || len(got) != 0 {
 		t.Errorf("records = %+v, err = %v, want none", got, err)
 	}
@@ -64,6 +66,7 @@ func TestSessionsMissingFile(t *testing.T) {
 }
 
 func TestSessionsConcurrentWriters(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	setSessionsDir(t)
 	const writers, each = 2, 20
 	var wg sync.WaitGroup
@@ -73,7 +76,7 @@ func TestSessionsConcurrentWriters(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := range each {
-				errs <- updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+				errs <- e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
 					return append(r, sessionRecord{Issue: w*each + i + 1}), nil
 				})
 			}
@@ -86,7 +89,7 @@ func TestSessionsConcurrentWriters(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := loadSessions()
+	got, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}

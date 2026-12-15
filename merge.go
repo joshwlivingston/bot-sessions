@@ -13,13 +13,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newMergeCmd() *cobra.Command {
+func newMergeCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:         strings.TrimPrefix(mergeSynopsis, "bot-sessions "),
 		Short:       "squash-merge each pull request, or the open pull request that closes each issue",
 		Long:        "squash-merge each pull request, or the open pull request that closes each issue\n\n" + mergeNumbersHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev"),
-		RunE:        runE(runMerge),
+		RunE:        runE(e.runMerge),
 	}
 }
 
@@ -30,22 +30,22 @@ const mergeUsage = "usage: " + mergeSynopsis + "\n" + mergeNumbersHelp
 // mergeNumbersHelp explains the numbers that merge accepts.
 const mergeNumbersHelp = "Each N is an issue number or a pull request number. An issue number names the open pull request in this repository that closes the issue. " + rangeHelp
 
-func runMerge(args []string, stdout, stderr io.Writer) int {
-	numbers, code, ok := parseNumberArgs("merge", mergeUsage, args, stdout, stderr)
+func (e *env) runMerge(args []string, stdout, stderr io.Writer) int {
+	numbers, code, ok := e.parseNumberArgs("merge", mergeUsage, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	if !preflight("merge", stderr) {
+	if !e.preflight("merge", stderr) {
 		return 1
 	}
-	return merge(numbers, stdout, stderr)
+	return e.merge(numbers, stdout, stderr)
 }
 
 // merge squash-merges each pull request that the numbers name, and returns
 // the exit code. It resolves every number before it merges anything, so that
 // a mistyped number leaves every pull request open.
-func merge(numbers []int, stdout, stderr io.Writer) int {
-	root, remote, err := endRemote()
+func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
+	root, remote, err := e.endRemote()
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions merge: %v\n", err)
 		return 1
@@ -91,7 +91,7 @@ func merge(numbers []int, stdout, stderr io.Writer) int {
 	var heads map[int]string
 	if !failed {
 		var problems []string
-		heads, problems = checkBranchReviews(root, remote, prs)
+		heads, problems = e.checkBranchReviews(root, remote, prs)
 		for _, problem := range problems {
 			fail("%s", problem)
 		}
@@ -114,7 +114,7 @@ func merge(numbers []int, stdout, stderr io.Writer) int {
 // checkBranchReviews returns each pull request's head commit, and lists each
 // pull request whose head lacks a branch review that is done and closed,
 // with the command that reviews it.
-func checkBranchReviews(root, remote string, prs []int) (heads map[int]string, problems []string) {
+func (e *env) checkBranchReviews(root, remote string, prs []int) (heads map[int]string, problems []string) {
 	heads = map[int]string{}
 	for _, pr := range prs {
 		head, err := fetchPRHead(root, remote, pr)
@@ -149,15 +149,15 @@ func checkBranchReviews(root, remote string, prs []int) (heads map[int]string, p
 		default:
 			continue
 		}
-		problems = append(problems, fmt.Sprintf("PR #%d at %s %s; run %s", pr, short, state, selfCommand("review", strconv.Itoa(pr))))
+		problems = append(problems, fmt.Sprintf("PR #%d at %s %s; run %s", pr, short, state, e.selfCommand("review", strconv.Itoa(pr))))
 	}
 	return heads, problems
 }
 
 // branchReviewPassed reports whether pull request pr's head has a branch
 // review that is done and closed. Tests replace it.
-var branchReviewPassed = func(root, remote string, pr int) bool {
-	_, problems := checkBranchReviews(root, remote, []int{pr})
+var branchReviewPassed = func(e *env, root, remote string, pr int) bool {
+	_, problems := e.checkBranchReviews(root, remote, []int{pr})
 	return len(problems) == 0
 }
 

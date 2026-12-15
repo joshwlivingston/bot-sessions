@@ -39,7 +39,7 @@ type tool struct {
 	system string
 	// status checks an installed tool's setup. It returns a short status for
 	// doctor, or a problem.
-	status func() (string, problem)
+	status func(e *env) (string, problem)
 }
 
 // problem is a check that failed. fix is a command to run or a page to read,
@@ -104,7 +104,7 @@ var tools = []tool{
 			"darwin":  "brew upgrade gh",
 			"linux":   "https://github.com/cli/cli/blob/trunk/docs/install_linux.md",
 		},
-		status: ghStatus,
+		status: (*env).ghStatus,
 	},
 	{
 		name:        "roborev",
@@ -118,7 +118,7 @@ var tools = []tool{
 		// post-commit.
 		minVersion: "0.44.0",
 		update:     map[string]string{"linux": "roborev update"},
-		status:     roborevStatus,
+		status:     (*env).roborevStatus,
 	},
 	{
 		name:        "claude",
@@ -171,8 +171,8 @@ var (
 		return vers.Info{}, fmt.Errorf("bot-sessions runs no version command for %s", name)
 	}
 	// ghAuth runs gh auth token, which fails when gh is signed out.
-	ghAuth = func() error {
-		_, err := gh.Output("", nil, "auth", "token")
+	ghAuth = func(e *env) error {
+		_, err := gh.Output(e.dir, nil, "auth", "token")
 		return err
 	}
 )
@@ -256,7 +256,7 @@ func toolsFor(name string) []tool {
 
 // preflight prints one line per problem with the tools that the named
 // command uses. It returns false when there is any problem.
-func preflight(name string, stderr io.Writer) bool {
+func (e *env) preflight(name string, stderr io.Writer) bool {
 	ok := true
 	for _, t := range toolsFor(name) {
 		var p problem
@@ -267,7 +267,7 @@ func preflight(name string, stderr io.Writer) bool {
 		}
 		// An old tool can lack the commands that status runs.
 		if p.isZero() && t.status != nil {
-			_, p = t.status()
+			_, p = t.status(e)
 		}
 		if !p.isZero() {
 			fmt.Fprintf(stderr, "bot-sessions %s: %s\n", name, p)
@@ -279,8 +279,8 @@ func preflight(name string, stderr io.Writer) bool {
 
 // ghStatus uses gh auth token because it works offline. The token is
 // never printed.
-func ghStatus() (string, problem) {
-	if err := ghAuth(); err != nil {
+func (e *env) ghStatus() (string, problem) {
+	if err := ghAuth(e); err != nil {
 		return "", problem{msg: "gh is signed out", fix: "gh auth login", verb: "run"}
 	}
 	return "signed in", problem{}
@@ -289,25 +289,25 @@ func ghStatus() (string, problem) {
 // roborevStatus looks for roborev's post-commit hook. Outside a Git
 // repository there is nothing to review, and the command reports that
 // itself.
-func roborevStatus() (string, problem) {
+func (e *env) roborevStatus() (string, problem) {
 	// The git line already names the fix.
 	if _, err := lookPath("git"); err != nil {
 		return "repository not checked because git is not installed", problem{}
 	}
 	// Outside a work tree, as in a bare repository or a .git folder, there
 	// is nothing to review.
-	root, err := git.Root("")
+	root, err := git.Root(e.dir)
 	if err != nil {
 		return "outside a Git repository", problem{}
 	}
 	root = filepath.FromSlash(root)
 	// --git-path follows core.hooksPath and finds the shared hooks from a
-	// worktree. Its path is relative to the working directory.
-	hooks, err := git.Output("", "rev-parse", "--git-path", "hooks")
+	// worktree. Its path is relative to e.dir.
+	hooks, err := git.Output(e.dir, "rev-parse", "--git-path", "hooks")
 	if err != nil {
 		return "outside a Git repository", problem{}
 	}
-	hook, err := os.ReadFile(filepath.Join(hooks, "post-commit"))
+	hook, err := os.ReadFile(filepath.Join(e.path(hooks), "post-commit"))
 	if err != nil || !strings.Contains(string(hook), "roborev") {
 		return "", problem{msg: "roborev does not review " + root, fix: "roborev init", verb: "run"}
 	}

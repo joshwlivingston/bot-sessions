@@ -57,9 +57,9 @@ func newSession(root string, n int, mode string) session {
 // openNew opens each session in a new worktree from the default branch.
 // With ask, it asks the opt-in question first. before runs after every
 // check, just before the worktrees are created, and may be nil.
-func openNew(root string, sessions []session, ask bool, before func() error, stdout io.Writer) error {
+func (e *env) openNew(root string, sessions []session, ask bool, before func() error, stdout io.Writer) error {
 	if ask {
-		if err := askOptIn(root, stdout); err != nil {
+		if err := askOptIn(e, root, stdout); err != nil {
 			return err
 		}
 	}
@@ -82,14 +82,14 @@ func openNew(root string, sessions []session, ask bool, before func() error, std
 			return err
 		}
 	}
-	return launch(root, self, base, sessions, stdout)
+	return e.launch(root, self, base, sessions, stdout)
 }
 
 // launch creates each session's worktree from base, or records the session
 // in its existing worktree, and opens its tab or window. When a tab fails to
 // open, it removes the worktrees, records and prompt files of the sessions
 // that never opened. An existing worktree stays.
-func launch(root, self, base string, sessions []session, stdout io.Writer) (err error) {
+func (e *env) launch(root, self, base string, sessions []session, stdout io.Writer) (err error) {
 	created, launched := 0, 0
 	defer func() {
 		for _, s := range sessions[launched:] {
@@ -103,13 +103,13 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 				continue
 			}
 			if s.existing {
-				if derr := dropRecord(s.dir); derr != nil {
+				if derr := e.dropRecord(s.dir); derr != nil {
 					err = errors.Join(err, derr)
 				}
 				continue
 			}
 			// closeSession says why a worktree stays.
-			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, false, func(string) bool { return false }, stdout); cerr != nil {
+			if _, cerr := e.closeSession(root, sessionRecord{Worktree: s.dir}, false, false, func(string) bool { return false }, stdout); cerr != nil {
 				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
 			}
 		}
@@ -119,11 +119,11 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 		case s.replace:
 			err = nil
 		case s.existing:
-			err = updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+			err = e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
 				return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
 			})
 		default:
-			err = addWorktree(root, s, base)
+			err = e.addWorktree(root, s, base)
 		}
 		if err != nil {
 			return err
@@ -167,10 +167,10 @@ const worktreesFolder = ".claude/worktrees"
 
 // checkWorktreePath refuses a session whose worktree path is taken, because
 // a worktree left over from an earlier session may be built on an old main.
-func checkWorktreePath(s session, records []sessionRecord) error {
+func (e *env) checkWorktreePath(s session, records []sessionRecord) error {
 	for _, r := range records {
 		if r.known() && samePath(r.Worktree, s.dir) {
-			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.dir, selfCommand("prune"))
+			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.dir, e.selfCommand("prune"))
 		}
 	}
 	if _, err := os.Lstat(s.dir); !errors.Is(err, fs.ErrNotExist) {
@@ -216,11 +216,11 @@ func freshBase(root, remote string) (string, error) {
 
 // addWorktree creates the session's worktree, detached at base, and records
 // the session.
-func addWorktree(root string, s session, base string) error {
+func (e *env) addWorktree(root string, s session, base string) error {
 	// The check runs again under the lock, because another start for the
 	// same issue can pass the first check while this one fetches.
-	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
-		if err := checkWorktreePath(s, r); err != nil {
+	err := e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+		if err := e.checkWorktreePath(s, r); err != nil {
 			return nil, err
 		}
 		// checkWorktreePath let only a record with an unknown mode through.
@@ -235,7 +235,7 @@ func addWorktree(root string, s session, base string) error {
 	if out, err := git.Command(context.Background(), root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
 		err = fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
 		// A record without a worktree would block the next start.
-		return errors.Join(err, dropRecord(s.dir))
+		return errors.Join(err, e.dropRecord(s.dir))
 	}
 	return nil
 }
@@ -424,11 +424,11 @@ const optInDeclined = "opt-in-declined"
 // .claude/settings.json. A yes writes them, and an empty line or any other
 // answer records a no. When input ends before an answer, as in a script,
 // nothing is written or recorded, so the question comes back in a terminal.
-func offerOptIn(root string, stdout io.Writer) error {
+func (e *env) offerOptIn(root string, stdout io.Writer) error {
 	if hasManagedHooks(root) {
 		return nil
 	}
-	dir, err := sessionsDir()
+	dir, err := sessionsDir(e)
 	if err != nil {
 		return err
 	}
@@ -437,7 +437,7 @@ func offerOptIn(root string, stdout io.Writer) error {
 		return nil
 	}
 	fmt.Fprint(stdout, "Cover every Claude session in this repo? This writes .claude/settings.json. [y/N] ")
-	answer, ok := readLine(stdin)
+	answer, ok := readLine(e.stdin)
 	if !ok {
 		fmt.Fprintln(stdout)
 		return nil

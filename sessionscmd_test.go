@@ -10,16 +10,16 @@ import (
 	"time"
 )
 
-func runSessionsCode(t *testing.T) (int, string, string) {
+func runSessionsCode(t *testing.T, e *env) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"sessions"}, &stdout, &stderr)
+	code := e.run([]string{"sessions"}, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 func TestSessionsCommand(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "windows")
+	e := testEnv(t, newRepo(t))
+	fakeStart(t, e, "windows")
 	running, _ := startHelper(t, "sleep")
 	dead := helperCommand("exit")
 	if err := dead.Run(); err != nil {
@@ -31,15 +31,15 @@ func TestSessionsCommand(t *testing.T) {
 		{Issue: 12, Mode: "build", Started: time.Now().Add(-time.Hour)},
 		{Issue: 16, Mode: "plan", Started: time.Now()},
 	} {
-		r.Worktree = worktreeOf(t, r.Issue)
-		addRecord(t, r)
+		r.Worktree = worktreeOf(t, e, r.Issue)
+		addRecord(t, e, r)
 	}
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
-	addRecord(t, sessionRecord{Issue: 20, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: elsewhere})
-	addRecord(t, sessionRecord{Issue: 22, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: worktreeOf(t, 22), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
-	addRecord(t, sessionRecord{Mode: "draft", WrapperPID: running, Started: time.Now(), Worktree: filepath.Join(filepath.Dir(worktreeOf(t, 12)), "draft-1")})
+	addRecord(t, e, sessionRecord{Issue: 20, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: elsewhere})
+	addRecord(t, e, sessionRecord{Issue: 22, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: worktreeOf(t, e, 22), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
+	addRecord(t, e, sessionRecord{Mode: "draft", WrapperPID: running, Started: time.Now(), Worktree: filepath.Join(filepath.Dir(worktreeOf(t, e, 12)), "draft-1")})
 	setIssueStates(t, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "OPEN", 22: "CLOSED"})
-	code, stdout, stderr := runSessionsCode(t)
+	code, stdout, stderr := runSessionsCode(t, e)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -47,22 +47,22 @@ func TestSessionsCommand(t *testing.T) {
 }
 
 func TestSessionsCommandWithoutGitHub(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "windows")
-	addRecord(t, sessionRecord{Issue: 12, Mode: "plan", Started: time.Now().Add(-time.Hour), Worktree: worktreeOf(t, 12)})
+	e := testEnv(t, newRepo(t))
+	fakeStart(t, e, "windows")
+	addRecord(t, e, sessionRecord{Issue: 12, Mode: "plan", Started: time.Now().Add(-time.Hour), Worktree: worktreeOf(t, e, 12)})
 	old := fetchIssueStates
 	t.Cleanup(func() { fetchIssueStates = old })
 	fetchIssueStates = func(string, string, []int) (map[int]string, error) { return nil, errors.New("gh api graphql: offline") }
-	code, stdout, stderr := runSessionsCode(t)
+	code, stdout, stderr := runSessionsCode(t, e)
 	if code != 0 || !strings.Contains(stdout, "#12    plan  unknown") || stderr != "bot-sessions sessions: issue states are unknown: gh api graphql: offline\n" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 }
 
 func TestSessionsCommandWithoutRecords(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "windows")
-	code, stdout, stderr := runSessionsCode(t)
+	e := testEnv(t, newRepo(t))
+	fakeStart(t, e, "windows")
+	code, stdout, stderr := runSessionsCode(t, e)
 	if code != 0 || stdout != "no recorded sessions\n" || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}

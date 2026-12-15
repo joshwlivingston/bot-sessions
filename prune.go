@@ -12,24 +12,24 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newPruneCmd() *cobra.Command {
+func newPruneCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:         "prune",
 		Short:       "close each closed issue's sessions and remove their worktrees",
 		Annotations: toolsAnnotation("git", "gh"),
-		RunE:        runE(runPrune),
+		RunE:        runE(e.runPrune),
 	}
 }
 
-func runPrune(args []string, stdout, stderr io.Writer) int {
+func (e *env) runPrune(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions prune: unexpected argument %q\n", args[0])
 		return 2
 	}
-	if !preflight("prune", stderr) {
+	if !e.preflight("prune", stderr) {
 		return 1
 	}
-	if err := prune(stdout); err != nil {
+	if err := e.prune(stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions prune: %v\n", err)
 		return 1
 	}
@@ -38,13 +38,13 @@ func runPrune(args []string, stdout, stderr io.Writer) int {
 
 // prune closes each recorded session whose issue is closed or whose wrapper
 // has ended.
-func prune(stdout io.Writer) error {
-	worktrees, err := git.WorktreePaths("")
+func (e *env) prune(stdout io.Writer) error {
+	worktrees, err := git.WorktreePaths(e.dir)
 	if err != nil {
 		return err
 	}
 	root := filepath.FromSlash(worktrees[0])
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		return err
 	}
@@ -52,7 +52,7 @@ func prune(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	confirm := newConfirm(stdin, stdout)
+	confirm := newConfirm(e.stdin, stdout)
 	pruned := false
 	var errs []error
 	for _, r := range records {
@@ -67,7 +67,7 @@ func prune(stdout io.Writer) error {
 		}
 		pruned = true
 		fmt.Fprintf(stdout, "closing the %s session for %s: %s\n", r.Mode, r.label(), reason)
-		if _, err := closeSession(root, r, true, false, confirm, stdout); err != nil {
+		if _, err := e.closeSession(root, r, true, false, confirm, stdout); err != nil {
 			errs = append(errs, err)
 		}
 	}

@@ -10,12 +10,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newInterruptCmd() *cobra.Command {
+func newInterruptCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:    strings.TrimPrefix(interruptSynopsis, "bot-sessions "),
 		Short:  "send Ctrl+C to a process's console",
 		Hidden: true,
-		RunE:   runE(runInterrupt),
+		RunE:   runE(e.runInterrupt),
 	}
 }
 
@@ -24,7 +24,7 @@ const interruptSynopsis = "bot-sessions interrupt PID"
 // runInterrupt is a separate program because attaching to another console
 // means leaving its own, which would cut off the prompts from the command that
 // ends a session.
-func runInterrupt(args []string, stdout, stderr io.Writer) int {
+func (e *env) runInterrupt(args []string, stdout, stderr io.Writer) int {
 	pid := 0
 	if len(args) == 1 {
 		pid, _ = strconv.Atoi(args[0])

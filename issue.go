@@ -18,7 +18,7 @@ import (
 
 // newIssueCmd groups the issue commands. A flag before the subcommand would
 // let Cobra find create after it, so the parent parses nothing itself.
-func newIssueCmd() *cobra.Command {
+func newIssueCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:                "issue",
 		Short:              "draft and file issues",
@@ -32,7 +32,7 @@ func newIssueCmd() *cobra.Command {
 			return cmd.Help()
 		},
 	}
-	cmd.AddCommand(newIssueCreateCmd(), newDraftCmd())
+	cmd.AddCommand(newIssueCreateCmd(e), newDraftCmd(e))
 	return cmd
 }
 
@@ -41,7 +41,7 @@ const draftUsage = `usage: bot-sessions draft "MESSAGE"
 
 // newDraftCmd builds the draft command. The root and the issue command each
 // add a copy, so bot-sessions issue draft keeps working.
-func newDraftCmd() *cobra.Command {
+func newDraftCmd(e *env) *cobra.Command {
 	var file string
 	cmd := &cobra.Command{
 		Use:         `draft ("MESSAGE" | --file PATH)`,
@@ -49,7 +49,7 @@ func newDraftCmd() *cobra.Command {
 		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions start does. Guard lets only a session that bot-sessions draft opened file an issue.",
 		Annotations: toolsAnnotation("git", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return runDraft(file, args, stdout, stderr)
+			return e.runDraft(file, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "read the message from this file")
@@ -58,7 +58,7 @@ func newDraftCmd() *cobra.Command {
 
 // runDraft reads the message before it opens anything, so a bad argument
 // fails before any worktree exists.
-func runDraft(file string, args []string, stdout, stderr io.Writer) int {
+func (e *env) runDraft(file string, args []string, stdout, stderr io.Writer) int {
 	fail := func(msg string) int {
 		fmt.Fprintf(stderr, "bot-sessions draft: %s\n%s\n", msg, draftUsage)
 		return 2
@@ -72,7 +72,7 @@ func runDraft(file string, args []string, stdout, stderr io.Writer) int {
 	case len(args) > 1:
 		return fail("quote the message, so it is one argument")
 	case file != "":
-		data, err := os.ReadFile(file)
+		data, err := os.ReadFile(e.path(file))
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions draft: %v\n", err)
 			return 1
@@ -85,10 +85,10 @@ func runDraft(file string, args []string, stdout, stderr io.Writer) int {
 	if message == "" {
 		return fail("the message is empty")
 	}
-	if !preflight("draft", stderr) {
+	if !e.preflight("draft", stderr) {
 		return 1
 	}
-	if err := draft(message, stdout); err != nil {
+	if err := e.draft(message, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions draft: %v\n", err)
 		return 1
 	}
@@ -106,8 +106,8 @@ func draftPrompt(message string) string {
 const draftsFolder = "drafts"
 
 // draft opens a draft session for message in a new worktree.
-func draft(message string, stdout io.Writer) error {
-	root, err := startRoot()
+func (e *env) draft(message string, stdout io.Writer) error {
+	root, err := e.startRoot()
 	if err != nil {
 		return err
 	}
@@ -122,11 +122,11 @@ func draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		return err
 	}
-	dir, err := sessionsDir()
+	dir, err := sessionsDir(e)
 	if err != nil {
 		return err
 	}
@@ -145,7 +145,7 @@ func draft(message string, stdout io.Writer) error {
 		dir:        filepath.Join(root, filepath.FromSlash(worktreesFolder), name),
 		promptFile: filepath.Join(prompts, name+".md"),
 	}
-	return launch(root, self, base, []session{s}, stdout)
+	return e.launch(root, self, base, []session{s}, stdout)
 }
 
 // reserveDraft writes prompt to the lowest free draft-n's prompt file in
@@ -186,7 +186,7 @@ func reserveDraft(root, prompts string, records []sessionRecord, prompt string) 
 	}
 }
 
-func newIssueCreateCmd() *cobra.Command {
+func newIssueCreateCmd(e *env) *cobra.Command {
 	var req issueflags.Request
 	cmd := &cobra.Command{
 		Use:         "create --title TITLE --body-file FILE [--repo OWNER/REPO] [--label LABEL]... [--blocked-by N]... [--parent N]",
@@ -199,7 +199,7 @@ func newIssueCreateCmd() *cobra.Command {
 				return err
 			}
 			return runE(func(_ []string, stdout, stderr io.Writer) int {
-				return runIssue(req, stdout, stderr)
+				return e.runIssue(req, stdout, stderr)
 			})(cmd, args)
 		},
 	}
@@ -209,15 +209,15 @@ func newIssueCreateCmd() *cobra.Command {
 
 // runGh runs gh and returns its output, or an error that holds what gh
 // printed to stderr. Tests replace it.
-var runGh = func(args ...string) ([]byte, error) {
-	return gh.Output("", nil, args...)
+var runGh = func(e *env, args ...string) ([]byte, error) {
+	return gh.Output(e.dir, nil, args...)
 }
 
 // runIssue files an issue, then links each blocker and the parent. The gh
 // calls it makes never reach guard, so the maintainer approves the whole
 // issue in the prompt for this one command.
-func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
-	if !preflight("issue create", stderr) {
+func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
+	if !e.preflight("issue create", stderr) {
 		return 1
 	}
 	repo := req.Repo
@@ -233,7 +233,7 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	// Every number is checked before the create, so a typo files nothing.
 	blockerIDs := make([]string, len(req.Blockers))
 	for i, b := range req.Blockers {
-		out, err := runGh("api", endpoint(b), "--jq", ".id")
+		out, err := runGh(e, "api", endpoint(b), "--jq", ".id")
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions issue create: blocker %s: %v\n", b, err)
 			return 1
@@ -242,7 +242,7 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	}
 	parent := issueflags.Target{Number: req.Parent}
 	if req.Parent != "" {
-		if _, err := runGh("api", endpoint(parent), "--jq", ".number"); err != nil {
+		if _, err := runGh(e, "api", endpoint(parent), "--jq", ".number"); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions issue create: parent %s: %v\n", parent, err)
 			return 1
 		}
@@ -255,7 +255,7 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	for _, l := range req.Labels {
 		create = append(create, "--label", l)
 	}
-	out, err := runGh(create...)
+	out, err := runGh(e, create...)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions issue create: gh issue create: %v\n", err)
 		return 1
@@ -268,11 +268,11 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	created := issueflags.Target{Number: number}
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
 	if os.Getenv(modeEnv) == "draft" {
-		here, err := filedHere(url)
+		here, err := e.filedHere(url)
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions issue create: warning: checking #%s's repository for bot-sessions start: %v\n", number, err)
 		}
-		markFiled(stderr, number, here)
+		e.markFiled(stderr, number, here)
 	}
 	code := 0
 	failed := func(link string, err error) {
@@ -280,14 +280,14 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 		code = 1
 	}
 	for i, b := range req.Blockers {
-		if _, err := runGh("api", "--method", "POST", endpoint(created)+"/dependencies/blocked_by", "-F", "issue_id="+blockerIDs[i]); err != nil {
+		if _, err := runGh(e, "api", "--method", "POST", endpoint(created)+"/dependencies/blocked_by", "-F", "issue_id="+blockerIDs[i]); err != nil {
 			failed("blocker "+b.String(), err)
 		}
 	}
 	if req.Parent != "" {
-		id, err := runGh("api", endpoint(created), "--jq", ".id")
+		id, err := runGh(e, "api", endpoint(created), "--jq", ".id")
 		if err == nil {
-			_, err = runGh("api", "--method", "POST", endpoint(parent)+"/sub_issues", "-F", "sub_issue_id="+gh.IssueID(id))
+			_, err = runGh(e, "api", "--method", "POST", endpoint(parent)+"/sub_issues", "-F", "sub_issue_id="+gh.IssueID(id))
 		}
 		if err != nil {
 			failed("parent "+parent.String(), err)
@@ -301,9 +301,9 @@ func runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 // set, it records the issue's number too, which bot-sessions start reads.
 // That folder comes before any -C option. A failure only warns, because the
 // issue already exists.
-func markFiled(stderr io.Writer, number string, here bool) {
-	dir := callerDir
-	found, err := updateRecord(dir, func(r *sessionRecord) {
+func (e *env) markFiled(stderr io.Writer, number string, here bool) {
+	dir := e.callerDir
+	found, err := e.updateRecord(dir, func(r *sessionRecord) {
 		r.Filed = true
 		if n, err := strconv.Atoi(number); err == nil && here {
 			r.FiledIssues = append(r.FiledIssues, n)
@@ -320,8 +320,8 @@ func markFiled(stderr io.Writer, number string, here bool) {
 // filedHere reports whether url names an issue in the upstream remote's
 // repository, whose numbers bot-sessions start reads. An issue that
 // --repo filed elsewhere has a number from another sequence.
-func filedHere(url string) (bool, error) {
-	root, err := startRoot()
+func (e *env) filedHere(url string) (bool, error) {
+	root, err := e.startRoot()
 	if err != nil {
 		return false, err
 	}

@@ -13,16 +13,17 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
 
-func runPlanCode(args ...string) (int, string, string) {
+func runPlanCode(e *env, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"plan"}, args...), &stdout, &stderr)
+	code := e.run(append([]string{"plan"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 func TestPlan(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeStart(t, "windows")
-	code, stdout, stderr := runPlanCode("12", "14", "12")
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	code, stdout, stderr := runPlanCode(e, "12", "14", "12")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -34,19 +35,19 @@ func TestPlan(t *testing.T) {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	for _, n := range []int{12, 14} {
-		if registered, err := worktreeRegistered(dir, worktreeOf(t, n)); err != nil || !registered {
+		if registered, err := worktreeRegistered(dir, worktreeOf(t, e, n)); err != nil || !registered {
 			t.Errorf("worktree for %d: registered = %v, %v, want true", n, registered, err)
 		}
 	}
 }
 
 func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeStart(t, "windows")
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
 	wt := t.TempDir()
-	addRecord(t, sessionRecord{Mode: "draft", Worktree: wt, Filed: true})
+	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: wt, Filed: true})
 	t.Setenv(worktreeEnv, wt)
-	code, stdout, stderr := runPlanCode("50")
+	code, stdout, stderr := runPlanCode(e, "50")
 	if want := "the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 50 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
@@ -54,7 +55,7 @@ func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
 		t.Errorf("commands = %q, want none", *argvs)
 	}
 	// The session already has its next command, so plan 51 opens at once.
-	if code, _, stderr := runPlanCode("51"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "51"); code != 0 {
 		t.Fatalf("plan 51: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := prompts(*argvs), "plan 51"; got != want {
@@ -62,10 +63,10 @@ func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
 	}
 
 	os.Unsetenv(worktreeEnv)
-	if _, err := updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
 		t.Fatal(err)
 	}
-	next, err := takeNext(wt)
+	next, err := e.takeNext(wt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
 		t.Fatalf("next = %q, want plan 50", next)
 	}
 	var out, errOut bytes.Buffer
-	if code := run(next, &out, &errOut); code != 0 {
+	if code := e.run(next, &out, &errOut); code != 0 {
 		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
 	}
 	if got, want := prompts(*argvs), "plan 51, plan 50"; got != want {
@@ -82,18 +83,18 @@ func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
 }
 
 func TestPlanInsideUnfiledDraftSessionOpensAtOnce(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeStart(t, "windows")
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
 	wt := t.TempDir()
-	addRecord(t, sessionRecord{Mode: "draft", Worktree: wt})
+	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: wt})
 	t.Setenv(worktreeEnv, wt)
-	if code, _, stderr := runPlanCode("50"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "50"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := prompts(*argvs), "plan 50"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,9 +105,10 @@ func TestPlanInsideUnfiledDraftSessionOpensAtOnce(t *testing.T) {
 
 func TestPlanKeepsApprovedDraft(t *testing.T) {
 	dir := newStartRepo(t)
+	e := testEnv(t, dir)
 	writeApprovedDraft(t, dir, 14)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := planFiles(t, dir), "12.md, 14.approved, 14.draft.md"; got != want {
@@ -115,11 +117,11 @@ func TestPlanKeepsApprovedDraft(t *testing.T) {
 }
 
 func TestPlanRecordedSession(t *testing.T) {
-	newStartRepo(t)
-	wt := worktreeOf(t, 14)
-	addRecord(t, sessionRecord{Issue: 14, Mode: "build", Worktree: wt})
-	argvs := fakeStart(t, "windows")
-	code, _, stderr := runPlanCode("14")
+	e := testEnv(t, newStartRepo(t))
+	wt := worktreeOf(t, e, 14)
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: wt})
+	argvs := fakeStart(t, e, "windows")
+	code, _, stderr := runPlanCode(e, "14")
 	if want := "bot-sessions plan: issue 14 already has a build session in " + wt + "; end it or run bot-sessions prune\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -129,6 +131,7 @@ func TestPlanRecordedSession(t *testing.T) {
 }
 
 func TestPlanRejectsArguments(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	const usage = "usage: bot-sessions plan N...\n" + numbersHelp + "\n"
 	tests := []struct {
 		name string
@@ -143,7 +146,7 @@ func TestPlanRejectsArguments(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if code, stdout, stderr := runPlanCode(tt.args...); code != 2 || stdout != "" || stderr != tt.want {
+			if code, stdout, stderr := runPlanCode(e, tt.args...); code != 2 || stdout != "" || stderr != tt.want {
 				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, empty and %q", code, stdout, stderr, tt.want)
 			}
 		})
@@ -152,12 +155,13 @@ func TestPlanRejectsArguments(t *testing.T) {
 
 func TestPlanWindowsTerminal(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeStart(t, "windows")
-	code, stdout, stderr := runPlanCode("12", "14")
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	code, stdout, stderr := runPlanCode(e, "12", "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	assertGolden(t, "plan-wt", formatArgvs(t, *argvs))
+	assertGolden(t, "plan-wt", formatArgvs(t, e, *argvs))
 	repo := filepath.Base(dir)
 	want := "started " + repo + "/12 (plan): plan 12\nstarted " + repo + "/14 (plan): plan 14\n"
 	if stdout != want {
@@ -167,9 +171,10 @@ func TestPlanWindowsTerminal(t *testing.T) {
 
 func TestPlanByPullRequest(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeStart(t, "windows")
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
 	calls := setPRs(t, map[int][]int{20: {12, 14}, 21: {}}, nil)
-	code, stdout, stderr := runPlanCode("12", "20", "21")
+	code, stdout, stderr := runPlanCode(e, "12", "20", "21")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -188,10 +193,10 @@ func TestPlanByPullRequest(t *testing.T) {
 }
 
 func TestPlanPullRequestClosesNothing(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeStart(t, "windows")
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
 	setPRs(t, map[int][]int{21: {}}, nil)
-	code, stdout, stderr := runPlanCode("21")
+	code, stdout, stderr := runPlanCode(e, "21")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -204,35 +209,36 @@ func TestPlanPullRequestClosesNothing(t *testing.T) {
 }
 
 func TestPlanLookupFails(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeStart(t, "windows")
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
 	setPRs(t, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
-	code, stdout, stderr := runPlanCode("12", "20")
+	code, stdout, stderr := runPlanCode(e, "12", "20")
 	if want := "bot-sessions plan: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want || stdout != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
 		t.Errorf("commands = %q, want none", *argvs)
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 0 {
+	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
 		t.Errorf("records = %+v, %v, want none", records, err)
 	}
 }
 
 func TestPlanStopsAtFailedCommand(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeStart(t, "windows")
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
 	fakeRunnerOf(t).fail = func([]string) error {
 		if len(*argvs) == 2 {
 			return errors.New("exit status 1")
 		}
 		return nil
 	}
-	code, stdout, stderr := runPlanCode("12", "14", "16")
+	code, stdout, stderr := runPlanCode(e, "12", "14", "16")
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
-	if want := "started " + filepath.Base(dir) + "/12 (plan): plan 12\nremoved " + worktreeOf(t, 14) + "\nremoved " + worktreeOf(t, 16) + "\n"; stdout != want {
+	if want := "started " + filepath.Base(dir) + "/12 (plan): plan 12\nremoved " + worktreeOf(t, e, 14) + "\nremoved " + worktreeOf(t, e, 16) + "\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if want := "bot-sessions plan: wt: exit status 1\n"; stderr != want {
@@ -242,23 +248,24 @@ func TestPlanStopsAtFailedCommand(t *testing.T) {
 		t.Errorf("ran %d commands, want 2", len(*argvs))
 	}
 	for _, n := range []int{14, 16} {
-		if _, err := os.Stat(worktreeOf(t, n)); !os.IsNotExist(err) {
+		if _, err := os.Stat(worktreeOf(t, e, n)); !os.IsNotExist(err) {
 			t.Errorf("worktree for %d stays after its tab failed to open: %v", n, err)
 		}
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].Issue != 12 {
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].Issue != 12 {
 		t.Errorf("records = %+v, %v, want only issue 12", records, err)
 	}
 	fakeRunnerOf(t).fail = nil
-	if code, _, stderr := runPlanCode("14", "16"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "14", "16"); code != 0 {
 		t.Errorf("retry: exit code = %d, stderr:\n%s", code, stderr)
 	}
 }
 
 func TestPlanInFreshClone(t *testing.T) {
 	dir, _ := newOriginRepo(t)
-	argvs := fakeStart(t, "windows")
-	code, stdout, stderr := runPlanCode("14")
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	code, stdout, stderr := runPlanCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -282,7 +289,7 @@ func TestPlanInFreshClone(t *testing.T) {
 		t.Errorf("git status = %q, want a clean tree", got)
 	}
 
-	code, stdout, stderr = runPlanCode("16")
+	code, stdout, stderr = runPlanCode(e, "16")
 	if code != 0 {
 		t.Fatalf("second plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -293,10 +300,11 @@ func TestPlanInFreshClone(t *testing.T) {
 
 func TestPlanLeavesFolderIgnoredByRootGitignore(t *testing.T) {
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	writeFile(t, filepath.Join(dir, ".gitignore"), "/plans/\n")
 	addOrigin(t, dir)
-	fakeStart(t, "windows")
-	code, stdout, stderr := runPlanCode("14")
+	fakeStart(t, e, "windows")
+	code, stdout, stderr := runPlanCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -315,8 +323,8 @@ func TestPlanLeavesFolderIgnoredByRootGitignore(t *testing.T) {
 }
 
 func TestPlanBareRepositoryCreatesPlanFolder(t *testing.T) {
-	mainWT, other, argvs := newBareLayout(t)
-	code, stdout, stderr := runPlanCode("14")
+	e, mainWT, other, argvs := newBareLayout(t)
+	code, stdout, stderr := runPlanCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -338,8 +346,8 @@ func TestPlanBareRepositoryCreatesPlanFolder(t *testing.T) {
 }
 
 func TestPlanFromWorktreeCreatesPlanFolderInMain(t *testing.T) {
-	mainWT, wt, _ := newStartWorktree(t)
-	code, stdout, stderr := runPlanCode("14")
+	e, mainWT, wt, _ := newStartWorktree(t)
+	code, stdout, stderr := runPlanCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -372,8 +380,9 @@ func newRepoWithPlansGitignore(t *testing.T, text string) string {
 
 func TestPlanRefusesTrackedGitignoreThatLeavesPlansUnignored(t *testing.T) {
 	dir := newRepoWithPlansGitignore(t, "*.tmp\n")
-	argvs := fakeStart(t, "windows")
-	code, _, stderr := runPlanCode("14")
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	code, _, stderr := runPlanCode(e, "14")
 	if want := "bot-sessions plan: plans/.gitignore leaves the files in plans/ unignored; add /plans/ to the root .gitignore\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -387,8 +396,9 @@ func TestPlanRefusesTrackedGitignoreThatLeavesPlansUnignored(t *testing.T) {
 
 func TestPlanKeepsTrackedGitignoreThatIgnoresPlans(t *testing.T) {
 	dir := newRepoWithPlansGitignore(t, "*\n!.gitignore\n")
-	fakeStart(t, "windows")
-	code, stdout, stderr := runPlanCode("14")
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	code, stdout, stderr := runPlanCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -406,9 +416,10 @@ func TestPlanKeepsTrackedGitignoreThatIgnoresPlans(t *testing.T) {
 
 func TestPlanStopsWhenGitignoreFails(t *testing.T) {
 	dir, _ := newOriginRepo(t)
+	e := testEnv(t, dir)
 	writeFile(t, filepath.Join(dir, "plans"), "a file in place of the folder\n")
-	argvs := fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 1 || stderr == "" {
+	argvs := fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 1 || stderr == "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 1 and an error", code, stderr)
 	}
 	if len(*argvs) != 0 {
@@ -430,14 +441,15 @@ func TestPlanTmux(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newStartRepo(t)
+			e := testEnv(t, dir)
 			t.Setenv("TMUX", tt.tmux)
-			argvs := fakeStart(t, "linux")
+			argvs := fakeStart(t, e, "linux")
 			fakeRunnerOf(t).haveSession = tt.haveSession
-			code, stdout, stderr := runPlanCode("12", "14")
+			code, stdout, stderr := runPlanCode(e, "12", "14")
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
-			assertGolden(t, tt.golden, formatArgvs(t, *argvs))
+			assertGolden(t, tt.golden, formatArgvs(t, e, *argvs))
 			repo := filepath.Base(dir)
 			want := "started " + repo + "/12 (plan): plan 12\nstarted " + repo + "/14 (plan): plan 14\n"
 			if tt.attach {
@@ -454,11 +466,11 @@ const optInQuestion = "Cover every Claude session in this repo? This writes .cla
 
 // planAsking runs plan for issue with the opt-in question on and input as
 // the answers.
-func planAsking(t *testing.T, issue, input string) string {
+func planAsking(t *testing.T, e *env, issue, input string) string {
 	t.Helper()
-	askOptIn = offerOptIn
-	setStdin(t, input)
-	code, stdout, stderr := runPlanCode(issue)
+	askOptIn = (*env).offerOptIn
+	setStdin(e, input)
+	code, stdout, stderr := runPlanCode(e, issue)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -475,8 +487,9 @@ func optInState(t *testing.T, dir string) (settings, declined bool) {
 
 func TestPlanOptInYesWritesSettings(t *testing.T) {
 	dir := newStartRepo(t)
-	fakeStart(t, "windows")
-	stdout := planAsking(t, "14", "y\n")
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	stdout := planAsking(t, e, "14", "y\n")
 	if want := optInQuestion + "wrote .claude/settings.json; review and commit it\n"; !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
 	}
@@ -486,7 +499,7 @@ func TestPlanOptInYesWritesSettings(t *testing.T) {
 	if got := readFile(t, filepath.Join(dir, ".claude", "settings.json")); got != string(claude.ProjectSettings(optInHooks())) {
 		t.Errorf("settings =\n%s\nwant the opt-in hooks", got)
 	}
-	if strings.Contains(planAsking(t, "16", "y\n"), optInQuestion) {
+	if strings.Contains(planAsking(t, e, "16", "y\n"), optInQuestion) {
 		t.Error("second plan asked again after a yes")
 	}
 }
@@ -495,14 +508,15 @@ func TestPlanOptInNoIsRemembered(t *testing.T) {
 	for name, input := range map[string]string{"n": "n\n", "Enter": "\n"} {
 		t.Run(name, func(t *testing.T) {
 			dir := newStartRepo(t)
-			fakeStart(t, "windows")
-			if stdout := planAsking(t, "14", input); !strings.HasPrefix(stdout, optInQuestion+"started ") {
+			e := testEnv(t, dir)
+			fakeStart(t, e, "windows")
+			if stdout := planAsking(t, e, "14", input); !strings.HasPrefix(stdout, optInQuestion+"started ") {
 				t.Errorf("stdout = %q, want the question, then the session", stdout)
 			}
 			if settings, declined := optInState(t, dir); settings || !declined {
 				t.Errorf("settings written = %v, declined = %v, want false, true", settings, declined)
 			}
-			if stdout := planAsking(t, "16", "y\n"); strings.Contains(stdout, optInQuestion) {
+			if stdout := planAsking(t, e, "16", "y\n"); strings.Contains(stdout, optInQuestion) {
 				t.Errorf("second plan: stdout = %q, want no question", stdout)
 			}
 		})
@@ -511,8 +525,9 @@ func TestPlanOptInNoIsRemembered(t *testing.T) {
 
 func TestPlanOptInEndOfInputRecordsNothing(t *testing.T) {
 	dir := newStartRepo(t)
-	fakeStart(t, "windows")
-	if stdout := planAsking(t, "14", ""); !strings.HasPrefix(stdout, optInQuestion+"\nstarted ") {
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	if stdout := planAsking(t, e, "14", ""); !strings.HasPrefix(stdout, optInQuestion+"\nstarted ") {
 		t.Errorf("stdout = %q, want the question, then the session", stdout)
 	}
 	if settings, declined := optInState(t, dir); settings || declined {
@@ -522,11 +537,12 @@ func TestPlanOptInEndOfInputRecordsNothing(t *testing.T) {
 
 func TestPlanSkipsOptInQuestionWhenOptedIn(t *testing.T) {
 	dir := newStartRepo(t)
-	fakeStart(t, "windows")
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
 	if _, err := writeOptIn(dir); err != nil {
 		t.Fatal(err)
 	}
-	if stdout := planAsking(t, "14", ""); strings.Contains(stdout, optInQuestion) {
+	if stdout := planAsking(t, e, "14", ""); strings.Contains(stdout, optInQuestion) {
 		t.Errorf("stdout = %q, want no question", stdout)
 	}
 }

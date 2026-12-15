@@ -14,16 +14,17 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
 
-func runOptInCode(t *testing.T) (int, string, string) {
+func runOptInCode(t *testing.T, e *env) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"opt-in"}, &stdout, &stderr)
+	code := e.run([]string{"opt-in"}, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 func TestOptInWritesHooks(t *testing.T) {
 	dir := newRepo(t)
-	code, stdout, stderr := runOptInCode(t)
+	e := testEnv(t, dir)
+	code, stdout, stderr := runOptInCode(t, e)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
@@ -38,6 +39,7 @@ func TestOptInWritesHooks(t *testing.T) {
 
 func TestOptInKeepsOtherSettingsAndReplacesOldHooks(t *testing.T) {
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +60,7 @@ func TestOptInKeepsOtherSettingsAndReplacesOldHooks(t *testing.T) {
 }
 `)
 	commitAll(t, dir, "settings")
-	if code, _, stderr := runOptInCode(t); code != 0 {
+	if code, _, stderr := runOptInCode(t, e); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
 	var got map[string]any
@@ -83,10 +85,11 @@ func TestOptInKeepsOtherSettingsAndReplacesOldHooks(t *testing.T) {
 
 func TestOptInTwiceChangesNothing(t *testing.T) {
 	dir := newRepo(t)
-	runOptInCode(t)
+	e := testEnv(t, dir)
+	runOptInCode(t, e)
 	path := filepath.Join(dir, ".claude", "settings.json")
 	first := readFile(t, path)
-	code, stdout, _ := runOptInCode(t)
+	code, stdout, _ := runOptInCode(t, e)
 	if code != 0 || stdout != ".claude/settings.json already holds the current hooks; nothing changed\n" {
 		t.Errorf("second run: exit code = %d, stdout = %q", code, stdout)
 	}
@@ -97,7 +100,8 @@ func TestOptInTwiceChangesNothing(t *testing.T) {
 
 func TestOptInKeepsCurrentHooksBeforeOtherGroups(t *testing.T) {
 	dir := newRepo(t)
-	runOptInCode(t)
+	e := testEnv(t, dir)
+	runOptInCode(t, e)
 	path := filepath.Join(dir, ".claude", "settings.json")
 	var settings map[string]any
 	json.Unmarshal([]byte(readFile(t, path)), &settings)
@@ -106,7 +110,7 @@ func TestOptInKeepsCurrentHooksBeforeOtherGroups(t *testing.T) {
 	hooks["SessionStart"] = append(hooks["SessionStart"].([]any), own)
 	data, _ := json.Marshal(settings)
 	writeFile(t, path, string(data))
-	code, stdout, _ := runOptInCode(t)
+	code, stdout, _ := runOptInCode(t, e)
 	if code != 0 || stdout != ".claude/settings.json already holds the current hooks; nothing changed\n" {
 		t.Errorf("exit code = %d, stdout = %q, want nothing changed", code, stdout)
 	}
@@ -117,10 +121,11 @@ func TestOptInKeepsCurrentHooksBeforeOtherGroups(t *testing.T) {
 
 func TestOptInRefusesBrokenSettings(t *testing.T) {
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
 	path := filepath.Join(dir, ".claude", "settings.json")
 	writeFile(t, path, `{"hooks": [`)
-	code, _, stderr := runOptInCode(t)
+	code, _, stderr := runOptInCode(t, e)
 	if code != 1 || !strings.HasPrefix(stderr, "bot-sessions opt-in: .claude/settings.json: ") {
 		t.Errorf("exit code = %d, stderr = %q, want the parse error", code, stderr)
 	}
@@ -190,7 +195,8 @@ func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
 
 func TestRepoHooksFindsOptInHooks(t *testing.T) {
 	dir := newRepo(t)
-	runOptInCode(t)
+	e := testEnv(t, dir)
+	runOptInCode(t, e)
 	self := filepath.Join(t.TempDir(), "bot-sessions")
 	old := lookPath
 	t.Cleanup(func() { lookPath = old })

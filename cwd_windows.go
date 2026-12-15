@@ -102,8 +102,8 @@ func ownedBy(pid int, worktree string) bool {
 // lacks a record or its record's wrapper has ended. end then closes the
 // session as it closes every recorded session. It names each session that
 // it records on stdout.
-func adoptSessions(root string, n int, stdout io.Writer) error {
-	records, err := loadSessions()
+func (e *env) adoptSessions(root string, n int, stdout io.Writer) error {
+	records, err := e.loadSessions()
 	if err != nil {
 		return err
 	}
@@ -129,7 +129,7 @@ func adoptSessions(root string, n int, stdout io.Writer) error {
 		if p.pid != p.session.wrapper {
 			rec.ClaudePID = p.pid
 		}
-		err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 			records = slices.DeleteFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, dir) })
 			return append(records, rec), nil
 		})

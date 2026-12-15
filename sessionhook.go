@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newSessionHookCmd() *cobra.Command {
+func newSessionHookCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:    "session-hook",
 		Short:  "record whether a session is ready for the next step",
@@ -22,7 +22,7 @@ func newSessionHookCmd() *cobra.Command {
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: runE(func(_ []string, _, stderr io.Writer) int {
-			return runSessionHook(stderr)
+			return e.runSessionHook(stderr)
 		}),
 	}
 }
@@ -31,12 +31,12 @@ func newSessionHookCmd() *cobra.Command {
 // ends with the step's work done, and unready when the maintainer sends a
 // message. Any failure leaves the record as it is and exits 0, so a broken
 // hook never traps a session.
-func runSessionHook(stderr io.Writer) int {
+func (e *env) runSessionHook(stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
 		return 0
 	}
-	ev, err := claude.ReadTurnEvent(stdin)
+	ev, err := claude.ReadTurnEvent(e.stdin)
 	if err != nil {
 		return fail(fmt.Errorf("reading the hook input: %v", err))
 	}
@@ -46,7 +46,7 @@ func runSessionHook(stderr io.Writer) int {
 		at := now()
 		change = func(r *sessionRecord) { r.Ready, r.Prompted = false, at }
 	case ev.Stop():
-		records, err := loadSessions()
+		records, err := e.loadSessions()
 		if err != nil {
 			return fail(err)
 		}
@@ -54,7 +54,7 @@ func runSessionHook(stderr io.Writer) int {
 		if i < 0 {
 			return 0
 		}
-		ready := turnEndsDone(ev.LastMessage) && stepDone(records[i], stderr)
+		ready := turnEndsDone(ev.LastMessage) && e.stepDone(records[i], stderr)
 		change = func(r *sessionRecord) {
 			r.Ready = ready
 			// The turn's last message has reached the maintainer, and
@@ -66,7 +66,7 @@ func runSessionHook(stderr io.Writer) int {
 	default:
 		return fail(fmt.Errorf("hook event %q is neither Stop nor UserPromptSubmit", ev.Event))
 	}
-	if _, err := updateRecord(ev.Cwd, change); err != nil {
+	if _, err := e.updateRecord(ev.Cwd, change); err != nil {
 		return fail(err)
 	}
 	return 0
@@ -87,7 +87,7 @@ func turnEndsDone(last string) bool {
 
 // stepDone reports whether rec's session finished its step's work. A
 // failure counts as unfinished.
-func stepDone(rec sessionRecord, stderr io.Writer) bool {
+func (e *env) stepDone(rec sessionRecord, stderr io.Writer) bool {
 	dir := rec.Worktree
 	warn := func(err error) bool {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
@@ -136,7 +136,7 @@ func stepDone(rec sessionRecord, stderr io.Writer) bool {
 		if rec.Mode == "build" {
 			return true
 		}
-		reason, err := branchGate(dir, jobs, skipped)
+		reason, err := e.branchGate(dir, jobs, skipped)
 		if err != nil {
 			return warn(err)
 		}

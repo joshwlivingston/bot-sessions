@@ -14,13 +14,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newEndCmd() *cobra.Command {
+func newEndCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:         strings.TrimPrefix(endSynopsis, "bot-sessions "),
 		Short:       "close each issue's sessions and remove their worktrees",
 		Long:        "close each issue's sessions and remove their worktrees\n\n" + numbersHelp + " " + endInsideHelp,
 		Annotations: toolsAnnotation("git"),
-		RunE:        runE(runEnd),
+		RunE:        runE(e.runEnd),
 	}
 }
 
@@ -39,15 +39,15 @@ const rangeHelp = "A range FIRST:LAST, such as 395:400, names every issue number
 
 // runEnd closes sessions on request. Claude Code records nothing when a
 // session is archived, so after an archive you run end.
-func runEnd(args []string, stdout, stderr io.Writer) int {
-	numbers, code, ok := parseNumberArgs("end", endUsage, args, stdout, stderr)
+func (e *env) runEnd(args []string, stdout, stderr io.Writer) int {
+	numbers, code, ok := e.parseNumberArgs("end", endUsage, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	if !preflight("end", stderr) {
+	if !e.preflight("end", stderr) {
 		return 1
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions end: %v\n", err)
 		return 1
@@ -67,7 +67,7 @@ func runEnd(args []string, stdout, stderr io.Writer) int {
 	var root, remote string
 	var lookupErr error
 	if len(lookup) > 0 {
-		root, remote, lookupErr = endRemote()
+		root, remote, lookupErr = e.endRemote()
 	}
 	var issues []int
 	if lookupErr == nil {
@@ -77,7 +77,7 @@ func runEnd(args []string, stdout, stderr io.Writer) int {
 		// Without a lookup, expandPRs only drops repeated issues.
 		issues, _ = expandPRs("", "", recorded, nil, io.Discard)
 	}
-	if err := end(issues, stdout); err != nil {
+	if err := e.end(issues, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions end: %v\n", err)
 		return 1
 	}
@@ -91,12 +91,12 @@ func runEnd(args []string, stdout, stderr io.Writer) int {
 // parseNumberArgs reads the issue and pull request numbers that the named
 // command takes. When ok is false, it has printed the problem, and the
 // command returns code.
-func parseNumberArgs(name, usage string, args []string, stdout, stderr io.Writer) (numbers []int, code int, ok bool) {
+func (e *env) parseNumberArgs(name, usage string, args []string, stdout, stderr io.Writer) (numbers []int, code int, ok bool) {
 	if len(args) == 0 {
 		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue or pull request number\n%s\n", name, usage)
 		return nil, 2, false
 	}
-	args, code, ok = expandRanges(name, usage, "issue", args, rangeIssues, stdout, stderr)
+	args, code, ok = e.expandRanges(name, usage, "issue", args, rangeIssues, stdout, stderr)
 	if !ok {
 		return nil, code, false
 	}
@@ -113,8 +113,8 @@ func parseNumberArgs(name, usage string, args []string, stdout, stderr io.Writer
 
 // endRemote is the main worktree and its upstream remote, which the pull
 // request lookup reads.
-func endRemote() (root, remote string, err error) {
-	worktrees, err := git.WorktreePaths("")
+func (e *env) endRemote() (root, remote string, err error) {
+	worktrees, err := git.WorktreePaths(e.dir)
 	if err != nil {
 		return "", "", err
 	}
@@ -122,24 +122,24 @@ func endRemote() (root, remote string, err error) {
 	return root, upstreamRemote(root), nil
 }
 
-func end(issues []int, stdout io.Writer) error {
-	worktrees, err := git.WorktreePaths("")
+func (e *env) end(issues []int, stdout io.Writer) error {
+	worktrees, err := git.WorktreePaths(e.dir)
 	if err != nil {
 		return err
 	}
 	root := filepath.FromSlash(worktrees[0])
 	for _, n := range issues {
-		if err := adoptSessions(root, n, stdout); err != nil {
+		if err := e.adoptSessions(root, n, stdout); err != nil {
 			return err
 		}
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		return err
 	}
 	// Inside a ready session, the whole command runs once, from that
 	// session's tab after its turn ends.
-	if ok, err := handOff(stdout); ok || err != nil {
+	if ok, err := e.handOff(stdout); ok || err != nil {
 		return err
 	}
 	// Closing the session that end runs in would end end too.
@@ -154,7 +154,7 @@ func end(issues []int, stdout io.Writer) error {
 			return fmt.Errorf("the %s session for %s runs this command and its step isn't done, so it stays open", r.Mode, r.label())
 		}
 	}
-	confirm := newConfirm(stdin, stdout)
+	confirm := newConfirm(e.stdin, stdout)
 	var errs []error
 	for _, n := range issues {
 		found := false
@@ -164,7 +164,7 @@ func end(issues []int, stdout io.Writer) error {
 			}
 			found = true
 			fmt.Fprintf(stdout, "closing the %s session for #%d\n", r.Mode, r.Issue)
-			if _, err := closeSession(root, r, true, true, confirm, stdout); err != nil {
+			if _, err := e.closeSession(root, r, true, true, confirm, stdout); err != nil {
 				errs = append(errs, err)
 			}
 		}

@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newReviewGateCmd() *cobra.Command {
+func newReviewGateCmd(e *env) *cobra.Command {
 	var branch bool
 	var skip int
 	cmd := &cobra.Command{
@@ -27,9 +27,9 @@ func newReviewGateCmd() *cobra.Command {
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			// roborev numbers jobs from 1.
 			if skip != 0 {
-				return skipJob("", skip, stdout, stderr)
+				return skipJob(e.dir, skip, stdout, stderr)
 			}
-			return runReviewGate(branch, stdout, stderr)
+			return e.runReviewGate(branch, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVar(&branch, "branch", false, "also wait until a branch review of HEAD is done and closed, as a review session does")
@@ -48,8 +48,8 @@ var listReviews = roborev.List
 // current branch is running or unhandled. With branch, it also blocks until
 // a branch review of HEAD is done and closed. Any failure lets the turn end,
 // so a broken roborev or git can't trap the session.
-func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
-	cwd, err := claude.ReadStop(stdin)
+func (e *env) runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
+	cwd, err := claude.ReadStop(e.stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: reading the hook input: %v\n", err)
 		return 0
@@ -72,7 +72,7 @@ func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 	}
 	reason := gateReason(jobs, skipped)
 	if branchReview {
-		line, err := branchGate(cwd, jobs, skipped)
+		line, err := e.branchGate(cwd, jobs, skipped)
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions review-gate: %v\n", err)
 		}
@@ -214,7 +214,7 @@ func skipJob(dir string, id int, stdout, stderr io.Writer) int {
 // for branchGateReason. A record that fails to load is returned as the
 // error next to the reason, and counts as one that restart left unmarked
 // and that never reviewed the branch.
-func branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (string, error) {
+func (e *env) branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (string, error) {
 	head, err := git.Output(dir, "rev-parse", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse HEAD: %v", err)
@@ -223,7 +223,7 @@ func branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (string, e
 	if err != nil {
 		return "", fmt.Errorf("git status: %v", err)
 	}
-	rec, recErr := gateRecord(dir)
+	rec, recErr := e.gateRecord(dir)
 	// The new session reviews the branch that this one leaves.
 	if rec != nil && rec.Restarted {
 		return "", recErr
@@ -242,8 +242,8 @@ func branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (string, e
 
 // gateRecord returns the record of the session whose worktree holds dir,
 // or nil when no record does.
-func gateRecord(dir string) (*sessionRecord, error) {
-	records, err := loadSessions()
+func (e *env) gateRecord(dir string) (*sessionRecord, error) {
+	records, err := e.loadSessions()
 	if err != nil {
 		return nil, fmt.Errorf("reading the session records: %v", err)
 	}

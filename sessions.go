@@ -97,8 +97,8 @@ func recordIndex(records []sessionRecord, dir string) int {
 
 // updateRecord passes the record whose worktree holds dir to change, and
 // saves it. found is false when dir lies outside every record's worktree.
-func updateRecord(dir string, change func(*sessionRecord)) (found bool, err error) {
-	err = updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+func (e *env) updateRecord(dir string, change func(*sessionRecord)) (found bool, err error) {
+	err = e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		i := recordIndex(records, dir)
 		if found = i >= 0; found {
 			change(&records[i])
@@ -110,8 +110,8 @@ func updateRecord(dir string, change func(*sessionRecord)) (found bool, err erro
 
 // sessionsDir holds the records in the Git common directory, which every
 // worktree shares and Git never commits. Tests replace it.
-var sessionsDir = func() (string, error) {
-	dir, err := git.CommonDir("")
+var sessionsDir = func(e *env) (string, error) {
+	dir, err := git.CommonDir(e.dir)
 	if err != nil {
 		return "", err
 	}
@@ -130,8 +130,8 @@ var lockTimeout = 10 * time.Second
 // updateSessions loads the records, passes them to change and saves what
 // change returns. The lock keeps start, the wrappers and prune from
 // overwriting each other's changes.
-func updateSessions(change func([]sessionRecord) ([]sessionRecord, error)) error {
-	dir, err := sessionsDir()
+func (e *env) updateSessions(change func([]sessionRecord) ([]sessionRecord, error)) error {
+	dir, err := sessionsDir(e)
 	if err != nil {
 		return err
 	}
@@ -157,8 +157,8 @@ func updateSessions(change func([]sessionRecord) ([]sessionRecord, error)) error
 // loadSessions returns the records. A missing file means there are none.
 // It takes the lock too, because Windows refuses to rename a file over one
 // that another process has open.
-func loadSessions() ([]sessionRecord, error) {
-	dir, err := sessionsDir()
+func (e *env) loadSessions() ([]sessionRecord, error) {
+	dir, err := sessionsDir(e)
 	if err != nil {
 		return nil, err
 	}

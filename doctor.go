@@ -16,15 +16,15 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newDoctorCmd() *cobra.Command {
+func newDoctorCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
 		Short: "check the tools that bot-sessions needs, and how to fix them",
-		RunE:  runE(runDoctor),
+		RunE:  runE(e.runDoctor),
 	}
 }
 
-func runDoctor(args []string, stdout, stderr io.Writer) int {
+func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions doctor: unexpected argument %q\n", args[0])
 		return 2
@@ -41,10 +41,10 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	for _, t := range tools {
 		if t.onThisSystem() && toolUsed(t.name) {
-			report(toolCheck(t))
+			report(e.toolCheck(t))
 		}
 	}
-	if c, ok := optInCheck(); ok {
+	if c, ok := e.optInCheck(); ok {
 		report(c)
 	}
 	if c, ok := binariesCheck(); ok {
@@ -77,12 +77,12 @@ func failed(name, text string, p problem) doctorCheck {
 // optInCheck warns when the repository's .claude/settings.json lacks the
 // current opt-in hooks. It reports false outside a Git repository, and
 // when git is missing, because the git line already names the fix.
-func optInCheck() (doctorCheck, bool) {
+func (e *env) optInCheck() (doctorCheck, bool) {
 	const name = "opt-in"
 	if _, err := lookPath("git"); err != nil {
 		return doctorCheck{}, false
 	}
-	root, err := git.Root("")
+	root, err := git.Root(e.dir)
 	if err != nil {
 		return doctorCheck{}, false
 	}
@@ -162,12 +162,12 @@ func binariesOnPath(name string) []string {
 }
 
 func toolUsed(name string) bool {
-	return slices.ContainsFunc(allCommands(newRootCmd(io.Discard, io.Discard)), func(c *cobra.Command) bool {
+	return slices.ContainsFunc(allCommands(newRootCmd(&env{}, io.Discard, io.Discard)), func(c *cobra.Command) bool {
 		return slices.Contains(commandTools(c), name)
 	})
 }
 
-func toolCheck(t tool) doctorCheck {
+func (e *env) toolCheck(t tool) doctorCheck {
 	if _, err := lookPath(t.name); err != nil {
 		return failed(t.name, "", t.missing())
 	}
@@ -189,7 +189,7 @@ func toolCheck(t tool) doctorCheck {
 	if t.status == nil {
 		return doctorCheck{mark: markOK, name: t.name, text: version}
 	}
-	status, p := t.status()
+	status, p := t.status(e)
 	if !p.isZero() {
 		return failed(t.name, version+"; ", p)
 	}

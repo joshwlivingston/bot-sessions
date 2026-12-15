@@ -26,7 +26,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newStatusCmd() *cobra.Command {
+func newStatusCmd(e *env) *cobra.Command {
 	var opts statusOptions
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
@@ -35,7 +35,7 @@ func newStatusCmd() *cobra.Command {
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
 		opts.intervalSet = cmd.Flags().Changed("interval")
-		return runStatus(opts, args, stdout, stderr)
+		return e.runStatus(opts, args, stdout, stderr)
 	})
 	flags := cmd.Flags()
 	flags.BoolVarP(&opts.md, "md", "M", false, "print the view as Markdown")
@@ -63,7 +63,7 @@ type statusOptions struct {
 	filter    statusFilter
 }
 
-func runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int {
+func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int {
 	if opts.blockedBy != "" {
 		n, err := strconv.Atoi(opts.blockedBy)
 		if err != nil || n < 1 {
@@ -107,15 +107,15 @@ func runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "bot-sessions status: --interval must be more than 0, got %v\n", opts.interval)
 		return 2
 	}
-	if !preflight("status", stderr) {
+	if !e.preflight("status", stderr) {
 		return 1
 	}
 	if opts.watch {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		return watchStatus(ctx, stdout, stderr, opts.interval, opts.filter)
+		return e.watchStatus(ctx, stdout, stderr, opts.interval, opts.filter)
 	}
-	items, err := status(context.Background())
+	items, err := e.status(context.Background())
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
@@ -363,7 +363,7 @@ func wrapRows(lines []string, width int) []string {
 // refresh, the last view stays on screen with the error under it. When stdout
 // isn't a terminal, each view follows the one before it as plain text, and a
 // failed refresh adds only its error.
-func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration, f statusFilter) int {
+func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration, f statusFilter) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	terminal := isTerminal(stdout)
@@ -396,7 +396,7 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 		}
 	}
 	start := now()
-	items, err := refresh(ctx, spin)
+	items, err := e.refresh(ctx, spin)
 	// Ctrl+C also stops gh and git, and the error they leave means only that
 	// the watch is ending.
 	if ctx.Err() != nil {
@@ -434,7 +434,7 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	draw("")
 	for wait() {
 		start = now()
-		next, err := refresh(ctx, spin)
+		next, err := e.refresh(ctx, spin)
 		if ctx.Err() != nil {
 			return 0
 		}
@@ -466,14 +466,14 @@ var spinEvery = 200 * time.Millisecond
 // sit unchanged while it runs. refresh gives up on status when ctx ends,
 // because git and gh can take seconds to stop and Ctrl+C would otherwise
 // wait for them.
-func refresh(ctx context.Context, spin func(string)) ([]*item, error) {
+func (e *env) refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 	type result struct {
 		items []*item
 		err   error
 	}
 	done := make(chan result, 1)
 	go func() {
-		items, err := status(ctx)
+		items, err := e.status(ctx)
 		done <- result{items, err}
 	}()
 	spin(fmt.Sprintf("Refreshing %c", spinner[0]))
@@ -494,8 +494,8 @@ func refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 
 // status reads the repository's open issues and pull requests from GitHub
 // and its plan files from disk.
-func status(ctx context.Context) ([]*item, error) {
-	worktrees, err := git.WorktreePaths("")
+func (e *env) status(ctx context.Context) ([]*item, error) {
+	worktrees, err := git.WorktreePaths(e.dir)
 	if err != nil {
 		return nil, err
 	}

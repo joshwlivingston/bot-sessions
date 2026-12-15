@@ -107,12 +107,22 @@ func copyOriginFixture(t *testing.T, f originFixture, repo string) string {
 	return origin
 }
 
-// newRepo creates an empty Git repository and makes it the working directory.
+// testEnv is an env that runs in dir, with empty standard input.
+func testEnv(t *testing.T, dir string) *env {
+	t.Helper()
+	return &env{dir: dir, callerDir: dir, stdin: strings.NewReader("")}
+}
+
+// moveTo makes e run in dir, as if bot-sessions started there.
+func (e *env) moveTo(dir string) {
+	e.dir, e.callerDir = dir, dir
+}
+
+// newRepo creates an empty Git repository.
 func newRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	copyFixture(t, fixtures.empty, dir)
-	t.Chdir(dir)
 	return dir
 }
 

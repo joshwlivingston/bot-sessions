@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -16,11 +16,11 @@ import (
 
 // setMerge makes fetchMergeTargets return targets, and records each pull
 // request that mergePR merges. Merging a pull request in failing fails.
-func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) *[]int {
+func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) (*env, *[]int) {
 	t.Helper()
-	newRepo(t)
+	e := testEnv(t, newRepo(t))
 	fakeStatusTools(t)
-	writeRoborevHook(t, ".git/hooks")
+	writeRoborevHook(t, filepath.Join(e.dir, ".git", "hooks"))
 	oldFetch, oldMerge, oldHead, oldList := fetchMergeTargets, mergePR, fetchPRHead, listReviews
 	t.Cleanup(func() { fetchMergeTargets, mergePR, fetchPRHead, listReviews = oldFetch, oldMerge, oldHead, oldList })
 	fetchMergeTargets = func(_, _ string, numbers []int) (map[int]gh.MergeTarget, error) {
@@ -46,12 +46,12 @@ func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) *[]i
 		merged = append(merged, pr)
 		return nil
 	}
-	return &merged
+	return e, &merged
 }
 
-func runMergeCode(args ...string) (int, string, string) {
+func runMergeCode(e *env, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"merge"}, args...), &stdout, &stderr)
+	code := e.run(append([]string{"merge"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -74,8 +74,8 @@ func TestMerge(t *testing.T) {
 		{"issue and its pull request", []string{"12", "20", "14"}, "PR #20 closes #12\nPR #21 closes #14\nmerging PR #20\nmerging PR #21\n", []int{20, 21}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			merged := setMerge(t, targets)
-			code, stdout, stderr := runMergeCode(tc.args...)
+			e, merged := setMerge(t, targets)
+			code, stdout, stderr := runMergeCode(e, tc.args...)
 			if code != 0 || stderr != "" {
 				t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 			}
@@ -108,8 +108,8 @@ func TestMergeResolveFails(t *testing.T) {
 		{"nothing", "99", "bot-sessions merge: #99 names no issue or pull request in this repository\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			merged := setMerge(t, targets)
-			code, _, stderr := runMergeCode("12", tc.arg, "20")
+			e, merged := setMerge(t, targets)
+			code, _, stderr := runMergeCode(e, "12", tc.arg, "20")
 			if want := tc.stderr + "bot-sessions merge: merged nothing\n"; code != 1 || stderr != want {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 			}
@@ -121,12 +121,12 @@ func TestMergeResolveFails(t *testing.T) {
 }
 
 func TestMergeStopsAtFailedMerge(t *testing.T) {
-	merged := setMerge(t, map[int]gh.MergeTarget{
+	e, merged := setMerge(t, map[int]gh.MergeTarget{
 		20: {IsPR: true, State: "OPEN"},
 		21: {IsPR: true, State: "OPEN"},
 		22: {IsPR: true, State: "OPEN"},
 	}, 21)
-	code, _, stderr := runMergeCode("20", "21", "22")
+	code, _, stderr := runMergeCode(e, "20", "21", "22")
 	want := "bot-sessions merge: PR #21: exit status 1\nbot-sessions merge: left unmerged: #21, #22\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -162,14 +162,14 @@ func TestMergeChecksBranchReviews(t *testing.T) {
 		{"commit review only", `[{"id":5,"status":"done","closed":true,"git_ref":"sha21"}]`, "PR #21 at sha21 lacks a branch review; run bot-sessions review 21"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			merged := setMerge(t, targets)
+			e, merged := setMerge(t, targets)
 			setBranchReviews(t, func(branch string) string {
 				if branch == "feat/21" {
 					return tc.jobs
 				}
 				return `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:sha20"}]`
 			})
-			code, _, stderr := runMergeCode("20", "21")
+			code, _, stderr := runMergeCode(e, "20", "21")
 			want := "bot-sessions merge: " + tc.stderr + "\nbot-sessions merge: merged nothing\n"
 			if code != 1 || stderr != want {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -182,13 +182,10 @@ func TestMergeChecksBranchReviews(t *testing.T) {
 }
 
 func TestDashCMergeChecksBranchReviews(t *testing.T) {
-	setMerge(t, map[int]gh.MergeTarget{21: {IsPR: true, State: "OPEN"}})
+	e, _ := setMerge(t, map[int]gh.MergeTarget{21: {IsPR: true, State: "OPEN"}})
 	setBranchReviews(t, func(string) string { return "[]" })
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "merge", "21")
+	dir := e.dir
+	code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "merge", "21")
 	want := "bot-sessions merge: PR #21 at sha21 lacks a branch review; run bot-sessions -C " + shellQuote(dir) + " review 21\n"
 	if code != 1 || !strings.HasPrefix(stderr, want) {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -210,9 +207,9 @@ func TestMergeBranchReviewLookupFails(t *testing.T) {
 		}, "PR #20: roborev list: daemon not running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			merged := setMerge(t, targets)
+			e, merged := setMerge(t, targets)
 			tc.prepare()
-			code, _, stderr := runMergeCode("20")
+			code, _, stderr := runMergeCode(e, "20")
 			want := "bot-sessions merge: " + tc.stderr + "\nbot-sessions merge: merged nothing\n"
 			if code != 1 || stderr != want {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -225,12 +222,12 @@ func TestMergeBranchReviewLookupFails(t *testing.T) {
 }
 
 func TestMergeRejectsRange(t *testing.T) {
-	merged := setMerge(t, nil)
+	e, merged := setMerge(t, nil)
 	for args, want := range map[string]string{
 		"400:395": "bot-sessions merge: \"400:395\" is a range whose FIRST is greater than its LAST\n" + mergeUsage + "\n",
 		"395:":    "bot-sessions merge: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + mergeUsage + "\n",
 	} {
-		if code, _, stderr := runMergeCode("12", args); code != 2 || stderr != want {
+		if code, _, stderr := runMergeCode(e, "12", args); code != 2 || stderr != want {
 			t.Errorf("merge 12 %s: exit code = %d, stderr = %q, want 2 and %q", args, code, stderr, want)
 		}
 	}
@@ -240,8 +237,8 @@ func TestMergeRejectsRange(t *testing.T) {
 }
 
 func TestMergeRejectsWord(t *testing.T) {
-	merged := setMerge(t, nil)
-	code, _, stderr := runMergeCode("12", "x")
+	e, merged := setMerge(t, nil)
+	code, _, stderr := runMergeCode(e, "12", "x")
 	if want := "bot-sessions merge: \"x\" is not an issue or pull request number\n"; code != 2 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, want)
 	}

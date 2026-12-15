@@ -13,36 +13,36 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newSessionsCmd() *cobra.Command {
+func newSessionsCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:         "sessions",
 		Short:       "show each session that bot-sessions start opened, its issue's state and its process",
 		Annotations: toolsAnnotation("git", "gh"),
-		RunE:        runE(runSessions),
+		RunE:        runE(e.runSessions),
 	}
 }
 
-func runSessions(args []string, stdout, stderr io.Writer) int {
+func (e *env) runSessions(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions sessions: unexpected argument %q\n", args[0])
 		return 2
 	}
-	if !preflight("sessions", stderr) {
+	if !e.preflight("sessions", stderr) {
 		return 1
 	}
-	if err := showSessions(stdout, stderr); err != nil {
+	if err := e.showSessions(stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions sessions: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func showSessions(stdout, stderr io.Writer) error {
-	worktrees, err := git.WorktreePaths("")
+func (e *env) showSessions(stdout, stderr io.Writer) error {
+	worktrees, err := git.WorktreePaths(e.dir)
 	if err != nil {
 		return err
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		return err
 	}

@@ -335,14 +335,14 @@ func TestEnvironmentChars(t *testing.T) {
 // TestEndStopsTheSessionsOwnCommands sits next to the Windows process
 // checks, because git removes a busy worktree elsewhere.
 func TestEndStopsTheSessionsOwnCommands(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	wrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, wt, wrapper, time.Now())
+	setWrapper(t, e, wt, wrapper, time.Now())
 	spawn := helperCommand("spawn")
 	spawn.Dir = wt
 	spawn.Env = append(spawn.Env, worktreeEnv+"="+wt)
@@ -361,7 +361,7 @@ func TestEndStopsTheSessionsOwnCommands(t *testing.T) {
 	})
 	waitForProcessIn(t, wt, orphan)
 
-	code, stdout, stderr := runEndCode(t, "14")
+	code, stdout, stderr := runEndCode(t, e, "14")
 	ended := fmt.Sprintf("ended %s (process %d) in %s\n", filepath.Base(os.Args[0]), orphan, wt)
 	if code != 0 || !strings.Contains(stdout, ended) || !strings.Contains(stdout, "removed "+wt) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and removed %s", code, stdout, stderr, ended, wt)
@@ -416,23 +416,23 @@ func waitForIdleShell(t *testing.T, dir string, pid int) {
 
 // closedPlanSession starts a plan session for #14, whose issue is closed,
 // and returns its worktree.
-func closedPlanSession(t *testing.T) string {
+func closedPlanSession(t *testing.T) (*env, string) {
 	t.Helper()
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	setIssueStates(t, map[int]string{14: "CLOSED"})
-	return worktreeOf(t, 14)
+	return e, worktreeOf(t, e, 14)
 }
 
 func TestPruneStopsIdleShell(t *testing.T) {
-	wt := closedPlanSession(t)
+	e, wt := closedPlanSession(t)
 	shell := startShell(t, wt, "/k")
 	waitForIdleShell(t, wt, shell)
 
-	code, stdout, stderr := runPruneCode(t)
+	code, stdout, stderr := runPruneCode(t, e)
 	if want := fmt.Sprintf("ended cmd.exe (process %d) in %s\nremoved %s\n", shell, wt, wt); code != 0 || !strings.Contains(stdout, want) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -442,7 +442,7 @@ func TestPruneStopsIdleShell(t *testing.T) {
 }
 
 func TestPruneKeepsShellWithAChild(t *testing.T) {
-	wt := closedPlanSession(t)
+	e, wt := closedPlanSession(t)
 	shell := startShell(t, wt, "/c", os.Args[0])
 	self := filepath.Base(os.Args[0])
 	deadline := time.Now().Add(10 * time.Second)
@@ -457,7 +457,7 @@ func TestPruneKeepsShellWithAChild(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	code, _, stderr := runPruneCode(t)
+	code, _, stderr := runPruneCode(t, e)
 	shellNamed := fmt.Sprintf("cmd.exe (process %d)", shell)
 	if code != 1 || !strings.Contains(stderr, shellNamed) || !strings.Contains(stderr, self+" (process ") {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and an error that names %s and %s", code, stderr, shellNamed, self)
@@ -471,18 +471,18 @@ func TestPruneKeepsShellWithAChild(t *testing.T) {
 }
 
 func TestEndStopsIdleShell(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	wrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, wt, wrapper, time.Now())
+	setWrapper(t, e, wt, wrapper, time.Now())
 	shell := startShell(t, wt, "/k")
 	waitForIdleShell(t, wt, shell)
 
-	code, stdout, stderr := runEndCode(t, "14")
+	code, stdout, stderr := runEndCode(t, e, "14")
 	if want := fmt.Sprintf("ended cmd.exe (process %d) in %s\n", shell, wt); code != 0 || !strings.Contains(stdout, want) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -492,18 +492,18 @@ func TestEndStopsIdleShell(t *testing.T) {
 }
 
 func TestSessionFreshStopsIdleShell(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	base := strings.TrimSpace(mustGit(t, wt, "rev-parse", "origin/main"))
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
 	shell := startShell(t, wt, "/k")
 	waitForIdleShell(t, wt, shell)
-	t.Chdir(wt)
+	e.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
 
 	var stdout, stderr strings.Builder
 	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", base, "--", os.Args[0]}
-	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+	if code := e.run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
 	if want := fmt.Sprintf("ended cmd.exe (process %d) in %s\n", shell, wt); !strings.Contains(stdout.String(), want) {
@@ -518,18 +518,18 @@ func TestSessionFreshStopsIdleShell(t *testing.T) {
 }
 
 func TestEndStopsUnrecordedSession(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
-	if err := dropRecord(wt); err != nil {
+	wt := worktreeOf(t, e, 14)
+	if err := e.dropRecord(wt); err != nil {
 		t.Fatal(err)
 	}
 	wrapper, child := startWrapper(t, wt, 14, "plan")
 
-	code, stdout, stderr := runEndCode(t, "14")
+	code, stdout, stderr := runEndCode(t, e, "14")
 	found := fmt.Sprintf("found the plan session for #14 in %s, which lacks a record\n", wt)
 	if code != 0 || !strings.Contains(stdout, found) || !strings.Contains(stdout, "removed "+wt) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and removed %s", code, stdout, stderr, found, wt)
@@ -545,16 +545,16 @@ func TestEndStopsUnrecordedSession(t *testing.T) {
 }
 
 func TestEndStopsSessionWithStaleRecord(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	wt := worktreeOf(t, e, 14)
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
 	wrapper, child := startWrapper(t, wt, 14, "build")
 
-	code, stdout, stderr := runEndCode(t, "14")
+	code, stdout, stderr := runEndCode(t, e, "14")
 	found := fmt.Sprintf("found the build session for #14 in %s, whose record names a wrapper that has ended\n", wt)
 	if code != 0 || !strings.Contains(stdout, found) || !strings.Contains(stdout, "removed "+wt) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and removed %s", code, stdout, stderr, found, wt)
@@ -570,16 +570,16 @@ func TestEndStopsSessionWithStaleRecord(t *testing.T) {
 }
 
 func TestEndKeepsAnotherIssuesSession(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	wt := worktreeOf(t, e, 14)
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
 	wrapper, child := startWrapper(t, wt, 15, "plan")
 
-	code, stdout, stderr := runEndCode(t, "14")
+	code, stdout, stderr := runEndCode(t, e, "14")
 	blocked := wt + " stays, because other programs work in it"
 	if code != 1 || strings.Contains(stdout, "found") || !strings.Contains(stderr, blocked) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, nothing found and %q", code, stdout, stderr, blocked)
@@ -595,18 +595,18 @@ func TestEndKeepsAnotherIssuesSession(t *testing.T) {
 }
 
 func TestEndNamesBlockingSession(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
 	recorded, _ := startHelper(t, "sleep")
-	setWrapper(t, wt, recorded, time.Now())
+	setWrapper(t, e, wt, recorded, time.Now())
 	_, child := startWrapper(t, wt, 15, "plan")
 
-	code, _, stderr := runEndCode(t, "14")
+	code, _, stderr := runEndCode(t, e, "14")
 	want := fmt.Sprintf("bot-sessions end: %s stays, because other programs work in it: %s (process %d), the plan session for #15; run bot-sessions -C %s end 15 to stop the session, then run the command again\n", wt, filepath.Base(os.Args[0]), child, shellQuote(root))
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -617,17 +617,17 @@ func TestEndNamesBlockingSession(t *testing.T) {
 }
 
 func TestEndStopsSecondSessionForIssue(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	recorded, _ := startHelper(t, "sleep")
-	setWrapper(t, wt, recorded, time.Now())
+	setWrapper(t, e, wt, recorded, time.Now())
 	wrapper, child := startWrapper(t, wt, 14, "build")
 
-	code, stdout, stderr := runEndCode(t, "14")
+	code, stdout, stderr := runEndCode(t, e, "14")
 	if code != 0 || !strings.Contains(stdout, "removed "+wt) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and removed %s", code, stdout, stderr, wt)
 	}
@@ -639,11 +639,11 @@ func TestEndStopsSecondSessionForIssue(t *testing.T) {
 }
 
 func TestSessionFreshNamesBlockingSession(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
 	base := strings.TrimSpace(mustGit(t, wt, "rev-parse", "origin/main"))
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
-	setStdin(t, "")
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
+	setStdin(e, "")
 	again := "bot-sessions -C " + shellQuote(root) + " start --mode plan 14"
 	for _, tt := range []struct {
 		issue int
@@ -653,10 +653,10 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 		{15, fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(wt), again)},
 	} {
 		_, child := startWrapper(t, wt, tt.issue, "plan")
-		t.Chdir(wt)
+		e.moveTo(wt)
 		t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
 		var stdout, errOut strings.Builder
-		code := run([]string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", base, "--", os.Args[0]}, &stdout, &errOut)
+		code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", base, "--", os.Args[0]}, &stdout, &errOut)
 		stderr := errOut.String()
 		want := fmt.Sprintf("bot-sessions session: %s stays, because other programs work in it: %s (process %d), the plan session for #%d; run bot-sessions -C %s end %d to stop the session, then run %s\n", wt, filepath.Base(os.Args[0]), child, tt.issue, shellQuote(root), tt.issue, tt.then)
 		if code != 0 || stderr != want {
@@ -669,10 +669,10 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 }
 
 func TestPruneKeepsSessionForIssue(t *testing.T) {
-	wt := closedPlanSession(t)
+	e, wt := closedPlanSession(t)
 	_, child := startWrapper(t, wt, 14, "plan")
 
-	code, _, stderr := runPruneCode(t)
+	code, _, stderr := runPruneCode(t, e)
 	if hint := "end 14 to stop the session"; code != 1 || !strings.Contains(stderr, hint) {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, hint)
 	}

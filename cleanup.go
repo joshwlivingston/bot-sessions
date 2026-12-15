@@ -37,10 +37,10 @@ func newConfirm(r io.Reader, w io.Writer) func(string) bool {
 // It asks before removing a worktree that holds uncommitted or unpushed
 // work. It returns false when the worktree stays. It leaves alone a session
 // that another running process is closing.
-func closeSession(root string, rec sessionRecord, kill, issue bool, confirm func(string) bool, stdout io.Writer) (bool, error) {
+func (e *env) closeSession(root string, rec sessionRecord, kill, issue bool, confirm func(string) bool, stdout io.Writer) (bool, error) {
 	issue = kill && issue
 	found, claimed := false, false
-	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
 			r := &records[i]
 			if !samePath(r.Worktree, rec.Worktree) {
@@ -74,11 +74,11 @@ func closeSession(root string, rec sessionRecord, kill, issue bool, confirm func
 	if exists {
 		registered, err := worktreeRegistered(root, rec.Worktree)
 		if err != nil {
-			release(rec.Worktree)
+			e.release(rec.Worktree)
 			return false, err
 		}
 		if !registered {
-			return removeLeftover(root, rec, kill, issue, stdout)
+			return e.removeLeftover(root, rec, kill, issue, stdout)
 		}
 	}
 	// A review's processes work in the worktree until it finishes. Without
@@ -86,11 +86,11 @@ func closeSession(root string, rec sessionRecord, kill, issue bool, confirm func
 	// before any wait. Idle shells end before the removal.
 	if exists && len(blocking(rec, issue)) > 0 {
 		if err := awaitReviews(root, rec.Worktree, stdout); err != nil {
-			release(rec.Worktree)
+			e.release(rec.Worktree)
 			return false, err
 		}
 		// A program found now leaves the session running.
-		if err := checkUnused(root, rec, blocking(rec, issue)); err != nil {
+		if err := e.checkUnused(root, rec, blocking(rec, issue)); err != nil {
 			return false, err
 		}
 	}
@@ -103,7 +103,7 @@ func closeSession(root string, rec sessionRecord, kill, issue bool, confirm func
 		}
 		if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", rec.Worktree, work)) {
 			fmt.Fprintf(stdout, "kept %s, which has %s\n", rec.Worktree, work)
-			return false, release(rec.Worktree)
+			return false, e.release(rec.Worktree)
 		}
 		approved = true
 		return true, nil
@@ -122,7 +122,7 @@ func closeSession(root string, rec sessionRecord, kill, issue bool, confirm func
 		}
 		if issue {
 			if err := endIssueSessions(rec); err != nil {
-				release(rec.Worktree)
+				e.release(rec.Worktree)
 				return false, err
 			}
 		}
@@ -133,22 +133,22 @@ func closeSession(root string, rec sessionRecord, kill, issue bool, confirm func
 			return false, err
 		}
 		if err := awaitReviews(root, rec.Worktree, stdout); err != nil {
-			release(rec.Worktree)
+			e.release(rec.Worktree)
 			return false, err
 		}
 		// Claude Code has ended, and the reviews have finished, so each
 		// process left with the session's worktree variable is a leftover
 		// shell command.
 		if err := endLeftovers(rec, stdout); err != nil {
-			release(rec.Worktree)
+			e.release(rec.Worktree)
 			return false, err
 		}
 		if err := endIdleShells(rec, stdout); err != nil {
-			release(rec.Worktree)
+			e.release(rec.Worktree)
 			return false, err
 		}
 		// A program may have started during the question or the wait.
-		if err := checkUnused(root, rec, otherProcesses(rec)); err != nil {
+		if err := e.checkUnused(root, rec, otherProcesses(rec)); err != nil {
 			return false, err
 		}
 		args := []string{"worktree", "remove"}
@@ -156,20 +156,20 @@ func closeSession(root string, rec sessionRecord, kill, issue bool, confirm func
 			args = append(args, "--force")
 		}
 		if out, err := git.Command(context.Background(), root, append(args, rec.Worktree)...).CombinedOutput(); err != nil {
-			release(rec.Worktree)
+			e.release(rec.Worktree)
 			return false, fmt.Errorf("git worktree remove %s: %v: %s", rec.Worktree, err, strings.TrimSpace(string(out)))
 		}
 		fmt.Fprintf(stdout, "removed %s\n", rec.Worktree)
 	}
-	return true, dropRecord(rec.Worktree)
+	return true, e.dropRecord(rec.Worktree)
 }
 
 // handOver ends a running session and keeps its worktree, so another
 // session can open there. The claim makes the session's wrapper leave the
 // worktree alone when Claude Code exits.
-func handOver(rec sessionRecord) error {
+func (e *env) handOver(rec sessionRecord) error {
 	claimed := false
-	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
 			r := &records[i]
 			if samePath(r.Worktree, rec.Worktree) && !r.closing() {
@@ -187,14 +187,14 @@ func handOver(rec sessionRecord) error {
 		return fmt.Errorf("another process is closing the session in %s", rec.Worktree)
 	}
 	if err := endSession(rec); err != nil {
-		release(rec.Worktree)
+		e.release(rec.Worktree)
 		return err
 	}
 	if !waitEnded(newRunner(), rec.WrapperPID, rec.Started, reviewWait) {
-		release(rec.Worktree)
+		e.release(rec.Worktree)
 		return fmt.Errorf("the session's wrapper, process %d, still runs %s after it was told to end", rec.WrapperPID, reviewWait)
 	}
-	return dropRecord(rec.Worktree)
+	return e.dropRecord(rec.Worktree)
 }
 
 // waitEnded waits up to wait for r to report that pid has stopped running,
@@ -216,49 +216,49 @@ func waitEnded(r runner.Runner, pid int, started time.Time, wait time.Duration) 
 // Git status in that folder reports the main checkout, so nothing is asked.
 // It ends other sessions for the record's issue only with issue, which
 // closeSession sets only with kill.
-func removeLeftover(root string, rec sessionRecord, kill, issue bool, stdout io.Writer) (bool, error) {
+func (e *env) removeLeftover(root string, rec sessionRecord, kill, issue bool, stdout io.Writer) (bool, error) {
 	// Git deletes a worktree's .git file before its folder. A folder that
 	// still has one may be a live worktree that git lists by another path
 	// form, such as a short name or a resolved link.
 	if _, err := os.Lstat(filepath.Join(rec.Worktree, ".git")); !errors.Is(err, fs.ErrNotExist) {
-		release(rec.Worktree)
+		e.release(rec.Worktree)
 		if err != nil {
 			return false, fmt.Errorf("check %s for a .git entry: %v", rec.Worktree, err)
 		}
 		return false, fmt.Errorf("%s has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand", rec.Worktree)
 	}
-	if err := checkUnused(root, rec, blocking(rec, issue)); err != nil {
+	if err := e.checkUnused(root, rec, blocking(rec, issue)); err != nil {
 		return false, err
 	}
 	if kill && rec.WrapperPID > 0 {
 		if err := endSession(rec); err != nil {
-			release(rec.Worktree)
+			e.release(rec.Worktree)
 			return false, err
 		}
 	}
 	if issue {
 		if err := endIssueSessions(rec); err != nil {
-			release(rec.Worktree)
+			e.release(rec.Worktree)
 			return false, err
 		}
 	}
 	if err := endLeftovers(rec, stdout); err != nil {
-		release(rec.Worktree)
+		e.release(rec.Worktree)
 		return false, err
 	}
 	if err := endIdleShells(rec, stdout); err != nil {
-		release(rec.Worktree)
+		e.release(rec.Worktree)
 		return false, err
 	}
-	if err := checkUnused(root, rec, otherProcesses(rec)); err != nil {
+	if err := e.checkUnused(root, rec, otherProcesses(rec)); err != nil {
 		return false, err
 	}
 	if err := os.RemoveAll(rec.Worktree); err != nil {
-		release(rec.Worktree)
+		e.release(rec.Worktree)
 		return false, fmt.Errorf("remove the leftover folder %s: %v; close the programs whose working directory is in it, then run the command again", rec.Worktree, err)
 	}
 	fmt.Fprintf(stdout, "removed %s\n", rec.Worktree)
-	return true, dropRecord(rec.Worktree)
+	return true, e.dropRecord(rec.Worktree)
 }
 
 // process is a running program that another command may need to name.
@@ -363,11 +363,11 @@ func describeProcesses(others []process) string {
 // others, the programs that work in its worktree, when there are any. On
 // Windows, git worktree remove deletes the files of a worktree that another
 // program works in, and then fails to delete the folder.
-func checkUnused(root string, rec sessionRecord, others []process) error {
+func (e *env) checkUnused(root string, rec sessionRecord, others []process) error {
 	if len(others) == 0 {
 		return nil
 	}
-	release(rec.Worktree)
+	e.release(rec.Worktree)
 	return fmt.Errorf("%s stays, because other programs work in it: %s; %s, then run the command again", rec.Worktree, describeProcesses(others), stopHint(root, others))
 }
 
@@ -414,8 +414,8 @@ func worktreeRegistered(root, dir string) (bool, error) {
 	return slices.ContainsFunc(paths, func(p string) bool { return samePath(p, dir) }), nil
 }
 
-func dropRecord(worktree string) error {
-	return updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+func (e *env) dropRecord(worktree string) error {
+	return e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		kept := records[:0]
 		for _, r := range records {
 			if !samePath(r.Worktree, worktree) {
@@ -463,8 +463,8 @@ func sessionRunning(r sessionRecord) bool {
 }
 
 // release gives up the claim on a session that stays.
-func release(worktree string) error {
-	return updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+func (e *env) release(worktree string) error {
+	return e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
 			if samePath(records[i].Worktree, worktree) {
 				records[i].ClosingPID, records[i].ClosingStarted = 0, time.Time{}

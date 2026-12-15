@@ -15,7 +15,7 @@ func setRangeIssues(t *testing.T, issues ...int) *[][2]int {
 	old := rangeIssues
 	t.Cleanup(func() { rangeIssues = old })
 	var lookups [][2]int
-	rangeIssues = func(first, last int) ([]int, error) {
+	rangeIssues = func(_ *env, first, last int) ([]int, error) {
 		lookups = append(lookups, [2]int{first, last})
 		var inside []int
 		for _, n := range issues {
@@ -30,15 +30,16 @@ func setRangeIssues(t *testing.T, issues ...int) *[][2]int {
 
 // setRangeAnswer makes stdin a terminal that answers answer, or with an empty
 // answer not a terminal.
-func setRangeAnswer(t *testing.T, answer string) {
+func setRangeAnswer(t *testing.T, e *env, answer string) {
 	t.Helper()
-	oldTerm, oldStdin := stdinIsTerminal, stdin
-	t.Cleanup(func() { stdinIsTerminal, stdin = oldTerm, oldStdin })
+	oldTerm := stdinIsTerminal
+	t.Cleanup(func() { stdinIsTerminal = oldTerm })
 	stdinIsTerminal = func() bool { return answer != "" }
-	stdin = strings.NewReader(answer + "\n")
+	e.stdin = strings.NewReader(answer + "\n")
 }
 
 func TestExpandRanges(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	eleven := []int{20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}
 	words := func(numbers []int) []string {
 		var w []string
@@ -80,11 +81,11 @@ func TestExpandRanges(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lookups := setRangeIssues(t, tc.issues...)
-			setRangeAnswer(t, tc.answer)
+			setRangeAnswer(t, e, tc.answer)
 			var stdout, stderr bytes.Buffer
-			got, code, ok := expandRanges("start", startUsage, "issue", tc.args, rangeIssues, &stdout, &stderr)
+			got, code, ok := e.expandRanges("start", startUsage, "issue", tc.args, rangeIssues, &stdout, &stderr)
 			if !slices.Equal(got, tc.want) || code != tc.code || ok != tc.ok {
-				t.Errorf("expandRanges(%q) = %q, %d, %v; want %q, %d, %v", tc.args, got, code, ok, tc.want, tc.code, tc.ok)
+				t.Errorf("e.expandRanges(%q) = %q, %d, %v; want %q, %d, %v", tc.args, got, code, ok, tc.want, tc.code, tc.ok)
 			}
 			if stdout.String() != tc.stdout || stderr.String() != tc.stderr {
 				t.Errorf("stdout = %q, stderr = %q; want %q, %q", stdout.String(), stderr.String(), tc.stdout, tc.stderr)

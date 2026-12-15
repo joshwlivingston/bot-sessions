@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -15,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newReviewBranchCmd() *cobra.Command {
+func newReviewBranchCmd(e *env) *cobra.Command {
 	const summary = "queue a roborev review of the current branch against its issues"
 	return &cobra.Command{
 		Use:         "review-branch",
@@ -23,7 +22,7 @@ func newReviewBranchCmd() *cobra.Command {
 		Long:        summary + "\n\nA review session runs this command in the issue's worktree. roborev reviews the diff from the upstream remote's default branch to HEAD. The review checks the diff against each issue's body and comments, for every issue that the branch's pull request closes. When the branch lacks a pull request, the review uses the session's issue.",
 		Hidden:      true,
 		Annotations: toolsAnnotation("git", "gh", "roborev"),
-		RunE:        runE(runReviewBranch),
+		RunE:        runE(e.runReviewBranch),
 	}
 }
 
@@ -70,23 +69,20 @@ var (
 	enqueueRun = roborev.Enqueue
 )
 
-func runReviewBranch(args []string, stdout, stderr io.Writer) int {
+func (e *env) runReviewBranch(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintln(stderr, "usage: bot-sessions review-branch")
 		return 2
 	}
-	if err := reviewBranch(stdout); err != nil {
+	if err := e.reviewBranch(stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-branch: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func reviewBranch(stdout io.Writer) error {
-	wd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
+func (e *env) reviewBranch(stdout io.Writer) error {
+	wd := e.dir
 	// Session records name the worktree's top folder.
 	top, err := git.Output(wd, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -104,7 +100,7 @@ func reviewBranch(stdout io.Writer) error {
 	if dirty {
 		return errors.New("the worktree has uncommitted changes; commit each fix first, because the review covers commits only")
 	}
-	worktrees, err := git.WorktreePaths("")
+	worktrees, err := git.WorktreePaths(e.dir)
 	if err != nil {
 		return err
 	}
@@ -125,7 +121,7 @@ func reviewBranch(stdout io.Writer) error {
 	if diff == "" {
 		return fmt.Errorf("%s has no changes against %s", branch, base)
 	}
-	issues, err := reviewIssues(root, remote, branch, dir)
+	issues, err := e.reviewIssues(root, remote, branch, dir)
 	if err != nil {
 		return err
 	}
@@ -145,7 +141,7 @@ func reviewBranch(stdout io.Writer) error {
 // reviewIssues are the issues in the upstream repository that the branch's
 // open pull request closes. When the branch lacks an open pull request,
 // the issue is the one whose recorded session works in worktree.
-func reviewIssues(root, remote, branch, worktree string) ([]int, error) {
+func (e *env) reviewIssues(root, remote, branch, worktree string) ([]int, error) {
 	prs, err := listBranchPRs(root, remote, branch)
 	if err != nil {
 		return nil, err
@@ -163,7 +159,7 @@ func reviewIssues(root, remote, branch, worktree string) ([]int, error) {
 		}
 		return prs[0].Issues, nil
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		return nil, err
 	}

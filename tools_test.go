@@ -39,10 +39,10 @@ func missingTool(names ...string) func(string) (string, error) {
 func TestStartReportsMissingGh(t *testing.T) {
 	for _, system := range []string{"windows", "darwin", "linux"} {
 		t.Run(system, func(t *testing.T) {
-			newStartRepo(t)
-			argvs := fakeStart(t, system)
+			e := testEnv(t, newStartRepo(t))
+			argvs := fakeStart(t, e, system)
 			lookPath = missingTool("gh")
-			code, stdout, stderr := runStartCode("12")
+			code, stdout, stderr := runStartCode(e, "12")
 			if code != 1 {
 				t.Fatalf("exit code = %d, want 1", code)
 			}
@@ -55,14 +55,14 @@ func TestStartReportsMissingGh(t *testing.T) {
 }
 
 func TestStartReportsEveryProblem(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeStart(t, "windows")
-	if err := os.Remove(filepath.Join(".git", "hooks", "post-commit")); err != nil {
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
+	if err := os.Remove(filepath.Join(e.dir, ".git", "hooks", "post-commit")); err != nil {
 		t.Fatal(err)
 	}
 	ghAuth = ghSignedOut
-	code, stdout, stderr := runStartCode("12")
-	stderr = withoutRepo(t, stderr)
+	code, stdout, stderr := runStartCode(e, "12")
+	stderr = withoutRepo(t, e, stderr)
 	want := "bot-sessions start: gh is signed out; run: gh auth login\n" +
 		"bot-sessions start: roborev does not review <repo>; run: roborev init\n"
 	if code != 1 || stderr != want {
@@ -75,13 +75,14 @@ func TestStartReportsEveryProblem(t *testing.T) {
 
 func TestRoborevStatusFollowsHooksPath(t *testing.T) {
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	mustGit(t, dir, "config", "core.hooksPath", "custom-hooks")
 	writeRoborevHook(t, filepath.Join(dir, ".git", "hooks"))
 	if err := os.Mkdir(filepath.Join(dir, "custom-hooks"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(dir, "custom-hooks", "post-commit"), "#!/bin/sh\necho committed\n")
-	if _, p := roborevStatus(); p.isZero() {
+	if _, p := e.roborevStatus(); p.isZero() {
 		t.Error("roborevStatus accepted a post-commit hook without roborev")
 	}
 	writeRoborevHook(t, filepath.Join(dir, "custom-hooks"))
@@ -89,9 +90,9 @@ func TestRoborevStatusFollowsHooksPath(t *testing.T) {
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(sub)
-	if status, p := roborevStatus(); withoutRepo(t, status) != "reviews <repo>" || !p.isZero() {
-		t.Errorf("roborevStatus() = %q, %q, want it to find the hook in custom-hooks", status, p)
+	e.moveTo(sub)
+	if status, p := e.roborevStatus(); withoutRepo(t, e, status) != "reviews <repo>" || !p.isZero() {
+		t.Errorf("e.roborevStatus() = %q, %q, want it to find the hook in custom-hooks", status, p)
 	}
 }
 
@@ -123,10 +124,10 @@ func fakeVersionOutput(tool, out string) func(string) (vers.Info, error) {
 }
 
 func TestStartReportsOldTool(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeStart(t, "linux")
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "linux")
 	toolVersion = fakeVersionOutput("claude", "2.1.331 (Claude Code)\n")
-	code, stdout, stderr := runStartCode("12")
+	code, stdout, stderr := runStartCode(e, "12")
 	want := "bot-sessions start: claude 2.1.331 is older than 2.1.332, the oldest version bot-sessions works with; update it with: claude update\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -137,10 +138,10 @@ func TestStartReportsOldTool(t *testing.T) {
 }
 
 func TestStartSkipsSignInCheckForOldGh(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "linux")
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "linux")
 	toolVersion, ghAuth = fakeVersionOutput("gh", "gh version 2.16.1 (2022-09-28)\n"), ghSignedOut
-	code, _, stderr := runStartCode("12")
+	code, _, stderr := runStartCode(e, "12")
 	want := "bot-sessions start: gh 2.16.1 is older than 2.17.0, the oldest version bot-sessions works with; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)

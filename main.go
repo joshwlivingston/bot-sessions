@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -33,12 +34,71 @@ func versionFrom(set string, info *debug.BuildInfo, ok bool) string {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	e, err := newEnv()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bot-sessions: %v\n", err)
+		os.Exit(1)
+	}
+	os.Exit(e.run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// env is what one run reads from its process: the folder it runs in, its
+// standard input and its arguments. Tests build their own env, so that tests
+// in one process run in parallel without changing the process's folder.
+type env struct {
+	// dir is the folder that the commands run in, after the -C options. It
+	// is absolute.
+	dir string
+	// callerDir is the folder bot-sessions started in, before any -C option.
+	callerDir string
+	// callerDirs holds the -C values as typed, so that a printed command
+	// runs from the same folder as the command that printed it.
+	callerDirs []string
+	// runArgs holds this run's arguments after the -C options, so that a
+	// session's wrapper can run the command again after the session ends.
+	runArgs []string
+	// stdin is the input that commands read, such as the answers to
+	// cleanup's questions and guard's hook input.
+	stdin io.Reader
+}
+
+// newEnv is the env of this process.
+func newEnv() (*env, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	return &env{dir: wd, callerDir: wd, stdin: os.Stdin}, nil
+}
+
+// path resolves p against e.dir, as the system resolves a path against the
+// working directory.
+func (e *env) path(p string) string {
+	return resolvePath(e.dir, p)
+}
+
+// resolvePath resolves p against dir. On Windows, a path such as
+// \projects\app starts at dir's drive, which filepath.IsAbs calls relative.
+func resolvePath(dir, p string) string {
+	switch {
+	case filepath.IsAbs(p):
+		return filepath.Clean(p)
+	case filepath.VolumeName(p) != "":
+		// A drive-relative path, such as C:app, depends on the drive's own
+		// folder, which only the system knows.
+		if abs, err := filepath.Abs(p); err == nil {
+			return abs
+		}
+		return filepath.Clean(p)
+	case p != "" && os.IsPathSeparator(p[0]):
+		return filepath.Join(filepath.VolumeName(dir)+string(filepath.Separator), p)
+	}
+	return filepath.Join(dir, p)
 }
 
 // newRootCmd builds the command tree. Each call builds a new tree, so the
 // parsed flags of one run never reach the next.
-func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
+func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 	info, ok := debug.ReadBuildInfo()
 	root := &cobra.Command{
 		Use:           "bot-sessions",
@@ -67,30 +127,30 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	// for an unknown command would leave it out.
 	root.InitDefaultHelpFlag()
 	root.AddCommand(
-		newApproveCmd(),
-		newBuildCmd(),
-		newContinueCmd(),
-		newDoctorCmd(),
-		newDraftCmd(),
-		newEndCmd(),
-		newGuardCmd(),
-		newInterruptCmd(),
-		newIssueCmd(),
-		newMergeCmd(),
-		newOptInCmd(),
-		newPlanCmd(),
-		newPruneCmd(),
-		newRestartCmd(),
-		newReviewCmd(),
-		newReviewBranchCmd(),
-		newReviewGateCmd(),
-		newRulesCmd(),
-		newSessionCmd(),
-		newSessionHookCmd(),
-		newSessionsCmd(),
-		newStartCmd(),
-		newStatusCmd(),
-		newWaitCmd(),
+		newApproveCmd(e),
+		newBuildCmd(e),
+		newContinueCmd(e),
+		newDoctorCmd(e),
+		newDraftCmd(e),
+		newEndCmd(e),
+		newGuardCmd(e),
+		newInterruptCmd(e),
+		newIssueCmd(e),
+		newMergeCmd(e),
+		newOptInCmd(e),
+		newPlanCmd(e),
+		newPruneCmd(e),
+		newRestartCmd(e),
+		newReviewCmd(e),
+		newReviewBranchCmd(e),
+		newReviewGateCmd(e),
+		newRulesCmd(e),
+		newSessionCmd(e),
+		newSessionHookCmd(e),
+		newSessionsCmd(e),
+		newStartCmd(e),
+		newStatusCmd(e),
+		newWaitCmd(e),
 	)
 	for _, c := range allCommands(root) {
 		// Each Use line already names the command's flags.
@@ -105,22 +165,11 @@ func init() {
 	})
 }
 
-// callerDir is the folder bot-sessions started in, before any -C option.
-var callerDir string
-
-// callerDirs holds the -C values as typed, so that a printed command runs
-// from the same folder as the command that printed it.
-var callerDirs []string
-
-// runArgs holds this run's arguments after the -C options, so that a
-// session's wrapper can run the command again after the session ends.
-var runArgs []string
-
 // selfCommand returns the bot-sessions command line that runs args with the
 // same -C options as this run.
-func selfCommand(args ...string) string {
+func (e *env) selfCommand(args ...string) string {
 	words := []string{"bot-sessions"}
-	for _, d := range callerDirs {
+	for _, d := range e.callerDirs {
 		words = append(words, "-C", shellQuote(d))
 	}
 	return strings.Join(append(words, args...), " ")
@@ -130,15 +179,11 @@ func selfCommand(args ...string) string {
 // in this run's folder, for a hint that tells the caller to change folders
 // first. A relative -C value would resolve against the new folder, so the
 // line names the folder that the -C options led to.
-func selfCommandElsewhere(args ...string) (string, error) {
-	if len(callerDirs) == 0 {
-		return selfCommand(args...), nil
+func (e *env) selfCommandElsewhere(args ...string) string {
+	if len(e.callerDirs) == 0 {
+		return e.selfCommand(args...)
 	}
-	wd, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	return strings.Join(append([]string{"bot-sessions", "-C", shellQuote(wd)}, args...), " "), nil
+	return strings.Join(append([]string{"bot-sessions", "-C", shellQuote(e.dir)}, args...), " ")
 }
 
 // shellQuote wraps s in double quotes when a shell would split it or read a
@@ -164,58 +209,49 @@ func cutDirs(args []string) (dirs, rest []string) {
 	return dirs, args
 }
 
-// enterDir changes into each folder that dirs name in turn, as git -C does.
-// Changing folder one at a time lets the system resolve paths such as
-// \projects\app on Windows, which filepath.IsAbs calls relative. The last
-// folder must be inside a Git repository. On an error, the working directory
-// stays callerDir.
-func enterDir(dirs []string) error {
+// enterDir resolves each folder that dirs name in turn against the one
+// before, starting at from, as git -C does. The last folder must be inside a
+// Git repository.
+func enterDir(from string, dirs []string) (string, error) {
+	dir := from
 	for _, d := range dirs {
-		if err := os.Chdir(d); err != nil {
-			// Windows says "The directory name is invalid." for a file.
-			info, statErr := os.Stat(d)
-			os.Chdir(callerDir)
-			if statErr == nil && !info.IsDir() {
-				return fmt.Errorf("-C %s: the path is a file, not a folder", d)
-			}
+		dir = resolvePath(dir, d)
+		info, err := os.Stat(dir)
+		if err != nil {
 			var pathErr *fs.PathError
 			if errors.As(err, &pathErr) {
 				err = pathErr.Err
 			}
-			return fmt.Errorf("-C %s: %v", d, err)
+			return "", fmt.Errorf("-C %s: %v", d, err)
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("-C %s: the path is a file, not a folder", d)
 		}
 	}
-	named := dirs[len(dirs)-1]
-	err := git.CheckRepo("")
-	if err == nil {
-		return nil
+	if err := git.CheckRepo(dir); err != nil {
+		return "", fmt.Errorf("-C %s: %v", dirs[len(dirs)-1], err)
 	}
-	os.Chdir(callerDir)
-	return fmt.Errorf("-C %s: %v", named, err)
+	return dir, nil
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
-	root := newRootCmd(stdout, stderr)
-	wd, err := os.Getwd()
-	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
-		return 1
-	}
-	callerDir = wd
-	defer func() { callerDir = "" }()
+// run runs one bot-sessions command line. It reads the -C options into a
+// copy of e, so that e stays as it is.
+func (e *env) run(args []string, stdout, stderr io.Writer) int {
+	e2 := *e
+	e = &e2
+	e.callerDir = e.dir
 	dirs, args := cutDirs(args)
-	callerDirs = dirs
-	defer func() { callerDirs = nil }()
-	runArgs = args
-	defer func() { runArgs = nil }()
+	e.callerDirs = dirs
+	e.runArgs = args
 	if len(dirs) > 0 {
-		if err := enterDir(dirs); err != nil {
+		dir, err := enterDir(e.dir, dirs)
+		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
 			return 2
 		}
-		// Tests call run in one process, and the next test starts in wd.
-		defer os.Chdir(wd)
+		e.dir = dir
 	}
+	root := newRootCmd(e, stdout, stderr)
 	// Cobra finds a command after flags, as in bot-sessions --title T issue.
 	// Guard reads the command from the first word, so the command must come
 	// first.
@@ -314,7 +350,7 @@ func commandTools(cmd *cobra.Command) []string {
 
 // findCommand returns the command at path, such as "issue create".
 func findCommand(path string) *cobra.Command {
-	cmd, _, err := newRootCmd(io.Discard, io.Discard).Find(strings.Fields(path))
+	cmd, _, err := newRootCmd(&env{}, io.Discard, io.Discard).Find(strings.Fields(path))
 	if err != nil || cmd.CommandPath() != "bot-sessions "+path {
 		panic("bot-sessions: no command named " + path)
 	}

@@ -65,14 +65,14 @@ func TestMain(m *testing.M) {
 			time.Sleep(time.Minute)
 			os.Exit(0)
 		}
-		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+		os.Exit(runMain())
 	case "claude-copy", "claude-closing", "claude-dirty":
 		os.Exit(fakeClaude(os.Getenv("BOT_SESSIONS_HELPER"), os.Args[1:]))
 	case "claude-handoff":
 		// The wrapper runs Claude Code with --settings first. Any other
 		// call runs bot-sessions, such as the next command.
 		if len(os.Args) < 2 || os.Args[1] != "--settings" {
-			os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+			os.Exit(runMain())
 		}
 		os.Exit(fakeHandOff())
 	case "claude-args":
@@ -143,6 +143,16 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 	return m.Run()
+}
+
+// runMain runs bot-sessions in a helper process, as main does.
+func runMain() int {
+	e, err := newEnv()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return e.run(os.Args[1:], os.Stdout, os.Stderr)
 }
 
 func helperCommand(mode string, args ...string) *exec.Cmd {

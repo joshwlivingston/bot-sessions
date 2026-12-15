@@ -13,21 +13,21 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
-func runRestartCode(args ...string) (int, string, string) {
+func runRestartCode(e *env, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"restart"}, args...), &stdout, &stderr)
+	code := e.run(append([]string{"restart"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 // runningSession records a running session of issue n in mode, in a new
 // worktree on branch, and returns the worktree and the wrapper and Claude
 // processes.
-func runningSession(t *testing.T, dir string, n int, mode, branch string) (wt string, wrapper, claude int) {
+func runningSession(t *testing.T, e *env, dir string, n int, mode, branch string) (wt string, wrapper, claude int) {
 	t.Helper()
-	wt = branchWorktree(t, dir, n, branch)
+	wt = branchWorktree(t, e, dir, n, branch)
 	wrapper, _ = startHelper(t, "sleep")
 	claude, _ = startHelper(t, "sleep")
-	addRecord(t, sessionRecord{Issue: n, Mode: mode, WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	addRecord(t, e, sessionRecord{Issue: n, Mode: mode, WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
 	return wt, wrapper, claude
 }
 
@@ -44,13 +44,14 @@ func tabs(argvs [][]string) []string {
 
 func TestRestartKeepsWorktreeBranchAndMode(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
-	wt, wrapper, claude := runningSession(t, dir, 14, "plan", "feat/x")
+	wt, wrapper, claude := runningSession(t, e, dir, 14, "plan", "feat/x")
 	commitAll(t, wt, "work")
 	head := mustGit(t, wt, "rev-parse", "HEAD")
 	writeFile(t, filepath.Join(wt, "wip.txt"), "unsaved\n")
-	code, stdout, stderr := runRestartCode("14")
+	code, stdout, stderr := runRestartCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -67,7 +68,7 @@ func TestRestartKeepsWorktreeBranchAndMode(t *testing.T) {
 	if !strings.Contains(strings.Join((*argvs)[0], " "), "-d "+wt+" ") {
 		t.Errorf("tab command = %q, want it to open in %s", (*argvs)[0], wt)
 	}
-	if got := recordedModes(t); got != "14 plan" {
+	if got := recordedModes(t, e); got != "14 plan" {
 		t.Errorf("records = %q, want one plan session", got)
 	}
 	if got := mustGit(t, wt, "symbolic-ref", "--short", "HEAD"); got != "feat/x\n" {
@@ -83,11 +84,12 @@ func TestRestartKeepsWorktreeBranchAndMode(t *testing.T) {
 
 func TestRestartStoppedSession(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	wt := branchWorktree(t, dir, 14, "feat/x")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	wt := branchWorktree(t, e, dir, 14, "feat/x")
 	old := time.Now().Add(-time.Hour)
-	addRecord(t, sessionRecord{Issue: 14, Mode: "build", WrapperPID: 999999, Worktree: wt, Started: old})
-	code, stdout, stderr := runRestartCode("14")
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", WrapperPID: 999999, Worktree: wt, Started: old})
+	code, stdout, stderr := runRestartCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -97,7 +99,7 @@ func TestRestartStoppedSession(t *testing.T) {
 	if got, want := tabs(*argvs), []string{"--issue 14 --mode build --replace build 14"}; !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil || len(records) != 1 || !records[0].Started.Equal(old) {
 		t.Errorf("records = %+v, %v, want the old record, which the new tab's wrapper drops", records, err)
 	}
@@ -105,16 +107,17 @@ func TestRestartStoppedSession(t *testing.T) {
 
 func TestRestartMode(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	runningSession(t, dir, 14, "plan", "feat/x")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "plan", "feat/x")
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
-	if code, _, stderr := runApproveCode("14"); code != 0 {
+	if code, _, stderr := runApproveCode(e, "14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if code, stdout, stderr := runRestartCode("--mode", "ship", "14"); code != 2 || stdout != "" || stderr != "bot-sessions restart: --mode is \"ship\"; use plan, build or review\n" {
+	if code, stdout, stderr := runRestartCode(e, "--mode", "ship", "14"); code != 2 || stdout != "" || stderr != "bot-sessions restart: --mode is \"ship\"; use plan, build or review\n" {
 		t.Errorf("--mode ship: exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
-	code, _, stderr := runRestartCode("--mode", "build", "14")
+	code, _, stderr := runRestartCode(e, "--mode", "build", "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -124,17 +127,18 @@ func TestRestartMode(t *testing.T) {
 	if got := readFile(t, filepath.Join(dir, "plans", "14.md")); got != "# Plan\n" {
 		t.Errorf("plans/14.md = %q, want the approved draft", got)
 	}
-	if got := recordedModes(t); got != "14 plan" {
+	if got := recordedModes(t, e); got != "14 plan" {
 		t.Errorf("records = %q, want the plan session until the new tab's wrapper replaces it", got)
 	}
 }
 
 func TestRestartReason(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	runningSession(t, dir, 14, "build", "feat/x")
-	runningSession(t, dir, 16, "build", "feat/y")
-	code, stdout, stderr := runRestartCode("--mode", "plan", "--reason", "The plan misses \"Windows\".", "14")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "build", "feat/x")
+	runningSession(t, e, dir, 16, "build", "feat/y")
+	code, stdout, stderr := runRestartCode(e, "--mode", "plan", "--reason", "The plan misses \"Windows\".", "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -150,7 +154,7 @@ func TestRestartReason(t *testing.T) {
 		t.Errorf("prompt = %q, want %q", got, want)
 	}
 	*argvs = nil
-	if code, _, stderr := runRestartCode("16"); code != 0 {
+	if code, _, stderr := runRestartCode(e, "16"); code != 0 {
 		t.Fatalf("without --reason: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := tabs(*argvs), []string{"--issue 16 --mode build --replace build 16"}; !slices.Equal(got, want) {
@@ -160,10 +164,11 @@ func TestRestartReason(t *testing.T) {
 
 func TestRestartFresh(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	runningSession(t, dir, 14, "build", "feat/x")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "build", "feat/x")
 	base := strings.TrimSpace(mustGit(t, dir, "rev-parse", "origin/main"))
-	if code, _, stderr := runRestartCode("--mode", "plan", "--fresh", "14"); code != 0 {
+	if code, _, stderr := runRestartCode(e, "--mode", "plan", "--fresh", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := tabs(*argvs), []string{"--issue 14 --mode plan --replace --fresh " + base + " plan 14"}; !slices.Equal(got, want) {
@@ -173,10 +178,11 @@ func TestRestartFresh(t *testing.T) {
 
 func TestRestartFreshNeedsPlanMode(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	runningSession(t, dir, 14, "plan", "feat/x")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "plan", "feat/x")
 	for _, args := range [][]string{{"--mode", "build", "--fresh", "14"}, {"--fresh", "14"}} {
-		code, stdout, stderr := runRestartCode(args...)
+		code, stdout, stderr := runRestartCode(e, args...)
 		if want := "bot-sessions restart: --fresh needs --mode plan\n" + restartUsage + "\n"; code != 2 || stdout != "" || stderr != want {
 			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q, want 2 and %q", args, code, stdout, stderr, want)
 		}
@@ -188,10 +194,11 @@ func TestRestartFreshNeedsPlanMode(t *testing.T) {
 
 func TestRestartPullRequestAndSeveralIssues(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, map[int][]int{30: {14, 16}}, nil, nil)
-	runningSession(t, dir, 14, "build", "feat/x")
-	runningSession(t, dir, 16, "review", "feat/y")
-	code, stdout, stderr := runRestartCode("30")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, map[int][]int{30: {14, 16}}, nil, nil)
+	runningSession(t, e, dir, 14, "build", "feat/x")
+	runningSession(t, e, dir, 16, "review", "feat/y")
+	code, stdout, stderr := runRestartCode(e, "30")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -206,9 +213,10 @@ func TestRestartPullRequestAndSeveralIssues(t *testing.T) {
 
 func TestRestartRefusesUnrecordedIssue(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	runningSession(t, dir, 14, "build", "feat/x")
-	code, _, stderr := runRestartCode("14", "15")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "build", "feat/x")
+	code, _, stderr := runRestartCode(e, "14", "15")
 	if want := "bot-sessions restart: #15 has no recorded session; run bot-sessions start 15\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -219,10 +227,11 @@ func TestRestartRefusesUnrecordedIssue(t *testing.T) {
 
 func TestRestartSkipsUnknownModeRecords(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	runningSession(t, dir, 14, "build", "feat/x")
-	addRecord(t, sessionRecord{Issue: 15, Mode: "execute", Worktree: worktreeOf(t, 15)})
-	code, _, stderr := runRestartCode("14", "15")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "build", "feat/x")
+	addRecord(t, e, sessionRecord{Issue: 15, Mode: "execute", Worktree: worktreeOf(t, e, 15)})
+	code, _, stderr := runRestartCode(e, "14", "15")
 	if want := "bot-sessions restart: #15 has no recorded session; run bot-sessions start 15\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -233,8 +242,9 @@ func TestRestartSkipsUnknownModeRecords(t *testing.T) {
 
 func TestRestartHintKeepsDashC(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "restart", "15")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "restart", "15")
 	want := "bot-sessions restart: #15 has no recorded session; run bot-sessions -C " + shellQuote(dir) + " start 15\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -246,10 +256,11 @@ func TestRestartHintKeepsDashC(t *testing.T) {
 
 func TestRestartMissingWorktreeHintKeepsDashC(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	wt := worktreeOf(t, 14)
-	addRecord(t, sessionRecord{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now().Add(-time.Hour)})
-	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "restart", "14")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	wt := worktreeOf(t, e, 14)
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now().Add(-time.Hour)})
+	code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "restart", "14")
 	self := "bot-sessions -C " + shellQuote(dir)
 	want := "bot-sessions restart: #14's worktree " + wt + " is missing; run " + self + " end 14, then " + self + " start 14\n"
 	if code != 1 || stderr != want {
@@ -262,11 +273,12 @@ func TestRestartMissingWorktreeHintKeepsDashC(t *testing.T) {
 
 func TestRestartInsideWorktree(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	wt, wrapper, _ := runningSession(t, dir, 14, "build", "feat/x")
-	runningSession(t, dir, 16, "build", "feat/y")
-	t.Chdir(wt)
-	code, _, stderr := runRestartCode("--mode", "plan", "14", "16")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	wt, wrapper, _ := runningSession(t, e, dir, 14, "build", "feat/x")
+	runningSession(t, e, dir, 16, "build", "feat/y")
+	e.moveTo(wt)
+	code, _, stderr := runRestartCode(e, "--mode", "plan", "14", "16")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -277,19 +289,20 @@ func TestRestartInsideWorktree(t *testing.T) {
 	if got := tabs(*argvs); !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q, with the caller's own session last", got, want)
 	}
-	if got := restartedIssues(t); !slices.Equal(got, []int{14}) {
+	if got := restartedIssues(t, e); !slices.Equal(got, []int{14}) {
 		t.Errorf("restarted records = %v, want only #14's", got)
 	}
 }
 
 func TestRestartHandsOffInsideReadySession(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	wt, wrapper, _ := runningSession(t, dir, 14, "build", "feat/x")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	wt, wrapper, _ := runningSession(t, e, dir, 14, "build", "feat/x")
 	readyReviews(t, wt)
 	t.Setenv(worktreeEnv, wt)
-	t.Chdir(wt)
-	code, stdout, stderr := runRestartCode("--mode", "review", "14")
+	e.moveTo(wt)
+	code, stdout, stderr := runRestartCode(e, "--mode", "review", "14")
 	if want := "the build session for #14 closes after this turn when it is ready, and then bot-sessions restart --mode review 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
@@ -299,7 +312,7 @@ func TestRestartHandsOffInsideReadySession(t *testing.T) {
 	if !runner.Alive(wrapper, time.Time{}) {
 		t.Error("restart ended the session that it runs in")
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,16 +323,16 @@ func TestRestartHandsOffInsideReadySession(t *testing.T) {
 	// The wrapper runs the next command from the main worktree after the
 	// session ends.
 	os.Unsetenv(worktreeEnv)
-	t.Chdir(dir)
-	if _, err := updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+	e.moveTo(dir)
+	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
 		t.Fatal(err)
 	}
-	next, err := takeNext(wt)
+	next, err := e.takeNext(wt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	if code := run(next, &out, &errOut); code != 0 {
+	if code := e.run(next, &out, &errOut); code != 0 {
 		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
 	}
 	if got, want := tabs(*argvs), []string{"--issue 14 --mode review --replace review 14"}; !slices.Equal(got, want) {
@@ -329,19 +342,20 @@ func TestRestartHandsOffInsideReadySession(t *testing.T) {
 
 func TestRestartInsideReadySessionWithErrorRunsAtOnce(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	wt, _, _ := runningSession(t, dir, 14, "build", "feat/x")
-	runningSession(t, dir, 16, "build", "feat/y")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	wt, _, _ := runningSession(t, e, dir, 14, "build", "feat/x")
+	runningSession(t, e, dir, 16, "build", "feat/y")
 	readyReviews(t, wt)
 	t.Setenv(worktreeEnv, wt)
-	code, _, stderr := runRestartCode("--mode", "review", "16", "99")
+	code, _, stderr := runRestartCode(e, "--mode", "review", "16", "99")
 	if code != 1 || !strings.Contains(stderr, "#99 has no recorded session") {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and the missing #99", code, stderr)
 	}
 	if got, want := tabs(*argvs), []string{"--issue 16 --mode review --replace review 16"}; !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,9 +365,9 @@ func TestRestartInsideReadySessionWithErrorRunsAtOnce(t *testing.T) {
 }
 
 // restartedIssues lists the issues whose records restart marked.
-func restartedIssues(t *testing.T) []int {
+func restartedIssues(t *testing.T, e *env) []int {
 	t.Helper()
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,11 +382,12 @@ func restartedIssues(t *testing.T) []int {
 
 func TestRestartInsideWorktreeKeepsSessionAfterError(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	wt, _, _ := runningSession(t, dir, 14, "build", "feat/x")
-	runningSession(t, dir, 16, "build", "feat/y")
-	t.Chdir(wt)
-	code, _, stderr := runRestartCode("--reason", "x", "14", "15", "16")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	wt, _, _ := runningSession(t, e, dir, 14, "build", "feat/x")
+	runningSession(t, e, dir, 16, "build", "feat/y")
+	e.moveTo(wt)
+	code, _, stderr := runRestartCode(e, "--reason", "x", "14", "15", "16")
 	want := "bot-sessions restart: #15 has no recorded session; run bot-sessions start 15\n#14's session stays open, so these errors stay readable; run the command again for #14\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -380,7 +395,7 @@ func TestRestartInsideWorktreeKeepsSessionAfterError(t *testing.T) {
 	if got := len(*argvs); got != 1 || !slices.Contains((*argvs)[0], "16") {
 		t.Errorf("tabs = %q, want only #16's", *argvs)
 	}
-	sessions, err := sessionsDir()
+	sessions, err := sessionsDir(e)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,18 +403,19 @@ func TestRestartInsideWorktreeKeepsSessionAfterError(t *testing.T) {
 	if len(prompts) != 0 {
 		t.Errorf("prompt files = %q, want #14's removed", prompts)
 	}
-	if got := restartedIssues(t); len(got) != 0 {
+	if got := restartedIssues(t, e); len(got) != 0 {
 		t.Errorf("restarted records = %v, want none", got)
 	}
 }
 
 func TestRestartInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
 	fetchNumbers = func(string, string, []int) (map[int][]int, error) { return nil, errors.New("gh is offline") }
-	wt, _, _ := runningSession(t, dir, 14, "build", "feat/x")
-	t.Chdir(wt)
-	code, _, stderr := runRestartCode("14", "99")
+	wt, _, _ := runningSession(t, e, dir, 14, "build", "feat/x")
+	e.moveTo(wt)
+	code, _, stderr := runRestartCode(e, "14", "99")
 	if code != 1 || !strings.Contains(stderr, "gh is offline") || !strings.HasSuffix(stderr, "#14's session stays open, so these errors stay readable; run the command again for #14\n") {
 		t.Errorf("exit code = %d, stderr = %q, want 1, the lookup error and #14 kept open", code, stderr)
 	}
@@ -410,10 +426,11 @@ func TestRestartInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
 
 func TestRestartRefusesStartingSession(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	wt := branchWorktree(t, dir, 14, "feat/x")
-	addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now()})
-	code, _, stderr := runRestartCode("14")
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	wt := branchWorktree(t, e, dir, 14, "feat/x")
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now()})
+	code, _, stderr := runRestartCode(e, "14")
 	want := "bot-sessions restart: #14's session in " + wt + " is still starting; run the command again after its tab opens\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -421,17 +438,17 @@ func TestRestartRefusesStartingSession(t *testing.T) {
 	if len(*argvs) != 0 {
 		t.Errorf("restart opened tabs: %q", *argvs)
 	}
-	if got := recordedModes(t); got != "14 plan" {
+	if got := recordedModes(t, e); got != "14 plan" {
 		t.Errorf("records = %q, want the starting session's record", got)
 	}
 }
 
 func TestRestartRefusesMissingWorktree(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	wt := worktreeOf(t, 14)
-	addRecord(t, sessionRecord{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now().Add(-time.Hour)})
-	code, _, stderr := runRestartCode("14")
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeReview(t, e, nil, nil, nil)
+	wt := worktreeOf(t, e, 14)
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now().Add(-time.Hour)})
+	code, _, stderr := runRestartCode(e, "14")
 	want := "bot-sessions restart: #14's worktree " + wt + " is missing; run bot-sessions end 14, then bot-sessions start 14\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -446,9 +463,10 @@ func TestRestartRefusesMissingWorktree(t *testing.T) {
 
 func TestRestartModeReview(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	runningSession(t, dir, 14, "build", "feat/x")
-	if code, _, stderr := runRestartCode("--mode", "review", "14"); code != 0 {
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "build", "feat/x")
+	if code, _, stderr := runRestartCode(e, "--mode", "review", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := tabs(*argvs), []string{"--issue 14 --mode review --replace review 14"}; !slices.Equal(got, want) {
@@ -458,11 +476,12 @@ func TestRestartModeReview(t *testing.T) {
 
 func TestRestartModeReviewRefusesDetachedWorktree(t *testing.T) {
 	dir := newStartRepo(t)
-	argvs := fakeReview(t, nil, nil, nil)
-	wt := worktreeOf(t, 14)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	wt := worktreeOf(t, e, 14)
 	mustGit(t, dir, "worktree", "add", "-q", "--detach", wt)
-	addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now().Add(-time.Hour)})
-	code, stdout, stderr := runRestartCode("--mode", "review", "14")
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now().Add(-time.Hour)})
+	code, stdout, stderr := runRestartCode(e, "--mode", "review", "14")
 	if want := "bot-sessions restart: #14 has no branch: " + wt + " is detached\n"; code != 1 || stdout != "" || stderr != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 	}

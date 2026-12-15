@@ -87,9 +87,9 @@ func TestWaitEndedAsksTheRunner(t *testing.T) {
 	}
 }
 
-func setCloser(t *testing.T, worktree string, pid int, claimed time.Time) {
+func setCloser(t *testing.T, e *env, worktree string, pid int, claimed time.Time) {
 	t.Helper()
-	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
 			if samePath(records[i].Worktree, worktree) {
 				records[i].ClosingPID, records[i].ClosingStarted = pid, claimed
@@ -103,16 +103,16 @@ func setCloser(t *testing.T, worktree string, pid int, claimed time.Time) {
 }
 
 func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
-	wt := startedSession(t)
-	if err := updateSessions(func([]sessionRecord) ([]sessionRecord, error) { return nil, nil }); err != nil {
+	e, wt := startedSession(t)
+	if err := e.updateSessions(func([]sessionRecord) ([]sessionRecord, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}
-	root, err := git.Root("")
+	root, err := git.Root(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var stdout strings.Builder
-	removed, err := closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
+	removed, err := e.closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
 	if err != nil || removed {
 		t.Fatalf("closeSession = %v, %v, want false", removed, err)
 	}
@@ -125,7 +125,7 @@ func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 
 	mustGit(t, root, "worktree", "remove", wt)
 	stdout.Reset()
-	removed, err = closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
+	removed, err = e.closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
 	if err != nil || removed || stdout.String() != "" {
 		t.Errorf("after the folder is gone: closeSession = %v, %v, stdout = %q, want false and no output", removed, err, stdout.String())
 	}
@@ -141,8 +141,8 @@ func TestCloseSessionClaim(t *testing.T) {
 		{"closer ended", true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			wt := startedSession(t)
-			root, err := git.Root("")
+			e, wt := startedSession(t)
+			root, err := git.Root(e.dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -156,15 +156,15 @@ func TestCloseSessionClaim(t *testing.T) {
 				}
 				closer = dead.Process.Pid
 			}
-			setCloser(t, wt, closer, claimed)
-			removed, err := closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return false }, io.Discard)
+			setCloser(t, e, wt, closer, claimed)
+			removed, err := e.closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return false }, io.Discard)
 			if err != nil || removed != tt.wantRemoved {
 				t.Fatalf("closeSession = %v, %v, want %v", removed, err, tt.wantRemoved)
 			}
 			if _, err := os.Stat(wt); (err == nil) == tt.wantRemoved {
 				t.Errorf("worktree exists = %v, want %v", err == nil, !tt.wantRemoved)
 			}
-			if records, err := loadSessions(); err != nil || (len(records) == 0) != tt.wantRemoved {
+			if records, err := e.loadSessions(); err != nil || (len(records) == 0) != tt.wantRemoved {
 				t.Errorf("records = %+v, %v", records, err)
 			}
 		})
@@ -199,26 +199,26 @@ func fakeReviews(t *testing.T, jobs *[]roborev.Job, listErr error, finish func(i
 	}
 }
 
-func closeStarted(t *testing.T, wt string) (bool, string, error) {
+func closeStarted(t *testing.T, e *env, wt string) (bool, string, error) {
 	t.Helper()
-	root, err := git.Root("")
+	root, err := git.Root(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var stdout strings.Builder
-	removed, err := closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
+	removed, err := e.closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
 	return removed, stdout.String(), err
 }
 
 func TestCloseSessionWaitsForReviews(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}}
 	var waited []int
 	fakeReviews(t, &jobs, nil, func(ids []int) {
 		waited = ids
 		jobs[0].Status = "done"
 	})
-	removed, stdout, err := closeStarted(t, wt)
+	removed, stdout, err := closeStarted(t, e, wt)
 	if err != nil || !removed {
 		t.Fatalf("closeSession = %v, %v, want true", removed, err)
 	}
@@ -231,7 +231,7 @@ func TestCloseSessionWaitsForReviews(t *testing.T) {
 	if _, err := os.Stat(wt); err == nil {
 		t.Error("the worktree stays")
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 0 {
+	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
 		t.Errorf("records = %+v, %v, want none", records, err)
 	}
 }
@@ -240,14 +240,14 @@ func TestCloseSessionWaitsForReviewThatWorksInTheWorktree(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("git removes a worktree that a process works in outside Windows")
 	}
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	_, reviewEnds := runIn(t, wt)
 	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}}
 	fakeReviews(t, &jobs, nil, func([]int) {
 		reviewEnds()
 		jobs[0].Status = "done"
 	})
-	removed, stdout, err := closeStarted(t, wt)
+	removed, stdout, err := closeStarted(t, e, wt)
 	if err != nil || !removed {
 		t.Fatalf("closeSession = %v, %v, want true", removed, err)
 	}
@@ -260,7 +260,7 @@ func TestCloseSessionWaitsForReviewThatWorksInTheWorktree(t *testing.T) {
 }
 
 func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
 	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}}
 	var steps []string
@@ -268,12 +268,12 @@ func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
 		steps = append(steps, "wait")
 		jobs[0].Status = "done"
 	})
-	root, err := git.Root("")
+	root, err := git.Root(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	confirm := func(string) bool { steps = append(steps, "question"); return true }
-	if removed, err := closeSession(root, sessionRecord{Worktree: wt}, false, false, confirm, io.Discard); err != nil || !removed {
+	if removed, err := e.closeSession(root, sessionRecord{Worktree: wt}, false, false, confirm, io.Discard); err != nil || !removed {
 		t.Fatalf("closeSession = %v, %v, want true", removed, err)
 	}
 	if want := []string{"question", "wait"}; !slices.Equal(steps, want) {
@@ -282,10 +282,10 @@ func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
 }
 
 func TestCloseSessionReportsRunningReview(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}, {ID: 8, Status: "queued", WorktreePath: wt}}
 	fakeReviews(t, &jobs, nil, func([]int) { jobs[1].Status = "running" })
-	removed, _, err := closeStarted(t, wt)
+	removed, _, err := closeStarted(t, e, wt)
 	want := "roborev review 7 8 still runs in " + wt + "; run the command again after it finishes"
 	if removed || err == nil || err.Error() != want {
 		t.Fatalf("closeSession = %v, %v, want false and %q", removed, err, want)
@@ -293,13 +293,13 @@ func TestCloseSessionReportsRunningReview(t *testing.T) {
 	if _, err := os.Stat(wt); err != nil {
 		t.Errorf("the worktree is gone: %v", err)
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
 		t.Errorf("records = %+v, %v, want one released record", records, err)
 	}
 }
 
 func TestCloseSessionIgnoresOtherReviews(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	jobs := []roborev.Job{
 		{ID: 5, Status: "running", WorktreePath: t.TempDir()},
 		{ID: 6, Status: "queued"},
@@ -307,16 +307,16 @@ func TestCloseSessionIgnoresOtherReviews(t *testing.T) {
 		{ID: 8, Status: "failed", WorktreePath: wt},
 	}
 	fakeReviews(t, &jobs, nil, nil)
-	removed, stdout, err := closeStarted(t, wt)
+	removed, stdout, err := closeStarted(t, e, wt)
 	if err != nil || !removed || stdout != "removed "+wt+"\n" {
 		t.Fatalf("closeSession = %v, %v, stdout %q, want true and only the removal", removed, err, stdout)
 	}
 }
 
 func TestCloseSessionRemovesWithoutRoborev(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	fakeReviews(t, nil, errors.New("exec: \"roborev\": executable file not found"), nil)
-	removed, stdout, err := closeStarted(t, wt)
+	removed, stdout, err := closeStarted(t, e, wt)
 	if err != nil || !removed || stdout != "removed "+wt+"\n" {
 		t.Fatalf("closeSession = %v, %v, stdout %q, want true and only the removal", removed, err, stdout)
 	}
