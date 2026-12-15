@@ -76,6 +76,8 @@ func TestPlanRejectsArguments(t *testing.T) {
 		{"no numbers", nil, "bot-sessions plan: name at least one issue or pull request number\n" + usage},
 		{"word", []string{"abc"}, "bot-sessions plan: \"abc\" is not an issue or pull request number\n"},
 		{"zero", []string{"0"}, "bot-sessions plan: \"0\" is not an issue or pull request number\n"},
+		{"reversed range", []string{"400:395"}, "bot-sessions plan: \"400:395\" is a range whose FIRST is greater than its LAST\n" + usage},
+		{"range without LAST", []string{"395:"}, "bot-sessions plan: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + usage},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

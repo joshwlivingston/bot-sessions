@@ -173,8 +173,10 @@ func TestEndLookupFails(t *testing.T) {
 
 func TestEndRejectsArguments(t *testing.T) {
 	for args, want := range map[string]string{
-		"":    "bot-sessions end: name at least one issue or pull request number\n" + endUsage + "\n",
-		"abc": "bot-sessions end: \"abc\" is not an issue or pull request number\n",
+		"":        "bot-sessions end: name at least one issue or pull request number\n" + endUsage + "\n",
+		"abc":     "bot-sessions end: \"abc\" is not an issue or pull request number\n",
+		"400:395": "bot-sessions end: \"400:395\" is a range whose FIRST is greater than its LAST\n" + endUsage + "\n",
+		"395:":    "bot-sessions end: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + endUsage + "\n",
 	} {
 		var argv []string
 		if args != "" {

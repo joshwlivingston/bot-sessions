@@ -175,6 +175,8 @@ func TestStartRejectsArguments(t *testing.T) {
 		{"--yes without --all", []string{"--yes", "12"}, "bot-sessions start: --yes needs --all\n" + usage},
 		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is neither an issue number nor a draft label such as draft-1\n" + usage},
 		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is neither an issue number nor a draft label such as draft-1\n" + usage},
+		{"reversed range", []string{"12", "400:395"}, "bot-sessions start: \"400:395\" is a range whose FIRST is greater than its LAST\n" + usage},
+		{"range without LAST", []string{"395:"}, "bot-sessions start: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + usage},
 		{"unknown mode", []string{"--mode", "ship", "12"}, "bot-sessions start: --mode is \"ship\"; use plan, build, review, merge or end\n" + usage},
 		{"mode with a draft label", []string{"--mode", "plan", "draft-1"}, "bot-sessions start: --mode can't be used with a draft label\n" + usage},
 	}
@@ -292,6 +294,31 @@ func TestStartRunsEachIssuesNextStep(t *testing.T) {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if want := []string{"plan 12", "merge 16", "end 20"}; !slices.Equal(*ran, want) {
+		t.Errorf("commands = %q, want %q", *ran, want)
+	}
+}
+
+func TestStartRange(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	setStages(t, map[int]gh.MergeTarget{
+		12: openIssue,
+		13: closedIssue,
+		14: {State: "OPEN", OpenPRs: []int{30}},
+		15: {IsPR: true, State: "OPEN"},
+		16: openIssue,
+	}, []gh.Issue{issue(12), issue(14), issue(16)}, 30)
+	setRangeIssues(t, 12, 13, 14, 16)
+	ran := recordCommands(t)
+	code, stdout, stderr := runStartCode("12:16", "13")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := "bot-sessions plan 12\n#13 is done\nbot-sessions merge 14\nbot-sessions plan 16\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if want := []string{"plan 12", "merge 14", "plan 16"}; !slices.Equal(*ran, want) {
 		t.Errorf("commands = %q, want %q", *ran, want)
 	}
 }

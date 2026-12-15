@@ -1,6 +1,6 @@
 wait until a session is ready for the next step
 
-Name each session by its issue number N, or a draft session by its label, such as draft-1. Without arguments, wait watches every recorded session. wait returns as soon as one session is ready, or with --all when every one is. Each ready session prints one line, such as "#75 plan session is ready".
+Name each session by its issue number N, or a draft session by its label, such as draft-1. A range FIRST:LAST, such as 395:400, names every recorded session whose issue number is from FIRST to LAST. Without arguments, wait watches every recorded session. wait returns as soon as one session is ready, or with --all when every one is. Each ready session prints one line, such as "#75 plan session is ready".
 
 A session is ready when it has finished its step's work and ended its turn without a question:
 

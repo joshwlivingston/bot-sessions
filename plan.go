@@ -25,9 +25,9 @@ const planSynopsis = "bot-sessions plan N..."
 const planUsage = "usage: " + planSynopsis + "\n" + numbersHelp
 
 func runPlan(args []string, stdout, stderr io.Writer) int {
-	numbers, ok := parseNumberArgs("plan", planUsage, args, stderr)
+	numbers, code, ok := parseNumberArgs("plan", planUsage, args, stdout, stderr)
 	if !ok {
-		return 2
+		return code
 	}
 	var issues []int
 	for _, n := range numbers {

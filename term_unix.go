@@ -17,3 +17,9 @@ func consoleSize(f *os.File) (width, height int) {
 	}
 	return int(ws.col), int(ws.row)
 }
+
+// stdinTerminal reports whether stdin is a terminal.
+func stdinTerminal() bool {
+	width, _ := consoleSize(os.Stdin)
+	return width > 0
+}

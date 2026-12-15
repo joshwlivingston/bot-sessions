@@ -23,3 +23,13 @@ func consoleSize(f *os.File) (width, height int) {
 	}
 	return int(info.right-info.left) + 1, int(info.bottom-info.top) + 1
 }
+
+var procGetConsoleMode = kernel32.NewProc("GetConsoleMode")
+
+// stdinTerminal reports whether stdin is a console. A file mode check
+// can't tell, because Windows reports NUL as a character device.
+func stdinTerminal() bool {
+	var mode uint32
+	r, _, _ := procGetConsoleMode.Call(os.Stdin.Fd(), uintptr(unsafe.Pointer(&mode)))
+	return r != 0
+}

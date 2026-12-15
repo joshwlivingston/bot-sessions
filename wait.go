@@ -26,7 +26,7 @@ func newWaitCmd() *cobra.Command {
 		Short: summary,
 		Long: summary + `
 
-Name each session by its issue number N, or a draft session by its label, such as draft-1. Without arguments, wait watches every recorded session. wait returns as soon as one session is ready, or with --all when every one is. Each ready session prints one line, such as "#75 plan session is ready".
+Name each session by its issue number N, or a draft session by its label, such as draft-1. A range FIRST:LAST, such as 395:400, names every recorded session whose issue number is from FIRST to LAST. Without arguments, wait watches every recorded session. wait returns as soon as one session is ready, or with --all when every one is. Each ready session prints one line, such as "#75 plan session is ready".
 
 A session is ready when it has finished its step's work and ended its turn without a question:
 
@@ -75,6 +75,12 @@ func runWait(opts waitOptions, args []string, stdout, stderr io.Writer) int {
 	}
 	if opts.timeout < 0 {
 		return fail("--timeout is %s; give a positive duration", opts.timeout)
+	}
+	// wait's exit code 0 means a session is ready, so a declined range
+	// exits 1 too.
+	args, _, ok := expandRanges("wait", "usage: "+waitSynopsis, args, recordedRangeIssues, stdout, stderr)
+	if !ok {
+		return 1
 	}
 	for _, a := range args {
 		if n, err := strconv.Atoi(a); (err != nil || n < 1) && !draftLabel.MatchString(a) {

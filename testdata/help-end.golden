@@ -1,6 +1,6 @@
 close each issue's recorded sessions and remove their worktrees
 
-Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes. Run inside a named session, end waits for the session's turn to end, ends the session, and then runs in the session's tab.
+Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes. A range FIRST:LAST, such as 395:400, names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts. Run inside a named session, end waits for the session's turn to end, ends the session, and then runs in the session's tab.
 
 Usage:
   bot-sessions end N...

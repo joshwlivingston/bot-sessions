@@ -103,6 +103,15 @@ func TestWaitAcceptsDraftLabel(t *testing.T) {
 	checkWait(t, []string{"draft-2"}, 0, "draft-2 draft session is ready\n", "")
 }
 
+func TestWaitAcceptsRange(t *testing.T) {
+	waitRecords(t, sessionRecord{Issue: 3, Mode: "plan", Ready: true}, sessionRecord{Issue: 4, Mode: "build", Ready: true}, sessionRecord{Issue: 7, Mode: "plan"})
+	code, stdout, stderr := runWaitArgs("3", "4", "--timeout", "1s")
+	if code != 0 || stderr != "" {
+		t.Fatalf("wait 3 4: exit code = %d, stderr = %q", code, stderr)
+	}
+	checkWait(t, []string{"2:5", "--timeout", "1s"}, 0, stdout, "")
+}
+
 func TestWaitFailures(t *testing.T) {
 	ended := time.Now().Add(-time.Hour)
 	for _, tc := range []struct {
@@ -113,6 +122,8 @@ func TestWaitFailures(t *testing.T) {
 	}{
 		{"bad argument", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"x"},
 			"bot-sessions wait: \"x\" is neither an issue number nor a draft label such as draft-1\nusage: " + waitSynopsis + "\n"},
+		{"reversed range", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"400:395"},
+			"bot-sessions wait: \"400:395\" is a range whose FIRST is greater than its LAST\nusage: " + waitSynopsis + "\n"},
 		{"negative timeout", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"--timeout", "-1s"},
 			"bot-sessions wait: --timeout is -1s; give a positive duration\n"},
 		{"unknown issue", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"75", "9"},

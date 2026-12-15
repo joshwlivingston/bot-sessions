@@ -107,6 +107,20 @@ func TestContinueNamedIssue(t *testing.T) {
 	}
 }
 
+func TestContinueNamedRange(t *testing.T) {
+	_, pids, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
+	setRangeIssues(t, 14, 16)
+	if code, _, stderr := runContinueCode("13:15"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "build 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if !runner.Alive(pids[16], time.Time{}) {
+		t.Error("the plan session for 16 ended")
+	}
+}
+
 func TestContinueByPullRequest(t *testing.T) {
 	_, _, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
 	calls := setPRs(t, map[int][]int{20: {14}}, nil)
@@ -269,6 +283,8 @@ func TestContinueRejectsArguments(t *testing.T) {
 		"14 --all": "bot-sessions continue: --all can't be used with numbers\n",
 		"abc":      "bot-sessions continue: \"abc\" is not an issue or pull request number\n",
 		"0":        "bot-sessions continue: \"0\" is not an issue or pull request number\n",
+		"400:395":  "bot-sessions continue: \"400:395\" is a range whose FIRST is greater than its LAST\n" + continueUsage + "\n",
+		"395:":     "bot-sessions continue: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + continueUsage + "\n",
 		"--mode x": "bot-sessions continue: unknown flag: --mode\nUsage:\n",
 	} {
 		code, _, stderr := runContinueCode(strings.Fields(args)...)

@@ -33,13 +33,13 @@ func newApproveCmd() *cobra.Command {
 
 const approveSynopsis = "bot-sessions approve (--all | N...)"
 
-const approveHelp = "Each N is an issue number. A plan session writes each plan it shows to plans/N.draft.md in the main worktree. approve records the draft's hash in plans/N.approved. The next bot-sessions continue or bot-sessions start saves the draft as plans/N.md, unless the draft changed after approval."
+const approveHelp = "Each N is an issue number. " + rangeHelp + " A plan session writes each plan it shows to plans/N.draft.md in the main worktree. approve records the draft's hash in plans/N.approved. The next bot-sessions continue or bot-sessions start saves the draft as plans/N.md, unless the draft changed after approval."
 
 const approveUsage = "usage: " + approveSynopsis
 
 func runApprove(all bool, args []string, stdout, stderr io.Writer) int {
-	issues, code := parseIssueArgs("approve", all, args, approveUsage, stderr)
-	if code != 0 {
+	issues, code, ok := parseIssueArgs("approve", all, args, approveUsage, stdout, stderr)
+	if !ok {
 		return code
 	}
 	if !preflight("approve", stderr) {
@@ -52,29 +52,33 @@ func runApprove(all bool, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// parseIssueArgs reads issue numbers for the named command. A nonzero code is
-// the exit code of a usage error, which parseIssueArgs reports on stderr.
-func parseIssueArgs(name string, all bool, args []string, usage string, stderr io.Writer) ([]int, int) {
+// parseIssueArgs reads issue numbers for the named command. When ok is
+// false, the command returns code. parseIssueArgs reports each error on
+// stderr.
+func parseIssueArgs(name string, all bool, args []string, usage string, stdout, stderr io.Writer) (issues []int, code int, ok bool) {
 	if all && len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions %s: --all can't be used with numbers\n%s\n", name, usage)
-		return nil, 2
+		return nil, 2, false
 	}
 	if !all && len(args) == 0 {
 		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue number, or use --all\n%s\n", name, usage)
-		return nil, 2
+		return nil, 2, false
 	}
-	var issues []int
+	args, code, ok = expandRanges(name, usage, args, rangeIssues, stdout, stderr)
+	if !ok {
+		return nil, code, false
+	}
 	for _, a := range args {
 		n, err := strconv.Atoi(a)
 		if err != nil || n < 1 {
 			fmt.Fprintf(stderr, "bot-sessions %s: %q is not an issue number\n%s\n", name, a, usage)
-			return nil, 2
+			return nil, 2, false
 		}
 		if !slices.Contains(issues, n) {
 			issues = append(issues, n)
 		}
 	}
-	return issues, 0
+	return issues, 0, true
 }
 
 // approve records the hash of each plan session's draft among the named

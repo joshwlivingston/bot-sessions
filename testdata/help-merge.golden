@@ -1,6 +1,6 @@
 squash-merge each pull request, or the open pull request that closes each issue
 
-Each N is an issue number or a pull request number. An issue number names the open pull request in this repository that closes the issue.
+Each N is an issue number or a pull request number. An issue number names the open pull request in this repository that closes the issue. A range FIRST:LAST, such as 395:400, names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts.
 
 Usage:
   bot-sessions merge N...

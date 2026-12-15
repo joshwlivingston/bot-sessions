@@ -54,9 +54,9 @@ var pushRepository = func(root string) (remote, repo string, err error) {
 }
 
 func runReview(args []string, stdout, stderr io.Writer) int {
-	numbers, ok := parseNumberArgs("review", reviewUsage, args, stderr)
+	numbers, code, ok := parseNumberArgs("review", reviewUsage, args, stdout, stderr)
 	if !ok {
-		return 2
+		return code
 	}
 	if len(numbers) > 1 {
 		fmt.Fprintf(stderr, "bot-sessions review: name one issue or pull request number\n%s\n", reviewUsage)

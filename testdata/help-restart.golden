@@ -2,7 +2,7 @@ open a new session in each issue's worktree and mode, and close the old one
 
 The new session starts a new conversation. Its tab closes the old session before Claude Code starts, so a session can restart itself. Without --fresh, the worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.
 
-Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes.
+Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes. A range FIRST:LAST, such as 395:400, names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts.
 
 Usage:
   bot-sessions restart [--mode plan|build|review] [--fresh] [--reason TEXT] N...
