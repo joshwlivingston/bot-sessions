@@ -87,7 +87,8 @@ func review(n int, stdout io.Writer) error {
 		}
 	}
 	if _, err := os.Lstat(dir); err == nil {
-		if err := prepareWorktree(root, issue, pr, head, dir, stdout); err != nil {
+		handedOff, err := prepareWorktree(root, issue, pr, head, dir, stdout)
+		if handedOff || err != nil {
 			return err
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -138,26 +139,27 @@ func reviewTarget(root, remote string, n int, stdout io.Writer) (issue, pr int, 
 // prepareWorktree checks the issue's existing worktree: git lists it, and
 // it is on pull request pr's head branch, or on any branch when pr is 0. It
 // hands over a running build session there, and drops the record of a
-// session that ended.
-func prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdout io.Writer) error {
+// session that ended. handedOff is true when review runs inside the build
+// session, whose tab runs review again after the session's turn ends.
+func prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdout io.Writer) (handedOff bool, err error) {
 	// Git in an unlisted folder acts on the main checkout.
 	registered, err := worktreeRegistered(root, dir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !registered {
-		return fmt.Errorf("%s exists, but git doesn't list it as a worktree; remove it or run %s", dir, selfCommand("prune"))
+		return false, fmt.Errorf("%s exists, but git doesn't list it as a worktree; remove it or run %s", dir, selfCommand("prune"))
 	}
 	branch, err := git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
-		return fmt.Errorf("#%d has no branch: %s is detached", issue, dir)
+		return false, fmt.Errorf("#%d has no branch: %s is detached", issue, dir)
 	}
 	if pr != 0 && branch != head.Branch {
-		return fmt.Errorf("%s is on %s, but PR #%d's branch is %s", dir, branch, pr, head.Branch)
+		return false, fmt.Errorf("%s is on %s, but PR #%d's branch is %s", dir, branch, pr, head.Branch)
 	}
 	records, err := loadSessions()
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, r := range records {
 		if !samePath(r.Worktree, dir) {
@@ -166,21 +168,24 @@ func prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdou
 		switch {
 		case !sessionRunning(r):
 			if err := dropRecord(r.Worktree); err != nil {
-				return err
+				return false, err
 			}
 		case r.Mode != "build":
-			return fmt.Errorf("#%d has a running %s session in %s; end it first", issue, r.Mode, dir)
+			return false, fmt.Errorf("#%d has a running %s session in %s; end it first", issue, r.Mode, dir)
 		default:
+			if ok, err := handOff(r, stdout); ok || err != nil {
+				return ok, err
+			}
 			if err := checkOutsideSession(r, "review", fmt.Sprintf("reviewing #%d ends the build session there", issue)); err != nil {
-				return err
+				return false, err
 			}
 			fmt.Fprintf(stdout, "ending the build session for #%d and keeping %s\n", issue, dir)
 			if err := handOver(r); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
-	return nil
+	return false, nil
 }
 
 // checkOutsideSession refuses to end a session that the named command runs
