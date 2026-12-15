@@ -199,7 +199,7 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	}
 	// Nobody may be at the tab to answer, and the claim would block every
 	// other command while the question waits. end and prune ask instead.
-	_, err = closeSession(root, rec, false, func(string) bool { return false }, stdout)
+	_, err = closeSession(root, rec, false, false, func(string) bool { return false }, stdout)
 	return err
 }
 
@@ -300,7 +300,13 @@ func startOver(root string, n int, mode, worktree, base string, stdout io.Writer
 		return fmt.Errorf("%v; then run %s", err, removeAgain)
 	}
 	if others := otherProcesses(sessionRecord{Worktree: worktree}); len(others) > 0 {
-		return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run %s", worktree, describeProcesses(others), removeAgain)
+		then := removeAgain
+		// bot-sessions end n removes the worktree after it stops the
+		// session.
+		if slices.Equal(sessionIssues(others), []int{n}) {
+			then = again
+		}
+		return fmt.Errorf("%s stays, because other programs work in it: %s; %s, then run %s", worktree, describeProcesses(others), stopHint(root, others), then)
 	}
 	if out, err := git.Command(context.Background(), root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
 		// A failed remove may have deleted the .git file, which git

@@ -1,9 +1,31 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
+
+func TestParseSessionArgs(t *testing.T) {
+	for _, s := range []session{{issue: 422, mode: "plan"}, {issue: 7, mode: "build", replace: true, fresh: "abc"}, {mode: "draft", promptFile: "p.txt"}} {
+		got, ok := parseSessionArgs(sessionArgs(os.Args[0], s))
+		if want := (sessionProcess{issue: s.issue, mode: s.mode}); !ok || got != want {
+			t.Errorf("parseSessionArgs(sessionArgs(%+v)) = %+v, %v, want %+v, true", s, got, ok, want)
+		}
+	}
+	if got, ok := parseSessionArgs([]string{os.Args[0], "session", "--issue=7", "--mode=review", "--", "claude"}); !ok || got != (sessionProcess{issue: 7, mode: "review"}) {
+		t.Errorf("parseSessionArgs with --issue=7 = %+v, %v, want #7 in review, true", got, ok)
+	}
+	for _, argv := range [][]string{
+		{"claude.exe", "session", "--issue", "7", "--mode", "plan"},
+		{os.Args[0], "end", "--issue", "7", "--mode", "plan"},
+		{os.Args[0], "session", "--mode", "plan", "--", "--issue", "7"},
+	} {
+		if got, ok := parseSessionArgs(argv); ok {
+			t.Errorf("parseSessionArgs(%q) = %+v, true, want false", argv, got)
+		}
+	}
+}
 
 func TestFreshBaseEmptyRemote(t *testing.T) {
 	dir := newRepo(t)

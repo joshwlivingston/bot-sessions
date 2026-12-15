@@ -109,7 +109,7 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 				continue
 			}
 			// closeSession says why a worktree stays.
-			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, stdout); cerr != nil {
+			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, false, func(string) bool { return false }, stdout); cerr != nil {
 				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
 			}
 		}
@@ -269,6 +269,50 @@ func sessionArgs(self string, s session) []string {
 	}
 	argv = append(argv, "--")
 	return append(argv, claudeArgs(s)...)
+}
+
+// parseSessionArgs reads the issue and mode from a session wrapper's
+// command line, as sessionArgs builds it. The program must be bot-sessions,
+// by the name that this process runs under. A draft session lacks an issue.
+func parseSessionArgs(argv []string) (sessionProcess, bool) {
+	program := func(path string) string {
+		base := strings.ToLower(filepath.Base(strings.ReplaceAll(path, `\`, "/")))
+		return strings.TrimSuffix(base, ".exe")
+	}
+	if len(argv) < 2 || program(argv[0]) != program(os.Args[0]) || argv[1] != "session" {
+		return sessionProcess{}, false
+	}
+	var s sessionProcess
+	issue := ""
+	for i := 2; i < len(argv) && argv[i] != "--"; i++ {
+		name, value, inline := strings.Cut(argv[i], "=")
+		if name != "--issue" && name != "--mode" {
+			continue
+		}
+		if !inline {
+			if i+1 >= len(argv) {
+				break
+			}
+			i++
+			value = argv[i]
+		}
+		if name == "--issue" {
+			issue = value
+		} else {
+			s.mode = value
+		}
+	}
+	if s.mode == "" {
+		return sessionProcess{}, false
+	}
+	if s.mode != "draft" {
+		n, err := strconv.Atoi(issue)
+		if err != nil || n < 1 {
+			return sessionProcess{}, false
+		}
+		s.issue = n
+	}
+	return s, true
 }
 
 // planDir is the folder in the main worktree that holds the plan files.

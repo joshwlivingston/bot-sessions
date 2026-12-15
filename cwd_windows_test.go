@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -176,11 +177,92 @@ func TestOtherProcessesAsksTheRunner(t *testing.T) {
 	}
 }
 
-func TestCurrentDirChars(t *testing.T) {
-	for length, want := range map[uint16]int{0: 0, 1: 0, 3: 1, 8: 4, maxCurrentDirectoryLength: 32767, maxCurrentDirectoryLength + 1: 0} {
-		if got := currentDirChars(length); got != want {
-			t.Errorf("currentDirChars(%d) = %d, want %d", length, got, want)
+func TestUnicodeStringChars(t *testing.T) {
+	for length, want := range map[uint16]int{0: 0, 1: 0, 3: 1, 8: 4, maxUnicodeStringLength: 32767, maxUnicodeStringLength + 1: 0} {
+		if got := unicodeStringChars(length); got != want {
+			t.Errorf("unicodeStringChars(%d) = %d, want %d", length, got, want)
 		}
+	}
+}
+
+func TestReadCommandLine(t *testing.T) {
+	dir := t.TempDir()
+	cmd := helperCommand("sleep", "a b", `c"d`, "")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	waitForProcessIn(t, dir, cmd.Process.Pid)
+	if got, ok := processArgs(cmd.Process.Pid); !ok || !slices.Equal(got, cmd.Args) {
+		t.Errorf("processArgs = %q, %v, want %q, true", got, ok, cmd.Args)
+	}
+}
+
+// startWrapper starts a helper whose command line is the wrapper's of a
+// session for issue in mode, and whose child sleeps in dir as the session's
+// Claude Code. It returns both PIDs.
+func startWrapper(t *testing.T, dir string, issue int, mode string) (wrapper, child int) {
+	t.Helper()
+	cmd := helperCommand("wrapper", sessionArgs(os.Args[0], session{issue: issue, mode: mode})[1:]...)
+	cmd.Env = append(cmd.Env, "BOT_SESSIONS_HELPER_DIR="+dir)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err = strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if p, err := os.FindProcess(child); err == nil {
+			p.Kill()
+		}
+	})
+	waitForProcessIn(t, dir, child)
+	return cmd.Process.Pid, child
+}
+
+func TestProcessesInNamesSession(t *testing.T) {
+	dir := t.TempDir()
+	wrapper, child := startWrapper(t, dir, 422, "plan")
+	plain := helperCommand("sleep")
+	plain.Dir = dir
+	if err := plain.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { plain.Process.Kill(); plain.Wait() })
+
+	found := waitForProcessIn(t, dir, plain.Process.Pid)
+	want := map[int]sessionProcess{child: {issue: 422, mode: "plan", wrapper: wrapper}, plain.Process.Pid: {}}
+	for pid, s := range want {
+		i := slices.IndexFunc(found, func(p process) bool { return p.pid == pid })
+		if i < 0 || found[i].session != s {
+			t.Errorf("processesIn = %+v, want process %d with session %+v", found, pid, s)
+		}
+	}
+}
+
+func TestOtherProcessesKeepsAnotherSession(t *testing.T) {
+	dir := t.TempDir()
+	_, child := startWrapper(t, dir, 14, "plan")
+	recorded, _ := startHelper(t, "sleep")
+	rec := sessionRecord{Worktree: dir, WrapperPID: recorded, Started: time.Now()}
+	listed := func(p process) bool { return p.pid == child }
+
+	if got := otherProcesses(rec); !slices.ContainsFunc(got, listed) {
+		t.Errorf("otherProcesses = %+v, want it to hold the other session's process %d", got, child)
+	}
+	if got := ownProcesses(rec); slices.ContainsFunc(got, listed) {
+		t.Errorf("ownProcesses = %+v, want it without the other session's process %d", got, child)
 	}
 }
 
@@ -432,5 +514,169 @@ func TestSessionFreshStopsIdleShell(t *testing.T) {
 	}
 	if err := exec.Command("git", "-C", wt, "symbolic-ref", "-q", "HEAD").Run(); err == nil {
 		t.Error("the worktree has a branch checked out, want it recreated detached")
+	}
+}
+
+func TestEndStopsUnrecordedSession(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	if err := dropRecord(wt); err != nil {
+		t.Fatal(err)
+	}
+	wrapper, child := startWrapper(t, wt, 14, "plan")
+
+	code, stdout, stderr := runEndCode(t, "14")
+	found := fmt.Sprintf("found the plan session for #14 in %s, which lacks a record\n", wt)
+	if code != 0 || !strings.Contains(stdout, found) || !strings.Contains(stdout, "removed "+wt) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and removed %s", code, stdout, stderr, found, wt)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("the worktree still exists: %v", err)
+	}
+	for _, pid := range []int{wrapper, child} {
+		if runner.Alive(pid, time.Time{}) {
+			t.Errorf("the session's process %d still runs", pid)
+		}
+	}
+}
+
+func TestEndStopsSessionWithStaleRecord(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	wrapper, child := startWrapper(t, wt, 14, "build")
+
+	code, stdout, stderr := runEndCode(t, "14")
+	found := fmt.Sprintf("found the build session for #14 in %s, whose record names a wrapper that has ended\n", wt)
+	if code != 0 || !strings.Contains(stdout, found) || !strings.Contains(stdout, "removed "+wt) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and removed %s", code, stdout, stderr, found, wt)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("the worktree still exists: %v", err)
+	}
+	for _, pid := range []int{wrapper, child} {
+		if runner.Alive(pid, time.Time{}) {
+			t.Errorf("the session's process %d still runs", pid)
+		}
+	}
+}
+
+func TestEndKeepsAnotherIssuesSession(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	wrapper, child := startWrapper(t, wt, 15, "plan")
+
+	code, stdout, stderr := runEndCode(t, "14")
+	blocked := wt + " stays, because other programs work in it"
+	if code != 1 || strings.Contains(stdout, "found") || !strings.Contains(stderr, blocked) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, nothing found and %q", code, stdout, stderr, blocked)
+	}
+	for _, pid := range []int{wrapper, child} {
+		if !runner.Alive(pid, time.Time{}) {
+			t.Errorf("the session for #15, process %d, was ended", pid)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(wt, ".git")); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
+	}
+}
+
+func TestEndNamesBlockingSession(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
+	recorded, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, recorded, time.Now())
+	_, child := startWrapper(t, wt, 15, "plan")
+
+	code, _, stderr := runEndCode(t, "14")
+	want := fmt.Sprintf("bot-sessions end: %s stays, because other programs work in it: %s (process %d), the plan session for #15; run bot-sessions -C %s end 15 to stop the session, then run the command again\n", wt, filepath.Base(os.Args[0]), child, shellQuote(root))
+	if code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if !runner.Alive(recorded, time.Time{}) {
+		t.Error("the recorded session was ended")
+	}
+}
+
+func TestEndStopsSecondSessionForIssue(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	recorded, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, recorded, time.Now())
+	wrapper, child := startWrapper(t, wt, 14, "build")
+
+	code, stdout, stderr := runEndCode(t, "14")
+	if code != 0 || !strings.Contains(stdout, "removed "+wt) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and removed %s", code, stdout, stderr, wt)
+	}
+	for _, pid := range []int{recorded, wrapper, child} {
+		if runner.Alive(pid, time.Time{}) {
+			t.Errorf("process %d still runs", pid)
+		}
+	}
+}
+
+func TestSessionFreshNamesBlockingSession(t *testing.T) {
+	wt := startedSession(t)
+	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
+	base := strings.TrimSpace(mustGit(t, wt, "rev-parse", "origin/main"))
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	setStdin(t, "")
+	again := "bot-sessions -C " + shellQuote(root) + " start --mode plan 14"
+	for _, tt := range []struct {
+		issue int
+		then  string
+	}{
+		{14, again},
+		{15, fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(wt), again)},
+	} {
+		_, child := startWrapper(t, wt, tt.issue, "plan")
+		t.Chdir(wt)
+		t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
+		var stdout, errOut strings.Builder
+		code := run([]string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", base, "--", os.Args[0]}, &stdout, &errOut)
+		stderr := errOut.String()
+		want := fmt.Sprintf("bot-sessions session: %s stays, because other programs work in it: %s (process %d), the plan session for #%d; run bot-sessions -C %s end %d to stop the session, then run %s\n", wt, filepath.Base(os.Args[0]), child, tt.issue, shellQuote(root), tt.issue, tt.then)
+		if code != 0 || stderr != want {
+			t.Errorf("#%d: exit code = %d, stderr = %q, want 0 and %q", tt.issue, code, stderr, want)
+		}
+		if p, err := os.FindProcess(child); err == nil {
+			p.Kill()
+		}
+	}
+}
+
+func TestPruneKeepsSessionForIssue(t *testing.T) {
+	wt := closedPlanSession(t)
+	_, child := startWrapper(t, wt, 14, "plan")
+
+	code, _, stderr := runPruneCode(t)
+	if hint := "end 14 to stop the session"; code != 1 || !strings.Contains(stderr, hint) {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, hint)
+	}
+	if !runner.Alive(child, time.Time{}) {
+		t.Error("the session for #14 was ended")
 	}
 }

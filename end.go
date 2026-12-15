@@ -17,8 +17,8 @@ import (
 func newEndCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         strings.TrimPrefix(endSynopsis, "bot-sessions "),
-		Short:       "close each issue's recorded sessions and remove their worktrees",
-		Long:        "close each issue's recorded sessions and remove their worktrees\n\n" + numbersHelp + " " + endInsideHelp,
+		Short:       "close each issue's sessions and remove their worktrees",
+		Long:        "close each issue's sessions and remove their worktrees\n\n" + numbersHelp + " " + endInsideHelp,
 		Annotations: toolsAnnotation("git"),
 		RunE:        runE(runEnd),
 	}
@@ -128,6 +128,11 @@ func end(issues []int, stdout io.Writer) error {
 		return err
 	}
 	root := filepath.FromSlash(worktrees[0])
+	for _, n := range issues {
+		if err := adoptSessions(root, n, stdout); err != nil {
+			return err
+		}
+	}
 	records, err := loadSessions()
 	if err != nil {
 		return err
@@ -159,7 +164,7 @@ func end(issues []int, stdout io.Writer) error {
 			}
 			found = true
 			fmt.Fprintf(stdout, "closing the %s session for #%d\n", r.Mode, r.Issue)
-			if _, err := closeSession(root, r, true, confirm, stdout); err != nil {
+			if _, err := closeSession(root, r, true, true, confirm, stdout); err != nil {
 				errs = append(errs, err)
 			}
 		}
