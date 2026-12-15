@@ -1003,7 +1003,9 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, chatTranscript(t, `Use "approve" here.`)))
 		askReason(t, stdout)
 		_, stdout, _ = runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, unshownChat))
-		denyReason(t, stdout)
+		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+			t.Errorf("reason = %q, want a deny for the unshown body", reason)
+		}
 	})
 	t.Run("unread message", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue comment 1 --repo o/r -b "$B"`, shown)
