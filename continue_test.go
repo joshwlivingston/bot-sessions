@@ -447,3 +447,19 @@ func TestContinueKeepsRestartedPlanSessionWorktree(t *testing.T) {
 		t.Error("the detached plan session for 16 still runs")
 	}
 }
+
+func TestContinueSkipsWorktreeThatGitCantRead(t *testing.T) {
+	_, _, argvs := continuePlans(t, []int{14}, []int{14})
+	wt := worktreeOf(t, 14)
+	writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(t.TempDir(), "gone")+"\n")
+	code, stdout, stderr := runContinueCode("14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !strings.HasPrefix(stdout, "#14 stays in planning: git symbolic-ref HEAD in "+wt+": ") {
+		t.Errorf("stdout = %q, want #14 kept in planning", stdout)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("continue opened tabs: %q", *argvs)
+	}
+}

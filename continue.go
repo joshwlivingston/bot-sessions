@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -160,8 +163,15 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 	}
 	var ready, onBranch []int
 	for _, s := range sessions {
+		branch := false
+		if s.mode == "build" {
+			if branch, err = hasBranch(s.dir); err != nil {
+				fmt.Fprintf(stdout, "#%d stays in planning: %v\n", s.issue, err)
+				continue
+			}
+		}
 		switch {
-		case s.mode == "build" && hasBranch(s.dir):
+		case branch:
 			onBranch = append(onBranch, s.issue)
 		case s.mode == "build":
 			ready = append(ready, s.issue)
@@ -191,7 +201,20 @@ func continueSessions(issues []int, all bool, stdout io.Writer) error {
 }
 
 // hasBranch reports whether worktree has a branch checked out. start
-// creates each worktree detached.
-func hasBranch(worktree string) bool {
-	return git.Command(context.Background(), worktree, "symbolic-ref", "-q", "HEAD").Run() == nil
+// creates each worktree detached. Any other git failure is an error, so a
+// worktree that holds build work is never taken for a detached one.
+func hasBranch(worktree string) (bool, error) {
+	// start creates a missing worktree again.
+	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	out, err := git.Command(context.Background(), worktree, "symbolic-ref", "-q", "HEAD").CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return false, nil
+	}
+	return false, fmt.Errorf("git symbolic-ref HEAD in %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
 }
