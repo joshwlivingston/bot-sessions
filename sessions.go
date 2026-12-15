@@ -42,6 +42,11 @@ type sessionRecord struct {
 	// Next has ended, and stays true after the wrapper takes Next.
 	Next    []string `json:"next,omitempty"`
 	HandOff bool     `json:"handOff,omitempty"`
+	// Restarted is true once restart, run inside the session, has opened
+	// the tab that replaces it. The review gate then lets the session's turn
+	// end without a branch review of HEAD. The new session's record starts
+	// without it.
+	Restarted bool `json:"restarted,omitempty"`
 }
 
 // sessionModes lists the modes that session accepts.

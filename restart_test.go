@@ -277,6 +277,25 @@ func TestRestartInsideWorktree(t *testing.T) {
 	if got := tabs(*argvs); !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q, with the caller's own session last", got, want)
 	}
+	if got := restartedIssues(t); !slices.Equal(got, []int{14}) {
+		t.Errorf("restarted records = %v, want only #14's", got)
+	}
+}
+
+// restartedIssues lists the issues whose records restart marked.
+func restartedIssues(t *testing.T) []int {
+	t.Helper()
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var issues []int
+	for _, r := range records {
+		if r.Restarted {
+			issues = append(issues, r.Issue)
+		}
+	}
+	return issues
 }
 
 func TestRestartInsideWorktreeKeepsSessionAfterError(t *testing.T) {
@@ -300,6 +319,9 @@ func TestRestartInsideWorktreeKeepsSessionAfterError(t *testing.T) {
 	prompts, _ := filepath.Glob(filepath.Join(sessions, draftsFolder, "restart-14-*"))
 	if len(prompts) != 0 {
 		t.Errorf("prompt files = %q, want #14's removed", prompts)
+	}
+	if got := restartedIssues(t); len(got) != 0 {
+		t.Errorf("restarted records = %v, want none", got)
 	}
 }
 
