@@ -1486,7 +1486,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) (string, *dra
 	p.addText("Body (from "+req.BodyFile+")", text)
 	argExpands := c.expands[call.first:]
 	title := draftText{req.Title, allKnown(flagTexts(args, argExpands, "--title", "-t"))}
-	body := draftText{text, known && !slices.Contains(c.expands[call.start:call.first], true) && allKnown(flagTexts(args, argExpands, "--body-file", "-F"))}
+	body := draftText{text, known && !slices.Contains(c.expands[call.start:call.sub], true) && allKnown(flagTexts(args, argExpands, "--body-file", "-F"))}
 	if len(req.Blockers) > 0 {
 		var refs []string
 		for _, b := range req.Blockers {
