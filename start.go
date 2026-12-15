@@ -2,23 +2,18 @@ package main
 
 import (
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
-	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 )
 
@@ -56,29 +51,6 @@ type startOptions struct {
 
 // askAbove is the most sessions that start --all opens without asking.
 const askAbove = 5
-
-type session struct {
-	issue int
-	mode  string
-	// planned is whether the issue's plan file exists.
-	planned bool
-	name    string
-	prompt  string
-	// dir is the session's worktree.
-	dir string
-	// promptFile holds the session's first prompt, in place of prompt.
-	promptFile string
-	// existing is true when the session opens in a worktree that is already
-	// there, which stays when the tab fails to open.
-	existing bool
-	// replace is true when the tab's wrapper ends the session recorded in
-	// the worktree and takes its record. Until then that record stays, so
-	// a tab that fails to open leaves the old session running.
-	replace bool
-	// fresh is the commit that the wrapper recreates a replaced session's
-	// worktree from, after it deletes the issue's plan files.
-	fresh string
-}
 
 func runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
 	if opts.mode != "" && opts.mode != "plan" && opts.mode != "build" {
@@ -255,73 +227,6 @@ func start(issues []int, mode string, ask bool, stdout io.Writer) error {
 	return launch(root, self, base, sessions, stdout)
 }
 
-// launch creates each session's worktree from base, or records the session
-// in its existing worktree, and opens its tab or window. When a tab fails to
-// open, it removes the worktrees, records and prompt files of the sessions
-// that never opened. An existing worktree stays.
-func launch(root, self, base string, sessions []session, stdout io.Writer) (err error) {
-	created, launched := 0, 0
-	defer func() {
-		for _, s := range sessions[launched:] {
-			if s.promptFile != "" {
-				os.Remove(s.promptFile)
-			}
-		}
-		// A worktree whose tab never opened would block the next start.
-		for _, s := range sessions[launched:created] {
-			if s.replace {
-				continue
-			}
-			if s.existing {
-				if derr := dropRecord(s.dir); derr != nil {
-					err = errors.Join(err, derr)
-				}
-				continue
-			}
-			// closeSession says why a worktree stays.
-			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, func(string) bool { return false }, stdout); cerr != nil {
-				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
-			}
-		}
-	}()
-	for _, s := range sessions {
-		switch {
-		case s.replace:
-			err = nil
-		case s.existing:
-			err = updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
-				return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
-			})
-		default:
-			err = addWorktree(root, s, base)
-		}
-		if err != nil {
-			return err
-		}
-		created++
-	}
-
-	windows := make([]runner.Window, len(sessions))
-	for i, s := range sessions {
-		windows[i] = runner.Window{Name: s.name, Dir: s.dir, Argv: sessionArgs(self, s)}
-	}
-	attach, err := newRunner().Open(windows, func(i int) {
-		launched++
-		if sessions[i].prompt == "" {
-			fmt.Fprintf(stdout, "started %s\n", sessions[i].name)
-		} else {
-			fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].name, sessions[i].prompt)
-		}
-	})
-	if err != nil {
-		return err
-	}
-	if attach != "" {
-		fmt.Fprintf(stdout, "to see the sessions, run: %s\n", attach)
-	}
-	return nil
-}
-
 // planToReplace returns the recorded plan session that s replaces. A
 // build session replaces the plan session once the plan file exists,
 // because the plan is done.
@@ -356,15 +261,6 @@ func checkOutside(plans []sessionRecord) error {
 		}
 	}
 	return nil
-}
-
-// within reports whether path is dir or inside it.
-func within(dir, path string) bool {
-	rel, err := filepath.Rel(dir, path)
-	if goos == "windows" {
-		rel, err = filepath.Rel(strings.ToLower(dir), strings.ToLower(path))
-	}
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // closePlanSessions closes the plan sessions that build sessions replace.
@@ -410,81 +306,6 @@ func closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) err
 		}
 	}
 	return nil
-}
-
-// worktreesFolder holds one worktree per session, relative to the main
-// worktree.
-const worktreesFolder = ".claude/worktrees"
-
-// checkWorktreePath refuses a session whose worktree path is taken, because
-// a worktree left over from an earlier session may be built on an old main.
-func checkWorktreePath(s session, records []sessionRecord) error {
-	for _, r := range records {
-		if r.known() && samePath(r.Worktree, s.dir) {
-			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.dir, selfCommand("prune"))
-		}
-	}
-	if _, err := os.Lstat(s.dir); !errors.Is(err, fs.ErrNotExist) {
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("%s exists, and bot-sessions didn't create it; move or remove it", s.dir)
-	}
-	return nil
-}
-
-func samePath(a, b string) bool {
-	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) && (goos == "windows" || filepath.Clean(a) == filepath.Clean(b))
-}
-
-// freshBase fetches remote and returns the commit that new worktrees start
-// from: remote's default branch, or <remote>/main when <remote>/HEAD is
-// unset. A remote without branches, such as a new GitHub repository, gets
-// its own error, because git remote set-head fails there too. Otherwise the
-// error lists the remote's branches for git remote set-head.
-func freshBase(root, remote string) (string, error) {
-	if out, err := git.Command(context.Background(), root, "fetch", "-q", remote).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
-	}
-	for _, ref := range []string{"refs/remotes/" + remote + "/HEAD", "refs/remotes/" + remote + "/main"} {
-		if commit, err := git.Output(root, "rev-parse", "--verify", "-q", ref+"^{commit}"); err == nil {
-			return commit, nil
-		}
-	}
-	// ls-remote asks the remote itself: a fetch without --prune keeps stale
-	// tracking refs of branches the remote has deleted.
-	branches, err := git.RemoteHeads(root, remote)
-	if err != nil {
-		return "", err
-	}
-	if len(branches) == 0 {
-		return "", fmt.Errorf("%s has no commits; push the first commit to %s before you start a session", remote, remote)
-	}
-	// set-head --auto fails when the remote's HEAD names a missing branch,
-	// so the advice names a branch that exists.
-	return "", fmt.Errorf("%s has neither a default branch nor a main branch; its branches are %s; run: git remote set-head %s <branch>", remote, strings.Join(branches, ", "), remote)
-}
-
-// addWorktree creates the session's worktree, detached at base, and records
-// the session.
-func addWorktree(root string, s session, base string) error {
-	if out, err := git.Command(context.Background(), root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
-		return fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
-	}
-	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
-		// checkWorktreePath let only a record with an unknown mode through.
-		// Left in place, it would share the path, and prune or end would
-		// remove the new session's worktree with it.
-		r = slices.DeleteFunc(r, func(old sessionRecord) bool { return samePath(old.Worktree, s.dir) })
-		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
-	})
-	if err != nil {
-		// An unrecorded worktree would block the next start.
-		if out, rerr := git.Command(context.Background(), root, "worktree", "remove", "--force", s.dir).CombinedOutput(); rerr != nil {
-			err = errors.Join(err, fmt.Errorf("git worktree remove %s: %v: %s", s.dir, rerr, strings.TrimSpace(string(out))))
-		}
-	}
-	return err
 }
 
 // plannedSessions picks each issue's mode: build when its plan file exists
@@ -589,194 +410,4 @@ func saveApproved(root string, n int, stdout io.Writer) error {
 		return err
 	}
 	return os.Remove(approval)
-}
-
-// sessionDir is the worktree that start opens for issue n.
-func sessionDir(root string, n int) string {
-	return filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+strconv.Itoa(n))
-}
-
-// claudeArgs starts Claude Code for session s.
-func claudeArgs(s session) []string {
-	return claude.Args(s.name, s.prompt)
-}
-
-// sessionArgs runs Claude Code through the session wrapper, which records
-// the session and cleans up after it.
-func sessionArgs(self string, s session) []string {
-	argv := []string{self, "session"}
-	if s.mode != "draft" {
-		argv = append(argv, "--issue", strconv.Itoa(s.issue))
-	}
-	argv = append(argv, "--mode", s.mode)
-	if s.promptFile != "" {
-		argv = append(argv, "--prompt-file", s.promptFile)
-	}
-	if s.replace {
-		argv = append(argv, "--replace")
-	}
-	if s.fresh != "" {
-		argv = append(argv, "--fresh", s.fresh)
-	}
-	argv = append(argv, "--")
-	return append(argv, claudeArgs(s)...)
-}
-
-// planDir is the folder in the main worktree that holds the plan files.
-const planDir = "plans"
-
-// planFile is issue n's plan file, relative to the main worktree.
-func planFile(n int) string {
-	return planDir + "/" + strconv.Itoa(n) + ".md"
-}
-
-// draftFile is the plan that issue n's plan session showed last, relative
-// to the main worktree.
-func draftFile(n int) string {
-	return planDir + "/" + strconv.Itoa(n) + ".draft.md"
-}
-
-// approvalFile records the hash of the draft that bot-sessions approve
-// approved, relative to the main worktree.
-func approvalFile(n int) string {
-	return planDir + "/" + strconv.Itoa(n) + ".approved"
-}
-
-// blobHash is Git's blob hash of the file at path, the value that git
-// hash-object --no-filters prints. Computing it in Go keeps it the same on
-// every platform, whatever Git's line ending settings are.
-func blobHash(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	h := sha1.New()
-	fmt.Fprintf(h, "blob %d", len(data))
-	h.Write([]byte{0})
-	h.Write(data)
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// ensurePlanFolder creates a missing plan folder and gitignores it, because
-// plan files stay out of Git.
-func ensurePlanFolder(root, folder string, stdout io.Writer) error {
-	abs := filepath.Join(root, filepath.FromSlash(folder))
-	if _, err := os.Stat(abs); errors.Is(err, fs.ErrNotExist) {
-		if err := os.MkdirAll(abs, 0o755); err != nil {
-			return err
-		}
-		fmt.Fprintln(stdout, "created "+abs)
-	} else if err != nil {
-		return err
-	}
-	return ensureIgnored(root, folder, stdout)
-}
-
-// ensureIgnored gitignores folder unless Git already ignores it.
-func ensureIgnored(root, folder string, stdout io.Writer) error {
-	written, err := ignoreFolder(root, folder)
-	if err == nil && written != "" {
-		fmt.Fprintf(stdout, "created %s\n", written)
-	}
-	return err
-}
-
-// ignoreFolder writes a .gitignore that holds * into folder unless Git
-// already ignores the folder, and returns the file's path relative to root.
-// The file ignores itself as well, so the root .gitignore and every tracked
-// file stay as they are. A .gitignore already in folder stays as it is, and
-// when it leaves the folder's files unignored, ignoreFolder fails.
-func ignoreFolder(root, folder string) (string, error) {
-	// Git reports a tracked file as not ignored, so it checks a sample
-	// file instead of the .gitignore itself.
-	sample := folder + "/x"
-	err := git.Command(context.Background(), root, "check-ignore", "-q", sample).Run()
-	var exit *exec.ExitError
-	switch {
-	case err == nil:
-		return "", nil
-	case !errors.As(err, &exit) || exit.ExitCode() != 1:
-		return "", fmt.Errorf("git check-ignore %s: %v", sample, err)
-	}
-	file := folder + "/.gitignore"
-	abs := filepath.Join(root, filepath.FromSlash(file))
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		return "", err
-	}
-	f, err := os.OpenFile(abs, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if errors.Is(err, fs.ErrExist) {
-		return "", fmt.Errorf("%s leaves the files in %s/ unignored; add /%s/ to the root .gitignore", file, folder, folder)
-	}
-	if err != nil {
-		return "", err
-	}
-	_, err = f.WriteString("*\n")
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		// A partial file would pass for the user's own on the next start.
-		os.Remove(abs)
-		return "", err
-	}
-	return file, nil
-}
-
-// optInDeclined is the file in sessionsDir that records a no to the opt-in
-// question, so start asks only once in each repository.
-const optInDeclined = "opt-in-declined"
-
-// offerOptIn asks once whether to write the opt-in hooks into root's
-// .claude/settings.json. A yes writes them, and an empty line or any other
-// answer records a no. When input ends before an answer, as in a script,
-// nothing is written or recorded, so the question comes back in a terminal.
-func offerOptIn(root string, stdout io.Writer) error {
-	if hasManagedHooks(root) {
-		return nil
-	}
-	dir, err := sessionsDir()
-	if err != nil {
-		return err
-	}
-	marker := filepath.Join(dir, optInDeclined)
-	if _, err := os.Stat(marker); err == nil {
-		return nil
-	}
-	fmt.Fprint(stdout, "Cover every Claude session in this repo? This writes .claude/settings.json. [y/N] ")
-	answer, ok := readLine(stdin)
-	if !ok {
-		fmt.Fprintln(stdout)
-		return nil
-	}
-	if a := strings.ToLower(strings.TrimSpace(answer)); a == "y" || a == "yes" {
-		if _, err := writeOptIn(root); err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "wrote %s; review and commit it\n", claude.SettingsFile)
-		return nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(marker, nil, 0o644)
-}
-
-// readLine reads one line a byte at a time, so the questions that start
-// asks later still get the input that follows it. ok is false when input
-// ends before a line does.
-func readLine(r io.Reader) (line string, ok bool) {
-	var b strings.Builder
-	buf := make([]byte, 1)
-	for {
-		n, err := r.Read(buf)
-		if n == 1 {
-			if buf[0] == '\n' {
-				return b.String(), true
-			}
-			b.WriteByte(buf[0])
-		}
-		if err != nil {
-			return b.String(), b.Len() > 0
-		}
-	}
 }
