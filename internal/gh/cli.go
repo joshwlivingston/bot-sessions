@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -49,6 +50,17 @@ func readJSON(dir, repo string, v any, args ...string) error {
 		return fmt.Errorf("reading the gh %s %s output: %v", args[0], args[1], err)
 	}
 	return nil
+}
+
+// MergedPR reports whether a merged pull request has branch as its head, in
+// the repository that gh picks for dir.
+func MergedPR(dir, branch string) (bool, error) {
+	out, err := Output(dir, nil, "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--jq", "length")
+	if err != nil {
+		return false, err
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+	return n > 0, nil
 }
 
 // BranchPRs lists the open pull requests in repo whose head is branch. It

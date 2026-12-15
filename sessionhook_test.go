@@ -135,14 +135,15 @@ func TestSessionHookBuild(t *testing.T) {
 
 func TestSessionHookReview(t *testing.T) {
 	for _, tc := range []struct {
-		name, merged, jobs string
-		branchReview       bool
-		want               bool
+		name, jobs   string
+		merged       bool
+		branchReview bool
+		want         bool
 	}{
-		{"merged", "1\n", `[{"id":6,"status":"done","closed":true}]`, true, true},
-		{"unmerged", "0\n", `[{"id":6,"status":"done","closed":true}]`, true, false},
-		{"branch review open", "1\n", `[{"id":6,"status":"done","closed":false}]`, true, false},
-		{"branch review missing", "1\n", `[{"id":6,"status":"done","closed":true}]`, false, false},
+		{"merged", `[{"id":6,"status":"done","closed":true}]`, true, true, true},
+		{"unmerged", `[{"id":6,"status":"done","closed":true}]`, false, true, false},
+		{"branch review open", `[{"id":6,"status":"done","closed":false}]`, true, true, false},
+		{"branch review missing", `[{"id":6,"status":"done","closed":true}]`, true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := gateRepo(t, "feat/x")
@@ -151,14 +152,14 @@ func TestSessionHookReview(t *testing.T) {
 				head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 				jobs = strings.Replace(jobs, `"id":6,`, `"id":6,"git_ref":"`+branchReviewRef(head)+`",`, 1)
 			}
-			oldList, oldGh := listReviews, runGhIn
-			t.Cleanup(func() { listReviews, runGhIn = oldList, oldGh })
+			oldList, oldMerged := listReviews, mergedPR
+			t.Cleanup(func() { listReviews, mergedPR = oldList, oldMerged })
 			listReviews = func(string, ...string) ([]roborev.Job, error) { return decodeJobs(t, jobs), nil }
-			runGhIn = func(_ string, args ...string) ([]byte, error) {
-				if want := "pr list --head feat/x --state merged --json number --jq length"; strings.Join(args, " ") != want {
-					t.Errorf("gh %q, want %q", args, want)
+			mergedPR = func(_, branch string) (bool, error) {
+				if branch != "feat/x" {
+					t.Errorf("mergedPR(%q), want feat/x", branch)
 				}
-				return []byte(tc.merged), nil
+				return tc.merged, nil
 			}
 			if got := stopReady(t, sessionRecord{Issue: 14, Mode: "review", Worktree: dir}, "#15 is merged."); got != tc.want {
 				t.Errorf("ready = %v, want %v", got, tc.want)

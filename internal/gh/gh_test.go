@@ -15,10 +15,15 @@ import (
 )
 
 // TestMain runs the test binary as gh when GH_TEST_HELPER is set. The fake
-// gh prints its arguments and GH_REPO, prints a version for --version, and
-// fails when its first argument is "fail".
+// gh prints GH_TEST_STDOUT when it is set. Otherwise it prints its
+// arguments and GH_REPO, prints a version for --version, and fails when its
+// first argument is "fail".
 func TestMain(m *testing.M) {
 	if os.Getenv("GH_TEST_HELPER") == "1" {
+		if out := os.Getenv("GH_TEST_STDOUT"); out != "" {
+			fmt.Print(out)
+			os.Exit(0)
+		}
 		args := os.Args[1:]
 		if len(args) > 0 && args[0] == "fail" {
 			fmt.Fprintln(os.Stderr, "HTTP 404: Not Found")
@@ -114,6 +119,16 @@ func TestVersion(t *testing.T) {
 	}
 	if _, err := Version(); err != ErrNotInstalled {
 		t.Errorf("Version() without gh = %v, want %v", err, ErrNotInstalled)
+	}
+}
+
+func TestMergedPR(t *testing.T) {
+	stubGh(t)
+	for out, want := range map[string]bool{"1\n": true, "0\n": false} {
+		t.Setenv("GH_TEST_STDOUT", out)
+		if got, err := MergedPR("", "feat/x"); err != nil || got != want {
+			t.Errorf("MergedPR with gh printing %q = %v, %v, want %v", out, got, err, want)
+		}
 	}
 }
 
