@@ -536,9 +536,8 @@ var (
 	gitPush   = regexp.MustCompile(`\bgit\b[^\n]*\bpush\b`)
 	botIssue  = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\bissue\b`)
 	botSkip   = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\breview-gate\b[^\n]*--skip`)
-	// A word ends at a space, a quote or the line's end, so review-gate
-	// leaves review unmatched.
-	botSession = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\s(` + strings.Join(sessionCommands, "|") + `)(["'\s)]|$)`)
+	// A dash continues a word, so review-gate leaves review unmatched.
+	botSession = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\s(` + strings.Join(sessionCommands, "|") + `)([^\w-]|$)`)
 )
 
 // createCall matches the commands that file an issue: gh issue create and

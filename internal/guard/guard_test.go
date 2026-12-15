@@ -612,6 +612,7 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 		{"repeated dash C", "Bash", "bot-sessions -C " + filepath.ToSlash(filepath.Dir(fork)) + " -C " + filepath.Base(fork) + " merge 3", repo, "Repository: them/r (from the upstream remote)\nArguments: #3"},
 		{"expanded dash C", "Bash", "bot-sessions -C $D merge 3", repo, "Warning: the shell expands some of the arguments"},
 		{"unparsed text", "Bash", "cat <<EOF\n$(bot-sessions build 3)\nEOF", repo, "bot-sessions guard doesn't read the commands that the shell expands in this text"},
+		{"unparsed text ending in an operator", "Bash", "cat <<EOF\n$(bot-sessions prune&&x)\nEOF", repo, "bot-sessions guard doesn't read the commands that the shell expands in this text"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, tc.cwd))
@@ -637,6 +638,7 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 		"bot-sessions status",
 		"bot-sessions wait 3",
 		"bot-sessions review-branch",
+		"cat <<EOF\n$(bot-sessions review-branch)\nEOF",
 		`bot-sessions issue draft "x"`,
 		"bot-sessions -C " + filepath.ToSlash(fork) + " merge --help",
 		"bot-sessions -C " + filepath.ToSlash(fork) + " end -h",
