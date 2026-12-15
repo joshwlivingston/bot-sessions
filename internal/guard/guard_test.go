@@ -842,6 +842,28 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 	}
 }
 
+func TestGuardHandOffPrompt(t *testing.T) {
+	repo := branchRepo(t, "main")
+	const line = "Session: this session closes after this turn when it is ready, and the command then runs in its tab"
+	for _, tc := range []struct {
+		name, mode, command string
+		want                bool
+	}{
+		{"plan in a session", "draft", "bot-sessions plan 50", true},
+		{"restart in a session", "build", "bot-sessions restart --mode review 14", true},
+		{"approve in a session", "draft", "bot-sessions approve 50", false},
+		{"plan outside a session", "", "bot-sessions plan 50", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(ModeEnv, tc.mode)
+			_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", tc.command, repo))
+			if got := strings.Contains(askReason(t, stdout), line); got != tc.want {
+				t.Errorf("reason = %q, want the session line %v", askReason(t, stdout), tc.want)
+			}
+		})
+	}
+}
+
 func TestGuardRestartPrompt(t *testing.T) {
 	repo := branchRepo(t, "main")
 	other := t.TempDir()

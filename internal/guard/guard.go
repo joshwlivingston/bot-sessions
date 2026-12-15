@@ -1845,6 +1845,19 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 // for the maintainer, so guard asks first.
 var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "start"}
 
+// handOffCommands are the sessionCommands that a ready session hands its
+// tab to. bot-sessions records the command, and the session's tab runs it
+// after a turn that ends with the session ready.
+var handOffCommands = []string{"build", "continue", "end", "plan", "restart", "review", "start"}
+
+// addHandOff says that a session that runs bot-sessions sub closes when it
+// is ready. Outside a session, the command runs at once.
+func addHandOff(p *promptLines, sub string) {
+	if os.Getenv(ModeEnv) != "" && slices.Contains(handOffCommands, sub) {
+		p.add("Session", "this session closes after this turn when it is ready, and the command then runs in its tab")
+	}
+}
+
 // sessionCommandPrompt describes bot-sessions sub, one of sessionCommands:
 // the repository and each argument, with issue numbers as #N. It returns ""
 // for --help, which acts on nothing.
@@ -1883,6 +1896,7 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 		arguments = append(arguments, "none")
 	}
 	p.add("Arguments", strings.Join(arguments, ", "))
+	addHandOff(p, sub)
 	return p.String()
 }
 
@@ -1924,6 +1938,7 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path", call.unresolved))
 	}
 	p.add("Folder", call.dir)
+	addHandOff(p, "restart")
 	if err != nil {
 		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v)", err))
 		return p.String()
