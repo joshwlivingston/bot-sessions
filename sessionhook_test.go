@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -201,6 +202,30 @@ func TestSessionHookLeavesRecordsOnFailure(t *testing.T) {
 			}
 			if after := readFile(t, filepath.Join(dir, sessionsFile)); after != before {
 				t.Errorf("records changed:\n%s\nwant\n%s", after, before)
+			}
+		})
+	}
+}
+
+func TestSessionHookStopMarksHandOff(t *testing.T) {
+	wt := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		next []string
+		want bool
+	}{
+		{"next command", []string{"end", "14"}, true},
+		{"no next command", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setSessionsDir(t)
+			addRecord(t, sessionRecord{Issue: 14, Mode: "review", Worktree: wt, Next: tc.next})
+			_, records := runSessionHookWith(t, turnInput("Stop", wt, "Done."))
+			if got := records[0].HandOff; got != tc.want {
+				t.Errorf("handOff = %v, want %v", got, tc.want)
+			}
+			if !slices.Equal(records[0].Next, tc.next) {
+				t.Errorf("next = %q, want %q", records[0].Next, tc.next)
 			}
 		})
 	}

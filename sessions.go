@@ -36,6 +36,12 @@ type sessionRecord struct {
 	// the session a message.
 	Ready    bool      `json:"ready,omitempty"`
 	Prompted time.Time `json:"prompted,omitzero"`
+	// Next holds the arguments of a bot-sessions command that ran inside
+	// the session and replaces it. The session's wrapper runs the command
+	// after Claude Code exits. HandOff is true once the turn that recorded
+	// Next has ended, and stays true after the wrapper takes Next.
+	Next    []string `json:"next,omitempty"`
+	HandOff bool     `json:"handOff,omitempty"`
 }
 
 // sessionModes lists the modes that session accepts.

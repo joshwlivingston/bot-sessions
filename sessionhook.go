@@ -55,7 +55,14 @@ func runSessionHook(stderr io.Writer) int {
 			return 0
 		}
 		ready := turnEndsDone(ev.LastMessage) && stepDone(records[i], stderr)
-		change = func(r *sessionRecord) { r.Ready = ready }
+		change = func(r *sessionRecord) {
+			r.Ready = ready
+			// The turn's last message has reached the maintainer, so
+			// the wrapper can end the session.
+			if len(r.Next) > 0 {
+				r.HandOff = true
+			}
+		}
 	default:
 		return fail(fmt.Errorf("hook event %q is neither Stop nor UserPromptSubmit", ev.Event))
 	}

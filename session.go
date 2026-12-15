@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
@@ -164,9 +165,84 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	if err := register(rec); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
 	}
+	exited, watched := make(chan struct{}), make(chan struct{})
+	go func() {
+		watchHandOff(rec, exited, stderr)
+		close(watched)
+	}()
 	cmd.Wait()
+	close(exited)
+	// A late Ctrl+C from endClaude would reach the next command.
+	<-watched
+	next, err := takeNext(worktree)
+	if err != nil {
+		return err
+	}
+	if next != nil {
+		return runNext(self, root, next)
+	}
 	_, err = closeSession(root, rec, false, newConfirm(stdin, stdout), stdout)
 	return err
+}
+
+// handOffPoll is how often the wrapper checks its record for a hand-off.
+var handOffPoll = time.Second
+
+// watchHandOff ends rec's Claude Code once its record says the turn that
+// recorded a next command has ended. It returns when exited closes.
+func watchHandOff(rec sessionRecord, exited <-chan struct{}, stderr io.Writer) {
+	tick := time.NewTicker(handOffPoll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-exited:
+			return
+		case <-tick.C:
+		}
+		records, err := loadSessions()
+		if err != nil {
+			continue
+		}
+		i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, rec.Worktree) })
+		if i < 0 || !records[i].HandOff || len(records[i].Next) == 0 || records[i].closing() {
+			continue
+		}
+		if err := endClaude(rec); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
+		}
+		return
+	}
+}
+
+// takeNext returns the next command recorded in worktree's session when
+// the turn that recorded it has ended, and nil otherwise. It marks the
+// session as ended, so the next command closes nothing that still runs.
+// A session that another process is closing keeps its command.
+func takeNext(worktree string) ([]string, error) {
+	var next []string
+	_, err := updateRecord(worktree, func(r *sessionRecord) {
+		if !samePath(r.Worktree, worktree) || !r.HandOff || len(r.Next) == 0 || r.closing() {
+			return
+		}
+		next = r.Next
+		r.Next, r.WrapperPID, r.ClaudePID = nil, 0, 0
+	})
+	return next, err
+}
+
+// runNext runs bot-sessions with args in the main worktree, in this tab.
+// The command's own processes lack the session's variables, because the
+// session has ended.
+func runNext(self, root string, args []string) error {
+	cmd := exec.Command(self, append([]string{"-C", root}, args...)...)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, worktreeEnv+"=") || strings.HasPrefix(kv, modeEnv+"=")
+	})
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("bot-sessions %s: %v", strings.Join(args, " "), err)
+	}
+	return nil
 }
 
 // takeOver ends the session recorded in worktree, or drops its record when
