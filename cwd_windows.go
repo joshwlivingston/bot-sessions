@@ -97,6 +97,54 @@ func ownedBy(pid int, worktree string) bool {
 	return ok && samePath(wt, worktree)
 }
 
+// adoptSessions records a running session for issue n that works in the
+// issue's worktree, or in the worktree of a record for n, when that worktree
+// lacks a record or its record's wrapper has ended. end then closes the
+// session as it closes every recorded session. It names each session that
+// it records on stdout.
+func adoptSessions(root string, n int, stdout io.Writer) error {
+	records, err := loadSessions()
+	if err != nil {
+		return err
+	}
+	dirs := []string{sessionDir(root, n)}
+	for _, r := range records {
+		if r.Issue == n && !slices.ContainsFunc(dirs, func(d string) bool { return samePath(d, r.Worktree) }) {
+			dirs = append(dirs, r.Worktree)
+		}
+	}
+	for _, dir := range dirs {
+		i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, dir) })
+		if i >= 0 && (sessionRunning(records[i]) || records[i].closing()) {
+			continue
+		}
+		found := processesIn(dir)
+		j := slices.IndexFunc(found, func(p process) bool { return p.session.wrapper != 0 && p.session.issue == n })
+		if j < 0 {
+			continue
+		}
+		p := found[j]
+		rec := sessionRecord{Issue: n, Mode: p.session.mode, WrapperPID: p.session.wrapper, Worktree: dir, Started: now()}
+		// Without a Claude Code PID, endSession ends the wrapper's tree.
+		if p.pid != p.session.wrapper {
+			rec.ClaudePID = p.pid
+		}
+		err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+			records = slices.DeleteFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, dir) })
+			return append(records, rec), nil
+		})
+		if err != nil {
+			return err
+		}
+		why := "which lacks a record"
+		if i >= 0 {
+			why = "whose record names a wrapper that has ended"
+		}
+		fmt.Fprintf(stdout, "found %s in %s, %s\n", p.session.describe(), dir, why)
+	}
+	return nil
+}
+
 // endLeftovers ends the session's own processes that still work in rec's
 // worktree after Claude Code has ended, and the processes they started.
 // A leftover shares the session's console, so Ctrl+C can't reach it alone.

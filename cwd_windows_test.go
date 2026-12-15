@@ -516,3 +516,76 @@ func TestSessionFreshStopsIdleShell(t *testing.T) {
 		t.Error("the worktree has a branch checked out, want it recreated detached")
 	}
 }
+
+func TestEndStopsUnrecordedSession(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	if err := dropRecord(wt); err != nil {
+		t.Fatal(err)
+	}
+	wrapper, child := startWrapper(t, wt, 14, "plan")
+
+	code, stdout, stderr := runEndCode(t, "14")
+	found := fmt.Sprintf("found the plan session for #14 in %s, which lacks a record\n", wt)
+	if code != 0 || !strings.Contains(stdout, found) || !strings.Contains(stdout, "removed "+wt) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and removed %s", code, stdout, stderr, found, wt)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("the worktree still exists: %v", err)
+	}
+	for _, pid := range []int{wrapper, child} {
+		if runner.Alive(pid, time.Time{}) {
+			t.Errorf("the session's process %d still runs", pid)
+		}
+	}
+}
+
+func TestEndStopsSessionWithStaleRecord(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	startWrapper(t, wt, 14, "build")
+
+	code, stdout, stderr := runEndCode(t, "14")
+	found := fmt.Sprintf("found the build session for #14 in %s, whose record names a wrapper that has ended\n", wt)
+	if code != 0 || !strings.Contains(stdout, found) || !strings.Contains(stdout, "removed "+wt) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and removed %s", code, stdout, stderr, found, wt)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("the worktree still exists: %v", err)
+	}
+}
+
+func TestEndKeepsAnotherIssuesSession(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	if code, _, stderr := runPlanCode("14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, 14)
+	recorded, _ := startHelper(t, "sleep")
+	setWrapper(t, wt, recorded, time.Now())
+	wrapper, child := startWrapper(t, wt, 15, "plan")
+
+	code, stdout, stderr := runEndCode(t, "14")
+	blocked := wt + " stays, because other programs work in it"
+	if code != 1 || strings.Contains(stdout, "found") || !strings.Contains(stderr, blocked) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, nothing found and %q", code, stdout, stderr, blocked)
+	}
+	for _, pid := range []int{wrapper, child} {
+		if !runner.Alive(pid, time.Time{}) {
+			t.Errorf("the session for #15, process %d, was ended", pid)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(wt, ".git")); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
+	}
+}
