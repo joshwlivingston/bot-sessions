@@ -49,7 +49,7 @@ func runBuild(all bool, args []string, stdout, stderr io.Writer) int {
 	if !all && len(issues) == 0 {
 		return 0
 	}
-	if err := continueSessions(issues, all, stdout); err != nil {
+	if err := continueSessions(issues, all, nil, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions build: %v\n", err)
 		return 1
 	}
