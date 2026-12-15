@@ -175,7 +175,7 @@ func codeBlocks(markdown string) []string {
 			}
 			continue
 		}
-		if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]+" \t") == "" {
+		if strings.HasPrefix(trimmed, fence) && strings.Trim(strings.TrimLeft(trimmed, fence[:1]), " \t") == "" {
 			blocks = append(blocks, strings.Join(content, "\n"))
 			fence = ""
 			continue

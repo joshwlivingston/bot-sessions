@@ -1082,13 +1082,15 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 			t.Errorf("reason = %q, want a deny for the unshown body", reason)
 		}
 	})
-	for _, tc := range []struct{ name, chat string }{
-		{"body in a longer fence", "Fix the guard\n\n````\nRun:\n```\nmake\n```\n````"},
-		{"body in a tilde fence", "Fix the guard\n\n~~~markdown\nRun:\n```\nmake\n```\n~~~"},
-		{"body in a list item", "- Title: Fix the guard\n- Body:\n\n    ````\n    Run:\n    ```\n    make\n    ```\n    ````"},
+	fenced := "Run:\n```\nmake\n```"
+	for _, tc := range []struct{ name, body, chat string }{
+		{"body in a longer fence", fenced, "Fix the guard\n\n````\nRun:\n```\nmake\n```\n````"},
+		{"body in a tilde fence", fenced, "Fix the guard\n\n~~~markdown\nRun:\n```\nmake\n```\n~~~"},
+		{"body in a list item", fenced, "- Title: Fix the guard\n- Body:\n\n    ````\n    Run:\n    ```\n    make\n    ```\n    ````"},
+		{"body with a line of mixed fence characters", "Run:\n``` ``\nmake", "Fix the guard\n\n```\nRun:\n``` ``\nmake\n```"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			writeFile(t, filepath.Join(dir, "fenced.md"), "Run:\n```\nmake\n```\n")
+			writeFile(t, filepath.Join(dir, "fenced.md"), tc.body)
 			_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F fenced.md`, chatTranscript(t, tc.chat))
 			askReason(t, stdout)
 		})
