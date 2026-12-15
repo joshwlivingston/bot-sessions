@@ -19,10 +19,30 @@ import (
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 
 // TestMain runs the tests as a draft session, where guard asks before an
-// issue is filed. Tests of other sessions set ModeEnv themselves.
+// issue is filed, with pwsh 7.3 as the PowerShell tool's program. Tests of
+// other sessions set ModeEnv themselves, and stubPowerShell picks another
+// PowerShell.
 func TestMain(m *testing.M) {
 	os.Setenv(ModeEnv, "draft")
+	findPwsh = func() bool { return true }
+	psArgumentPassing = func(string) (string, error) { return "Standard\n", nil }
 	os.Exit(m.Run())
+}
+
+// stubPowerShell makes the PowerShell tool run pwsh when pwsh is set, and
+// Windows PowerShell otherwise. pwsh prints out for
+// $PSNativeCommandArgumentPassing, or fails with err.
+func stubPowerShell(t *testing.T, pwsh bool, out string, err error) {
+	t.Helper()
+	oldFind, oldPassing := findPwsh, psArgumentPassing
+	t.Cleanup(func() { findPwsh, psArgumentPassing = oldFind, oldPassing })
+	findPwsh = func() bool { return pwsh }
+	psArgumentPassing = func(exe string) (string, error) {
+		if exe != "pwsh" {
+			t.Errorf("guard asked %s for $PSNativeCommandArgumentPassing", exe)
+		}
+		return out, err
+	}
 }
 
 // testdataDir is absolute because tests change the working directory.
@@ -190,7 +210,7 @@ func TestGuardDecisions(t *testing.T) {
 		{"graphql input", "PreToolUse", "Bash", `gh api graphql --input q.json`, "ask"},
 		{"graphql two queries", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -f 'query={ y }'`, "ask"},
 		{"graphql without a query", "PreToolUse", "Bash", `gh api graphql -f owner=o`, "ask"},
-		{"graphql quote in PowerShell", "PreToolUse", "PowerShell", `gh api graphql -f 'query={ a } " -F query=@m.graphql -F x="'`, "ask"},
+		{"graphql quote in PowerShell", "PreToolUse", "PowerShell", `gh api graphql -f 'query={ a } " -F query=@m.graphql -F x="'`, "none"},
 		{"graphql stop-parsing token", "PreToolUse", "PowerShell", `gh api graphql --% -f query=%Q%`, "ask"},
 		{"graphql combined short flags", "PreToolUse", "Bash", `gh api graphql -f 'query={ viewer { login } }' -if 'query=mutation { x }'`, "ask"},
 		{"graphql short flag with equals", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -f='query=mutation { x }'`, "ask"},
@@ -250,6 +270,63 @@ func denyReason(t *testing.T, stdout string) string {
 		t.Fatalf("output = %+v, want a PreToolUse deny", h)
 	}
 	return h.PermissionDecisionReason
+}
+
+func TestGuardGraphqlQuoteInWindowsPowerShell(t *testing.T) {
+	stubPowerShell(t, false, "", nil)
+	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "PowerShell", `gh api graphql -f 'query={ a } " -F query=@m.graphql -F x="'`, t.TempDir()))
+	askReason(t, stdout)
+}
+
+func TestSplitsQuotes(t *testing.T) {
+	for _, tc := range []struct {
+		name, psExe, out string
+		err              error
+		want             bool
+	}{
+		{"POSIX shell", "", "", nil, false},
+		{"Windows PowerShell", "powershell", "", nil, true},
+		{"Standard", "pwsh", "Standard\r\n", nil, false},
+		{"Windows", "pwsh", "Windows\n", nil, false},
+		{"profile output first", "pwsh", "Loading profile\nStandard\n", nil, false},
+		{"Legacy", "pwsh", "Legacy\n", nil, true},
+		{"before 7.3", "pwsh", "", nil, true},
+		{"error", "pwsh", "Standard\n", errors.New("exit status 1"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubPowerShell(t, true, tc.out, tc.err)
+			if got := splitsQuotes(tc.psExe); got != tc.want {
+				t.Errorf("splitsQuotes(%q) with output %q = %v, want %v", tc.psExe, tc.out, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGuardQuotePrompts(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "body.md"), "Line one.\n\n- item\n")
+	ghQuote := `gh issue comment 4 --repo o/r --body 'x" --repo other/r "y'`
+	issueQuote := `bot-sessions issue create --repo o/r --title 'a "b" c' --body-file body.md`
+	for _, tc := range []struct {
+		name, tool, command string
+		pwsh                bool
+	}{
+		{"gh-quote-ps51", "PowerShell", ghQuote, false},
+		{"gh-quote-ps73", "PowerShell", ghQuote, true},
+		{"bot-sessions-issue-quote-ps51", "PowerShell", issueQuote, false},
+		{"bot-sessions-issue-quote-ps73", "PowerShell", issueQuote, true},
+		{"gh-quote-inner-powershell", "Bash", `powershell -Command "gh issue close 4 --repo o/r --comment 'a\"b'"`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubPowerShell(t, tc.pwsh, "Standard\n", nil)
+			_, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, dir))
+			if stderr != "" {
+				t.Errorf("stderr = %q", stderr)
+			}
+			assertGolden(t, "guard-"+tc.name, askReason(t, stdout))
+		})
+	}
 }
 
 func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {

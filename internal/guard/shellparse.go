@@ -2,6 +2,7 @@ package guard
 
 import (
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -12,6 +13,13 @@ type shellCommand struct {
 	// expands holds, for each word, whether the shell may replace or split
 	// part of it: a variable, a substitution, a glob or a brace expansion.
 	expands []bool
+	// quotes holds, for each PowerShell word, whether its value holds a ".
+	// Some PowerShell editions pass such an argument to a program unescaped,
+	// so the program may split it there.
+	quotes []bool
+	// splitsQuotes reports whether the PowerShell that runs the command
+	// splits an argument at a ". It is nil for a POSIX shell.
+	splitsQuotes func() bool
 	// text is the command's source.
 	text string
 	// stdin is the text a here-document, here-string or piped literal feeds
@@ -41,6 +49,32 @@ type shellCommand struct {
 	scope int
 	// redirects are the files that > and >> write.
 	redirects []redirect
+}
+
+// changes reports whether the shell may change word i before the program
+// reads it: by expanding it, or by splitting it at a ".
+func (c shellCommand) changes(i int) bool {
+	return c.expands[i] || c.quotes[i] && c.splits()
+}
+
+// expandsFrom reports whether the shell expands a word from index first on.
+func (c shellCommand) expandsFrom(first int) bool {
+	return slices.Contains(c.expands[first:], true)
+}
+
+// splitsFrom reports whether PowerShell splits a word from index first on.
+func (c shellCommand) splitsFrom(first int) bool {
+	return slices.Contains(c.quotes[first:], true) && c.splits()
+}
+
+// changesFrom reports whether the shell may change a word from index first
+// on.
+func (c shellCommand) changesFrom(first int) bool {
+	return c.expandsFrom(first) || c.splitsFrom(first)
+}
+
+func (c shellCommand) splits() bool {
+	return c.splitsQuotes != nil && c.splitsQuotes()
 }
 
 type redirect struct {
@@ -245,7 +279,7 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 	p.cmds = append(p.cmds, shellCommand{scope: p.scope})
 	start := p.pos
 	var words []string
-	var expands []bool
+	var expands, quotes []bool
 	literal, singleQuoted := false, false
 	for {
 		p.skipBlanks()
@@ -268,11 +302,6 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 		if p.brace && (strings.Contains(w, ",") || strings.Contains(w, "..")) {
 			p.expanded = true
 		}
-		// Windows PowerShell passes a " inside an argument to a program
-		// unescaped, so the program may split the argument there.
-		if p.ps && strings.Contains(w, `"`) {
-			p.expanded = true
-		}
 		if p.pos == wordStart {
 			// A character that every rule leaves unconsumed, such as a stray ).
 			p.pos++
@@ -287,10 +316,12 @@ func (p *shellParser) parseCommand(stop rune) (int, error) {
 		singleQuoted = literal && (first[0] == '\'' || first == "@'") && !strings.ContainsRune(string(p.src[wordStart:p.pos]), '"')
 		words = append(words, w)
 		expands = append(expands, p.expanded)
+		quotes = append(quotes, p.ps && strings.Contains(w, `"`))
 	}
 	c := &p.cmds[idx]
 	c.words = words
 	c.expands = expands
+	c.quotes = quotes
 	c.text = strings.TrimSpace(string(p.src[start:p.pos]))
 	c.literal = p.ps && literal && len(words) == 1
 	c.singleQuoted = c.literal && singleQuoted

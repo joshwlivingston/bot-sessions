@@ -50,7 +50,11 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	if !in.HasCommand {
 		return guardAsk(in, "bot-sessions guard found no command in the tool input, so it asks.\n\nTool input:\n"+in.ToolInput, stdout, stderr)
 	}
-	reason, creates := guardReason(in.Command, in.Tool == "PowerShell", in.Cwd)
+	psExe := ""
+	if in.Tool == "PowerShell" {
+		psExe = toolPowerShell()
+	}
+	reason, creates := guardReason(in.Command, psExe, in.Cwd)
 	if creates && os.Getenv(ModeEnv) != "draft" {
 		return guardDeny(in, denyCreate, stdout, stderr)
 	}
@@ -82,10 +86,55 @@ func guardAsk(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// toolPowerShell is the program that Claude Code's PowerShell tool runs:
+// pwsh when it is on PATH, and Windows PowerShell otherwise.
+func toolPowerShell() string {
+	if findPwsh() {
+		return "pwsh"
+	}
+	return "powershell"
+}
+
+// findPwsh is a variable so tests can choose the PowerShell edition.
+var findPwsh = func() bool {
+	_, err := exec.LookPath("pwsh")
+	return err == nil
+}
+
+// psArgumentPassing returns the output of $PSNativeCommandArgumentPassing in
+// exe, with the profile loaded, because a profile may change it. It is a
+// variable so tests can skip starting PowerShell.
+var psArgumentPassing = func(exe string) (string, error) {
+	out, err := exec.Command(exe, "-NonInteractive", "-Command", "$PSNativeCommandArgumentPassing").Output()
+	return string(out), err
+}
+
+// splitsQuotes reports whether psExe passes a program an argument that holds
+// a " unescaped, so the program splits the argument there. Windows PowerShell
+// and pwsh before 7.3 lack $PSNativeCommandArgumentPassing and split it. In
+// pwsh 7.3 and later, Standard and Windows pass the argument whole, and
+// Legacy splits it.
+func splitsQuotes(psExe string) bool {
+	switch psExe {
+	case "":
+		return false
+	case "pwsh":
+		out, err := psArgumentPassing(psExe)
+		if err != nil {
+			return true
+		}
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		mode := strings.TrimSpace(lines[len(lines)-1])
+		return mode != "Standard" && mode != "Windows"
+	}
+	return true
+}
+
 // guardReason describes each GitHub write in command, or returns "" when
-// command makes none. creates reports whether command files an issue.
-func guardReason(command string, powershell bool, cwd string) (reason string, creates bool) {
-	parts, creates := guardLine(command, powershell, cwd, 0)
+// command makes none. psExe is the PowerShell program that runs command, or
+// "" for a POSIX shell. creates reports whether command files an issue.
+func guardReason(command, psExe, cwd string) (reason string, creates bool) {
+	parts, creates := guardLine(command, psExe, cwd, 0)
 	return strings.Join(parts, "\n\n"), creates
 }
 
@@ -96,7 +145,8 @@ const maxNesting = 4
 // guardLine describes each GitHub write in command, one prompt text per
 // write. creates reports whether a gh issue create or a bot-sessions issue
 // create in command, or in a script it runs, files an issue.
-func guardLine(command string, powershell bool, cwd string, depth int) (parts []string, creates bool) {
+func guardLine(command, psExe, cwd string, depth int) (parts []string, creates bool) {
+	powershell := psExe != ""
 	line, err := splitCommands(command, powershell)
 	if err != nil {
 		if mayWrite(command) {
@@ -104,15 +154,17 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 		}
 		return nil, mayCreate(command)
 	}
-	g := &lineGuard{ps: powershell, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
+	g := &lineGuard{ps: powershell, psExe: psExe, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
 	for _, c := range line.cmds {
+		c.splitsQuotes = g.splitsQuotes
 		if g.changeDir(c) {
 			continue
 		}
 		dir := g.dir(g.scopeOf(c))
 		args, repo, ghAt := ghArgs(c.words)
 		isGh := ghAt >= 0
-		if isGh && !isReadOnly(args, c.expands[len(c.words)-len(args):]) {
+		argsAt := len(c.words) - len(args)
+		if isGh && !isReadOnly(args, func() bool { return c.changesFrom(argsAt + 1) }) {
 			parts = append(parts, g.ghPrompt(c, ghAt, args, repo, dir))
 			creates = creates || createsIssue(args)
 		}
@@ -146,7 +198,7 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 		if gitDir, args, ok := gitPushArgs(c.words, dir, !powershell); ok {
 			parts = append(parts, g.pushPrompt(c, gitDir, args))
 		}
-		script, inner, ok, err := innerScript(c.words, powershell)
+		script, inner, ok, err := innerScript(c.words, psExe)
 		if !ok && err == nil {
 			script, ok, err = g.shellInput(c, dir)
 		}
@@ -179,9 +231,14 @@ func setsGhRepo(words []string) bool {
 
 // lineGuard holds what guard learns while it walks one command line.
 type lineGuard struct {
-	ps   bool
-	line shellLine
-	cwd  string
+	ps bool
+	// psExe is the PowerShell program that runs the line, or "" for a POSIX
+	// shell.
+	psExe string
+	// splits caches splitsQuotes once it is known.
+	splits *bool
+	line   shellLine
+	cwd    string
 	// ghRepoSet is set once a command in the line sets GH_REPO.
 	ghRepoSet bool
 	// dirs holds each scope's directory stack, which cd, pushd and popd
@@ -196,6 +253,16 @@ type writtenFile struct {
 	text string
 	// known is false when guard can't tell the text.
 	known bool
+}
+
+// splitsQuotes reports whether the line's PowerShell splits an argument at
+// a ". It asks PowerShell at most once per line.
+func (g *lineGuard) splitsQuotes() bool {
+	if g.splits == nil {
+		s := splitsQuotes(g.psExe)
+		g.splits = &s
+	}
+	return *g.splits
 }
 
 // scopeOf is the scope whose directory c changes and uses. PowerShell
@@ -462,8 +529,10 @@ func expandParam(name string, names []string) string {
 
 // innerScript finds a script that c hands to another shell: bash -c,
 // eval, pwsh -Command or -EncodedCommand, Invoke-Expression, or cmd /c. It
-// returns the script and whether PowerShell parses it.
-func innerScript(words []string, powershell bool) (script string, ps, ok bool, err error) {
+// returns the script and the PowerShell program that parses it, or "" for
+// a POSIX shell. psExe is the PowerShell program that runs words, or "".
+func innerScript(words []string, psExe string) (script, innerPs string, ok bool, err error) {
+	powershell := psExe != ""
 	for i, w := range words {
 		args := words[i+1:]
 		lower := strings.ToLower(w)
@@ -471,53 +540,57 @@ func innerScript(words []string, powershell bool) (script string, ps, ok bool, e
 		case isShell(w):
 			for j, a := range args {
 				if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "c") && j+1 < len(args) {
-					return args[j+1], false, true, nil
+					return args[j+1], "", true, nil
 				}
 			}
-			return "", false, false, nil
+			return "", "", false, nil
 		case isProgram(w, "pwsh") || isProgram(w, "powershell"):
+			exe := "pwsh"
+			if isProgram(w, "powershell") {
+				exe = "powershell"
+			}
 			for j, a := range args {
 				la := strings.ToLower(a)
 				switch {
 				case la == "-e" || la == "-ec" || len(la) >= 4 && strings.HasPrefix("-encodedcommand", la):
 					if j+1 >= len(args) {
-						return "", true, false, nil
+						return "", exe, false, nil
 					}
 					s, err := decodeEncodedCommand(args[j+1])
-					return s, true, err == nil, err
+					return s, exe, err == nil, err
 				case la == "-c" || len(la) >= 3 && strings.HasPrefix("-command", la):
-					return strings.Join(args[j+1:], " "), true, true, nil
+					return strings.Join(args[j+1:], " "), exe, true, nil
 				case la == "-f" || len(la) >= 3 && strings.HasPrefix("-file", la):
-					return "", true, false, nil
+					return "", exe, false, nil
 				}
 			}
 			// Windows PowerShell runs its arguments as a command.
 			if isProgram(w, "powershell") {
 				if pos := positionals(args, "-NoProfile", "-NoLogo", "-NonInteractive", "-Sta", "-Mta"); len(pos) > 0 {
-					return strings.Join(pos, " "), true, true, nil
+					return strings.Join(pos, " "), exe, true, nil
 				}
 			}
-			return "", true, false, nil
+			return "", exe, false, nil
 		case lower == "eval" && !powershell:
-			return strings.Join(args, " "), false, len(args) > 0, nil
+			return strings.Join(args, " "), "", len(args) > 0, nil
 		case powershell && (lower == "iex" || lower == "invoke-expression"):
 			if len(args) > 0 && strings.EqualFold(args[0], "-Command") {
 				args = args[1:]
 			}
 			if len(args) == 0 {
-				return "", true, false, fmt.Errorf("its script comes from the pipeline")
+				return "", psExe, false, fmt.Errorf("its script comes from the pipeline")
 			}
-			return strings.Join(args, " "), true, true, nil
+			return strings.Join(args, " "), psExe, true, nil
 		case isProgram(w, "cmd"):
 			for j, a := range args {
 				if strings.EqualFold(a, "/c") || strings.EqualFold(a, "/k") {
-					return strings.Join(args[j+1:], " "), false, true, nil
+					return strings.Join(args[j+1:], " "), "", true, nil
 				}
 			}
-			return "", false, false, nil
+			return "", "", false, nil
 		}
 	}
-	return "", false, false, nil
+	return "", "", false, nil
 }
 
 // decodeEncodedCommand reads pwsh -EncodedCommand: base64 of UTF-16LE text.
@@ -829,15 +902,15 @@ var readOnly = [][]string{
 	{"version"}, {"--version"}, {"help"},
 }
 
-// isReadOnly reports whether gh runs args without writing. expands holds,
-// for each argument, whether the shell may expand it.
-func isReadOnly(args []string, expands []bool) bool {
+// isReadOnly reports whether gh runs args without writing. changed reports
+// whether the shell may change an argument after api.
+func isReadOnly(args []string, changed func() bool) bool {
 	if slices.Contains(args, "--help") {
 		return true
 	}
 	if len(args) > 0 && args[0] == "api" {
 		method, fields, input := apiFlags(args[1:])
-		if isGraphqlQuery(args[1:], expands[1:]) {
+		if isGraphqlQuery(args[1:], changed) {
 			return true
 		}
 		if method != "" {
@@ -856,12 +929,10 @@ func isReadOnly(args []string, expands []bool) bool {
 // isGraphqlQuery reports whether the arguments after gh api send one literal
 // GraphQL query that lacks a mutation. It accepts only the flags that it
 // lists, because gh reads an unknown flag, such as -if, in ways that guard
-// can't follow. An argument that the shell may expand could add a field or
-// a flag, so an argument that the shell may expand fails the check.
-func isGraphqlQuery(args []string, expands []bool) bool {
-	if slices.Contains(expands, true) {
-		return false
-	}
+// can't follow. An argument that the shell may expand or split could add a
+// field or a flag, so such an argument fails the check. changed reports
+// whether one does. It runs last, because it may ask PowerShell.
+func isGraphqlQuery(args []string, changed func() bool) bool {
 	var endpoint []string
 	queries := 0
 	for i := 0; i < len(args); i++ {
@@ -906,7 +977,7 @@ func isGraphqlQuery(args []string, expands []bool) bool {
 			}
 		}
 	}
-	return queries == 1 && slices.Equal(endpoint, []string{"graphql"})
+	return queries == 1 && slices.Equal(endpoint, []string{"graphql"}) && !changed()
 }
 
 var (
@@ -1083,13 +1154,13 @@ func (g *lineGuard) ghPrompt(c shellCommand, ghAt int, args []string, repo, dir 
 	add("Action", action)
 	// The words after gh hold its arguments and any -R or --repo before
 	// them. A GH_REPO assignment before gh names the repository.
-	expanded := slices.Contains(c.expands[ghAt+1:], true)
+	first := ghAt + 1
 	for i, w := range c.words[:ghAt] {
-		expanded = expanded || c.expands[i] && strings.HasPrefix(w, "GH_REPO=")
+		if c.expands[i] && strings.HasPrefix(w, "GH_REPO=") {
+			first = i
+		}
 	}
-	if expanded {
-		add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may write something other than this prompt shows")
-	}
+	argWarnings(p, c, first, "write something other than this prompt shows")
 	repo, number := ghTarget(args, repo, g.ghRepoSet, dir)
 	add("Repository", repo)
 	if number != "" {
@@ -1148,6 +1219,18 @@ func (g *lineGuard) ghPrompt(c shellCommand, ghAt int, args []string, repo, dir 
 	return p.String()
 }
 
+// argWarnings adds a Warning line when the shell expands one of c's words
+// from index first on, and one when PowerShell splits one of them at a ".
+// effect says what the command may do instead.
+func argWarnings(p *promptLines, c shellCommand, first int, effect string) {
+	if c.expandsFrom(first) {
+		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may "+effect)
+	}
+	if c.splitsFrom(first) {
+		p.add("Warning", "PowerShell splits an argument that holds a double quote, so the command may "+effect)
+	}
+}
+
 // promptLines builds a permission prompt's text, one labeled line at a
 // time.
 type promptLines struct {
@@ -1175,8 +1258,8 @@ func (p *promptLines) String() string {
 // options.
 type botSessionsDir struct {
 	dir string
-	// dirExpands reports whether the shell expands a -C folder.
-	dirExpands bool
+	// start is the index of the first word after bot-sessions.
+	start int
 	// unresolved is a -C folder that cygpath couldn't convert.
 	unresolved string
 }
@@ -1184,12 +1267,12 @@ type botSessionsDir struct {
 // skipDirs reads the -C DIR pairs in c from index j, as bot-sessions itself
 // does, and returns the index after them.
 func (d *botSessionsDir) skipDirs(c shellCommand, j int, posix bool) int {
-	for j+1 < len(c.words) && c.words[j] == "-C" && !c.expands[j] {
+	d.start = j
+	for j+1 < len(c.words) && c.words[j] == "-C" && !c.changes(j) {
 		var ok bool
 		if d.dir, ok = resolvePath(d.dir, c.words[j+1], posix); !ok && d.unresolved == "" {
 			d.unresolved = c.words[j+1]
 		}
-		d.dirExpands = d.dirExpands || c.expands[j+1]
 		j += 2
 	}
 	return j
@@ -1226,11 +1309,11 @@ func botSessionsIssueArgs(c shellCommand, dir string, posix bool) (botIssueCall,
 		}
 		create := j+1 < len(c.words) && c.words[j+1] == "create"
 		switch {
-		case c.expands[j] && create:
+		case c.changes(j) && create:
 			call.sub, call.first = j, j+2
-		case c.expands[j]:
+		case c.changes(j):
 			call.sub, call.first = j, j+1
-		case c.words[j] == "issue" && j+1 < len(c.words) && (create || c.expands[j+1]):
+		case c.words[j] == "issue" && j+1 < len(c.words) && (create || c.changes(j+1)):
 			call.sub, call.first = j, j+2
 		default:
 			continue
@@ -1249,10 +1332,8 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) string {
 	args := c.words[call.first:]
 	envRepo, dir := call.repo, call.dir
 	// The shell may split an expanded word into several flags.
-	expanded := call.dirExpands || slices.Contains(c.expands[call.sub:], true)
-	if expanded {
-		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may file something other than this prompt shows")
-	}
+	expanded := c.changesFrom(call.start)
+	argWarnings(p, c, call.start, "file something other than this prompt shows")
 	if call.unresolved != "" {
 		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the repository and body may differ from this prompt", call.unresolved))
 	}
@@ -1314,7 +1395,7 @@ func botSessionsSubArgs(c shellCommand, dir string, posix bool, sub string) (bot
 		}
 		call := botSessionsCall{botSessionsDir: botSessionsDir{dir: dir}}
 		j := call.skipDirs(c, i+1, posix)
-		if j < len(c.words) && !c.expands[j] && c.words[j] == sub {
+		if j < len(c.words) && !c.changes(j) && c.words[j] == sub {
 			call.first = j + 1
 			return call, true
 		}
@@ -1327,7 +1408,7 @@ func botSessionsSubArgs(c shellCommand, dir string, posix bool, sub string) (bot
 // --skip, and for help, because those leave the gate as it is.
 func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 	args := c.words[call.first:]
-	expanded := call.dirExpands || slices.Contains(c.expands[call.first:], true)
+	expanded := c.changesFrom(call.start)
 	// Cobra parses the command's flags with pflag too.
 	flags := pflag.NewFlagSet("review-gate", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -1340,9 +1421,7 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 	}
 	p := &promptLines{}
 	p.add("Action", "bot-sessions review-gate --skip")
-	if expanded {
-		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may skip a job other than this prompt shows")
-	}
+	argWarnings(p, c, call.start, "skip a job other than this prompt shows")
 	if call.unresolved != "" {
 		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the job may differ from this prompt", call.unresolved))
 	}
@@ -1380,10 +1459,8 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 	p := &promptLines{}
 	p.add("Action", "bot-sessions "+sub)
 	args, dir := c.words[call.first:], call.dir
-	expanded := call.dirExpands || slices.Contains(c.expands[call.first:], true)
-	if expanded {
-		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may act on something other than this prompt shows")
-	}
+	expanded := c.changesFrom(call.start)
+	argWarnings(p, c, call.start, "act on something other than this prompt shows")
 	if call.unresolved != "" {
 		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
 	}
@@ -1425,7 +1502,7 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 // for help, which restarts nothing.
 func restartPrompt(c shellCommand, call botSessionsCall) string {
 	args := c.words[call.first:]
-	expanded := call.dirExpands || slices.Contains(c.expands[call.first:], true)
+	expanded := c.changesFrom(call.start)
 	// Cobra parses the command's flags with pflag too.
 	flags := pflag.NewFlagSet("restart", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -1439,9 +1516,7 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	}
 	p := &promptLines{}
 	p.add("Action", "bot-sessions restart")
-	if expanded {
-		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may restart something other than this prompt shows")
-	}
+	argWarnings(p, c, call.start, "restart something other than this prompt shows")
 	if call.unresolved != "" {
 		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path", call.unresolved))
 	}
