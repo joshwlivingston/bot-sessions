@@ -304,7 +304,49 @@ func TestRestartHandsOffInsideReadySession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(records) != 1 || !slices.Equal(records[0].Next, []string{"restart", "--mode", "review", "14"}) || records[0].Restarted {
-		t.Errorf("records = %+v, want the build session with restart --mode review 14 as its next command", records)
+		t.Fatalf("records = %+v, want the build session with restart --mode review 14 as its next command", records)
+	}
+
+	// The wrapper runs the next command from the main worktree after the
+	// session ends.
+	os.Unsetenv(worktreeEnv)
+	t.Chdir(dir)
+	if _, err := updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run(next, &out, &errOut); code != 0 {
+		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
+	}
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode review --replace review 14"}; !slices.Equal(got, want) {
+		t.Errorf("tabs = %q, want %q", got, want)
+	}
+}
+
+func TestRestartInsideReadySessionWithErrorRunsAtOnce(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	wt, _, _ := runningSession(t, dir, 14, "build", "feat/x")
+	runningSession(t, dir, 16, "build", "feat/y")
+	readyReviews(t, wt)
+	t.Setenv(worktreeEnv, wt)
+	code, _, stderr := runRestartCode("--mode", "review", "16", "99")
+	if code != 1 || !strings.Contains(stderr, "#99 has no recorded session") {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and the missing #99", code, stderr)
+	}
+	if got, want := tabs(*argvs), []string{"--issue 16 --mode review --replace review 16"}; !slices.Equal(got, want) {
+		t.Errorf("tabs = %q, want %q", got, want)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == 14 }); i < 0 || len(records[i].Next) != 0 {
+		t.Errorf("records = %+v, want #14's session without a next command", records)
 	}
 }
 
