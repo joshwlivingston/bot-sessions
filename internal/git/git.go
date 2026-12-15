@@ -49,7 +49,7 @@ func Run(dir string, args ...string) error {
 	return nil
 }
 
-// Root is the top folder of the working tree that holds dir.
+// Root is the top folder of dir's working tree.
 func Root(dir string) (string, error) {
 	out, err := Output(dir, "rev-parse", "--show-toplevel")
 	if errors.Is(err, exec.ErrNotFound) {
@@ -61,7 +61,7 @@ func Root(dir string) (string, error) {
 	return out, nil
 }
 
-// CommonDir is the absolute path of the Git common directory for the
+// CommonDir is the absolute path to the Git common directory for the
 // repository that holds dir. Every worktree of the repository shares it.
 func CommonDir(dir string) (string, error) {
 	out, err := Output(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")

@@ -146,8 +146,8 @@ func draft(message string, stdout io.Writer) error {
 	return launch(root, self, base, []session{s}, stdout)
 }
 
-// reserveDraft writes prompt to the prompt file of the lowest free draft-n
-// in the prompts folder, and returns n. A number is free when its worktree
+// reserveDraft writes prompt to the lowest free draft-n's prompt file in
+// the prompts folder, and returns n. A number is free when its worktree
 // folder and prompt file are missing and it lacks a record. The file is
 // created only when missing, so two drafts at once get different numbers,
 // and a prompt kept from a failed start stays as it is.
