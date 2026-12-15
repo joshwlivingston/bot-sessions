@@ -6,11 +6,11 @@ N is the issue's number on GitHub.
 
 Each session ends with the command that opens the next step. The session shows the command in a fenced code block and runs it in the same turn. Guard asks the maintainer before the command runs. When the maintainer denies the prompt for this command, the turn ends with the command in a fenced code block.
 
-1. The capture step happens during other work. A finding outside the task goes to `bot-sessions issue draft`, which opens a new session that drafts an issue, or a set of linked issues, and files them after [approval](#who-does-what). See [Incidental findings](#incidental-findings). The work continues. The session that sends the finding doesn't plan or start the issues that the draft session files.
+1. The capture step happens during other work. A finding outside the task goes to `bot-sessions draft`, which opens a new session that drafts an issue, or a set of linked issues, and files them after [approval](#who-does-what). See [Incidental findings](#incidental-findings). The work continues. The session that sends the finding doesn't plan or start the issues that the draft session files.
 2. The draft step is a new session, started with `draft an issue`. The text after `Message:` is the finding. The session drafts and files one issue, or one set of linked issues. In a linked set, each issue is linked to another issue in the set by a blocker, or by a parent and sub-issue.
     - Search existing issues for one that covers the message, as [Before presenting an issue](#checklists) describes. If one covers the whole message, name it and stop. If one covers part of it, name it and leave that part out of the set.
     - When the message holds more than one issue, propose the split before drafting. Name each issue and each link inside the set. Ask the maintainer to confirm it with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool.
-    - Keep each unlinked finding out of the set. Send it to its own `bot-sessions issue draft` session.
+    - Keep each unlinked finding out of the set. Send it to its own `bot-sessions draft` session.
     - Write each title, label and body as [Issues](#issues) describes.
     - Ask the maintainer each question about [behavior or product](#issues) with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. Ask before showing the drafts. Write each answer into the desired outcome or the acceptance criteria.
     - Check dependencies with each item under [Choosing the next issue](#checklists). Pass each open issue that must close first with `--blocked-by <n>`, and the parent with `--parent <n>`.
