@@ -39,6 +39,19 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		fmt.Println(child.Process.Pid)
+	case "wrapper":
+		// The helper's arguments are a session wrapper's. It starts a
+		// sleep helper, as Claude Code, in the folder that
+		// BOT_SESSIONS_HELPER_DIR names, prints its PID and sleeps.
+		child := helperCommand("sleep")
+		child.Dir = os.Getenv("BOT_SESSIONS_HELPER_DIR")
+		child.Env = append(child.Env, worktreeEnv+"="+child.Dir)
+		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(child.Process.Pid)
+		time.Sleep(time.Minute)
 	case "main":
 		// The test binary runs as bot-sessions, and as a Claude Code that
 		// sleeps when its first argument is sleep. A session puts

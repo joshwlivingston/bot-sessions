@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -176,11 +177,92 @@ func TestOtherProcessesAsksTheRunner(t *testing.T) {
 	}
 }
 
-func TestCurrentDirChars(t *testing.T) {
-	for length, want := range map[uint16]int{0: 0, 1: 0, 3: 1, 8: 4, maxCurrentDirectoryLength: 32767, maxCurrentDirectoryLength + 1: 0} {
-		if got := currentDirChars(length); got != want {
-			t.Errorf("currentDirChars(%d) = %d, want %d", length, got, want)
+func TestUnicodeStringChars(t *testing.T) {
+	for length, want := range map[uint16]int{0: 0, 1: 0, 3: 1, 8: 4, maxUnicodeStringLength: 32767, maxUnicodeStringLength + 1: 0} {
+		if got := unicodeStringChars(length); got != want {
+			t.Errorf("unicodeStringChars(%d) = %d, want %d", length, got, want)
 		}
+	}
+}
+
+func TestReadCommandLine(t *testing.T) {
+	dir := t.TempDir()
+	cmd := helperCommand("sleep", "a b", `c"d`, "")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	waitForProcessIn(t, dir, cmd.Process.Pid)
+	if got, ok := processArgs(cmd.Process.Pid); !ok || !slices.Equal(got, cmd.Args) {
+		t.Errorf("processArgs = %q, %v, want %q, true", got, ok, cmd.Args)
+	}
+}
+
+// startWrapper starts a helper whose command line is the wrapper's of a
+// session for issue in mode, and whose child sleeps in dir as the session's
+// Claude Code. It returns both PIDs.
+func startWrapper(t *testing.T, dir string, issue int, mode string) (wrapper, child int) {
+	t.Helper()
+	cmd := helperCommand("wrapper", sessionArgs(os.Args[0], session{issue: issue, mode: mode})[1:]...)
+	cmd.Env = append(cmd.Env, "BOT_SESSIONS_HELPER_DIR="+dir)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err = strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if p, err := os.FindProcess(child); err == nil {
+			p.Kill()
+		}
+	})
+	waitForProcessIn(t, dir, child)
+	return cmd.Process.Pid, child
+}
+
+func TestProcessesInNamesSession(t *testing.T) {
+	dir := t.TempDir()
+	wrapper, child := startWrapper(t, dir, 422, "plan")
+	plain := helperCommand("sleep")
+	plain.Dir = dir
+	if err := plain.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { plain.Process.Kill(); plain.Wait() })
+
+	found := waitForProcessIn(t, dir, plain.Process.Pid)
+	want := map[int]sessionProcess{child: {issue: 422, mode: "plan", wrapper: wrapper}, plain.Process.Pid: {}}
+	for pid, s := range want {
+		i := slices.IndexFunc(found, func(p process) bool { return p.pid == pid })
+		if i < 0 || found[i].session != s {
+			t.Errorf("processesIn = %+v, want process %d with session %+v", found, pid, s)
+		}
+	}
+}
+
+func TestOtherProcessesKeepsAnotherSession(t *testing.T) {
+	dir := t.TempDir()
+	_, child := startWrapper(t, dir, 14, "plan")
+	recorded, _ := startHelper(t, "sleep")
+	rec := sessionRecord{Worktree: dir, WrapperPID: recorded, Started: time.Now()}
+	listed := func(p process) bool { return p.pid == child }
+
+	if got := otherProcesses(rec); !slices.ContainsFunc(got, listed) {
+		t.Errorf("otherProcesses = %+v, want it to hold the other session's process %d", got, child)
+	}
+	if got := ownProcesses(rec); slices.ContainsFunc(got, listed) {
+		t.Errorf("ownProcesses = %+v, want it without the other session's process %d", got, child)
 	}
 }
 

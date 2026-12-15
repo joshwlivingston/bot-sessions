@@ -38,6 +38,8 @@ func TestDescribeProcesses(t *testing.T) {
 		{"without a host", []process{{pid: 7, name: "git.exe", started: started}}, "git.exe (process 7), started 12/13/2026 4:59 PM"},
 		{"without a start time", []process{{pid: 7, name: "git.exe", host: "bash.exe"}}, "git.exe (process 7) in bash.exe"},
 		{"several", []process{{pid: 7, name: "git.exe"}, {pid: 8, name: "pwsh.exe", host: "explorer.exe"}}, "git.exe (process 7), pwsh.exe (process 8) in explorer.exe"},
+		{"plan session", []process{{pid: 25876, name: "claude.exe", host: "bot-sessions.exe", started: started, session: sessionProcess{issue: 422, mode: "plan", wrapper: 22480}}}, "claude.exe (process 25876), the plan session for #422"},
+		{"draft session", []process{{pid: 9, name: "claude.exe", session: sessionProcess{mode: "draft", wrapper: 8}}}, "claude.exe (process 9), a draft session"},
 	}
 	for _, tt := range tests {
 		if got := describeProcesses(tt.others); got != tt.want {

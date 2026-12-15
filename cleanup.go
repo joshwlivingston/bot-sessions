@@ -244,13 +244,32 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 // process is a running program that another command may need to name.
 // host is the program that started it, and stays empty when that program
 // has ended. A zero started means the start time is unknown. An idle
-// process is a shell that waits for a command.
+// process is a shell that waits for a command. session is set when the
+// process is a bot-sessions session's wrapper or Claude Code.
 type process struct {
 	pid     int
 	name    string
 	host    string
 	started time.Time
 	idle    bool
+	session sessionProcess
+}
+
+// sessionProcess is the bot-sessions session that a process belongs to,
+// read from its wrapper's command line. wrapper is the wrapper's PID, and
+// stays 0 when the process belongs to no session.
+type sessionProcess struct {
+	issue   int
+	mode    string
+	wrapper int
+}
+
+// describe names the session, such as the plan session for #422.
+func (s sessionProcess) describe() string {
+	if s.mode == "draft" {
+		return "a draft session"
+	}
+	return fmt.Sprintf("the %s session for #%d", s.mode, s.issue)
 }
 
 // blocking lists the processes that keep rec's worktree from being removed.
@@ -264,11 +283,17 @@ const startedLayout = "1/2/2006 3:04 PM"
 
 // describeProcesses names each process with its ID, the program that hosts
 // it and its local start time, such as cmd.exe (process 14716) in
-// WindowsTerminal.exe, started 12/13/2026 4:59 PM.
+// WindowsTerminal.exe, started 12/13/2026 4:59 PM. A session's process is
+// named with its session instead, such as claude.exe (process 25876), the
+// plan session for #422.
 func describeProcesses(others []process) string {
 	names := make([]string, len(others))
 	for i, p := range others {
 		names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
+		if p.session.wrapper != 0 {
+			names[i] += ", " + p.session.describe()
+			continue
+		}
 		if p.host != "" {
 			names[i] += " in " + p.host
 		}
