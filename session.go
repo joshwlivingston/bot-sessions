@@ -391,28 +391,45 @@ func pause(stdout io.Writer) {
 	bufio.NewReader(stdin).ReadString('\n')
 }
 
-// handOff reports whether this process runs inside rec's session. If it
-// does, it records this run's command on rec, for the session's wrapper to
-// run after the turn ends, and says so on stdout. Claude Code passes the
+// handOff records this run's command on the session that it runs in, for
+// the session's wrapper to run in its tab after a turn that ends ready, and
+// says so on stdout. It reports false, and records nothing, outside a
+// session, when the session's step isn't done, or when the session already
+// has a next command. The command then runs at once. Claude Code passes the
 // session's worktree variable to every command it runs, whatever folder the
 // command works in.
-func handOff(rec sessionRecord, stdout io.Writer) (bool, error) {
-	if wt := os.Getenv(worktreeEnv); wt == "" || !samePath(wt, rec.Worktree) {
+func handOff(stdout io.Writer) (bool, error) {
+	wt := os.Getenv(worktreeEnv)
+	if wt == "" {
 		return false, nil
 	}
+	records, err := loadSessions()
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, wt) })
+	// The Stop hook reports the step's failures.
+	if i < 0 || len(records[i].Next) > 0 || !stepDone(records[i], io.Discard) {
+		return false, nil
+	}
+	rec := records[i]
 	next := slices.Clone(runArgs)
 	// build has already approved the plan and saved it as the plan file,
 	// so approving it again would find no draft.
 	if len(next) > 0 && next[0] == "build" {
 		next[0] = "continue"
 	}
-	found, err := updateRecord(rec.Worktree, func(r *sessionRecord) { r.Next, r.HandOff = next, false })
-	if err != nil {
+	recorded := false
+	if _, err := updateRecord(wt, func(r *sessionRecord) {
+		// Another command may have recorded its own since the check.
+		if !samePath(r.Worktree, wt) || len(r.Next) > 0 {
+			return
+		}
+		r.Next, r.HandOff = next, false
+		recorded = true
+	}); err != nil || !recorded {
 		return false, err
 	}
-	if !found {
-		return false, fmt.Errorf("%s has no session record", rec.Worktree)
-	}
-	fmt.Fprintf(stdout, "the %s session for #%d closes when this turn ends, and then %s runs in its tab\n", rec.Mode, rec.Issue, strings.Join(append([]string{"bot-sessions"}, next...), " "))
+	fmt.Fprintf(stdout, "the %s session for %s closes after this turn when it is ready, and then %s runs in its tab\n", rec.Mode, rec.label(), strings.Join(append([]string{"bot-sessions"}, next...), " "))
 	return true, nil
 }

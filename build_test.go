@@ -65,7 +65,7 @@ func TestBuildHandsOffInsidePlanSession(t *testing.T) {
 	wt := worktreeOf(t, 14)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runBuildCode("14")
-	if want := "approved #14\nthe plan session for #14 closes when this turn ends, and then bot-sessions continue 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "approved #14\nthe plan session for #14 closes after this turn when it is ready, and then bot-sessions continue 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {

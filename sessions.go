@@ -40,8 +40,9 @@ type sessionRecord struct {
 	Prompted time.Time `json:"prompted,omitzero"`
 	// Next holds the arguments of a bot-sessions command that ran inside
 	// the session and replaces it. The session's wrapper runs the command
-	// after Claude Code exits. HandOff is true once the turn that recorded
-	// Next has ended, and stays true after the wrapper takes Next.
+	// after Claude Code exits. HandOff is true once a turn that ends with
+	// the session ready has ended after Next was recorded, and stays true
+	// after the wrapper takes Next.
 	Next    []string `json:"next,omitempty"`
 	HandOff bool     `json:"handOff,omitempty"`
 	// Restarted is true once restart, run inside the session, has opened

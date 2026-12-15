@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -26,7 +27,7 @@ func newEndCmd() *cobra.Command {
 const endSynopsis = "bot-sessions end N..."
 
 // endInsideHelp explains end inside one of the sessions that it closes.
-const endInsideHelp = "Run inside a named session, end waits for the session's turn to end, ends the session, and then runs in the session's tab."
+const endInsideHelp = "Run inside a session whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. Inside a named session whose step isn't done, end refuses."
 
 const endUsage = "usage: " + endSynopsis + "\n" + numbersHelp
 
@@ -131,12 +132,16 @@ func end(issues []int, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// Inside a named session, the whole command runs once, from that
+	// Inside a ready session, the whole command runs once, from that
 	// session's tab after its turn ends.
-	for _, r := range records {
-		if slices.Contains(issues, r.Issue) {
-			if ok, err := handOff(r, stdout); ok || err != nil {
-				return err
+	if ok, err := handOff(stdout); ok || err != nil {
+		return err
+	}
+	// Closing the session that end runs in would end end too.
+	if wt := os.Getenv(worktreeEnv); wt != "" {
+		for _, r := range records {
+			if slices.Contains(issues, r.Issue) && samePath(r.Worktree, wt) {
+				return fmt.Errorf("the %s session for %s runs this command and its step isn't done, so it stays open", r.Mode, r.label())
 			}
 		}
 	}

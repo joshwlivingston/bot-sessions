@@ -57,9 +57,9 @@ func runSessionHook(stderr io.Writer) int {
 		ready := turnEndsDone(ev.LastMessage) && stepDone(records[i], stderr)
 		change = func(r *sessionRecord) {
 			r.Ready = ready
-			// The turn's last message has reached the maintainer, so
-			// the wrapper can end the session.
-			if len(r.Next) > 0 {
+			// The turn's last message has reached the maintainer, and
+			// the step is done, so the wrapper can end the session.
+			if ready && len(r.Next) > 0 {
 				r.HandOff = true
 			}
 		}

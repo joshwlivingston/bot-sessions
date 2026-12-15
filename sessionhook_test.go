@@ -232,17 +232,21 @@ func TestSessionHookLeavesRecordsOnFailure(t *testing.T) {
 func TestSessionHookStopMarksHandOff(t *testing.T) {
 	wt := t.TempDir()
 	for _, tc := range []struct {
-		name string
-		next []string
-		want bool
+		name  string
+		filed bool
+		last  string
+		next  []string
+		want  bool
 	}{
-		{"next command", []string{"end", "14"}, true},
-		{"no next command", nil, false},
+		{"ready with a next command", true, "Filed #50.", []string{"plan", "50"}, true},
+		{"unfiled", false, "Filed #50.", []string{"plan", "50"}, false},
+		{"question", true, "Filed #50. Shall I draft another?", []string{"plan", "50"}, false},
+		{"no next command", true, "Filed #50.", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setSessionsDir(t)
-			addRecord(t, sessionRecord{Issue: 14, Mode: "review", Worktree: wt, Next: tc.next})
-			_, records := runSessionHookWith(t, turnInput("Stop", wt, "Done."))
+			addRecord(t, sessionRecord{Mode: "draft", Worktree: wt, Filed: tc.filed, Next: tc.next})
+			_, records := runSessionHookWith(t, turnInput("Stop", wt, tc.last))
 			if got := records[0].HandOff; got != tc.want {
 				t.Errorf("handOff = %v, want %v", got, tc.want)
 			}
