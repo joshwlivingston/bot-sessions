@@ -312,10 +312,11 @@ func planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
 	return sessionRecord{}, false
 }
 
-// checkOutside refuses to close a plan session that start runs inside,
-// because ending the session would end start too. It compares only the
-// working directory that start began in. With -C, start runs in another
-// folder, but its process still belongs to the session it began in.
+// checkOutside refuses to close a plan session that bot-sessions runs
+// inside, because ending the session would end bot-sessions too. It compares
+// only the working directory that bot-sessions began in. With -C, it runs in
+// another folder, but its process still belongs to the session it began in.
+// The hint names continue, which opens build sessions.
 func checkOutside(plans []sessionRecord) error {
 	wd := callerDir
 	if wd == "" {
@@ -326,7 +327,7 @@ func checkOutside(plans []sessionRecord) error {
 	}
 	for _, r := range plans {
 		if within(r.Worktree, wd) {
-			hint, err := selfCommandElsewhere("start")
+			hint, err := selfCommandElsewhere("continue")
 			if err != nil {
 				return err
 			}

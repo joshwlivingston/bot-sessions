@@ -200,10 +200,10 @@ func TestContinueKeepsPlanSessionOnFailure(t *testing.T) {
 		}, "bot-sessions continue: git fetch origin: "},
 		{"inside the plan worktree with -C", []string{"-C", "<dir>", "continue", "14"}, func(t *testing.T, dir, wt string) {
 			t.Chdir(wt)
-		}, "bot-sessions continue: run bot-sessions -C <dir> start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		}, "bot-sessions continue: run bot-sessions -C <dir> continue outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"inside the plan worktree with a relative -C", []string{"-C", "../../..", "continue", "14"}, func(t *testing.T, dir, wt string) {
 			t.Chdir(wt)
-		}, "bot-sessions continue: run bot-sessions -C <root> start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		}, "bot-sessions continue: run bot-sessions -C <root> continue outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"another program in the worktree", []string{"14"}, func(t *testing.T, dir, wt string) {
 			if runtime.GOOS != "windows" {
 				t.Skip("git removes a worktree that a process works in outside Windows")

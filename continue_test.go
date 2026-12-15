@@ -233,7 +233,7 @@ func TestContinueKeepsPlanSession(t *testing.T) {
 	}{
 		{"inside the plan worktree", func(t *testing.T, wt string) {
 			t.Chdir(wt)
-		}, "bot-sessions continue: run bot-sessions start outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		}, "bot-sessions continue: run bot-sessions continue outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"removal declined", func(t *testing.T, wt string) {
 			writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
 			setStdin(t, "n\n")
