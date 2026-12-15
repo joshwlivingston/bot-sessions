@@ -552,7 +552,7 @@ func TestEndStopsSessionWithStaleRecord(t *testing.T) {
 	}
 	wt := worktreeOf(t, 14)
 	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
-	startWrapper(t, wt, 14, "build")
+	wrapper, child := startWrapper(t, wt, 14, "build")
 
 	code, stdout, stderr := runEndCode(t, "14")
 	found := fmt.Sprintf("found the build session for #14 in %s, whose record names a wrapper that has ended\n", wt)
@@ -561,6 +561,11 @@ func TestEndStopsSessionWithStaleRecord(t *testing.T) {
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("the worktree still exists: %v", err)
+	}
+	for _, pid := range []int{wrapper, child} {
+		if runner.Alive(pid, time.Time{}) {
+			t.Errorf("the session's process %d still runs", pid)
+		}
 	}
 }
 
@@ -571,8 +576,7 @@ func TestEndKeepsAnotherIssuesSession(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, 14)
-	recorded, _ := startHelper(t, "sleep")
-	setWrapper(t, wt, recorded, time.Now())
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
 	wrapper, child := startWrapper(t, wt, 15, "plan")
 
 	code, stdout, stderr := runEndCode(t, "14")
