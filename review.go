@@ -20,7 +20,7 @@ func newReviewCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         strings.TrimPrefix(reviewSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + reviewNumbersHelp,
+		Long:        summary + "\n\n" + reviewNumbersHelp + " " + reviewInsideHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE:        runE(runReview),
 	}
@@ -32,6 +32,9 @@ const reviewUsage = "usage: " + reviewSynopsis + "\n" + reviewNumbersHelp
 
 // reviewNumbersHelp explains the number that review accepts.
 const reviewNumbersHelp = "N is an issue number or a pull request number. An issue number names the issue and its open pull request, when it has one. A pull request number names the pull request and each issue in this repository that it closes. The review checks the branch against each issue that its pull request closes, or against the named issue when the branch lacks a pull request."
+
+// reviewInsideHelp explains review inside the session that it replaces.
+const reviewInsideHelp = "Run inside the build session that it replaces, review waits for the session's turn to end, ends the session, and then runs in the session's tab."
 
 // fetchPRHead asks GitHub for pull request pr's head. Tests replace it.
 var fetchPRHead = func(root, remote string, pr int) (gh.Head, error) {

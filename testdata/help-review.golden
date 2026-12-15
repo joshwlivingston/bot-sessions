@@ -1,6 +1,6 @@
 open a review session that checks an issue's branch against the issue
 
-N is an issue number or a pull request number. An issue number names the issue and its open pull request, when it has one. A pull request number names the pull request and each issue in this repository that it closes. The review checks the branch against each issue that its pull request closes, or against the named issue when the branch lacks a pull request.
+N is an issue number or a pull request number. An issue number names the issue and its open pull request, when it has one. A pull request number names the pull request and each issue in this repository that it closes. The review checks the branch against each issue that its pull request closes, or against the named issue when the branch lacks a pull request. Run inside the build session that it replaces, review waits for the session's turn to end, ends the session, and then runs in the session's tab.
 
 Usage:
   bot-sessions review N
