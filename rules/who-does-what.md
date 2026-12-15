@@ -1,6 +1,6 @@
 ## Who does what
 
-Approval is the maintainer's yes in the Claude Code permission prompt that a GitHub write raises. Guard asks for every write, and the prompt is the only approval. Run each write without asking for `approve` in chat. The maintainer reads each write's full title and body in its draft in chat. When `bot-sessions` is on the PATH, guard denies an issue or PR create, edit or comment whose title or body the current turn's chat lacks, and the prompt names the action, the repository and the issue or PR number. A `bot-sessions issue create` prompt also lists the labels, each blocker and the parent. One approval covers one command.
+Approval is the maintainer's yes in the Claude Code permission prompt that a GitHub write raises. Guard asks for every write, and the prompt is the only approval. Run each write without asking for `approve` in chat. The maintainer reads each write's full title and body in its draft in chat. When `bot-sessions` is on the PATH, guard denies a write whose title or body the current turn's chat lacks, and the prompt names the action, the repository and the issue or PR number. A `bot-sessions issue create` prompt also lists the labels, each blocker and the parent. One approval covers one command.
 
 Send each set of related writes as one command, joined with `&&`. The prompt lists every write with its action, repository and number.
 
