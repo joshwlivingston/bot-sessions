@@ -362,7 +362,7 @@ func handOff(rec sessionRecord, stdout io.Writer) (bool, error) {
 	if wt := os.Getenv(worktreeEnv); wt == "" || !samePath(wt, rec.Worktree) {
 		return false, nil
 	}
-	next := slices.Clone(commandArgs)
+	next := slices.Clone(runArgs)
 	// build has already approved the plan and saved it as the plan file,
 	// so approving it again would find no draft.
 	if len(next) > 0 && next[0] == "build" {
