@@ -204,7 +204,9 @@ func startOver(root string, n int, mode, worktree, base string) error {
 		return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run %s", worktree, strings.Join(names, ", "), removeAgain)
 	}
 	if out, err := git.Command(context.Background(), root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
-		return fmt.Errorf("git worktree remove %s: %v: %s; run %s", worktree, err, strings.TrimSpace(string(out)), removeAgain)
+		// A failed remove may have deleted the .git file, which git
+		// worktree remove then refuses to work without.
+		return fmt.Errorf("git worktree remove %s: %v: %s; delete the folder, run git -C %s worktree prune, then run %s", worktree, err, strings.TrimSpace(string(out)), shellQuote(root), again)
 	}
 	if err := addWorktree(root, session{issue: n, mode: mode, dir: worktree}, base); err != nil {
 		return fmt.Errorf("%v; run %s", err, again)
