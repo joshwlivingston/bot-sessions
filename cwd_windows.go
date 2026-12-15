@@ -103,6 +103,11 @@ func endLeftovers(rec sessionRecord, stdout io.Writer) error {
 	listed := time.Now()
 	var errs []error
 	for _, p := range ownProcesses(rec) {
+		// A process may have ended on its own, or with an earlier
+		// process's tree, after the listing.
+		if !runner.Alive(p.pid, listed) {
+			continue
+		}
 		if err := runner.Force(p.pid, listed); err != nil {
 			errs = append(errs, err)
 			continue
