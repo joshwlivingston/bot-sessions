@@ -1481,7 +1481,7 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 		bodyFlags := []string{"--body", "-b"}
 		fileFlags := []string{"--body-file", "-F"}
 		switch sub {
-		case "issue close", "pr close":
+		case "issue close", "issue reopen", "pr close", "pr reopen":
 			titleFlags, bodyFlags, fileFlags = nil, []string{"--comment", "-c"}, nil
 		case "pr merge":
 			titleFlags = []string{"--subject", "-t"}
@@ -1569,8 +1569,8 @@ func argWarnings(p *promptLines, c shellCommand, first int, effect string) {
 // before they run: each gh write that sends a title or body. gh secret set
 // stays out, because its body is a secret.
 var draftWrites = []string{
-	"issue create", "issue new", "issue edit", "issue comment", "issue close",
-	"pr create", "pr edit", "pr comment", "pr close", "pr merge", "pr review",
+	"issue create", "issue new", "issue edit", "issue comment", "issue close", "issue reopen",
+	"pr create", "pr edit", "pr comment", "pr close", "pr reopen", "pr merge", "pr review",
 	"release create", "release edit",
 }
 

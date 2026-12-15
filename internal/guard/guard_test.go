@@ -1012,6 +1012,8 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`bot-sessions issue create --repo o/r --title "Fix the guard" --body-file body.md`,
 		`gh issue close 1 --repo o/r --comment "Body text."`,
 		`gh pr close 2 --repo o/r -c "Body text."`,
+		`gh issue reopen 1 --repo o/r -c "Body text."`,
+		`gh pr reopen 2 --repo o/r --comment "Body text."`,
 		`gh pr merge 2 --repo o/r --squash --subject "Fix the guard" --body-file body.md`,
 		`gh pr review 2 --repo o/r --comment -b "Body text."`,
 		`gh release create v1 --repo o/r -t "Fix the guard" --notes-file body.md`,
@@ -1100,6 +1102,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	for _, command := range []string{
 		`gh pr merge 2 --repo o/r --squash`,
 		`gh issue close 1 --repo o/r`,
+		`gh issue reopen 1 --repo o/r`,
 		`gh secret set TOKEN --repo o/r -b "Body text."`,
 	} {
 		t.Run("no draft "+command, func(t *testing.T) {
