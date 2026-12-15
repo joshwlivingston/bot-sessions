@@ -13,18 +13,9 @@ import (
 
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 
-// testdataDir is absolute because tests change the working directory.
-var testdataDir = func() string {
-	wd, err := os.Getwd()
-	if err != nil {
-		panic(err)
-	}
-	return filepath.Join(wd, "testdata")
-}()
-
 func assertGolden(t *testing.T, name, got string) {
 	t.Helper()
-	path := filepath.Join(testdataDir, name+".golden")
+	path := filepath.Join("testdata", name+".golden")
 	if *update {
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
 			t.Fatal(err)
@@ -40,6 +31,7 @@ func assertGolden(t *testing.T, name, got string) {
 }
 
 func TestPRNumbers(t *testing.T) {
+	t.Parallel()
 	got := prNumbers([]string{
 		"feat: add start -all (#88)",
 		"docs: fix a typo",
@@ -53,6 +45,7 @@ func TestPRNumbers(t *testing.T) {
 }
 
 func TestCodeSpans(t *testing.T) {
+	t.Parallel()
 	tests := map[string]string{
 		"Adopt a repository with bot-sessions init":              "Adopt a repository with `bot-sessions init`",
 		"bot-sessions status lists an issue as ready":            "`bot-sessions status` lists an issue as ready",
@@ -72,6 +65,7 @@ func TestCodeSpans(t *testing.T) {
 }
 
 func TestRenderSection(t *testing.T) {
+	t.Parallel()
 	issues := []issue{
 		{Number: 92, Title: "Start a session for every ready issue", Labels: []string{"feat"}},
 		{Number: 81, Title: "Close the Remote Control session on Windows", Labels: []string{"bug"}},
@@ -85,6 +79,7 @@ func TestRenderSection(t *testing.T) {
 }
 
 func TestFeaturesOnly(t *testing.T) {
+	t.Parallel()
 	issues := []issue{
 		{Number: 1, Labels: []string{"feat"}},
 		{Number: 2, Labels: []string{"bug"}},
@@ -103,6 +98,7 @@ func TestFeaturesOnly(t *testing.T) {
 const older = "# Changelog\n\n## v0.1.0\n\n### Features\n\n- First ([#1](https://github.com/o/r/issues/1)).\n"
 
 func TestInsertSection(t *testing.T) {
+	t.Parallel()
 	sec := renderSection("v0.2.0", "https://github.com/o/r", []issue{{Number: 2, Title: "Second", Labels: []string{"bug"}}})
 	unreleased := "# Changelog\n\n## Unreleased\n\n### Fixes\n\n- Old title ([#2](https://github.com/o/r/issues/2)).\n\n## v0.1.0\n\n- First ([#1](https://github.com/o/r/issues/1)).\n"
 	sameHeading := "# Changelog\n\n## v0.2.0\n\nstale\n\n## v0.1.0\n\n- First ([#1](https://github.com/o/r/issues/1)).\n"
@@ -124,6 +120,7 @@ func TestInsertSection(t *testing.T) {
 }
 
 func TestExtractNotes(t *testing.T) {
+	t.Parallel()
 	got, err := extractNotes(older, "v0.1.0")
 	if err != nil {
 		t.Fatal(err)
@@ -137,19 +134,21 @@ func TestExtractNotes(t *testing.T) {
 }
 
 func TestRunNotesMissingFile(t *testing.T) {
-	t.Chdir(t.TempDir())
+	t.Parallel()
+	dir := t.TempDir()
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"notes", "v1.0.0"}, &stdout, &stderr); code != 1 || stderr.String() != "CHANGELOG.md lacks a section for v1.0.0\n" {
+	if code := run(dir, nil, []string{"notes", "v1.0.0"}, &stdout, &stderr); code != 1 || stderr.String() != "CHANGELOG.md lacks a section for v1.0.0\n" {
 		t.Errorf("run = %d, stderr %q", code, stderr.String())
 	}
-	os.WriteFile("CHANGELOG.md", []byte(older), 0o644)
+	os.WriteFile(filepath.Join(dir, "CHANGELOG.md"), []byte(older), 0o644)
 	stderr.Reset()
-	if code := run([]string{"notes", "v0.1.0"}, &stdout, &stderr); code != 0 || stdout.String() == "" {
+	if code := run(dir, nil, []string{"notes", "v0.1.0"}, &stdout, &stderr); code != 0 || stdout.String() == "" {
 		t.Errorf("run = %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 }
 
 func TestNextVersion(t *testing.T) {
+	t.Parallel()
 	tests := []struct{ prev, tag, err string }{
 		{"v0.1.0-alpha", "v0.2.0-alpha", ""},
 		{"v0.2.0-alpha", "v0.2.0-beta", ""},
@@ -180,34 +179,34 @@ func TestNextVersion(t *testing.T) {
 	}
 }
 
-func gitRepo(t *testing.T) func(args ...string) {
-	t.Chdir(t.TempDir())
+func gitRepo(t *testing.T) (string, func(args ...string)) {
+	dir := t.TempDir()
 	gitRun := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
 	gitRun("init", "-q")
-	return gitRun
+	return dir, gitRun
 }
 
 func TestRunCutStops(t *testing.T) {
-	gitRun := gitRepo(t)
+	t.Parallel()
+	dir, gitRun := gitRepo(t)
 	gitRun("commit", "-q", "--allow-empty", "-m", "feat: first (#1)")
 	gitRun("tag", "v0.1.0")
 	gitRun("commit", "-q", "--allow-empty", "-m", "chore: no pull request")
 
-	old := fetchClosingIssues
-	t.Cleanup(func() { fetchClosingIssues = old })
-	fetchClosingIssues = func(prs []int) (string, []issue, error) {
+	fetch := func(prs []int) (string, []issue, error) {
 		return "https://github.com/o/r", []issue{{Number: 9, Title: "Issue 9", Labels: []string{"feat"}}}, nil
 	}
 	cutRun := func(tag string) (int, string) {
 		var stdout, stderr bytes.Buffer
-		code := run([]string{"cut", tag}, &stdout, &stderr)
+		code := run(dir, fetch, []string{"cut", tag}, &stdout, &stderr)
 		return code, stderr.String()
 	}
 	for _, tt := range []struct{ tag, stderr string }{
@@ -217,7 +216,7 @@ func TestRunCutStops(t *testing.T) {
 		if code, stderr := cutRun(tt.tag); code != 1 || stderr != tt.stderr {
 			t.Errorf("cut %s = %d, stderr %q, want 1, %q", tt.tag, code, stderr, tt.stderr)
 		}
-		if _, err := os.Stat("CHANGELOG.md"); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(dir, "CHANGELOG.md")); !os.IsNotExist(err) {
 			t.Fatalf("cut %s wrote CHANGELOG.md", tt.tag)
 		}
 	}
@@ -228,7 +227,8 @@ func TestRunCutStops(t *testing.T) {
 }
 
 func TestRunCut(t *testing.T) {
-	gitRun := gitRepo(t)
+	t.Parallel()
+	dir, gitRun := gitRepo(t)
 	for _, s := range []string{"feat: first (#1)", "chore: no pull request", "fix: second (#2)"} {
 		gitRun("commit", "-q", "--allow-empty", "-m", s)
 	}
@@ -237,9 +237,7 @@ func TestRunCut(t *testing.T) {
 	gitRun("commit", "-q", "--allow-empty", "-m", "fix: fourth (#4)")
 
 	var got [][]int
-	old := fetchClosingIssues
-	t.Cleanup(func() { fetchClosingIssues = old })
-	fetchClosingIssues = func(prs []int) (string, []issue, error) {
+	fetch := func(prs []int) (string, []issue, error) {
 		got = append(got, prs)
 		var issues []issue
 		for _, n := range prs {
@@ -253,14 +251,14 @@ func TestRunCut(t *testing.T) {
 	}
 	for _, args := range [][]string{{"cut", "v0.1.0", "v0.1.0"}, {"cut", "Unreleased"}} {
 		var stdout, stderr bytes.Buffer
-		if code := run(args, &stdout, &stderr); code != 0 {
+		if code := run(dir, fetch, args, &stdout, &stderr); code != 0 {
 			t.Fatalf("run %v = %d, stderr %q", args, code, stderr.String())
 		}
 	}
 	if want := [][]int{{2, 1}, {4, 3}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("pull requests = %v, want %v", got, want)
 	}
-	b, err := os.ReadFile("CHANGELOG.md")
+	b, err := os.ReadFile(filepath.Join(dir, "CHANGELOG.md"))
 	if err != nil {
 		t.Fatal(err)
 	}

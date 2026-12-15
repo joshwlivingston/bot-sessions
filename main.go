@@ -186,7 +186,7 @@ func enterDir(dirs []string) error {
 		}
 	}
 	named := dirs[len(dirs)-1]
-	err := git.CheckRepo()
+	err := git.CheckRepo("")
 	if err == nil {
 		return nil
 	}

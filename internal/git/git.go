@@ -283,11 +283,11 @@ func ConfigMatches(dir, pattern string) ([]ConfigEntry, error) {
 // repository.
 var ErrNotRepository = errors.New("the folder is outside a Git repository")
 
-// CheckRepo reports whether the current folder is inside a Git repository.
+// CheckRepo reports whether dir is inside a Git repository.
 // It returns ErrNotRepository when it is outside one, and quotes git for
 // any other refusal, such as a repository that safe.directory leaves out.
-func CheckRepo() error {
-	cmd := Command(context.Background(), "", "rev-parse", "--git-dir")
+func CheckRepo(dir string) error {
+	cmd := Command(context.Background(), dir, "rev-parse", "--git-dir")
 	// The message check reads git's English text.
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=C")
 	out, err := cmd.CombinedOutput()

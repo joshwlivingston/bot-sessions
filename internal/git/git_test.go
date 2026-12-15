@@ -66,6 +66,7 @@ func samePath(a, b string) bool {
 }
 
 func TestParseWorktrees(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, out string
 		want      []worktree
@@ -91,6 +92,7 @@ func TestParseWorktrees(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
 	if err := Run(dir, "status", "--porcelain"); err != nil {
@@ -103,6 +105,7 @@ func TestRun(t *testing.T) {
 }
 
 func TestOutputLeavesOutStderr(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
 	out, err := Output(dir, "rev-parse", "--git-dir")
@@ -116,6 +119,7 @@ func TestOutputLeavesOutStderr(t *testing.T) {
 }
 
 func TestRemoteRepoSkipsSSHConfig(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
 	mustGit(t, dir, "remote", "add", "fork", "git@github-work:me/n.git")
@@ -176,6 +180,7 @@ func commitRepo(t *testing.T) string {
 }
 
 func TestRemoteHeads(t *testing.T) {
+	t.Parallel()
 	dir := commitRepo(t)
 	origin := t.TempDir()
 	mustGit(t, origin, "init", "-q", "--bare", "-b", "main")
@@ -221,6 +226,7 @@ func TestDirtyAndUnpushed(t *testing.T) {
 }
 
 func TestRemotes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
 	if got, err := Remotes(dir); err != nil || len(got) != 0 {
@@ -234,6 +240,7 @@ func TestRemotes(t *testing.T) {
 }
 
 func TestConfigMatches(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
 	pattern := `^remote\..*\.gh-resolved$`
@@ -255,19 +262,18 @@ func TestConfigMatches(t *testing.T) {
 func TestCheckRepo(t *testing.T) {
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
-	t.Chdir(dir)
-	if err := CheckRepo(); err != nil {
+	if err := CheckRepo(dir); err != nil {
 		t.Errorf("CheckRepo in a repository = %v, want nil", err)
 	}
 	outside := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
-	t.Chdir(outside)
-	if err := CheckRepo(); !errors.Is(err, ErrNotRepository) {
+	if err := CheckRepo(outside); !errors.Is(err, ErrNotRepository) {
 		t.Errorf("CheckRepo outside a repository = %v, want %v", err, ErrNotRepository)
 	}
 }
 
 func TestSubjects(t *testing.T) {
+	t.Parallel()
 	dir := commitRepo(t)
 	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "feat: second (#12)")
 	if got, err := Subjects(dir, "HEAD"); err != nil || !reflect.DeepEqual(got, []string{"feat: second (#12)", "init"}) {
