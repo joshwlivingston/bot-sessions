@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -16,8 +17,8 @@ import (
 func newEndCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:         strings.TrimPrefix(endSynopsis, "bot-sessions "),
-		Short:       "close each issue's recorded sessions and remove their worktrees",
-		Long:        "close each issue's recorded sessions and remove their worktrees\n\n" + numbersHelp + " " + endInsideHelp,
+		Short:       "close each issue's sessions and remove their worktrees",
+		Long:        "close each issue's sessions and remove their worktrees\n\n" + numbersHelp + " " + endInsideHelp,
 		Annotations: toolsAnnotation("git"),
 		RunE:        runE(runEnd),
 	}
@@ -26,7 +27,7 @@ func newEndCmd() *cobra.Command {
 const endSynopsis = "bot-sessions end N..."
 
 // endInsideHelp explains end inside one of the sessions that it closes.
-const endInsideHelp = "Run inside a named session, end waits for the session's turn to end, ends the session, and then runs in the session's tab."
+const endInsideHelp = "Run inside a session whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. Inside a named session whose step isn't done, end refuses."
 
 const endUsage = "usage: " + endSynopsis + "\n" + numbersHelp
 
@@ -127,17 +128,30 @@ func end(issues []int, stdout io.Writer) error {
 		return err
 	}
 	root := filepath.FromSlash(worktrees[0])
+	for _, n := range issues {
+		if err := adoptSessions(root, n, stdout); err != nil {
+			return err
+		}
+	}
 	records, err := loadSessions()
 	if err != nil {
 		return err
 	}
-	// Inside a named session, the whole command runs once, from that
+	// Inside a ready session, the whole command runs once, from that
 	// session's tab after its turn ends.
-	for _, r := range records {
-		if slices.Contains(issues, r.Issue) {
-			if ok, err := handOff(r, stdout); ok || err != nil {
-				return err
+	if ok, err := handOff(stdout); ok || err != nil {
+		return err
+	}
+	// Closing the session that end runs in would end end too.
+	if wt := os.Getenv(worktreeEnv); wt != "" {
+		for _, r := range records {
+			if !slices.Contains(issues, r.Issue) || !samePath(r.Worktree, wt) {
+				continue
 			}
+			if len(r.Next) > 0 {
+				return fmt.Errorf("the %s session for %s runs this command and already hands off to %s, so it stays open", r.Mode, r.label(), strings.Join(append([]string{"bot-sessions"}, r.Next...), " "))
+			}
+			return fmt.Errorf("the %s session for %s runs this command and its step isn't done, so it stays open", r.Mode, r.label())
 		}
 	}
 	confirm := newConfirm(stdin, stdout)
@@ -150,7 +164,7 @@ func end(issues []int, stdout io.Writer) error {
 			}
 			found = true
 			fmt.Fprintf(stdout, "closing the %s session for #%d\n", r.Mode, r.Issue)
-			if _, err := closeSession(root, r, true, confirm, stdout); err != nil {
+			if _, err := closeSession(root, r, true, true, confirm, stdout); err != nil {
 				errs = append(errs, err)
 			}
 		}

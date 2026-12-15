@@ -125,7 +125,7 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 		}
 	}
 	if opts.fresh != "" {
-		if err := startOver(root, opts.issue, opts.mode, worktree, opts.fresh); err != nil {
+		if err := startOver(root, opts.issue, opts.mode, worktree, opts.fresh, stdout); err != nil {
 			return err
 		}
 	}
@@ -199,7 +199,7 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 	}
 	// Nobody may be at the tab to answer, and the claim would block every
 	// other command while the question waits. end and prune ask instead.
-	_, err = closeSession(root, rec, false, func(string) bool { return false }, stdout)
+	_, err = closeSession(root, rec, false, false, func(string) bool { return false }, stdout)
 	return err
 }
 
@@ -285,7 +285,7 @@ func takeOver(worktree string) error {
 // base, with a record in mode. The worktree's branch stays in the
 // repository. The old session's record is gone by then, so an error after
 // the worktree goes names the command that starts the issue again.
-func startOver(root string, n int, mode, worktree, base string) error {
+func startOver(root string, n int, mode, worktree, base string, stdout io.Writer) error {
 	for _, rel := range []string{planFile(n), draftFile(n), approvalFile(n)} {
 		if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -296,12 +296,17 @@ func startOver(root string, n int, mode, worktree, base string) error {
 	removeAgain := fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(worktree), again)
 	// On Windows, git worktree remove deletes the files of a worktree that
 	// another program works in, and then fails on the folder.
+	if err := endIdleShells(sessionRecord{Worktree: worktree}, stdout); err != nil {
+		return fmt.Errorf("%v; then run %s", err, removeAgain)
+	}
 	if others := otherProcesses(sessionRecord{Worktree: worktree}); len(others) > 0 {
-		names := make([]string, len(others))
-		for i, p := range others {
-			names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
+		then := removeAgain
+		// bot-sessions end n removes the worktree after it stops the
+		// session.
+		if slices.Equal(sessionIssues(others), []int{n}) {
+			then = again
 		}
-		return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run %s", worktree, strings.Join(names, ", "), removeAgain)
+		return fmt.Errorf("%s stays, because other programs work in it: %s; %s, then run %s", worktree, describeProcesses(others), stopHint(root, others), then)
 	}
 	if out, err := git.Command(context.Background(), root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
 		// A failed remove may have deleted the .git file, which git
@@ -392,28 +397,45 @@ func pause(stdout io.Writer) {
 	bufio.NewReader(stdin).ReadString('\n')
 }
 
-// handOff reports whether this process runs inside rec's session. If it
-// does, it records this run's command on rec, for the session's wrapper to
-// run after the turn ends, and says so on stdout. Claude Code passes the
+// handOff records this run's command on the session that it runs in, for
+// the session's wrapper to run in its tab after a turn that ends ready, and
+// says so on stdout. It reports false, and records nothing, outside a
+// session, when the session's step isn't done, or when the session already
+// has a next command. The command then runs at once. Claude Code passes the
 // session's worktree variable to every command it runs, whatever folder the
 // command works in.
-func handOff(rec sessionRecord, stdout io.Writer) (bool, error) {
-	if wt := os.Getenv(worktreeEnv); wt == "" || !samePath(wt, rec.Worktree) {
+func handOff(stdout io.Writer) (bool, error) {
+	wt := os.Getenv(worktreeEnv)
+	if wt == "" {
 		return false, nil
 	}
+	records, err := loadSessions()
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, wt) })
+	// The Stop hook reports the step's failures.
+	if i < 0 || len(records[i].Next) > 0 || !stepDone(records[i], io.Discard) {
+		return false, nil
+	}
+	rec := records[i]
 	next := slices.Clone(runArgs)
 	// build has already approved the plan and saved it as the plan file,
 	// so approving it again would find no draft.
 	if len(next) > 0 && next[0] == "build" {
 		next[0] = "continue"
 	}
-	found, err := updateRecord(rec.Worktree, func(r *sessionRecord) { r.Next, r.HandOff = next, false })
-	if err != nil {
+	recorded := false
+	if _, err := updateRecord(wt, func(r *sessionRecord) {
+		// Another command may have recorded its own since the check.
+		if !samePath(r.Worktree, wt) || len(r.Next) > 0 {
+			return
+		}
+		r.Next, r.HandOff = next, false
+		recorded = true
+	}); err != nil || !recorded {
 		return false, err
 	}
-	if !found {
-		return false, fmt.Errorf("%s has no session record", rec.Worktree)
-	}
-	fmt.Fprintf(stdout, "the %s session for #%d closes when this turn ends, and then %s runs in its tab\n", rec.Mode, rec.Issue, strings.Join(append([]string{"bot-sessions"}, next...), " "))
+	fmt.Fprintf(stdout, "the %s session for %s closes after this turn when it is ready, and then %s runs in its tab\n", rec.Mode, rec.label(), strings.Join(append([]string{"bot-sessions"}, next...), " "))
 	return true, nil
 }

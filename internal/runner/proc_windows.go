@@ -137,6 +137,12 @@ func walkTree(pid int, children map[int][]int, created func(int) (time.Time, boo
 	return found
 }
 
+// Created returns the time pid was created, and false when pid can't be
+// opened, for example because it has ended.
+func Created(pid int) (time.Time, bool) {
+	return processCreated(pid)
+}
+
 func processCreated(pid int) (time.Time, bool) {
 	h, err := syscall.OpenProcess(processQueryLimitedInformation, false, uint32(pid))
 	if err != nil {

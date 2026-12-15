@@ -126,6 +126,18 @@ func TestApproveLeavesFiles(t *testing.T) {
 	}
 }
 
+func TestApproveSavedPlan(t *testing.T) {
+	dir := approveRepo(t, 14)
+	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+	code, stdout, stderr := runApproveCode("14")
+	if want := "#14's plan is already saved in plans/14.md; next: bot-sessions continue 14\n"; code != 0 || stdout != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if got, want := planFiles(t, dir), "12.md, 14.md"; got != want {
+		t.Errorf("plan files = %q, want %q", got, want)
+	}
+}
+
 func TestApproveRejectsArguments(t *testing.T) {
 	for args, want := range map[string]string{
 		"":         "bot-sessions approve: name at least one issue number, or use --all\n",

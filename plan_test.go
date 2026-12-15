@@ -40,6 +40,68 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	wt := t.TempDir()
+	addRecord(t, sessionRecord{Mode: "draft", Worktree: wt, Filed: true})
+	t.Setenv(worktreeEnv, wt)
+	code, stdout, stderr := runPlanCode("50")
+	if want := "the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 50 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	// The session already has its next command, so plan 51 opens at once.
+	if code, _, stderr := runPlanCode("51"); code != 0 {
+		t.Fatalf("plan 51: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 51"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+
+	os.Unsetenv(worktreeEnv)
+	if _, err := updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(next, []string{"plan", "50"}) {
+		t.Fatalf("next = %q, want plan 50", next)
+	}
+	var out, errOut bytes.Buffer
+	if code := run(next, &out, &errOut); code != 0 {
+		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
+	}
+	if got, want := prompts(*argvs), "plan 51, plan 50"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestPlanInsideUnfiledDraftSessionOpensAtOnce(t *testing.T) {
+	newStartRepo(t)
+	argvs := fakeStart(t, "windows")
+	wt := t.TempDir()
+	addRecord(t, sessionRecord{Mode: "draft", Worktree: wt})
+	t.Setenv(worktreeEnv, wt)
+	if code, _, stderr := runPlanCode("50"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := prompts(*argvs), "plan 50"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, wt) }); i < 0 || len(records[i].Next) != 0 {
+		t.Errorf("records = %+v, want the draft session without a next command", records)
+	}
+}
+
 func TestPlanKeepsApprovedDraft(t *testing.T) {
 	dir := newStartRepo(t)
 	writeApprovedDraft(t, dir, 14)

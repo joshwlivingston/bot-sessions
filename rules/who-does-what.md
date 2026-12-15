@@ -1,8 +1,8 @@
 ## Who does what
 
-Approval is the maintainer's yes in the Claude Code permission prompt that a GitHub write raises. Guard asks for every write, and the prompt is the only approval. Run each write without asking for `approve` in chat. When `bot-sessions` is on the PATH, the prompt names the action, the repository and the issue or PR number, and shows the title and the full body. A `bot-sessions issue create` prompt also lists the labels, each blocker and the parent. One approval covers one command.
+Approval is the maintainer's yes in the Claude Code permission prompt that a GitHub write raises. Guard asks for every write, and the prompt is the only approval. Run each write without asking for `approve` in chat. The maintainer reads each write's full title and body in its draft in chat. When `bot-sessions` is on the PATH, guard denies a write whose title or body the current turn's chat lacks, and the prompt names the action, the repository and the issue or PR number. A `bot-sessions issue create` prompt also lists the labels, each blocker and the parent. One approval covers one command.
 
-Send each set of related writes as one command, joined with `&&`. The prompt lists every write with its action, repository, number and body.
+Send each set of related writes as one command, joined with `&&`. The prompt lists every write with its action, repository and number.
 
 Before a write that sends text, show its draft in chat. The draft lists these items:
 
@@ -13,7 +13,7 @@ Before a write that sends text, show its draft in chat. The draft lists these it
 - a PR's base branch
 - the exact body in a fenced code block
 
-For several writes, give each write its own section, and repeat the repository in each one. Run the command without waiting for a reply. A small screen may cut off a long body in the prompt, and the draft in chat shows the body in full.
+For several writes, give each write its own section, and repeat the repository in each one. Run the command without waiting for a reply. Copy the title and body exactly as the command sends them.
 
 When the maintainer denies the prompt for a write that sends text, ask what to change with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. Then show the whole draft again with their changes.
 

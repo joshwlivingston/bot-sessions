@@ -141,9 +141,10 @@ func TestReviewHandsOffInsideBuildSession(t *testing.T) {
 	wrapper, _ := startHelper(t, "sleep")
 	claude, _ := startHelper(t, "sleep")
 	addRecord(t, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	readyReviews(t, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runReviewCode("14")
-	if want := "the build session for #14 closes when this turn ends, and then bot-sessions review 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "the build session for #14 closes after this turn when it is ready, and then bot-sessions review 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if !runner.Alive(wrapper, time.Time{}) || !runner.Alive(claude, time.Time{}) {
@@ -175,6 +176,33 @@ func TestReviewHandsOffInsideBuildSession(t *testing.T) {
 		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
 	}
 	assertReviewSession(t, *argvs, wt, 14)
+}
+
+func TestReviewInsideUnreadyBuildSessionRefuses(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	wt := branchWorktree(t, dir, 14, "feat/x")
+	wrapper, _ := startHelper(t, "sleep")
+	addRecord(t, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, Worktree: wt, Started: time.Now()})
+	t.Setenv(worktreeEnv, wt)
+	t.Chdir(wt)
+	code, stdout, stderr := runReviewCode("14")
+	if code != 1 || !strings.Contains(stderr, ", because reviewing #14 ends the build session there") {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 1 and the refusal", code, stdout, stderr)
+	}
+	if !runner.Alive(wrapper, time.Time{}) {
+		t.Error("the build session was ended")
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || len(records[0].Next) != 0 {
+		t.Errorf("records = %+v, want the build session without a next command", records)
+	}
 }
 
 // pushBranch pushes a commit on feat/x to dir's origin from another clone,

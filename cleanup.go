@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,10 +32,13 @@ func newConfirm(r io.Reader, w io.Writer) func(string) bool {
 
 // closeSession ends a recorded session and removes its worktree. With kill,
 // it first ends the session's wrapper and Claude Code, which closes the tab.
+// With issue as well, it also ends every other session for the record's
+// issue in the worktree, as bot-sessions end does.
 // It asks before removing a worktree that holds uncommitted or unpushed
 // work. It returns false when the worktree stays. It leaves alone a session
 // that another running process is closing.
-func closeSession(root string, rec sessionRecord, kill bool, confirm func(string) bool, stdout io.Writer) (bool, error) {
+func closeSession(root string, rec sessionRecord, kill, issue bool, confirm func(string) bool, stdout io.Writer) (bool, error) {
+	issue = kill && issue
 	found, claimed := false, false
 	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
@@ -74,19 +78,19 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			return false, err
 		}
 		if !registered {
-			return removeLeftover(rec, kill, stdout)
+			return removeLeftover(root, rec, kill, issue, stdout)
 		}
 	}
 	// A review's processes work in the worktree until it finishes. Without
 	// another process in the worktree, the unsaved-work question comes
-	// before any wait.
-	if exists && len(otherProcesses(rec)) > 0 {
+	// before any wait. Idle shells end before the removal.
+	if exists && len(blocking(rec, issue)) > 0 {
 		if err := awaitReviews(root, rec.Worktree, stdout); err != nil {
 			release(rec.Worktree)
 			return false, err
 		}
 		// A program found now leaves the session running.
-		if err := checkUnused(rec); err != nil {
+		if err := checkUnused(root, rec, blocking(rec, issue)); err != nil {
 			return false, err
 		}
 	}
@@ -104,15 +108,23 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		approved = true
 		return true, nil
 	}
-	if kill && rec.WrapperPID > 0 {
+	if kill && rec.WrapperPID > 0 || issue && len(issueSessions(rec)) > 0 {
 		// Asking first leaves the session running when the answer is no.
 		if exists {
 			if ok, err := proceed(); !ok {
 				return false, err
 			}
 		}
-		if err := endSession(rec); err != nil {
-			return false, err
+		if rec.WrapperPID > 0 {
+			if err := endSession(rec); err != nil {
+				return false, err
+			}
+		}
+		if issue {
+			if err := endIssueSessions(rec); err != nil {
+				release(rec.Worktree)
+				return false, err
+			}
 		}
 	}
 	if exists {
@@ -131,8 +143,12 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			release(rec.Worktree)
 			return false, err
 		}
+		if err := endIdleShells(rec, stdout); err != nil {
+			release(rec.Worktree)
+			return false, err
+		}
 		// A program may have started during the question or the wait.
-		if err := checkUnused(rec); err != nil {
+		if err := checkUnused(root, rec, otherProcesses(rec)); err != nil {
 			return false, err
 		}
 		args := []string{"worktree", "remove"}
@@ -198,7 +214,9 @@ func waitEnded(r runner.Runner, pid int, started time.Time, wait time.Duration) 
 // unregistered. Git deletes the worktree's files before it deletes the
 // folder, so only an emptied folder stays when a process holds it open.
 // Git status in that folder reports the main checkout, so nothing is asked.
-func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error) {
+// It ends other sessions for the record's issue only with issue, which
+// closeSession sets only with kill.
+func removeLeftover(root string, rec sessionRecord, kill, issue bool, stdout io.Writer) (bool, error) {
 	// Git deletes a worktree's .git file before its folder. A folder that
 	// still has one may be a live worktree that git lists by another path
 	// form, such as a short name or a resolved link.
@@ -209,7 +227,7 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 		}
 		return false, fmt.Errorf("%s has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand", rec.Worktree)
 	}
-	if err := checkUnused(rec); err != nil {
+	if err := checkUnused(root, rec, blocking(rec, issue)); err != nil {
 		return false, err
 	}
 	if kill && rec.WrapperPID > 0 {
@@ -218,8 +236,21 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 			return false, err
 		}
 	}
+	if issue {
+		if err := endIssueSessions(rec); err != nil {
+			release(rec.Worktree)
+			return false, err
+		}
+	}
 	if err := endLeftovers(rec, stdout); err != nil {
 		release(rec.Worktree)
+		return false, err
+	}
+	if err := endIdleShells(rec, stdout); err != nil {
+		release(rec.Worktree)
+		return false, err
+	}
+	if err := checkUnused(root, rec, otherProcesses(rec)); err != nil {
 		return false, err
 	}
 	if err := os.RemoveAll(rec.Worktree); err != nil {
@@ -231,26 +262,147 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 }
 
 // process is a running program that another command may need to name.
+// host is the program that started it, and stays empty when that program
+// has ended. A zero started means the start time is unknown. An idle
+// process is a shell that waits for a command. session is set when the
+// process is a bot-sessions session's wrapper or Claude Code.
 type process struct {
-	pid  int
-	name string
+	pid     int
+	name    string
+	host    string
+	started time.Time
+	idle    bool
+	session sessionProcess
 }
 
-// checkUnused releases the claim on rec and returns an error that names the
-// programs that work in its worktree, other than the session's own. On
+// sessionProcess is the bot-sessions session that a process belongs to,
+// read from its wrapper's command line. wrapper is the wrapper's PID, and
+// stays 0 when the process belongs to no session.
+type sessionProcess struct {
+	issue   int
+	mode    string
+	wrapper int
+}
+
+// describe names the session, such as the plan session for #422.
+func (s sessionProcess) describe() string {
+	if s.mode == "draft" {
+		return "a draft session"
+	}
+	return fmt.Sprintf("the %s session for #%d", s.mode, s.issue)
+}
+
+// blocking lists the processes that keep rec's worktree from being removed.
+// Closing the session ends the idle shells, so they leave them out. With
+// issue, closing the session also ends the other sessions for its issue.
+func blocking(rec sessionRecord, issue bool) []process {
+	return slices.DeleteFunc(otherProcesses(rec), func(p process) bool {
+		return p.idle || issue && sameIssue(rec, p)
+	})
+}
+
+// sameIssue reports whether p belongs to a session for rec's issue other
+// than rec's own. The error that such a session causes names bot-sessions
+// end with rec's issue, so end stops it with rec's session.
+func sameIssue(rec sessionRecord, p process) bool {
+	return rec.Issue > 0 && p.session.wrapper != 0 && p.session.mode != "draft" && p.session.issue == rec.Issue
+}
+
+// issueSessions lists the processes in rec's worktree that belong to
+// another session for rec's issue.
+func issueSessions(rec sessionRecord) []process {
+	return slices.DeleteFunc(otherProcesses(rec), func(p process) bool { return !sameIssue(rec, p) })
+}
+
+// endIssueSessions ends each other session for rec's issue that works in
+// rec's worktree, as endSession ends a recorded one.
+func endIssueSessions(rec sessionRecord) error {
+	ended := map[int]bool{}
+	var errs []error
+	for _, p := range issueSessions(rec) {
+		if ended[p.session.wrapper] {
+			continue
+		}
+		ended[p.session.wrapper] = true
+		s := sessionRecord{WrapperPID: p.session.wrapper, Started: now()}
+		if p.pid != p.session.wrapper {
+			s.ClaudePID = p.pid
+		}
+		errs = append(errs, endSession(s))
+	}
+	return errors.Join(errs...)
+}
+
+// startedLayout writes a start time as the Windows task bar's clock does.
+const startedLayout = "1/2/2006 3:04 PM"
+
+// describeProcesses names each process with its ID, the program that hosts
+// it and its local start time, such as cmd.exe (process 14716) in
+// WindowsTerminal.exe, started 12/13/2026 4:59 PM. A session's process is
+// named with its session instead, such as claude.exe (process 25876), the
+// plan session for #422.
+func describeProcesses(others []process) string {
+	names := make([]string, len(others))
+	for i, p := range others {
+		names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
+		if p.session.wrapper != 0 {
+			names[i] += ", " + p.session.describe()
+			continue
+		}
+		if p.host != "" {
+			names[i] += " in " + p.host
+		}
+		if !p.started.IsZero() {
+			names[i] += ", started " + p.started.Local().Format(startedLayout)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// checkUnused releases the claim on rec and returns an error that names
+// others, the programs that work in its worktree, when there are any. On
 // Windows, git worktree remove deletes the files of a worktree that another
 // program works in, and then fails to delete the folder.
-func checkUnused(rec sessionRecord) error {
-	others := otherProcesses(rec)
+func checkUnused(root string, rec sessionRecord, others []process) error {
 	if len(others) == 0 {
 		return nil
 	}
 	release(rec.Worktree)
-	names := make([]string, len(others))
-	for i, p := range others {
-		names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
+	return fmt.Errorf("%s stays, because other programs work in it: %s; %s, then run the command again", rec.Worktree, describeProcesses(others), stopHint(root, others))
+}
+
+// stopHint says how to stop others, the programs that work in a worktree:
+// bot-sessions end stops a session for an issue, and the maintainer closes
+// every other program. A draft session lacks an issue for end to name.
+func stopHint(root string, others []process) string {
+	issues := sessionIssues(others)
+	if len(issues) == 0 {
+		return "close them"
 	}
-	return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run the command again", rec.Worktree, strings.Join(names, ", "))
+	numbers := make([]string, len(issues))
+	for i, n := range issues {
+		numbers[i] = strconv.Itoa(n)
+	}
+	hint := fmt.Sprintf("run bot-sessions -C %s end %s to stop the session", shellQuote(root), strings.Join(numbers, " "))
+	if len(issues) > 1 {
+		hint += "s"
+	}
+	if slices.ContainsFunc(others, func(p process) bool { return p.session.wrapper == 0 || p.session.mode == "draft" }) {
+		hint = "close the other programs, and " + hint
+	}
+	return hint
+}
+
+// sessionIssues lists the issues of the sessions that others belong to,
+// each once.
+func sessionIssues(others []process) []int {
+	var issues []int
+	for _, p := range others {
+		if p.session.wrapper != 0 && p.session.mode != "draft" && !slices.Contains(issues, p.session.issue) {
+			issues = append(issues, p.session.issue)
+		}
+	}
+	return issues
 }
 
 // worktreeRegistered reports whether git lists dir as a worktree of root.

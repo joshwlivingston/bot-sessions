@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
@@ -1070,5 +1071,58 @@ func TestSessionCommandUsesClaudeAdapter(t *testing.T) {
 		if got := sessionCommand(tc.argv).Args; !slices.Equal(got, tc.want) {
 			t.Errorf("sessionCommand(%q) args = %q, want %q", tc.argv, got, tc.want)
 		}
+	}
+}
+
+// readyReviews makes a build or review session in wt ready: its commit
+// review is closed, the branch review of HEAD is done, and its pull request
+// is merged.
+func readyReviews(t *testing.T, wt string) {
+	t.Helper()
+	head := strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD"))
+	oldList, oldMerged := listReviews, mergedPR
+	t.Cleanup(func() { listReviews, mergedPR = oldList, oldMerged })
+	listReviews = func(string, ...string) ([]roborev.Job, error) {
+		return []roborev.Job{{ID: 6, Status: "done", Closed: true, GitRef: branchReviewRef(head)}}, nil
+	}
+	mergedPR = func(string, string) (bool, error) { return true, nil }
+}
+
+func TestHandOff(t *testing.T) {
+	wt := t.TempDir()
+	for _, tc := range []struct {
+		name   string
+		env    string
+		rec    sessionRecord
+		want   bool
+		next   []string
+		stdout string
+	}{
+		{"outside a session", "", sessionRecord{Mode: "draft", Worktree: wt, Filed: true}, false, nil, ""},
+		{"next command recorded", wt, sessionRecord{Mode: "draft", Worktree: wt, Filed: true, Next: []string{"plan", "50"}}, false, []string{"plan", "50"}, ""},
+		{"step unfinished", wt, sessionRecord{Mode: "draft", Worktree: wt}, false, nil, ""},
+		{"filed draft session", wt, sessionRecord{Mode: "draft", Worktree: wt, Filed: true}, true, []string{"plan", "51"},
+			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs in its tab\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setSessionsDir(t)
+			addRecord(t, tc.rec)
+			t.Setenv(worktreeEnv, tc.env)
+			old := runArgs
+			t.Cleanup(func() { runArgs = old })
+			runArgs = []string{"plan", "51"}
+			var stdout strings.Builder
+			got, err := handOff(&stdout)
+			if err != nil || got != tc.want || stdout.String() != tc.stdout {
+				t.Errorf("handOff = %v, %v, stdout %q, want %v, nil, %q", got, err, stdout.String(), tc.want, tc.stdout)
+			}
+			records, err := loadSessions()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(records[0].Next, tc.next) || records[0].HandOff {
+				t.Errorf("record = %+v, want next %q without a hand-off", records[0], tc.next)
+			}
+		})
 	}
 }

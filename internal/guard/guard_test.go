@@ -109,7 +109,7 @@ func runGuardInput(t *testing.T, input string) (int, string, string) {
 }
 
 // hookInput is a hook's input whose transcript shows, in the current turn,
-// the title and body of each write in command.
+// the title of each write in command as a line and its body in a fence.
 func hookInput(t *testing.T, event, tool, command, cwd string) string {
 	t.Helper()
 	psExe := ""
@@ -119,8 +119,15 @@ func hookInput(t *testing.T, event, tool, command, cwd string) string {
 	_, drafts, _ := guardReason(command, psExe, cwd)
 	var shown []string
 	for _, d := range drafts {
-		for _, text := range d.texts {
-			shown = append(shown, text.text)
+		for _, title := range d.titles {
+			shown = append(shown, title.text)
+		}
+		for _, body := range d.bodies {
+			fence := "```"
+			for strings.Contains(body.text, fence) {
+				fence += "`"
+			}
+			shown = append(shown, fence+"\n"+body.text+"\n"+fence)
 		}
 	}
 	return hookInputWith(event, tool, command, cwd, chatTranscript(t, strings.Join(shown, "\n\n")))
@@ -174,8 +181,6 @@ func TestGuardDecisions(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "f.md"), "F body.\n")
 	writeFile(t, filepath.Join(dir, "b.md"), "B body.\n")
-	writeFile(t, filepath.Join(dir, "f.json"), `{"title":"T"}`)
-	writeFile(t, filepath.Join(dir, "q.json"), `{"query":"mutation { x }"}`)
 	for _, tc := range []struct {
 		name, event, tool, command, want string
 	}{
@@ -194,7 +199,7 @@ func TestGuardDecisions(t *testing.T) {
 		{"api POST", "PreToolUse", "Bash", "gh api -X POST repos/o/r/issues", "ask"},
 		{"api glued lowercase method", "PreToolUse", "Bash", "gh api -Xpost repos/o/r/issues", "ask"},
 		{"api field", "PreToolUse", "Bash", "gh api repos/o/r/labels -f name=x", "ask"},
-		{"api input", "PreToolUse", "Bash", "gh api repos/o/r/issues --input f.json", "ask"},
+		{"api input", "PreToolUse", "Bash", "gh api repos/o/r/issues --input f.json", "deny"},
 		{"after other commands", "PreToolUse", "Bash", "cd /x && git status; gh pr comment 2 -b hi", "ask"},
 		{"in a substitution", "PreToolUse", "Bash", `echo "$(gh issue comment 1 -b x)"`, "ask"},
 		{"in backticks", "PreToolUse", "Bash", "echo `gh issue close 1`", "ask"},
@@ -245,7 +250,7 @@ func TestGuardDecisions(t *testing.T) {
 		{"graphql unquoted variable", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -F owner=$O`, "ask"},
 		{"graphql query from an unquoted heredoc", "PreToolUse", "Bash", "gh api graphql -f query=\"$(cat <<EOF\n{ viewer { login } }\nEOF\n)\"", "deny"},
 		{"graphql query from a file", "PreToolUse", "Bash", `gh api graphql -F query=@q.graphql`, "deny"},
-		{"graphql input", "PreToolUse", "Bash", `gh api graphql --input q.json`, "ask"},
+		{"graphql input", "PreToolUse", "Bash", `gh api graphql --input q.json`, "deny"},
 		{"graphql two queries", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -f 'query={ y }'`, "ask"},
 		{"graphql without a query", "PreToolUse", "Bash", `gh api graphql -f owner=o`, "ask"},
 		{"graphql stop-parsing token", "PreToolUse", "PowerShell", `gh api graphql --% -f query=%Q%`, "ask"},
@@ -254,7 +259,7 @@ func TestGuardDecisions(t *testing.T) {
 		{"graphql typed short flag with equals", "PreToolUse", "Bash", `gh api graphql -F=query=@m.graphql`, "deny"},
 		{"graphql unknown flag", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -H 'Accept: x'`, "ask"},
 		{"graphql glued method", "PreToolUse", "Bash", `gh api graphql -XPOST --jq .data -fquery='{ x }'`, "none"},
-		{"graphql unterminated string", "PreToolUse", "Bash", `gh api graphql -f 'query={ x(a: "y) }'`, "deny"},
+		{"graphql unterminated string", "PreToolUse", "Bash", `gh api graphql -f 'query={ x(a: "y) }'`, "ask"},
 		{"bot-sessions issue create", "PreToolUse", "Bash", "bot-sessions issue create --title T --body-file b.md --blocked-by 84", "ask"},
 		{"bot-sessions issue create in PowerShell", "PreToolUse", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue create --title T --body-file b.md", "ask"},
 		{"bot-sessions issue create help", "PreToolUse", "Bash", "bot-sessions issue create --help", "none"},
@@ -407,6 +412,10 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 			{"gh issue new", "Bash", "gh issue new -t T -b B"},
 			{"REST", "Bash", "gh api repos/o/r/issues -f title=T"},
 			{"REST with leading slash", "Bash", "gh api -X POST /repos/o/r/issues --input i.json"},
+			{"REST full URL", "Bash", "gh api https://api.github.com/repos/o/r/issues -f title=T"},
+			{"REST GitHub Enterprise URL", "Bash", "gh api -X POST https://ghe.example.com/api/v3/repos/o/r/issues --input i.json"},
+			{"REST after -i", "Bash", "gh api -i -f title=T repos/o/r/issues"},
+			{"REST after a grouped -i", "Bash", "gh api -if title=T repos/o/r/issues"},
 			{"GraphQL", "Bash", `gh api graphql -f query='mutation { createIssue(input: {repositoryId: "x", title: "T"}) { issue { number } } }'`},
 			{"substitution", "Bash", "x=$(gh issue create -t T -b B)"},
 			{"unquoted heredoc", "Bash", "cat <<EOF\n$(gh issue create -t T -b B)\nEOF"},
@@ -432,6 +441,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 	for _, command := range []string{
 		"gh issue edit 1 --title T",
 		"gh api repos/o/r/issues/1/comments -f body=B",
+		"gh api https://api.github.com/repos/o/r/issues/1/comments -f body=B",
 		"gh api -X PATCH repos/o/r/issues/1 -f state=closed",
 		"gh pr comment 1 -b \"$(cat <<'EOF'\nRun the issue create step, then file it.\nEOF\n)\"",
 		`gh api graphql -f query='mutation($b: String!) { addComment(input: {subjectId: "x", body: $b}) { clientMutationId } }' -f b='Run gh issue new.'`,
@@ -701,6 +711,9 @@ func TestGuardTarget(t *testing.T) {
 		{"GH_REPO assignment", "GH_REPO=o/env gh issue comment 7 -b x", dir, "Repository: o/env\nNumber: #7"},
 		{"origin remote", "gh issue edit 2 --title y", repo, "Repository: own/app (from the origin remote)\nNumber: #2"},
 		{"api endpoint", "gh api --method POST repos/o/r/issues/47/dependencies/blocked_by -F issue_id=1", repo, "Repository: o/r\nNumber: #47"},
+		{"api full URL", "gh api https://api.github.com/repos/o/r/issues/12 -X PATCH -f state=closed", repo, "Repository: o/r\nNumber: #12"},
+		{"api endpoint after a grouped -i", "gh api -if body=B repos/o/r/issues/5/comments", repo, "Repository: o/r\nNumber: #5"},
+		{"api Enterprise URL", "gh api https://ghe.example.com/api/v3/repos/o/r/issues/12 -X PATCH -f state=closed", repo, "Repository: ghe.example.com/o/r\nNumber: #12"},
 		{"api placeholder", "gh api -X PATCH repos/{owner}/{repo}/pulls/9 -f state=closed", repo, "Repository: own/app (from the origin remote)\nNumber: #9"},
 		{"pr without number", "gh pr comment -b x", dir, "Number: the pull request for the current branch"},
 		{"unknown repository", "gh issue create -t T -b x", dir, "Repository: unknown; gh picks it from the folder " + dir},
@@ -829,6 +842,29 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			if _, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", command, repo)); stdout != "" {
 				t.Errorf("stdout = %q, want no prompt", stdout)
+			}
+		})
+	}
+}
+
+func TestGuardHandOffPrompt(t *testing.T) {
+	repo := branchRepo(t, "main")
+	const line = "Session: when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once"
+	for _, tc := range []struct {
+		name, mode, command string
+		want                bool
+	}{
+		{"plan in a session", "draft", "bot-sessions plan 50", true},
+		{"restart in a session", "build", "bot-sessions restart --mode review 14", true},
+		{"restart that doesn't parse", "build", "bot-sessions restart 14 --mode", false},
+		{"approve in a session", "draft", "bot-sessions approve 50", false},
+		{"plan outside a session", "", "bot-sessions plan 50", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(ModeEnv, tc.mode)
+			_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", tc.command, repo))
+			if got := strings.Contains(askReason(t, stdout), line); got != tc.want {
+				t.Errorf("reason = %q, want the session line %v", askReason(t, stdout), tc.want)
 			}
 		})
 	}
@@ -990,6 +1026,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "body.md"), "Body text.\n")
 	writeFile(t, filepath.Join(dir, "crlf.md"), "Line one.\r\n\r\nLine two.\r\n")
+	writeFile(t, filepath.Join(dir, "issue.json"), `{"title": "Fix the guard", "body": "Body text.\n"}`)
 	writeFile(t, filepath.Join(dir, "top.json"), `{"title":"Fix the guard","body":"Body text.","state":"open"}`)
 	writeFile(t, filepath.Join(dir, "review.json"), `{"event":"COMMENT","comments":[{"path":"a.go","body":"Body text."}]}`)
 	writeFile(t, filepath.Join(dir, "bad.json"), "Body text.")
@@ -1009,6 +1046,21 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`gh pr edit 2 --repo o/r --body-file crlf.md`,
 		`gh pr comment 2 --repo o/r --body "Body text."`,
 		`bot-sessions issue create --repo o/r --title "Fix the guard" --body-file body.md`,
+		`gh issue close 1 --repo o/r --comment "Body text."`,
+		`gh pr close 2 --repo o/r -c "Body text."`,
+		`gh issue reopen 1 --repo o/r -c "Body text."`,
+		`gh pr reopen 2 --repo o/r --comment "Body text."`,
+		`gh pr merge 2 --repo o/r --squash --subject "Fix the guard" --body-file body.md`,
+		`gh pr review 2 --repo o/r --comment -b "Body text."`,
+		`gh release create v1 --repo o/r -t "Fix the guard" --notes-file body.md`,
+		`gh project item-create 1 --owner o --title "Fix the guard" --body "Body text." --format json -t "{{.id}}"`,
+		`gh project item-edit --id I_1 --title "Fix the guard" --body "Body text."`,
+		`gh api --method POST repos/o/r/issues/1/comments -f body="Body text."`,
+		`gh api repos/o/r/issues -f title="Fix the guard" -F body=@body.md`,
+		`gh api repos/o/r/pulls/2/reviews -f event=COMMENT -f "comments[][body]=Body text."`,
+		`gh api repos/o/r/issues --input issue.json`,
+		`gh api repos/o/r/issues/1/comments -if body="Body text."`,
+		`gh api -if body="Body text." repos/o/r/issues/1/comments`,
 		`bash -c "gh issue comment 1 --repo o/r -b 'Body text.'"`,
 		`pwsh -Command "gh issue comment 1 --repo o/r -b 'Body text.'"`,
 		`gh pr review 2 --repo o/r -b "Body text."`,
@@ -1018,8 +1070,8 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`gh pr merge 2 --repo o/r -t "Fix the guard" -F body.md`,
 		`gh release create v1 --repo o/r -t "Fix the guard" -n "Body text."`,
 		`gh release edit v1 --repo o/r --notes-file body.md`,
-		`gh repo edit o/r -d "Fix the guard"`,
-		`gh gist create -d "Fix the guard" body.md`,
+		`gh repo edit o/r -d "Body text."`,
+		`gh gist create -d "Body text." body.md`,
 		`gh pr merge 2 --repo o/r -st "Fix the guard"`,
 		`gh pr review 2 --repo o/r -cb "Body text."`,
 		`gh pr close 2 --repo o/r -dc "Body text."`,
@@ -1027,23 +1079,14 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`gh repo deploy-key add key.pub --repo o/r -t "Fix the guard"`,
 		`gh pr create --repo o/r -dt "Fix the guard" -b "Body text."`,
 		`gh release create v1 --repo o/r -dn "Body text."`,
-		`gh gist create -pd "Fix the guard" body.md`,
+		`gh gist create -pd "Body text." body.md`,
 		`gh api repos/o/r/issues/1/comments -f body="Body text."`,
 		`gh api repos/o/r/releases -f tag_name=v1 -f body="Body text."`,
 		`gh api https://api.github.com/repos/o/r/issues/1/comments -F body=@body.md`,
 		`gh api repos/o/r/pulls/2/reviews -f event=COMMENT -f "comments[][path]=a.go" -f "comments[][body]=Body text."`,
 		`gh api -X PATCH repos/o/r/issues/1 --input top.json`,
 		`gh api repos/o/r/pulls/2/reviews --input review.json`,
-		`gh api graphql -f query='mutation { addComment(input: {subjectId: "X", body: "Body text."}) { clientMutationId } }'`,
-		`gh api graphql -f query='mutation { updateIssue(input: {id: "X", title: "Fix the guard"}) { clientMutationId } }'`,
-		`gh api graphql -f query='mutation($t: String!, $b: String!) { createPullRequest(input: {repositoryId: "X", baseRefName: "main", headRefName: "x", title: $t, body: $b}) { clientMutationId } }' -f t="Fix the guard" -f b="Body text."`,
-		`gh api graphql --input gqlreview.json`,
-		`gh api graphql --input gqlvars.json`,
-		`gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "X", commitHeadline: "Fix the guard", commitBody: "Body text."}) { clientMutationId } }'`,
-		`gh api graphql -f query='mutation($b: String = "Body text.") { addComment(input: {subjectId: "X", body: $b}) { clientMutationId } }'`,
-		`gh api graphql -f query='mutation { createCommitOnBranch(input: {branch: {branchName: "x"}, expectedHeadOid: "Y", message: {headline: "Fix the guard"}}) { clientMutationId } }'`,
-		`gh api graphql -f query='mutation { addComment(input: {subjectId: "X", body: "Line one.\n\nLine two."}) { clientMutationId } }'`,
-		"gh api graphql -f query='mutation { addComment(input: {subjectId: \"X\", body: \"\"\"\n      Line one.\n\n      Line two.\n    \"\"\"}) { clientMutationId } }'",
+		`gh api repos/o/r/markdown/raw --input bad.json`,
 	} {
 		t.Run(command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, unshownChat)
@@ -1054,13 +1097,39 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 			askReason(t, stdout)
 		})
 	}
+	commentQuery := `mutation { addComment(input: {subjectId: "X", body: "Body text."}) { clientMutationId } }`
+	prQuery := `mutation($t: String!, $b: String!) { createPullRequest(input: {repositoryId: "X", baseRefName: "main", headRefName: "x", title: $t, body: $b}) { clientMutationId } }`
+	issueQuery := `mutation { updateIssue(input: {id: "X", title: "Fix the guard"}) { clientMutationId } }`
+	mergeQuery := `mutation { mergePullRequest(input: {pullRequestId: "X", commitHeadline: "Fix the guard", commitBody: "Body text."}) { clientMutationId } }`
+	for _, tc := range []struct {
+		command, query string
+		// vars is set when the query's variables send a title or body.
+		vars bool
+	}{
+		{`gh api graphql -f query='` + commentQuery + `'`, commentQuery, false},
+		{`gh api graphql -f query='` + issueQuery + `'`, issueQuery, false},
+		{`gh api graphql -f query='` + mergeQuery + `'`, mergeQuery, false},
+		{`gh api graphql -f query='` + prQuery + `' -f t="Fix the guard" -f b="Body text."`, prQuery, true},
+		{`gh api graphql --input gqlreview.json`, `mutation($input: AddPullRequestReviewInput!) { addPullRequestReview(input: $input) { clientMutationId } }`, true},
+		{`gh api graphql --input gqlvars.json`, `mutation($b: String!) { addComment(input: {subjectId: "X", body: $b}) { clientMutationId } }`, true},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			query := "```graphql\n" + tc.query + "\n```"
+			_, stdout, _ := decide(t, "PreToolUse", tc.command, chatTranscript(t, query))
+			if tc.vars {
+				if reason := denyReason(t, stdout); !strings.HasPrefix(reason, denyUnshown) {
+					t.Errorf("reason = %q, want the draft deny", reason)
+				}
+			} else {
+				askReason(t, stdout)
+			}
+			_, stdout, _ = decide(t, "PreToolUse", tc.command, chatTranscript(t, "Title: Fix the guard\n\n```\nBody text.\n```\n\n"+query))
+			askReason(t, stdout)
+		})
+	}
 	t.Run("deny message", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F body.md`, chatTranscript(t, "Title: Fix the guard"))
 		assertGolden(t, "guard-draft-unshown", denyReason(t, stdout))
-	})
-	t.Run("deny message for gh api", func(t *testing.T) {
-		_, stdout, _ := decide(t, "PreToolUse", `gh api repos/o/r/pulls/2/reviews -f "comments[][body]=Body text." --input top.json`, unshownChat)
-		assertGolden(t, "guard-draft-unshown-api", denyReason(t, stdout))
 	})
 	t.Run("value that starts with an on/off flag", func(t *testing.T) {
 		command := `gh pr review 2 --repo o/r -b "-cBody text."`
@@ -1068,7 +1137,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
 			t.Errorf("reason = %q, want Missing: body", reason)
 		}
-		_, stdout, _ = decide(t, "PreToolUse", command, chatTranscript(t, "-cBody text."))
+		_, stdout, _ = decide(t, "PreToolUse", command, chatTranscript(t, "```\n-cBody text.\n```"))
 		askReason(t, stdout)
 	})
 	t.Run("title missing", func(t *testing.T) {
@@ -1089,6 +1158,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		{"Bash", `bot-sessions issue create --repo o/r --title "Fix the guard" --body-file "$F"`},
 		{"PowerShell", `gh issue comment 1 --repo o/r --body $env:BODY`},
 		{"Bash", "cat body.md | gh issue comment 1 --repo o/r -F -"},
+		{"Bash", `gh api repos/o/r/issues/1/comments -f body="$B"`},
 		{"Bash", `gh api repos/o/r/issues/1/comments -f "body=$B"`},
 		{"Bash", `gh api repos/o/r/issues/1/comments -F body=@nope.md`},
 		{"Bash", `gh api -X PATCH repos/o/r/issues/1 --input nope.json`},
@@ -1116,6 +1186,42 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 			}
 		})
 	}
+	t.Run("graphql mutation", func(t *testing.T) {
+		query := `mutation { addComment(input: {subjectId: "x", body: "Body text."}) { clientMutationId } }`
+		command := `gh api graphql -f query='` + query + `'`
+		_, stdout, _ := decide(t, "PreToolUse", command, chatTranscript(t, "Body text."))
+		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+			t.Errorf("reason = %q, want Missing: body", reason)
+		}
+		_, stdout, _ = decide(t, "PreToolUse", command, chatTranscript(t, "```graphql\n"+query+"\n```"))
+		askReason(t, stdout)
+		_, stdout, _ = decide(t, "PreToolUse", `gh api -if query='`+query+`' graphql`, chatTranscript(t, "Body text."))
+		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+			t.Errorf("reason = %q, want Missing: body", reason)
+		}
+	})
+	t.Run("api write without a title or body", func(t *testing.T) {
+		_, stdout, _ := decide(t, "PreToolUse", `gh api --method POST repos/o/r/issues/3/dependencies/blocked_by -F issue_id=5`, unshownChat)
+		askReason(t, stdout)
+	})
+	t.Run("generated release notes", func(t *testing.T) {
+		_, stdout, _ := decide(t, "PreToolUse", `gh release create v1 --repo o/r --generate-notes`, shown)
+		want := "Missing: body, which gh release create --generate-notes writes; pass the notes with --notes-file instead"
+		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, want) {
+			t.Errorf("reason = %q, want it to end with %q", reason, want)
+		}
+	})
+	for _, command := range []string{
+		`gh pr merge 2 --repo o/r --squash`,
+		`gh issue close 1 --repo o/r`,
+		`gh issue reopen 1 --repo o/r`,
+		`gh secret set TOKEN --repo o/r -b "Body text."`,
+	} {
+		t.Run("no draft "+command, func(t *testing.T) {
+			_, stdout, _ := decide(t, "PreToolUse", command, unshownChat)
+			askReason(t, stdout)
+		})
+	}
 	t.Run("fill with title and body", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh pr create --repo o/r -f -t "Fix the guard" -b "Body text."`, shown)
 		askReason(t, stdout)
@@ -1126,16 +1232,55 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	})
 	t.Run("PowerShell double quote", func(t *testing.T) {
 		command := `gh issue comment 1 --repo o/r --body 'Use "approve" here.'`
-		_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, chatTranscript(t, `Use "approve" here.`)))
+		_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, chatTranscript(t, "```\nUse \"approve\" here.\n```")))
 		askReason(t, stdout)
 		_, stdout, _ = runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, unshownChat))
 		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
 			t.Errorf("reason = %q, want a deny for the unshown body", reason)
 		}
 	})
+	fenced := "Run:\n```\nmake\n```"
+	for _, tc := range []struct{ name, body, chat string }{
+		{"body in a longer fence", fenced, "Fix the guard\n\n````\nRun:\n```\nmake\n```\n````"},
+		{"body in a tilde fence", fenced, "Fix the guard\n\n~~~markdown\nRun:\n```\nmake\n```\n~~~"},
+		{"body in a list item", fenced, "- Title: Fix the guard\n- Body:\n\n    ````\n    Run:\n    ```\n    make\n    ```\n    ````"},
+		{"body after an HTML comment", fenced, "Fix the guard\n\n<!--\nnote\n-->\n\n````\nRun:\n```\nmake\n```\n````"},
+		{"body with a line of mixed fence characters", "Run:\n``` ``\nmake", "Fix the guard\n\n```\nRun:\n``` ``\nmake\n```"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeFile(t, filepath.Join(dir, "fenced.md"), tc.body)
+			_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F fenced.md`, chatTranscript(t, tc.chat))
+			askReason(t, stdout)
+		})
+	}
+	for _, tc := range []struct{ name, chat string }{
+		{"body as prose", "Title: Fix the guard\n\nLine one.\n\nLine two."},
+		{"body split across fences", "Fix the guard\n\n```\nLine one.\n```\n\n```\nLine two.\n```"},
+		{"body in a fence inside an HTML comment", "Fix the guard\n\n<!--\n```\nLine one.\n\nLine two.\n```\n-->"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F crlf.md`, chatTranscript(t, tc.chat))
+			if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+				t.Errorf("reason = %q, want Missing: body", reason)
+			}
+		})
+	}
 	t.Run("unread message", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue comment 1 --repo o/r -b "$B"`, shown)
 		assertGolden(t, "guard-draft-unread", denyReason(t, stdout))
+	})
+	t.Run("fence left open in an earlier message", func(t *testing.T) {
+		say := func(text string) map[string]any {
+			return map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}}
+		}
+		prompt := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "file it"}}
+		command := `gh issue comment 1 --repo o/r -b "Body text."`
+		_, stdout, _ := decide(t, "PreToolUse", command, writeJSONL(t, prompt, say("Draft:\n```"), say("Body text.")))
+		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+			t.Errorf("reason = %q, want Missing: body", reason)
+		}
+		_, stdout, _ = decide(t, "PreToolUse", command, writeJSONL(t, prompt, say("Draft:"), say("```\nBody text.\n```")))
+		askReason(t, stdout)
 	})
 	t.Run("earlier turn", func(t *testing.T) {
 		earlier := writeJSONL(t,
@@ -1161,8 +1306,6 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		"gh workflow run w --repo o/r -F a=b",
 		"gh issue develop 1 --repo o/r -b main",
 		"gh api -X PATCH repos/o/r/issues/1 -f state=closed",
-		"gh api repos/o/r/markdown/raw --input bad.json",
-		`gh api graphql -f query='mutation { closeIssue(input: {issueId: "X"}) { clientMutationId } }'`,
 	} {
 		t.Run("without text "+command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, "")

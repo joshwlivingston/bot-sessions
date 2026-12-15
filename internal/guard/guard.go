@@ -42,7 +42,9 @@ const denyCreate = `Only a session that bot-sessions draft opens can file an iss
 
 // Run makes Claude Code ask before a shell command writes to GitHub,
 // and shows the full text that each write sends. The permission prompt is
-// the only approval. A skill's shell command can't ask, so guard blocks it.
+// the only approval. Guard denies a write whose title or body the current
+// turn's chat lacks, and a body counts only inside a fenced code block.
+// A skill's shell command can't ask, so guard blocks it.
 // Any input guard can't read asks too, because a GitHub write must never
 // pass unseen.
 //
@@ -67,7 +69,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if len(drafts) > 0 {
-		chat, err := claude.TurnText(in.TranscriptPath)
+		chat, err := claude.TurnTexts(in.TranscriptPath)
 		if in.TranscriptPath == "" || err != nil {
 			return guardAsk(in, noChatWarning+"\n\n"+reason, stdout, stderr)
 		}
@@ -85,27 +87,25 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 // noChatWarning starts the prompt when guard can't read the transcript.
 const noChatWarning = "Warning: guard can't read the session's chat, so it didn't check that the draft was shown"
 
-// denyUnshown is guard's message when the chat in the current turn lacks
-// text that a write sends. The permission prompt can cut off a long body,
-// so the chat is where the maintainer reads it.
-const denyUnshown = "bot-sessions guard blocked this write, because the chat in this turn doesn't show its exact text. Show the draft as the rules describe: the repository, the title on its own line, and each other text in a fenced code block. Then run the command again in the same turn."
+// denyUnshown is guard's message when the chat in the current turn lacks a
+// write's title or body. The permission prompt can cut off a long body, so
+// the chat is where the maintainer reads it.
+const denyUnshown = "bot-sessions guard blocked this write, because the chat in this turn doesn't show its exact title and body. Show the draft as the rules describe: the repository, the title on its own line, and the body in a fenced code block. Then run the command again in the same turn."
 
-// denyUnread follows denyUnshown when guard can't read a text, so no chat
-// can show it.
-const denyUnread = "bot-sessions guard can't read a text that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write it to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
+// denyUnread follows denyUnshown when guard can't read a title or body, so
+// no chat can show it.
+const denyUnread = "bot-sessions guard can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
 
-// draft is the free text that one GitHub write sends, which the chat must
-// show before the write runs. Free text is a value that GitHub stores as
-// prose, such as a title, a body, a comment or a commit subject.
+// draft is the text that one GitHub write sends, which the chat must show
+// before the write runs.
 type draft struct {
 	action, repo string
-	texts        []draftText
+	titles       []draftText
+	bodies       []draftText
 }
 
 type draftText struct {
-	// label names the text in a deny, such as title or field body.
-	label string
-	text  string
+	text string
 	// known is false when guard can't read the text, such as a variable,
 	// unknown standard input or a missing file.
 	known bool
@@ -114,18 +114,18 @@ type draftText struct {
 	source string
 }
 
-// unshown describes each draft whose texts chat lacks, naming each missing
-// label once, or returns "" when chat shows them all. unread reports whether
-// guard couldn't read one of them.
-func unshown(drafts []draft, chat string) (missing string, unread bool) {
-	chat = strings.ReplaceAll(chat, "\r\n", "\n")
-	check := func(label string, all []draftText) string {
-		var texts []draftText
-		for _, t := range all {
-			if t.label == label {
-				texts = append(texts, t)
-			}
-		}
+// unshown describes each draft whose title or body chat's messages lack, or
+// returns "" when they show them all. A title counts anywhere in a message. A
+// body counts only inside one fenced code block, because chat renders prose
+// as markdown, which hides link targets and HTML comments. unread reports
+// whether guard couldn't read one of them.
+func unshown(drafts []draft, chat []string) (missing string, unread bool) {
+	var blocks []string
+	for i, message := range chat {
+		chat[i] = strings.ReplaceAll(message, "\r\n", "\n")
+		blocks = append(blocks, codeBlocks(chat[i])...)
+	}
+	check := func(label string, texts []draftText, places []string) string {
 		for _, t := range texts {
 			if !t.known && t.source != "" {
 				return label + ", which " + t.source
@@ -136,22 +136,22 @@ func unshown(drafts []draft, chat string) (missing string, unread bool) {
 			}
 		}
 		for _, t := range texts {
-			if !strings.Contains(chat, strings.TrimSpace(strings.ReplaceAll(t.text, "\r\n", "\n"))) {
+			text := strings.TrimSpace(strings.ReplaceAll(t.text, "\r\n", "\n"))
+			if !slices.ContainsFunc(places, func(p string) bool { return strings.Contains(p, text) }) {
 				return label
 			}
 		}
 		return ""
 	}
+	if len(blocks) == 0 {
+		// An empty body needs no block to show it.
+		blocks = []string{""}
+	}
 	var parts []string
 	for _, d := range drafts {
-		var labels, lacks []string
-		for _, t := range d.texts {
-			if !slices.Contains(labels, t.label) {
-				labels = append(labels, t.label)
-			}
-		}
-		for _, label := range labels {
-			if m := check(label, d.texts); m != "" {
+		var lacks []string
+		for _, m := range []string{check("title", d.titles, chat), check("body", d.bodies, blocks)} {
+			if m != "" {
 				lacks = append(lacks, m)
 			}
 		}
@@ -160,6 +160,62 @@ func unshown(drafts []draft, chat string) (missing string, unread bool) {
 		}
 	}
 	return strings.Join(parts, "\n\n"), unread
+}
+
+// codeBlocks returns the content of each fenced code block in markdown, by
+// the CommonMark fence rules. A fence may sit indented under a list item, so
+// any indent of spaces opens one, and each content line loses up to as many
+// leading spaces as its opening fence had. A fence left open runs to the end
+// of markdown. An HTML comment that starts a line runs through the line that
+// holds -->, and chat hides it, so a fence inside it counts as none.
+func codeBlocks(markdown string) []string {
+	var blocks []string
+	var content []string
+	var fence string // the opening fence's characters, or "" outside a block
+	indent := 0
+	comment := false
+	for _, line := range strings.Split(markdown, "\n") {
+		trimmed := strings.TrimLeft(line, " ")
+		if comment {
+			comment = !strings.Contains(line, "-->")
+			continue
+		}
+		if fence == "" {
+			if strings.HasPrefix(trimmed, "<!--") {
+				comment = !strings.Contains(trimmed[len("<!--"):], "-->")
+				continue
+			}
+			if f := openingFence(trimmed); f != "" {
+				fence, indent, content = f, len(line)-len(trimmed), nil
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, fence) && strings.Trim(strings.TrimLeft(trimmed, fence[:1]), " \t") == "" {
+			blocks = append(blocks, strings.Join(content, "\n"))
+			fence = ""
+			continue
+		}
+		lead := len(line) - len(trimmed)
+		content = append(content, line[min(lead, indent):])
+	}
+	if fence != "" {
+		blocks = append(blocks, strings.Join(content, "\n"))
+	}
+	return blocks
+}
+
+// openingFence returns the run of three or more backticks or tildes that
+// opens a code block at the start of line, or "" when line opens none. A
+// backtick fence's info string can't hold a backtick.
+func openingFence(line string) string {
+	if line == "" || (line[0] != '`' && line[0] != '~') {
+		return ""
+	}
+	n := len(line) - len(strings.TrimLeft(line, line[:1]))
+	if n < 3 || (line[0] == '`' && strings.Contains(line[n:], "`")) {
+		return ""
+	}
+	return line[:n]
 }
 
 // guardDeny writes a deny as the hook's output. A skill's shell command is
@@ -799,19 +855,32 @@ func createsIssue(args []string) bool {
 	if len(args) == 0 || args[0] != "api" {
 		return false
 	}
-	endpoint := positionals(args[1:], apiBoolFlags...)
+	endpoint := apiPositionals(args[1:])
 	if len(endpoint) == 0 {
 		return false
 	}
 	if endpoint[0] == "graphql" {
-		_, fields, _ := apiFlags(args[1:])
+		_, fields, _ := apiFlags(args[1:], nil)
 		return slices.ContainsFunc(fields, func(f apiField) bool {
 			query, ok := strings.CutPrefix(f.value, "query=")
 			return ok && createMutation.MatchString(query)
 		})
 	}
-	path, _, _ := strings.Cut(endpoint[0], "?")
+	_, path := apiPath(endpoint[0])
 	return issuesEndpoint.MatchString(path)
+}
+
+var apiURL = regexp.MustCompile(`^https?://([^/?]+)(/api/v3)?(/[^?]*)?`)
+
+// apiPath splits a gh api endpoint into its host and its path without the
+// query. gh api accepts a full URL as well as a repos/... path. host is
+// empty for a path.
+func apiPath(endpoint string) (host, path string) {
+	endpoint, _, _ = strings.Cut(endpoint, "?")
+	if m := apiURL.FindStringSubmatch(endpoint); m != nil {
+		return strings.ToLower(m[1]), m[3]
+	}
+	return "", endpoint
 }
 
 // mayWrite guesses whether text that guard can't parse writes to GitHub,
@@ -949,11 +1018,16 @@ var (
 func ghTarget(args []string, repo string, ghRepoSet bool, dir string) (string, string) {
 	number := ""
 	if len(args) > 0 && args[0] == "api" {
-		if endpoint := positionals(args[1:], apiBoolFlags...); len(endpoint) > 0 {
-			if m := apiRepo.FindStringSubmatch(endpoint[0]); m != nil {
-				return m[1], apiNumberOf(endpoint[0])
+		if endpoint := apiPositionals(args[1:]); len(endpoint) > 0 {
+			host, path := apiPath(endpoint[0])
+			if m := apiRepo.FindStringSubmatch(path); m != nil {
+				if host != "" && host != "api.github.com" {
+					// gh names a repository on another host as HOST/OWNER/REPO.
+					return host + "/" + m[1], apiNumberOf(path)
+				}
+				return m[1], apiNumberOf(path)
 			}
-			number = apiNumberOf(endpoint[0])
+			number = apiNumberOf(path)
 		}
 	} else if len(args) > 1 && (args[0] == "issue" || args[0] == "pr") && args[1] != "create" && args[1] != "list" {
 		rest := args[2:]
@@ -1025,6 +1099,27 @@ func defaultRepo(dir string) string {
 
 var apiBoolFlags = []string{"--paginate", "--include", "-i", "--silent", "--verbose", "--slurp"}
 
+// apiWord is a gh api word with each -i dropped from the front of a group
+// of short flags, because pflag reads -if as -i -f.
+func apiWord(a string) string {
+	if len(a) > 2 && a[0] == '-' && a[1] != '-' {
+		if rest := strings.TrimLeft(a[1:], "i"); rest != "" {
+			return "-" + rest
+		}
+	}
+	return a
+}
+
+// apiPositionals returns the gh api arguments that aren't flags or flag
+// values: the endpoint.
+func apiPositionals(args []string) []string {
+	words := make([]string, len(args))
+	for i, a := range args {
+		words[i] = apiWord(a)
+	}
+	return positionals(words, apiBoolFlags...)
+}
+
 // ghBoolFlags lists the flags without a value for each issue and pr write,
 // so the number after one isn't read as its value.
 var ghBoolFlags = map[string][]string{
@@ -1062,7 +1157,7 @@ func isReadOnly(args []string, changed func() bool) bool {
 		return true
 	}
 	if len(args) > 0 && args[0] == "api" {
-		method, fields, input := apiFlags(args[1:])
+		method, fields, input := apiFlags(args[1:], nil)
 		if isGraphqlQuery(args[1:], changed) {
 			return true
 		}
@@ -1201,125 +1296,23 @@ func graphqlTokens(doc string) (tokens []graphqlToken, ok bool) {
 	return tokens, true
 }
 
-// graphqlTexts finds the free text in a GraphQL document: each string
-// argument whose name isTextName accepts, such as body: "...", labeled
-// query argument body. vars holds the variables that such an argument
-// takes, such as b in body: $b. A default string in such a variable's
-// definition is free text too. ok is false when a string never ends or
-// can't be decoded.
-func graphqlTexts(doc string) (texts []draftText, vars []string, ok bool) {
-	tokens, ok := graphqlTokens(doc)
-	if !ok {
-		return nil, nil, false
-	}
-	defaults := map[string]string{}
-	for i := 0; i+2 < len(tokens); i++ {
-		if tokens[i].text != "$" || tokens[i+1].kind != graphqlNameToken || tokens[i+2].text != ":" {
+// graphqlVars finds the variables that a GraphQL document passes to a
+// free-text argument, such as b in body: $b, and maps each one to the
+// argument's textKind. A string argument written in the document needs no
+// entry, because the whole document counts as a body.
+func graphqlVars(doc string) map[string]string {
+	tokens, _ := graphqlTokens(doc)
+	vars := map[string]string{}
+	for i := 0; i+3 < len(tokens); i++ {
+		name, colon, dollar, v := tokens[i], tokens[i+1], tokens[i+2], tokens[i+3]
+		if name.kind != graphqlNameToken || colon.text != ":" || dollar.text != "$" || v.kind != graphqlNameToken {
 			continue
 		}
-		// The variable's type runs up to its default's =, the next
-		// variable's $ or the definitions' closing ).
-		j := i + 3
-		for j < len(tokens) && tokens[j].text != "=" && tokens[j].text != "$" && tokens[j].text != ")" {
-			j++
-		}
-		if j+1 < len(tokens) && tokens[j].text == "=" && tokens[j+1].kind == graphqlStringToken {
-			defaults[tokens[i+1].text] = tokens[j+1].text
+		if kind := textKind(name.text); kind != "" {
+			vars[v.text] = kind
 		}
 	}
-	for i := 0; i+2 < len(tokens); i++ {
-		name, colon, value := tokens[i], tokens[i+1], tokens[i+2]
-		if name.kind != graphqlNameToken || colon.text != ":" || !isTextName(name.text) {
-			continue
-		}
-		switch {
-		case value.kind == graphqlStringToken:
-			s, ok := graphqlString(value.text)
-			if !ok {
-				return nil, nil, false
-			}
-			texts = append(texts, draftText{label: "query argument " + name.text, text: s, known: true})
-		case value.text == "$" && i+3 < len(tokens) && tokens[i+3].kind == graphqlNameToken:
-			vars = append(vars, tokens[i+3].text)
-		}
-	}
-	for _, name := range vars {
-		if d, found := defaults[name]; found {
-			s, ok := graphqlString(d)
-			if !ok {
-				return nil, nil, false
-			}
-			texts = append(texts, draftText{label: "query variable " + name + " default", text: s, known: true})
-		}
-	}
-	return texts, vars, true
-}
-
-// graphqlString decodes a GraphQL string token with its quotes. A "..."
-// string uses JSON's escapes. A """...""" block string loses its common
-// indentation and its blank first and last lines, as the GraphQL spec says.
-func graphqlString(token string) (string, bool) {
-	if raw, ok := strings.CutPrefix(token, `"""`); ok {
-		raw = strings.ReplaceAll(strings.TrimSuffix(raw, `"""`), `\"""`, `"""`)
-		lines := strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(raw), "\n")
-		blank := func(l string) bool { return strings.TrimLeft(l, " \t") == "" }
-		indent := -1
-		for _, l := range lines[1:] {
-			if n := len(l) - len(strings.TrimLeft(l, " \t")); !blank(l) && (indent < 0 || n < indent) {
-				indent = n
-			}
-		}
-		for i := 1; i < len(lines) && indent > 0; i++ {
-			lines[i] = lines[i][min(indent, len(lines[i])):]
-		}
-		for len(lines) > 0 && blank(lines[0]) {
-			lines = lines[1:]
-		}
-		for len(lines) > 0 && blank(lines[len(lines)-1]) {
-			lines = lines[:len(lines)-1]
-		}
-		return strings.Join(lines, "\n"), true
-	}
-	var s string
-	return s, json.Unmarshal([]byte(token), &s) == nil
-}
-
-// graphqlQueryTexts finds the free text in a gh api graphql request's
-// queries: each query field, and the query key of the --input file when
-// input is known. A query that guard can't read or decode counts as one
-// text that guard can't read. vars holds the variables that a free-text
-// argument takes.
-func graphqlQueryTexts(fields []apiValue, input string, inputKnown bool) (texts []draftText, vars []string) {
-	var queries []apiValue
-	for _, f := range fields {
-		if f.key == "query" {
-			queries = append(queries, f)
-		}
-	}
-	var req map[string]any
-	if inputKnown && json.Unmarshal([]byte(input), &req) == nil {
-		if q, ok := req["query"]; ok {
-			s, isString := q.(string)
-			queries = append(queries, apiValue{key: "query", text: s, known: isString})
-		}
-	}
-	for _, q := range queries {
-		t, v, ok := graphqlTexts(q.text)
-		if !q.known || !ok {
-			texts = append(texts, draftText{label: "query"})
-			continue
-		}
-		texts = append(texts, t...)
-		vars = append(vars, v...)
-	}
-	return texts, vars
-}
-
-// apiValue is a gh api field's key and the text that gh sends for it.
-type apiValue struct {
-	key, text string
-	// known is false when guard can't read the text.
-	known bool
+	return vars
 }
 
 // blockStringEnd is the """ string's length at the start of doc, or -1
@@ -1356,24 +1349,26 @@ var graphqlName = regexp.MustCompile(`^[_A-Za-z][_0-9A-Za-z]*`)
 
 // apiField is one -f, -F, --field or --raw-field value, or the --input
 // file. typed is set for -F and --field, which read @file values from a
-// file. word is the index in args of the word that holds the value.
+// file. known is set when the shell leaves the value's word as written.
 type apiField struct {
 	value string
 	typed bool
-	word  int
+	known bool
 }
 
-// apiFlags reads gh api's method, its fields and its --input file. input's
-// value is "" without --input.
-func apiFlags(args []string) (method string, fields []apiField, input apiField) {
+// apiFlags reads gh api's method, its fields and its --input file. expands
+// holds, for each of args, whether the shell may change it. A nil expands
+// leaves every word as written.
+func apiFlags(args []string, expands []bool) (method string, fields []apiField, input apiField) {
+	known := func(i int) bool { return expands == nil || !expands[i] }
 	for i := 0; i < len(args); i++ {
-		a := args[i]
-		next := func() (string, int) {
+		a := apiWord(args[i])
+		next := func() (string, bool) {
 			if i+1 < len(args) {
 				i++
-				return args[i], i
+				return args[i], known(i)
 			}
-			return "", i
+			return "", true
 		}
 		switch {
 		case a == "-X" || a == "--method":
@@ -1383,104 +1378,108 @@ func apiFlags(args []string) (method string, fields []apiField, input apiField) 
 		case strings.HasPrefix(a, "-X"):
 			method = a[2:]
 		case a == "-f" || a == "-F" || a == "--field" || a == "--raw-field":
-			v, at := next()
-			fields = append(fields, apiField{value: v, typed: a == "-F" || a == "--field", word: at})
+			v, k := next()
+			fields = append(fields, apiField{v, a == "-F" || a == "--field", k})
 		case strings.HasPrefix(a, "--field=") || strings.HasPrefix(a, "--raw-field="):
 			name, v, _ := strings.Cut(a, "=")
-			fields = append(fields, apiField{value: v, typed: name == "--field", word: i})
+			fields = append(fields, apiField{v, name == "--field", known(i)})
 		case (strings.HasPrefix(a, "-f") || strings.HasPrefix(a, "-F")) && len(a) > 2:
 			// pflag reads -fVALUE and -f=VALUE alike.
-			fields = append(fields, apiField{value: strings.TrimPrefix(a[2:], "="), typed: a[1] == 'F', word: i})
+			fields = append(fields, apiField{strings.TrimPrefix(a[2:], "="), a[1] == 'F', known(i)})
 		case a == "--input":
-			v, at := next()
-			input = apiField{value: v, word: at}
+			v, k := next()
+			input = apiField{value: v, known: k}
 		case strings.HasPrefix(a, "--input="):
-			input = apiField{value: strings.TrimPrefix(a, "--input="), word: i}
+			input = apiField{value: strings.TrimPrefix(a, "--input="), known: known(i)}
 		}
 	}
 	return method, fields, input
 }
 
 // textNames lists the gh api field and JSON key names whose values GitHub
-// stores as prose, in lower case without underscores.
-var textNames = []string{"title", "body", "message", "description", "notes", "subject", "committitle", "commitmessage", "commitheadline", "commitbody", "headline"}
+// stores as prose, in lower case without underscores, by textKind.
+var textNames = map[string]string{
+	"title": "title", "subject": "title", "committitle": "title", "commitheadline": "title", "headline": "title",
+	"body": "body", "message": "body", "description": "body", "notes": "body", "commitmessage": "body", "commitbody": "body",
+}
 
-// isTextName reports whether a gh api field or JSON key names free text. A
-// nested key counts by its last segment, so comments[][body] counts as body.
-func isTextName(key string) bool {
+// textKind is title or body when a gh api field or JSON key names free
+// text, and "" otherwise. A nested key counts by its last segment, so
+// comments[][body] counts as body.
+func textKind(key string) string {
 	if i := strings.LastIndex(key, "["); i >= 0 {
 		key = strings.TrimSuffix(key[i+1:], "]")
 	}
-	return slices.Contains(textNames, strings.ReplaceAll(strings.ToLower(key), "_", ""))
+	return textNames[strings.ReplaceAll(strings.ToLower(key), "_", "")]
 }
 
-// inputTexts finds the free text in a gh api --input file's text. known is
-// false when guard can't read the file, and then the file counts as one
-// text that guard can't read. A file that isn't JSON, such as a release
-// asset, lacks named fields, so it holds no free text. Each string in a
-// GraphQL variable that vars names is free text too.
-func inputTexts(text string, known bool, vars []string) []draftText {
-	if !known {
-		return []draftText{{label: "input"}}
+// apiTexts collects the titles and bodies that a gh api write sends. fields
+// hold the field values with each @file already read. A field counts when
+// textKind names its key, or when vars, the GraphQL variables that a
+// free-text argument takes, holds it. A graphql call's query counts as a
+// body. input is the --input file's text, which guard decodes as JSON when
+// it can, and otherwise counts whole as a body.
+func apiTexts(endpoint string, fields []apiField, input *draftText, vars map[string]string) (titles, bodies []draftText) {
+	graphql := endpoint == "graphql"
+	add := func(kind string, t draftText) {
+		switch kind {
+		case "title":
+			titles = append(titles, t)
+		case "body":
+			bodies = append(bodies, t)
+		}
 	}
-	var v any
-	if json.Unmarshal([]byte(text), &v) != nil {
-		return nil
+	for _, f := range fields {
+		k, v, _ := strings.Cut(f.value, "=")
+		kind := textKind(k)
+		if graphql && k == "query" {
+			kind = "body"
+		} else if graphql && vars[k] != "" {
+			kind = vars[k]
+		}
+		add(kind, draftText{text: v, known: f.known})
 	}
-	texts := jsonTexts(v, "")
-	if req, ok := v.(map[string]any); ok {
-		if variables, ok := req["variables"].(map[string]any); ok {
-			for _, name := range vars {
-				if value, ok := variables[name]; ok {
-					texts = append(texts, jsonStrings(value, "variables."+name)...)
-				}
+	if input == nil {
+		return titles, bodies
+	}
+	var doc any
+	if !input.known || json.Unmarshal([]byte(input.text), &doc) != nil {
+		return titles, append(bodies, *input)
+	}
+	// walk adds each string under a free-text key. kind, when set, is the
+	// free-text kind of every string under v.
+	var walk func(key, kind string, v any)
+	walk = func(key, kind string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, e := range v {
+				walk(k, kind, e)
+			}
+		case []any:
+			for _, e := range v {
+				walk(key, kind, e)
+			}
+		case string:
+			switch {
+			case kind != "":
+				add(kind, draftText{text: v, known: true})
+			case graphql && key == "query":
+				add("body", draftText{text: v, known: true})
+			default:
+				add(textKind(key), draftText{text: v, known: true})
 			}
 		}
 	}
-	return texts
-}
-
-// jsonStrings is each string in v, labeled with its path below input.
-func jsonStrings(v any, path string) []draftText {
-	var texts []draftText
-	switch v := v.(type) {
-	case string:
-		texts = append(texts, draftText{label: "input " + path, text: v, known: true})
-	case map[string]any:
-		for _, k := range slices.Sorted(maps.Keys(v)) {
-			texts = append(texts, jsonStrings(v[k], path+"."+k)...)
-		}
-	case []any:
-		for i, e := range v {
-			texts = append(texts, jsonStrings(e, fmt.Sprintf("%s[%d]", path, i))...)
+	walk("", "", doc)
+	if req, ok := doc.(map[string]any); ok && graphql {
+		variables, _ := req["variables"].(map[string]any)
+		for name, kind := range vars {
+			if v, ok := variables[name]; ok {
+				walk(name, kind, v)
+			}
 		}
 	}
-	return texts
-}
-
-// jsonTexts finds each string under a free-text key in v, labeled with its
-// path below input, such as input comments[0].body.
-func jsonTexts(v any, path string) []draftText {
-	var texts []draftText
-	switch v := v.(type) {
-	case map[string]any:
-		for _, k := range slices.Sorted(maps.Keys(v)) {
-			p := k
-			if path != "" {
-				p = path + "." + k
-			}
-			if s, ok := v[k].(string); ok && isTextName(k) {
-				texts = append(texts, draftText{label: "input " + p, text: s, known: true})
-				continue
-			}
-			texts = append(texts, jsonTexts(v[k], p)...)
-		}
-	case []any:
-		for i, e := range v {
-			texts = append(texts, jsonTexts(e, fmt.Sprintf("%s[%d]", path, i))...)
-		}
-	}
-	return texts
+	return titles, bodies
 }
 
 // flagValues returns each named flag's values, in the --flag value,
@@ -1544,7 +1543,7 @@ func positionals(args []string, boolFlags ...string) []string {
 // ghPrompt describes one gh write: the action, the repository and the
 // number, then the title, labels and full text that it sends. Claude Code
 // shows the raw command under the prompt, so the prompt leaves it out. d is
-// the write's draft when the write sends free text.
+// the write's draft when the write sends a title or a body.
 func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (text string, d *draft) {
 	p := &promptLines{}
 	add, addText := p.add, p.addText
@@ -1563,68 +1562,68 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 		add("Number", number)
 	}
 	sub := strings.Join(args[:min(2, len(args))], " ")
-	var texts []draftText
+	var titles, bodies []draftText
 	rest := args[min(2, len(args)):]
 	restExpands := c.expands[len(c.words)-len(rest):]
 	switch {
 	case len(args) > 0 && args[0] == "api":
-		method, fields, input := apiFlags(args[1:])
+		method, fields, input := apiFlags(args[1:], c.expands[len(c.words)-len(args)+1:])
 		if method == "" {
 			method = "POST"
 		}
 		add("Method", strings.ToUpper(method))
-		endpoint := positionals(args[1:], apiBoolFlags...)
+		endpoint := apiPositionals(args[1:])
 		add("Endpoint", endpoint...)
-		// at is the index in c.words of args[1], where apiFlags counts from.
-		at := len(c.words) - len(args) + 1
-		var values []apiValue
+		var read []apiField
 		for _, f := range fields {
 			k, v, _ := strings.Cut(f.value, "=")
-			known := !c.expands[at+f.word]
 			if file, ok := strings.CutPrefix(v, "@"); ok && f.typed {
-				text, read := g.fileBody(c, file, dir)
+				text, known := g.fileBody(c, file, dir)
 				addText("Field "+k+" (from "+file+")", text)
-				v, known = text, known && read
-			} else {
-				add("Field "+k, v)
+				read = append(read, apiField{value: k + "=" + text, known: known && f.known})
+				continue
 			}
-			values = append(values, apiValue{key: k, text: v, known: known})
+			add("Field "+k, v)
+			read = append(read, f)
 		}
-		inputText, inputKnown := "", false
+		var in *draftText
 		if input.value != "" {
-			text, read := g.fileBody(c, input.value, dir)
+			text, known := g.fileBody(c, input.value, dir)
 			addText("Input ("+input.value+")", text)
-			inputText, inputKnown = text, read && !c.expands[at+input.word]
+			in = &draftText{text: text, known: known && input.known}
 		}
-		var vars []string
-		if len(endpoint) > 0 && endpoint[0] == "graphql" {
-			texts, vars = graphqlQueryTexts(values, inputText, inputKnown)
-		}
-		for _, v := range values {
-			if isTextName(v.key) || slices.Contains(vars, v.key) {
-				texts = append(texts, draftText{label: "field " + v.key, text: v.text, known: v.known})
+		vars := map[string]string{}
+		for _, f := range read {
+			if q, ok := strings.CutPrefix(f.value, "query="); ok {
+				maps.Copy(vars, graphqlVars(q))
 			}
 		}
-		if input.value != "" {
-			texts = append(texts, inputTexts(inputText, inputKnown, vars)...)
+		var req struct{ Query string }
+		if in != nil && json.Unmarshal([]byte(in.text), &req) == nil {
+			maps.Copy(vars, graphqlVars(req.Query))
 		}
+		titles, bodies = apiTexts(strings.Join(endpoint[:min(1, len(endpoint))], ""), read, in, vars)
 	case sub == "label create" || sub == "label edit":
 		add("Name", positionals(rest, "--force", "-f")...)
-		flags := g.ghTexts(c, sub, rest, restExpands, dir)
-		showTexts(p, flags, false)
-		texts = draftTexts(flags)
+		var texts []flagText
+		titles, texts = g.ghTexts(c, sub, rest, restExpands, dir)
+		showTexts(p, texts)
+		bodies = draftTexts(texts)
 		add("Color", flagValues(rest, "--color", "-c")...)
 	default:
-		flags := g.ghTexts(c, sub, rest, restExpands, dir)
-		showTexts(p, flags, true)
+		titleTexts, bodyTexts := g.ghTexts(c, sub, rest, restExpands, dir)
+		for _, t := range titleTexts {
+			add("Title", t.text)
+		}
+		titles = titleTexts
 		if labels := flagValues(rest, "--label", "-l", "--add-label"); len(labels) > 0 {
 			add("Labels", strings.Join(labels, ", "))
 		}
 		if labels := flagValues(rest, "--remove-label"); len(labels) > 0 {
 			add("Labels removed", strings.Join(labels, ", "))
 		}
-		showTexts(p, flags, false)
-		texts = draftTexts(flags)
+		showTexts(p, bodyTexts)
+		bodies = draftTexts(bodyTexts)
 		if sub == "pr create" || sub == "pr edit" {
 			add("Base", flagValues(rest, "--base", "-B")...)
 		}
@@ -1632,46 +1631,42 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 			add("Head", flagValues(rest, "--head", "-H")...)
 		}
 	}
-	if len(texts) > 0 && !slices.Contains(valueCommands, sub) {
-		d = &draft{action: action, repo: repo, texts: texts}
+	if len(titles)+len(bodies) > 0 && !slices.Contains(valueCommands, sub) {
+		d = &draft{action: action, repo: repo, titles: titles, bodies: bodies}
 	}
 	return p.String(), d
 }
 
-// textFlags lists the long gh flags whose values GitHub stores as prose,
-// with the label that names each one. Every gh command reads them the same
-// way.
-var textFlags = []struct{ flag, label string }{
-	{"--title", "title"},
-	{"--body", "body"},
-	{"--body-file", "body"},
-	{"--comment", "comment"},
-	{"--subject", "subject"},
-	{"--notes", "notes"},
-	{"--notes-file", "notes"},
-	{"--description", "description"},
-	{"--desc", "description"},
-}
+// titleFlags and bodyFlags list the long gh flags whose values GitHub
+// stores as prose. Every gh command reads them the same way. A -file
+// flag's text is the file's.
+var (
+	titleFlags = []string{"--title", "--subject"}
+	bodyFlags  = []string{"--body", "--body-file", "--comment", "--notes", "--notes-file", "--description", "--desc"}
+)
 
 // shortTextFlags maps each gh command to its short flags that send free
 // text, and each short flag to its long flag. The map is per command,
 // because gh reuses short flags: -b is --base in gh issue develop, -F is
-// --field in gh workflow run, and -d is --draft in gh pr create.
+// --field in gh workflow run, -d is --draft in gh pr create, and -t is
+// --template in gh project item-create.
 var shortTextFlags = map[string]map[string]string{
-	"issue create":   titleBodyFlags,
-	"issue new":      titleBodyFlags,
-	"issue edit":     titleBodyFlags,
-	"pr create":      titleBodyFlags,
-	"pr new":         titleBodyFlags,
-	"pr edit":        titleBodyFlags,
-	"issue comment":  bodyFlags,
-	"pr comment":     bodyFlags,
-	"pr review":      bodyFlags,
+	"issue create":   titleBodyShort,
+	"issue new":      titleBodyShort,
+	"issue edit":     titleBodyShort,
+	"pr create":      titleBodyShort,
+	"pr new":         titleBodyShort,
+	"pr edit":        titleBodyShort,
+	"issue comment":  bodyShort,
+	"pr comment":     bodyShort,
+	"pr review":      bodyShort,
 	"issue close":    {"-c": "--comment"},
+	"issue reopen":   {"-c": "--comment"},
 	"pr close":       {"-c": "--comment"},
+	"pr reopen":      {"-c": "--comment"},
 	"pr merge":       {"-t": "--subject", "-b": "--body", "-F": "--body-file"},
-	"release create": releaseFlags,
-	"release edit":   releaseFlags,
+	"release create": releaseShort,
+	"release edit":   releaseShort,
 	"gist create":    {"-d": "--desc"},
 	"gist edit":      {"-d": "--desc"},
 	"repo create":    {"-d": "--description"},
@@ -1687,62 +1682,79 @@ var shortTextFlags = map[string]map[string]string{
 }
 
 var (
-	titleBodyFlags = map[string]string{"-t": "--title", "-b": "--body", "-F": "--body-file"}
-	bodyFlags      = map[string]string{"-b": "--body", "-F": "--body-file"}
-	releaseFlags   = map[string]string{"-t": "--title", "-n": "--notes", "-F": "--notes-file"}
+	titleBodyShort = map[string]string{"-t": "--title", "-b": "--body", "-F": "--body-file"}
+	bodyShort      = map[string]string{"-b": "--body", "-F": "--body-file"}
+	releaseShort   = map[string]string{"-t": "--title", "-n": "--notes", "-F": "--notes-file"}
 )
 
 // valueCommands send a secret's or a variable's value with --body. The
 // value isn't prose, so the chat needn't show it, and the prompt shows it.
 var valueCommands = []string{"secret set", "variable set"}
 
-// flagText is a text that a gh flag sends, with the heading that the
+// flagText is a body that a gh flag sends, with the heading that the
 // prompt shows it under.
 type flagText struct {
 	draftText
 	heading string
 }
 
-// ghTexts finds the free text in the arguments after gh sub, flag by flag
-// in the order of textFlags. A -file flag's text is the file's. expands
-// holds whether the shell expands each argument.
-func (g *lineGuard) ghTexts(c shellCommand, sub string, args []string, expands []bool, dir string) []flagText {
+// ghTexts finds the titles and bodies in the arguments after gh sub, flag
+// by flag in the order of titleFlags and bodyFlags. expands holds whether
+// the shell expands each argument.
+func (g *lineGuard) ghTexts(c shellCommand, sub string, args []string, expands []bool, dir string) (titles []draftText, bodies []flagText) {
 	args, expands = ungroupFlags(args, expands, append(slices.Clone(ghBoolFlags[sub]), textCommandBools[sub]...))
-	var texts []flagText
-	for _, f := range textFlags {
-		// gh pr review --comment takes no value.
-		if slices.Contains(ghBoolFlags[sub], f.flag) {
-			continue
-		}
-		names := []string{f.flag}
-		for short, long := range shortTextFlags[sub] {
-			if long == f.flag {
+	names := func(long string) []string {
+		names := []string{long}
+		for short, l := range shortTextFlags[sub] {
+			if l == long {
 				names = append(names, short)
 			}
 		}
-		heading := strings.ToUpper(f.label[:1]) + f.label[1:]
-		for _, t := range flagTexts(args, expands, names...) {
-			t.label = f.label
-			if !strings.HasSuffix(f.flag, "-file") {
-				texts = append(texts, flagText{draftText: t, heading: heading})
+		return names
+	}
+	for _, f := range titleFlags {
+		titles = append(titles, flagTexts(args, expands, names(f)...)...)
+	}
+	for _, f := range bodyFlags {
+		// gh pr review --comment takes no value.
+		if slices.Contains(ghBoolFlags[sub], f) {
+			continue
+		}
+		heading := "Body"
+		if f == "--description" || f == "--desc" {
+			heading = "Description"
+		}
+		for _, t := range flagTexts(args, expands, names(f)...) {
+			if !strings.HasSuffix(f, "-file") {
+				bodies = append(bodies, flagText{draftText: t, heading: heading})
 				continue
 			}
 			text, known := g.fileBody(c, t.text, dir)
-			texts = append(texts, flagText{draftText: draftText{label: f.label, text: text, known: known && t.known}, heading: heading + " (from " + t.text + ")"})
+			bodies = append(bodies, flagText{draftText: draftText{text: text, known: known && t.known}, heading: heading + " (from " + t.text + ")"})
+		}
+	}
+	if sub == "release create" {
+		for _, w := range args {
+			name, _, _ := strings.Cut(w, "=")
+			if name == "--generate-notes" || name == "--notes-from-tag" {
+				// gh writes these notes itself, so the chat can't have
+				// shown them.
+				bodies = append(bodies, flagText{draftText: draftText{text: "(written by gh " + name + ")", source: "gh release create " + name + " writes; pass the notes with --notes-file instead"}, heading: "Body"})
+			}
 		}
 	}
 	if sub == "pr create" && slices.ContainsFunc(args, isFillFlag) {
 		// gh writes each text that the command leaves out from the commits,
 		// so the chat can't have shown it.
-		var fill []flagText
-		for _, f := range []struct{ label, heading, flag string }{{"title", "Title", "--title"}, {"body", "Body", "--body-file"}} {
-			if !slices.ContainsFunc(texts, func(t flagText) bool { return t.label == f.label }) {
-				fill = append(fill, flagText{draftText: draftText{label: f.label, text: "(written from the commits)", source: "gh pr create --fill writes from the commits; pass the " + f.label + " with " + f.flag + " instead"}, heading: f.heading})
-			}
+		const fill = "(written from the commits)"
+		if len(titles) == 0 {
+			titles = append(titles, draftText{text: fill, source: "gh pr create --fill writes from the commits; pass the title with --title instead"})
 		}
-		texts = append(fill, texts...)
+		if len(bodies) == 0 {
+			bodies = append(bodies, flagText{draftText: draftText{text: fill, source: "gh pr create --fill writes from the commits; pass the body with --body-file instead"}, heading: "Body"})
+		}
 	}
-	return texts
+	return titles, bodies
 }
 
 // textCommandBools lists the flags without a value of the gh commands with
@@ -1794,17 +1806,15 @@ func ungroupFlags(args []string, expands []bool, bools []string) ([]string, []bo
 	return outArgs, outExpands
 }
 
-// showTexts adds each text labeled title to p when titles is set, and each
-// other text otherwise. A title, a subject and a description take one line.
-func showTexts(p *promptLines, texts []flagText, titles bool) {
+// showTexts adds each body to p under its heading. A description takes one
+// line.
+func showTexts(p *promptLines, texts []flagText) {
 	for _, t := range texts {
-		switch {
-		case (t.label == "title") != titles:
-		case t.label == "title" || t.label == "subject" || t.label == "description":
+		if t.heading == "Description" {
 			p.add(t.heading, t.text)
-		default:
-			p.addText(t.heading, t.text)
+			continue
 		}
+		p.addText(t.heading, t.text)
 	}
 }
 
@@ -1974,8 +1984,8 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) (string, *dra
 	text, known := g.fileBody(c, req.BodyFile, dir)
 	p.addText("Body (from "+req.BodyFile+")", text)
 	argExpands := c.expands[call.first:]
-	title := draftText{label: "title", text: req.Title, known: allKnown(flagTexts(args, argExpands, "--title", "-t"))}
-	body := draftText{label: "body", text: text, known: known && !slices.Contains(c.expands[call.start:call.sub], true) && allKnown(flagTexts(args, argExpands, "--body-file", "-F"))}
+	title := draftText{text: req.Title, known: allKnown(flagTexts(args, argExpands, "--title", "-t"))}
+	body := draftText{text: text, known: known && !slices.Contains(c.expands[call.start:call.sub], true) && allKnown(flagTexts(args, argExpands, "--body-file", "-F"))}
 	if len(req.Blockers) > 0 {
 		var refs []string
 		for _, b := range req.Blockers {
@@ -1986,7 +1996,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) (string, *dra
 	if req.Parent != "" {
 		p.add("Parent", "#"+req.Parent)
 	}
-	return p.String(), &draft{action: "bot-sessions issue create", repo: repo, texts: []draftText{title, body}}
+	return p.String(), &draft{action: "bot-sessions issue create", repo: repo, titles: []draftText{title}, bodies: []draftText{body}}
 }
 
 // findJob is a variable so tests can supply a fixed job.
@@ -2066,6 +2076,19 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 // for the maintainer, so guard asks first.
 var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "start"}
 
+// handOffCommands are the sessionCommands that a ready session hands its
+// tab to. bot-sessions records the command, and the session's tab runs it
+// after a turn that ends with the session ready.
+var handOffCommands = []string{"build", "continue", "end", "plan", "restart", "review", "start"}
+
+// addHandOff says when a session that runs bot-sessions sub hands its tab
+// to the command. Outside a session, the command runs at once.
+func addHandOff(p *promptLines, sub string) {
+	if os.Getenv(ModeEnv) != "" && slices.Contains(handOffCommands, sub) {
+		p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
+	}
+}
+
 // sessionCommandPrompt describes bot-sessions sub, one of sessionCommands:
 // the repository and each argument, with issue numbers as #N. It returns ""
 // for --help, which acts on nothing.
@@ -2104,6 +2127,7 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 		arguments = append(arguments, "none")
 	}
 	p.add("Arguments", strings.Join(arguments, ", "))
+	addHandOff(p, sub)
 	return p.String()
 }
 
@@ -2149,6 +2173,7 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v)", err))
 		return p.String()
 	}
+	addHandOff(p, "restart")
 	var numbers []string
 	for _, a := range flags.Args() {
 		numbers = append(numbers, issueRef(a))

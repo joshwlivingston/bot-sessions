@@ -1,4 +1,4 @@
-bot-sessions guard blocked this write, because the chat in this turn doesn't show its exact text. Show the draft as the rules describe: the repository, the title on its own line, and each other text in a fenced code block. Then run the command again in the same turn.
+bot-sessions guard blocked this write, because the chat in this turn doesn't show its exact title and body. Show the draft as the rules describe: the repository, the title on its own line, and the body in a fenced code block. Then run the command again in the same turn.
 
 Action: gh issue create
 Repository: o/r

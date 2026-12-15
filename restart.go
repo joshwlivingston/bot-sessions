@@ -101,6 +101,14 @@ func restart(issues []int, mode, reason string, fresh bool, earlier error, stdou
 			errs = append(errs, fmt.Errorf("#%d has no recorded session; run %s", n, selfCommand("start", strconv.Itoa(n))))
 		}
 	}
+	// Inside a ready session, the session's tab runs the command after the
+	// session's turn ends, so nothing is written before then. An error
+	// keeps the command here, where the session shows it.
+	if len(targets) > 0 && errors.Join(errs...) == nil {
+		if ok, err := handOff(stdout); ok || err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+	}
 	var base string
 	if fresh && len(targets) > 0 {
 		if base, err = freshBase(root, upstreamRemote(root)); err != nil {

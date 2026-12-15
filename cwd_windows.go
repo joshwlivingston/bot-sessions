@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -14,11 +15,11 @@ import (
 )
 
 const (
-	processQueryInformation   = 0x0400
-	processVMRead             = 0x0010
-	processBasicInformation   = 0
-	processWow64Information   = 26
-	maxCurrentDirectoryLength = 32767 * 2
+	processQueryInformation = 0x0400
+	processVMRead           = 0x0010
+	processBasicInformation = 0
+	processWow64Information = 26
+	maxUnicodeStringLength  = 32767 * 2
 	// maxEnvironmentSize caps the environment block read from another
 	// process, which may have set any size.
 	maxEnvironmentSize = 1 << 20
@@ -33,21 +34,22 @@ var (
 
 // Offsets into the process environment block (PEB) and its process
 // parameters, from RTL_USER_PROCESS_PARAMETERS. A 32-bit process on 64-bit
-// Windows keeps its current folder and environment in its own 32-bit block,
-// which uses 4-byte pointers.
+// Windows keeps its current folder, command line and environment in its own
+// 32-bit block, which uses 4-byte pointers.
 var (
-	peb64 = pebLayout{parameters: 0x20, currentDir: 0x38, buffer: 8, pointer: 8, environment: 0x80, environmentSize: 0x3F0}
-	peb32 = pebLayout{parameters: 0x10, currentDir: 0x24, buffer: 4, pointer: 4, environment: 0x48, environmentSize: 0x290}
+	peb64 = pebLayout{parameters: 0x20, currentDir: 0x38, commandLine: 0x70, buffer: 8, pointer: 8, environment: 0x80, environmentSize: 0x3F0}
+	peb32 = pebLayout{parameters: 0x10, currentDir: 0x24, commandLine: 0x40, buffer: 4, pointer: 4, environment: 0x48, environmentSize: 0x290}
 )
 
 type pebLayout struct {
-	parameters, currentDir, buffer, pointer, environment, environmentSize uintptr
+	parameters, currentDir, commandLine, buffer, pointer, environment, environmentSize uintptr
 }
 
 // otherProcesses lists the processes that work in rec's worktree, other than
 // bot-sessions, the session's running wrapper and Claude Code, the processes
 // those two started, and the session's own processes that ownProcesses
-// lists. Closing the session ends those.
+// lists. Closing the session ends those. Another session's wrapper and
+// Claude Code inherit the worktree variable too, and stay in the list.
 func otherProcesses(rec sessionRecord) []process {
 	skip := map[int]bool{os.Getpid(): true}
 	r := newRunner()
@@ -62,7 +64,7 @@ func otherProcesses(rec sessionRecord) []process {
 	}
 	var others []process
 	for _, p := range processesIn(rec.Worktree) {
-		if !skip[p.pid] && !ownedBy(p.pid, rec.Worktree) {
+		if !skip[p.pid] && (p.session.wrapper != 0 || !ownedBy(p.pid, rec.Worktree)) {
 			others = append(others, p)
 		}
 	}
@@ -72,11 +74,13 @@ func otherProcesses(rec sessionRecord) []process {
 // ownProcesses lists the processes in rec's worktree that the session
 // started: their BOT_SESSIONS_WORKTREE names the worktree. Git Bash runs
 // each command as a process whose parent has already exited, so the
-// command's process is missing from Claude Code's descendants.
+// command's process is missing from Claude Code's descendants. A session's
+// wrapper and Claude Code are left out, because another session may have
+// started them.
 func ownProcesses(rec sessionRecord) []process {
 	var own []process
 	for _, p := range processesIn(rec.Worktree) {
-		if ownedBy(p.pid, rec.Worktree) {
+		if p.session.wrapper == 0 && ownedBy(p.pid, rec.Worktree) {
 			own = append(own, p)
 		}
 	}
@@ -91,6 +95,54 @@ func ownedBy(pid int, worktree string) bool {
 	}
 	wt, ok := sessionWorktree(pid)
 	return ok && samePath(wt, worktree)
+}
+
+// adoptSessions records a running session for issue n that works in the
+// issue's worktree, or in the worktree of a record for n, when that worktree
+// lacks a record or its record's wrapper has ended. end then closes the
+// session as it closes every recorded session. It names each session that
+// it records on stdout.
+func adoptSessions(root string, n int, stdout io.Writer) error {
+	records, err := loadSessions()
+	if err != nil {
+		return err
+	}
+	dirs := []string{sessionDir(root, n)}
+	for _, r := range records {
+		if r.Issue == n && !slices.ContainsFunc(dirs, func(d string) bool { return samePath(d, r.Worktree) }) {
+			dirs = append(dirs, r.Worktree)
+		}
+	}
+	for _, dir := range dirs {
+		i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, dir) })
+		if i >= 0 && (sessionRunning(records[i]) || records[i].closing()) {
+			continue
+		}
+		found := processesIn(dir)
+		j := slices.IndexFunc(found, func(p process) bool { return p.session.wrapper != 0 && p.session.issue == n })
+		if j < 0 {
+			continue
+		}
+		p := found[j]
+		rec := sessionRecord{Issue: n, Mode: p.session.mode, WrapperPID: p.session.wrapper, Worktree: dir, Started: now()}
+		// Without a Claude Code PID, endSession ends the wrapper's tree.
+		if p.pid != p.session.wrapper {
+			rec.ClaudePID = p.pid
+		}
+		err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+			records = slices.DeleteFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, dir) })
+			return append(records, rec), nil
+		})
+		if err != nil {
+			return err
+		}
+		why := "which lacks a record"
+		if i >= 0 {
+			why = "whose record names a wrapper that has ended"
+		}
+		fmt.Fprintf(stdout, "found %s in %s, %s\n", p.session.describe(), dir, why)
+	}
+	return nil
 }
 
 // endLeftovers ends the session's own processes that still work in rec's
@@ -117,28 +169,188 @@ func endLeftovers(rec sessionRecord, stdout io.Writer) error {
 	return errors.Join(errs...)
 }
 
-// processesIn lists the running processes whose current folder is dir or a
-// folder inside it. It skips a process that it can't open, such as one that
-// runs elevated.
-func processesIn(dir string) []process {
-	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return nil
+// endIdleShells ends the idle shells in rec's worktree, other than the
+// session's own, and names each one on stdout.
+func endIdleShells(rec sessionRecord, stdout io.Writer) error {
+	// A process created after the listing has reused a PID, and Force
+	// leaves it alone.
+	listed := time.Now()
+	var errs []error
+	for _, p := range otherProcesses(rec) {
+		if !p.idle || !runner.Alive(p.pid, listed) {
+			continue
+		}
+		if err := runner.Force(p.pid, listed); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		fmt.Fprintf(stdout, "ended %s (process %d) in %s\n", p.name, p.pid, rec.Worktree)
 	}
-	defer syscall.CloseHandle(snap)
+	return errors.Join(errs...)
+}
+
+// processesIn lists the running processes whose current folder is dir or a
+// folder inside it, with each one's host program, start time and session.
+// It skips a process that it can't open, such as one that runs elevated.
+func processesIn(dir string) []process {
+	table := snapshot()
 	dir = longPath(dir)
 	var found []process
+	for pid := range table.entries {
+		if cwd, ok := currentDir(pid); ok && within(dir, longPath(cwd)) {
+			p := table.process(pid)
+			p.idle = idleShell(pid, table)
+			p.session, _ = table.session(pid)
+			found = append(found, p)
+		}
+	}
+	slices.SortFunc(found, func(a, b process) int { return a.pid - b.pid })
+	return found
+}
+
+// processEntry is one process in a snapshot.
+type processEntry struct {
+	name   string
+	parent int
+}
+
+// processTable holds every process that ran when the snapshot was taken.
+// created is runner.Created, and tests replace it.
+type processTable struct {
+	entries  map[int]processEntry
+	children map[int][]int
+	created  func(pid int) (time.Time, bool)
+}
+
+// snapshot lists the running processes, or none when Windows refuses.
+func snapshot() processTable {
+	table := processTable{entries: map[int]processEntry{}, children: map[int][]int{}, created: runner.Created}
+	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return table
+	}
+	defer syscall.CloseHandle(snap)
 	e := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
 	for err := syscall.Process32First(snap, &e); err == nil; err = syscall.Process32Next(snap, &e) {
-		pid := int(e.ProcessID)
+		pid, parent := int(e.ProcessID), int(e.ParentProcessID)
 		if pid == 0 {
 			continue
 		}
-		if cwd, ok := currentDir(pid); ok && within(dir, longPath(cwd)) {
-			found = append(found, process{pid, syscall.UTF16ToString(e.ExeFile[:])})
+		table.entries[pid] = processEntry{syscall.UTF16ToString(e.ExeFile[:]), parent}
+		table.children[parent] = append(table.children[parent], pid)
+	}
+	return table
+}
+
+// shells are the programs that wait for a command when they are idle.
+var shells = []string{"cmd.exe", "powershell.exe", "pwsh.exe", "bash.exe"}
+
+// idleShell reports whether pid is a shell whose only children are
+// conhost.exe and idle shells. A shell in a console window has a conhost.exe
+// child, and Git Bash runs its shell as a child of a bash.exe launcher. A
+// child created before pid has only inherited a reused PID. A child whose
+// start time is unknown keeps the shell busy.
+func idleShell(pid int, t processTable) bool {
+	e, ok := t.entries[pid]
+	if !ok || !slices.ContainsFunc(shells, func(s string) bool { return strings.EqualFold(s, e.name) }) {
+		return false
+	}
+	started, ok := t.created(pid)
+	if !ok {
+		return false
+	}
+	for _, c := range t.children[pid] {
+		created, ok := t.created(c)
+		switch {
+		case c == pid:
+		case !ok:
+			return false
+		case created.Before(started):
+		case strings.EqualFold(t.entries[c].name, "conhost.exe"), idleShell(c, t):
+		default:
+			return false
 		}
 	}
-	return found
+	return true
+}
+
+// process names pid with its host program and start time. A process keeps
+// its parent's PID after the parent ends, and Windows hands the PID out
+// again, so a parent created after pid isn't its host.
+func (t processTable) process(pid int) process {
+	e := t.entries[pid]
+	p := process{pid: pid, name: e.name}
+	started, ok := t.created(pid)
+	if !ok {
+		return p
+	}
+	p.started = started
+	if parent, running := t.entries[e.parent]; running && e.parent != pid {
+		if created, ok := t.created(e.parent); ok && !created.After(started) {
+			p.host = parent.name
+		}
+	}
+	return p
+}
+
+// session finds the bot-sessions session that pid belongs to: pid is the
+// session's wrapper, or its parent is. A parent created after pid has only
+// reused the PID of pid's ended parent.
+func (t processTable) session(pid int) (sessionProcess, bool) {
+	if s, ok := wrapperSession(pid); ok {
+		return s, true
+	}
+	e, ok := t.entries[pid]
+	if _, running := t.entries[e.parent]; !ok || !running || e.parent == pid {
+		return sessionProcess{}, false
+	}
+	started, ok := t.created(pid)
+	if !ok {
+		return sessionProcess{}, false
+	}
+	if created, ok := t.created(e.parent); !ok || created.After(started) {
+		return sessionProcess{}, false
+	}
+	return wrapperSession(e.parent)
+}
+
+// wrapperSession reads the session from pid's command line when pid is a
+// session's wrapper.
+func wrapperSession(pid int) (sessionProcess, bool) {
+	argv, ok := processArgs(pid)
+	if !ok {
+		return sessionProcess{}, false
+	}
+	s, ok := parseSessionArgs(argv)
+	if !ok {
+		return sessionProcess{}, false
+	}
+	s.wrapper = pid
+	return s, true
+}
+
+// processArgs reads pid's command line and splits it as Windows programs
+// do.
+func processArgs(pid int) ([]string, bool) {
+	line, ok := readPEB(pid, readCommandLine)
+	if !ok || line == "" {
+		return nil, false
+	}
+	p, err := syscall.UTF16PtrFromString(line)
+	if err != nil {
+		return nil, false
+	}
+	var n int32
+	argv, err := syscall.CommandLineToArgv(p, &n)
+	if err != nil {
+		return nil, false
+	}
+	defer syscall.LocalFree(syscall.Handle(unsafe.Pointer(argv)))
+	args := make([]string, n)
+	for i, a := range argv[:n:n] {
+		args[i] = syscall.UTF16ToString((*a)[:])
+	}
+	return args, true
 }
 
 // longPath expands short 8.3 names, so two spellings of one folder match.
@@ -258,34 +470,45 @@ func envValue(block []uint16, name string) (string, bool) {
 }
 
 func readCurrentDir(h syscall.Handle, peb uintptr, l pebLayout) (string, bool) {
+	return readUnicodeString(h, peb, l, l.currentDir)
+}
+
+func readCommandLine(h syscall.Handle, peb uintptr, l pebLayout) (string, bool) {
+	return readUnicodeString(h, peb, l, l.commandLine)
+}
+
+// readUnicodeString reads the UNICODE_STRING at offset in the process
+// parameters.
+func readUnicodeString(h syscall.Handle, peb uintptr, l pebLayout, offset uintptr) (string, bool) {
 	params, ok := readPointer(h, peb+l.parameters, l.pointer)
 	if !ok {
 		return "", false
 	}
 	var length uint16
-	if !readMemory(h, params+l.currentDir, unsafe.Pointer(&length), 2) {
+	if !readMemory(h, params+offset, unsafe.Pointer(&length), 2) {
 		return "", false
 	}
-	chars := currentDirChars(length)
+	chars := unicodeStringChars(length)
 	if chars == 0 {
 		return "", false
 	}
-	buffer, ok := readPointer(h, params+l.currentDir+l.buffer, l.pointer)
+	buffer, ok := readPointer(h, params+offset+l.buffer, l.pointer)
 	if !ok {
 		return "", false
 	}
-	path := make([]uint16, chars)
-	if !readMemory(h, buffer, unsafe.Pointer(&path[0]), uintptr(chars)*2) {
+	text := make([]uint16, chars)
+	if !readMemory(h, buffer, unsafe.Pointer(&text[0]), uintptr(chars)*2) {
 		return "", false
 	}
-	return syscall.UTF16ToString(path), true
+	return syscall.UTF16ToString(text), true
 }
 
-// currentDirChars is the number of UTF-16 characters to read for a path of
-// length bytes, or 0 when length is unusable. The length comes from another
-// process, which may have set any value.
-func currentDirChars(length uint16) int {
-	if length > maxCurrentDirectoryLength {
+// unicodeStringChars is the number of UTF-16 characters to read for a
+// string of length bytes, or 0 when length is unusable. The length comes
+// from another process, which may have set any value. A path and a command
+// line both hold at most 32,767 characters.
+func unicodeStringChars(length uint16) int {
+	if length > maxUnicodeStringLength {
 		return 0
 	}
 	return int(length / 2)
