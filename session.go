@@ -125,7 +125,7 @@ func wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) e
 		}
 	}
 	if opts.fresh != "" {
-		if err := startOver(root, opts.issue, opts.mode, worktree, opts.fresh); err != nil {
+		if err := startOver(root, opts.issue, opts.mode, worktree, opts.fresh, stdout); err != nil {
 			return err
 		}
 	}
@@ -285,7 +285,7 @@ func takeOver(worktree string) error {
 // base, with a record in mode. The worktree's branch stays in the
 // repository. The old session's record is gone by then, so an error after
 // the worktree goes names the command that starts the issue again.
-func startOver(root string, n int, mode, worktree, base string) error {
+func startOver(root string, n int, mode, worktree, base string, stdout io.Writer) error {
 	for _, rel := range []string{planFile(n), draftFile(n), approvalFile(n)} {
 		if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -296,12 +296,11 @@ func startOver(root string, n int, mode, worktree, base string) error {
 	removeAgain := fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(worktree), again)
 	// On Windows, git worktree remove deletes the files of a worktree that
 	// another program works in, and then fails on the folder.
+	if err := endIdleShells(sessionRecord{Worktree: worktree}, stdout); err != nil {
+		return fmt.Errorf("%v; then run %s", err, removeAgain)
+	}
 	if others := otherProcesses(sessionRecord{Worktree: worktree}); len(others) > 0 {
-		names := make([]string, len(others))
-		for i, p := range others {
-			names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
-		}
-		return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run %s", worktree, strings.Join(names, ", "), removeAgain)
+		return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run %s", worktree, describeProcesses(others), removeAgain)
 	}
 	if out, err := git.Command(context.Background(), root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
 		// A failed remove may have deleted the .git file, which git

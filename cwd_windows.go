@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -117,28 +118,127 @@ func endLeftovers(rec sessionRecord, stdout io.Writer) error {
 	return errors.Join(errs...)
 }
 
-// processesIn lists the running processes whose current folder is dir or a
-// folder inside it. It skips a process that it can't open, such as one that
-// runs elevated.
-func processesIn(dir string) []process {
-	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return nil
+// endIdleShells ends the idle shells in rec's worktree, other than the
+// session's own, and names each one on stdout.
+func endIdleShells(rec sessionRecord, stdout io.Writer) error {
+	// A process created after the listing has reused a PID, and Force
+	// leaves it alone.
+	listed := time.Now()
+	var errs []error
+	for _, p := range otherProcesses(rec) {
+		if !p.idle || !runner.Alive(p.pid, listed) {
+			continue
+		}
+		if err := runner.Force(p.pid, listed); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		fmt.Fprintf(stdout, "ended %s (process %d) in %s\n", p.name, p.pid, rec.Worktree)
 	}
-	defer syscall.CloseHandle(snap)
+	return errors.Join(errs...)
+}
+
+// processesIn lists the running processes whose current folder is dir or a
+// folder inside it, with each one's host program and start time. It skips a
+// process that it can't open, such as one that runs elevated.
+func processesIn(dir string) []process {
+	table := snapshot()
 	dir = longPath(dir)
 	var found []process
+	for pid := range table.entries {
+		if cwd, ok := currentDir(pid); ok && within(dir, longPath(cwd)) {
+			p := table.process(pid)
+			p.idle = idleShell(pid, table)
+			found = append(found, p)
+		}
+	}
+	slices.SortFunc(found, func(a, b process) int { return a.pid - b.pid })
+	return found
+}
+
+// processEntry is one process in a snapshot.
+type processEntry struct {
+	name   string
+	parent int
+}
+
+// processTable holds every process that ran when the snapshot was taken.
+// created is runner.Created, and tests replace it.
+type processTable struct {
+	entries  map[int]processEntry
+	children map[int][]int
+	created  func(pid int) (time.Time, bool)
+}
+
+// snapshot lists the running processes, or none when Windows refuses.
+func snapshot() processTable {
+	table := processTable{entries: map[int]processEntry{}, children: map[int][]int{}, created: runner.Created}
+	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return table
+	}
+	defer syscall.CloseHandle(snap)
 	e := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
 	for err := syscall.Process32First(snap, &e); err == nil; err = syscall.Process32Next(snap, &e) {
-		pid := int(e.ProcessID)
+		pid, parent := int(e.ProcessID), int(e.ParentProcessID)
 		if pid == 0 {
 			continue
 		}
-		if cwd, ok := currentDir(pid); ok && within(dir, longPath(cwd)) {
-			found = append(found, process{pid, syscall.UTF16ToString(e.ExeFile[:])})
+		table.entries[pid] = processEntry{syscall.UTF16ToString(e.ExeFile[:]), parent}
+		table.children[parent] = append(table.children[parent], pid)
+	}
+	return table
+}
+
+// shells are the programs that wait for a command when they are idle.
+var shells = []string{"cmd.exe", "powershell.exe", "pwsh.exe", "bash.exe"}
+
+// idleShell reports whether pid is a shell whose only children are
+// conhost.exe and idle shells. A shell in a console window has a conhost.exe
+// child, and Git Bash runs its shell as a child of a bash.exe launcher. A
+// child created before pid has only inherited a reused PID. A child whose
+// start time is unknown keeps the shell busy.
+func idleShell(pid int, t processTable) bool {
+	e, ok := t.entries[pid]
+	if !ok || !slices.ContainsFunc(shells, func(s string) bool { return strings.EqualFold(s, e.name) }) {
+		return false
+	}
+	started, ok := t.created(pid)
+	if !ok {
+		return false
+	}
+	for _, c := range t.children[pid] {
+		created, ok := t.created(c)
+		switch {
+		case c == pid:
+		case !ok:
+			return false
+		case created.Before(started):
+		case strings.EqualFold(t.entries[c].name, "conhost.exe"), idleShell(c, t):
+		default:
+			return false
 		}
 	}
-	return found
+	return true
+}
+
+// process names pid with its host program and start time. A process keeps
+// its parent's PID after the parent ends, and Windows hands the PID out
+// again, so a parent created after pid isn't its host.
+func (t processTable) process(pid int) process {
+	e := t.entries[pid]
+	p := process{pid: pid, name: e.name}
+	started, ok := t.created(pid)
+	if !ok {
+		return p
+	}
+	p.started = started
+	if parent, running := t.entries[e.parent]; running && e.parent != pid {
+		if created, ok := t.created(e.parent); ok && !created.After(started) {
+			p.host = parent.name
+		}
+	}
+	return p
 }
 
 // longPath expands short 8.3 names, so two spellings of one folder match.

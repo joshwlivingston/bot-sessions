@@ -426,9 +426,12 @@ func runIn(t *testing.T, dir string) (int, func()) {
 	return holder.Process.Pid, release
 }
 
-// otherProgramError is the error that names the helper pid in wt.
+// otherProgramError is the error that names the helper pid in wt, which
+// the test binary started.
 func otherProgramError(wt string, pid int) string {
-	return fmt.Sprintf("%s stays, because other programs work in it: %s (process %d); close them, then run the command again\n", wt, filepath.Base(os.Args[0]), pid)
+	self := filepath.Base(os.Args[0])
+	started := processStarted(pid).Local().Format("1/2/2006 3:04 PM")
+	return fmt.Sprintf("%s stays, because other programs work in it: %s (process %d) in %s, started %s; close them, then run the command again\n", wt, self, pid, self, started)
 }
 
 // holdFolder keeps wt from being deleted until the returned function runs.

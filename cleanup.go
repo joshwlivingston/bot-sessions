@@ -79,14 +79,14 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 	}
 	// A review's processes work in the worktree until it finishes. Without
 	// another process in the worktree, the unsaved-work question comes
-	// before any wait.
-	if exists && len(otherProcesses(rec)) > 0 {
+	// before any wait. Idle shells end before the removal.
+	if exists && len(blocking(rec)) > 0 {
 		if err := awaitReviews(root, rec.Worktree, stdout); err != nil {
 			release(rec.Worktree)
 			return false, err
 		}
 		// A program found now leaves the session running.
-		if err := checkUnused(rec); err != nil {
+		if err := checkUnused(rec, blocking(rec)); err != nil {
 			return false, err
 		}
 	}
@@ -131,8 +131,12 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 			release(rec.Worktree)
 			return false, err
 		}
+		if err := endIdleShells(rec, stdout); err != nil {
+			release(rec.Worktree)
+			return false, err
+		}
 		// A program may have started during the question or the wait.
-		if err := checkUnused(rec); err != nil {
+		if err := checkUnused(rec, otherProcesses(rec)); err != nil {
 			return false, err
 		}
 		args := []string{"worktree", "remove"}
@@ -209,7 +213,7 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 		}
 		return false, fmt.Errorf("%s has a .git entry, but git doesn't list it as a worktree; check it, then remove it by hand", rec.Worktree)
 	}
-	if err := checkUnused(rec); err != nil {
+	if err := checkUnused(rec, blocking(rec)); err != nil {
 		return false, err
 	}
 	if kill && rec.WrapperPID > 0 {
@@ -222,6 +226,13 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 		release(rec.Worktree)
 		return false, err
 	}
+	if err := endIdleShells(rec, stdout); err != nil {
+		release(rec.Worktree)
+		return false, err
+	}
+	if err := checkUnused(rec, otherProcesses(rec)); err != nil {
+		return false, err
+	}
 	if err := os.RemoveAll(rec.Worktree); err != nil {
 		release(rec.Worktree)
 		return false, fmt.Errorf("remove the leftover folder %s: %v; close the programs whose working directory is in it, then run the command again", rec.Worktree, err)
@@ -231,26 +242,53 @@ func removeLeftover(rec sessionRecord, kill bool, stdout io.Writer) (bool, error
 }
 
 // process is a running program that another command may need to name.
+// host is the program that started it, and stays empty when that program
+// has ended. A zero started means the start time is unknown. An idle
+// process is a shell that waits for a command.
 type process struct {
-	pid  int
-	name string
+	pid     int
+	name    string
+	host    string
+	started time.Time
+	idle    bool
 }
 
-// checkUnused releases the claim on rec and returns an error that names the
-// programs that work in its worktree, other than the session's own. On
+// blocking lists the processes that keep rec's worktree from being removed.
+// Closing the session ends the idle shells, so they leave them out.
+func blocking(rec sessionRecord) []process {
+	return slices.DeleteFunc(otherProcesses(rec), func(p process) bool { return p.idle })
+}
+
+// startedLayout writes a start time as the Windows task bar's clock does.
+const startedLayout = "1/2/2006 3:04 PM"
+
+// describeProcesses names each process with its ID, the program that hosts
+// it and its local start time, such as cmd.exe (process 14716) in
+// WindowsTerminal.exe, started 12/13/2026 4:59 PM.
+func describeProcesses(others []process) string {
+	names := make([]string, len(others))
+	for i, p := range others {
+		names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
+		if p.host != "" {
+			names[i] += " in " + p.host
+		}
+		if !p.started.IsZero() {
+			names[i] += ", started " + p.started.Local().Format(startedLayout)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// checkUnused releases the claim on rec and returns an error that names
+// others, the programs that work in its worktree, when there are any. On
 // Windows, git worktree remove deletes the files of a worktree that another
 // program works in, and then fails to delete the folder.
-func checkUnused(rec sessionRecord) error {
-	others := otherProcesses(rec)
+func checkUnused(rec sessionRecord, others []process) error {
 	if len(others) == 0 {
 		return nil
 	}
 	release(rec.Worktree)
-	names := make([]string, len(others))
-	for i, p := range others {
-		names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
-	}
-	return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run the command again", rec.Worktree, strings.Join(names, ", "))
+	return fmt.Errorf("%s stays, because other programs work in it: %s; close them, then run the command again", rec.Worktree, describeProcesses(others))
 }
 
 // worktreeRegistered reports whether git lists dir as a worktree of root.
