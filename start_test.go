@@ -353,6 +353,35 @@ func TestStartDraftLabel(t *testing.T) {
 	}
 }
 
+func TestStartStalePlan(t *testing.T) {
+	changed := time.Now().Add(-time.Hour)
+	for _, tt := range []struct {
+		name    string
+		started time.Time
+		want    string
+	}{
+		{"session older than the change", changed.Add(-time.Hour), "#14 changed after its plan was approved; run bot-sessions restart --mode plan 14\n"},
+		{"session newer than the change", changed.Add(time.Minute), "#14's plan session is still in progress\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			fakeStart(t, "windows")
+			setStages(t, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14, func(is *gh.Issue) { is.UpdatedAt = changed })})
+			writeApprovedDraft(t, dir, 14)
+			setTime(t, filepath.Join(dir, "plans", "14.approved"), changed.Add(-time.Minute))
+			addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, 14), Started: tt.started})
+			ran := recordCommands(t)
+			code, stdout, stderr := runStartCode("14")
+			if code != 0 || stdout != tt.want || stderr != "" {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, tt.want)
+			}
+			if len(*ran) != 0 {
+				t.Errorf("commands = %q, want none", *ran)
+			}
+		})
+	}
+}
+
 func TestStartDryRun(t *testing.T) {
 	newStartRepo(t)
 	fakeStart(t, "windows")
