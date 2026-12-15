@@ -278,6 +278,30 @@ func TestRestartInsideWorktree(t *testing.T) {
 	}
 }
 
+func TestRestartInsideWorktreeKeepsSessionAfterError(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	wt, _, _ := runningSession(t, dir, 14, "build", "feat/x")
+	runningSession(t, dir, 16, "build", "feat/y")
+	t.Chdir(wt)
+	code, _, stderr := runRestartCode("--reason", "x", "14", "15", "16")
+	want := "bot-sessions restart: #15 has no recorded session; run bot-sessions start 15\n#14's session stays open, so these errors stay readable; run the command again for #14\n"
+	if code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if got := len(*argvs); got != 1 || !slices.Contains((*argvs)[0], "16") {
+		t.Errorf("tabs = %q, want only #16's", *argvs)
+	}
+	sessions, err := sessionsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompts, _ := filepath.Glob(filepath.Join(sessions, draftsFolder, "restart-14-*"))
+	if len(prompts) != 0 {
+		t.Errorf("prompt files = %q, want #14's removed", prompts)
+	}
+}
+
 func TestRestartRefusesStartingSession(t *testing.T) {
 	dir := newStartRepo(t)
 	argvs := fakeReview(t, nil, nil, nil)

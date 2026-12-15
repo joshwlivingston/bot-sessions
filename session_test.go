@@ -181,6 +181,26 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 	}
 }
 
+func TestSessionReplaceDropsStoppedSession(t *testing.T) {
+	wt := startedSession(t)
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	copied := filepath.Join(t.TempDir(), "records.json")
+	t.Chdir(wt)
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
+	var stdout, stderr strings.Builder
+	argv := []string{"session", "--issue", "14", "--mode", "build", "--replace", "--", os.Args[0], copied}
+	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	var during []sessionRecord
+	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
+		t.Fatal(err)
+	}
+	if len(during) != 1 || during[0].WrapperPID != os.Getpid() || during[0].Mode != "build" {
+		t.Errorf("records while Claude Code ran = %+v, want only the new build session", during)
+	}
+}
+
 func TestSessionFresh(t *testing.T) {
 	wt := startedSession(t)
 	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))

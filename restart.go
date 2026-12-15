@@ -107,12 +107,6 @@ func restart(issues []int, mode, reason string, fresh bool, stdout io.Writer) er
 		}
 	}
 	repo := filepath.Base(root)
-	// The new tab ends the session that restart runs in, so that tab opens
-	// last, after every other tab.
-	if i := slices.IndexFunc(targets, runsIn); i >= 0 {
-		own := targets[i]
-		targets = append(slices.Delete(targets, i, i+1), own)
-	}
 	var sessions []session
 	for _, r := range targets {
 		m := mode
@@ -146,14 +140,32 @@ func restart(issues []int, mode, reason string, fresh bool, stdout io.Writer) er
 		}
 		sessions = append(sessions, s)
 	}
-	if len(sessions) > 0 {
-		self, err := selfPath()
-		if err == nil {
-			err = launch(root, self, "", sessions, stdout)
-		}
-		errs = append(errs, err)
+	if len(sessions) == 0 {
+		return errors.Join(errs...)
 	}
-	return errors.Join(errs...)
+	// The new tab of the session that restart runs in ends restart, so
+	// that tab opens last. It stays closed after an error, which then stays
+	// readable in the session.
+	var own []session
+	if i := slices.IndexFunc(sessions, func(s session) bool { return runsIn(s.dir) }); i >= 0 {
+		own = sessions[i : i+1]
+		sessions = slices.Delete(slices.Clone(sessions), i, i+1)
+	}
+	self, err := selfPath()
+	if err == nil && len(sessions) > 0 {
+		err = launch(root, self, "", sessions, stdout)
+	}
+	errs = append(errs, err)
+	if len(own) == 0 {
+		return errors.Join(errs...)
+	}
+	if err := errors.Join(errs...); err != nil {
+		if own[0].promptFile != "" {
+			os.Remove(own[0].promptFile)
+		}
+		return fmt.Errorf("%w\n#%d's session stays open, so these errors stay readable; run the command again for #%d", err, own[0].issue, own[0].issue)
+	}
+	return launch(root, self, "", own, stdout)
 }
 
 // writeRestartPrompt writes prompt to a new file in the drafts folder, which
@@ -183,13 +195,13 @@ func writeRestartPrompt(n int, prompt string) (string, error) {
 	return f.Name(), nil
 }
 
-// runsIn reports whether restart runs inside r's worktree.
-func runsIn(r sessionRecord) bool {
+// runsIn reports whether restart runs inside worktree.
+func runsIn(worktree string) bool {
 	wd := callerDir
 	if wd == "" {
 		wd, _ = os.Getwd()
 	}
-	return wd != "" && within(r.Worktree, wd)
+	return wd != "" && within(worktree, wd)
 }
 
 // checkRestartable refuses a session whose worktree is gone or isn't one
