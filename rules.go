@@ -23,8 +23,8 @@ var ruleTopicFiles embed.FS
 // ruleTopics lists the topics of the shared rules in the order sessions
 // receive them. Each topic is one file under rules/ and one SessionStart
 // hook, because Claude Code shows a hook's output over 10,000 characters
-// only as a preview. The order lives here, so a topic file's size has no
-// bearing on the other files.
+// only as a preview. This list sets the order, so a topic file's size has
+// no bearing on the other files.
 var ruleTopics = []string{
 	"shared-rules",
 	"writing-style",

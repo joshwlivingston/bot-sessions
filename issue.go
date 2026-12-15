@@ -191,7 +191,7 @@ func newIssueCreateCmd() *cobra.Command {
 		Short:       "file an issue with its labels, blockers and parent",
 		Annotations: toolsAnnotation("gh"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Guard runs the same checks, so the prompt shows what the
+			// Guard also runs Validate, so the prompt shows what the
 			// command files.
 			if err := issueflags.Validate(&req, args); err != nil {
 				return err

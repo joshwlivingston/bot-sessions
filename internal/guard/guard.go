@@ -22,7 +22,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// goos is runtime.GOOS. Tests replace it to stand in for Windows.
+// goos is runtime.GOOS. Tests replace it to act as Windows.
 var goos = runtime.GOOS
 
 // ModeEnv names the environment variable that holds the session's mode:
@@ -61,7 +61,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 // guardDeny writes a deny as the hook's output. A skill's shell command is
-// blocked with the same reason.
+// blocked, and reason goes to stderr.
 func guardDeny(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
 	if in.FromSkill() {
 		fmt.Fprintln(stderr, "bot-sessions guard blocked this command. "+reason)
@@ -604,7 +604,7 @@ var cygpath = func(path string) (string, error) {
 
 // resolvePath joins a relative path to dir. On Windows, a Bash path such as
 // /c/Users or /tmp is converted to a Windows path when posix is set. ok is
-// false when such a path can't be converted.
+// false when a Bash path can't be converted.
 func resolvePath(dir, path string, posix bool) (string, bool) {
 	if goos == "windows" && posix && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") {
 		if m := gitBashDrive.FindStringSubmatch(path); m != nil {
@@ -700,7 +700,7 @@ func repoFlag(args []string) (repo string, n int) {
 }
 
 // mayTakeValue reports whether the flag word may take the next word as its
-// value, by the same guess that positionals makes.
+// value. positionals uses it to skip flag values.
 func mayTakeValue(word string, boolFlags []string) bool {
 	return strings.HasPrefix(word, "-") && !strings.Contains(word, "=") && !slices.Contains(boolFlags, word) &&
 		(strings.HasPrefix(word, "--") || len(word) == 2)
@@ -856,7 +856,7 @@ func isReadOnly(args []string, expands []bool) bool {
 // GraphQL query that lacks a mutation. It accepts only the flags that it
 // lists, because gh reads an unknown flag, such as -if, in ways that guard
 // can't follow. An argument that the shell may expand could add a field or
-// a flag, so any such argument fails the check.
+// a flag, so an argument that the shell may expand fails the check.
 func isGraphqlQuery(args []string, expands []bool) bool {
 	if slices.Contains(expands, true) {
 		return false

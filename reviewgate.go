@@ -107,7 +107,7 @@ func gateReason(jobs []roborev.Job, skipped map[int]bool) string {
 }
 
 // reviewedLater reports whether a job with a higher id than failed is done
-// on the same git_ref. An empty git_ref names no commit to match.
+// on failed's git_ref. An empty git_ref names no commit to match.
 func reviewedLater(jobs []roborev.Job, failed roborev.Job) bool {
 	if failed.GitRef == "" {
 		return false

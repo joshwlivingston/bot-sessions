@@ -78,7 +78,8 @@ func closeSession(root string, rec sessionRecord, kill bool, confirm func(string
 		}
 	}
 	// A review's processes work in the worktree until it finishes. Without
-	// such a program, the unsaved-work question comes before any wait.
+	// another process in the worktree, the unsaved-work question comes
+	// before any wait.
 	if exists && len(otherProcesses(rec)) > 0 {
 		if err := awaitReviews(root, rec.Worktree, stdout); err != nil {
 			release(rec.Worktree)
@@ -237,7 +238,7 @@ type process struct {
 
 // checkUnused releases the claim on rec and returns an error that names the
 // programs that work in its worktree, other than the session's own. On
-// Windows, git worktree remove deletes the files of a worktree that such a
+// Windows, git worktree remove deletes the files of a worktree that another
 // program works in, and then fails to delete the folder.
 func checkUnused(rec sessionRecord) error {
 	others := otherProcesses(rec)

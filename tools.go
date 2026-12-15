@@ -32,7 +32,7 @@ type tool struct {
 	// any version passes.
 	minVersion string
 	// update maps an operating system to the command or page that updates
-	// the tool, in the same form as fix.
+	// the tool, in fix's form.
 	update map[string]string
 	// system limits the tool to one operating system, or to every other
 	// operating system when it starts with !.
@@ -290,7 +290,7 @@ func ghStatus() (string, problem) {
 // repository there is nothing to review, and the command reports that
 // itself.
 func roborevStatus() (string, problem) {
-	// The git line already gives the fix.
+	// The git line already names the fix.
 	if _, err := lookPath("git"); err != nil {
 		return "repository not checked because git is not installed", problem{}
 	}

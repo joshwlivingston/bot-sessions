@@ -143,8 +143,8 @@ func reviewBranch(stdout io.Writer) error {
 }
 
 // reviewIssues are the issues in the upstream repository that the branch's
-// open pull request closes. Without such a pull request, the issue is the
-// one whose recorded session works in worktree.
+// open pull request closes. When the branch lacks an open pull request,
+// the issue is the one whose recorded session works in worktree.
 func reviewIssues(root, remote, branch, worktree string) ([]int, error) {
 	prs, err := listBranchPRs(root, remote, branch)
 	if err != nil {

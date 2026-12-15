@@ -891,8 +891,8 @@ func filtered(items []*item, f statusFilter) []*item {
 
 // chainNumbers lists the numbers and every open issue they wait on, at every
 // level: each issue in a blocker note and each open sub-issue of a parent.
-// A blocker in another repository stays out, because its blockers are
-// unknown here.
+// A blocker in another repository stays out, because status reads
+// blockers only from this repository.
 func chainNumbers(numbers []int, byNum map[int]*item) []int {
 	seen := map[int]bool{}
 	var chain []int

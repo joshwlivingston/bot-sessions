@@ -53,8 +53,8 @@ func ProjectsDir() string {
 	return filepath.Join(home, ".claude", "projects")
 }
 
-// ProjectSlug is the name Claude Code gives the transcript folder of a
-// working directory. Every character except an ASCII letter or digit
+// ProjectSlug is the name that Claude Code uses for a working directory's
+// transcript folder. Every character except an ASCII letter or digit
 // becomes a dash.
 func ProjectSlug(dir string) string {
 	return strings.Map(func(r rune) rune {

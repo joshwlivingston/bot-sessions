@@ -715,7 +715,8 @@ func ignoreFolder(root, folder string) (string, error) {
 		err = cerr
 	}
 	if err != nil {
-		// A partial file would pass for the user's own on the next start.
+		// A partial file would pass for the maintainer's own on the next
+		// start.
 		os.Remove(abs)
 		return "", err
 	}

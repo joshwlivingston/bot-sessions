@@ -608,7 +608,7 @@ func (p *shellParser) backtick() (string, error) {
 	}
 }
 
-// psEscape is the character that a PowerShell backtick escape stands for.
+// psEscape returns the character that a PowerShell backtick escape means.
 func psEscape(r rune) rune {
 	switch r {
 	case '0':
