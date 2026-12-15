@@ -197,6 +197,20 @@ func TestSessionRemovesMarkedCloneWithEndedSession(t *testing.T) {
 	}
 }
 
+func TestSessionKeepsMarkedCloneWithStoppedSession(t *testing.T) {
+	wt, root := markedSession(t, true)
+	// closeSession keeps the record of a worktree with unsaved work, and
+	// its wrapper has exited.
+	addRecord(t, sessionRecord{Issue: 15, Mode: "build", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), WrapperPID: 1 << 30, Started: time.Now().Add(-time.Hour)})
+	code, _, stderr := runSessionCode(t, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Errorf("the marked clone was removed while a stopped session's record remains: %v", err)
+	}
+}
+
 func TestSessionRemovesMarkedCloneAfterHandOff(t *testing.T) {
 	wt, root := markedSession(t, true)
 	oldSelf, oldInterrupt := selfPath, interrupt
