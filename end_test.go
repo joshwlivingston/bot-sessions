@@ -53,8 +53,6 @@ func TestEnd(t *testing.T) {
 	}
 }
 
-// startPlans starts plan sessions for 12, 14 and 16, with a running wrapper
-// for each.
 func TestEndHandsOffInsideReviewSession(t *testing.T) {
 	newStartRepo(t)
 	fakeStart(t, "windows")
@@ -92,6 +90,8 @@ func TestEndHandsOffInsideReviewSession(t *testing.T) {
 	}
 }
 
+// startPlans starts plan sessions for 12, 14 and 16, with a running wrapper
+// for each.
 func startPlans(t *testing.T) map[int]int {
 	t.Helper()
 	newStartRepo(t)
