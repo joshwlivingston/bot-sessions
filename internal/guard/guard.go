@@ -110,7 +110,10 @@ var psArgumentPassing = func(exe string) (string, error) {
 	// A profile that hangs would stall every prompt.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, exe, "-NonInteractive", "-Command", "$PSNativeCommandArgumentPassing").Output()
+	cmd := exec.CommandContext(ctx, exe, "-NonInteractive", "-Command", "$PSNativeCommandArgumentPassing")
+	// A process that the profile starts may keep the output pipe open.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	return string(out), err
 }
 
