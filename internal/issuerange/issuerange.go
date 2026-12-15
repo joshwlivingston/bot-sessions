@@ -5,52 +5,32 @@ package issuerange
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 )
 
-// Expand reads arg as a range. An arg without a colon has isRange false.
-func Expand(arg string) (numbers []int, isRange bool, err error) {
+// Range is the issue numbers from First to Last, both included. A range
+// keeps only its ends, because the issues inside it come from GitHub.
+type Range struct{ First, Last int }
+
+// Contains reports whether n lies from r.First to r.Last.
+func (r Range) Contains(n int) bool {
+	return r.First <= n && n <= r.Last
+}
+
+// Parse reads arg as a range. An arg without a colon has isRange false.
+func Parse(arg string) (r Range, isRange bool, err error) {
 	first, last, found := strings.Cut(arg, ":")
 	if !found {
-		return nil, false, nil
+		return Range{}, false, nil
 	}
 	lo, loErr := strconv.Atoi(first)
 	hi, hiErr := strconv.Atoi(last)
 	if loErr != nil || hiErr != nil || lo < 1 || hi < 1 {
-		return nil, true, fmt.Errorf("%q is not a range FIRST:LAST of two positive issue numbers", arg)
+		return Range{}, true, fmt.Errorf("%q is not a range FIRST:LAST of two positive issue numbers", arg)
 	}
 	if lo > hi {
-		return nil, true, fmt.Errorf("%q is a range whose FIRST is greater than its LAST", arg)
+		return Range{}, true, fmt.Errorf("%q is a range whose FIRST is greater than its LAST", arg)
 	}
-	for n := lo; n <= hi; n++ {
-		numbers = append(numbers, n)
-	}
-	return numbers, true, nil
-}
-
-// Args is args with each range replaced by its numbers, and each repeated
-// word dropped. Every other word, such as a draft label, stays as it is.
-func Args(args []string) ([]string, error) {
-	var out []string
-	add := func(word string) {
-		if !slices.Contains(out, word) {
-			out = append(out, word)
-		}
-	}
-	for _, a := range args {
-		numbers, isRange, err := Expand(a)
-		if err != nil {
-			return nil, err
-		}
-		if !isRange {
-			add(a)
-			continue
-		}
-		for _, n := range numbers {
-			add(strconv.Itoa(n))
-		}
-	}
-	return out, nil
+	return Range{lo, hi}, true, nil
 }
