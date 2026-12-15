@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
@@ -360,8 +361,13 @@ func TestStartSavesApprovedDraft(t *testing.T) {
 	if code, _, stderr := runApproveCode("14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if code, _, stderr := runStartCode("14"); code != 0 {
+	setStages(t, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	code, stdout, stderr := runStartCode("14")
+	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !strings.HasPrefix(stdout, "bot-sessions build 14\n") {
+		t.Errorf("stdout = %q, want the build command first", stdout)
 	}
 	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)

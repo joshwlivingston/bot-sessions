@@ -27,19 +27,19 @@ func newRestartCmd() *cobra.Command {
 			return runRestart(mode, reason, fresh, args, stdout, stderr)
 		}),
 	}
-	cmd.Flags().StringVarP(&mode, "mode", "m", "", "open every new session in this mode instead: plan or build")
+	cmd.Flags().StringVarP(&mode, "mode", "m", "", "open every new session in this mode instead: plan, build or review")
 	cmd.Flags().BoolVar(&fresh, "fresh", false, "with --mode plan, start over: delete the issue's plan files, and recreate each worktree from the default branch, which discards its uncommitted files")
 	cmd.Flags().StringVar(&reason, "reason", "", "add this reason for going back to each new session's first prompt")
 	return cmd
 }
 
-const restartSynopsis = "bot-sessions restart [--mode plan|build] [--fresh] [--reason TEXT] N..."
+const restartSynopsis = "bot-sessions restart [--mode plan|build|review] [--fresh] [--reason TEXT] N..."
 
 const restartUsage = "usage: " + restartSynopsis + "\n" + numbersHelp
 
 func runRestart(mode, reason string, fresh bool, args []string, stdout, stderr io.Writer) int {
-	if mode != "" && mode != "plan" && mode != "build" {
-		fmt.Fprintf(stderr, "bot-sessions restart: --mode is %q; use plan or build\n", mode)
+	if mode != "" && mode != "plan" && mode != "build" && mode != "review" {
+		fmt.Fprintf(stderr, "bot-sessions restart: --mode is %q; use plan, build or review\n", mode)
 		return 2
 	}
 	// A build session needs the plan file that --fresh deletes.
@@ -120,6 +120,17 @@ func restart(issues []int, mode, reason string, fresh bool, earlier error, stdou
 		}
 		if m == "build" {
 			if err := saveApproved(root, r.Issue, stdout); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		// A review checks the branch, which a detached worktree lacks.
+		if m == "review" {
+			branch, err := hasBranch(r.Worktree)
+			if err == nil && !branch {
+				err = fmt.Errorf("#%d has no branch: %s is detached", r.Issue, r.Worktree)
+			}
+			if err != nil {
 				errs = append(errs, err)
 				continue
 			}

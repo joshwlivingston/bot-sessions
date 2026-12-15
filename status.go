@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -521,8 +519,8 @@ func status(ctx context.Context) ([]*item, error) {
 }
 
 // loadRepo reads the open issues and pull requests of the remote's
-// repository.
-func loadRepo(ctx context.Context, root, remote string) (gh.Repo, error) {
+// repository. Tests replace it.
+var loadRepo = func(ctx context.Context, root, remote string) (gh.Repo, error) {
 	host, repo, err := ghRepo(root, remote)
 	if err != nil {
 		return gh.Repo{}, err

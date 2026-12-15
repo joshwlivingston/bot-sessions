@@ -111,8 +111,8 @@ func TestRestartMode(t *testing.T) {
 	if code, _, stderr := runApproveCode("14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if code, stdout, stderr := runRestartCode("--mode", "review", "14"); code != 2 || stdout != "" || stderr != "bot-sessions restart: --mode is \"review\"; use plan or build\n" {
-		t.Errorf("--mode review: exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	if code, stdout, stderr := runRestartCode("--mode", "ship", "14"); code != 2 || stdout != "" || stderr != "bot-sessions restart: --mode is \"ship\"; use plan, build or review\n" {
+		t.Errorf("--mode ship: exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	code, _, stderr := runRestartCode("--mode", "build", "14")
 	if code != 0 {
@@ -351,5 +351,32 @@ func TestRestartRefusesMissingWorktree(t *testing.T) {
 	}
 	if _, err := os.Stat(wt); err == nil {
 		t.Error("restart created the worktree")
+	}
+}
+
+func TestRestartModeReview(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	runningSession(t, dir, 14, "build", "feat/x")
+	if code, _, stderr := runRestartCode("--mode", "review", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode review --replace review 14"}; !slices.Equal(got, want) {
+		t.Errorf("tabs = %q, want %q", got, want)
+	}
+}
+
+func TestRestartModeReviewRefusesDetachedWorktree(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	wt := worktreeOf(t, 14)
+	mustGit(t, dir, "worktree", "add", "-q", "--detach", wt)
+	addRecord(t, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now().Add(-time.Hour)})
+	code, stdout, stderr := runRestartCode("--mode", "review", "14")
+	if want := "bot-sessions restart: #14 has no branch: " + wt + " is detached\n"; code != 1 || stdout != "" || stderr != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
 	}
 }

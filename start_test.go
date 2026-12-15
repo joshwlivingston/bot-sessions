@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -140,79 +142,6 @@ func newStartRepo(t *testing.T) string {
 	return dir
 }
 
-func TestStartFlagAfterNumbers(t *testing.T) {
-	sessions := func(args ...string) string {
-		t.Helper()
-		dir := newStartRepo(t)
-		argvs := fakeStart(t, "windows")
-		if code, _, stderr := runStartCode(args...); code != 0 {
-			t.Fatalf("%v: exit code = %d, stderr:\n%s", args, code, stderr)
-		}
-		// Each run has its own repository, and the tab names it.
-		return strings.ReplaceAll(formatArgvs(t, *argvs), filepath.Base(dir)+"/", "")
-	}
-	before := sessions("--mode", "plan", "118")
-	if after := sessions("118", "--mode", "plan"); after != before {
-		t.Errorf("start 118 --mode plan opens:\n%s\nwant the same as start --mode plan 118:\n%s", after, before)
-	}
-}
-
-func TestStartModeOverrides(t *testing.T) {
-	for _, mode := range []string{"plan", "build"} {
-		t.Run(mode, func(t *testing.T) {
-			newStartRepo(t)
-			argvs := fakeStart(t, "windows")
-			if code, _, stderr := runStartCode("--mode", mode, "12", "14"); code != 0 {
-				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
-			}
-			for _, argv := range *argvs {
-				if !strings.HasPrefix(argv[len(argv)-1], mode+" ") {
-					t.Errorf("prompt = %q, want %s N", argv[len(argv)-1], mode)
-				}
-				if !strings.HasSuffix(argv[5], " ("+mode+")") {
-					t.Errorf("title = %q, want mode %s", argv[5], mode)
-				}
-			}
-			if len(*argvs) != 2 {
-				t.Errorf("started %d sessions, want 2", len(*argvs))
-			}
-		})
-	}
-}
-
-func TestStartRejectsArguments(t *testing.T) {
-	const usage = "usage: bot-sessions start [--mode plan|build] [--yes] (--all | N...)\n" + numbersHelp + "\n"
-	tests := []struct {
-		name string
-		args []string
-		want string
-	}{
-		{"no numbers", nil, "bot-sessions start: name at least one issue or pull request number, or use --all\n" + usage},
-		{"--all with numbers", []string{"--all", "12"}, "bot-sessions start: --all can't be used with numbers\n" + usage},
-		{"--yes without --all", []string{"--yes", "12"}, "bot-sessions start: --yes needs --all\n" + usage},
-		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is not an issue or pull request number\n"},
-		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is not an issue or pull request number\n"},
-		{"unknown mode", []string{"--mode", "unknown", "12"}, "bot-sessions start: --mode is \"unknown\"; use plan or build\n"},
-		{"execute mode", []string{"--mode", "execute", "12"}, "bot-sessions start: --mode is \"execute\"; use plan or build\n"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			newStartRepo(t)
-			argvs := fakeStart(t, "windows")
-			code, stdout, stderr := runStartCode(tt.args...)
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2", code)
-			}
-			if stderr != tt.want {
-				t.Errorf("stderr = %q, want %q", stderr, tt.want)
-			}
-			if stdout != "" || len(*argvs) != 0 {
-				t.Errorf("stdout = %q, commands = %q, want neither", stdout, *argvs)
-			}
-		})
-	}
-}
-
 func TestStartMissingSetup(t *testing.T) {
 	t.Run("no wt", func(t *testing.T) {
 		newStartRepo(t)
@@ -233,53 +162,258 @@ func TestStartMissingSetup(t *testing.T) {
 	})
 }
 
-func TestStartSkipsRepeatedIssues(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeStart(t, "windows")
-	if code, _, stderr := runStartCode("12", "14", "12"); code != 0 {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
-	}
-	var prompts []string
-	for _, argv := range *argvs {
-		prompts = append(prompts, argv[len(argv)-1])
-	}
-	if got, want := strings.Join(prompts, ", "), "build 12, plan 14"; got != want {
-		t.Errorf("prompts = %q, want %q", got, want)
-	}
-}
-
-func TestStartStalePlan(t *testing.T) {
+func TestStartRejectsArguments(t *testing.T) {
+	const usage = "usage: " + startSynopsis + "\n"
 	tests := []struct {
-		name      string
-		mode      []string
-		changed   time.Duration
-		want      string
-		wantCalls string
+		name string
+		args []string
+		want string
 	}{
-		{"issue changed after the plan", nil, time.Hour, "plan 12", "[[12]]"},
-		{"issue changed before the plan", nil, -time.Hour, "build 12", "[[12]]"},
-		{"mode build on a stale plan", []string{"--mode", "build"}, time.Hour, "build 12", "[]"},
-		{"mode plan on a current plan", []string{"--mode", "plan"}, -time.Hour, "plan 12", "[]"},
+		{"no numbers", nil, "bot-sessions start: name at least one issue number or draft label, or use --all\n" + usage},
+		{"--all with numbers", []string{"--all", "12"}, "bot-sessions start: --all can't be used with numbers\n" + usage},
+		{"--all with --mode", []string{"--all", "--mode", "plan"}, "bot-sessions start: --all can't be used with --mode\n" + usage},
+		{"--yes without --all", []string{"--yes", "12"}, "bot-sessions start: --yes needs --all\n" + usage},
+		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is neither an issue number nor a draft label such as draft-1\n" + usage},
+		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is neither an issue number nor a draft label such as draft-1\n" + usage},
+		{"unknown mode", []string{"--mode", "ship", "12"}, "bot-sessions start: --mode is \"ship\"; use plan, build, review, merge or end\n" + usage},
+		{"mode with a draft label", []string{"--mode", "plan", "draft-1"}, "bot-sessions start: --mode can't be used with a draft label\n" + usage},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			newStartRepo(t)
 			argvs := fakeStart(t, "windows")
-			calls := setChanged(t, time.Now().Add(tt.changed), nil)
-			if code, _, stderr := runStartCode(append(tt.mode, "12")...); code != 0 {
-				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			code, stdout, stderr := runStartCode(tt.args...)
+			if code != 2 {
+				t.Fatalf("exit code = %d, want 2", code)
 			}
-			if got, want := prompts(*argvs), tt.want; got != want {
-				t.Errorf("prompts = %q, want %q", got, want)
+			if stderr != tt.want {
+				t.Errorf("stderr = %q, want %q", stderr, tt.want)
 			}
-			mode := strings.Fields(tt.want)[0]
-			if title := (*argvs)[0][5]; !strings.HasSuffix(title, " ("+mode+")") {
-				t.Errorf("title = %q, want mode %s", title, mode)
-			}
-			if got := fmt.Sprint(*calls); got != tt.wantCalls {
-				t.Errorf("fetchChanged calls = %s, want %s", got, tt.wantCalls)
+			if stdout != "" || len(*argvs) != 0 {
+				t.Errorf("stdout = %q, commands = %q, want neither", stdout, *argvs)
 			}
 		})
+	}
+}
+
+func TestNextStep(t *testing.T) {
+	plan := sessionRecord{Issue: 12, Mode: "plan"}
+	build := sessionRecord{Issue: 12, Mode: "build"}
+	readyBuild := sessionRecord{Issue: 12, Mode: "build", Ready: true}
+	review := sessionRecord{Issue: 12, Mode: "review"}
+	tests := []struct {
+		name string
+		f    stageFacts
+		want step
+	}{
+		{"closed with a session", stageFacts{records: []sessionRecord{review}}, step{args: []string{"end", "12"}}},
+		{"closed", stageFacts{}, step{note: "#12 is done"}},
+		{"review passed", stageFacts{open: true, openPRs: []int{30}, reviewPassed: true, records: []sessionRecord{review}}, step{args: []string{"merge", "12"}}},
+		{"review not passed", stageFacts{open: true, openPRs: []int{30}}, step{args: []string{"review", "12"}}},
+		{"two pull requests", stageFacts{open: true, openPRs: []int{30, 31}, reviewPassed: true}, step{args: []string{"review", "12"}}},
+		{"ready build session", stageFacts{open: true, records: []sessionRecord{readyBuild}}, step{args: []string{"review", "12"}}},
+		{"working review session", stageFacts{open: true, openPRs: []int{30}, records: []sessionRecord{review}}, step{note: "#12's review session is still in progress"}},
+		{"plan approved", stageFacts{open: true, records: []sessionRecord{plan}, planReady: true}, step{args: []string{"build", "12"}}},
+		{"plan unapproved", stageFacts{open: true, records: []sessionRecord{plan}}, step{note: "#12's plan session is still in progress"}},
+		{"working build session", stageFacts{open: true, records: []sessionRecord{build}}, step{note: "#12's build session is still in progress"}},
+		{"blocked", stageFacts{open: true, blockers: []string{"#5", "o/x#3"}}, step{note: "#12 is blocked by #5, o/x#3"}},
+		{"parent", stageFacts{open: true, subs: []int{8, 9}}, step{note: "#12 has open sub-issues: #8, #9"}},
+		{"ready to plan", stageFacts{open: true}, step{args: []string{"plan", "12"}}},
+	}
+	for _, tt := range tests {
+		if got := nextStep(12, tt.f); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: nextStep = %+v, want %+v", tt.name, got, tt.want)
+		}
+	}
+}
+
+var (
+	openIssue   = gh.MergeTarget{State: "OPEN"}
+	closedIssue = gh.MergeTarget{State: "CLOSED"}
+)
+
+// setStages makes GitHub report targets for the numbers, issues as the
+// open issues of o/r, and each pull request in passed as one whose branch
+// review passed.
+func setStages(t *testing.T, targets map[int]gh.MergeTarget, issues []gh.Issue, passed ...int) {
+	t.Helper()
+	stubGhRepo(t)
+	oldFetch, oldLoad, oldPassed := fetchMergeTargets, loadRepo, branchReviewPassed
+	t.Cleanup(func() { fetchMergeTargets, loadRepo, branchReviewPassed = oldFetch, oldLoad, oldPassed })
+	fetchMergeTargets = func(string, string, []int) (map[int]gh.MergeTarget, error) { return targets, nil }
+	loadRepo = func(context.Context, string, string) (gh.Repo, error) {
+		return gh.Repo{Name: "o/r", Issues: issues}, nil
+	}
+	branchReviewPassed = func(_, _ string, pr int) bool { return slices.Contains(passed, pr) }
+}
+
+// recordCommands makes start record each command instead of running it.
+// A command whose words are in failing fails.
+func recordCommands(t *testing.T, failing ...string) *[]string {
+	t.Helper()
+	old := runCommand
+	t.Cleanup(func() { runCommand = old })
+	var ran []string
+	runCommand = func(args []string, _, _ io.Writer) error {
+		words := strings.Join(args, " ")
+		ran = append(ran, words)
+		if slices.Contains(failing, words) {
+			return errors.New("boom")
+		}
+		return nil
+	}
+	return &ran
+}
+
+func TestStartRunsEachIssuesNextStep(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	setStages(t, map[int]gh.MergeTarget{
+		12: openIssue,
+		14: closedIssue,
+		16: {State: "OPEN", OpenPRs: []int{30}},
+		18: openIssue,
+		20: closedIssue,
+	}, []gh.Issue{issue(12), issue(16), issue(18, blockedBy(ref(12, "OPEN")))}, 30)
+	addRecord(t, sessionRecord{Issue: 20, Mode: "review", Worktree: filepath.Join(dir, "wt-20")})
+	ran := recordCommands(t)
+	code, stdout, stderr := runStartCode("12", "14", "16", "18", "20", "12")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := "bot-sessions plan 12\n#14 is done\nbot-sessions merge 16\n#18 is blocked by #12\nbot-sessions end 20\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if want := []string{"plan 12", "merge 16", "end 20"}; !slices.Equal(*ran, want) {
+		t.Errorf("commands = %q, want %q", *ran, want)
+	}
+}
+
+func TestStartRejectsNumbersThatArentIssues(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	setStages(t, map[int]gh.MergeTarget{12: openIssue, 20: {IsPR: true, State: "OPEN"}}, []gh.Issue{issue(12)})
+	ran := recordCommands(t)
+	const pr, missing = "bot-sessions start: #20 isn't an issue in o/r\n", "bot-sessions start: #99 isn't an issue in o/r\n"
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"20"}, pr},
+		{[]string{"99"}, missing},
+		{[]string{"12", "20", "99"}, pr + missing},
+	} {
+		code, stdout, stderr := runStartCode(tt.args...)
+		if code != 1 || stdout != "" || stderr != tt.want {
+			t.Errorf("start %v: exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", tt.args, code, stdout, stderr, tt.want)
+		}
+	}
+	if len(*ran) != 0 {
+		t.Errorf("commands = %q, want none", *ran)
+	}
+	if code, stdout, _ := runStartCode("12"); code != 0 || stdout != "bot-sessions plan 12\n" {
+		t.Errorf("start 12: exit code = %d, stdout = %q, want 0 and the plan command", code, stdout)
+	}
+}
+
+func TestStartDraftLabel(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	ran := recordCommands(t)
+	draft := sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-1")}
+	addRecord(t, draft)
+	code, stdout, stderr := runStartCode("draft-1")
+	if want := "draft-1's draft session is still in progress\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("working: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if _, err := updateRecord(draft.Worktree, func(r *sessionRecord) { r.Ready, r.FiledIssues = true, []int{41, 42} }); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr = runStartCode("draft-1")
+	if want := "bot-sessions plan 41 42\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("ready: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if want := []string{"plan 41 42"}; !slices.Equal(*ran, want) {
+		t.Errorf("commands = %q, want %q", *ran, want)
+	}
+	code, stdout, stderr = runStartCode("draft-1", "draft-2")
+	if want := "bot-sessions start: draft-2 has no recorded draft session\n"; code != 1 || stdout != "" || stderr != want {
+		t.Errorf("missing: exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+	}
+	if len(*ran) != 1 {
+		t.Errorf("commands = %q, want only the first plan", *ran)
+	}
+}
+
+func TestStartDryRun(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	setStages(t, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
+	ran := recordCommands(t)
+	for _, flag := range []string{"--dry-run", "-n"} {
+		code, stdout, stderr := runStartCode(flag, "12")
+		if code != 0 || stdout != "bot-sessions review 12\n" || stderr != "" {
+			t.Errorf("%s: exit code = %d, stdout = %q, stderr = %q, want 0 and the review command", flag, code, stdout, stderr)
+		}
+	}
+	if len(*ran) != 0 {
+		t.Errorf("commands = %q, want none", *ran)
+	}
+}
+
+func TestStartContinuesAfterFailedCommand(t *testing.T) {
+	newStartRepo(t)
+	fakeStart(t, "windows")
+	setStages(t, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
+	ran := recordCommands(t, "plan 12")
+	code, stdout, stderr := runStartCode("12", "14")
+	if want := "bot-sessions plan: boom\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if want := "bot-sessions plan 12\nbot-sessions plan 14\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if want := []string{"plan 12", "plan 14"}; !slices.Equal(*ran, want) {
+		t.Errorf("commands = %q, want %q", *ran, want)
+	}
+}
+
+func TestStartMode(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	setStages(t, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
+	addRecord(t, sessionRecord{Issue: 12, Mode: "build", Worktree: filepath.Join(dir, "wt-12")})
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--mode", "merge", "12"}, "merge 12"},
+		{[]string{"--mode", "end", "12"}, "end 12"},
+		{[]string{"--mode", "review", "12"}, "restart --mode review 12"},
+		{[]string{"12", "--mode", "plan"}, "restart --mode plan 12"},
+		{[]string{"-m", "build", "14"}, "build 14"},
+	}
+	for _, tt := range tests {
+		ran := recordCommands(t)
+		code, stdout, stderr := runStartCode(tt.args...)
+		if code != 0 || stdout != "bot-sessions "+tt.want+"\n" || stderr != "" {
+			t.Errorf("start %v: exit code = %d, stdout = %q, stderr = %q, want 0 and bot-sessions %s", tt.args, code, stdout, stderr, tt.want)
+		}
+		if want := []string{tt.want}; !slices.Equal(*ran, want) {
+			t.Errorf("start %v: commands = %q, want %q", tt.args, *ran, want)
+		}
+	}
+}
+
+func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
+	dir := newStartRepo(t)
+	fakeStart(t, "windows")
+	setStages(t, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12)})
+	recordCommands(t)
+	code, stdout, stderr := runFrom(t, t.TempDir(), "-C", dir, "start", "12")
+	if want := "bot-sessions -C " + shellQuote(dir) + " plan 12\n"; code != 0 || stdout != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 }
 
@@ -445,18 +579,6 @@ func TestStartAllNothingReady(t *testing.T) {
 	}
 	if len(*argvs) != 0 {
 		t.Errorf("commands = %q, want none", *argvs)
-	}
-}
-
-func TestStartAllWithMode(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeStart(t, "windows")
-	setStartAllRepo(t)
-	if code, _, stderr := runStartCode("--mode", "plan", "--all"); code != 0 {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
-	}
-	if got, want := prompts(*argvs), "plan 12, plan 14, plan 17"; got != want {
-		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }
 

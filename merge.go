@@ -154,6 +154,13 @@ func checkBranchReviews(root, remote string, prs []int) (heads map[int]string, p
 	return heads, problems
 }
 
+// branchReviewPassed reports whether pull request pr's head has a branch
+// review that is done and closed. Tests replace it.
+var branchReviewPassed = func(root, remote string, pr int) bool {
+	_, problems := checkBranchReviews(root, remote, []int{pr})
+	return len(problems) == 0
+}
+
 // refs is each number as #N, joined with commas.
 func refs(numbers []int) string {
 	names := make([]string, len(numbers))

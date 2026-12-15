@@ -372,7 +372,7 @@ func TestDashCApproveThenContinue(t *testing.T) {
 	}
 }
 
-func TestStartApproveAgainHint(t *testing.T) {
+func TestContinueApproveAgainHint(t *testing.T) {
 	tests := []struct {
 		name string
 		dash bool
@@ -385,9 +385,13 @@ func TestStartApproveAgainHint(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newStartRepo(t)
 			argvs := fakeStart(t, "windows")
+			if code, _, stderr := runPlanCode("14"); code != 0 {
+				t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
+			}
+			*argvs = nil
 			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan, revised\n")
 			writeFile(t, filepath.Join(dir, "plans", "14.approved"), "0000000000000000000000000000000000000000\n")
-			from, args := dir, []string{"start", "14"}
+			from, args := dir, []string{"continue", "14"}
 			if tt.dash {
 				from, args = t.TempDir(), append([]string{"-C", dir}, args...)
 			}
@@ -398,8 +402,8 @@ func TestStartApproveAgainHint(t *testing.T) {
 			if want := strings.ReplaceAll(tt.want, "DIR", shellQuote(dir)); !strings.HasPrefix(stdout, want) {
 				t.Errorf("stdout = %q, want it to start with %q", stdout, want)
 			}
-			if got, want := prompts(*argvs), "plan 14"; got != want {
-				t.Errorf("prompts = %q, want %q", got, want)
+			if len(*argvs) != 0 {
+				t.Errorf("commands = %q, want none", *argvs)
 			}
 		})
 	}
@@ -669,6 +673,7 @@ func TestShortFlagForms(t *testing.T) {
 		"start --mode":              "m",
 		"start --all":               "a",
 		"start --yes":               "y",
+		"start --dry-run":           "n",
 		"approve --all":             "a",
 		"build --all":               "a",
 		"continue --all":            "a",

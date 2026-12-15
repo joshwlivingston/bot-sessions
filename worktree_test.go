@@ -163,31 +163,6 @@ func TestContinueClosesPlanSession(t *testing.T) {
 	}
 }
 
-func TestStartBuildModeClosesPlanSessionOfStalePlan(t *testing.T) {
-	dir := newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
-		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
-	}
-	wt := worktreeOf(t, 14)
-	planWrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, wt, planWrapper, time.Now())
-	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
-	setChanged(t, time.Now().Add(time.Hour), nil)
-
-	code, stdout, stderr := runStartCode("--mode", "build", "14")
-	if code != 0 {
-		t.Fatalf("build: exit code = %d, stderr:\n%s", code, stderr)
-	}
-	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (build): build 14\n"
-	if stdout != want {
-		t.Errorf("stdout = %q, want %q", stdout, want)
-	}
-	if runner.Alive(planWrapper, time.Time{}) {
-		t.Error("the plan session still runs")
-	}
-}
-
 func TestContinueKeepsPlanSessionOnFailure(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -323,33 +298,5 @@ func TestPlanWithoutOrigin(t *testing.T) {
 	}
 	if len(*argvs) != 0 {
 		t.Errorf("commands = %q, want none", *argvs)
-	}
-}
-
-func TestStartBuildFinishesUnregisteredPlanWorktree(t *testing.T) {
-	dir := newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
-		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
-	}
-	wt := worktreeOf(t, 14)
-	unregister(t, dir, wt)
-	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
-	writeFile(t, filepath.Join(dir, "notes.txt"), "draft\n")
-	setStdin(t, "")
-
-	code, stdout, stderr := runStartCode("14")
-	if code != 0 {
-		t.Fatalf("build: exit code = %d, stderr:\n%s", code, stderr)
-	}
-	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (build): build 14\n"
-	if stdout != want {
-		t.Errorf("stdout = %q, want %q", stdout, want)
-	}
-	if registered, err := worktreeRegistered(dir, wt); err != nil || !registered {
-		t.Errorf("the build worktree is registered = %v, %v, want true", registered, err)
-	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].Mode != "build" {
-		t.Errorf("records = %+v, %v, want one build session", records, err)
 	}
 }
