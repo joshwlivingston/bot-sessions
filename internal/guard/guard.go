@@ -1142,36 +1142,159 @@ var (
 // subscription keywords outside its comments and strings. A document whose
 // string never ends fails the check.
 func graphqlReadOnly(doc string) bool {
-	var code strings.Builder
-	for len(doc) > 0 {
-		var end int
-		switch {
-		case doc[0] == '#':
-			end = strings.IndexAny(doc, "\r\n")
-			if end < 0 {
-				end = len(doc)
-			}
-		case strings.HasPrefix(doc, `"""`):
-			end = blockStringEnd(doc)
-		case doc[0] == '"':
-			end = stringEnd(doc)
-		default:
-			code.WriteByte(doc[0])
-			doc = doc[1:]
-			continue
-		}
-		if end < 0 {
-			return false
-		}
-		code.WriteByte(' ')
-		doc = doc[end:]
+	tokens, ok := graphqlTokens(doc)
+	if !ok {
+		return false
 	}
-	for _, name := range graphqlName.FindAllString(code.String(), -1) {
-		if strings.EqualFold(name, "mutation") || strings.EqualFold(name, "subscription") {
+	for _, t := range tokens {
+		if t.kind == graphqlNameToken && (strings.EqualFold(t.text, "mutation") || strings.EqualFold(t.text, "subscription")) {
 			return false
 		}
 	}
 	return true
+}
+
+// graphqlToken is a name, a string with its quotes, or one other
+// character of a GraphQL document.
+type graphqlToken struct {
+	kind int
+	text string
+}
+
+const (
+	graphqlNameToken = iota + 1
+	graphqlStringToken
+	graphqlPunctToken
+)
+
+// graphqlTokens splits a GraphQL document into tokens, without its
+// comments, spaces and commas. A $ and the variable's name after it are two
+// tokens. ok is false when a string never ends.
+func graphqlTokens(doc string) (tokens []graphqlToken, ok bool) {
+	for len(doc) > 0 {
+		end, kind := 1, graphqlPunctToken
+		switch {
+		case doc[0] == '#':
+			end, kind = strings.IndexAny(doc, "\r\n"), 0
+			if end < 0 {
+				end = len(doc)
+			}
+		case strings.HasPrefix(doc, `"""`):
+			end, kind = blockStringEnd(doc), graphqlStringToken
+		case doc[0] == '"':
+			end, kind = stringEnd(doc), graphqlStringToken
+		case strings.IndexByte(" \t\r\n,", doc[0]) >= 0:
+			kind = 0
+		default:
+			if m := graphqlName.FindStringIndex(doc); m != nil {
+				end, kind = m[1], graphqlNameToken
+			}
+		}
+		if end < 0 {
+			return nil, false
+		}
+		if kind != 0 {
+			tokens = append(tokens, graphqlToken{kind: kind, text: doc[:end]})
+		}
+		doc = doc[end:]
+	}
+	return tokens, true
+}
+
+// graphqlTexts finds the free text in a GraphQL document: each string
+// argument whose name isTextName accepts, such as body: "...", labeled
+// query argument body. vars holds the variables that such an argument
+// takes, such as b in body: $b. ok is false when a string never ends or
+// can't be decoded.
+func graphqlTexts(doc string) (texts []draftText, vars []string, ok bool) {
+	tokens, ok := graphqlTokens(doc)
+	if !ok {
+		return nil, nil, false
+	}
+	for i := 0; i+2 < len(tokens); i++ {
+		name, colon, value := tokens[i], tokens[i+1], tokens[i+2]
+		if name.kind != graphqlNameToken || colon.text != ":" || !isTextName(name.text) {
+			continue
+		}
+		switch {
+		case value.kind == graphqlStringToken:
+			s, ok := graphqlString(value.text)
+			if !ok {
+				return nil, nil, false
+			}
+			texts = append(texts, draftText{label: "query argument " + name.text, text: s, known: true})
+		case value.text == "$" && i+3 < len(tokens) && tokens[i+3].kind == graphqlNameToken:
+			vars = append(vars, tokens[i+3].text)
+		}
+	}
+	return texts, vars, true
+}
+
+// graphqlString decodes a GraphQL string token with its quotes. A "..."
+// string uses JSON's escapes. A """...""" block string loses its common
+// indentation and its blank first and last lines, as the GraphQL spec says.
+func graphqlString(token string) (string, bool) {
+	if raw, ok := strings.CutPrefix(token, `"""`); ok {
+		raw = strings.ReplaceAll(strings.TrimSuffix(raw, `"""`), `\"""`, `"""`)
+		lines := strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(raw), "\n")
+		blank := func(l string) bool { return strings.TrimLeft(l, " \t") == "" }
+		indent := -1
+		for _, l := range lines[1:] {
+			if n := len(l) - len(strings.TrimLeft(l, " \t")); !blank(l) && (indent < 0 || n < indent) {
+				indent = n
+			}
+		}
+		for i := 1; i < len(lines) && indent > 0; i++ {
+			lines[i] = lines[i][min(indent, len(lines[i])):]
+		}
+		for len(lines) > 0 && blank(lines[0]) {
+			lines = lines[1:]
+		}
+		for len(lines) > 0 && blank(lines[len(lines)-1]) {
+			lines = lines[:len(lines)-1]
+		}
+		return strings.Join(lines, "\n"), true
+	}
+	var s string
+	return s, json.Unmarshal([]byte(token), &s) == nil
+}
+
+// graphqlQueryTexts finds the free text in a gh api graphql request's
+// queries: each query field, and the query key of the --input file when
+// input is known. A query that guard can't read or decode counts as one
+// text that guard can't read. vars holds the variables that a free-text
+// argument takes.
+func graphqlQueryTexts(fields []apiValue, input string, inputKnown bool) (texts []draftText, vars []string) {
+	var queries []apiValue
+	for _, f := range fields {
+		if f.key == "query" {
+			queries = append(queries, f)
+		}
+	}
+	var req map[string]any
+	if inputKnown && json.Unmarshal([]byte(input), &req) == nil {
+		if q, ok := req["query"]; ok {
+			s, isString := q.(string)
+			queries = append(queries, apiValue{key: "query", text: s, known: isString})
+		}
+	}
+	for _, q := range queries {
+		t, v, ok := graphqlTexts(q.text)
+		if !q.known || !ok {
+			texts = append(texts, draftText{label: "query"})
+			continue
+		}
+		texts = append(texts, t...)
+		vars = append(vars, v...)
+	}
+	return texts, vars
+}
+
+// apiValue is a gh api field's key and the text that gh sends for it.
+type apiValue struct {
+	key, text string
+	// known is false when guard can't read the text.
+	known bool
 }
 
 // blockStringEnd is the """ string's length at the start of doc, or -1
@@ -1204,7 +1327,7 @@ func stringEnd(doc string) int {
 	return -1
 }
 
-var graphqlName = regexp.MustCompile(`[_A-Za-z][_0-9A-Za-z]*`)
+var graphqlName = regexp.MustCompile(`^[_A-Za-z][_0-9A-Za-z]*`)
 
 // apiField is one -f, -F, --field or --raw-field value, or the --input
 // file. typed is set for -F and --field, which read @file values from a
@@ -1269,8 +1392,9 @@ func isTextName(key string) bool {
 // inputTexts finds the free text in a gh api --input file's text. known is
 // false when guard can't read the file, and then the file counts as one
 // text that guard can't read. A file that isn't JSON, such as a release
-// asset, lacks named fields, so it holds no free text.
-func inputTexts(text string, known bool) []draftText {
+// asset, lacks named fields, so it holds no free text. Each string in a
+// GraphQL variable that vars names is free text too.
+func inputTexts(text string, known bool, vars []string) []draftText {
 	if !known {
 		return []draftText{{label: "input"}}
 	}
@@ -1278,7 +1402,35 @@ func inputTexts(text string, known bool) []draftText {
 	if json.Unmarshal([]byte(text), &v) != nil {
 		return nil
 	}
-	return jsonTexts(v, "")
+	texts := jsonTexts(v, "")
+	if req, ok := v.(map[string]any); ok {
+		if variables, ok := req["variables"].(map[string]any); ok {
+			for _, name := range vars {
+				if value, ok := variables[name]; ok {
+					texts = append(texts, jsonStrings(value, "variables."+name)...)
+				}
+			}
+		}
+	}
+	return texts
+}
+
+// jsonStrings is each string in v, labeled with its path below input.
+func jsonStrings(v any, path string) []draftText {
+	var texts []draftText
+	switch v := v.(type) {
+	case string:
+		texts = append(texts, draftText{label: "input " + path, text: v, known: true})
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			texts = append(texts, jsonStrings(v[k], path+"."+k)...)
+		}
+	case []any:
+		for i, e := range v {
+			texts = append(texts, jsonStrings(e, fmt.Sprintf("%s[%d]", path, i))...)
+		}
+	}
+	return texts
 }
 
 // jsonTexts finds each string under a free-text key in v, labeled with its
@@ -1396,9 +1548,11 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 			method = "POST"
 		}
 		add("Method", strings.ToUpper(method))
-		add("Endpoint", positionals(args[1:], apiBoolFlags...)...)
+		endpoint := positionals(args[1:], apiBoolFlags...)
+		add("Endpoint", endpoint...)
 		// at is the index in c.words of args[1], where apiFlags counts from.
 		at := len(c.words) - len(args) + 1
+		var values []apiValue
 		for _, f := range fields {
 			k, v, _ := strings.Cut(f.value, "=")
 			known := !c.expands[at+f.word]
@@ -1409,14 +1563,25 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (t
 			} else {
 				add("Field "+k, v)
 			}
-			if isTextName(k) {
-				texts = append(texts, draftText{label: "field " + k, text: v, known: known})
-			}
+			values = append(values, apiValue{key: k, text: v, known: known})
 		}
+		inputText, inputKnown := "", false
 		if input.value != "" {
 			text, read := g.fileBody(c, input.value, dir)
 			addText("Input ("+input.value+")", text)
-			texts = append(texts, inputTexts(text, read && !c.expands[at+input.word])...)
+			inputText, inputKnown = text, read && !c.expands[at+input.word]
+		}
+		var vars []string
+		if len(endpoint) > 0 && endpoint[0] == "graphql" {
+			texts, vars = graphqlQueryTexts(values, inputText, inputKnown)
+		}
+		for _, v := range values {
+			if isTextName(v.key) || slices.Contains(vars, v.key) {
+				texts = append(texts, draftText{label: "field " + v.key, text: v.text, known: v.known})
+			}
+		}
+		if input.value != "" {
+			texts = append(texts, inputTexts(inputText, inputKnown, vars)...)
 		}
 	case sub == "label create" || sub == "label edit":
 		add("Name", positionals(rest, "--force", "-f")...)

@@ -238,23 +238,23 @@ func TestGuardDecisions(t *testing.T) {
 		{"graphql mutation in a string", "PreToolUse", "Bash", `gh api graphql -f query='{ search(query: "mutation", type: ISSUE, first: 1) { issueCount } } # subscription'`, "none"},
 		{"graphql mutation", "PreToolUse", "Bash", `gh api graphql -f query='mutation { addStar(input: {starrableId: "x"}) { clientMutationId } }'`, "ask"},
 		{"graphql subscription", "PreToolUse", "Bash", `gh api graphql -f query='subscription { x }'`, "ask"},
-		{"graphql shell variable", "PreToolUse", "Bash", `gh api graphql -f query="$Q"`, "ask"},
-		{"graphql variable in double quotes", "PreToolUse", "Bash", `gh api graphql -f query="query(\$a: String!) { x(a: $a) }"`, "ask"},
-		{"graphql PowerShell variable", "PreToolUse", "PowerShell", `gh api graphql -f "query=$q"`, "ask"},
+		{"graphql shell variable", "PreToolUse", "Bash", `gh api graphql -f query="$Q"`, "deny"},
+		{"graphql variable in double quotes", "PreToolUse", "Bash", `gh api graphql -f query="query(\$a: String!) { x(a: $a) }"`, "deny"},
+		{"graphql PowerShell variable", "PreToolUse", "PowerShell", `gh api graphql -f "query=$q"`, "deny"},
 		{"graphql brace expansion", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' {-F,'query=mutation { y }'}`, "ask"},
 		{"graphql unquoted variable", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -F owner=$O`, "ask"},
-		{"graphql query from an unquoted heredoc", "PreToolUse", "Bash", "gh api graphql -f query=\"$(cat <<EOF\n{ viewer { login } }\nEOF\n)\"", "ask"},
-		{"graphql query from a file", "PreToolUse", "Bash", `gh api graphql -F query=@q.graphql`, "ask"},
+		{"graphql query from an unquoted heredoc", "PreToolUse", "Bash", "gh api graphql -f query=\"$(cat <<EOF\n{ viewer { login } }\nEOF\n)\"", "deny"},
+		{"graphql query from a file", "PreToolUse", "Bash", `gh api graphql -F query=@q.graphql`, "deny"},
 		{"graphql input", "PreToolUse", "Bash", `gh api graphql --input q.json`, "ask"},
 		{"graphql two queries", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -f 'query={ y }'`, "ask"},
 		{"graphql without a query", "PreToolUse", "Bash", `gh api graphql -f owner=o`, "ask"},
 		{"graphql stop-parsing token", "PreToolUse", "PowerShell", `gh api graphql --% -f query=%Q%`, "ask"},
 		{"graphql combined short flags", "PreToolUse", "Bash", `gh api graphql -f 'query={ viewer { login } }' -if 'query=mutation { x }'`, "ask"},
 		{"graphql short flag with equals", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -f='query=mutation { x }'`, "ask"},
-		{"graphql typed short flag with equals", "PreToolUse", "Bash", `gh api graphql -F=query=@m.graphql`, "ask"},
+		{"graphql typed short flag with equals", "PreToolUse", "Bash", `gh api graphql -F=query=@m.graphql`, "deny"},
 		{"graphql unknown flag", "PreToolUse", "Bash", `gh api graphql -f 'query={ x }' -H 'Accept: x'`, "ask"},
 		{"graphql glued method", "PreToolUse", "Bash", `gh api graphql -XPOST --jq .data -fquery='{ x }'`, "none"},
-		{"graphql unterminated string", "PreToolUse", "Bash", `gh api graphql -f 'query={ x(a: "y) }'`, "ask"},
+		{"graphql unterminated string", "PreToolUse", "Bash", `gh api graphql -f 'query={ x(a: "y) }'`, "deny"},
 		{"bot-sessions issue create", "PreToolUse", "Bash", "bot-sessions issue create --title T --body-file b.md --blocked-by 84", "ask"},
 		{"bot-sessions issue create in PowerShell", "PreToolUse", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue create --title T --body-file b.md", "ask"},
 		{"bot-sessions issue create help", "PreToolUse", "Bash", "bot-sessions issue create --help", "none"},
@@ -993,6 +993,8 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "top.json"), `{"title":"Fix the guard","body":"Body text.","state":"open"}`)
 	writeFile(t, filepath.Join(dir, "review.json"), `{"event":"COMMENT","comments":[{"path":"a.go","body":"Body text."}]}`)
 	writeFile(t, filepath.Join(dir, "bad.json"), "Body text.")
+	writeFile(t, filepath.Join(dir, "gqlreview.json"), `{"query":"mutation($input: AddPullRequestReviewInput!) { addPullRequestReview(input: $input) { clientMutationId } }","variables":{"input":{"pullRequestId":"X","body":"Body text."}}}`)
+	writeFile(t, filepath.Join(dir, "gqlvars.json"), `{"query":"mutation($b: String!) { addComment(input: {subjectId: \"X\", body: $b}) { clientMutationId } }","variables":{"b":"Body text."}}`)
 	shown := chatTranscript(t, "Repository: o/r\nTitle: Fix the guard\n\n```markdown\nBody text.\n```\n\n```\nLine one.\n\nLine two.\n```")
 	unshownChat := chatTranscript(t, "I drafted the issue and will file it now.")
 	decide := func(t *testing.T, event, command, transcript string) (code int, stdout, stderr string) {
@@ -1029,6 +1031,14 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		`gh api repos/o/r/pulls/2/reviews -f event=COMMENT -f "comments[][path]=a.go" -f "comments[][body]=Body text."`,
 		`gh api -X PATCH repos/o/r/issues/1 --input top.json`,
 		`gh api repos/o/r/pulls/2/reviews --input review.json`,
+		`gh api graphql -f query='mutation { addComment(input: {subjectId: "X", body: "Body text."}) { clientMutationId } }'`,
+		`gh api graphql -f query='mutation { updateIssue(input: {id: "X", title: "Fix the guard"}) { clientMutationId } }'`,
+		`gh api graphql -f query='mutation($t: String!, $b: String!) { createPullRequest(input: {repositoryId: "X", baseRefName: "main", headRefName: "x", title: $t, body: $b}) { clientMutationId } }' -f t="Fix the guard" -f b="Body text."`,
+		`gh api graphql --input gqlreview.json`,
+		`gh api graphql --input gqlvars.json`,
+		`gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "X", commitHeadline: "Fix the guard", commitBody: "Body text."}) { clientMutationId } }'`,
+		`gh api graphql -f query='mutation { addComment(input: {subjectId: "X", body: "Line one.\n\nLine two."}) { clientMutationId } }'`,
+		"gh api graphql -f query='mutation { addComment(input: {subjectId: \"X\", body: \"\"\"\n      Line one.\n\n      Line two.\n    \"\"\"}) { clientMutationId } }'",
 	} {
 		t.Run(command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, unshownChat)
@@ -1068,6 +1078,8 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		{"Bash", `gh api repos/o/r/issues/1/comments -f "body=$B"`},
 		{"Bash", `gh api repos/o/r/issues/1/comments -F body=@nope.md`},
 		{"Bash", `gh api -X PATCH repos/o/r/issues/1 --input nope.json`},
+		{"Bash", `gh api graphql -f "query=$Q"`},
+		{"Bash", `gh api graphql -F query=@nope.graphql`},
 	} {
 		t.Run("unread "+tc.command, func(t *testing.T) {
 			chat := chatTranscript(t, "Fix the guard\n$B\n$(cat t.txt)\n$env:BODY\nBody text.")
@@ -1136,6 +1148,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		"gh issue develop 1 --repo o/r -b main",
 		"gh api -X PATCH repos/o/r/issues/1 -f state=closed",
 		"gh api repos/o/r/markdown/raw --input bad.json",
+		`gh api graphql -f query='mutation { closeIssue(input: {issueId: "X"}) { clientMutationId } }'`,
 	} {
 		t.Run("without text "+command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, "")
