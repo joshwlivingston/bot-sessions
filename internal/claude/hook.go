@@ -17,6 +17,8 @@ type ToolUse struct {
 	Cwd        string
 	// ToolInput is the tool's input as raw JSON.
 	ToolInput string
+	// TranscriptPath is the session's transcript file.
+	TranscriptPath string
 }
 
 // FromSkill reports whether a skill's shell command started the hook. A
@@ -38,12 +40,13 @@ func ReadToolUse(r io.Reader) (ToolUse, error) {
 		ToolInput     json.RawMessage `json:"tool_input"`
 		Command       string          `json:"command"`
 		Cwd           string          `json:"cwd"`
+		Transcript    string          `json:"transcript_path"`
 	}
 	data, err := io.ReadAll(r)
 	if err == nil {
 		err = json.Unmarshal(data, &in)
 	}
-	u := ToolUse{Event: in.HookEventName, Tool: in.ToolName, Cwd: in.Cwd, ToolInput: string(in.ToolInput)}
+	u := ToolUse{Event: in.HookEventName, Tool: in.ToolName, Cwd: in.Cwd, ToolInput: string(in.ToolInput), TranscriptPath: in.Transcript}
 	var ti struct {
 		Command *string `json:"command"`
 	}

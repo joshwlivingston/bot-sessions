@@ -2,6 +2,8 @@ package claude
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,6 +109,11 @@ func TestReadToolUse(t *testing.T) {
 			want:  ToolUse{Event: "PreToolUse", Tool: "Bash", Command: "gh pr list", HasCommand: true, Cwd: "/r", ToolInput: `{"command": "gh pr list"}`},
 		},
 		{
+			name:  "transcript path",
+			input: `{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "gh pr list"}, "transcript_path": "/t/s.jsonl"}`,
+			want:  ToolUse{Event: "PreToolUse", Tool: "Bash", Command: "gh pr list", HasCommand: true, ToolInput: `{"command": "gh pr list"}`, TranscriptPath: "/t/s.jsonl"},
+		},
+		{
 			name:  "top-level command",
 			input: `{"hook_event_name": "PreSkillShellCommand", "command": "gh pr list"}`,
 			want:  ToolUse{Event: "PreSkillShellCommand", Command: "gh pr list", HasCommand: true},
@@ -166,6 +173,29 @@ func TestFirstPrompts(t *testing.T) {
 	}
 	if got, err := FirstPrompts(filepath.Join(projects, "missing"), []string{dir}); got != nil || err != nil {
 		t.Errorf("FirstPrompts with a missing folder = %+v, %v, want none", got, err)
+	}
+}
+
+func TestTurnText(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	transcript := `{"type":"user","message":{"content":"plan 9"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"old draft"}]}}
+{"type":"user","message":{"content":[{"type":"text","text":"build 9"}]}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Title: x"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"gh issue create"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}
+{"type":"user","isMeta":true,"message":{"content":"<system-reminder>"}}
+not json
+{"type":"assistant","message":{"content":[{"type":"text","text":"Body: y"}]}}
+`
+	if err := os.WriteFile(path, []byte(transcript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := TurnText(path); got != "Title: x\nBody: y" || err != nil {
+		t.Errorf("TurnText = %q, %v, want the last turn's text", got, err)
+	}
+	if _, err := TurnText(filepath.Join(t.TempDir(), "missing.jsonl")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("TurnText with a missing file returned error %v, want fs.ErrNotExist", err)
 	}
 }
 

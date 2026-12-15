@@ -109,3 +109,55 @@ func contentText(raw json.RawMessage) string {
 	}
 	return strings.Join(texts, "\n")
 }
+
+// TurnText reads a transcript and returns the text parts of Claude Code's
+// messages after the last prompt, joined with newlines. Thinking parts and
+// tool inputs are left out.
+func TurnText(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 64<<20)
+	var texts []string
+	for sc.Scan() {
+		var line struct {
+			Type    string `json:"type"`
+			IsMeta  bool   `json:"isMeta"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &line) != nil {
+			continue
+		}
+		switch {
+		case line.Type == "user" && !line.IsMeta && isPrompt(line.Message.Content):
+			texts = nil
+		case line.Type == "assistant":
+			if t := contentText(line.Message.Content); t != "" {
+				texts = append(texts, t)
+			}
+		}
+	}
+	return strings.Join(texts, "\n"), sc.Err()
+}
+
+// isPrompt reports whether a user message holds more than tool results.
+// Claude Code writes each tool's result as a user message.
+func isPrompt(raw json.RawMessage) bool {
+	var parts []struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &parts) != nil {
+		return true
+	}
+	for _, p := range parts {
+		if p.Type != "tool_result" {
+			return true
+		}
+	}
+	return false
+}
