@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -315,5 +316,116 @@ func TestTestWatchKeepsPollingAfterRefGoesAway(t *testing.T) {
 	}
 	if want := "bot-sessions test: topic names neither a branch on origin nor a commit\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
+type draftCall struct{ dir, message string }
+
+// recordDrafts fakes the tools that --draft checks and records each draft
+// instead of starting it.
+func recordDrafts(t *testing.T) *[]draftCall {
+	t.Helper()
+	oldLook, oldVersion, oldAuth, oldStart := lookPath, toolVersion, ghAuth, startDraft
+	t.Cleanup(func() { lookPath, toolVersion, ghAuth, startDraft = oldLook, oldVersion, oldAuth, oldStart })
+	lookPath = func(file string) (string, error) { return file, nil }
+	toolVersion, ghAuth = fakeVersions, ghSignedIn
+	var drafts []draftCall
+	startDraft = func(dir, message string, _, _ io.Writer) error {
+		drafts = append(drafts, draftCall{dir, message})
+		return nil
+	}
+	return &drafts
+}
+
+func TestDraftMessage(t *testing.T) {
+	got := draftMessage("owner/repo", "main", "0123456789abcdef0123456789abcdef01234567",
+		"--- FAIL: TestBad (0.00s)\n    fixture_test.go:5: broken\nFAIL\n",
+		"Commits since the last green run:\n0123456 fix: break the fixture (#7)\n\nPull requests:\n#7\n")
+	assertGolden(t, "test-draft-message", got)
+}
+
+func TestTestDraftForFailedRun(t *testing.T) {
+	dir, _ := testFixture(t, goModule(failingTest))
+	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	short := strings.TrimSpace(mustGit(t, dir, "rev-parse", "--short", "HEAD"))
+	drafts := recordDrafts(t)
+	if code, _, stderr := runTestCmd(t, "--draft"); code != 1 {
+		t.Fatalf("exit code = %d, want 1; stderr %q", code, stderr)
+	}
+	if len(*drafts) != 1 {
+		t.Fatalf("drafts = %+v, want one", *drafts)
+	}
+	d := (*drafts)[0]
+	if !samePath(d.dir, dir) {
+		t.Errorf("draft dir = %s, want %s", d.dir, dir)
+	}
+	prefix := "The tests failed on " + sha + " of "
+	suffix := "No earlier commit passed the tests.\n\nCommits:\n" + short + "\n"
+	if !strings.HasPrefix(d.message, prefix) || !strings.Contains(d.message, "broken") || !strings.HasSuffix(d.message, suffix) {
+		t.Errorf("message = %q, want %q first, the test output, and %q last", d.message, prefix, suffix)
+	}
+}
+
+func TestTestDraftSkipsGreenRun(t *testing.T) {
+	testFixture(t, goModule(passingTest))
+	drafts := recordDrafts(t)
+	if code, _, stderr := runTestCmd(t, "--draft"); code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
+	}
+	if len(*drafts) != 0 {
+		t.Errorf("drafts = %+v, want none", *drafts)
+	}
+}
+
+func TestTestWatchDraftsEachFailedCommitOnce(t *testing.T) {
+	dir, _ := testFixture(t, goModule(passingTest))
+	drafts := recordDrafts(t)
+	var broken string
+	watchPolls(t,
+		func() {
+			for name, data := range goModule(failingTest) {
+				writeFile(t, filepath.Join(dir, name), data)
+			}
+			commitAll(t, dir, "fix: break the fixture (#7)")
+			broken = strings.TrimSpace(mustGit(t, dir, "rev-parse", "--short", "HEAD"))
+			mustGit(t, dir, "push", "-q", "origin", "main")
+		},
+		func() {},
+	)
+	if code, _, stderr := runTestCmd(t, "--watch", "--draft"); code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
+	}
+	if len(*drafts) != 1 {
+		t.Fatalf("drafts = %+v, want one", *drafts)
+	}
+	want := "Commits since the last green run:\n" + broken + " fix: break the fixture (#7)\n\nPull requests:\n#7\n"
+	if msg := (*drafts)[0].message; !strings.HasSuffix(msg, want) {
+		t.Errorf("message = %q, want it to end with %q", msg, want)
+	}
+}
+
+func TestTestRepoDraftKeepsMarkedClone(t *testing.T) {
+	_, origin := testFixture(t, goModule(failingTest))
+	t.Chdir(t.TempDir())
+	drafts := recordDrafts(t)
+	old := cloneRepo
+	t.Cleanup(func() { cloneRepo = old })
+	cloneRepo = func(_, into string) error {
+		mustGit(t, "", "clone", "-q", origin, into)
+		return nil
+	}
+	if code, _, stderr := runTestCmd(t, "--repo", "owner/repo", "--draft"); code != 1 {
+		t.Fatalf("exit code = %d, want 1; stderr %q", code, stderr)
+	}
+	if len(*drafts) != 1 {
+		t.Fatalf("drafts = %+v, want one", *drafts)
+	}
+	d := (*drafts)[0]
+	t.Cleanup(func() { os.RemoveAll(d.dir) })
+	if _, err := os.Stat(filepath.Join(d.dir, ".git", "bot-sessions", ephemeralMarker)); err != nil {
+		t.Errorf("the draft clone lacks the marker: %v", err)
+	}
+	if !strings.Contains(d.message, " of owner/repo at main,") {
+		t.Errorf("message = %q, want it to name owner/repo", d.message)
 	}
 }

@@ -10,16 +10,18 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/changes"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
-const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]]"
+const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft]"
 
 func newTestCmd() *cobra.Command {
 	var opts testOptions
@@ -35,7 +37,9 @@ Go is the only supported language. test runs go test ./... in a module whose go.
 
 test prints the commit it tested and the result. It exits 0 when the tests pass, and 1 when they fail or cannot run.
 
-With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. When REF names neither a branch nor a commit before its first test, test exits 1. Ctrl+C stops the watch, and test exits 0.`,
+With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. When REF names neither a branch nor a commit before its first test, test exits 1. Ctrl+C stops the watch, and test exits 0.
+
+With --draft, each failed commit starts one bot-sessions draft session. Its message names the commit, the test output, and the commits and merged pull requests since the last commit that passed in the same test process. Without --repo, the draft session opens in the repository in the current folder. With --repo, each draft session opens in a new clone in a temporary folder, which is removed after the last session in it ends.`,
 		Annotations: toolsAnnotation("git"),
 		Args:        cobra.NoArgs,
 	}
@@ -53,6 +57,7 @@ With --watch, test fetches REF every --interval and tests its newest commit when
 	cmd.Flags().StringVar(&opts.repo, "repo", "", "clone `OWNER/REPO` from GitHub and test it")
 	cmd.Flags().StringVar(&opts.ref, "ref", "main", "test `REF`, a branch on the remote or a commit")
 	cmd.Flags().BoolVar(&opts.watch, "watch", false, "keep testing each new commit on REF until Ctrl+C")
+	cmd.Flags().BoolVar(&opts.draft, "draft", false, "start a bot-sessions draft session for each failed commit")
 	cmd.Flags().DurationVar(&opts.interval, "interval", 30*time.Minute, "wait `DURATION` between fetches with --watch")
 	return cmd
 }
@@ -61,6 +66,7 @@ type testOptions struct {
 	repo, ref string
 	watch     bool
 	interval  time.Duration
+	draft     bool
 }
 
 // testContext ends on Ctrl+C or SIGTERM. Tests replace it.
@@ -86,19 +92,23 @@ func runTest(opts testOptions, _ []string, stdout, stderr io.Writer) int {
 	if opts.repo != "" && !checkTools("test", toolsNamed("gh"), stderr) {
 		return 1
 	}
+	if opts.draft && !checkTools("test", toolsFor("draft"), stderr) {
+		return 1
+	}
 	if _, err := lookPath("go"); err != nil {
 		return fail(errors.New("go is not installed or not on PATH; install it from https://go.dev/dl/"))
 	}
 	ctx, stop := testContext()
 	defer stop()
 	var ws *workspace
+	var root string
 	var err error
 	if opts.repo != "" {
 		ws, err = newCloneWorkspace(opts.repo)
 	} else {
-		var root string
 		root, err = git.Root("")
 		if err == nil {
+			root = filepath.FromSlash(root)
 			ws, err = newLocalWorkspace(root)
 		}
 	}
@@ -106,20 +116,125 @@ func runTest(opts testOptions, _ []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	defer ws.cleanup()
+	var onFailure func(sha, output string, results map[string]string)
+	if opts.draft {
+		onFailure = func(sha, output string, results map[string]string) {
+			draftFailure(opts, root, ws, sha, output, results, stdout, stderr)
+		}
+	}
 	if opts.watch {
-		if err := watch(ctx, ws, opts.ref, opts.interval, stdout, stderr); err != nil {
+		if err := watch(ctx, ws, opts.ref, opts.interval, onFailure, stdout, stderr); err != nil {
 			return fail(err)
 		}
 		return 0
 	}
-	_, passed, _, err := testOnce(ctx, ws, opts.ref, stdout, stderr)
+	sha, passed, output, err := testOnce(ctx, ws, opts.ref, stdout, stderr)
 	if err != nil {
 		return fail(err)
 	}
 	if !passed {
+		if onFailure != nil {
+			onFailure(sha, output, map[string]string{sha: "failure"})
+		}
 		return 1
 	}
 	return 0
+}
+
+// draftFailure starts a draft session for the failed commit sha. Without
+// --repo, the session opens in the repository at root. With --repo, it
+// opens in a new clone that the session wrapper removes after the last
+// session in it ends. A failure is printed, and the caller goes on.
+func draftFailure(opts testOptions, root string, ws *workspace, sha, output string, results map[string]string, stdout, stderr io.Writer) {
+	text, err := changes.Since(ws.dir, sha, results)
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions test: %v\n", err)
+	}
+	repo := opts.repo
+	if repo == "" {
+		repo = git.RemoteRepo(root, ws.remote)
+	}
+	if repo == "" {
+		repo = root
+	}
+	message := draftMessage(repo, opts.ref, sha, output, text)
+	dir := root
+	if opts.repo != "" {
+		dir, err = newDraftClone(opts.repo)
+		if err != nil {
+			fmt.Fprintf(stderr, "bot-sessions test: the draft for %s: %v\n", sha, err)
+			return
+		}
+	}
+	if err := startDraft(dir, message, stdout, stderr); err != nil {
+		fmt.Fprintf(stderr, "bot-sessions test: the draft for %s: %v\n", sha, err)
+		if opts.repo != "" {
+			os.RemoveAll(dir)
+		}
+	}
+}
+
+// draftMessage is the finding that a draft session gets for a failed
+// commit. changesText is changes.Since's text.
+func draftMessage(repo, ref, sha, output, changesText string) string {
+	return fmt.Sprintf("The tests failed on %s of %s at %s, in bot-sessions test.\n\nOutput:\n\n```\n%s\n```\n\n%s",
+		sha, repo, ref, strings.TrimRight(output, "\n"), changesText)
+}
+
+// newDraftClone clones repo into a temporary folder and marks it for
+// removal after its last session ends.
+func newDraftClone(repo string) (string, error) {
+	dir, err := os.MkdirTemp("", "bot-sessions-draft-")
+	if err != nil {
+		return "", err
+	}
+	if err := cloneRepo(repo, dir); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	common, err := git.CommonDir(dir)
+	if err == nil {
+		marker := filepath.Join(filepath.FromSlash(common), "bot-sessions")
+		if err = os.MkdirAll(marker, 0o755); err == nil {
+			err = os.WriteFile(filepath.Join(marker, ephemeralMarker), nil, 0o644)
+		}
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
+// startDraft runs bot-sessions draft in dir with message. Tests replace it.
+var startDraft = func(dir, message string, stdout, stderr io.Writer) error {
+	self, err := selfPath()
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp("", "bot-sessions-draft-*.md")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.WriteString(message)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(self, "-C", dir, "draft", "--file", file.Name())
+	// A test that runs inside a session would pass on that session's
+	// worktree and mode.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, worktreeEnv+"=") || strings.HasPrefix(kv, modeEnv+"=")
+	})
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("bot-sessions draft: %v", err)
+	}
+	return nil
 }
 
 // workspace is a folder that test checks commits out in. remote is the
@@ -241,12 +356,13 @@ type errInterrupted struct{ sha string }
 func (e errInterrupted) Error() string { return "the tests of " + e.sha + " were interrupted" }
 
 // watch tests ref's newest commit every interval until ctx ends. results
-// maps each tested commit to "success" or "failure". A commit with a result
+// maps each tested commit to "success" or "failure". onFailure, when set,
+// runs once for each failed commit. A commit with a result
 // is skipped, and an interrupted run records none. A failed fetch is
 // printed, and the next poll tries again. watch returns nil when ctx ends.
 // It returns an error when a commit's tests cannot run, or when ref names
 // nothing before any commit has a result.
-func watch(ctx context.Context, ws *workspace, ref string, interval time.Duration, stdout, stderr io.Writer) error {
+func watch(ctx context.Context, ws *workspace, ref string, interval time.Duration, onFailure func(sha, output string, results map[string]string), stdout, stderr io.Writer) error {
 	results := map[string]string{}
 	for {
 		sha, err := ws.checkout(ref)
@@ -259,16 +375,20 @@ func watch(ctx context.Context, ws *workspace, ref string, interval time.Duratio
 		case err != nil:
 			fmt.Fprintf(stderr, "bot-sessions test: %v\n", err)
 		case results[sha] == "":
-			passed, _, err := runTests(ctx, ws, sha, ref, stdout, stderr)
+			passed, output, err := runTests(ctx, ws, sha, ref, stdout, stderr)
 			if errors.As(err, new(errInterrupted)) {
 				return nil
 			}
 			if err != nil {
 				return err
 			}
-			results[sha] = "failure"
 			if passed {
 				results[sha] = "success"
+				break
+			}
+			results[sha] = "failure"
+			if onFailure != nil {
+				onFailure(sha, output, results)
 			}
 		}
 		select {
