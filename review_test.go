@@ -133,6 +133,49 @@ func TestReviewHandsOverBuildSession(t *testing.T) {
 	}
 }
 
+func TestReviewHandsOffInsideBuildSession(t *testing.T) {
+	dir := newStartRepo(t)
+	argvs := fakeReview(t, nil, nil, nil)
+	wt := branchWorktree(t, dir, 14, "feat/x")
+	wrapper, _ := startHelper(t, "sleep")
+	claude, _ := startHelper(t, "sleep")
+	addRecord(t, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	t.Setenv(worktreeEnv, wt)
+	code, stdout, stderr := runReviewCode("14")
+	if want := "the build session for #14 closes when this turn ends, and then bot-sessions review 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
+	}
+	if !runner.Alive(wrapper, time.Time{}) || !runner.Alive(claude, time.Time{}) {
+		t.Error("the build session was ended")
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Mode != "build" || !slices.Equal(records[0].Next, []string{"review", "14"}) {
+		t.Fatalf("records = %+v, want the build session with review 14 as its next command", records)
+	}
+
+	// The wrapper runs the next command after the turn ends, outside the
+	// session.
+	os.Unsetenv(worktreeEnv)
+	if _, err := updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run(next, &out, &errOut); code != 0 {
+		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
+	}
+	assertReviewSession(t, *argvs, wt, 14)
+}
+
 // pushBranch pushes a commit on feat/x to dir's origin from another clone,
 // and returns the commit.
 func pushBranch(t *testing.T, dir string) string {

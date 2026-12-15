@@ -302,10 +302,10 @@ var newRunner = func() runner.Runner {
 const startGrace = 2 * time.Minute
 
 // sessionRunning reports whether the session's wrapper runs, or may still
-// be starting.
+// be starting. A session whose wrapper took its next command has ended.
 func sessionRunning(r sessionRecord) bool {
 	if r.WrapperPID == 0 {
-		return time.Since(r.Started) < startGrace
+		return !r.HandOff && time.Since(r.Started) < startGrace
 	}
 	return newRunner().Running(r.WrapperPID, r.Started)
 }

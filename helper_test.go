@@ -55,6 +55,13 @@ func TestMain(m *testing.M) {
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 	case "claude-copy", "claude-closing":
 		os.Exit(fakeClaude(os.Getenv("BOT_SESSIONS_HELPER"), os.Args[1:]))
+	case "claude-handoff":
+		// The wrapper runs Claude Code with --settings first. Any other
+		// call runs bot-sessions, such as the next command.
+		if len(os.Args) < 2 || os.Args[1] != "--settings" {
+			os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+		}
+		os.Exit(fakeHandOff())
 	case "claude-args":
 		// The arguments go to the file that BOT_SESSIONS_ARGS names, and
 		// the session's mode variable to that name plus .mode, and its

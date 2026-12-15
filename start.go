@@ -183,7 +183,8 @@ func startAll(ctx context.Context, mode string, yes bool, stdout io.Writer) erro
 			return nil
 		}
 	}
-	return start(issues, mode, !yes, stdout)
+	_, err = start(issues, mode, !yes, stdout)
+	return err
 }
 
 // startNumbers starts the issues that the numbers name.
@@ -196,23 +197,26 @@ func startNumbers(numbers []int, mode string, stdout io.Writer) error {
 	if err != nil || len(issues) == 0 {
 		return err
 	}
-	return start(issues, mode, true, stdout)
+	_, err = start(issues, mode, true, stdout)
+	return err
 }
 
 // start opens a session for each issue. With ask false, as under --yes, it
-// skips the opt-in question.
-func start(issues []int, mode string, ask bool, stdout io.Writer) error {
+// skips the opt-in question. handedOff is true when start runs inside a plan
+// session that it replaces, whose tab runs the whole command again after
+// the session's turn ends.
+func start(issues []int, mode string, ask bool, stdout io.Writer) (handedOff bool, err error) {
 	root, err := startRoot()
 	if err != nil {
-		return err
+		return false, err
 	}
 	sessions, err := plannedSessions(root, issues, mode, stdout)
 	if err != nil {
-		return err
+		return false, err
 	}
 	records, err := loadSessions()
 	if err != nil {
-		return err
+		return false, err
 	}
 	// Every check runs before a plan session closes, so a failed start
 	// leaves it running.
@@ -223,36 +227,43 @@ func start(issues []int, mode string, ask bool, stdout io.Writer) error {
 			continue
 		}
 		if err := checkWorktreePath(s, records); err != nil {
-			return err
+			return false, err
+		}
+	}
+	// The plan session that start runs inside closes after its turn ends,
+	// and its tab runs this command again.
+	for _, r := range plans {
+		if ok, err := handOff(r, stdout); ok || err != nil {
+			return ok, err
 		}
 	}
 	if err := checkOutside(plans); err != nil {
-		return err
+		return false, err
 	}
 	if ask {
 		if err := askOptIn(root, stdout); err != nil {
-			return err
+			return false, err
 		}
 	}
 
 	if err := ensurePlanFolder(root, planDir, stdout); err != nil {
-		return err
+		return false, err
 	}
 	if err := ensureIgnored(root, worktreesFolder, stdout); err != nil {
-		return err
+		return false, err
 	}
 	self, err := selfPath()
 	if err != nil {
-		return err
+		return false, err
 	}
 	base, err := freshBase(root, upstreamRemote(root))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := closePlanSessions(root, plans, stdout); err != nil {
-		return err
+		return false, err
 	}
-	return launch(root, self, base, sessions, stdout)
+	return false, launch(root, self, base, sessions, stdout)
 }
 
 // launch creates each session's worktree from base, or records the session

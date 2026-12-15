@@ -114,6 +114,77 @@ func TestSessionRecordsAndCleansUp(t *testing.T) {
 	}
 }
 
+// fakeHandOff stands in for a Claude Code that ran bot-sessions end 14 in
+// its session, and whose turn then ended. It waits to be ended.
+func fakeHandOff() int {
+	wd, _ := os.Getwd()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		records, err := loadSessions()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if slices.ContainsFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
+			break
+		}
+		if time.Now().After(deadline) {
+			fmt.Fprintln(os.Stderr, "the wrapper never recorded this process")
+			return 1
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := updateRecord(wd, func(r *sessionRecord) { r.Next, r.HandOff = []string{"end", "14"}, true }); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	time.Sleep(time.Minute)
+	return 0
+}
+
+func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
+	wt := startedSession(t)
+	oldSelf, oldInterrupt := selfPath, interrupt
+	t.Cleanup(func() { selfPath, interrupt = oldSelf, oldInterrupt })
+	selfPath = func() (string, error) { return os.Args[0], nil }
+	// Ctrl+C on the test's console would reach go test too.
+	interrupt = func(int) error { return errors.New("tests send no Ctrl+C") }
+	began := time.Now()
+	code, _, stderr := runSessionCode(t, wt, "claude-handoff")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if took := time.Since(began); took > 30*time.Second {
+		t.Errorf("the session took %s, so the wrapper waited for Claude Code instead of ending it", took)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("worktree still exists after end 14: %v", err)
+	}
+	if after, err := loadSessions(); err != nil || len(after) != 0 {
+		t.Errorf("records after = %+v, %v, want none", after, err)
+	}
+}
+
+func TestTakeNextLeavesEnclosingFolderRecord(t *testing.T) {
+	setSessionsDir(t)
+	parent := t.TempDir()
+	child := filepath.Join(parent, "sub")
+	addRecord(t, sessionRecord{Issue: 14, Mode: "review", Worktree: parent, WrapperPID: 7, ClaudePID: 8, Next: []string{"end", "14"}, HandOff: true})
+	if next, err := takeNext(child); err != nil || next != nil {
+		t.Errorf("takeNext(child) = %q, %v, want none", next, err)
+	}
+	records, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := records[0]; !slices.Equal(r.Next, []string{"end", "14"}) || r.WrapperPID != 7 || r.ClaudePID != 8 {
+		t.Errorf("record = %+v, want it unchanged", r)
+	}
+	if next, err := takeNext(parent); err != nil || !slices.Equal(next, []string{"end", "14"}) {
+		t.Errorf("takeNext(parent) = %q, %v, want end 14", next, err)
+	}
+}
+
 func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 	wt := startedSession(t)
 	code, stdout, stderr := runSessionCode(t, wt, "claude-closing")
