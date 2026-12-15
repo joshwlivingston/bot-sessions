@@ -1,4 +1,4 @@
 Action: bot-sessions build
 Repository: them/r (from the upstream remote)
 Arguments: #3
-Session: when this session's step is done, the session closes after this turn and the command runs in its tab; otherwise the command runs at once
+Session: when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once

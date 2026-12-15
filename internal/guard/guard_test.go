@@ -844,7 +844,7 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 
 func TestGuardHandOffPrompt(t *testing.T) {
 	repo := branchRepo(t, "main")
-	const line = "Session: when this session's step is done, the session closes after this turn and the command runs in its tab; otherwise the command runs at once"
+	const line = "Session: when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once"
 	for _, tc := range []struct {
 		name, mode, command string
 		want                bool

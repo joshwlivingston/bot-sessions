@@ -1854,7 +1854,7 @@ var handOffCommands = []string{"build", "continue", "end", "plan", "restart", "r
 // to the command. Outside a session, the command runs at once.
 func addHandOff(p *promptLines, sub string) {
 	if os.Getenv(ModeEnv) != "" && slices.Contains(handOffCommands, sub) {
-		p.add("Session", "when this session's step is done, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
+		p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
 	}
 }
 
