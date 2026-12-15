@@ -429,7 +429,7 @@ func TestIssueSessionPassesThePromptFileLast(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "restart-14.md")
 	prompt := "plan 14\n\nReason for going back: \"x\""
 	writeFile(t, file, prompt)
-	args, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "plan", "--prompt-file", file}, func(string) {})
+	args, _, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "plan", "--prompt-file", file}, func(string) {})
 	if len(args) == 0 || args[len(args)-1] != prompt {
 		t.Errorf("args = %q, want them to end with %q", args, prompt)
 	}
