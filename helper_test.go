@@ -53,7 +53,7 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
-	case "claude-copy", "claude-closing":
+	case "claude-copy", "claude-closing", "claude-dirty":
 		os.Exit(fakeClaude(os.Getenv("BOT_SESSIONS_HELPER"), os.Args[1:]))
 	case "claude-handoff":
 		// The wrapper runs Claude Code with --settings first. Any other

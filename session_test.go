@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,7 +22,8 @@ import (
 
 // fakeClaude stands in for Claude Code in a session's tab. It waits until
 // the wrapper records it. claude-copy then writes the records to args[0];
-// claude-closing marks the session as closing, as prune does.
+// claude-closing marks the session as closing, as prune does; claude-dirty
+// leaves an uncommitted file in the worktree.
 func fakeClaude(mode string, args []string) int {
 	wd, _ := os.Getwd()
 	deadline := time.Now().Add(10 * time.Second)
@@ -33,6 +35,13 @@ func fakeClaude(mode string, args []string) int {
 		}
 		for _, r := range records {
 			if samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() {
+				if mode == "claude-dirty" {
+					if err := os.WriteFile(filepath.Join(wd, "notes.txt"), []byte("draft\n"), 0o644); err != nil {
+						fmt.Fprintln(os.Stderr, err)
+						return 1
+					}
+					return 0
+				}
 				if mode == "claude-closing" {
 					// The test process stays alive, like a prune that is
 					// still cleaning up.
@@ -111,6 +120,39 @@ func TestSessionRecordsAndCleansUp(t *testing.T) {
 	}
 	if after, err := loadSessions(); err != nil || len(after) != 0 {
 		t.Errorf("records after = %+v, %v, want none", after, err)
+	}
+}
+
+func TestSessionKeepsUnsavedWorkWithoutAsking(t *testing.T) {
+	wt := startedSession(t)
+	setStdin(t, "y\n")
+	code, stdout, stderr := runSessionCode(t, wt, "claude-dirty")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "kept " + wt + ", which has uncommitted changes\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "notes.txt")); err != nil {
+		t.Errorf("the work is gone: %v", err)
+	}
+	if after, err := loadSessions(); err != nil || len(after) != 1 || !samePath(after[0].Worktree, wt) || after[0].ClosingPID != 0 {
+		t.Errorf("records after = %+v, %v, want the session's record without a claim", after, err)
+	}
+	if rest, _ := io.ReadAll(stdin); string(rest) != "y\n" {
+		t.Errorf("unread input = %q, want %q", rest, "y\n")
+	}
+
+	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	setStdin(t, "y\n")
+	if code, stdout, stderr := runEndCode(t, "14"); code != 0 {
+		t.Fatalf("end: exit code = %d, stdout = %q, stderr:\n%s", code, stdout, stderr)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("end: worktree still exists: %v", err)
+	}
+	if after, err := loadSessions(); err != nil || len(after) != 0 {
+		t.Errorf("end: records after = %+v, %v, want none", after, err)
 	}
 }
 
