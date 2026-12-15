@@ -1490,6 +1490,10 @@ var shortTextFlags = map[string]map[string]string{
 	"label edit":     {"-d": "--description"},
 	"secret set":     {"-b": "--body"},
 	"variable set":   {"-b": "--body"},
+	"ssh-key add":    {"-t": "--title"},
+	"gpg-key add":    {"-t": "--title"},
+	// gh repo deploy-key add has three words, and sub holds the first two.
+	"repo deploy-key": {"-t": "--title"},
 }
 
 var (
@@ -1513,6 +1517,7 @@ type flagText struct {
 // in the order of textFlags. A -file flag's text is the file's. expands
 // holds whether the shell expands each argument.
 func (g *lineGuard) ghTexts(c shellCommand, sub string, args []string, expands []bool, dir string) []flagText {
+	args, expands = ungroupFlags(args, expands, ghBoolFlags[sub])
 	var texts []flagText
 	for _, f := range textFlags {
 		// gh pr review --comment takes no value.
@@ -1548,6 +1553,34 @@ func (g *lineGuard) ghTexts(c shellCommand, sub string, args []string, expands [
 		texts = append(fill, texts...)
 	}
 	return texts
+}
+
+// ungroupFlags splits each word that groups short flags after a short flag
+// in bools, such as -st in gh pr merge, into one word per flag. pflag reads
+// the rest of the word after the last of bools as the next flag, with its
+// value glued on or in the next word.
+func ungroupFlags(args []string, expands []bool, bools []string) ([]string, []bool) {
+	var outArgs []string
+	var outExpands []bool
+	for i, a := range args {
+		words := []string{a}
+		if len(a) > 2 && a[0] == '-' && a[1] != '-' && slices.Contains(bools, a[:2]) {
+			words = nil
+			rest := a[1:]
+			for rest != "" && slices.Contains(bools, "-"+rest[:1]) {
+				words = append(words, "-"+rest[:1])
+				rest = rest[1:]
+			}
+			if rest != "" {
+				words = append(words, "-"+rest)
+			}
+		}
+		for _, w := range words {
+			outArgs = append(outArgs, w)
+			outExpands = append(outExpands, expands[i])
+		}
+	}
+	return outArgs, outExpands
 }
 
 // showTexts adds each text labeled title to p when titles is set, and each
