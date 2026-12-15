@@ -101,16 +101,20 @@ func stepDone(rec sessionRecord, stderr io.Writer) bool {
 		if err != nil {
 			return warn(err)
 		}
-		info, err := os.Stat(filepath.Join(filepath.FromSlash(worktrees[0]), filepath.FromSlash(draftFile(rec.Issue))))
-		if err != nil {
-			return false
-		}
 		since := rec.Prompted
 		if since.IsZero() {
 			since = rec.Started
 		}
-		// Some file systems keep whole seconds.
-		return !info.ModTime().Before(since.Truncate(time.Second))
+		// build renames the approved draft to the plan file before it
+		// hands off, so either file counts.
+		for _, rel := range []string{draftFile(rec.Issue), planFile(rec.Issue)} {
+			info, err := os.Stat(filepath.Join(filepath.FromSlash(worktrees[0]), filepath.FromSlash(rel)))
+			// Some file systems keep whole seconds.
+			if err == nil && !info.ModTime().Before(since.Truncate(time.Second)) {
+				return true
+			}
+		}
+		return false
 	case "build", "review":
 		branch, err := git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
 		if err != nil || branch == defaultBranch(dir) {

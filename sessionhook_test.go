@@ -107,6 +107,25 @@ func TestSessionHookPlan(t *testing.T) {
 			t.Error("ready = true, want false")
 		}
 	})
+	for _, tc := range []struct {
+		name    string
+		written time.Time
+		want    bool
+	}{
+		{"plan file saved after start", started.Add(time.Minute), true},
+		{"plan file saved before start", started.Add(-time.Minute), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			saved := filepath.Join(root, "plans", "16.md")
+			writeFile(t, saved, "# Plan")
+			if err := os.Chtimes(saved, tc.written, tc.written); err != nil {
+				t.Fatal(err)
+			}
+			if got := stopReady(t, sessionRecord{Issue: 16, Mode: "plan", Worktree: root, Started: started}, "Done."); got != tc.want {
+				t.Errorf("ready = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestSessionHookBuild(t *testing.T) {
