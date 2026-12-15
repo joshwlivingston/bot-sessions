@@ -131,6 +131,11 @@ func guardLine(command string, powershell bool, cwd string, depth int) (parts []
 				parts = append(parts, text)
 			}
 		}
+		if call, ok := botSessionsRestartArgs(c, dir, !powershell); ok {
+			if text := restartPrompt(c, call); text != "" {
+				parts = append(parts, text)
+			}
+		}
 		// An assignment before gh lasts for that command only.
 		if !isGh && setsGhRepo(c.words) {
 			g.ghRepoSet = true
@@ -1400,6 +1405,76 @@ func mergePrompt(c shellCommand, first int, dir string) string {
 		numbers = append(numbers, a)
 	}
 	p.add("Numbers", strings.Join(numbers, ", "))
+	return p.String()
+}
+
+// botSessionsRestartArgs finds bot-sessions restart in c, run from dir. It
+// skips -C DIR pairs after bot-sessions, as bot-sessions itself does.
+func botSessionsRestartArgs(c shellCommand, dir string, posix bool) (reviewGateCall, bool) {
+	for i, w := range c.words {
+		if !isProgram(w, "bot-sessions") {
+			continue
+		}
+		call := reviewGateCall{botSessionsDir: botSessionsDir{dir: dir}}
+		j := call.skipDirs(c, i+1, posix)
+		if j < len(c.words) && !c.expands[j] && c.words[j] == "restart" {
+			call.first = j + 1
+			return call, true
+		}
+	}
+	return reviewGateCall{}, false
+}
+
+// restartPrompt describes bot-sessions restart: the folder, each number,
+// the new mode, what --fresh discards and the reason. A restart ends a
+// session, so it asks even though it writes nothing to GitHub. It returns ""
+// for help, which restarts nothing.
+func restartPrompt(c shellCommand, call reviewGateCall) string {
+	args := c.words[call.first:]
+	expanded := call.dirExpands || slices.Contains(c.expands[call.first:], true)
+	// Cobra parses the command's flags with pflag too.
+	flags := pflag.NewFlagSet("restart", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	mode := flags.StringP("mode", "m", "", "")
+	fresh := flags.Bool("fresh", false, "")
+	reason := flags.String("reason", "", "")
+	help := flags.BoolP("help", "h", false, "")
+	err := flags.Parse(args)
+	if err == nil && *help && !expanded {
+		return ""
+	}
+	p := &promptLines{}
+	p.add("Action", "bot-sessions restart")
+	if expanded {
+		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may restart something other than this prompt shows")
+	}
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path", call.unresolved))
+	}
+	p.add("Folder", call.dir)
+	if err != nil {
+		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v)", err))
+		return p.String()
+	}
+	var numbers []string
+	for _, a := range flags.Args() {
+		if isDigits(a) {
+			a = "#" + a
+		}
+		numbers = append(numbers, a)
+	}
+	p.add("Numbers", strings.Join(numbers, ", "))
+	if *mode == "" {
+		p.add("Mode", "each session's current mode")
+	} else {
+		p.add("Mode", *mode)
+	}
+	if *fresh {
+		p.add("Fresh", "yes: each worktree is recreated from the default branch, and its branch checkout, uncommitted files and plan files are discarded")
+	}
+	if *reason != "" {
+		p.addText("Reason", *reason)
+	}
 	return p.String()
 }
 
