@@ -108,14 +108,49 @@ func runGuardInput(t *testing.T, input string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-func hookInput(event, tool, command, cwd string) string {
-	data, _ := json.Marshal(map[string]any{
+// hookInput is a hook's input whose transcript shows, in the current turn,
+// the title and body of each write in command.
+func hookInput(t *testing.T, event, tool, command, cwd string) string {
+	t.Helper()
+	psExe := ""
+	if tool == "PowerShell" {
+		psExe = toolPowerShell()
+	}
+	_, drafts, _ := guardReason(command, psExe, cwd)
+	var shown []string
+	for _, d := range drafts {
+		shown = append(shown, d.titles...)
+		for _, b := range d.bodies {
+			shown = append(shown, b.text)
+		}
+	}
+	return hookInputWith(event, tool, command, cwd, chatTranscript(t, strings.Join(shown, "\n\n")))
+}
+
+// hookInputWith is a hook's input with a transcript path, or without one
+// when transcript is "".
+func hookInputWith(event, tool, command, cwd, transcript string) string {
+	in := map[string]any{
 		"hook_event_name": event,
 		"tool_name":       tool,
 		"tool_input":      map[string]string{"command": command},
 		"cwd":             cwd,
-	})
+	}
+	if transcript != "" {
+		in["transcript_path"] = transcript
+	}
+	data, _ := json.Marshal(in)
 	return string(data)
+}
+
+// chatTranscript writes a transcript whose current turn shows text, and
+// returns its path.
+func chatTranscript(t *testing.T, text string) string {
+	t.Helper()
+	return writeJSONL(t,
+		map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "go"}},
+		map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}},
+	)
 }
 
 // askReason returns the reason when stdout asks, and fails otherwise.
@@ -138,6 +173,8 @@ func askReason(t *testing.T, stdout string) string {
 
 func TestGuardDecisions(t *testing.T) {
 	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "f.md"), "F body.\n")
+	writeFile(t, filepath.Join(dir, "b.md"), "B body.\n")
 	for _, tc := range []struct {
 		name, event, tool, command, want string
 	}{
@@ -236,7 +273,7 @@ func TestGuardDecisions(t *testing.T) {
 		{"skill write", "PreSkillShellCommand", "Bash", "gh issue create -t x -b y", "block"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			code, stdout, stderr := runGuardInput(t, hookInput(tc.event, tc.tool, tc.command, dir))
+			code, stdout, stderr := runGuardInput(t, hookInput(t, tc.event, tc.tool, tc.command, dir))
 			got := "none"
 			switch {
 			case code == 2 && stdout == "" && strings.Contains(stderr, "blocked"):
@@ -315,7 +352,7 @@ func TestGuardQuotePrompts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stubPowerShell(t, tc.pwsh, "Standard\n", nil)
-			_, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, dir))
+			_, stdout, stderr := runGuardInput(t, hookInput(t, "PreToolUse", tc.tool, tc.command, dir))
 			if stderr != "" {
 				t.Errorf("stderr = %q", stderr)
 			}
@@ -346,7 +383,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 		} {
 			t.Run(mode+" "+tc.name, func(t *testing.T) {
 				t.Setenv(ModeEnv, mode)
-				code, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, dir))
+				code, stdout, stderr := runGuardInput(t, hookInput(t, "PreToolUse", tc.tool, tc.command, dir))
 				if code != 0 || stderr != "" {
 					t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 				}
@@ -356,7 +393,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 	}
 	t.Run("skill", func(t *testing.T) {
 		t.Setenv(ModeEnv, "")
-		code, stdout, stderr := runGuardInput(t, hookInput("PreSkillShellCommand", "Bash", "gh issue create -t T -b B", dir))
+		code, stdout, stderr := runGuardInput(t, hookInput(t, "PreSkillShellCommand", "Bash", "gh issue create -t T -b B", dir))
 		if code != 2 || stdout != "" || !strings.Contains(stderr, "bot-sessions draft") {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 		}
@@ -370,7 +407,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 	} {
 		t.Run("other write "+command, func(t *testing.T) {
 			t.Setenv(ModeEnv, "build")
-			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, dir))
+			_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", command, dir))
 			askReason(t, stdout)
 		})
 	}
@@ -388,7 +425,7 @@ func TestGuardLetsIssueDraftRun(t *testing.T) {
 		} {
 			t.Run(mode+" "+command, func(t *testing.T) {
 				t.Setenv(ModeEnv, mode)
-				code, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", "Bash", command, dir))
+				code, stdout, stderr := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", command, dir))
 				if code != 0 || stdout != "" || stderr != "" {
 					t.Errorf("exit code = %d, stdout = %q, stderr = %q, want no output", code, stdout, stderr)
 				}
@@ -448,7 +485,12 @@ func TestGuardPromptText(t *testing.T) {
 		{"several-writes", "Bash", `gh issue close 4 --repo o/r --comment "Done in #5." && gh api --method POST repos/o/r/issues/6/dependencies/blocked_by -F issue_id=123 && gh issue close 7 --repo o/r`, dir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, tc.cwd))
+			input := hookInput(t, "PreToolUse", tc.tool, tc.command, tc.cwd)
+			// The chat can't show a body that guard can't read.
+			if tc.name == "stdin-unknown" || tc.name == "missing-body-file" {
+				input = hookInputWith("PreToolUse", tc.tool, tc.command, tc.cwd, "")
+			}
+			_, stdout, stderr := runGuardInput(t, input)
 			if stderr != "" {
 				t.Errorf("stderr = %q", stderr)
 			}
@@ -470,7 +512,12 @@ func TestGuardBotSessionsDashC(t *testing.T) {
 	parent, name := filepath.Dir(repo), filepath.Base(repo)
 	prompt := func(tool, command, cwd string) string {
 		t.Helper()
-		_, stdout, stderr := runGuardInput(t, hookInput("PreToolUse", tool, command, cwd))
+		input := hookInput(t, "PreToolUse", tool, command, cwd)
+		if strings.Contains(command, "$D") || strings.Contains(command, "/tmp/x") {
+			// guard can't find the body, so the chat can't show it.
+			input = hookInputWith("PreToolUse", tool, command, cwd, "")
+		}
+		_, stdout, stderr := runGuardInput(t, input)
 		if stderr != "" {
 			t.Errorf("stderr = %q", stderr)
 		}
@@ -515,13 +562,13 @@ func TestGuardPushPromptNamesForkRemote(t *testing.T) {
 	mustGit(t, repo, "config", "branch.feat/x.remote", "origin")
 	mustGit(t, repo, "config", "remote.pushDefault", "fork")
 	for _, command := range []string{"git push", "git push -u fork feat/x"} {
-		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo))
+		_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", command, repo))
 		if reason := askReason(t, stdout); !strings.Contains(reason, "Remote: fork (me/r)\n") {
 			t.Errorf("%s: reason = %q, want Remote: fork (me/r)", command, reason)
 		}
 	}
 	mustGit(t, repo, "config", "branch.feat/x.pushRemote", "origin")
-	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "git push", repo))
+	_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", "git push", repo))
 	if reason := askReason(t, stdout); !strings.Contains(reason, "Remote: origin (o/r)\n") {
 		t.Errorf("reason = %q, want branch.feat/x.pushRemote to win", reason)
 	}
@@ -566,7 +613,8 @@ func TestGuardBodyFileSource(t *testing.T) {
 		{"Set-Location in a block", "PowerShell", "if ($true) { Set-Location sub }; gh issue create -t T -F body.md", "Body (from body.md):\nsub body"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, dir))
+			// Some bodies stay unread, and the chat can't show them.
+			_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", tc.tool, tc.command, dir, ""))
 			if reason := askReason(t, stdout); !strings.Contains(reason, tc.want) {
 				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
 			}
@@ -577,7 +625,7 @@ func TestGuardBodyFileSource(t *testing.T) {
 func TestGuardPromptDropsCarriageReturns(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "crlf.md"), "one\r\n\r\ntwo\r\n")
-	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh -R o/r issue create -t T -F crlf.md", dir))
+	_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", "gh -R o/r issue create -t T -F crlf.md", dir))
 	if got, want := askReason(t, stdout), "Action: gh issue create\nRepository: o/r\nTitle: T\nBody (from crlf.md):\none\n\ntwo"; got != want {
 		t.Errorf("reason = %q, want %q", got, want)
 	}
@@ -618,7 +666,7 @@ func TestGuardTarget(t *testing.T) {
 		{"export GH_REPO", "export GH_REPO=o/x; gh issue close 5", repo, "Repository: unknown; an earlier command in the line sets GH_REPO"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", tc.command, tc.cwd))
+			_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", tc.command, tc.cwd))
 			if reason := askReason(t, stdout); !strings.Contains(reason, tc.want) {
 				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
 			}
@@ -626,7 +674,7 @@ func TestGuardTarget(t *testing.T) {
 	}
 	for _, command := range []string{"$env:GH_REPO = 'o/x'; gh issue close 5", "Set-Item Env:GH_REPO o/x; gh issue close 5"} {
 		t.Run("PowerShell "+command, func(t *testing.T) {
-			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "PowerShell", command, repo))
+			_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "PowerShell", command, repo))
 			if want := "Repository: unknown; an earlier command in the line sets GH_REPO"; !strings.Contains(askReason(t, stdout), want) {
 				t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
 			}
@@ -643,7 +691,7 @@ func TestGuardTarget(t *testing.T) {
 			if tc.setDefault != "" {
 				mustGit(t, fork, "config", "remote."+tc.setDefault+".gh-resolved", "base")
 			}
-			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue close 1", fork))
+			_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", "gh issue close 1", fork))
 			if !strings.Contains(askReason(t, stdout), tc.want) {
 				t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), tc.want)
 			}
@@ -651,7 +699,7 @@ func TestGuardTarget(t *testing.T) {
 	}
 	t.Run("GH_REPO environment variable", func(t *testing.T) {
 		t.Setenv("GH_REPO", "o/fromenv")
-		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue close 1", repo))
+		_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", "gh issue close 1", repo))
 		if want := "Repository: o/fromenv"; !strings.Contains(askReason(t, stdout), want) {
 			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
 		}
@@ -664,7 +712,7 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 	fork := branchRepo(t, "main")
 	mustGit(t, fork, "remote", "add", "origin", "https://github.com/me/r.git")
 	mustGit(t, fork, "remote", "add", "upstream", "https://github.com/them/r.git")
-	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "bot-sessions -C "+filepath.ToSlash(fork)+" build 3", repo))
+	_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions -C "+filepath.ToSlash(fork)+" build 3", repo))
 	assertGolden(t, "guard-bot-sessions-build", askReason(t, stdout))
 	for _, sub := range []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "start"} {
 		for _, tc := range []struct{ tool, command string }{
@@ -672,7 +720,7 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 			{"PowerShell", "& 'C:/bin/bot-sessions.exe' " + sub + " 3"},
 		} {
 			t.Run(tc.tool+" "+sub, func(t *testing.T) {
-				_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, repo))
+				_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", tc.tool, tc.command, repo))
 				want := "Action: bot-sessions " + sub + "\nRepository: o/r (from the origin remote)\nArguments: #3"
 				if reason := askReason(t, stdout); !strings.Contains(reason, want) {
 					t.Errorf("reason = %q, want it to contain %q", reason, want)
@@ -697,7 +745,7 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 		{"unparsed text ending in an operator", "Bash", "cat <<EOF\n$(bot-sessions prune&&x)\nEOF", repo, "bot-sessions guard doesn't read the commands that the shell expands in this text"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", tc.tool, tc.command, tc.cwd))
+			_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", tc.tool, tc.command, tc.cwd))
 			if reason := askReason(t, stdout); !strings.Contains(reason, tc.want) {
 				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
 			}
@@ -708,7 +756,7 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 		t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })
 		goos = "windows"
 		cygpath = func(string) (string, error) { return "", errors.New("no cygpath") }
-		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "bot-sessions -C /tmp/x merge 3", repo))
+		_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions -C /tmp/x merge 3", repo))
 		if want := "Warning: guard can't find the folder -C /tmp/x, because cygpath couldn't convert the path"; !strings.Contains(askReason(t, stdout), want) {
 			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
 		}
@@ -729,7 +777,7 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 		"bot-sessions -C " + filepath.ToSlash(fork) + " status",
 	} {
 		t.Run(command, func(t *testing.T) {
-			if _, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo)); stdout != "" {
+			if _, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", command, repo)); stdout != "" {
 				t.Errorf("stdout = %q, want no prompt", stdout)
 			}
 		})
@@ -741,7 +789,7 @@ func TestGuardRestartPrompt(t *testing.T) {
 	other := t.TempDir()
 	prompt := func(command string) string {
 		t.Helper()
-		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo))
+		_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", command, repo))
 		return askReason(t, stdout)
 	}
 	got := prompt("bot-sessions -C " + filepath.ToSlash(other) + " restart 14 --mode plan --fresh --reason 'The plan misses Windows.'")
@@ -765,7 +813,7 @@ func TestGuardRestartPrompt(t *testing.T) {
 	}
 	for _, command := range []string{"bot-sessions restart -h", "bot-sessions -C " + filepath.ToSlash(other) + " restart --help", "bot-sessions status"} {
 		t.Run(command, func(t *testing.T) {
-			if _, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, repo)); stdout != "" {
+			if _, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", command, repo)); stdout != "" {
 				t.Errorf("stdout = %q, want no prompt", stdout)
 			}
 		})
@@ -786,7 +834,7 @@ func TestGuardReviewGatePrompt(t *testing.T) {
 	}
 	prompt := func(command string) string {
 		t.Helper()
-		_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, cwd))
+		_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", command, cwd))
 		return askReason(t, stdout)
 	}
 	assertGolden(t, "guard-review-gate-skip", prompt("bot-sessions review-gate --skip 4"))
@@ -810,7 +858,7 @@ func TestGuardReviewGatePrompt(t *testing.T) {
 	})
 	for _, command := range []string{"bot-sessions review-gate", "bot-sessions review-gate --branch", "bot-sessions review-gate -h", "bot-sessions review-gate --skip 4 --help"} {
 		t.Run(command, func(t *testing.T) {
-			if _, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", command, cwd)); stdout != "" {
+			if _, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", command, cwd)); stdout != "" {
 				t.Errorf("stdout = %q, want no prompt", stdout)
 			}
 		})
@@ -822,7 +870,7 @@ func TestGuardWithoutCygpath(t *testing.T) {
 	t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })
 	goos = "windows"
 	cygpath = func(string) (string, error) { return "", errors.New("not found") }
-	_, stdout, _ := runGuardInput(t, hookInput("PreToolUse", "Bash", "gh issue create -t T -F /tmp/body.md", t.TempDir()))
+	_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", "Bash", "gh issue create -t T -F /tmp/body.md", t.TempDir(), ""))
 	if want := "Body (from /tmp/body.md):\n(guard can't find /tmp/body.md, because cygpath couldn't convert the path)"; !strings.Contains(askReason(t, stdout), want) {
 		t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
 	}
@@ -852,7 +900,7 @@ func TestGuardAsksDespiteChatApproval(t *testing.T) {
 		map[string]any{"type": "text", "text": "Repository: o/r\nTitle: Fix the guard\n\n```markdown\n" + body + "\n```\n\nRepository: o/r\nTitle: Document the guard\n\n```markdown\n" + body + "\n```"},
 	}}}
 	approve := map[string]any{"type": "user", "origin": map[string]string{"kind": "human"}, "message": map[string]any{"role": "user", "content": "approve"}}
-	transcript := writeJSONL(t, draft, approve)
+	transcript := writeJSONL(t, approve, draft)
 	for _, tc := range []struct {
 		name    string
 		command string
@@ -881,6 +929,86 @@ func TestGuardAsksDespiteChatApproval(t *testing.T) {
 				if !strings.Contains(reason, title) {
 					t.Errorf("reason = %q, want it to contain %q", reason, title)
 				}
+			}
+		})
+	}
+}
+
+func TestGuardRequiresShownDraft(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "body.md"), "Body text.\n")
+	writeFile(t, filepath.Join(dir, "crlf.md"), "Line one.\r\n\r\nLine two.\r\n")
+	shown := chatTranscript(t, "Repository: o/r\nTitle: Fix the guard\n\n```markdown\nBody text.\n```\n\n```\nLine one.\n\nLine two.\n```")
+	unshownChat := chatTranscript(t, "I drafted the issue and will file it now.")
+	decide := func(t *testing.T, event, command, transcript string) (code int, stdout, stderr string) {
+		t.Helper()
+		return runGuardInput(t, hookInputWith(event, "Bash", command, dir, transcript))
+	}
+	for _, command := range []string{
+		`gh issue create --repo o/r -t "Fix the guard" -F body.md`,
+		`gh issue edit 1 --repo o/r --title "Fix the guard"`,
+		`gh issue comment 1 --repo o/r -b "Body text."`,
+		`gh pr create --repo o/r -t "Fix the guard" -b "Body text."`,
+		`gh pr edit 2 --repo o/r --body-file crlf.md`,
+		`gh pr comment 2 --repo o/r --body "Body text."`,
+		`bot-sessions issue create --repo o/r --title "Fix the guard" --body-file body.md`,
+		`bash -c "gh issue comment 1 --repo o/r -b 'Body text.'"`,
+	} {
+		t.Run(command, func(t *testing.T) {
+			_, stdout, _ := decide(t, "PreToolUse", command, unshownChat)
+			if reason := denyReason(t, stdout); !strings.HasPrefix(reason, denyUnshown) {
+				t.Errorf("reason = %q, want the draft deny", reason)
+			}
+			_, stdout, _ = decide(t, "PreToolUse", command, shown)
+			askReason(t, stdout)
+		})
+	}
+	t.Run("deny message", func(t *testing.T) {
+		_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F body.md`, chatTranscript(t, "Title: Fix the guard"))
+		assertGolden(t, "guard-draft-unshown", denyReason(t, stdout))
+	})
+	t.Run("title missing", func(t *testing.T) {
+		_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix it" -F body.md`, shown)
+		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: title") {
+			t.Errorf("reason = %q, want Missing: title", reason)
+		}
+	})
+	t.Run("unread body", func(t *testing.T) {
+		_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F nope.md`, shown)
+		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+			t.Errorf("reason = %q, want Missing: body", reason)
+		}
+	})
+	t.Run("earlier turn", func(t *testing.T) {
+		earlier := writeJSONL(t,
+			map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "draft it"}},
+			map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Body text."}}}},
+			map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "file it"}},
+			map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Filing it."}}}},
+		)
+		_, stdout, _ := decide(t, "PreToolUse", `gh issue comment 1 --repo o/r -b "Body text."`, earlier)
+		denyReason(t, stdout)
+	})
+	t.Run("skill", func(t *testing.T) {
+		code, stdout, stderr := decide(t, "PreSkillShellCommand", `gh issue comment 1 --repo o/r -b "Body text."`, unshownChat)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, denyUnshown) {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want the draft deny", code, stdout, stderr)
+		}
+	})
+	for _, command := range []string{"gh issue edit 1 --repo o/r --add-label bug", "gh issue close 1 --repo o/r"} {
+		t.Run("without text "+command, func(t *testing.T) {
+			_, stdout, _ := decide(t, "PreToolUse", command, "")
+			if reason := askReason(t, stdout); strings.HasPrefix(reason, noChatWarning) {
+				t.Errorf("reason = %q, want it without the transcript warning", reason)
+			}
+		})
+	}
+	for name, transcript := range map[string]string{"no transcript path": "", "missing transcript": filepath.Join(dir, "missing.jsonl")} {
+		t.Run(name, func(t *testing.T) {
+			_, stdout, _ := decide(t, "PreToolUse", `gh issue comment 1 --repo o/r -b "Body text."`, transcript)
+			if reason, want := askReason(t, stdout), noChatWarning+"\n\nAction: gh issue comment\n"; !strings.HasPrefix(reason, want) {
+				t.Errorf("reason = %q, want it to start with %q", reason, want)
 			}
 		})
 	}

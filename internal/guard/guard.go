@@ -56,14 +56,69 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	if in.Tool == "PowerShell" {
 		psExe = toolPowerShell()
 	}
-	reason, creates := guardReason(in.Command, psExe, in.Cwd)
+	reason, drafts, creates := guardReason(in.Command, psExe, in.Cwd)
 	if creates && os.Getenv(ModeEnv) != "draft" {
 		return guardDeny(in, denyCreate, stdout, stderr)
 	}
 	if reason == "" {
 		return 0
 	}
+	if len(drafts) > 0 {
+		chat, err := claude.TurnText(in.TranscriptPath)
+		if in.TranscriptPath == "" || err != nil {
+			return guardAsk(in, noChatWarning+"\n\n"+reason, stdout, stderr)
+		}
+		if missing := unshown(drafts, chat); missing != "" {
+			return guardDeny(in, denyUnshown+"\n\n"+missing, stdout, stderr)
+		}
+	}
 	return guardAsk(in, reason, stdout, stderr)
+}
+
+// noChatWarning starts the prompt when guard can't read the transcript.
+const noChatWarning = "Warning: guard can't read the session's chat, so it didn't check that the draft was shown"
+
+// denyUnshown is guard's message when the chat in the current turn lacks a
+// write's title or body. The permission prompt can cut off a long body, so
+// the chat is where the maintainer reads it.
+const denyUnshown = "bot-sessions guard blocked this write, because the chat in this turn doesn't show its exact title and body. Show the draft as the rules describe: the repository, the title on its own line, and the body in a fenced code block. Then run the command again in the same turn."
+
+// draft is the text that one GitHub write sends, which the chat must show
+// before the write runs.
+type draft struct {
+	action, repo string
+	titles       []string
+	bodies       []draftBody
+}
+
+type draftBody struct {
+	text string
+	// known is false when guard can't read the body, such as unknown
+	// standard input or a missing file.
+	known bool
+}
+
+// unshown describes each draft whose title or body chat lacks, or returns
+// "" when chat shows them all.
+func unshown(drafts []draft, chat string) string {
+	chat = strings.ReplaceAll(chat, "\r\n", "\n")
+	shows := func(text string) bool {
+		return strings.Contains(chat, strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n")))
+	}
+	var parts []string
+	for _, d := range drafts {
+		var missing []string
+		if slices.ContainsFunc(d.titles, func(t string) bool { return !shows(t) }) {
+			missing = append(missing, "title")
+		}
+		if slices.ContainsFunc(d.bodies, func(b draftBody) bool { return !b.known || !shows(b.text) }) {
+			missing = append(missing, "body")
+		}
+		if len(missing) > 0 {
+			parts = append(parts, "Action: "+d.action+"\nRepository: "+d.repo+"\nMissing: "+strings.Join(missing, ", "))
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // guardDeny writes a deny as the hook's output. A skill's shell command is
@@ -142,10 +197,11 @@ func splitsQuotes(psExe string) bool {
 
 // guardReason describes each GitHub write in command, or returns "" when
 // command makes none. psExe is the PowerShell program that runs command, or
-// "" for a POSIX shell. creates reports whether command files an issue.
-func guardReason(command, psExe, cwd string) (reason string, creates bool) {
-	parts, creates := guardLine(command, psExe, cwd, 0)
-	return strings.Join(parts, "\n\n"), creates
+// "" for a POSIX shell. drafts holds the text that each write sends, and
+// creates reports whether command files an issue.
+func guardReason(command, psExe, cwd string) (reason string, drafts []draft, creates bool) {
+	parts, drafts, creates := guardLine(command, psExe, cwd, 0)
+	return strings.Join(parts, "\n\n"), drafts, creates
 }
 
 // maxNesting limits how deep guard follows scripts inside scripts, such as
@@ -155,14 +211,14 @@ const maxNesting = 4
 // guardLine describes each GitHub write in command, one prompt text per
 // write. creates reports whether a gh issue create or a bot-sessions issue
 // create in command, or in a script it runs, files an issue.
-func guardLine(command, psExe, cwd string, depth int) (parts []string, creates bool) {
+func guardLine(command, psExe, cwd string, depth int) (parts []string, drafts []draft, creates bool) {
 	powershell := psExe != ""
 	line, err := splitCommands(command, powershell)
 	if err != nil {
 		if mayWrite(command) {
-			return []string{fmt.Sprintf("bot-sessions guard couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)}, mayCreate(command)
+			return []string{fmt.Sprintf("bot-sessions guard couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)}, nil, mayCreate(command)
 		}
-		return nil, mayCreate(command)
+		return nil, nil, mayCreate(command)
 	}
 	g := &lineGuard{ps: powershell, psExe: psExe, command: command, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
 	for _, c := range line.cmds {
@@ -177,12 +233,19 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, creates b
 		// in every edition, without asking PowerShell.
 		changed := func() bool { return c.expandsFrom(argsAt+1) || slices.Contains(c.quotes[argsAt+1:], true) }
 		if isGh && !isReadOnly(args, changed) {
-			parts = append(parts, g.ghPrompt(c, args, repo, dir))
+			text, d := g.ghPrompt(c, args, repo, dir)
+			parts = append(parts, text)
+			if d != nil {
+				drafts = append(drafts, *d)
+			}
 			creates = creates || createsIssue(args)
 		}
 		if call, ok := botSessionsIssueArgs(c, dir, !powershell); ok {
-			if text := g.issuePrompt(c, call); text != "" {
+			if text, d := g.issuePrompt(c, call); text != "" {
 				parts = append(parts, text)
+				if d != nil {
+					drafts = append(drafts, *d)
+				}
 				creates = true
 			}
 		}
@@ -220,8 +283,9 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, creates b
 		case ok && depth >= maxNesting:
 			parts = append(parts, "bot-sessions guard stops reading scripts nested this deep:\n\n"+c.text)
 		case ok:
-			inParts, inCreates := guardLine(script, inner, dir, depth+1)
+			inParts, inDrafts, inCreates := guardLine(script, inner, dir, depth+1)
 			parts = append(parts, inParts...)
+			drafts = append(drafts, inDrafts...)
 			creates = creates || inCreates
 		}
 		g.recordWrites(c, dir)
@@ -232,7 +296,7 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, creates b
 			parts = append(parts, "bot-sessions guard doesn't read the commands that the shell expands in this text, and it may write to GitHub:\n\n"+text)
 		}
 	}
-	return parts, creates
+	return parts, drafts, creates
 }
 
 // setsGhRepo reports whether words may set GH_REPO for the line's later
@@ -1156,8 +1220,10 @@ func positionals(args []string, boolFlags ...string) []string {
 
 // ghPrompt describes one gh write: the action, the repository and the
 // number, then the title, labels and full text that it sends. Claude Code
-// shows the raw command under the prompt, so the prompt leaves it out.
-func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) string {
+// shows the raw command under the prompt, so the prompt leaves it out. d is
+// the write's draft when the write is one of draftWrites and sends a title
+// or a body.
+func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) (text string, d *draft) {
 	p := &promptLines{}
 	add, addText := p.add, p.addText
 	action := "gh"
@@ -1175,6 +1241,8 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 		add("Number", number)
 	}
 	sub := strings.Join(args[:min(2, len(args))], " ")
+	var titles []string
+	var bodies []draftBody
 	rest := args[min(2, len(args)):]
 	switch {
 	case len(args) > 0 && args[0] == "api":
@@ -1200,7 +1268,8 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 		add("Description", flagValues(rest, "--description", "-d")...)
 		add("Color", flagValues(rest, "--color", "-c")...)
 	default:
-		add("Title", flagValues(rest, "--title", "-t")...)
+		titles = flagValues(rest, "--title", "-t")
+		add("Title", titles...)
 		if labels := flagValues(rest, "--label", "-l", "--add-label"); len(labels) > 0 {
 			add("Labels", strings.Join(labels, ", "))
 		}
@@ -1213,9 +1282,12 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 		}
 		for _, b := range flagValues(rest, bodyFlags...) {
 			addText("Body", b)
+			bodies = append(bodies, draftBody{b, true})
 		}
 		for _, f := range flagValues(rest, "--body-file", "-F") {
-			addText("Body (from "+f+")", g.fileText(c, f, dir))
+			text, known := g.fileBody(c, f, dir)
+			addText("Body (from "+f+")", text)
+			bodies = append(bodies, draftBody{text, known})
 		}
 		if sub == "pr create" || sub == "pr edit" {
 			add("Base", flagValues(rest, "--base", "-B")...)
@@ -1224,7 +1296,10 @@ func (g *lineGuard) ghPrompt(c shellCommand, args []string, repo, dir string) st
 			add("Head", flagValues(rest, "--head", "-H")...)
 		}
 	}
-	return p.String()
+	if slices.Contains(draftWrites, sub) && len(titles)+len(bodies) > 0 {
+		d = &draft{action: action, repo: repo, titles: titles, bodies: bodies}
+	}
+	return p.String(), d
 }
 
 // argWarnings adds a Warning line when the shell expands one of c's words
@@ -1238,6 +1313,10 @@ func argWarnings(p *promptLines, c shellCommand, first int, effect string) {
 		p.add("Warning", "PowerShell splits an argument that holds a double quote, so the command may "+effect)
 	}
 }
+
+// draftWrites lists the gh writes whose title and body the chat must show
+// before they run.
+var draftWrites = []string{"issue create", "issue new", "issue edit", "issue comment", "pr create", "pr edit", "pr comment"}
 
 // promptLines builds a permission prompt's text, one labeled line at a
 // time.
@@ -1332,9 +1411,10 @@ func botSessionsIssueArgs(c shellCommand, dir string, posix bool) (botIssueCall,
 }
 
 // issuePrompt describes bot-sessions issue create: the repository, then the title,
-// labels, body, blockers and parent that it files. It returns "" for --help,
-// which files nothing.
-func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) string {
+// labels, body, blockers and parent that it files, and its draft. It returns
+// "" for --help, which files nothing. The draft is nil when the arguments
+// don't parse.
+func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) (string, *draft) {
 	p := &promptLines{}
 	p.add("Action", "bot-sessions issue create")
 	args := c.words[call.first:]
@@ -1348,16 +1428,16 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) string {
 	req, err := issueflags.Parse(args)
 	switch {
 	case errors.Is(err, pflag.ErrHelp) && !expanded:
-		return ""
+		return "", nil
 	case errors.Is(err, pflag.ErrHelp):
 		p.add("Problem", "the arguments as written ask for help, but the expanded command may file an issue")
-		return p.String()
+		return p.String(), nil
 	case err != nil && expanded:
 		p.add("Problem", fmt.Sprintf("the arguments as written don't parse (%v)", err))
-		return p.String()
+		return p.String(), nil
 	case err != nil:
 		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v), so the command files nothing", err))
-		return p.String()
+		return p.String(), nil
 	}
 	repo := req.Repo
 	if repo == "" {
@@ -1369,7 +1449,8 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) string {
 	if len(req.Labels) > 0 {
 		p.add("Labels", strings.Join(req.Labels, ", "))
 	}
-	p.addText("Body (from "+req.BodyFile+")", g.fileText(c, req.BodyFile, dir))
+	text, known := g.fileBody(c, req.BodyFile, dir)
+	p.addText("Body (from "+req.BodyFile+")", text)
 	if len(req.Blockers) > 0 {
 		var refs []string
 		for _, b := range req.Blockers {
@@ -1380,7 +1461,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) string {
 	if req.Parent != "" {
 		p.add("Parent", "#"+req.Parent)
 	}
-	return p.String()
+	return p.String(), &draft{action: "bot-sessions issue create", repo: repo, titles: []string{req.Title}, bodies: []draftBody{{text, known}}}
 }
 
 // findJob is a variable so tests can supply a fixed job.
@@ -1561,30 +1642,36 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 // fileText is the text gh reads from file, or a line that says why the
 // prompt can't show it.
 func (g *lineGuard) fileText(c shellCommand, file, dir string) string {
+	text, _ := g.fileBody(c, file, dir)
+	return text
+}
+
+// fileBody is fileText, and known reports whether guard read the text.
+func (g *lineGuard) fileBody(c shellCommand, file, dir string) (text string, known bool) {
 	if file == "-" {
 		if c.hasStdin {
-			return c.stdin
+			return c.stdin, true
 		}
-		return "(read from standard input, which the prompt can't show)"
+		return "(read from standard input, which the prompt can't show)", false
 	}
 	path, ok := resolvePath(dir, file, !g.ps)
 	if !ok {
-		return fmt.Sprintf("(guard can't find %s, because cygpath couldn't convert the path)", file)
+		return fmt.Sprintf("(guard can't find %s, because cygpath couldn't convert the path)", file), false
 	}
 	if w, ok := g.written[path]; ok {
 		if w.known {
-			return w.text
+			return w.text, true
 		}
-		return fmt.Sprintf("(an earlier command in the line writes %s, and the prompt can't show what it writes)", path)
+		return fmt.Sprintf("(an earlier command in the line writes %s, and the prompt can't show what it writes)", path), false
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Sprintf("(%s is missing)", path)
+		return fmt.Sprintf("(%s is missing)", path), false
 	}
 	if err != nil {
-		return fmt.Sprintf("(%s can't be read: %v)", path, err)
+		return fmt.Sprintf("(%s can't be read: %v)", path, err), false
 	}
-	return string(data)
+	return string(data), true
 }
 
 // gitPushArgs finds git push in words and returns the folder git runs in
