@@ -221,40 +221,39 @@ func TestContinueRejectsArguments(t *testing.T) {
 func TestNextStep(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	plan := sessionRecord{Issue: 12, Mode: "plan"}
-	build := sessionRecord{Issue: 12, Mode: "build"}
-	readyBuild := sessionRecord{Issue: 12, Mode: "build", Ready: true}
-	review := sessionRecord{Issue: 12, Mode: "review"}
-	stoppedHandOff := sessionRecord{Issue: 12, Mode: "plan", Worktree: "wt", Next: []string{"continue", "12"}, HandOff: true}
-	runningHandOff := sessionRecord{Issue: 12, Mode: "plan", Worktree: "wt", Next: []string{"continue", "12"}, Started: time.Now()}
+	plan := session.Session{Issue: 12, Mode: "plan"}
+	build := session.Session{Issue: 12, Mode: "build"}
+	readyBuild := withState(session.Session{Issue: 12, Mode: "build"}, recordState{ready: true})
+	review := session.Session{Issue: 12, Mode: "review"}
+	stoppedHandOff := withState(session.Session{Issue: 12, Mode: "plan", Worktree: "wt"}, recordState{next: []string{"continue", "12"}, handOff: true})
+	runningHandOff := withState(session.Session{Issue: 12, Mode: "plan", Worktree: "wt", Started: time.Now()}, recordState{next: []string{"continue", "12"}})
 	closingHandOff := stoppedHandOff
 	closingHandOff.ClosingPID, closingHandOff.ClosingStarted = os.Getpid(), time.Now()
 	// #14's session hands off to continue 12 14.
-	otherHandOff := sessionRecord{Issue: 14, Mode: "plan", Worktree: "wt14", Next: []string{"continue", "12", "14"}, HandOff: true}
-	otherRunning := otherHandOff
-	otherRunning.HandOff, otherRunning.Started = false, time.Now()
+	otherHandOff := withState(session.Session{Issue: 14, Mode: "plan", Worktree: "wt14"}, recordState{next: []string{"continue", "12", "14"}, handOff: true})
+	otherRunning := withState(session.Session{Issue: 14, Mode: "plan", Worktree: "wt14", Started: time.Now()}, recordState{next: []string{"continue", "12", "14"}})
 	tests := []struct {
 		name string
 		f    stageFacts
 		want step
 	}{
-		{"stopped hand-off", stageFacts{open: true, records: []sessionRecord{stoppedHandOff}, handOffs: []sessionRecord{stoppedHandOff}, planReady: true}, step{args: []string{"continue", "12"}, handOff: "wt"}},
-		{"running hand-off", stageFacts{open: true, records: []sessionRecord{runningHandOff}, handOffs: []sessionRecord{runningHandOff}, planReady: true}, step{note: "#12's plan session hands off to bot-sessions continue 12 after its turn"}},
-		{"closed with a stopped hand-off", stageFacts{records: []sessionRecord{stoppedHandOff}, handOffs: []sessionRecord{stoppedHandOff}}, step{args: []string{"continue", "12"}, handOff: "wt"}},
-		{"closing hand-off", stageFacts{open: true, records: []sessionRecord{closingHandOff}, handOffs: []sessionRecord{closingHandOff}}, step{note: "#12's plan session is still in progress"}},
-		{"another issue's hand-off", stageFacts{open: true, handOffs: []sessionRecord{otherHandOff}}, step{args: []string{"continue", "12", "14"}, handOff: "wt14"}},
-		{"another issue's running hand-off", stageFacts{open: true, handOffs: []sessionRecord{otherRunning}}, step{note: "#14's plan session hands off to bot-sessions continue 12 14 after its turn"}},
-		{"closed with a session", stageFacts{records: []sessionRecord{review}}, step{args: []string{"end", "12"}}},
+		{"stopped hand-off", stageFacts{open: true, records: []session.Session{stoppedHandOff}, handOffs: []session.Session{stoppedHandOff}, planReady: true}, step{args: []string{"continue", "12"}, handOff: "wt"}},
+		{"running hand-off", stageFacts{open: true, records: []session.Session{runningHandOff}, handOffs: []session.Session{runningHandOff}, planReady: true}, step{note: "#12's plan session hands off to bot-sessions continue 12 after its turn"}},
+		{"closed with a stopped hand-off", stageFacts{records: []session.Session{stoppedHandOff}, handOffs: []session.Session{stoppedHandOff}}, step{args: []string{"continue", "12"}, handOff: "wt"}},
+		{"closing hand-off", stageFacts{open: true, records: []session.Session{closingHandOff}, handOffs: []session.Session{closingHandOff}}, step{note: "#12's plan session is still in progress"}},
+		{"another issue's hand-off", stageFacts{open: true, handOffs: []session.Session{otherHandOff}}, step{args: []string{"continue", "12", "14"}, handOff: "wt14"}},
+		{"another issue's running hand-off", stageFacts{open: true, handOffs: []session.Session{otherRunning}}, step{note: "#14's plan session hands off to bot-sessions continue 12 14 after its turn"}},
+		{"closed with a session", stageFacts{records: []session.Session{review}}, step{args: []string{"end", "12"}}},
 		{"closed", stageFacts{}, step{note: "#12 is done"}},
-		{"review passed", stageFacts{open: true, openPRs: []int{30}, reviewPassed: true, records: []sessionRecord{review}}, step{args: []string{"merge", "12"}}},
+		{"review passed", stageFacts{open: true, openPRs: []int{30}, reviewPassed: true, records: []session.Session{review}}, step{args: []string{"merge", "12"}}},
 		{"review not passed", stageFacts{open: true, openPRs: []int{30}}, step{args: []string{"review", "12"}}},
 		{"two pull requests", stageFacts{open: true, openPRs: []int{30, 31}, reviewPassed: true}, step{args: []string{"review", "12"}}},
-		{"ready build session", stageFacts{open: true, records: []sessionRecord{readyBuild}}, step{args: []string{"review", "12"}}},
-		{"working review session", stageFacts{open: true, openPRs: []int{30}, records: []sessionRecord{review}}, step{note: "#12's review session is still in progress"}},
-		{"plan approved", stageFacts{open: true, records: []sessionRecord{plan}, planReady: true}, step{args: []string{"build", "12"}}},
-		{"plan unapproved", stageFacts{open: true, records: []sessionRecord{plan}}, step{note: "#12's plan session is still in progress"}},
-		{"plan stale", stageFacts{open: true, records: []sessionRecord{plan}, planStale: true}, step{note: "#12 changed after its plan was approved; run bot-sessions restart --mode plan 12"}},
-		{"working build session", stageFacts{open: true, records: []sessionRecord{build}}, step{note: "#12's build session is still in progress"}},
+		{"ready build session", stageFacts{open: true, records: []session.Session{readyBuild}}, step{args: []string{"review", "12"}}},
+		{"working review session", stageFacts{open: true, openPRs: []int{30}, records: []session.Session{review}}, step{note: "#12's review session is still in progress"}},
+		{"plan approved", stageFacts{open: true, records: []session.Session{plan}, planReady: true}, step{args: []string{"build", "12"}}},
+		{"plan unapproved", stageFacts{open: true, records: []session.Session{plan}}, step{note: "#12's plan session is still in progress"}},
+		{"plan stale", stageFacts{open: true, records: []session.Session{plan}, planStale: true}, step{note: "#12 changed after its plan was approved; run bot-sessions restart --mode plan 12"}},
+		{"working build session", stageFacts{open: true, records: []session.Session{build}}, step{note: "#12's build session is still in progress"}},
 		{"blocked", stageFacts{open: true, blockers: []string{"#5", "o/x#3"}}, step{note: "#12 is blocked by #5, o/x#3"}},
 		{"parent", stageFacts{open: true, subs: []int{8, 9}}, step{note: "#12 has open sub-issues: #8, #9"}},
 		{"ready to plan", stageFacts{open: true}, step{args: []string{"plan", "12"}}},
@@ -317,7 +316,7 @@ func TestContinueRunsEachIssuesNextStep(t *testing.T) {
 		18: openIssue,
 		20: closedIssue,
 	}, []gh.Issue{issue(12), issue(16), issue(18, blockedBy(ref(12, "OPEN")))}, 30)
-	addRecord(t, e, sessionRecord{Issue: 20, Mode: "review", Worktree: filepath.Join(dir, "wt-20")})
+	addRecord(t, e, session.Session{Issue: 20, Mode: "review", Worktree: filepath.Join(dir, "wt-20")})
 	ran := recordCommands(t, e)
 	code, stdout, stderr := runContinueCode(e, "12", "14", "16", "18", "20", "12")
 	if code != 0 || stderr != "" {
@@ -393,13 +392,13 @@ func TestContinueDraftLabel(t *testing.T) {
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{41: openIssue, 42: openIssue}, []gh.Issue{issue(41), issue(42, blockedBy(ref(41, "OPEN")))})
 	ran := recordCommands(t, e)
-	draft := sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-1")}
+	draft := session.Session{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-1")}
 	addRecord(t, e, draft)
 	code, stdout, stderr := runContinueCode(e, "draft-1")
 	if want := "draft-1's draft session is still in progress\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("working: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
-	if _, err := e.updateRecord(draft.Worktree, func(r *sessionRecord) { r.Ready, r.FiledIssues = true, []int{41, 42} }); err != nil {
+	if _, err := e.updateRecord(draft.Worktree, func(r *session.Session) { *r = withState(*r, recordState{ready: true, filedIssues: []int{41, 42}}) }); err != nil {
 		t.Fatal(err)
 	}
 	code, stdout, stderr = runContinueCode(e, "draft-1")
@@ -436,7 +435,7 @@ func TestContinueStalePlan(t *testing.T) {
 			setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14, func(is *gh.Issue) { is.UpdatedAt = changed })})
 			writeApprovedDraft(t, dir, 14)
 			setTime(t, filepath.Join(dir, "plans", "14.approved"), changed.Add(-time.Minute))
-			addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, e, 14), Started: tt.started})
+			addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, e, 14), Started: tt.started})
 			ran := recordCommands(t, e)
 			code, stdout, stderr := runContinueCode(e, "14")
 			if code != 0 || stdout != tt.want || stderr != "" {
@@ -466,12 +465,12 @@ func TestContinueHandsOffInsidePlanSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || !slices.Equal(records[0].Next, []string{"continue", "14"}) {
+	if len(records) != 1 || !slices.Equal(records[0].Next(), []string{"continue", "14"}) {
 		t.Fatalf("records = %+v, want the plan session with continue 14 as its next command", records)
 	}
 
 	os.Unsetenv(worktreeEnv)
-	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
 		t.Fatal(err)
 	}
 	next, err := e.takeNext(wt)
@@ -517,12 +516,12 @@ func TestContinueHandOffKeepsClaudeArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"continue", "14", "--claude-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next, want) {
+	if want := []string{"continue", "14", "--claude-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next(), want) {
 		t.Fatalf("records = %+v, want the plan session with next command %q", records, want)
 	}
 
 	os.Unsetenv(worktreeEnv)
-	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
 		t.Fatal(err)
 	}
 	next, err := e.takeNext(wt)
@@ -554,8 +553,9 @@ func handOffPlan(t *testing.T, running bool) (*env, string) {
 	if running {
 		pid, _ = startHelper(t, "sleep")
 	}
-	if _, err := e.updateRecord(wt, func(r *sessionRecord) {
-		r.WrapperPID, r.Started, r.Next = pid, time.Now().Add(-time.Hour), []string{"end", "14"}
+	if _, err := e.updateRecord(wt, func(r *session.Session) {
+		r.WrapperPID, r.Started = pid, time.Now().Add(-time.Hour)
+		r.RecordNext([]string{"end", "14"})
 		if running {
 			r.Started = time.Now()
 		}
@@ -573,7 +573,7 @@ func recordedNext(t *testing.T, e *env) []string {
 	}
 	var next []string
 	for _, r := range records {
-		next = append(next, r.Next...)
+		next = append(next, r.Next()...)
 	}
 	return next
 }
@@ -635,8 +635,9 @@ func TestContinueRunsHandOffOnceForEachSession(t *testing.T) {
 	t.Parallel()
 	e, _, _, _ := continuePlans(t, []int{14, 16}, []int{14, 16})
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
-	if _, err := e.updateRecord(worktreeOf(t, e, 14), func(r *sessionRecord) {
-		r.WrapperPID, r.Started, r.Next = 0, time.Now().Add(-time.Hour), []string{"continue", "14", "16"}
+	if _, err := e.updateRecord(worktreeOf(t, e, 14), func(r *session.Session) {
+		r.WrapperPID, r.Started = 0, time.Now().Add(-time.Hour)
+		r.RecordNext([]string{"continue", "14", "16"})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -704,7 +705,7 @@ func TestContinueMode(t *testing.T) {
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
-	addRecord(t, e, sessionRecord{Issue: 12, Mode: "build", Worktree: filepath.Join(dir, "wt-12")})
+	addRecord(t, e, session.Session{Issue: 12, Mode: "build", Worktree: filepath.Join(dir, "wt-12")})
 	tests := []struct {
 		args []string
 		want string
@@ -755,11 +756,11 @@ func setStartAll(t *testing.T, e *env, dir string) {
 		22: openIssue,
 		41: openIssue,
 	}, []gh.Issue{issue(12), issue(14), issue(16), issue(18, blockedBy(ref(12, "OPEN"))), issue(22), issue(41)}, 30)
-	addRecord(t, e, sessionRecord{Issue: 20, Mode: "review", Worktree: filepath.Join(dir, "wt-20")})
-	addRecord(t, e, sessionRecord{Issue: 22, Mode: "build", Worktree: filepath.Join(dir, "wt-22")})
-	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, "draft-1"), Ready: true, FiledIssues: []int{41}})
-	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, "draft-2"), Ready: true})
-	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, "draft-3")})
+	addRecord(t, e, session.Session{Issue: 20, Mode: "review", Worktree: filepath.Join(dir, "wt-20")})
+	addRecord(t, e, session.Session{Issue: 22, Mode: "build", Worktree: filepath.Join(dir, "wt-22")})
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-1")}, recordState{ready: true, filedIssues: []int{41}}))
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-2")}, recordState{ready: true}))
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-3")})
 }
 
 const startAllList = "#18 is blocked by #12\n#22's build session is still in progress\n" +
@@ -956,7 +957,7 @@ func TestContinuePicker(t *testing.T) {
 // wrapperRun makes each tab that e's fake runner opens change its record
 // with change, in place of a wrapper. A nil change leaves the record as it
 // is, like a wrapper that never runs.
-func wrapperRun(t *testing.T, e *env, wait time.Duration, change func(r *sessionRecord)) {
+func wrapperRun(t *testing.T, e *env, wait time.Duration, change func(r *session.Session)) {
 	t.Helper()
 	e.launchWait = wait
 	e.newRunner(e).(*fakeRunner).run = func(w runner.Window) {
@@ -973,7 +974,7 @@ func TestLaunchWaitsForTheWrapperToClaim(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
-	wrapperRun(t, e, time.Minute, func(r *sessionRecord) { r.WrapperPID, r.Started = os.Getpid(), time.Now() })
+	wrapperRun(t, e, time.Minute, func(r *session.Session) { r.WrapperPID, r.Started = os.Getpid(), time.Now() })
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 || stderr != "" {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
@@ -983,7 +984,7 @@ func TestLaunchReportsTheWrappersError(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
-	wrapperRun(t, e, time.Minute, func(r *sessionRecord) { r.Error, r.Started = "boom", time.Now() })
+	wrapperRun(t, e, time.Minute, func(r *session.Session) { r.Error, r.Started = "boom", time.Now() })
 	code, _, stderr := runPlanCode(e, "14")
 	if want := "bot-sessions plan: #14's plan session failed to start: boom\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -1037,7 +1038,7 @@ func TestLaunchCountsAReplacingWrapperThatEndsTheOldSessionAsStarted(t *testing.
 	e := testEnv(t, dir)
 	fakeReview(t, e, nil, nil, nil)
 	runningSession(t, e, dir, 14, "build", "feat/x")
-	wrapperRun(t, e, time.Minute, func(r *sessionRecord) { r.ClosingPID, r.ClosingStarted = os.Getpid(), time.Now() })
+	wrapperRun(t, e, time.Minute, func(r *session.Session) { r.ClosingPID, r.ClosingStarted = os.Getpid(), time.Now() })
 	if code, _, stderr := runRestartCode(e, "14"); code != 0 || stderr != "" {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
@@ -1049,7 +1050,7 @@ func TestLaunchKeepsAFailedRecordsErrorWhenAnotherSessionFails(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeStart(t, e, "windows")
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now(), Error: "boom"})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now(), Error: "boom"})
 	taken := opening{Session: session.New(dir, 16, "plan")}
 	if err := os.MkdirAll(taken.Worktree, 0o755); err != nil {
 		t.Fatal(err)

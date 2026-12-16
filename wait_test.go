@@ -6,18 +6,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // waitRecords records one running session per rec, with a fresh start
 // time and a short poll interval.
-func waitRecords(t *testing.T, e *env, recs ...sessionRecord) string {
+func waitRecords(t *testing.T, e *env, recs ...session.Session) string {
 	t.Helper()
 	setSessionsDir(t, e)
 	e.waitInterval = 10 * time.Millisecond
 	root := t.TempDir()
 	for _, r := range recs {
 		if r.Worktree == "" {
-			r.Worktree = filepath.Join(root, r.label())
+			r.Worktree = filepath.Join(root, r.Label())
 		}
 		if r.Started.IsZero() {
 			r.Started = time.Now()
@@ -48,10 +50,10 @@ func later(t *testing.T, after time.Duration, f func()) {
 }
 
 // changeLater applies change to the session of issue n after a short delay.
-func changeLater(t *testing.T, e *env, n int, after time.Duration, change func(*sessionRecord)) {
+func changeLater(t *testing.T, e *env, n int, after time.Duration, change func(*session.Session)) {
 	t.Helper()
 	later(t, after, func() {
-		err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 			for i := range records {
 				if records[i].Issue == n {
 					change(&records[i])
@@ -67,13 +69,13 @@ func changeLater(t *testing.T, e *env, n int, after time.Duration, change func(*
 
 func readyLater(t *testing.T, e *env, n int, after time.Duration) {
 	t.Helper()
-	changeLater(t, e, n, after, func(r *sessionRecord) { r.Ready = true })
+	changeLater(t, e, n, after, func(r *session.Session) { r.EndTurn(true) })
 }
 
 // endLater makes the session of issue n stop running after a short delay.
 func endLater(t *testing.T, e *env, n int, after time.Duration) {
 	t.Helper()
-	changeLater(t, e, n, after, func(r *sessionRecord) { r.Started = time.Now().Add(-time.Hour) })
+	changeLater(t, e, n, after, func(r *session.Session) { r.Started = time.Now().Add(-time.Hour) })
 }
 
 func checkWait(t *testing.T, e *env, args []string, wantCode int, wantStdout, wantStderr string) {
@@ -87,14 +89,14 @@ func checkWait(t *testing.T, e *env, args []string, wantCode int, wantStdout, wa
 func TestWaitReturnsAtOnceForReadySession(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Ready: true}, sessionRecord{Issue: 76, Mode: "build"})
+	waitRecords(t, e, withState(session.Session{Issue: 75, Mode: "plan"}, recordState{ready: true}), session.Session{Issue: 76, Mode: "build"})
 	checkWait(t, e, []string{"75", "76", "--timeout", "1s"}, 0, "#75 plan session is ready\n", "")
 }
 
 func TestWaitAnyReturnsForFirstReadySession(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "build"})
+	waitRecords(t, e, session.Session{Issue: 75, Mode: "plan"}, session.Session{Issue: 76, Mode: "build"})
 	readyLater(t, e, 76, 250*time.Millisecond)
 	checkWait(t, e, []string{"--any", "75", "76", "--timeout", "10s"}, 0, "#76 build session is ready\n", "")
 }
@@ -102,7 +104,7 @@ func TestWaitAnyReturnsForFirstReadySession(t *testing.T) {
 func TestWaitWaitsForEveryNamedSession(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "build"}, sessionRecord{Issue: 77, Mode: "plan"})
+	waitRecords(t, e, session.Session{Issue: 75, Mode: "plan"}, session.Session{Issue: 76, Mode: "build"}, session.Session{Issue: 77, Mode: "plan"})
 	readyLater(t, e, 76, 250*time.Millisecond)
 	readyLater(t, e, 75, 1500*time.Millisecond)
 	checkWait(t, e, []string{"75", "76", "--timeout", "10s"}, 0, "#76 build session is ready\n#75 plan session is ready\n", "")
@@ -111,21 +113,21 @@ func TestWaitWaitsForEveryNamedSession(t *testing.T) {
 func TestWaitAllWatchesEverySession(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Ready: true}, sessionRecord{Mode: "draft", Ready: true, Worktree: filepath.Join(t.TempDir(), "draft-1")})
+	waitRecords(t, e, withState(session.Session{Issue: 75, Mode: "plan"}, recordState{ready: true}), withState(session.Session{Mode: "draft", Worktree: filepath.Join(t.TempDir(), "draft-1")}, recordState{ready: true}))
 	checkWait(t, e, []string{"-a"}, 0, "#75 plan session is ready\ndraft-1 draft session is ready\n", "")
 }
 
 func TestWaitAllSkipsStoppedSessions(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Started: time.Now().Add(-time.Hour)}, sessionRecord{Issue: 76, Mode: "build", Ready: true})
+	waitRecords(t, e, session.Session{Issue: 75, Mode: "plan", Started: time.Now().Add(-time.Hour)}, withState(session.Session{Issue: 76, Mode: "build"}, recordState{ready: true}))
 	checkWait(t, e, []string{"--all", "--any"}, 0, "#76 build session is ready\n", "")
 }
 
 func TestWaitPicker(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "build", Ready: true})
+	waitRecords(t, e, session.Session{Issue: 75, Mode: "plan"}, withState(session.Session{Issue: 76, Mode: "build"}, recordState{ready: true}))
 	// Down, then Space checks #76, and Enter confirms.
 	setPicker(e, "\x1b[B \r")
 	code, stdout, stderr := runWaitArgs(e, "--timeout", "1s")
@@ -143,7 +145,7 @@ func TestWaitPicker(t *testing.T) {
 func TestWaitByPullRequest(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Ready: true}, sessionRecord{Issue: 76, Mode: "build"})
+	waitRecords(t, e, withState(session.Session{Issue: 75, Mode: "plan"}, recordState{ready: true}), session.Session{Issue: 76, Mode: "build"})
 	setPRs(t, e, map[int][]int{80: {75}}, nil)
 	checkWait(t, e, []string{"80", "--timeout", "1s"}, 0, "PR #80 closes #75\n#75 plan session is ready\n", "")
 }
@@ -153,15 +155,15 @@ func TestWaitAcceptsDraftLabel(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	root := t.TempDir()
 	waitRecords(t, e,
-		sessionRecord{Mode: "draft", Worktree: filepath.Join(root, "draft-1")},
-		sessionRecord{Mode: "draft", Ready: true, Worktree: filepath.Join(root, "draft-2")})
+		session.Session{Mode: "draft", Worktree: filepath.Join(root, "draft-1")},
+		withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, "draft-2")}, recordState{ready: true}))
 	checkWait(t, e, []string{"draft-2"}, 0, "draft-2 draft session is ready\n", "")
 }
 
 func TestWaitAcceptsRange(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 3, Mode: "plan", Ready: true}, sessionRecord{Issue: 4, Mode: "build", Ready: true}, sessionRecord{Issue: 7, Mode: "plan"})
+	waitRecords(t, e, withState(session.Session{Issue: 3, Mode: "plan"}, recordState{ready: true}), withState(session.Session{Issue: 4, Mode: "build"}, recordState{ready: true}), session.Session{Issue: 7, Mode: "plan"})
 	code, stdout, stderr := runWaitArgs(e, "3", "4", "--timeout", "1s")
 	if code != 0 || stderr != "" {
 		t.Fatalf("wait 3 4: exit code = %d, stderr = %q", code, stderr)
@@ -175,21 +177,21 @@ func TestWaitFailures(t *testing.T) {
 	ended := time.Now().Add(-time.Hour)
 	for _, tc := range []struct {
 		name    string
-		records []sessionRecord
+		records []session.Session
 		args    []string
 		stderr  string
 	}{
-		{"range without sessions", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"2:5"},
+		{"range without sessions", []session.Session{{Issue: 75, Mode: "plan"}}, []string{"2:5"},
 			"bot-sessions wait: \"2:5\" names no recorded session or pull request\n"},
-		{"unknown issue", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"75", "9"},
+		{"unknown issue", []session.Session{{Issue: 75, Mode: "plan"}}, []string{"75", "9"},
 			"bot-sessions wait: #9 has no recorded session\n"},
-		{"unknown draft", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"draft-3"},
+		{"unknown draft", []session.Session{{Issue: 75, Mode: "plan"}}, []string{"draft-3"},
 			"bot-sessions wait: draft-3 has no recorded session\n"},
-		{"stopped issue", []sessionRecord{{Issue: 75, Mode: "plan"}, {Issue: 76, Mode: "build", Started: ended}}, []string{"75", "76"},
+		{"stopped issue", []session.Session{{Issue: 75, Mode: "plan"}, {Issue: 76, Mode: "build", Started: ended}}, []string{"75", "76"},
 			"bot-sessions wait: #76 has no running session\n"},
-		{"stopped draft", []sessionRecord{{Mode: "draft", Started: ended, Worktree: filepath.Join(t.TempDir(), "draft-1")}}, []string{"draft-1"},
+		{"stopped draft", []session.Session{{Mode: "draft", Started: ended, Worktree: filepath.Join(t.TempDir(), "draft-1")}}, []string{"draft-1"},
 			"bot-sessions wait: draft-1 has no running session\n"},
-		{"timeout", []sessionRecord{{Issue: 75, Mode: "plan"}}, []string{"--timeout", "50ms", "75"},
+		{"timeout", []session.Session{{Issue: 75, Mode: "plan"}}, []string{"--timeout", "50ms", "75"},
 			"bot-sessions wait: timed out after 50ms\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -202,14 +204,14 @@ func TestWaitFailures(t *testing.T) {
 func TestWaitReturnsForStoppedReadySession(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Ready: true, Started: time.Now().Add(-time.Hour)})
+	waitRecords(t, e, withState(session.Session{Issue: 75, Mode: "plan", Started: time.Now().Add(-time.Hour)}, recordState{ready: true}))
 	checkWait(t, e, []string{"75"}, 0, "#75 plan session is ready\n", "")
 }
 
 func TestWaitAnyFailsWhenEverySessionEnds(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "plan"})
+	waitRecords(t, e, session.Session{Issue: 75, Mode: "plan"}, session.Session{Issue: 76, Mode: "plan"})
 	endLater(t, e, 75, 100*time.Millisecond)
 	endLater(t, e, 76, 250*time.Millisecond)
 	checkWait(t, e, []string{"--any", "75", "76", "--timeout", "10s"}, 1, "", "bot-sessions wait: every session ended before it became ready\n")
@@ -218,7 +220,7 @@ func TestWaitAnyFailsWhenEverySessionEnds(t *testing.T) {
 func TestWaitFailsWhenOneSessionEnds(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "build"})
+	waitRecords(t, e, session.Session{Issue: 75, Mode: "plan"}, session.Session{Issue: 76, Mode: "build"})
 	endLater(t, e, 76, 250*time.Millisecond)
 	checkWait(t, e, []string{"75", "76", "--timeout", "10s"}, 1, "", "bot-sessions wait: #76 build session ended before it became ready\n")
 }
@@ -226,7 +228,7 @@ func TestWaitFailsWhenOneSessionEnds(t *testing.T) {
 func TestWaitAnyKeepsWaitingWhileOneSessionRuns(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "build"})
+	waitRecords(t, e, session.Session{Issue: 75, Mode: "plan"}, session.Session{Issue: 76, Mode: "build"})
 	endLater(t, e, 76, 100*time.Millisecond)
 	readyLater(t, e, 75, 750*time.Millisecond)
 	checkWait(t, e, []string{"--any", "75", "76", "--timeout", "10s"}, 0, "#75 plan session is ready\n", "")
@@ -235,9 +237,9 @@ func TestWaitAnyKeepsWaitingWhileOneSessionRuns(t *testing.T) {
 func TestWaitFailsWhenRecordIsRemoved(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"})
+	waitRecords(t, e, session.Session{Issue: 75, Mode: "plan"})
 	later(t, 250*time.Millisecond, func() {
-		e.updateSessions(func([]sessionRecord) ([]sessionRecord, error) { return nil, nil })
+		e.updateSessions(func([]session.Session) ([]session.Session, error) { return nil, nil })
 	})
 	checkWait(t, e, []string{"75", "--timeout", "10s"}, 1, "", "bot-sessions wait: every session ended before it became ready\n")
 }
@@ -245,7 +247,7 @@ func TestWaitFailsWhenRecordIsRemoved(t *testing.T) {
 func TestWaitUsageErrorsExit2(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Ready: true})
+	waitRecords(t, e, withState(session.Session{Issue: 75, Mode: "plan"}, recordState{ready: true}))
 	for _, args := range [][]string{{"--timeout", "soon", "75"}, {"-timeout", "5s", "75"}} {
 		if code, stdout, _ := runWaitArgs(e, args...); code != 2 || stdout != "" {
 			t.Errorf("wait %q: exit code = %d, stdout = %q, want 2 and nothing", args, code, stdout)
@@ -264,17 +266,18 @@ func TestWaitAllWithoutRecords(t *testing.T) {
 func TestWaitWatchesARepeatedSessionOnce(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Ready: true})
+	waitRecords(t, e, withState(session.Session{Issue: 75, Mode: "plan"}, recordState{ready: true}))
 	checkWait(t, e, []string{"75", "75"}, 0, "#75 plan session is ready\n", "")
 }
 
 func TestWaitNamesTheCurrentMode(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"})
+	waitRecords(t, e, session.Session{Issue: 75, Mode: "plan"})
 	later(t, 250*time.Millisecond, func() {
-		e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
-			records[0].Mode, records[0].Ready = "build", true
+		e.updateSessions(func(records []session.Session) ([]session.Session, error) {
+			records[0].Mode = "build"
+			records[0].EndTurn(true)
 			return records, nil
 		})
 	})

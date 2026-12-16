@@ -55,7 +55,7 @@ func (e *env) runRestart(mode, reason string, fresh, all bool, kinds kindFlags, 
 		return 2
 	}
 	s := selector{name: "restart", usage: restartUsage, kinds: kinds, recorded: true, candidates: func(e *env) ([]candidate, error) {
-		return recordCandidates(e, func(r sessionRecord) bool { return r.Mode != "draft" })
+		return recordCandidates(e, func(r session.Session) bool { return r.Mode != "draft" })
 	}}
 	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
 	if !ok {
@@ -86,11 +86,11 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 		return errors.Join(earlier, err)
 	}
 	errs := []error{earlier}
-	var targets []sessionRecord
+	var targets []session.Session
 	for _, n := range issues {
 		found := false
 		for _, r := range records {
-			if r.Issue != n || r.Mode == "draft" || !r.known() {
+			if r.Issue != n || r.Mode == "draft" || !r.Known() {
 				continue
 			}
 			found = true
@@ -187,7 +187,7 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 	// The new tab's wrapper can end this session before or after its turn
 	// ends, so the mark goes on before the tab opens.
 	mark := func(on bool) error {
-		_, err := e.updateRecord(own[0].Worktree, func(r *sessionRecord) { r.Restarted = on })
+		_, err := e.updateRecord(own[0].Worktree, func(r *session.Session) { r.SetRestarted(on) })
 		return err
 	}
 	if err := mark(true); err != nil {
@@ -241,8 +241,8 @@ func (e *env) runsIn(worktree string) bool {
 
 // checkRestartable refuses a session whose worktree is gone or isn't one
 // that git lists, because the new session would open outside the branch.
-func (e *env) checkRestartable(root string, r sessionRecord) error {
-	if r.closing() {
+func (e *env) checkRestartable(root string, r session.Session) error {
+	if r.Closing() {
 		return fmt.Errorf("another process is closing #%d's session in %s", r.Issue, r.Worktree)
 	}
 	if err := e.checkStarted(r); err != nil {

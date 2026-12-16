@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func runSessionsCode(t *testing.T, e *env) (int, string, string) {
@@ -26,7 +28,7 @@ func TestSessionsCommand(t *testing.T) {
 	if err := dead.Run(); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range []sessionRecord{
+	for _, r := range []session.Session{
 		{Issue: 18, Mode: "build", WrapperPID: dead.Process.Pid, Started: time.Now().Add(-time.Hour)},
 		{Issue: 14, Mode: "plan", WrapperPID: running, Started: time.Now()},
 		{Issue: 12, Mode: "build", Started: time.Now().Add(-time.Hour)},
@@ -37,9 +39,9 @@ func TestSessionsCommand(t *testing.T) {
 		addRecord(t, e, r)
 	}
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
-	addRecord(t, e, sessionRecord{Issue: 20, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: elsewhere})
-	addRecord(t, e, sessionRecord{Issue: 22, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: worktreeOf(t, e, 22), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
-	addRecord(t, e, sessionRecord{Mode: "draft", WrapperPID: running, Started: time.Now(), Worktree: filepath.Join(filepath.Dir(worktreeOf(t, e, 12)), "draft-1")})
+	addRecord(t, e, session.Session{Issue: 20, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: elsewhere})
+	addRecord(t, e, session.Session{Issue: 22, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: worktreeOf(t, e, 22), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
+	addRecord(t, e, session.Session{Mode: "draft", WrapperPID: running, Started: time.Now(), Worktree: filepath.Join(filepath.Dir(worktreeOf(t, e, 12)), "draft-1")})
 	setIssueStates(t, e, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "OPEN", 22: "CLOSED", 24: "OPEN"})
 	code, stdout, stderr := runSessionsCode(t, e)
 	if code != 0 || stderr != "" {
@@ -52,7 +54,7 @@ func TestSessionsCommandWithoutGitHub(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "windows")
-	addRecord(t, e, sessionRecord{Issue: 12, Mode: "plan", Started: time.Now().Add(-time.Hour), Worktree: worktreeOf(t, e, 12)})
+	addRecord(t, e, session.Session{Issue: 12, Mode: "plan", Started: time.Now().Add(-time.Hour), Worktree: worktreeOf(t, e, 12)})
 	e.fetchIssueStates = func(*env, string, string, []int) (map[int]string, error) {
 		return nil, errors.New("gh api graphql: offline")
 	}

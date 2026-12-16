@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // branchReviewRepo is a repository with an origin and the branch feat/x,
@@ -83,7 +84,7 @@ func TestBranchReviewPrompt(t *testing.T) {
 func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 	t.Parallel()
 	e, dir, head := branchReviewRepo(t)
-	addRecord(t, e, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
+	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{12, 14}}}}
 	f.install(t, e)
 	code, stdout, stderr := runReviewBranchIn(t, e, dir)
@@ -111,7 +112,7 @@ func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
-	addRecord(t, e, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
+	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{}
 	f.install(t, e)
 	sub := filepath.Join(dir, "sub")
@@ -129,7 +130,7 @@ func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
 func TestReviewBranchRoborevArgs(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
-	addRecord(t, e, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
+	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{}
 	f.install(t, e)
 	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 || len(f.roborevArgs) != 0 {
@@ -146,7 +147,7 @@ func TestReviewBranchRoborevArgs(t *testing.T) {
 func TestReviewBranchRoborevArgsUnclosedQuote(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
-	addRecord(t, e, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
+	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{}
 	f.install(t, e)
 	code, _, stderr := runReviewBranchIn(t, e, dir, "--roborev-args", `--agent "codex`)

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -87,10 +88,10 @@ func issueTargets(issues []int) []endTarget {
 }
 
 // matches reports whether t names the session that r records.
-func (e *env) matches(t endTarget, r sessionRecord) bool {
+func (e *env) matches(t endTarget, r session.Session) bool {
 	switch {
 	case t.label != "":
-		return r.Mode == "draft" && r.label() == t.label
+		return r.Mode == "draft" && r.Label() == t.label
 	case t.worktree != "":
 		return r.Issue == t.issue && e.samePath(r.Worktree, t.worktree)
 	}
@@ -121,7 +122,9 @@ func (e *env) endCandidates() ([]candidate, error) {
 	var numbers []int
 	for _, r := range records {
 		numbers = append(numbers, r.Issue)
-		numbers = append(numbers, r.FiledIssues...)
+		if d, ok := r.Step().(session.Draft); ok {
+			numbers = append(numbers, d.FiledIssues()...)
+		}
 	}
 	// A draft session's record has issue 0.
 	numbers = slices.DeleteFunc(numbers, func(n int) bool { return n < 1 })
@@ -135,7 +138,7 @@ func (e *env) endCandidates() ([]candidate, error) {
 	}
 	closed := func(n int) bool { return states[n] == "CLOSED" }
 	hasSession := func(n int) bool {
-		return slices.ContainsFunc(records, func(r sessionRecord) bool { return r.known() && r.Mode != "draft" && r.Issue == n })
+		return slices.ContainsFunc(records, func(r session.Session) bool { return r.Known() && r.Mode != "draft" && r.Issue == n })
 	}
 	var cands []candidate
 	add := func(c candidate) {
@@ -144,16 +147,16 @@ func (e *env) endCandidates() ([]candidate, error) {
 		}
 	}
 	for _, r := range records {
-		if !r.known() {
+		if !r.Known() {
 			continue
 		}
-		newer := func(o sessionRecord) bool {
-			return o.known() && o.Mode != "draft" && o.Issue == r.Issue && !e.samePath(o.Worktree, r.Worktree) && o.Started.After(r.Started)
+		newer := func(o session.Session) bool {
+			return o.Known() && o.Mode != "draft" && o.Issue == r.Issue && !e.samePath(o.Worktree, r.Worktree) && o.Started.After(r.Started)
 		}
-		switch {
-		case r.Mode == "draft":
-			if r.Filed && len(r.FiledIssues) > 0 && !slices.ContainsFunc(r.FiledIssues, func(n int) bool { return !hasSession(n) && !closed(n) }) {
-				add(candidate{label: r.label(), text: "draft session; each filed issue has a session or is closed"})
+		switch d, draft := r.Step().(session.Draft); {
+		case draft:
+			if filed := d.FiledIssues(); d.Filed() && len(filed) > 0 && !slices.ContainsFunc(filed, func(n int) bool { return !hasSession(n) && !closed(n) }) {
+				add(candidate{label: r.Label(), text: "draft session; each filed issue has a session or is closed"})
 			}
 		case closed(r.Issue):
 			add(candidate{issue: r.Issue, text: "the issue is closed"})
@@ -190,7 +193,7 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 			return err
 		}
 	}
-	named := func(r sessionRecord) bool {
+	named := func(r session.Session) bool {
 		return slices.ContainsFunc(targets, func(t endTarget) bool { return e.matches(t, r) })
 	}
 	records, err := e.loadSessions()
@@ -208,10 +211,10 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 			if !named(r) || !e.samePath(r.Worktree, wt) {
 				continue
 			}
-			if len(r.Next) > 0 {
-				return fmt.Errorf("the %s session for %s runs this command and already hands off to %s, so it stays open", r.Mode, r.label(), quoteWords(append([]string{"bot-sessions"}, r.Next...)))
+			if next := r.Next(); len(next) > 0 {
+				return fmt.Errorf("the %s session for %s runs this command and already hands off to %s, so it stays open", r.Mode, r.Label(), quoteWords(append([]string{"bot-sessions"}, next...)))
 			}
-			return fmt.Errorf("the %s session for %s runs this command and its step isn't done, so it stays open", r.Mode, r.label())
+			return fmt.Errorf("the %s session for %s runs this command and its step isn't done, so it stays open", r.Mode, r.Label())
 		}
 	}
 	confirm := newConfirm(e.stdin, stdout)
@@ -229,7 +232,7 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 				continue
 			}
 			closing[i] = true
-			fmt.Fprintf(stdout, "closing the %s session for %s\n", r.Mode, r.label())
+			fmt.Fprintf(stdout, "closing the %s session for %s\n", r.Mode, r.Label())
 			if _, err := e.closeSession(root, r, true, true, confirm, stdout); err != nil {
 				errs = append(errs, err)
 			}

@@ -63,7 +63,7 @@ func (e *env) planCandidates() ([]candidate, error) {
 	}
 	var cands []candidate
 	for _, it := range items {
-		recorded := slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == it.Number })
+		recorded := slices.ContainsFunc(records, func(r session.Session) bool { return r.Issue == it.Number })
 		if !it.parent && !recorded && (it.state == stateUnplanned || it.state == stateStale) {
 			cands = append(cands, candidate{issue: it.Number, text: it.Title})
 		}

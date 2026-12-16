@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func runRestartCode(e *env, args ...string) (int, string, string) {
@@ -27,7 +28,7 @@ func runningSession(t *testing.T, e *env, dir string, n int, mode, branch string
 	wt = branchWorktree(t, e, dir, n, branch)
 	wrapper, _ = startHelper(t, "sleep")
 	claude, _ = startHelper(t, "sleep")
-	addRecord(t, e, sessionRecord{Issue: n, Mode: mode, WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	addRecord(t, e, session.Session{Issue: n, Mode: mode, WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
 	return wt, wrapper, claude
 }
 
@@ -90,7 +91,7 @@ func TestRestartStoppedSession(t *testing.T) {
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
 	old := time.Now().Add(-time.Hour)
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", WrapperPID: 999999, Worktree: wt, Started: old})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: 999999, Worktree: wt, Started: old})
 	code, stdout, stderr := runRestartCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -256,7 +257,7 @@ func TestRestartSkipsUnknownModeRecords(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	runningSession(t, e, dir, 14, "build", "feat/x")
-	addRecord(t, e, sessionRecord{Issue: 15, Mode: "execute", Worktree: worktreeOf(t, e, 15)})
+	addRecord(t, e, session.Session{Issue: 15, Mode: "execute", Worktree: worktreeOf(t, e, 15)})
 	code, _, stderr := runRestartCode(e, "14", "15")
 	if want := "bot-sessions restart: #15 has no recorded session; run bot-sessions continue 15\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -287,7 +288,7 @@ func TestRestartMissingWorktreeHintKeepsDashC(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := worktreeOf(t, e, 14)
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now().Add(-time.Hour)})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now().Add(-time.Hour)})
 	code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "restart", "14")
 	self := "bot-sessions -C " + shellQuote(dir)
 	want := "bot-sessions restart: #14's worktree " + wt + " is missing; run " + self + " end 14, then " + self + " continue 14\n"
@@ -345,7 +346,7 @@ func TestRestartHandsOffInsideReadySession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || !slices.Equal(records[0].Next, []string{"restart", "--mode", "review", "14"}) || records[0].Restarted {
+	if len(records) != 1 || !slices.Equal(records[0].Next(), []string{"restart", "--mode", "review", "14"}) || records[0].Restarted() {
 		t.Fatalf("records = %+v, want the build session with restart --mode review 14 as its next command", records)
 	}
 
@@ -353,7 +354,7 @@ func TestRestartHandsOffInsideReadySession(t *testing.T) {
 	// session ends.
 	os.Unsetenv(worktreeEnv)
 	e.moveTo(dir)
-	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
 		t.Fatal(err)
 	}
 	next, err := e.takeNext(wt)
@@ -388,7 +389,7 @@ func TestRestartInsideReadySessionWithErrorRunsAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == 14 }); i < 0 || len(records[i].Next) != 0 {
+	if i := slices.IndexFunc(records, func(r session.Session) bool { return r.Issue == 14 }); i < 0 || len(records[i].Next()) != 0 {
 		t.Errorf("records = %+v, want #14's session without a next command", records)
 	}
 }
@@ -402,7 +403,7 @@ func restartedIssues(t *testing.T, e *env) []int {
 	}
 	var issues []int
 	for _, r := range records {
-		if r.Restarted {
+		if r.Restarted() {
 			issues = append(issues, r.Issue)
 		}
 	}
@@ -461,7 +462,7 @@ func TestRestartRefusesStartingSession(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now()})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now()})
 	code, _, stderr := runRestartCode(e, "14")
 	want := "bot-sessions restart: #14's session in " + wt + " is still starting; run the command again after its tab opens\n"
 	if code != 1 || stderr != want {
@@ -481,7 +482,7 @@ func TestRestartReplacesFailedSession(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now(), Error: "its tab opened, but the session didn't start within 30s"})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now(), Error: "its tab opened, but the session didn't start within 30s"})
 	if code, _, stderr := runRestartCode(e, "14"); code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -501,7 +502,7 @@ func TestRestartKeepsFailedSessionWhenTabFailsToOpen(t *testing.T) {
 	fakeReview(t, e, nil, nil, nil)
 	e.newRunner(e).(*fakeRunner).fail = func([]string) error { return errors.New("no terminal") }
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now(), Error: "boom"})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now(), Error: "boom"})
 	if code, _, stderr := runRestartCode(e, "14"); code != 1 || !strings.Contains(stderr, "no terminal") {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and the open error", code, stderr)
 	}
@@ -515,7 +516,7 @@ func TestRestartRefusesMissingWorktree(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := worktreeOf(t, e, 14)
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now().Add(-time.Hour)})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now().Add(-time.Hour)})
 	code, _, stderr := runRestartCode(e, "14")
 	want := "bot-sessions restart: #14's worktree " + wt + " is missing; run bot-sessions end 14, then bot-sessions continue 14\n"
 	if code != 1 || stderr != want {
@@ -550,7 +551,7 @@ func TestRestartModeReviewRefusesDetachedWorktree(t *testing.T) {
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := worktreeOf(t, e, 14)
 	mustGit(t, dir, "worktree", "add", "-q", "--detach", wt)
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now().Add(-time.Hour)})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now().Add(-time.Hour)})
 	code, stdout, stderr := runRestartCode(e, "--mode", "review", "14")
 	if want := "bot-sessions restart: #14 has no branch: " + wt + " is detached\n"; code != 1 || stdout != "" || stderr != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
@@ -569,7 +570,7 @@ func TestRestartAll(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "plans", "16.md"), "# Plan\n")
 	runningSession(t, e, dir, 14, "plan", "feat/x")
 	runningSession(t, e, dir, 16, "build", "feat/y")
-	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, "draft-1")})
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-1")})
 	code, _, stderr := runRestartCode(e, "--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)

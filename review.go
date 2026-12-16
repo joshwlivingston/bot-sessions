@@ -63,7 +63,7 @@ func defaultPushRepository(e *env, root string) (remote, repo string, err error)
 
 func (e *env) runReview(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
 	s := selector{name: "review", usage: reviewUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
-		return recordCandidates(e, func(r sessionRecord) bool { return r.Mode == "build" && r.Ready })
+		return recordCandidates(e, func(r session.Session) bool { return r.Mode == "build" && r.Ready() })
 	}}
 	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
 	if !ok {
@@ -228,7 +228,7 @@ func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir stri
 // checkOutsideSession refuses to end a session that the named command runs
 // inside, because ending the session would end the command too. reason
 // completes the message.
-func (e *env) checkOutsideSession(r sessionRecord, command, reason string) error {
+func (e *env) checkOutsideSession(r session.Session, command, reason string) error {
 	wd := e.callerDir
 	if wd == "" {
 		wd = e.dir

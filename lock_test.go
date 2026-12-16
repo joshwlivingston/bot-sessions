@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func shortLockTimeout(t *testing.T, e *env) {
@@ -17,7 +19,7 @@ func TestSessionsLockTimeout(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	dir := setSessionsDir(t, e)
 	shortLockTimeout(t, e)
-	addRecord(t, e, sessionRecord{Issue: 1})
+	addRecord(t, e, session.Session{Issue: 1})
 	unlock, err := e.lockSessions(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +37,7 @@ func TestSessionsLockFreedWhenHolderDies(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	dir := setSessionsDir(t, e)
 	shortLockTimeout(t, e)
-	addRecord(t, e, sessionRecord{Issue: 1})
+	addRecord(t, e, session.Session{Issue: 1})
 	holder := helperCommand("lock", filepath.Join(dir, sessionsLock))
 	out, err := holder.StdoutPipe()
 	if err != nil {

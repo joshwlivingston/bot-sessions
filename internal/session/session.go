@@ -128,21 +128,21 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 
 // Ready reports whether the session has finished its step's work and waits
 // for the maintainer.
-func (s *Session) Ready() bool { return s.ready }
+func (s Session) Ready() bool { return s.ready }
 
 // Prompted is when the maintainer last sent the session a message.
-func (s *Session) Prompted() time.Time { return s.prompted }
+func (s Session) Prompted() time.Time { return s.prompted }
 
 // Next is the bot-sessions command that the session's wrapper runs after
 // Claude Code exits, or nil.
-func (s *Session) Next() []string { return slices.Clone(s.next) }
+func (s Session) Next() []string { return slices.Clone(s.next) }
 
 // HandedOff reports whether the session's tab passes to its next command.
-func (s *Session) HandedOff() bool { return s.handOff }
+func (s Session) HandedOff() bool { return s.handOff }
 
 // Restarted reports whether restart, run inside the session, has opened the
 // tab that replaces it.
-func (s *Session) Restarted() bool { return s.restarted }
+func (s Session) Restarted() bool { return s.restarted }
 
 // Prompt records a message from the maintainer at at. The session waits
 // for its next turn to end.
@@ -188,13 +188,13 @@ func (s *Session) SetRestarted(on bool) {
 
 // Known reports whether the session's mode is a step's. continue leaves out
 // a record with another mode, which an older bot-sessions wrote.
-func (s *Session) Known() bool {
+func (s Session) Known() bool {
 	return s.Step() != nil
 }
 
 // Label names the session's issue as #N, or a session without an issue by
 // its worktree's folder, such as draft-1.
-func (s *Session) Label() string {
+func (s Session) Label() string {
 	if st := s.Step(); st != nil && !st.HasIssue() {
 		return filepath.Base(s.Worktree)
 	}
@@ -202,6 +202,6 @@ func (s *Session) Label() string {
 }
 
 // Closing reports whether a running process is cleaning up the session.
-func (s *Session) Closing() bool {
+func (s Session) Closing() bool {
 	return s.ClosingPID != 0 && runner.Alive(s.ClosingPID, s.ClosingStarted)
 }

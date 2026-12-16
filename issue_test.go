@@ -252,7 +252,7 @@ func TestIssueDraftInsideFiledDraftSessionOpensAtOnce(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	wt := t.TempDir()
-	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: wt, Filed: true, Ready: true})
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true, ready: true}))
 	t.Setenv(worktreeEnv, wt)
 	if code, _, stderr := runDraftCode(e, "x"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -264,7 +264,7 @@ func TestIssueDraftInsideFiledDraftSessionOpensAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, wt) }); i < 0 || len(records[i].Next) != 0 {
+	if i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wt) }); i < 0 || len(records[i].Next()) != 0 {
 		t.Errorf("records = %+v, want the filed draft session without a next command", records)
 	}
 }
@@ -361,14 +361,14 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 // worktrees, with mode in the mode variable and extra arguments before the
 // command, and returns the records and stderr afterward. With stubRepo,
 // every remote names github.com/o/r.
-func fileFrom(t *testing.T, stubRepo bool, mode, sub string, before ...string) ([]sessionRecord, string) {
+func fileFrom(t *testing.T, stubRepo bool, mode, sub string, before ...string) ([]session.Session, string) {
 	t.Helper()
 	_, records, stderr := fileFromURL(t, stubRepo, "https://github.com/o/r/issues/7", mode, sub, before...)
 	return records, stderr
 }
 
 // fileFromURL is fileFrom with gh printing url for the created issue.
-func fileFromURL(t *testing.T, stubRepo bool, url, mode, sub string, before ...string) (*env, []sessionRecord, string) {
+func fileFromURL(t *testing.T, stubRepo bool, url, mode, sub string, before ...string) (*env, []session.Session, string) {
 	t.Helper()
 	root := newRepo(t)
 	e := testEnv(t, root)
@@ -377,8 +377,8 @@ func fileFromURL(t *testing.T, stubRepo bool, url, mode, sub string, before ...s
 		stubGhRepo(t, e)
 	}
 	here, other := filepath.Join(root, "draft-1"), filepath.Join(root, "draft-2")
-	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: here})
-	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: other})
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: here})
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: other})
 	dir := filepath.Join(root, sub)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -400,17 +400,17 @@ func fileFromURL(t *testing.T, stubRepo bool, url, mode, sub string, before ...s
 
 func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
 	records, stderr := fileFrom(t, true, "draft", filepath.Join("draft-1", "docs"), "-C", filepath.Join("..", ".."))
-	if len(records) != 2 || !records[0].Filed || records[1].Filed || stderr != "" {
+	if len(records) != 2 || !isFiled(records[0]) || isFiled(records[1]) || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want only draft-1 filed", records, stderr)
 	}
-	if len(records) == 2 && (!slices.Equal(records[0].FiledIssues, []int{7}) || records[1].FiledIssues != nil) {
-		t.Errorf("filed issues = %v and %v, want [7] for draft-1 and none for draft-2", records[0].FiledIssues, records[1].FiledIssues)
+	if len(records) == 2 && (!slices.Equal(filedOf(records[0]), []int{7}) || filedOf(records[1]) != nil) {
+		t.Errorf("filed issues = %v and %v, want [7] for draft-1 and none for draft-2", filedOf(records[0]), filedOf(records[1]))
 	}
 }
 
 func TestIssueInDraftSessionLeavesOutIssueInAnotherRepository(t *testing.T) {
 	_, records, stderr := fileFromURL(t, true, "https://github.com/o/other/issues/7", "draft", "draft-1")
-	if len(records) != 2 || !records[0].Filed || records[0].FiledIssues != nil || stderr != "" {
+	if len(records) != 2 || !isFiled(records[0]) || filedOf(records[0]) != nil || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want draft-1 filed without a number", records, stderr)
 	}
 }
@@ -421,21 +421,21 @@ func TestIssueInDraftSessionWarnsWhenRepositoryCheckFails(t *testing.T) {
 	if want := "bot-sessions issue create: warning: checking #7's repository for bot-sessions continue: "; !strings.HasPrefix(stderr, want) {
 		t.Errorf("stderr = %q, want it to start with %q", stderr, want)
 	}
-	if len(records) != 2 || !records[0].Filed || records[0].FiledIssues != nil {
+	if len(records) != 2 || !isFiled(records[0]) || filedOf(records[0]) != nil {
 		t.Errorf("records = %+v, want draft-1 filed without a number", records)
 	}
 }
 
 func TestIssueOutsideDraftSessionLeavesRecords(t *testing.T) {
 	records, stderr := fileFrom(t, false, "", "draft-1")
-	if len(records) != 2 || records[0].Filed || records[1].Filed || stderr != "" {
+	if len(records) != 2 || isFiled(records[0]) || isFiled(records[1]) || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want neither filed", records, stderr)
 	}
 }
 
 func TestIssueOutsideDraftWorktreeWarns(t *testing.T) {
 	records, stderr := fileFrom(t, true, "draft", "elsewhere")
-	if len(records) != 2 || records[0].Filed || records[1].Filed {
+	if len(records) != 2 || isFiled(records[0]) || isFiled(records[1]) {
 		t.Errorf("records = %+v, want neither filed", records)
 	}
 	if !strings.HasPrefix(stderr, "bot-sessions issue create: warning: recording the filed issue for bot-sessions wait: no draft session's worktree holds ") {

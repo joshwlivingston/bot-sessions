@@ -170,7 +170,7 @@ func TestOtherProcessesAsksTheRunner(t *testing.T) {
 	t.Cleanup(func() { wrapper.Process.Kill(); wrapper.Wait() })
 	pid := wrapper.Process.Pid
 	waitForProcessIn(t, e, dir, pid)
-	rec := sessionRecord{Worktree: dir, WrapperPID: pid, ClaudePID: pid}
+	rec := session.Session{Worktree: dir, WrapperPID: pid, ClaudePID: pid}
 	listed := func(p process) bool { return p.pid == pid }
 
 	e.newRunner = func(*env) runner.Runner { return &countdownRunner{checks: 1 << 30} }
@@ -268,7 +268,7 @@ func TestOtherProcessesKeepsAnotherSession(t *testing.T) {
 	dir := t.TempDir()
 	_, child := startWrapper(t, e, dir, 14, "plan")
 	recorded, _ := startHelper(t, "sleep")
-	rec := sessionRecord{Worktree: dir, WrapperPID: recorded, Started: time.Now()}
+	rec := session.Session{Worktree: dir, WrapperPID: recorded, Started: time.Now()}
 	listed := func(p process) bool { return p.pid == child }
 
 	if got := e.otherProcesses(rec); !slices.ContainsFunc(got, listed) {
@@ -421,7 +421,7 @@ func waitForIdleShell(t *testing.T, e *env, dir string, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		found := e.otherProcesses(sessionRecord{Worktree: dir})
+		found := e.otherProcesses(session.Session{Worktree: dir})
 		if slices.ContainsFunc(found, func(p process) bool { return p.pid == pid && p.idle }) {
 			return
 		}
@@ -467,7 +467,7 @@ func TestPruneKeepsShellWithAChild(t *testing.T) {
 	self := filepath.Base(os.Args[0])
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		found := e.otherProcesses(sessionRecord{Worktree: wt})
+		found := e.otherProcesses(session.Session{Worktree: wt})
 		if slices.ContainsFunc(found, func(p process) bool { return p.name == self }) {
 			break
 		}

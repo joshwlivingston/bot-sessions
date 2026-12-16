@@ -13,6 +13,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func runPlanCode(e *env, args ...string) (int, string, string) {
@@ -49,7 +50,7 @@ func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	wt := t.TempDir()
-	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: wt, Filed: true})
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}))
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runPlanCode(e, "50")
 	if want := "the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 50 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
@@ -67,7 +68,7 @@ func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
 	}
 
 	os.Unsetenv(worktreeEnv)
-	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
 		t.Fatal(err)
 	}
 	next, err := e.takeNext(wt)
@@ -90,7 +91,7 @@ func TestPlanInsideUnfiledDraftSessionOpensAtOnce(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	wt := t.TempDir()
-	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: wt})
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: wt})
 	t.Setenv(worktreeEnv, wt)
 	if code, _, stderr := runPlanCode(e, "50"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -102,7 +103,7 @@ func TestPlanInsideUnfiledDraftSessionOpensAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, wt) }); i < 0 || len(records[i].Next) != 0 {
+	if i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wt) }); i < 0 || len(records[i].Next()) != 0 {
 		t.Errorf("records = %+v, want the draft session without a next command", records)
 	}
 }
@@ -125,7 +126,7 @@ func TestPlanRecordedSession(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	wt := worktreeOf(t, e, 14)
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: wt})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", Worktree: wt})
 	argvs := fakeStart(t, e, "windows")
 	code, _, stderr := runPlanCode(e, "14")
 	if want := "bot-sessions plan: issue 14 already has a build session in " + wt + "; end it or run bot-sessions prune\n"; code != 1 || stderr != want {
@@ -579,7 +580,7 @@ func TestPlanAll(t *testing.T) {
 			is.SubIssues.Nodes = []gh.IssueRef{ref(18, "OPEN")}
 		})}}, nil
 	}
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: filepath.Join(t.TempDir(), "issue-14")})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: filepath.Join(t.TempDir(), "issue-14")})
 	writeFile(t, filepath.Join(dir, "plans", "16.md"), "# Plan\n")
 	code, stdout, stderr := runPlanCode(e, "--all")
 	if code != 0 {

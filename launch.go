@@ -127,7 +127,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 				continue
 			}
 			// closeSession says why a worktree stays.
-			if _, cerr := e.closeSession(root, sessionRecord{Worktree: s.Worktree}, false, false, func(string) bool { return false }, stdout); cerr != nil {
+			if _, cerr := e.closeSession(root, session.Session{Worktree: s.Worktree}, false, false, func(string) bool { return false }, stdout); cerr != nil {
 				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.Worktree, cerr))
 			}
 		}
@@ -138,15 +138,15 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			// A failed record lets every command replace the session.
 			// Cleared, it counts as starting until the new wrapper claims
 			// it.
-			_, err = e.updateRecord(s.Worktree, func(r *sessionRecord) {
+			_, err = e.updateRecord(s.Worktree, func(r *session.Session) {
 				if e.samePath(r.Worktree, s.Worktree) && r.Error != "" {
 					cleared[s.Worktree] = r.Error
 					r.Error, r.Started = "", e.now()
 				}
 			})
 		case s.existing:
-			err = e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
-				return append(r, sessionRecord{Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
+			err = e.updateSessions(func(r []session.Session) ([]session.Session, error) {
+				return append(r, session.Session{Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
 			})
 		default:
 			err = e.addWorktree(root, s, base)
@@ -207,7 +207,7 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) error {
 			return errors.Join(append(errs, err)...)
 		}
 		pending = slices.DeleteFunc(pending, func(s opening) bool {
-			i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, s.Worktree) })
+			i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, s.Worktree) })
 			if i < 0 {
 				return false
 			}
@@ -250,9 +250,9 @@ func (e *env) within(dir, path string) bool {
 
 // checkWorktreePath refuses a session whose worktree path is taken, because
 // a worktree left over from an earlier session may be built on an old main.
-func (e *env) checkWorktreePath(s opening, records []sessionRecord) error {
+func (e *env) checkWorktreePath(s opening, records []session.Session) error {
 	for _, r := range records {
-		if r.known() && e.samePath(r.Worktree, s.Worktree) {
+		if r.Known() && e.samePath(r.Worktree, s.Worktree) {
 			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.Worktree, e.selfCommand("prune"))
 		}
 	}
@@ -302,15 +302,15 @@ func (e *env) freshBase(root, remote string) (string, error) {
 func (e *env) addWorktree(root string, s opening, base string) error {
 	// The check runs again under the lock, because another start for the
 	// same issue can pass the first check while this one fetches.
-	err := e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(r []session.Session) ([]session.Session, error) {
 		if err := e.checkWorktreePath(s, r); err != nil {
 			return nil, err
 		}
 		// checkWorktreePath let only a record with an unknown mode through.
 		// Left in place, it would share the path, and prune or end would
 		// remove the new session's worktree with it.
-		r = slices.DeleteFunc(r, func(old sessionRecord) bool { return e.samePath(old.Worktree, s.Worktree) })
-		return append(r, sessionRecord{Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
+		r = slices.DeleteFunc(r, func(old session.Session) bool { return e.samePath(old.Worktree, s.Worktree) })
+		return append(r, session.Session{Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
 	})
 	if err != nil {
 		return err

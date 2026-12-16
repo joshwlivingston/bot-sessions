@@ -17,6 +17,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // fakeStatusTools makes every tool look installed and gh signed in.
@@ -282,7 +283,7 @@ func TestStatusMarksFailedSessions(t *testing.T) {
 	}
 	setPages(t, e, fixture)
 	for _, n := range []int{2, 4} {
-		addRecord(t, e, sessionRecord{Issue: n, Mode: "build", Worktree: worktreeOf(t, e, n), Started: time.Now(), Error: "boom"})
+		addRecord(t, e, session.Session{Issue: n, Mode: "build", Worktree: worktreeOf(t, e, n), Started: time.Now(), Error: "boom"})
 	}
 	out := runStatusOK(t, e)
 	for n, want := range map[int]string{

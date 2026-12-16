@@ -144,11 +144,11 @@ func (e *env) draft(message string, stdout io.Writer) error {
 // folder and prompt file are missing and it lacks a record. The file is
 // created only when missing, so two drafts at once get different numbers,
 // and a prompt kept from a failed start stays as it is.
-func (e *env) reserveDraft(root, prompts string, records []sessionRecord, prompt string) (int, error) {
+func (e *env) reserveDraft(root, prompts string, records []session.Session, prompt string) (int, error) {
 	for n := 1; ; n++ {
 		name := "draft-" + strconv.Itoa(n)
 		dir := session.DraftDir(root, n)
-		if slices.ContainsFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, dir) }) {
+		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, dir) }) {
 			continue
 		}
 		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
@@ -294,11 +294,9 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 // issue already exists.
 func (e *env) markFiled(stderr io.Writer, number string, here bool) {
 	dir := e.callerDir
-	found, err := e.updateRecord(dir, func(r *sessionRecord) {
-		r.Filed = true
-		if n, err := strconv.Atoi(number); err == nil && here {
-			r.FiledIssues = append(r.FiledIssues, n)
-		}
+	found, err := e.updateRecord(dir, func(r *session.Session) {
+		n, _ := strconv.Atoi(number)
+		session.Draft{Session: r}.MarkFiled(n, here)
 	})
 	if err == nil && !found {
 		err = fmt.Errorf("no draft session's worktree holds %s", dir)

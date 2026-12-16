@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -38,11 +39,11 @@ func (e *env) runSessionHook(stderr io.Writer) int {
 	if err != nil {
 		return fail(fmt.Errorf("reading the hook input: %v", err))
 	}
-	var change func(*sessionRecord)
+	var change func(*session.Session)
 	switch {
 	case ev.Prompt():
 		at := e.now()
-		change = func(r *sessionRecord) { r.Ready, r.Prompted = false, at }
+		change = func(r *session.Session) { r.Prompt(at) }
 	case ev.Stop():
 		records, err := e.loadSessions()
 		if err != nil {
@@ -53,14 +54,7 @@ func (e *env) runSessionHook(stderr io.Writer) int {
 			return 0
 		}
 		ready := turnEndsDone(ev.LastMessage) && e.stepDone(records[i], stderr)
-		change = func(r *sessionRecord) {
-			r.Ready = ready
-			// The turn's last message has reached the maintainer, and
-			// the step is done, so the wrapper can end the session.
-			if ready && len(r.Next) > 0 {
-				r.HandOff = true
-			}
-		}
+		change = func(r *session.Session) { r.EndTurn(ready) }
 	default:
 		return fail(fmt.Errorf("hook event %q is neither Stop nor UserPromptSubmit", ev.Event))
 	}
@@ -87,7 +81,7 @@ func turnEndsDone(last string) bool {
 
 // stepDone reports whether rec's session finished its step's work. A
 // failure counts as unfinished.
-func (e *env) stepDone(rec sessionRecord, stderr io.Writer) bool {
+func (e *env) stepDone(rec session.Session, stderr io.Writer) bool {
 	dir := rec.Worktree
 	warn := func(err error) bool {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
@@ -95,13 +89,13 @@ func (e *env) stepDone(rec sessionRecord, stderr io.Writer) bool {
 	}
 	switch rec.Mode {
 	case "draft":
-		return rec.Filed
+		return session.Draft{Session: &rec}.Filed()
 	case "plan":
 		worktrees, err := e.git.WorktreePaths(dir)
 		if err != nil {
 			return warn(err)
 		}
-		since := rec.Prompted
+		since := rec.Prompted()
 		if since.IsZero() {
 			since = rec.Started
 		}

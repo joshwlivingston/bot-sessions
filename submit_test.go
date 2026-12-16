@@ -133,9 +133,9 @@ func TestSubmitAllPicksReviewSessionsWithDraft(t *testing.T) {
 	t.Parallel()
 	e, _, root := submitRepo(t)
 	for _, n := range []int{12, 14} {
-		addRecord(t, e, sessionRecord{Issue: n, Mode: "review", Worktree: session.IssueDir(root, n), Started: time.Now()})
+		addRecord(t, e, session.Session{Issue: n, Mode: "review", Worktree: session.IssueDir(root, n), Started: time.Now()})
 	}
-	addRecord(t, e, sessionRecord{Issue: 16, Mode: "build", Worktree: session.IssueDir(root, 16), Started: time.Now()})
+	addRecord(t, e, session.Session{Issue: 16, Mode: "build", Worktree: session.IssueDir(root, 16), Started: time.Now()})
 	writePRDraft(t, root, 12, "feat: add a\n\nCloses #12.\n")
 	writePRDraft(t, root, 16, "feat: add c\n\nCloses #16.\n")
 	cands, err := submitCandidates(e)

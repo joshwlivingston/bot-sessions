@@ -75,7 +75,7 @@ func submitCandidates(e *env) ([]candidate, error) {
 	if err != nil {
 		return nil, err
 	}
-	return recordCandidates(e, func(r sessionRecord) bool {
+	return recordCandidates(e, func(r session.Session) bool {
 		if r.Mode != "review" {
 			return false
 		}

@@ -128,9 +128,9 @@ func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, 
 	if err != nil {
 		return nil, nil, err
 	}
-	isCandidate := func(r sessionRecord) bool { return r.Mode == "plan" && !r.closing() }
+	isCandidate := func(r session.Session) bool { return r.Mode == "plan" && !r.Closing() }
 	var candidates []int
-	add := func(r sessionRecord) {
+	add := func(r session.Session) {
 		if slices.Contains(candidates, r.Issue) {
 			return
 		}
@@ -149,14 +149,14 @@ func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, 
 		}
 	}
 	for _, n := range issues {
-		if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == n && isCandidate(r) }); i >= 0 {
+		if i := slices.IndexFunc(records, func(r session.Session) bool { return r.Issue == n && isCandidate(r) }); i >= 0 {
 			add(records[i])
 			continue
 		}
 		switch {
-		case slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.Mode == "build" }):
+		case slices.ContainsFunc(records, func(r session.Session) bool { return r.Issue == n && r.Mode == "build" }):
 			fmt.Fprintf(stdout, "#%d has a build session\n", n)
-		case slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.Mode == "plan" }):
+		case slices.ContainsFunc(records, func(r session.Session) bool { return r.Issue == n && r.Mode == "plan" }):
 			fmt.Fprintf(stdout, "#%d's plan session is closing\n", n)
 		default:
 			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
@@ -241,7 +241,7 @@ func (e *env) openBuildSessions(issues []int, ask bool, stdout io.Writer) (hande
 		return false, err
 	}
 	sessions := make([]opening, len(issues))
-	var plans []sessionRecord
+	var plans []session.Session
 	for i, n := range issues {
 		sessions[i] = opening{Session: session.New(root, n, "build")}
 		if r, ok := e.planToReplace(sessions[i], records); ok {
@@ -287,13 +287,13 @@ func (e *env) hasBranch(worktree string) (bool, error) {
 // planToReplace returns the recorded plan session that s replaces. A
 // build session replaces the plan session once the plan file exists,
 // because the plan is done.
-func (e *env) planToReplace(s opening, records []sessionRecord) (sessionRecord, bool) {
+func (e *env) planToReplace(s opening, records []session.Session) (session.Session, bool) {
 	for _, r := range records {
 		if s.Mode == "build" && r.Issue == s.Issue && r.Mode == "plan" && e.samePath(r.Worktree, s.Worktree) {
 			return r, true
 		}
 	}
-	return sessionRecord{}, false
+	return session.Session{}, false
 }
 
 // checkOutside refuses to close a plan session that bot-sessions runs
@@ -301,7 +301,7 @@ func (e *env) planToReplace(s opening, records []sessionRecord) (sessionRecord, 
 // only the working directory that bot-sessions began in. With -C, it runs in
 // another folder, but its process still belongs to the session it began in.
 // The hint names continue, which opens build sessions.
-func (e *env) checkOutside(plans []sessionRecord) error {
+func (e *env) checkOutside(plans []session.Session) error {
 	wd := e.callerDir
 	if wd == "" {
 		wd = e.dir
@@ -319,7 +319,7 @@ func (e *env) checkOutside(plans []sessionRecord) error {
 // It asks about every worktree with unsaved work before it closes any, so a
 // no to those questions leaves every plan session running. Work added after
 // the questions is asked about one session at a time.
-func (e *env) closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) error {
+func (e *env) closePlanSessions(root string, plans []session.Session, stdout io.Writer) error {
 	confirm := newConfirm(e.stdin, stdout)
 	approved := map[string]bool{}
 	for _, r := range plans {

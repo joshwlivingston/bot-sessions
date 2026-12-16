@@ -14,6 +14,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/picker"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/pflag"
 )
 
@@ -186,7 +187,7 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 // named has a known kind. Every other number goes to GitHub, except a
 // recorded issue when the selector allows it.
 func (e *env) resolvePRs(s selector, sel selection, stdout, stderr io.Writer) (selection, int, bool) {
-	var records []sessionRecord
+	var records []session.Session
 	if s.recorded && !s.kinds.prsOnly {
 		var err error
 		if records, err = e.loadSessions(); err != nil {
@@ -197,7 +198,7 @@ func (e *env) resolvePRs(s selector, sel selection, stdout, stderr io.Writer) (s
 	var lookup []int
 	for _, n := range sel.issues {
 		isPR, ranged := sel.ranged[n]
-		recorded := slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n })
+		recorded := slices.ContainsFunc(records, func(r session.Session) bool { return r.Issue == n })
 		if isPR || !ranged && !recorded {
 			lookup = append(lookup, n)
 		}
@@ -494,7 +495,7 @@ func (e *env) recordedRangeIssues(first, last int) ([]int, error) {
 	}
 	var numbers []int
 	for _, r := range records {
-		if r.known() && r.Mode != "draft" && first <= r.Issue && r.Issue <= last && !slices.Contains(numbers, r.Issue) {
+		if r.Known() && r.Mode != "draft" && first <= r.Issue && r.Issue <= last && !slices.Contains(numbers, r.Issue) {
 			numbers = append(numbers, r.Issue)
 		}
 	}
@@ -505,24 +506,24 @@ func (e *env) recordedRangeIssues(first, last int) ([]int, error) {
 // planSessionCandidates lists each recorded plan session's issue, the
 // candidates of approve, build and continue.
 func planSessionCandidates(e *env) ([]candidate, error) {
-	return recordCandidates(e, func(r sessionRecord) bool { return r.Mode == "plan" })
+	return recordCandidates(e, func(r session.Session) bool { return r.Mode == "plan" })
 }
 
 // recordCandidates lists each recorded session that keep accepts, by its
 // issue or, for a draft session, its label, each once and in record order.
-func recordCandidates(e *env, keep func(sessionRecord) bool) ([]candidate, error) {
+func recordCandidates(e *env, keep func(session.Session) bool) ([]candidate, error) {
 	records, err := e.loadSessions()
 	if err != nil {
 		return nil, err
 	}
 	var cands []candidate
 	for _, r := range records {
-		if !r.known() || !keep(r) {
+		if !r.Known() || !keep(r) {
 			continue
 		}
 		c := candidate{issue: r.Issue, text: r.Mode + " session"}
 		if r.Mode == "draft" {
-			c = candidate{label: r.label(), text: "draft session"}
+			c = candidate{label: r.Label(), text: "draft session"}
 		}
 		if !slices.ContainsFunc(cands, func(o candidate) bool { return o.issue == c.issue && o.label == c.label }) {
 			cands = append(cands, c)

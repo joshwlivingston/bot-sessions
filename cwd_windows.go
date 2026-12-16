@@ -51,7 +51,7 @@ type pebLayout struct {
 // those two started, and the session's own processes that ownProcesses
 // lists. Closing the session ends those. Another session's wrapper and
 // Claude Code inherit the worktree variable too, and stay in the list.
-func (e *env) otherProcesses(rec sessionRecord) []process {
+func (e *env) otherProcesses(rec session.Session) []process {
 	skip := map[int]bool{os.Getpid(): true}
 	r := e.newRunner(e)
 	for _, pid := range []int{rec.WrapperPID, rec.ClaudePID} {
@@ -78,7 +78,7 @@ func (e *env) otherProcesses(rec sessionRecord) []process {
 // command's process is missing from Claude Code's descendants. A session's
 // wrapper and Claude Code are left out, because another session may have
 // started them.
-func (e *env) ownProcesses(rec sessionRecord) []process {
+func (e *env) ownProcesses(rec session.Session) []process {
 	var own []process
 	for _, p := range e.processesIn(rec.Worktree) {
 		if p.session == nil && e.ownedBy(p.pid, rec.Worktree) {
@@ -115,8 +115,8 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error {
 		}
 	}
 	for _, dir := range dirs {
-		i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, dir) })
-		if i >= 0 && (e.sessionRunning(records[i]) || records[i].closing()) {
+		i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, dir) })
+		if i >= 0 && (e.sessionRunning(records[i]) || records[i].Closing()) {
 			continue
 		}
 		found := e.processesIn(dir)
@@ -125,13 +125,13 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error {
 			continue
 		}
 		p := found[j]
-		rec := sessionRecord{Issue: n, Mode: p.session.Mode, WrapperPID: p.session.WrapperPID, Worktree: dir, Started: e.now()}
+		rec := session.Session{Issue: n, Mode: p.session.Mode, WrapperPID: p.session.WrapperPID, Worktree: dir, Started: e.now()}
 		// Without a Claude Code PID, endSession ends the wrapper's tree.
 		if p.pid != p.session.WrapperPID {
 			rec.ClaudePID = p.pid
 		}
-		err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
-			records = slices.DeleteFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, dir) })
+		err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
+			records = slices.DeleteFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, dir) })
 			return append(records, rec), nil
 		})
 		if err != nil {
@@ -150,7 +150,7 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error {
 // worktree after Claude Code has ended, and the processes they started.
 // A leftover shares the session's console, so Ctrl+C can't reach it alone.
 // It names each process that it ends on stdout.
-func (e *env) endLeftovers(rec sessionRecord, stdout io.Writer) error {
+func (e *env) endLeftovers(rec session.Session, stdout io.Writer) error {
 	// A process created after the listing has reused a PID, and Force
 	// leaves it alone.
 	listed := time.Now()
@@ -172,7 +172,7 @@ func (e *env) endLeftovers(rec sessionRecord, stdout io.Writer) error {
 
 // endIdleShells ends the idle shells in rec's worktree, other than the
 // session's own, and names each one on stdout.
-func (e *env) endIdleShells(rec sessionRecord, stdout io.Writer) error {
+func (e *env) endIdleShells(rec session.Session, stdout io.Writer) error {
 	// A process created after the listing has reused a PID, and Force
 	// leaves it alone.
 	listed := time.Now()

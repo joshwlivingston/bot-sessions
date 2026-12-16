@@ -20,6 +20,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // fakeClaude stands in for Claude Code in a session's tab. It waits until
@@ -52,7 +53,7 @@ func fakeClaude(mode string, args []string) int {
 				if mode == "claude-closing" {
 					// The test process stays alive, like a prune that is
 					// still cleaning up.
-					err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+					err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 						for i := range records {
 							if e.samePath(records[i].Worktree, wd) {
 								records[i].ClosingPID, records[i].ClosingStarted = os.Getppid(), time.Now()
@@ -115,7 +116,7 @@ func TestSessionRecordsAndCleansUp(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	var during []sessionRecord
+	var during []session.Session
 	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +184,7 @@ func TestSessionKeepsUnmarkedRepository(t *testing.T) {
 
 func TestSessionKeepsMarkedCloneWithAnotherSession(t *testing.T) {
 	e, wt, root := markedSession(t, true)
-	addRecord(t, e, sessionRecord{Issue: 15, Mode: "plan", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), Started: time.Now()})
+	addRecord(t, e, session.Session{Issue: 15, Mode: "plan", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), Started: time.Now()})
 	code, stdout, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" || stdout != "removed "+wt+"\n" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
@@ -195,7 +196,7 @@ func TestSessionKeepsMarkedCloneWithAnotherSession(t *testing.T) {
 
 func TestSessionRemovesMarkedCloneWithEndedSession(t *testing.T) {
 	e, wt, root := markedSession(t, true)
-	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: filepath.Join(root, ".claude", "worktrees", "draft-1"), Started: time.Now(), HandOff: true})
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, ".claude", "worktrees", "draft-1"), Started: time.Now()}, recordState{handOff: true}))
 	code, _, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -209,7 +210,7 @@ func TestSessionKeepsMarkedCloneWithStoppedSession(t *testing.T) {
 	e, wt, root := markedSession(t, true)
 	// closeSession keeps the record of a worktree with unsaved work, and
 	// its wrapper has exited.
-	addRecord(t, e, sessionRecord{Issue: 15, Mode: "build", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), WrapperPID: 1 << 30, Started: time.Now().Add(-time.Hour)})
+	addRecord(t, e, session.Session{Issue: 15, Mode: "build", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), WrapperPID: 1 << 30, Started: time.Now().Add(-time.Hour)})
 	code, _, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -281,7 +282,7 @@ func fakeHandOff() int {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		if slices.ContainsFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
+		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -294,7 +295,10 @@ func fakeHandOff() int {
 	if n := os.Getenv("BOT_SESSIONS_NEXT"); n != "" {
 		next = strings.Fields(n)
 	}
-	if _, err := e.updateRecord(wd, func(r *sessionRecord) { r.Next, r.HandOff = next, true }); err != nil {
+	if _, err := e.updateRecord(wd, func(r *session.Session) {
+		r.RecordNext(next)
+		handOffTurn(r)
+	}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -356,10 +360,10 @@ func TestFailHandOffKeepsAnotherError(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	setSessionsDir(t, e)
 	failed, running, gone := t.TempDir(), t.TempDir(), t.TempDir()
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "review", Worktree: failed, Error: "its tab opened, but the session didn't start within 30s"})
-	addRecord(t, e, sessionRecord{Issue: 15, Mode: "review", Worktree: running, WrapperPID: 7})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: failed, Error: "its tab opened, but the session didn't start within 30s"})
+	addRecord(t, e, session.Session{Issue: 15, Mode: "review", Worktree: running, WrapperPID: 7})
 	for _, wt := range []string{failed, running, gone} {
-		if err := e.failHandOff(sessionRecord{Issue: 16, Mode: "build", Worktree: wt}, "bot-sessions review: refused"); err != nil {
+		if err := e.failHandOff(session.Session{Issue: 16, Mode: "build", Worktree: wt}, "bot-sessions review: refused"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -387,7 +391,7 @@ func TestTakeNextLeavesEnclosingFolderRecord(t *testing.T) {
 	setSessionsDir(t, e)
 	parent := t.TempDir()
 	child := filepath.Join(parent, "sub")
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "review", Worktree: parent, WrapperPID: 7, ClaudePID: 8, Next: []string{"end", "14"}, HandOff: true})
+	addRecord(t, e, withState(session.Session{Issue: 14, Mode: "review", Worktree: parent, WrapperPID: 7, ClaudePID: 8}, recordState{next: []string{"end", "14"}, handOff: true}))
 	if next, err := e.takeNext(child); err != nil || next != nil {
 		t.Errorf("e.takeNext(child) = %q, %v, want none", next, err)
 	}
@@ -395,7 +399,7 @@ func TestTakeNextLeavesEnclosingFolderRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := records[0]; !slices.Equal(r.Next, []string{"end", "14"}) || r.WrapperPID != 7 || r.ClaudePID != 8 {
+	if r := records[0]; !slices.Equal(r.Next(), []string{"end", "14"}) || r.WrapperPID != 7 || r.ClaudePID != 8 {
 		t.Errorf("record = %+v, want it unchanged", r)
 	}
 	if next, err := e.takeNext(parent); err != nil || !slices.Equal(next, []string{"end", "14"}) {
@@ -427,7 +431,7 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 	oldClaude, _ := startHelper(t, "sleep")
 	otherWrapper, _ := startHelper(t, "sleep")
 	started := time.Now()
-	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
 			switch {
 			case e.samePath(records[i].Worktree, wt):
@@ -455,11 +459,11 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 	if !runner.Alive(otherWrapper, time.Time{}) {
 		t.Error("the session in another worktree ended")
 	}
-	var during []sessionRecord
+	var during []session.Session
 	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
 		t.Fatal(err)
 	}
-	var mine []sessionRecord
+	var mine []session.Session
 	for _, r := range during {
 		if e.samePath(r.Worktree, wt) {
 			mine = append(mine, r)
@@ -481,7 +485,7 @@ func TestSessionReplaceDropsStoppedSession(t *testing.T) {
 	if code := e.run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
-	var during []sessionRecord
+	var during []session.Session
 	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
 		t.Fatal(err)
 	}
@@ -556,7 +560,7 @@ func TestSessionReplacesStoppedWrapperRecord(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	var during []sessionRecord
+	var during []session.Session
 	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
 		t.Fatal(err)
 	}
@@ -1303,15 +1307,15 @@ func TestHandOff(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		env    string
-		rec    sessionRecord
+		rec    session.Session
 		want   bool
 		next   []string
 		stdout string
 	}{
-		{"outside a session", "", sessionRecord{Mode: "draft", Worktree: wt, Filed: true}, false, nil, ""},
-		{"next command recorded", wt, sessionRecord{Mode: "draft", Worktree: wt, Filed: true, Next: []string{"plan", "50"}}, false, []string{"plan", "50"}, ""},
-		{"step unfinished", wt, sessionRecord{Mode: "draft", Worktree: wt}, false, nil, ""},
-		{"filed draft session", wt, sessionRecord{Mode: "draft", Worktree: wt, Filed: true}, true, []string{"plan", "51"},
+		{"outside a session", "", withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}), false, nil, ""},
+		{"next command recorded", wt, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true, next: []string{"plan", "50"}}), false, []string{"plan", "50"}, ""},
+		{"step unfinished", wt, session.Session{Mode: "draft", Worktree: wt}, false, nil, ""},
+		{"filed draft session", wt, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}), true, []string{"plan", "51"},
 			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs in its tab\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1328,7 +1332,7 @@ func TestHandOff(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(records[0].Next, tc.next) || records[0].HandOff {
+			if !slices.Equal(records[0].Next(), tc.next) || records[0].HandedOff() {
 				t.Errorf("record = %+v, want next %q without a hand-off", records[0], tc.next)
 			}
 		})

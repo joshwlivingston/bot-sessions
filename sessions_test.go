@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func setSessionsDir(t *testing.T, e *env) string {
@@ -17,9 +19,9 @@ func setSessionsDir(t *testing.T, e *env) string {
 	return dir
 }
 
-func addRecord(t *testing.T, e *env, rec sessionRecord) {
+func addRecord(t *testing.T, e *env, rec session.Session) {
 	t.Helper()
-	err := e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(r []session.Session) ([]session.Session, error) {
 		return append(r, rec), nil
 	})
 	if err != nil {
@@ -27,11 +29,67 @@ func addRecord(t *testing.T, e *env, rec sessionRecord) {
 	}
 }
 
+// recordState is a record's hand-over state and a draft session's filed
+// issues, which change only through Session's methods.
+type recordState struct {
+	ready, handOff, restarted, filed bool
+	prompted                         time.Time
+	next                             []string
+	filedIssues                      []int
+}
+
+// withState returns r with st, set through Session's methods. A ready
+// record with a next command always hands off.
+func withState(r session.Session, st recordState) session.Session {
+	if !st.prompted.IsZero() {
+		r.Prompt(st.prompted)
+	}
+	if st.filed || len(st.filedIssues) > 0 {
+		d := session.Draft{Session: &r}
+		d.MarkFiled(0, false)
+		for _, n := range st.filedIssues {
+			d.MarkFiled(n, true)
+		}
+	}
+	r.SetRestarted(st.restarted)
+	if st.handOff && len(st.next) == 0 {
+		wrapper, claude := r.WrapperPID, r.ClaudePID
+		r.RecordNext([]string{"end"})
+		r.TakeNext()
+		r.WrapperPID, r.ClaudePID = wrapper, claude
+	}
+	if len(st.next) > 0 {
+		r.RecordNext(st.next)
+		if st.handOff {
+			r.EndTurn(true)
+		}
+	}
+	r.EndTurn(st.ready)
+	return r
+}
+
+// handOffTurn ends a turn that hands r off, and keeps r's readiness.
+func handOffTurn(r *session.Session) {
+	ready := r.Ready()
+	r.EndTurn(true)
+	r.EndTurn(ready)
+}
+
+// isFiled reports whether draft session r filed an issue.
+func isFiled(r session.Session) bool {
+	return session.Draft{Session: &r}.Filed()
+}
+
+// filedOf lists the issues that draft session r filed.
+func filedOf(r session.Session) []int {
+	return session.Draft{Session: &r}.FiledIssues()
+}
+
 func TestSessionsRoundTrip(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := setSessionsDir(t, e)
-	want := sessionRecord{
+	want := session.Session{
 		Issue:          12,
 		Mode:           "plan",
 		WrapperPID:     100,
@@ -46,7 +104,7 @@ func TestSessionsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got, []sessionRecord{want}) {
+	if !reflect.DeepEqual(got, []session.Session{want}) {
 		t.Errorf("records = %+v, want %+v", got, want)
 	}
 	assertNoTempFiles(t, dir)
@@ -77,8 +135,8 @@ func TestSessionsConcurrentWriters(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := range each {
-				errs <- e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
-					return append(r, sessionRecord{Issue: w*each + i + 1}), nil
+				errs <- e.updateSessions(func(r []session.Session) ([]session.Session, error) {
+					return append(r, session.Session{Issue: w*each + i + 1}), nil
 				})
 			}
 		}()

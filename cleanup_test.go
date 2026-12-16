@@ -92,7 +92,7 @@ func TestWaitEndedAsksTheRunner(t *testing.T) {
 
 func setCloser(t *testing.T, e *env, worktree string, pid int, claimed time.Time) {
 	t.Helper()
-	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
 			if e.samePath(records[i].Worktree, worktree) {
 				records[i].ClosingPID, records[i].ClosingStarted = pid, claimed
@@ -108,7 +108,7 @@ func setCloser(t *testing.T, e *env, worktree string, pid int, claimed time.Time
 func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 	t.Parallel()
 	e, wt := startedSession(t)
-	if err := e.updateSessions(func([]sessionRecord) ([]sessionRecord, error) { return nil, nil }); err != nil {
+	if err := e.updateSessions(func([]session.Session) ([]session.Session, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}
 	root, err := e.git.Root(e.dir)
@@ -116,7 +116,7 @@ func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout strings.Builder
-	removed, err := e.closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
+	removed, err := e.closeSession(root, session.Session{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
 	if err != nil || removed {
 		t.Fatalf("closeSession = %v, %v, want false", removed, err)
 	}
@@ -129,7 +129,7 @@ func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 
 	mustGit(t, root, "worktree", "remove", wt)
 	stdout.Reset()
-	removed, err = e.closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
+	removed, err = e.closeSession(root, session.Session{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
 	if err != nil || removed || stdout.String() != "" {
 		t.Errorf("after the folder is gone: closeSession = %v, %v, stdout = %q, want false and no output", removed, err, stdout.String())
 	}
@@ -162,7 +162,7 @@ func TestCloseSessionClaim(t *testing.T) {
 				closer = dead.Process.Pid
 			}
 			setCloser(t, e, wt, closer, claimed)
-			removed, err := e.closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return false }, io.Discard)
+			removed, err := e.closeSession(root, session.Session{Worktree: wt}, false, false, func(string) bool { return false }, io.Discard)
 			if err != nil || removed != tt.wantRemoved {
 				t.Fatalf("closeSession = %v, %v, want %v", removed, err, tt.wantRemoved)
 			}
@@ -209,7 +209,7 @@ func closeStarted(t *testing.T, e *env, wt string) (bool, string, error) {
 		t.Fatal(err)
 	}
 	var stdout strings.Builder
-	removed, err := e.closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
+	removed, err := e.closeSession(root, session.Session{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
 	return removed, stdout.String(), err
 }
 
@@ -279,7 +279,7 @@ func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
 		t.Fatal(err)
 	}
 	confirm := func(string) bool { steps = append(steps, "question"); return true }
-	if removed, err := e.closeSession(root, sessionRecord{Worktree: wt}, false, false, confirm, io.Discard); err != nil || !removed {
+	if removed, err := e.closeSession(root, session.Session{Worktree: wt}, false, false, confirm, io.Discard); err != nil || !removed {
 		t.Fatalf("closeSession = %v, %v, want true", removed, err)
 	}
 	if want := []string{"question", "wait"}; !slices.Equal(steps, want) {

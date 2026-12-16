@@ -12,6 +12,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -227,7 +228,7 @@ func (e *env) branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (
 	}
 	rec, recErr := e.gateRecord(dir)
 	// The new session reviews the branch that this one leaves.
-	if rec != nil && rec.Restarted {
+	if rec != nil && rec.Restarted() {
 		return "", recErr
 	}
 	restartCmd := ""
@@ -244,7 +245,7 @@ func (e *env) branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (
 
 // gateRecord returns the record of the session whose worktree holds dir,
 // or nil when no record does.
-func (e *env) gateRecord(dir string) (*sessionRecord, error) {
+func (e *env) gateRecord(dir string) (*session.Session, error) {
 	records, err := e.loadSessions()
 	if err != nil {
 		return nil, fmt.Errorf("reading the session records: %v", err)

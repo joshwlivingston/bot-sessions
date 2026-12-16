@@ -14,6 +14,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func runBuildCode(e *env, args ...string) (int, string, string) {
@@ -89,14 +90,14 @@ func TestBuildHandsOffInsidePlanSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || !slices.Equal(records[0].Next, []string{"continue", "14"}) || records[0].HandOff {
+	if len(records) != 1 || !slices.Equal(records[0].Next(), []string{"continue", "14"}) || records[0].HandedOff() {
 		t.Fatalf("records = %+v, want the plan session with continue 14 as its next command", records)
 	}
 
 	// The wrapper runs the next command after the turn ends, outside the
 	// session.
 	os.Unsetenv(worktreeEnv)
-	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
 		t.Fatal(err)
 	}
 	next, err := e.takeNext(wt)
@@ -376,9 +377,9 @@ func TestContinueSessionsSkipsBuildAndClosingSessions(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeStart(t, e, "windows")
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
-	addRecord(t, e, sessionRecord{Issue: 12, Mode: "build", Worktree: worktreeOf(t, e, 12)})
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, e, 14), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
-	addRecord(t, e, sessionRecord{Issue: 18, Mode: "execute", Worktree: worktreeOf(t, e, 18)})
+	addRecord(t, e, session.Session{Issue: 12, Mode: "build", Worktree: worktreeOf(t, e, 12)})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, e, 14), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
+	addRecord(t, e, session.Session{Issue: 18, Mode: "execute", Worktree: worktreeOf(t, e, 18)})
 	for _, args := range [][]string{{"--all"}, {"12", "14", "18"}} {
 		code, stdout, stderr := runContinueSessions(e, args...)
 		want := "no plan session is ready to continue\n"
@@ -402,7 +403,7 @@ func TestContinueSessionsSkipsPlanSessionElsewhere(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	elsewhere := t.TempDir()
-	addRecord(t, e, sessionRecord{Issue: 12, Mode: "plan", Worktree: elsewhere})
+	addRecord(t, e, session.Session{Issue: 12, Mode: "plan", Worktree: elsewhere})
 	code, stdout, stderr := runContinueSessions(e, "--all")
 	want := "#12's plan session runs in " + elsewhere + " instead of " + worktreeOf(t, e, 12) + "; end it, then run bot-sessions continue 12\nno plan session is ready to continue\n"
 	if code != 0 || stdout != want {
