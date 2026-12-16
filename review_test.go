@@ -183,6 +183,45 @@ func TestReviewHandsOffInsideBuildSession(t *testing.T) {
 	assertReviewSession(t, e, *argvs, wt, 14)
 }
 
+func TestReviewHandOffKeepsClaudeArgs(t *testing.T) {
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	wt := branchWorktree(t, e, dir, 14, "feat/x")
+	wrapper, _ := startHelper(t, "sleep")
+	claude, _ := startHelper(t, "sleep")
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	readyReviews(t, e, wt)
+	t.Setenv(worktreeEnv, wt)
+	code, stdout, stderr := runReviewCode(e, "14", "--claude-args", "--model opus")
+	if want := `then bot-sessions review 14 --claude-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"review", "14", "--claude-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next, want) {
+		t.Fatalf("records = %+v, want the build session with next command %q", records, want)
+	}
+
+	os.Unsetenv(worktreeEnv)
+	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := e.run(next, &out, &errOut); code != 0 {
+		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
+	}
+	if len(*argvs) != 1 || claudeFlags((*argvs)[0]) != "--model opus" {
+		t.Errorf("commands = %q, want one review tab with --model opus", *argvs)
+	}
+}
+
 func TestReviewInsideUnreadyBuildSessionRefuses(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)

@@ -209,7 +209,7 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 				continue
 			}
 			if len(r.Next) > 0 {
-				return fmt.Errorf("the %s session for %s runs this command and already hands off to %s, so it stays open", r.Mode, r.label(), strings.Join(append([]string{"bot-sessions"}, r.Next...), " "))
+				return fmt.Errorf("the %s session for %s runs this command and already hands off to %s, so it stays open", r.Mode, r.label(), quoteWords(append([]string{"bot-sessions"}, r.Next...)))
 			}
 			return fmt.Errorf("the %s session for %s runs this command and its step isn't done, so it stays open", r.Mode, r.label())
 		}

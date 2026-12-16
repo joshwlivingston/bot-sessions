@@ -447,7 +447,7 @@ func (e *env) runStartCommand(args []string, ask bool, stdout, stderr io.Writer)
 	// turn ends. start's own command line would take the step again from
 	// the beginning, and build would then find no draft to approve.
 	old := e.runArgs
-	e.runArgs = args
+	e.runArgs = e.withClaudeArgs(args)
 	defer func() { e.runArgs = old }()
 	words, mode := args[1:], ""
 	if args[0] == "restart" {

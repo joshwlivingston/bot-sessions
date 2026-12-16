@@ -409,6 +409,16 @@ func shellQuote(s string) string {
 	return `"` + trimmed + strings.Repeat(`\\`, len(s)-len(trimmed)) + `"`
 }
 
+// quoteWords joins words into a command line, with each word quoted as
+// shellQuote quotes it.
+func quoteWords(words []string) string {
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = shellQuote(w)
+	}
+	return strings.Join(quoted, " ")
+}
+
 // cutDirs removes the -C DIR pairs that come before the command.
 func cutDirs(args []string) (dirs, rest []string) {
 	for len(args) > 1 && args[0] == "-C" {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -73,4 +74,15 @@ func addClaudeArgsFlag(cmd *cobra.Command, e *env) {
 		e.claudeArgs, err = splitWords("--claude-args", e.claudeArgsText)
 		return err
 	}
+}
+
+// withClaudeArgs adds this run's --claude-args to args, the command that a
+// session's tab runs later in place of this run, so that the command opens
+// its session with the same flags. A command that opens no Claude Code
+// session refuses the flag, so it gets args as they are.
+func (e *env) withClaudeArgs(args []string) []string {
+	if e.claudeArgsText == "" || len(args) == 0 || !slices.Contains([]string{"plan", "build", "review", "restart"}, args[0]) {
+		return args
+	}
+	return append(slices.Clone(args), "--claude-args", e.claudeArgsText)
 }

@@ -108,7 +108,7 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 	}
 	// The session's tab reviews only its own issue after the turn ends.
 	old := e.runArgs
-	e.runArgs = []string{"review", strconv.Itoa(n)}
+	e.runArgs = e.withClaudeArgs([]string{"review", strconv.Itoa(n)})
 	defer func() { e.runArgs = old }()
 	return e.review(root, n, fromPR[n], true, stdout)
 }
