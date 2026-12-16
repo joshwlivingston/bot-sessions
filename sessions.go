@@ -108,7 +108,7 @@ func (e *env) updateRecord(dir string, change func(*sessionRecord)) (found bool,
 }
 
 // defaultSessionsDir holds the records in the Git common directory, which every
-// worktree shares and Git never commits. Tests replace it.
+// worktree shares and Git never commits.
 func defaultSessionsDir(e *env) (string, error) {
 	dir, err := e.git.CommonDir(e.dir)
 	if err != nil {
@@ -184,7 +184,7 @@ func (e *env) lockSessions(dir string) (func(), error) {
 			return unlock, err
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("%s is still locked after %s by another bot-sessions command", path, lockTimeout)
+			return nil, fmt.Errorf("%s is still locked after %s by another bot-sessions command", path, e.lockTimeout)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
