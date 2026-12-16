@@ -371,6 +371,9 @@ func TestTestDraftForFailedRun(t *testing.T) {
 	e := testEnv(t, dir)
 	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 	short := strings.TrimSpace(mustGit(t, dir, "rev-parse", "--short", "HEAD"))
+	// The draft folder is the path that git prints, which may differ from the
+	// temporary folder's short form.
+	top := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
 	drafts := recordDrafts(e)
 	if code, _, stderr := runTestCmd(t, e, "--draft"); code != 1 {
 		t.Fatalf("exit code = %d, want 1; stderr %q", code, stderr)
@@ -379,8 +382,8 @@ func TestTestDraftForFailedRun(t *testing.T) {
 		t.Fatalf("drafts = %+v, want one", *drafts)
 	}
 	d := (*drafts)[0]
-	if !e.samePath(d.dir, dir) {
-		t.Errorf("draft dir = %s, want %s", d.dir, dir)
+	if !e.samePath(d.dir, top) {
+		t.Errorf("draft dir = %s, want %s", d.dir, top)
 	}
 	prefix := "The tests failed on " + sha + " of "
 	suffix := "No earlier commit passed the tests.\n\nCommits:\n" + short + "\n"
