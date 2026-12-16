@@ -468,6 +468,10 @@ type lineGuard struct {
 	// written maps each file that an earlier command in the line writes to
 	// its text.
 	written map[string]writtenFile
+	// changed holds each path that an earlier command in the line changes
+	// without a text that guard can read, such as a copy's target. A path
+	// covers the files under it, because a target may be a folder.
+	changed []string
 }
 
 type writtenFile struct {
@@ -551,7 +555,7 @@ func shellOperands(args []string) (script string, readsStdin bool) {
 // the line writes. Other script files stay unread.
 func (g *lineGuard) writtenScript(dir, file string) (string, bool, error) {
 	path, ok := resolvePath(dir, file, !g.ps)
-	f, found := g.written[path]
+	f, found := g.writtenAt(path)
 	switch {
 	case !ok || !found:
 		return "", false, nil
@@ -623,7 +627,8 @@ func (g *lineGuard) changeDir(c shellCommand) bool {
 }
 
 // recordWrites notes the files that c writes with > or >>, tee, or
-// PowerShell's Set-Content, Out-File, Add-Content and Tee-Object.
+// PowerShell's Set-Content, Out-File, Add-Content and Tee-Object. It marks
+// the files that cp, mv, install, ln, Copy-Item and Move-Item change.
 func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 	if len(c.words) == 0 {
 		return
@@ -651,6 +656,33 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 		for _, p := range positionals(args, "-a", "--append", "-i", "-p") {
 			g.record(dir, p, w)
 		}
+	case "cp", "install", "ln", "mv":
+		if g.ps {
+			g.psCopy(name, args, dir)
+			break
+		}
+		values := "tS"
+		if name == "install" {
+			values += "mog"
+		}
+		pos, target := copyArgs(args, values)
+		switch {
+		case name == "mv":
+			// The sources disappear, so they change too.
+			for _, p := range pos {
+				g.markChanged(dir, p)
+			}
+		case target == "" && len(pos) == 1:
+			// ln with one target links it into the folder it runs in.
+			target = "."
+		case target == "" && len(pos) > 1:
+			target = pos[len(pos)-1]
+		}
+		if target != "" {
+			g.markChanged(dir, target)
+		}
+	case "copy", "cpi", "copy-item", "move", "mi", "move-item":
+		g.psCopy(name, args, dir)
 	case "set-content", "out-file", "add-content", "tee-object":
 		named, pos := psParams(args, "-nonewline", "-force", "-append", "-noclobber", "-passthru", "-whatif", "-confirm")
 		_, appending := named["-append"]
@@ -686,6 +718,119 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 			}
 		}
 	}
+}
+
+// copyArgs reads the arguments of cp, mv, install or ln: the positionals,
+// and the folder that -t or --target-directory names. Each short flag in
+// values takes a value, and every other short flag is a switch.
+func copyArgs(args []string, values string) (pos []string, target string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		next := func() string {
+			if i+1 < len(args) {
+				i++
+				return args[i]
+			}
+			return ""
+		}
+		switch {
+		case a == "--":
+			return append(pos, args[i+1:]...), target
+		case strings.HasPrefix(a, "--"):
+			name, value, hasValue := strings.Cut(a, "=")
+			takesValue := slices.Contains([]string{"--target-directory", "--suffix", "--mode", "--owner", "--group"}, name)
+			if takesValue && !hasValue {
+				value = next()
+			}
+			if name == "--target-directory" {
+				target = value
+			}
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			for j := 1; j < len(a); j++ {
+				if !strings.ContainsRune(values, rune(a[j])) {
+					continue
+				}
+				value := a[j+1:]
+				if value == "" {
+					value = next()
+				}
+				if a[j] == 't' {
+					target = value
+				}
+				break
+			}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	return pos, target
+}
+
+// psCopy marks the files that PowerShell's Copy-Item or Move-Item, or one
+// of their aliases, changes. A move's source disappears, so it changes too.
+func (g *lineGuard) psCopy(name string, args []string, dir string) {
+	named, pos := psParams(args, "-recurse", "-force", "-container", "-passthru", "-whatif", "-confirm")
+	var source, dest string
+	if len(pos) > 0 {
+		source = pos[0]
+	}
+	if len(pos) > 1 {
+		dest = pos[1]
+	}
+	for _, k := range []string{"-path", "-literalpath"} {
+		if v, ok := named[k]; ok {
+			source = v.value
+		}
+	}
+	if v, ok := named["-destination"]; ok {
+		dest = v.value
+	}
+	if dest == "" {
+		// Without a destination, the item lands in the folder the command
+		// runs in.
+		dest = "."
+	}
+	g.markChanged(dir, dest)
+	if move := slices.Contains([]string{"mv", "move", "mi", "move-item"}, name); move && source != "" {
+		g.markChanged(dir, source)
+	}
+}
+
+// markChanged notes that an earlier command in the line changes path, or
+// the files under it, with a text that guard can't read. A later write to
+// one of those files sets its text again.
+func (g *lineGuard) markChanged(dir, path string) {
+	p, ok := resolvePath(dir, path, !g.ps)
+	if !ok {
+		return
+	}
+	g.changed = append(g.changed, p)
+	for w := range g.written {
+		if covers(p, w) {
+			delete(g.written, w)
+		}
+	}
+}
+
+// writtenAt is the file at path as an earlier command in the line leaves
+// it. A file under a changed path has an unknown text. found is false when
+// the line leaves the file as it is on disk.
+func (g *lineGuard) writtenAt(path string) (w writtenFile, found bool) {
+	if w, ok := g.written[path]; ok {
+		return w, true
+	}
+	for _, c := range g.changed {
+		if covers(c, path) {
+			return writtenFile{}, true
+		}
+	}
+	return writtenFile{}, false
+}
+
+// covers reports whether path is root or a file under it.
+func covers(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (g *lineGuard) record(dir, path string, w writtenFile) {
@@ -762,7 +907,7 @@ type psParam struct {
 	word  int
 }
 
-var knownParams = []string{"-path", "-filepath", "-literalpath", "-value", "-encoding", "-inputobject", "-width"}
+var knownParams = []string{"-path", "-filepath", "-literalpath", "-value", "-encoding", "-inputobject", "-width", "-destination"}
 
 // expandParam returns the one name in names that name shortens, or name.
 func expandParam(name string, names []string) string {
@@ -2184,7 +2329,7 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 // text that command writes. A written file with the draft's name, under
 // another form of its path, leaves the text unknown.
 func (g *lineGuard) draftFile(path string) (text, problem string) {
-	if w, ok := g.written[path]; ok {
+	if w, ok := g.writtenAt(path); ok {
 		if w.known {
 			return w.text, ""
 		}
@@ -2193,6 +2338,11 @@ func (g *lineGuard) draftFile(path string) (text, problem string) {
 	for written := range g.written {
 		if strings.EqualFold(filepath.Base(written), filepath.Base(path)) {
 			return "", "an earlier command in the line writes " + written + ", which may be the draft"
+		}
+	}
+	for _, changed := range g.changed {
+		if strings.EqualFold(filepath.Base(changed), filepath.Base(path)) || covers(strings.ToLower(changed), strings.ToLower(path)) {
+			return "", "an earlier command in the line changes " + changed + ", which may hold the draft"
 		}
 	}
 	data, err := os.ReadFile(path)
@@ -2425,7 +2575,7 @@ func (g *lineGuard) fileBody(c shellCommand, file, dir string) (text string, kno
 	if !ok {
 		return fmt.Sprintf("(guard can't find %s, because cygpath couldn't convert the path)", file), false
 	}
-	if w, ok := g.written[path]; ok {
+	if w, ok := g.writtenAt(path); ok {
 		if w.known {
 			return w.text, true
 		}

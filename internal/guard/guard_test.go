@@ -685,6 +685,16 @@ func TestGuardBodyFileSource(t *testing.T) {
 		{"echo variable", "Bash", `echo "$BODY" > body.md; gh issue create -t T -F body.md`, "an earlier command in the line writes"},
 		{"unquoted heredoc", "Bash", "cat > body.md <<EOF\n$X\nEOF\ngh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"Set-Location in a block", "PowerShell", "if ($true) { Set-Location sub }; gh issue create -t T -F body.md", "Body (from body.md):\nsub body"},
+		{"cp", "Bash", "cp /tmp/x body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"cp -t", "Bash", "cp -t . /tmp/body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"cp into a folder", "Bash", "cp /tmp/x . && gh issue create -t T -F x", "an earlier command in the line writes"},
+		{"mv", "Bash", "mv /tmp/x body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"install", "Bash", "install -m 644 /tmp/x body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"ln", "Bash", "ln -sf /tmp/x body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"Copy-Item", "PowerShell", "Copy-Item x.md -Destination body.md; gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"Move-Item", "PowerShell", "Move-Item -Path x.md -Destination body.md; gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"Set-Content after cp", "PowerShell", "cp x.md body.md; Set-Content body.md -Value 'lit'; gh issue create -t T -F body.md", "Body (from body.md):\nlit"},
+		{"cp that reads the body", "Bash", "cp body.md /tmp/x && gh issue create -t T -F body.md", "Body (from body.md):\nold body"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Some bodies stay unread, and the chat can't show them.
@@ -832,6 +842,7 @@ func TestGuardSubmitPrompt(t *testing.T) {
 	})
 	for _, tc := range []struct{ name, command, want string }{
 		{"missing draft", "bot-sessions submit 4", "4.pr.md can't be read"},
+		{"draft that the line copies", "cp /tmp/x plans/3.pr.md && bot-sessions submit 3", "the prompt can't show what it writes"},
 		{"draft that the line writes from a variable", "echo $X > plans/3.pr.md && bot-sessions submit 3", "the prompt can't show what it writes"},
 		{"range", "bot-sessions submit 3:4", "comes from a range"},
 		{"expanded number", "bot-sessions submit $N", "comes from arguments that the shell expands"},
@@ -1240,6 +1251,18 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix it" -F body.md`, shown)
 		if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: title\n") {
 			t.Errorf("reason = %q, want Missing: title", reason)
+		}
+	})
+	t.Run("copied body file", func(t *testing.T) {
+		const issue = "; bot-sessions issue create --title T --body-file body.md"
+		var outs []string
+		for _, command := range []string{"cp x.md body.md" + issue, "Set-Content body.md -Value $x" + issue} {
+			_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, unshownChat))
+			denyReason(t, stdout)
+			outs = append(outs, stdout)
+		}
+		if outs[0] != outs[1] {
+			t.Errorf("cp stdout = %q, want the Set-Content stdout %q", outs[0], outs[1])
 		}
 	})
 	t.Run("missing body file", func(t *testing.T) {
