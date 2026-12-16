@@ -618,6 +618,7 @@ func TestDraftSessionRunsGuardAndRulesWithoutReviewGate(t *testing.T) {
 }
 
 func TestSessionRefusesMismatchedFlags(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for name, flags := range map[string][]string{
 		"draft without prompt file": {"--mode", "draft"},
