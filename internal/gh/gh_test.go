@@ -16,9 +16,11 @@ import (
 
 // TestMain runs the test binary as gh when GH_TEST_HELPER is set. The fake
 // gh prints GH_TEST_STDOUT when it is set. Otherwise it prints its
-// arguments and GH_REPO, prints a version for --version, and fails when its
-// first argument is "fail".
+// arguments and GH_REPO, prints a version for --version, prints its tokens
+// for "tokens", and fails when its first argument is "fail". A developer's
+// own TokenEnv is unset, so it can't change the tests.
 func TestMain(m *testing.M) {
+	os.Unsetenv(TokenEnv)
 	if os.Getenv("GH_TEST_HELPER") == "1" {
 		if out := os.Getenv("GH_TEST_STDOUT"); out != "" {
 			fmt.Print(out)
@@ -28,6 +30,10 @@ func TestMain(m *testing.M) {
 		if len(args) > 0 && args[0] == "fail" {
 			fmt.Fprintln(os.Stderr, "HTTP 404: Not Found")
 			os.Exit(1)
+		}
+		if len(args) > 0 && args[0] == "tokens" {
+			fmt.Printf("GH_TOKEN=%s GH_ENTERPRISE_TOKEN=%s", os.Getenv("GH_TOKEN"), os.Getenv("GH_ENTERPRISE_TOKEN"))
+			os.Exit(0)
 		}
 		if len(args) > 0 && args[0] == "--version" {
 			fmt.Println("gh version 2.40.0 (2023-12-07)")
@@ -105,6 +111,21 @@ func TestStream(t *testing.T) {
 	}
 	if err == nil || err.Error() != "exit status 1" {
 		t.Errorf("Stream(fail) error = %v, want exit status 1", err)
+	}
+}
+
+func TestOutputUsesBotSessionsToken(t *testing.T) {
+	g := stubGh("GH_TOKEN=session", "GH_ENTERPRISE_TOKEN=")
+	for _, tc := range []struct{ token, want string }{
+		{"bot", "GH_TOKEN=bot GH_ENTERPRISE_TOKEN=bot"},
+		{"", "GH_TOKEN=session GH_ENTERPRISE_TOKEN="},
+	} {
+		t.Run(tc.token, func(t *testing.T) {
+			t.Setenv(TokenEnv, tc.token)
+			if out, err := g.Output("", nil, "tokens"); err != nil || string(out) != tc.want {
+				t.Errorf("Output(tokens) with %s=%q = %q, %v, want %q", TokenEnv, tc.token, out, err, tc.want)
+			}
+		})
 	}
 }
 
