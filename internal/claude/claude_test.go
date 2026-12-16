@@ -13,6 +13,7 @@ import (
 )
 
 func TestArgs(t *testing.T) {
+	t.Parallel()
 	if got, want := Args("bot-sessions #9", "execute 9"), []string{"claude", "--remote-control=bot-sessions #9", "--name", "bot-sessions #9", "execute 9"}; !slices.Equal(got, want) {
 		t.Errorf("Args with a prompt = %q, want %q", got, want)
 	}
@@ -37,6 +38,7 @@ func TestProjectsDir(t *testing.T) {
 }
 
 func TestProjectSlug(t *testing.T) {
+	t.Parallel()
 	for dir, want := range map[string]string{
 		`C:\projects\bot-sessions`: "C--projects-bot-sessions",
 		"/home/me/app.v2":          "-home-me-app-v2",
@@ -49,6 +51,7 @@ func TestProjectSlug(t *testing.T) {
 }
 
 func TestWithSettings(t *testing.T) {
+	t.Parallel()
 	got := WithSettings([]string{"claude", "--name", "x"}, Hooks{Shell: "g", Start: []string{"r1", "r2"}, Stop: []string{"s1", "s2"}, Prompt: []string{"p"}})
 	settings := `{"hooks":{` +
 		`"PreSkillShellCommand":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell"}],` +
@@ -66,6 +69,7 @@ func TestWithSettings(t *testing.T) {
 }
 
 func TestMergeProjectSettings(t *testing.T) {
+	t.Parallel()
 	owned := func(command string) bool { return strings.HasSuffix(command, " guard") }
 	h := Hooks{Shell: "new guard"}
 	old := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
@@ -98,6 +102,7 @@ func TestMergeProjectSettings(t *testing.T) {
 }
 
 func TestReadToolUse(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, input string
 		want        ToolUse
@@ -142,6 +147,7 @@ func TestReadToolUse(t *testing.T) {
 }
 
 func TestWriteDecision(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	WriteDecision(&b, "ask", "a <write> & more")
 	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"a \u003cwrite\u003e \u0026 more"}}` + "\n"
@@ -151,6 +157,7 @@ func TestWriteDecision(t *testing.T) {
 }
 
 func TestFirstPrompts(t *testing.T) {
+	t.Parallel()
 	projects := t.TempDir()
 	dir := filepath.FromSlash("/repo/app")
 	folder := filepath.Join(projects, ProjectSlug(dir))
@@ -177,6 +184,7 @@ func TestFirstPrompts(t *testing.T) {
 }
 
 func TestTurnTexts(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	transcript := `{"type":"user","message":{"content":"plan 9"}}
 {"type":"assistant","message":{"content":[{"type":"text","text":"old draft"}]}}
@@ -202,6 +210,7 @@ not json
 }
 
 func TestReadStop(t *testing.T) {
+	t.Parallel()
 	for input, want := range map[string]string{"": "", `{"cwd": "/r"}`: "/r"} {
 		if got, err := ReadStop(strings.NewReader(input)); got != want || err != nil {
 			t.Errorf("ReadStop(%q) = %q, %v, want %q", input, got, err, want)
@@ -213,6 +222,7 @@ func TestReadStop(t *testing.T) {
 }
 
 func TestReadTurnEvent(t *testing.T) {
+	t.Parallel()
 	input := `{"hook_event_name":"Stop","cwd":"/w","last_assistant_message":"Done.","stop_hook_active":false}`
 	got, err := ReadTurnEvent(strings.NewReader(input))
 	if want := (TurnEvent{Event: "Stop", Cwd: "/w", LastMessage: "Done."}); got != want || err != nil {
@@ -224,6 +234,7 @@ func TestReadTurnEvent(t *testing.T) {
 }
 
 func TestTurnEventKind(t *testing.T) {
+	t.Parallel()
 	for event, want := range map[string][2]bool{"Stop": {true, false}, "UserPromptSubmit": {false, true}} {
 		ev, err := ReadTurnEvent(strings.NewReader(`{"hook_event_name":"` + event + `"}`))
 		if got := [2]bool{ev.Stop(), ev.Prompt()}; err != nil || got != want {
@@ -233,6 +244,7 @@ func TestTurnEventKind(t *testing.T) {
 }
 
 func TestBlockStop(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	BlockStop(&b, "wait")
 	if want := `{"decision":"block","reason":"wait"}` + "\n"; b.String() != want {
@@ -241,13 +253,12 @@ func TestBlockStop(t *testing.T) {
 }
 
 func TestVersion(t *testing.T) {
-	old := Command
-	t.Cleanup(func() { Command = old })
+	t.Parallel()
 	// git stands in for Claude Code, because every test machine has git.
-	Command = func(ctx context.Context, args ...string) *exec.Cmd {
+	c := Claude{Command: func(ctx context.Context, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "git", args...)
-	}
-	if info, err := Version(); err != nil || !strings.HasPrefix(info.Line, "git version ") || info.Number == "" {
+	}}
+	if info, err := c.Version(); err != nil || !strings.HasPrefix(info.Line, "git version ") || info.Number == "" {
 		t.Errorf("Version() = %+v, %v, want git's version line and number", info, err)
 	}
 }

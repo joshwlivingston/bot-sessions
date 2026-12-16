@@ -15,16 +15,26 @@ import (
 // Program is the name of Claude Code's executable.
 const Program = "claude"
 
-// Command builds a Claude Code command that runs in the current folder.
-// The tool checks and bot-sessions session start Claude Code through it.
-// Tests replace it to stub Claude Code.
-var Command = func(ctx context.Context, args ...string) *exec.Cmd {
+// Claude runs Claude Code. Its zero value runs the claude on PATH.
+type Claude struct {
+	// Command builds a Claude Code command that runs in the current
+	// folder. A test sets it to stub Claude Code. When it is nil, the
+	// command runs the claude on PATH.
+	Command func(ctx context.Context, args ...string) *exec.Cmd
+}
+
+// Cmd builds the Claude Code command that runs args. The tool checks and
+// bot-sessions session start Claude Code through it.
+func (c Claude) Cmd(ctx context.Context, args ...string) *exec.Cmd {
+	if c.Command != nil {
+		return c.Command(ctx, args...)
+	}
 	return exec.CommandContext(ctx, Program, args...)
 }
 
 // Version runs claude --version and reads its output. The error is exec's.
-func Version() (version.Info, error) {
-	out, err := Command(context.Background(), "--version").Output()
+func (c Claude) Version() (version.Info, error) {
+	out, err := c.Cmd(context.Background(), "--version").Output()
 	return version.Parse(string(out)), err
 }
 

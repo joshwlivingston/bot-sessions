@@ -1109,16 +1109,16 @@ func levelSettings(level string, managedOnly bool) string {
 }
 
 func TestSessionCommandUsesClaudeAdapter(t *testing.T) {
-	old := claude.Command
-	t.Cleanup(func() { claude.Command = old })
-	claude.Command = func(ctx context.Context, args ...string) *exec.Cmd {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.claude.Command = func(ctx context.Context, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "adapter-claude", args...)
 	}
 	for _, tc := range []struct{ argv, want []string }{
 		{argv: []string{"claude", "--name", "x"}, want: []string{"adapter-claude", "--name", "x"}},
 		{argv: []string{"fake", "--name", "x"}, want: []string{"fake", "--name", "x"}},
 	} {
-		if got := sessionCommand(tc.argv).Args; !slices.Equal(got, tc.want) {
+		if got := e.sessionCommand(tc.argv).Args; !slices.Equal(got, tc.want) {
 			t.Errorf("sessionCommand(%q) args = %q, want %q", tc.argv, got, tc.want)
 		}
 	}

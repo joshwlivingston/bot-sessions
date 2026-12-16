@@ -30,7 +30,7 @@ var adapters = map[string]string{
 // a program whose name a variable holds, as FILE:FUNCTION, with the reason
 // each one is safe.
 var adapterAllowlist = map[string]string{
-	"session.go:sessionCommand":      "sends claude.Program to claude.Command first",
+	"session.go:sessionCommand":      "sends claude.Program to e.claude.Cmd first",
 	"interrupt_windows.go:interrupt": "runs bot-sessions itself",
 	"session.go:runNext":             "runs bot-sessions itself",
 }

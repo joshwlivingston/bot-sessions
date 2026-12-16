@@ -162,7 +162,7 @@ var (
 		case "roborev":
 			return roborev.Version()
 		case claude.Program:
-			return claude.Version()
+			return e.claude.Version()
 		case "tmux":
 			out, err := runner.Tmux(context.Background(), "-V").Output()
 			return vers.Parse(string(out)), err
