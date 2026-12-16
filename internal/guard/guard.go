@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -23,6 +24,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
+	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/pflag"
 )
@@ -392,9 +394,14 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, drafts []
 		for _, sub := range sessionCommands {
 			if call, ok := botSessionsSubArgs(c, dir, !powershell, sub); ok {
 				var text string
-				if sub == "restart" {
+				switch sub {
+				case "restart":
 					text = restartPrompt(c, call)
-				} else {
+				case "submit":
+					var ds []draft
+					text, ds = g.submitPrompt(c, call)
+					drafts = append(drafts, ds...)
+				default:
 					text = sessionCommandPrompt(c, call, sub)
 				}
 				if text != "" {
@@ -2127,10 +2134,10 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 	return p.String()
 }
 
-// sessionCommands are the bot-sessions commands that merge a pull request,
-// approve a plan, or open or close a session. A session that runs one acts
-// for the maintainer, so guard asks first.
-var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "start"}
+// sessionCommands are the bot-sessions commands that push a branch, open,
+// edit or merge a pull request, approve a plan, or open or close a session.
+// A session that runs one acts for the maintainer, so guard asks first.
+var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "start", "submit"}
 
 // handOffCommands are the sessionCommands that a ready session hands its
 // tab to. bot-sessions records the command, and the session's tab runs it
@@ -2146,7 +2153,8 @@ func addHandOff(p *promptLines, sub string) {
 }
 
 // sessionCommandPrompt describes bot-sessions sub, one of sessionCommands
-// other than restart, which restartPrompt describes: the repository and each
+// other than restart and submit, which restartPrompt and submitPrompt
+// describe: the repository and each
 // argument, with issue numbers as #N. It returns ""
 // for --help, which acts on nothing.
 func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) string {
@@ -2165,17 +2173,56 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 	if flags.Parse(args) == nil && *help && !expanded {
 		return ""
 	}
-	// The command uses the upstream remote when it exists, and origin
-	// otherwise. It sets GH_REPO itself.
+	p.add("Repository", upstreamRepo(dir))
+	addArguments(p, args)
+	addHandOff(p, sub)
+	return p.String()
+}
+
+// draftFile is the text of the draft at path, or else problem says why guard
+// can't read it. A draft that an earlier command in the line writes has the
+// text that command writes. A written file with the draft's name, under
+// another form of its path, leaves the text unknown.
+func (g *lineGuard) draftFile(path string) (text, problem string) {
+	if w, ok := g.written[path]; ok {
+		if w.known {
+			return w.text, ""
+		}
+		return "", "an earlier command in the line writes it, and the prompt can't show what it writes"
+	}
+	for written := range g.written {
+		if strings.EqualFold(filepath.Base(written), filepath.Base(path)) {
+			return "", "an earlier command in the line writes " + written + ", which may be the draft"
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Sprintf("%s can't be read", path)
+	}
+	return string(data), ""
+}
+
+// upstreamRepo names the repository that bot-sessions acts on in dir: the
+// upstream remote's when it exists, and origin's otherwise. bot-sessions
+// sets GH_REPO itself.
+func upstreamRepo(dir string) string {
 	remote := "origin"
-	if remotes, err := (git.Git{}).Remotes(dir); err == nil && slices.Contains(remotes, "upstream") {
+	if hasRemote(dir, "upstream") {
 		remote = "upstream"
 	}
-	repo := "unknown; the " + remote + " remote in " + dir + " names no GitHub repository"
 	if r := (git.Git{}).RemoteRepo(dir, remote); r != "" {
-		repo = r + " (from the " + remote + " remote)"
+		return r + " (from the " + remote + " remote)"
 	}
-	p.add("Repository", repo)
+	return "unknown; the " + remote + " remote in " + dir + " names no GitHub repository"
+}
+
+func hasRemote(dir, name string) bool {
+	remotes, err := (git.Git{}).Remotes(dir)
+	return err == nil && slices.Contains(remotes, name)
+}
+
+// addArguments shows each argument, with issue numbers as #N.
+func addArguments(p *promptLines, args []string) {
 	var arguments []string
 	for _, a := range args {
 		arguments = append(arguments, issueRef(a))
@@ -2184,8 +2231,120 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 		arguments = append(arguments, "none")
 	}
 	p.add("Arguments", strings.Join(arguments, ", "))
-	addHandOff(p, sub)
-	return p.String()
+}
+
+// submitPrompt describes bot-sessions submit: the repository, and for each
+// issue the branch, the remote it is pushed to, and the pull request title
+// and body from the issue's draft. drafts holds each title and body for the
+// chat check. A draft that guard can't find is unknown, so guard denies the
+// call. It returns "" for --help, which submits nothing.
+func (g *lineGuard) submitPrompt(c shellCommand, call botSessionsCall) (string, []draft) {
+	args := c.words[call.first:]
+	expanded := c.changesFrom(call.start)
+	// Cobra parses the command's flags with pflag too.
+	flags := pflag.NewFlagSet("submit", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	all := flags.BoolP("all", "a", false, "")
+	flags.Bool("issues-only", false, "")
+	flags.Bool("prs-only", false, "")
+	help := flags.BoolP("help", "h", false, "")
+	err := flags.Parse(args)
+	if err == nil && *help && !expanded {
+		return "", nil
+	}
+	dir := call.dir
+	p := &promptLines{}
+	p.add("Action", "bot-sessions submit")
+	argWarnings(p, c, call.start, "submit something other than this prompt shows")
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
+	}
+	repo := upstreamRepo(dir)
+	p.add("Repository", repo)
+	addArguments(p, args)
+	unknown := func(source string) (string, []draft) {
+		return p.String(), []draft{{action: "bot-sessions submit", repo: repo, titles: []draftText{{source: source}}}}
+	}
+	switch {
+	case err != nil:
+		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v)", err))
+		return p.String(), nil
+	case expanded:
+		return unknown("comes from arguments that the shell expands")
+	}
+	paths, err := (git.Git{}).WorktreePaths(dir)
+	if err != nil {
+		p.add("Problem", fmt.Sprintf("guard can't find the main worktree (%v)", err))
+		return unknown("comes from a main worktree that guard can't find")
+	}
+	root := filepath.FromSlash(paths[0])
+	// bot-sessions opens issue n's worktree in this folder. Git in a folder
+	// that it doesn't list acts on the main checkout.
+	worktree := func(n int) (string, bool) {
+		wt := filepath.Join(root, ".claude", "worktrees", "issue-"+strconv.Itoa(n))
+		return wt, slices.ContainsFunc(paths, func(p string) bool {
+			a, b := filepath.Clean(filepath.FromSlash(p)), filepath.Clean(wt)
+			return a == b || goos == "windows" && strings.EqualFold(a, b)
+		})
+	}
+	var numbers []int
+	if *all {
+		// --all names each recorded review session with a draft. Each such
+		// session has a worktree, and an ended one has none.
+		files, _ := filepath.Glob(filepath.Join(root, prdraft.Dir, "*.pr.md"))
+		for _, f := range files {
+			n, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".pr.md"))
+			if _, listed := worktree(n); err == nil && listed {
+				numbers = append(numbers, n)
+			}
+		}
+		slices.Sort(numbers)
+	}
+	for _, a := range flags.Args() {
+		n, err := strconv.Atoi(a)
+		if !isDigits(a) || err != nil {
+			return unknown("comes from a range, whose issues guard can't list without GitHub")
+		}
+		numbers = append(numbers, n)
+	}
+	pushRemote := "origin"
+	if hasRemote(dir, "fork") {
+		pushRemote = "fork"
+	}
+	if r := (git.Git{}).RemoteRepo(dir, pushRemote); r != "" {
+		pushRemote += " (" + r + ")"
+	}
+	var drafts []draft
+	for _, n := range numbers {
+		p.add("Issue", fmt.Sprintf("#%d", n))
+		branch := "(git lists no worktree for #" + strconv.Itoa(n) + ", so submit stops for it)"
+		if wt, listed := worktree(n); listed {
+			if b, err := (git.Git{}).Output(wt, "symbolic-ref", "-q", "--short", "HEAD"); err == nil && b != "" {
+				branch = b
+			} else {
+				branch = "(" + wt + " is detached, so submit stops for #" + strconv.Itoa(n) + ")"
+			}
+		}
+		p.add("Push", branch+" to "+pushRemote)
+		path := filepath.Join(root, filepath.FromSlash(prdraft.Path(n)))
+		text, problem := g.draftFile(path)
+		if problem != "" {
+			p.add("Draft", "("+problem+")")
+			// A number without a draft can name a pull request, whose issues'
+			// drafts guard can't find.
+			drafts = append(drafts, draft{action: "bot-sessions submit", repo: repo, titles: []draftText{{source: "comes from " + path + ", which guard can't read: " + problem}}})
+			continue
+		}
+		title, body, err := prdraft.Parse([]byte(text))
+		if err != nil {
+			p.add("Draft", fmt.Sprintf("(%s: %v; submit stops for #%d before it pushes)", path, err, n))
+			continue
+		}
+		p.add("Title", title)
+		p.addText("Body", body)
+		drafts = append(drafts, draft{action: "bot-sessions submit", repo: repo, titles: []draftText{{text: title, known: true}}, bodies: []draftText{{text: body, known: true}}})
+	}
+	return p.String(), drafts
 }
 
 // issueRef shows an issue number as #N, and a range FIRST:LAST by its ends.

@@ -165,6 +165,11 @@ type env struct {
 	fetchMergeTargets func(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error)
 	// mergePR squash-merges pull request pr if its head is still head.
 	mergePR func(e *env, root, remote string, pr int, head string, stdout, stderr io.Writer) error
+	// createPR opens a pull request from head, as OWNER:BRANCH, into base,
+	// and returns its number.
+	createPR func(e *env, root, remote, base, head, title, body string) (int, error)
+	// editPR sets pull request pr's title and body.
+	editPR func(e *env, root, remote string, pr int, title, body string) error
 	// fetchPRHead asks GitHub for pull request pr's head.
 	fetchPRHead func(e *env, root, remote string, pr int) (gh.Head, error)
 	// pushRepository is the push remote and its repository as OWNER/NAME.
@@ -259,6 +264,8 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		branchReviewPassed: defaultBranchReviewPassed,
 		fetchMergeTargets:  defaultFetchMergeTargets,
 		mergePR:            defaultMergePR,
+		createPR:           defaultCreatePR,
+		editPR:             defaultEditPR,
 		fetchPRHead:        defaultFetchPRHead,
 		pushRepository:     defaultPushRepository,
 		findJob:            defaultFindJob,
@@ -365,6 +372,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newSessionsCmd(e),
 		newStartCmd(e),
 		newStatusCmd(e),
+		newSubmitCmd(e),
 		newTestCmd(e),
 		newWaitCmd(e),
 	)

@@ -21,7 +21,8 @@ flowchart TD
     draft["Draft"] == "plan N" ==> plan
     plan["Plan"] == "build N" ==> build
     build["Build"] == "review N" ==> review
-    review["Review"] == "merge N" ==> main
+    review["Review"] == "submit N" ==> pr([PR])
+    pr == "merge N" ==> main
     review -. "restart -m build N" .-> build
     build & review -. "restart -m plan N" .-> plan
 ```
@@ -61,6 +62,12 @@ bot-sessions build N
 ```sh
 bot-sessions review N
 ```
+
+## Submit the pull request
+```sh
+bot-sessions submit N
+```
+You run this command in a terminal after the review session shows the pull request's title and body.
 
 ## Merge after review
 ```sh

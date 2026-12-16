@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
@@ -402,7 +403,7 @@ func parseSessionArgs(argv []string) (sessionProcess, bool) {
 }
 
 // planDir is the folder in the main worktree that holds the plan files.
-const planDir = "plans"
+const planDir = prdraft.Dir
 
 // planFile is issue n's plan file, relative to the main worktree.
 func planFile(n int) string {
@@ -413,6 +414,12 @@ func planFile(n int) string {
 // to the main worktree.
 func draftFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".draft.md"
+}
+
+// prDraftFile is the pull request draft that issue n's review session
+// showed last, relative to the main worktree.
+func prDraftFile(n int) string {
+	return prdraft.Path(n)
 }
 
 // approvalFile records a hash of the draft that bot-sessions approve
