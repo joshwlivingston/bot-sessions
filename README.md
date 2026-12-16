@@ -23,7 +23,7 @@ flowchart TD
     pr == "merge N" ==> main
     review -. "restart -m build N" .-> build
     build & review -. "restart -m plan N" .-> plan
-    plan & build & review -. "draft" .-> draft
+    any -. "draft" .-> draft
     review -. "restart N" .-> review
     plan -. "restart N" .-> plan
     build -. "restart N" .-> build
