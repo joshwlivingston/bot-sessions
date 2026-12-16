@@ -93,7 +93,7 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 			items = append(items, issuerange.Item{Number: n})
 		}
 	}
-	s := selector{name: "wait", usage: "usage: " + waitSynopsis, what: "recorded session", lookup: (*env).recordedRangeIssues}
+	s := selector{name: "wait", usage: "usage: " + waitSynopsis, what: "recorded session", lookup: (*env).recordedRangeIssues, kinds: kindFlags{issuesOnly: true}}
 	sel, _, ok := e.expandRanges(s, items, stdout, stderr)
 	if !ok {
 		return 1

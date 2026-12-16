@@ -1,21 +1,49 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/picker"
+	"github.com/spf13/pflag"
 )
 
 // selectionHelp explains the arguments that every command that selects
 // issues accepts.
-const selectionHelp = "Each N is an issue number or a range FIRST:LAST, such as 395:400, which names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals."
+const selectionHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 issues asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals."
+
+// prClosesHelp explains a pull request number for the commands that act on
+// issues.
+const prClosesHelp = "A pull request number names the issues in this repository that the pull request closes."
+
+// kindFlags are the --issues-only and --prs-only flags, which limit the
+// numbers and ranges to one kind.
+type kindFlags struct{ issuesOnly, prsOnly bool }
+
+// addKindFlags adds --issues-only and --prs-only to flags.
+func addKindFlags(flags *pflag.FlagSet, k *kindFlags) {
+	flags.BoolVar(&k.issuesOnly, "issues-only", false, "leave pull requests out of the numbers and ranges")
+	flags.BoolVar(&k.prsOnly, "prs-only", false, "leave issues out of the numbers and ranges")
+}
+
+// name is the flag that is set, or "" when neither is.
+func (k kindFlags) name() string {
+	switch {
+	case k.issuesOnly:
+		return "--issues-only"
+	case k.prsOnly:
+		return "--prs-only"
+	}
+	return ""
+}
 
 // largeRange is the most issues a range names before the command asks.
 const largeRange = 10
@@ -41,6 +69,12 @@ type selector struct {
 	// candidates lists the issues and draft sessions that --all and the
 	// picker cover.
 	candidates func(e *env) ([]candidate, error)
+	// kinds limits the numbers and ranges to issues or pull requests.
+	kinds kindFlags
+	// recorded is whether a number with a recorded session is an issue
+	// without a GitHub lookup. When the lookup fails, the recorded issues
+	// stay selected, and the selection carries the error.
+	recorded bool
 }
 
 // candidate is one issue or draft session that --all and the picker cover.
@@ -57,6 +91,17 @@ type selection struct {
 	all    bool
 	issues []int
 	labels []string
+	// fromPR maps each issue that a pull request number named to that pull
+	// request. lonePRs are the pull requests that close no issue in this
+	// repository.
+	fromPR  map[int]int
+	lonePRs []int
+	// lookupErr is the failed pull request lookup, when the selector's
+	// recorded issues stayed selected without it.
+	lookupErr error
+	// ranged maps each number that a range named to whether it is a pull
+	// request.
+	ranged map[int]bool
 }
 
 // selectIssues reads a command's --all and arguments. When ok is false, the
@@ -66,6 +111,14 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 	usage := func(format string, a ...any) (selection, int, bool) {
 		fmt.Fprintf(stderr, "bot-sessions "+s.name+": "+format+"\n%s\n", append(a, s.usage)...)
 		return selection{}, 2, false
+	}
+	switch flag := s.kinds.name(); {
+	case s.kinds.issuesOnly && s.kinds.prsOnly:
+		return usage("--issues-only can't be used with --prs-only")
+	case flag != "" && all:
+		return usage("%s can't be used with --all", flag)
+	case flag != "" && len(args) == 0:
+		return usage("%s needs at least one number or range", flag)
 	}
 	switch {
 	case all && len(args) > 0:
@@ -95,7 +148,89 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 	if err != nil {
 		return usage("%v", err)
 	}
-	return e.expandRanges(s, items, stdout, stderr)
+	if sel, code, ok = e.expandRanges(s, items, stdout, stderr); !ok {
+		return sel, code, ok
+	}
+	return e.resolvePRs(s, sel, stdout, stderr)
+}
+
+// resolvePRs replaces each pull request number in sel with the issues that
+// the pull request closes, and keeps each issue once. A number that a range
+// named has a known kind. Every other number goes to GitHub, except a
+// recorded issue when the selector allows it.
+func (e *env) resolvePRs(s selector, sel selection, stdout, stderr io.Writer) (selection, int, bool) {
+	var records []sessionRecord
+	if s.recorded && !s.kinds.prsOnly {
+		var err error
+		if records, err = e.loadSessions(); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.name, err)
+			return selection{}, 1, false
+		}
+	}
+	var lookup []int
+	for _, n := range sel.issues {
+		isPR, ranged := sel.ranged[n]
+		recorded := slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n })
+		if isPR || !ranged && !recorded {
+			lookup = append(lookup, n)
+		}
+	}
+	prs := map[int][]int{}
+	var lookupErr error
+	if len(lookup) > 0 {
+		root, remote, err := e.endRemote()
+		if err == nil {
+			prs, err = e.fetchNumbers(e, root, remote, lookup)
+		}
+		if err != nil && !s.recorded {
+			fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.name, err)
+			return selection{}, 1, false
+		}
+		lookupErr = err
+	}
+	// A typed number of the kind that the flag leaves out is a usage error,
+	// found before the command prints anything.
+	for _, n := range sel.issues {
+		_, ranged := sel.ranged[n]
+		_, isPR := prs[n]
+		switch {
+		case ranged || lookupErr != nil:
+		case s.kinds.issuesOnly && isPR:
+			fmt.Fprintf(stderr, "bot-sessions %s: #%d is a pull request, and --issues-only leaves pull requests out\n%s\n", s.name, n, s.usage)
+			return selection{}, 2, false
+		case s.kinds.prsOnly && !isPR:
+			fmt.Fprintf(stderr, "bot-sessions %s: #%d isn't a pull request, and --prs-only leaves issues out\n%s\n", s.name, n, s.usage)
+			return selection{}, 2, false
+		}
+	}
+	out := selection{all: sel.all, labels: sel.labels, lookupErr: lookupErr, fromPR: map[int]int{}}
+	add := func(n int) {
+		if !slices.Contains(out.issues, n) {
+			out.issues = append(out.issues, n)
+		}
+	}
+	for _, n := range sel.issues {
+		closes, isPR := prs[n]
+		switch {
+		case lookupErr != nil && slices.Contains(lookup, n):
+			// The command reports lookupErr after it acts on the recorded
+			// issues.
+		case !isPR:
+			add(n)
+		case len(closes) == 0:
+			fmt.Fprintf(stdout, "PR #%d closes no issue in this repository\n", n)
+			out.lonePRs = append(out.lonePRs, n)
+		default:
+			fmt.Fprintf(stdout, "PR #%d closes %s\n", n, refs(closes))
+			for _, c := range closes {
+				add(c)
+				if _, found := out.fromPR[c]; !found {
+					out.fromPR[c] = n
+				}
+			}
+		}
+	}
+	return out, 0, true
 }
 
 // candidateSelection selects every candidate in cands.
@@ -189,9 +324,9 @@ func terminalInput() (io.Reader, func(), error) {
 	return os.Stdin, restore, nil
 }
 
-// expandRanges replaces each range in items with the numbers that the
-// selector's lookup lists inside it, and keeps each number once. The lookup
-// runs once, from the smallest FIRST to the largest LAST.
+// expandRanges replaces each range in items with the issues and pull
+// requests inside it, as the selector's kinds allow, and keeps each number
+// once. Each lookup runs once, from the smallest FIRST to the largest LAST.
 func (e *env) expandRanges(s selector, items issuerange.Selection, stdout, stderr io.Writer) (sel selection, code int, ok bool) {
 	var span issuerange.Range
 	for _, it := range items {
@@ -204,21 +339,41 @@ func (e *env) expandRanges(s selector, items issuerange.Selection, stdout, stder
 		span.Last = max(span.Last, it.Range.Last)
 	}
 	var numbers []int
+	sel.ranged = map[int]bool{}
 	if span != (issuerange.Range{}) {
 		lookup := s.lookup
 		if lookup == nil {
 			lookup = e.rangeIssues
 		}
-		var err error
-		if numbers, err = lookup(e, span.First, span.Last); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.name, err)
-			return selection{}, 1, false
+		var lookups []func(e *env, first, last int) ([]int, error)
+		if !s.kinds.prsOnly {
+			lookups = append(lookups, lookup)
 		}
+		if !s.kinds.issuesOnly {
+			lookups = append(lookups, e.rangePRs)
+		}
+		for i, l := range lookups {
+			found, err := l(e, span.First, span.Last)
+			if err != nil {
+				fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.name, err)
+				return selection{}, 1, false
+			}
+			for _, n := range found {
+				sel.ranged[n] = !s.kinds.issuesOnly && i == len(lookups)-1
+			}
+			numbers = append(numbers, found...)
+		}
+		slices.Sort(numbers)
+		numbers = slices.Compact(numbers)
 	}
-	what := s.what
-	if what == "" {
-		what = "issue"
+	var kinds []string
+	if !s.kinds.prsOnly {
+		kinds = append(kinds, cmp.Or(s.what, "issue"))
 	}
+	if !s.kinds.issuesOnly {
+		kinds = append(kinds, "pull request")
+	}
+	what := strings.Join(kinds, " or ")
 	add := func(n int) {
 		if !slices.Contains(sel.issues, n) {
 			sel.issues = append(sel.issues, n)
@@ -271,6 +426,20 @@ func defaultRangeIssues(e *env, first, last int) ([]int, error) {
 		return nil, err
 	}
 	return e.gh.IssueNumbers(context.Background(), host, repo, first, last)
+}
+
+// defaultRangePRs lists, sorted, the pull requests in this repository
+// numbered from first to last.
+func defaultRangePRs(e *env, first, last int) ([]int, error) {
+	root, err := e.startRoot()
+	if err != nil {
+		return nil, err
+	}
+	host, repo, err := e.ghRepo(e, root, e.upstreamRemote(root))
+	if err != nil {
+		return nil, err
+	}
+	return e.gh.PullRequestNumbers(context.Background(), host, repo, first, last)
 }
 
 // recordedRangeIssues lists the issue numbers of the recorded sessions from first

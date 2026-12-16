@@ -18,6 +18,7 @@ import (
 
 func newContinueCmd(e *env) *cobra.Command {
 	var all bool
+	var kinds kindFlags
 	const summary = "open a build session for each plan session whose plan is saved, or for every one with --all"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(continueSynopsis, "bot-sessions "),
@@ -25,10 +26,11 @@ func newContinueCmd(e *env) *cobra.Command {
 		Long:        summary + "\n\n" + continueHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return e.runContinue(all, args, stdout, stderr)
+			return e.runContinue(all, kinds, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "continue every recorded plan session whose plan is saved")
+	addKindFlags(cmd.Flags(), &kinds)
 	return cmd
 }
 
@@ -36,25 +38,18 @@ const continueSynopsis = "bot-sessions continue (--all | N...)"
 
 const continueUsage = "usage: " + continueSynopsis
 
-const continueHelp = selectionHelp + " N may also be a pull request number, which names the issues in this repository that the pull request closes. --all names every recorded plan session."
+const continueHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session."
 
-func (e *env) runContinue(all bool, args []string, stdout, stderr io.Writer) int {
-	sel, code, ok := e.selectIssues(planSelector("continue", continueUsage), all, args, stdout, stderr)
+func (e *env) runContinue(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
+	s := planSelector("continue", continueUsage, kinds)
+	s.recorded = true
+	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	numbers, all := sel.issues, sel.all
+	issues, all, lookupErr := sel.issues, sel.all, sel.lookupErr
 	if !e.preflight("continue", stderr) {
 		return 1
-	}
-	var issues []int
-	var lookupErr error
-	if !all {
-		var err error
-		if issues, lookupErr, err = e.resolveRecorded(numbers, stdout); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
-			return 1
-		}
 	}
 	err := lookupErr
 	if all || len(issues) > 0 || lookupErr == nil {

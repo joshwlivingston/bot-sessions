@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 )
 
@@ -15,6 +16,7 @@ import (
 // to last, and returns the lookups it received.
 func setRangeIssues(t *testing.T, e *env, issues ...int) *[][2]int {
 	t.Helper()
+	e.rangePRs = func(*env, int, int) ([]int, error) { return nil, nil }
 	var lookups [][2]int
 	e.rangeIssues = func(_ *env, first, last int) ([]int, error) {
 		lookups = append(lookups, [2]int{first, last})
@@ -73,7 +75,7 @@ func TestExpandRanges(t *testing.T) {
 		{name: "plain numbers", args: []string{"3", "draft-1", "3"}, issues: []int{3},
 			want: selection{issues: []int{3}, labels: []string{"draft-1"}}, ok: true},
 		{name: "no issue", args: []string{"20:30"}, issues: []int{5},
-			code: 1, stderr: "bot-sessions start: \"20:30\" names no issue\n", wantLookups: [][2]int{{20, 30}}},
+			code: 1, stderr: "bot-sessions start: \"20:30\" names no issue or pull request\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "large range without a terminal", args: []string{"20:30"}, issues: eleven,
 			want: selection{issues: eleven}, ok: true, stderr: "bot-sessions start: 20:30 names 11 issues, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "large range declined", args: []string{"20:30"}, issues: eleven, answer: "n",
@@ -127,6 +129,9 @@ func TestSelectionUsageErrors(t *testing.T) {
 			{[]string{"14", "abc"}, `"abc" is neither an issue number nor a range FIRST:LAST`},
 			{[]string{"0"}, `"0" is neither an issue number nor a range FIRST:LAST`},
 			{[]string{"400:395"}, `"400:395" is a range whose FIRST is greater than its LAST`},
+			{[]string{"--issues-only", "--prs-only", "14"}, "--issues-only can't be used with --prs-only"},
+			{[]string{"--all", "--prs-only"}, "--prs-only can't be used with --all"},
+			{[]string{"--issues-only"}, "--issues-only needs at least one number or range"},
 		} {
 			e := testEnv(t, t.TempDir())
 			var stdout, stderr bytes.Buffer
@@ -197,5 +202,80 @@ func TestPickerWithoutCandidates(t *testing.T) {
 	code, stdout, stderr := runApproveCode(e)
 	if want := "found no issue for bot-sessions approve\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and %q", code, stdout, stderr, want)
+	}
+}
+
+func TestApproveByPullRequest(t *testing.T) {
+	t.Parallel()
+	dir := approveRepo(t, 14)
+	e := testEnv(t, dir)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	calls := setPRs(t, e, map[int][]int{20: {14}}, nil)
+	code, stdout, stderr := runApproveCode(e, "20")
+	if want := "PR #20 closes #14\napproved #14; next: bot-sessions continue 14\n"; code != 0 || stdout != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and %q", code, stdout, stderr, want)
+	}
+	if want := [][]int{{20}}; !slices.EqualFunc(*calls, want, slices.Equal) {
+		t.Errorf("lookups = %v, want %v", *calls, want)
+	}
+}
+
+func TestStartByPullRequest(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	setPRs(t, e, map[int][]int{20: {14}}, nil)
+	ran := recordCommands(t, e)
+	code, stdout, stderr := runStartCode(e, "20")
+	if code != 0 || !strings.HasPrefix(stdout, "PR #20 closes #14\n") {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and the pull request's issue first", code, stdout, stderr)
+	}
+	if !slices.Equal(*ran, []string{"plan 14"}) {
+		t.Errorf("commands = %q, want plan 14", *ran)
+	}
+}
+
+func TestSelectionKinds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		kinds   kindFlags
+		args    []string
+		want    []int
+		code    int
+		stdout  string
+		stderr  string
+		lookups [][]int
+	}{
+		{name: "both kinds", args: []string{"12:14"}, want: []int{12, 14},
+			stdout: "PR #13 closes #12\n", lookups: [][]int{{13}}},
+		{name: "typed pull request", args: []string{"30", "14"}, want: []int{16, 14},
+			stdout: "PR #30 closes #16\n", lookups: [][]int{{30, 14}}},
+		{name: "issues only", kinds: kindFlags{issuesOnly: true}, args: []string{"12:14"}, want: []int{12, 14}},
+		{name: "issues only rejects a pull request", kinds: kindFlags{issuesOnly: true}, args: []string{"12:14", "30"}, code: 2,
+			stderr: "bot-sessions approve: #30 is a pull request, and --issues-only leaves pull requests out\n" + approveUsage + "\n", lookups: [][]int{{30}}},
+		{name: "pull requests only", kinds: kindFlags{prsOnly: true}, args: []string{"12:14"}, want: []int{12},
+			stdout: "PR #13 closes #12\n", lookups: [][]int{{13}}},
+		{name: "pull requests only rejects an issue", kinds: kindFlags{prsOnly: true}, args: []string{"30", "14"}, code: 2,
+			stderr: "bot-sessions approve: #14 isn't a pull request, and --prs-only leaves issues out\n" + approveUsage + "\n", lookups: [][]int{{30, 14}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := testEnv(t, newRepo(t))
+			setRangeIssues(t, e, 12, 14)
+			e.rangePRs = func(_ *env, first, last int) ([]int, error) { return []int{13}, nil }
+			calls := setPRs(t, e, map[int][]int{13: {12}, 30: {16}}, nil)
+			var stdout, stderr bytes.Buffer
+			sel, code, _ := e.selectIssues(planSelector("approve", approveUsage, tc.kinds), false, tc.args, &stdout, &stderr)
+			if !slices.Equal(sel.issues, tc.want) || code != tc.code {
+				t.Errorf("issues = %v, code = %d; want %v, %d", sel.issues, code, tc.want, tc.code)
+			}
+			if stdout.String() != tc.stdout || stderr.String() != tc.stderr {
+				t.Errorf("stdout = %q, stderr = %q; want %q, %q", stdout.String(), stderr.String(), tc.stdout, tc.stderr)
+			}
+			if !slices.EqualFunc(*calls, tc.lookups, slices.Equal) {
+				t.Errorf("lookups = %v, want %v", *calls, tc.lookups)
+			}
+		})
 	}
 }

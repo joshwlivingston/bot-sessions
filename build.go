@@ -11,6 +11,7 @@ import (
 
 func newBuildCmd(e *env) *cobra.Command {
 	var all bool
+	var kinds kindFlags
 	const summary = "approve the plan and open the build session for each named issue, or for every plan session with --all"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(buildSynopsis, "bot-sessions "),
@@ -18,21 +19,22 @@ func newBuildCmd(e *env) *cobra.Command {
 		Long:        summary + "\n\n" + buildHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return e.runBuild(all, args, stdout, stderr)
+			return e.runBuild(all, kinds, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "approve and continue every recorded plan session")
+	addKindFlags(cmd.Flags(), &kinds)
 	return cmd
 }
 
 const buildSynopsis = "bot-sessions build (--all | N...)"
 
-const buildHelp = selectionHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then bot-sessions continue on each issue that approve accepted. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then continues the issue in the session's tab."
+const buildHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then bot-sessions continue on each issue that approve accepted. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then continues the issue in the session's tab."
 
 const buildUsage = "usage: " + buildSynopsis
 
-func (e *env) runBuild(all bool, args []string, stdout, stderr io.Writer) int {
-	sel, code, ok := e.selectIssues(planSelector("build", buildUsage), all, args, stdout, stderr)
+func (e *env) runBuild(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
+	sel, code, ok := e.selectIssues(planSelector("build", buildUsage, kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}

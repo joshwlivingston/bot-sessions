@@ -113,7 +113,8 @@ func (e *env) parseNumberArgs(name, usage string, args []string, stdout, stderr 
 			items = append(items, issuerange.Item{Number: n})
 		}
 	}
-	sel, code, ok := e.expandRanges(selector{name: name, usage: usage}, items, stdout, stderr)
+	s := selector{name: name, usage: usage, kinds: kindFlags{issuesOnly: true}}
+	sel, code, ok := e.expandRanges(s, items, stdout, stderr)
 	return sel.issues, code, ok
 }
 

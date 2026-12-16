@@ -332,7 +332,7 @@ func TestParseClosingIssues(t *testing.T) {
 	}
 }
 
-func TestParseIssueNumbers(t *testing.T) {
+func TestParseNumbers(t *testing.T) {
 	t.Parallel()
 	page := func(more bool, numbers ...int) []byte {
 		var nodes []string
@@ -353,12 +353,12 @@ func TestParseIssueNumbers(t *testing.T) {
 		{"last page", page(false, 5, 4), []int{5}, ""},
 		{"empty page", page(false), nil, ""},
 	} {
-		got, next, err := parseIssueNumbers(tc.out, 5, 10)
+		got, next, err := parseNumbers(tc.out, "issues", 5, 10)
 		if err != nil || !slices.Equal(got, tc.want) || next != tc.next {
-			t.Errorf("%s: parseIssueNumbers = %v, %q, %v; want %v, %q", tc.name, got, next, err, tc.want, tc.next)
+			t.Errorf("%s: parseNumbers = %v, %q, %v; want %v, %q", tc.name, got, next, err, tc.want, tc.next)
 		}
 	}
-	if _, _, err := parseIssueNumbers([]byte(`{"data":{"repository":null}}`), 5, 10); err == nil || err.Error() != "the gh api graphql output names no repository" {
+	if _, _, err := parseNumbers([]byte(`{"data":{"repository":null}}`), "issues", 5, 10); err == nil || err.Error() != "the gh api graphql output names no repository" {
 		t.Errorf("missing repository: err = %v", err)
 	}
 }
@@ -385,5 +385,26 @@ func TestIssueNumbers(t *testing.T) {
 	}
 	if _, err := g.IssueNumbers(context.Background(), "", "", 5, 10); err == nil || err.Error() != "HTTP 401" {
 		t.Errorf("IssueNumbers after a failed call: err = %v", err)
+	}
+}
+
+func TestPullRequestNumbers(t *testing.T) {
+	t.Parallel()
+	var g GH
+	pages := map[string]string{
+		"":   `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[{"number":11},{"number":8}]}}}}`,
+		"c1": `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":""},"nodes":[{"number":5},{"number":4}]}}}}`,
+	}
+	var queries []string
+	g.GraphQL = func(_ context.Context, _, _, query string, vars map[string]string) ([]byte, error) {
+		queries = append(queries, query)
+		return []byte(pages[vars["cursor"]]), nil
+	}
+	got, err := g.PullRequestNumbers(context.Background(), "", "", 5, 10)
+	if err != nil || !slices.Equal(got, []int{5, 8}) || len(queries) != 2 {
+		t.Errorf("PullRequestNumbers = %v, %v after %d queries; want [5 8] after 2", got, err, len(queries))
+	}
+	if !strings.Contains(queries[0], "pullRequests(states: [OPEN, CLOSED, MERGED]") {
+		t.Errorf("query = %q, want pull requests in every state", queries[0])
 	}
 }

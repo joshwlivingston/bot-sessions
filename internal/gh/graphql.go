@@ -486,6 +486,15 @@ const issueNumbersQuery = `query($owner: String!, $name: String!, $cursor: Strin
   }
 }`
 
+const pullRequestNumbersQuery = `query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: [OPEN, CLOSED, MERGED], first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number }
+    }
+  }
+}`
+
 // IssueNumbers lists, sorted, the numbers of repo's issues, open and closed,
 // from first to last. Pull requests share the issues' number sequence, so a
 // number in between can name a pull request or nothing. Issues come newest
@@ -494,6 +503,18 @@ const issueNumbersQuery = `query($owner: String!, $name: String!, $cursor: Strin
 // rising with creation time. An issue transferred from another repository
 // can break that order.
 func (g GH) IssueNumbers(ctx context.Context, host, repo string, first, last int) ([]int, error) {
+	return g.numbers(ctx, host, repo, issueNumbersQuery, "issues", first, last)
+}
+
+// PullRequestNumbers lists, sorted, the numbers of repo's pull requests, in
+// every state, from first to last. It pages as IssueNumbers does.
+func (g GH) PullRequestNumbers(ctx context.Context, host, repo string, first, last int) ([]int, error) {
+	return g.numbers(ctx, host, repo, pullRequestNumbersQuery, "pullRequests", first, last)
+}
+
+// numbers runs query, whose connection is named field, page by page, and
+// lists the numbers from first to last.
+func (g GH) numbers(ctx context.Context, host, repo, query, field string, first, last int) ([]int, error) {
 	var numbers []int
 	cursor := ""
 	for {
@@ -501,11 +522,11 @@ func (g GH) IssueNumbers(ctx context.Context, host, repo string, first, last int
 		if cursor != "" {
 			vars = map[string]string{"cursor": cursor}
 		}
-		out, err := g.Query(ctx, host, repo, issueNumbersQuery, vars)
+		out, err := g.Query(ctx, host, repo, query, vars)
 		if err != nil {
 			return nil, err
 		}
-		page, next, err := parseIssueNumbers(out, first, last)
+		page, next, err := parseNumbers(out, field, first, last)
 		if err != nil {
 			return nil, err
 		}
@@ -518,23 +539,23 @@ func (g GH) IssueNumbers(ctx context.Context, host, repo string, first, last int
 	}
 }
 
-// parseIssueNumbers reads one page of issueNumbersQuery. It returns the
+// parseNumbers reads one page of issueNumbersQuery or
+// pullRequestNumbersQuery, whose connection is named field. It returns the
 // page's numbers from first to last, and the cursor of the next page, which
 // is empty when the pages stop.
-func parseIssueNumbers(out []byte, first, last int) (numbers []int, next string, err error) {
+func parseNumbers(out []byte, field string, first, last int) (numbers []int, next string, err error) {
+	type connection struct {
+		PageInfo struct {
+			HasNextPage bool   `json:"hasNextPage"`
+			EndCursor   string `json:"endCursor"`
+		} `json:"pageInfo"`
+		Nodes []struct {
+			Number int `json:"number"`
+		} `json:"nodes"`
+	}
 	var resp struct {
 		Data struct {
-			Repository *struct {
-				Issues struct {
-					PageInfo struct {
-						HasNextPage bool   `json:"hasNextPage"`
-						EndCursor   string `json:"endCursor"`
-					} `json:"pageInfo"`
-					Nodes []struct {
-						Number int `json:"number"`
-					} `json:"nodes"`
-				} `json:"issues"`
-			} `json:"repository"`
+			Repository map[string]connection `json:"repository"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(out, &resp); err != nil {
@@ -543,7 +564,7 @@ func parseIssueNumbers(out []byte, first, last int) (numbers []int, next string,
 	if resp.Data.Repository == nil {
 		return nil, "", errors.New("the gh api graphql output names no repository")
 	}
-	issues := resp.Data.Repository.Issues
+	issues := resp.Data.Repository[field]
 	belowFirst := len(issues.Nodes) > 0
 	for _, n := range issues.Nodes {
 		if first <= n.Number && n.Number <= last {

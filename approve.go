@@ -17,6 +17,7 @@ import (
 
 func newApproveCmd(e *env) *cobra.Command {
 	var all bool
+	var kinds kindFlags
 	const summary = "approve the plan that each named issue's plan session showed last, or every plan session's plan with --all"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(approveSynopsis, "bot-sessions "),
@@ -24,21 +25,22 @@ func newApproveCmd(e *env) *cobra.Command {
 		Long:        summary + "\n\n" + approveHelp,
 		Annotations: toolsAnnotation("git"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return e.runApprove(all, args, stdout, stderr)
+			return e.runApprove(all, kinds, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "approve every recorded plan session's plan")
+	addKindFlags(cmd.Flags(), &kinds)
 	return cmd
 }
 
 const approveSynopsis = "bot-sessions approve (--all | N...)"
 
-const approveHelp = selectionHelp + " --all names every recorded plan session. A plan session writes each plan it shows to plans/N.draft.md in the main worktree. approve records the draft's hash in plans/N.approved. The next bot-sessions continue or bot-sessions start saves the draft as plans/N.md, unless the draft changed after approval."
+const approveHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. A plan session writes each plan it shows to plans/N.draft.md in the main worktree. approve records the draft's hash in plans/N.approved. The next bot-sessions continue or bot-sessions start saves the draft as plans/N.md, unless the draft changed after approval."
 
 const approveUsage = "usage: " + approveSynopsis
 
-func (e *env) runApprove(all bool, args []string, stdout, stderr io.Writer) int {
-	sel, code, ok := e.selectIssues(planSelector("approve", approveUsage), all, args, stdout, stderr)
+func (e *env) runApprove(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
+	sel, code, ok := e.selectIssues(planSelector("approve", approveUsage, kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -55,8 +57,8 @@ func (e *env) runApprove(all bool, args []string, stdout, stderr io.Writer) int 
 
 // planSelector selects issues for approve, build and continue, whose --all
 // and picker cover the recorded plan sessions.
-func planSelector(name, usage string) selector {
-	return selector{name: name, usage: usage, ownAll: true, candidates: planSessionCandidates}
+func planSelector(name, usage string, kinds kindFlags) selector {
+	return selector{name: name, usage: usage, ownAll: true, candidates: planSessionCandidates, kinds: kinds}
 }
 
 // approve records the hash of each plan session's draft among the named

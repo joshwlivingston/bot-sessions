@@ -123,6 +123,9 @@ type env struct {
 	loadRepo func(e *env, ctx context.Context, root, remote string) (gh.Repo, error)
 	// rangeIssues lists, sorted, the issues numbered from first to last.
 	rangeIssues func(e *env, first, last int) ([]int, error)
+	// rangePRs lists, sorted, the pull requests numbered from first to
+	// last.
+	rangePRs func(e *env, first, last int) ([]int, error)
 	// stdinIsTerminal reports whether a person can answer a question on
 	// stdin.
 	stdinIsTerminal func() bool
@@ -231,6 +234,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		ghRepo:             defaultGhRepo,
 		loadRepo:           defaultLoadRepo,
 		rangeIssues:        defaultRangeIssues,
+		rangePRs:           defaultRangePRs,
 		stdinIsTerminal:    stdinTerminal,
 		pickInput:          terminalInput,
 		watchKeys:          terminalKeys,

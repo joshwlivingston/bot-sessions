@@ -1,13 +1,15 @@
 open a build session for each plan session whose plan is saved, or for every one with --all
 
-Each N is an issue number or a range FIRST:LAST, such as 395:400, which names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. N may also be a pull request number, which names the issues in this repository that the pull request closes. --all names every recorded plan session.
+Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 issues asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. A pull request number names the issues in this repository that the pull request closes. --all names every recorded plan session.
 
 Usage:
   bot-sessions continue (--all | N...)
 
 Flags:
-  -a, --all    continue every recorded plan session whose plan is saved
-  -h, --help   help for continue
+  -a, --all           continue every recorded plan session whose plan is saved
+  -h, --help          help for continue
+      --issues-only   leave pull requests out of the numbers and ranges
+      --prs-only      leave issues out of the numbers and ranges
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

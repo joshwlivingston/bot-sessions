@@ -31,12 +31,13 @@ func newStartCmd(e *env) *cobra.Command {
 	flags.BoolVarP(&opts.all, "all", "a", false, "run the next step for every open issue, every issue with a recorded session and every ready draft session")
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, run the commands without asking, and skip the opt-in question")
 	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that start would run, and run none of them")
+	addKindFlags(flags, &opts.kinds)
 	return cmd
 }
 
 const startSummary = "run the next workflow step for each issue"
 
-const startHelp = selectionHelp + ` N may also be a draft session's label, such as draft-1. For each issue, start uses the first rule that matches:
+const startHelp = selectionHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. For each issue, start uses the first rule that matches:
 
   1. The issue is closed and has recorded sessions: start runs bot-sessions end N.
   2. The issue is closed: start prints that the issue is done.
@@ -67,6 +68,7 @@ type startOptions struct {
 	all    bool
 	yes    bool
 	dryRun bool
+	kinds  kindFlags
 }
 
 func (e *env) runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
@@ -82,7 +84,7 @@ func (e *env) runStart(opts startOptions, args []string, stdout, stderr io.Write
 	case opts.yes && !opts.all:
 		return usage("--yes needs --all")
 	}
-	s := selector{name: "start", usage: startUsage, labels: true, ownAll: true, candidates: (*env).startCandidates}
+	s := selector{name: "start", usage: startUsage, labels: true, ownAll: true, candidates: (*env).startCandidates, kinds: opts.kinds}
 	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
 	if !ok {
 		return code
