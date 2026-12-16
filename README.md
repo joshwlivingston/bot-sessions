@@ -1,5 +1,12 @@
 # bot-sessions
 
+<div align="center">
+    <a href="https://github.com/joshwlivingston/bot-sessions/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/joshwlivingston/bot-sessions/test.yml?label=CI" alt="CI"></a>
+  <a href="https://github.com/joshwlivingston/bot-sessions/releases"><img src="https://img.shields.io/github/v/release/joshwlivingston/bot-sessions?include_prereleases" alt="Release"></a>
+  <img src="https://img.shields.io/github/go-mod/go-version/joshwlivingston/bot-sessions" alt="Go version">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/joshwlivingston/bot-sessions" alt="License"></a>
+</div>
+
 bot-sessions is a command-line program for coding with Claude Code. Each change goes from an issue to a plan, then to code and a merged pull request. In a command that takes N, N is the GitHub issue's number. Run `bot-sessions <command> -h` for a command's flags and details.
 
 ```mermaid
