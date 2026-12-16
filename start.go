@@ -467,7 +467,7 @@ func (e *env) runStartCommand(args []string, ask bool, stdout, stderr io.Writer)
 	case "build":
 		return e.build(numbers, false, ask, nil, stdout)
 	case "review":
-		return e.review(numbers[0], stdout)
+		return e.reviewIssues(numbers, nil, stdout)
 	case "merge":
 		if e.merge(numbers, stdout, stderr) != 0 {
 			return errReported

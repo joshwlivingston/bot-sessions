@@ -233,9 +233,10 @@ func (e *env) resolvePRs(s selector, sel selection, stdout, stderr io.Writer) (s
 			out.lonePRs = append(out.lonePRs, n)
 		default:
 			fmt.Fprintf(stdout, "PR #%d closes %s\n", n, refs(closes))
+			// An issue keeps the first source that named it.
 			for _, c := range closes {
-				add(c)
-				if _, found := out.fromPR[c]; !found {
+				if !slices.Contains(out.issues, c) {
+					out.issues = append(out.issues, c)
 					out.fromPR[c] = n
 				}
 			}

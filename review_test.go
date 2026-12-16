@@ -427,3 +427,47 @@ func TestReviewRefuses(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewSeveralIssues(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	branchWorktree(t, e, dir, 14, "feat/x")
+	branchWorktree(t, e, dir, 16, "feat/y")
+	code, stdout, stderr := runReviewCode(e, "14", "18", "16")
+	repo := filepath.Base(dir)
+	if want := "started " + repo + "/14 (review): review 14\nstarted " + repo + "/16 (review): review 16\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if want := "bot-sessions review: #18 has no branch: " + worktreeOf(t, e, 18) + " is missing, and no open pull request closes the issue\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q; want 1 and %q", code, stderr, want)
+	}
+	if len(*argvs) != 2 {
+		t.Errorf("commands = %q, want two tabs", *argvs)
+	}
+}
+
+func TestReviewAll(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	ready := branchWorktree(t, e, dir, 14, "feat/x")
+	busy := branchWorktree(t, e, dir, 16, "feat/y")
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: ready, Ready: true})
+	addRecord(t, e, sessionRecord{Issue: 16, Mode: "build", Worktree: busy})
+	code, stdout, stderr := runReviewCode(e, "--all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "started " + filepath.Base(dir) + "/14 (review): review 14\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if len(*argvs) != 1 {
+		t.Errorf("commands = %q, want one tab", *argvs)
+	}
+	if got, want := recordedModes(t, e), "16 build, 14 review"; got != want {
+		t.Errorf("records = %q, want %q", got, want)
+	}
+}

@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"io"
-	"strings"
 	"time"
 )
 
@@ -26,43 +23,4 @@ func defaultFetchChanged(e *env, root, remote string, issues []int) (map[int]tim
 		return nil, err
 	}
 	return e.gh.Changed(context.Background(), host, repo, issues)
-}
-
-// expandPRs replaces each pull request number in args with the issues it
-// closes, and keeps each issue once, in order. Only the numbers in lookup go
-// to GitHub. The others are issues.
-func (e *env) expandPRs(root, remote string, args, lookup []int, stdout io.Writer) ([]int, error) {
-	prs := map[int][]int{}
-	if len(lookup) > 0 {
-		var err error
-		if prs, err = e.fetchNumbers(e, root, remote, lookup); err != nil {
-			return nil, err
-		}
-	}
-	var issues []int
-	seen := map[int]bool{}
-	add := func(n int) {
-		if !seen[n] {
-			seen[n] = true
-			issues = append(issues, n)
-		}
-	}
-	for _, n := range args {
-		closes, ok := prs[n]
-		if !ok {
-			add(n)
-			continue
-		}
-		if len(closes) == 0 {
-			fmt.Fprintf(stdout, "PR #%d closes no issue in this repository\n", n)
-			continue
-		}
-		names := make([]string, len(closes))
-		for i, c := range closes {
-			names[i] = fmt.Sprintf("#%d", c)
-			add(c)
-		}
-		fmt.Fprintf(stdout, "PR #%d closes %s\n", n, strings.Join(names, ", "))
-	}
-	return issues, nil
 }

@@ -7,34 +7,41 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/spf13/cobra"
 )
 
 func newReviewCmd(e *env) *cobra.Command {
-	const summary = "open a review session that checks an issue's branch against the issue"
-	return &cobra.Command{
+	var all bool
+	var kinds kindFlags
+	const summary = "open a review session that checks each issue's branch against the issue"
+	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(reviewSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + reviewNumbersHelp + " " + reviewInsideHelp,
+		Long:        summary + "\n\n" + reviewHelp + " " + reviewInsideHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
-		RunE:        runE(e.runReview),
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return e.runReview(all, kinds, args, stdout, stderr)
+		}),
 	}
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "review every issue whose recorded build session is ready")
+	addKindFlags(cmd.Flags(), &kinds)
+	return cmd
 }
 
-const reviewSynopsis = "bot-sessions review N"
+const reviewSynopsis = "bot-sessions review (--all | N...)"
 
-const reviewUsage = "usage: " + reviewSynopsis + "\n" + reviewNumbersHelp
+const reviewUsage = "usage: " + reviewSynopsis
 
-// reviewNumbersHelp explains the number that review accepts.
-const reviewNumbersHelp = "N is an issue number or a pull request number. An issue number names the issue and its open pull request, when it has one. A pull request number names the pull request and each issue in this repository that it closes. The review checks the branch against each issue that its pull request closes, or against the named issue when the branch lacks a pull request."
+// reviewHelp explains the numbers that review accepts.
+const reviewHelp = selectionHelp + " An issue number names the issue and its open pull request, when it has one. A pull request number names the pull request and each issue in this repository that it closes. Each review checks the branch against each issue that its pull request closes, or against the named issue when the branch lacks a pull request. --all names each issue whose recorded build session is ready. An error with one issue leaves the other issues' reviews to open."
 
 // reviewInsideHelp explains review inside the session that it replaces.
-const reviewInsideHelp = "Run inside the build session that it replaces, review waits for the session's turn to end, ends the session, and then runs in the session's tab."
+const reviewInsideHelp = "Run inside a build session that it replaces, review opens the other issues' reviews first. It then waits for the session's turn to end, ends the session, and reviews the session's issue in its tab."
 
 // defaultFetchPRHead asks GitHub for pull request pr's head.
 func defaultFetchPRHead(e *env, root, remote string, pr int) (gh.Head, error) {
@@ -53,34 +60,69 @@ func defaultPushRepository(e *env, root string) (remote, repo string, err error)
 	return remote, repo, err
 }
 
-func (e *env) runReview(args []string, stdout, stderr io.Writer) int {
-	numbers, code, ok := e.parseNumberArgs("review", reviewUsage, args, stdout, stderr)
+func (e *env) runReview(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
+	s := selector{name: "review", usage: reviewUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
+		return recordCandidates(e, func(r sessionRecord) bool { return r.Mode == "build" && r.Ready })
+	}}
+	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	if len(numbers) > 1 {
-		fmt.Fprintf(stderr, "bot-sessions review: name one issue or pull request number\n%s\n", reviewUsage)
-		return 2
+	err := e.reviewIssues(sel.issues, sel.fromPR, stdout)
+	if len(sel.issues) == 0 {
+		// resolvePRs has printed each pull request that lacks a closing issue.
+		err = errors.New("found no issue to review")
 	}
-	if !e.preflight("review", stderr) {
-		return 1
-	}
-	if err := e.review(numbers[0], stdout); err != nil {
+	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func (e *env) review(n int, stdout io.Writer) error {
+// reviewIssues opens a review session for each issue. fromPR maps an issue
+// to the pull request that named it. An issue that fails leaves the others
+// to open. Inside one of the issues' build sessions, that issue goes last,
+// and only when the others opened: its hand-off ends this command, and an
+// error stays readable in the session.
+func (e *env) reviewIssues(issues []int, fromPR map[int]int, stdout io.Writer) error {
 	root, err := e.startRoot()
 	if err != nil {
 		return err
 	}
+	inside := os.Getenv(worktreeEnv)
+	own := slices.IndexFunc(issues, func(n int) bool { return inside != "" && e.samePath(sessionDir(root, n), inside) })
+	var errs []error
+	for i, n := range issues {
+		if i != own {
+			errs = append(errs, e.review(root, n, fromPR[n], false, stdout))
+		}
+	}
+	if own < 0 {
+		return errors.Join(errs...)
+	}
+	n := issues[own]
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("%w\n#%d's session stays open, so these errors stay readable; run the command again for #%d", err, n, n)
+	}
+	// The session's tab reviews only its own issue after the turn ends.
+	old := e.runArgs
+	e.runArgs = []string{"review", strconv.Itoa(n)}
+	defer func() { e.runArgs = old }()
+	return e.review(root, n, fromPR[n], true, stdout)
+}
+
+// review opens a review session for issue, on pull request pr's branch, or
+// on the open pull request that closes the issue when pr is 0. With
+// handOff, inside a ready session, the session's tab runs the command
+// instead, after the session's turn ends.
+func (e *env) review(root string, issue, pr int, handOff bool, stdout io.Writer) error {
 	remote := e.upstreamRemote(root)
-	issue, pr, err := e.reviewTarget(root, remote, n, stdout)
-	if err != nil {
-		return err
+	if pr == 0 {
+		var err error
+		if pr, err = e.openPR(root, remote, issue); err != nil {
+			return err
+		}
 	}
 	dir := sessionDir(root, issue)
 	var head gh.Head
@@ -90,7 +132,7 @@ func (e *env) review(n int, stdout io.Writer) error {
 		}
 	}
 	if _, err := os.Lstat(dir); err == nil {
-		handedOff, err := e.prepareWorktree(root, issue, pr, head, dir, stdout)
+		handedOff, err := e.prepareWorktree(root, issue, pr, head, dir, handOff, stdout)
 		if handedOff || err != nil {
 			return err
 		}
@@ -109,42 +151,30 @@ func (e *env) review(n int, stdout io.Writer) error {
 	return e.launch(root, self, "", []session{s}, stdout)
 }
 
-// reviewTarget resolves n to the session's issue, the first one that n
-// names, and the open pull request that closes it. pr is 0 when the issue
-// lacks an open pull request.
-func (e *env) reviewTarget(root, remote string, n int, stdout io.Writer) (issue, pr int, err error) {
-	issues, err := e.expandPRs(root, remote, []int{n}, []int{n}, stdout)
-	if err != nil {
-		return 0, 0, err
-	}
-	if len(issues) == 0 {
-		// expandPRs has printed each pull request that lacks a closing issue.
-		return 0, 0, errors.New("found no issue to review")
-	}
-	issue = issues[0]
-	if issue != n {
-		return issue, n, nil
-	}
+// openPR is the open pull request that closes issue, or 0 when the issue
+// lacks one.
+func (e *env) openPR(root, remote string, issue int) (int, error) {
 	targets, err := e.fetchMergeTargets(e, root, remote, []int{issue})
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
 	switch prs := targets[issue].OpenPRs; len(prs) {
 	case 0:
-		return issue, 0, nil
+		return 0, nil
 	case 1:
-		return issue, prs[0], nil
+		return prs[0], nil
 	default:
-		return 0, 0, fmt.Errorf("#%d has several open pull requests that close it: %s", issue, refs(prs))
+		return 0, fmt.Errorf("#%d has several open pull requests that close it: %s", issue, refs(prs))
 	}
 }
 
 // prepareWorktree checks the issue's existing worktree: git lists it, and
 // it is on pull request pr's head branch, or on any branch when pr is 0. It
 // hands over a running build session there, and drops the record of a
-// session that ended. handedOff is true when review runs inside a ready
-// session, whose tab runs review again after the session's turn ends.
-func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir string, stdout io.Writer) (handedOff bool, err error) {
+// session that ended. With handOff, handedOff is true when review runs
+// inside a ready session, whose tab runs review again after the session's
+// turn ends.
+func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir string, handOff bool, stdout io.Writer) (handedOff bool, err error) {
 	// Git in an unlisted folder acts on the main checkout.
 	registered, err := e.worktreeRegistered(root, dir)
 	if err != nil {
@@ -160,8 +190,10 @@ func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir stri
 	if pr != 0 && branch != head.Branch {
 		return false, fmt.Errorf("%s is on %s, but PR #%d's branch is %s", dir, branch, pr, head.Branch)
 	}
-	if ok, err := e.handOff(stdout); ok || err != nil {
-		return ok, err
+	if handOff {
+		if ok, err := e.handOff(stdout); ok || err != nil {
+			return ok, err
+		}
 	}
 	records, err := e.loadSessions()
 	if err != nil {
@@ -245,34 +277,4 @@ func (e *env) restoreWorktree(root string, issue, pr int, head gh.Head, dir stri
 		return err
 	}
 	return e.git.Run(dir, "branch", "-q", "--set-upstream-to="+upstream)
-}
-
-// parseNumberArgs reads the issue and pull request numbers that the named
-// command takes. When ok is false, it has printed the problem, and the
-// command returns code.
-func (e *env) parseNumberArgs(name, usage string, args []string, stdout, stderr io.Writer) (numbers []int, code int, ok bool) {
-	if len(args) == 0 {
-		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue or pull request number\n%s\n", name, usage)
-		return nil, 2, false
-	}
-	var items issuerange.Selection
-	for _, a := range args {
-		r, isRange, err := issuerange.Parse(a)
-		n, numErr := strconv.Atoi(a)
-		switch {
-		case err != nil:
-			fmt.Fprintf(stderr, "bot-sessions %s: %v\n%s\n", name, err, usage)
-			return nil, 2, false
-		case isRange:
-			items = append(items, issuerange.Item{Range: r})
-		case numErr != nil || n < 1:
-			fmt.Fprintf(stderr, "bot-sessions %s: %q is not an issue or pull request number\n", name, a)
-			return nil, 2, false
-		default:
-			items = append(items, issuerange.Item{Number: n})
-		}
-	}
-	s := selector{name: name, usage: usage, kinds: kindFlags{issuesOnly: true}}
-	sel, code, ok := e.expandRanges(s, items, stdout, stderr)
-	return sel.issues, code, ok
 }

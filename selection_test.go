@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -118,6 +120,7 @@ var selectingCommands = map[string]string{
 	"restart":  restartUsage,
 	"merge":    mergeUsage,
 	"end":      endUsage,
+	"review":   reviewUsage,
 }
 
 func TestSelectionUsageErrors(t *testing.T) {
@@ -281,5 +284,36 @@ func TestSelectionKinds(t *testing.T) {
 				t.Errorf("lookups = %v, want %v", *calls, tc.lookups)
 			}
 		})
+	}
+}
+
+func TestResolvePRs(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	calls := setPRs(t, e, map[int][]int{20: {14, 15}, 21: {}, 22: {12, 15}}, nil)
+	var stdout, stderr bytes.Buffer
+	sel, code, ok := e.resolvePRs(selector{name: "merge", usage: mergeUsage}, selection{issues: []int{12, 20, 21, 22, 16}}, &stdout, &stderr)
+	if want := []int{12, 14, 15, 16}; !ok || code != 0 || !slices.Equal(sel.issues, want) {
+		t.Errorf("issues = %v, %d, %v; want %v, 0, true", sel.issues, code, ok, want)
+	}
+	if want := map[int]int{14: 20, 15: 20}; !maps.Equal(sel.fromPR, want) || !slices.Equal(sel.lonePRs, []int{21}) {
+		t.Errorf("fromPR = %v, lonePRs = %v; want %v and [21]", sel.fromPR, sel.lonePRs, want)
+	}
+	if want := "PR #20 closes #14, #15\nPR #21 closes no issue in this repository\nPR #22 closes #12, #15\n"; stdout.String() != want || stderr.Len() != 0 {
+		t.Errorf("stdout = %q, stderr = %q; want %q and none", stdout.String(), stderr.String(), want)
+	}
+	if want := [][]int{{12, 20, 21, 22, 16}}; !slices.EqualFunc(*calls, want, slices.Equal) {
+		t.Errorf("lookups = %v, want %v", *calls, want)
+	}
+}
+
+func TestResolvePRsLookupFails(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPRs(t, e, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
+	var stdout, stderr bytes.Buffer
+	_, code, ok := e.resolvePRs(selector{name: "plan", usage: planUsage}, selection{issues: []int{20}}, &stdout, &stderr)
+	if want := "bot-sessions plan: gh api graphql: exit status 1: Bad credentials\n"; ok || code != 1 || stderr.String() != want || stdout.Len() != 0 {
+		t.Errorf("code = %d, ok = %v, stdout = %q, stderr = %q; want 1, false and %q", code, ok, stdout.String(), stderr.String(), want)
 	}
 }
