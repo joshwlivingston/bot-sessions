@@ -52,7 +52,8 @@ type Checks interface {
 	// the main worktree of dir, changed at or after since.
 	PlanChanged(dir string, n int, since time.Time) (bool, error)
 	// Branch is the branch that dir works on, or "" when dir is detached,
-	// on the default branch, or unreadable.
+	// on the default branch, or unreadable. A step's work counts only on
+	// a branch of its own, and a failure counts as unfinished.
 	Branch(dir string) string
 	// CommitsReviewed reports whether roborev reviewed each of dir's
 	// commits and every review is handled.
@@ -64,7 +65,9 @@ type Checks interface {
 	Merged(dir, branch string) (bool, error)
 	// SaveApproved saves issue n's approved plan draft as its plan file.
 	SaveApproved(n int) error
-	// HasBranch reports whether dir works on a branch.
+	// HasBranch reports whether dir works on any branch, the default
+	// branch included. Unlike Branch, it fails when Git fails, so a
+	// worktree that holds work is never taken for a detached one.
 	HasBranch(dir string) (bool, error)
 }
 
@@ -144,12 +147,12 @@ func (d Draft) Title(repo string) string {
 	return fmt.Sprintf("%s/%s (draft)", repo, filepath.Base(d.Worktree))
 }
 
-// FirstPrompt is "", because the prompt file holds the message. Prompt
-// builds the file's text.
+// FirstPrompt is "", because the prompt file holds the message.
+// MessagePrompt builds the file's text.
 func (d Draft) FirstPrompt() string { return "" }
 
-// Prompt is the first prompt of a draft session for message.
-func (d Draft) Prompt(message string) string {
+// MessagePrompt is the first prompt of a draft session for message.
+func (d Draft) MessagePrompt(message string) string {
 	return "draft an issue\n\nMessage:\n\n" + message
 }
 
