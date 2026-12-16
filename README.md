@@ -7,7 +7,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/joshwlivingston/bot-sessions" alt="License"></a>
 </div>
 
-bot-sessions is a command-line program for coding with coding agents.
+bot-sessions is a CLI for managing agentic development cycles.
 
 ```mermaid
 flowchart TD
