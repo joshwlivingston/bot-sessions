@@ -177,6 +177,7 @@ func installedBinary(dir string) string {
 }
 
 func TestInstall(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "bin")
 	stdout, stderr, err := runInstall(t, releaseServer(t, true), dir)
 	stdout = strings.ReplaceAll(stdout, "\r\n", "\n")
@@ -194,6 +195,7 @@ func TestInstall(t *testing.T) {
 }
 
 func TestInstallNamedTag(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "bin")
 	stdout, stderr, err := runInstall(t, releaseServer(t, true), dir, "v10.0.0-beta")
 	stdout = strings.ReplaceAll(stdout, "\r\n", "\n")
@@ -211,6 +213,7 @@ func TestInstallNamedTag(t *testing.T) {
 }
 
 func TestInstallIgnoresVersionVariable(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "bin")
 	cmd := installCmd(releaseServer(t, true), dir)
 	cmd.Env = append(cmd.Env, "BOT_SESSIONS_VERSION=v10.0.0-beta")
@@ -226,6 +229,7 @@ func TestInstallIgnoresVersionVariable(t *testing.T) {
 // then the newest-release command in one shell, with the local script in place
 // of the URL.
 func TestInstallNamedTagThenNewest(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "bin")
 	root := filepath.Dir(testdataDir)
 	var cmd *exec.Cmd
@@ -261,6 +265,7 @@ func TestInstallNamedTagThenNewest(t *testing.T) {
 }
 
 func TestInstallRejectsChecksumMismatch(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "bin")
 	_, stderr, err := runInstall(t, releaseServer(t, false), dir)
 	if err == nil {
@@ -276,6 +281,7 @@ func TestInstallRejectsChecksumMismatch(t *testing.T) {
 }
 
 func TestInstallWithoutRelease(t *testing.T) {
+	t.Parallel()
 	notFound := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(notFound.Close)
 	for _, srv := range []*httptest.Server{emptyReleaseServer(t), notFound, preReleaseServer(t, releaseFeed())} {
@@ -290,6 +296,7 @@ func TestInstallWithoutRelease(t *testing.T) {
 }
 
 func TestInstallOnlyPreReleases(t *testing.T) {
+	t.Parallel()
 	feed := releaseFeed("v9.9.9-beta", "v9.9.8-alpha")
 	command := "curl -fsSL https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.sh | sh -s -- v9.9.9-beta"
 	if runtime.GOOS == "windows" {
@@ -313,6 +320,7 @@ func TestInstallOnlyPreReleases(t *testing.T) {
 }
 
 func TestInstallReportsHTTPError(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
@@ -327,6 +335,7 @@ func TestInstallReportsHTTPError(t *testing.T) {
 }
 
 func TestInstallUnreachable(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
 	_, stderr, err := runInstall(t, srv, filepath.Join(t.TempDir(), "bin"))

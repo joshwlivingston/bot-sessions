@@ -13,6 +13,7 @@ import (
 )
 
 func TestInstallReportsLockedBinary(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "bin")
 	bin := installedBinary(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -41,6 +42,7 @@ func TestInstallReportsLockedBinary(t *testing.T) {
 }
 
 func TestInstallReplacesRunningBinary(t *testing.T) {
+	t.Parallel()
 	// PowerShell reads brackets in a -Path argument as a wildcard.
 	dir := filepath.Join(t.TempDir(), "[bin]")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -103,6 +105,7 @@ func movedAside(t *testing.T, dir string) []string {
 }
 
 func TestInstallThroughIexFails(t *testing.T) {
+	t.Parallel()
 	srv := emptyReleaseServer(t)
 	script := filepath.Join(filepath.Dir(testdataDir), "install.ps1")
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "Get-Content -Raw '"+script+"' | iex")
