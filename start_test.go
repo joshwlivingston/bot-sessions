@@ -851,3 +851,26 @@ func TestLaunchCountsAReplacingWrapperThatEndsTheOldSessionAsStarted(t *testing.
 		t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
 }
+
+func TestLaunchKeepsAFailedRecordsErrorWhenAnotherSessionFails(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	wt := branchWorktree(t, e, dir, 14, "feat/x")
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now(), Error: "boom"})
+	taken := newSession(dir, 16, "plan")
+	if err := os.MkdirAll(taken.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	replace := session{issue: 14, mode: "plan", name: "r/14 (plan)", prompt: "plan 14", dir: wt, existing: true, replace: true}
+	if err := e.launch(dir, "bot-sessions", "", []session{replace, taken}, io.Discard); err == nil || !strings.Contains(err.Error(), "didn't create it") {
+		t.Errorf("launch error = %v, want #16's taken folder", err)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("launch opened tabs: %q", *argvs)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].Error != "boom" {
+		t.Errorf("records = %+v, %v, want #14's record with its own error", records, err)
+	}
+}
