@@ -1,5 +1,42 @@
 # Changelog
 
+## v0.5.0-alpha
+
+### Breaking changes
+
+- Select issues the same way in every command that takes issue numbers ([#409](https://github.com/joshwlivingston/bot-sessions/issues/409)).
+- Run every workflow step with `bot-sessions continue` and remove `start` ([#481](https://github.com/joshwlivingston/bot-sessions/issues/481)).
+- Separate the guard's remaining jobs and rename the hook to approval ([#485](https://github.com/joshwlivingston/bot-sessions/issues/485)).
+
+### Features
+
+- Push an issue's branch and open or update its pull request with `bot-sessions` submit ([#482](https://github.com/joshwlivingston/bot-sessions/issues/482)).
+- Leave gh and git writes to token scopes, and give `bot-sessions` its own token ([#484](https://github.com/joshwlivingston/bot-sessions/issues/484)).
+- Pass Claude Code and roborev flags, such as a model, through every command that starts them ([#490](https://github.com/joshwlivingston/bot-sessions/issues/490)).
+- Open an issue's next session when its blockers close with `bot-sessions` queue ([#499](https://github.com/joshwlivingston/bot-sessions/issues/499)).
+- Check the queue at once with `bot-sessions` queue --refresh ([#512](https://github.com/joshwlivingston/bot-sessions/issues/512)).
+- Set how often the queue's poller checks GitHub with `bot-sessions` queue --interval ([#513](https://github.com/joshwlivingston/bot-sessions/issues/513)).
+
+### Fixes
+
+- review opens a second session in a worktree whose execute session is still starting ([#320](https://github.com/joshwlivingston/bot-sessions/issues/320)).
+- A failed hand-off launch leaves no error and blocks review and restart for 2 minutes ([#483](https://github.com/joshwlivingston/bot-sessions/issues/483)).
+- `bot-sessions` fails to compile on main because env declares reviewIssues twice ([#488](https://github.com/joshwlivingston/bot-sessions/issues/488)).
+- Guard shows a body file's old text after cp, mv, sed -i or git checkout changes it in the same line ([#495](https://github.com/joshwlivingston/bot-sessions/issues/495)).
+- `bot-sessions` fails to compile on Windows because package main declares detachedProcess twice ([#505](https://github.com/joshwlivingston/bot-sessions/issues/505)).
+- The queue's poller flashes console windows on Windows ([#514](https://github.com/joshwlivingston/bot-sessions/issues/514)).
+
+### Documentation
+
+- State who pushes in one rule, and have the review session end with `bot-sessions` submit ([#339](https://github.com/joshwlivingston/bot-sessions/issues/339)).
+- Raise the README line limit to 100 so the badges fit ([#491](https://github.com/joshwlivingston/bot-sessions/issues/491)).
+- Name `bot-sessions` merge as the command that merges an issue's pull request in the shared rules ([#504](https://github.com/joshwlivingston/bot-sessions/issues/504)).
+- Define approval for gh writes in the rules once guard stops prompting for them ([#507](https://github.com/joshwlivingston/bot-sessions/issues/507)).
+
+### Other
+
+- Represent a session with one Session type that each workflow step builds on ([#498](https://github.com/joshwlivingston/bot-sessions/issues/498)).
+
 ## v0.4.1-alpha
 
 ### Features
