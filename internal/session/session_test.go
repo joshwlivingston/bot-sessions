@@ -1,0 +1,246 @@
+package session
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestRecordFromRelease(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "v0.4.1-alpha.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.TrimSpace(strings.ReplaceAll(string(data), "\r", ""))
+	var records []Session
+	if err := json.Unmarshal(data, &records); err != nil {
+		t.Fatal(err)
+	}
+	r := records[0]
+	if !r.Ready() || !r.HandedOff() || !r.Restarted() || !reflect.DeepEqual(r.Next(), []string{"review", "12"}) {
+		t.Errorf("hand-over state = %v %v %v %q", r.Ready(), r.HandedOff(), r.Restarted(), r.Next())
+	}
+	if got := r.Prompted(); !got.Equal(time.Date(2026, 11, 30, 10, 1, 0, 0, time.UTC)) {
+		t.Errorf("Prompted() = %v", got)
+	}
+	d := Draft{&r}
+	if !d.Filed() || !reflect.DeepEqual(d.FiledIssues(), []int{14, 15}) {
+		t.Errorf("filed = %v %v", d.Filed(), d.FiledIssues())
+	}
+	if records[1].Error == "" || records[1].Ready() {
+		t.Errorf("second record = %+v", records[1])
+	}
+	got, err := json.MarshalIndent(records, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Errorf("marshaled records:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestHandOverMethods(t *testing.T) {
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	base := func() *Session {
+		return &Session{Issue: 7, Mode: "plan", WrapperPID: 1, ClaudePID: 2, Worktree: "w", Started: at}
+	}
+
+	s := base()
+	s.EndTurn(true)
+	s.Prompt(at)
+	if s.Ready() || !s.Prompted().Equal(at) || s.HandedOff() {
+		t.Errorf("after Prompt: ready %v, prompted %v, handOff %v", s.Ready(), s.Prompted(), s.HandedOff())
+	}
+
+	s = base()
+	s.EndTurn(true)
+	if !s.Ready() || s.HandedOff() {
+		t.Errorf("EndTurn(true) without next: ready %v, handOff %v", s.Ready(), s.HandedOff())
+	}
+
+	s = base()
+	if !s.RecordNext([]string{"build", "7"}) {
+		t.Fatal("RecordNext refused the first command")
+	}
+	if s.RecordNext([]string{"end", "7"}) {
+		t.Error("RecordNext recorded a second command")
+	}
+	if got := s.Next(); !reflect.DeepEqual(got, []string{"build", "7"}) {
+		t.Errorf("Next() = %q", got)
+	}
+	s.EndTurn(false)
+	if s.HandedOff() {
+		t.Error("an unready turn handed off")
+	}
+	s.EndTurn(true)
+	if !s.HandedOff() {
+		t.Error("a ready turn with a next command kept the session")
+	}
+	if got := s.TakeNext(); !reflect.DeepEqual(got, []string{"build", "7"}) {
+		t.Errorf("TakeNext() = %q", got)
+	}
+	if s.Next() != nil || !s.HandedOff() || s.WrapperPID != 0 || s.ClaudePID != 0 || s.Issue != 7 || s.Worktree != "w" {
+		t.Errorf("after TakeNext: %+v", *s)
+	}
+
+	s = base()
+	s.SetRestarted(true)
+	if !s.Restarted() || s.Ready() || s.Next() != nil {
+		t.Errorf("after SetRestarted(true): %+v", *s)
+	}
+	s.SetRestarted(false)
+	if s.Restarted() {
+		t.Error("SetRestarted(false) kept the mark")
+	}
+
+	d := Draft{&Session{Mode: "draft"}}
+	d.MarkFiled(12, false)
+	d.MarkFiled(13, true)
+	if !d.Filed() || !reflect.DeepEqual(d.FiledIssues(), []int{13}) {
+		t.Errorf("filed = %v %v", d.Filed(), d.FiledIssues())
+	}
+}
+
+func TestSteps(t *testing.T) {
+	for _, tc := range []struct {
+		s           *Session
+		hasIssue    bool
+		title       string
+		prompt      string
+		describe    string
+		hooks       []string
+		next        []string
+		filesIssues bool
+	}{
+		{NewDraft("/r/app", 2), false, "app/draft-2 (draft)", "", "a draft session", nil, []string{"build", "5"}, true},
+		{New("/r/app", 5, "plan"), true, "app/5 (plan)", "plan 5", "the plan session for #5", nil, []string{"continue", "5"}, false},
+		{New("/r/app", 5, "build"), true, "app/5 (build)", "build 5", "the build session for #5", []string{"p review-gate"}, []string{"build", "5"}, false},
+		{New("/r/app", 5, "review"), true, "app/5 (review)", "review 5", "the review session for #5", []string{"p review-gate --branch"}, []string{"build", "5"}, false},
+	} {
+		t.Run(tc.s.Mode, func(t *testing.T) {
+			st := tc.s.Step()
+			if st == nil {
+				t.Fatal("Step() = nil")
+			}
+			got := []any{st.HasIssue(), st.Title("app"), st.FirstPrompt(), st.Describe(), st.StopHooks("p"), st.NextCommand([]string{"build", "5"}), st.FilesIssues()}
+			want := []any{tc.hasIssue, tc.title, tc.prompt, tc.describe, tc.hooks, tc.next, tc.filesIssues}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("got %v, want %v", got, want)
+			}
+		})
+	}
+	if _, ok := Lookup("start"); ok {
+		t.Error("Lookup accepted an older release's mode")
+	}
+	if st, ok := Lookup("draft"); !ok || !st.FilesIssues() {
+		t.Error("Lookup(draft) lacks the draft step")
+	}
+	if l := NewDraft("/r/app", 3).Label(); l != "draft-3" {
+		t.Errorf("draft Label() = %q", l)
+	}
+	if l := New("/r/app", 3, "plan").Label(); l != "#3" {
+		t.Errorf("plan Label() = %q", l)
+	}
+}
+
+type fakeChecks struct {
+	changed, reviewed, branchReviewed, merged, hasBranch bool
+	branch                                               string
+	since                                                time.Time
+	saved                                                int
+	err                                                  error
+}
+
+func (f *fakeChecks) PlanChanged(_ string, _ int, since time.Time) (bool, error) {
+	f.since = since
+	return f.changed, f.err
+}
+func (f *fakeChecks) Branch(string) string                 { return f.branch }
+func (f *fakeChecks) CommitsReviewed(string) (bool, error) { return f.reviewed, f.err }
+func (f *fakeChecks) BranchReviewed(string) (bool, error)  { return f.branchReviewed, nil }
+func (f *fakeChecks) Merged(string, string) (bool, error)  { return f.merged, nil }
+func (f *fakeChecks) SaveApproved(n int) error             { f.saved = n; return f.err }
+func (f *fakeChecks) HasBranch(string) (bool, error)       { return f.hasBranch, nil }
+
+func TestDone(t *testing.T) {
+	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	plan := New("/r", 4, "plan")
+	plan.Started = started
+	f := &fakeChecks{changed: true}
+	if ok, err := plan.Step().Done(f); !ok || err != nil || !f.since.Equal(started) {
+		t.Errorf("plan Done = %v, %v, since %v", ok, err, f.since)
+	}
+	prompted := started.Add(time.Hour)
+	plan.Prompt(prompted)
+	if ok, _ := plan.Step().Done(&fakeChecks{}); ok {
+		t.Error("plan without a changed draft is done")
+	}
+	if plan.Step().Done(f); !f.since.Equal(prompted) {
+		t.Errorf("plan Done checked since %v, want %v", f.since, prompted)
+	}
+
+	build := New("/r", 4, "build").Step()
+	for _, tc := range []struct {
+		name string
+		f    fakeChecks
+		want bool
+	}{
+		{"detached", fakeChecks{reviewed: true}, false},
+		{"before its reviews", fakeChecks{branch: "feat/x"}, false},
+		{"after its reviews", fakeChecks{branch: "feat/x", reviewed: true}, true},
+	} {
+		if got, _ := build.Done(&tc.f); got != tc.want {
+			t.Errorf("build %s: Done = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	failed := &fakeChecks{branch: "feat/x", err: errors.New("roborev list: boom")}
+	if ok, err := build.Done(failed); ok || err == nil {
+		t.Errorf("build with a failing roborev: %v, %v", ok, err)
+	}
+
+	review := New("/r", 4, "review").Step()
+	for _, tc := range []struct {
+		name string
+		f    fakeChecks
+		want bool
+	}{
+		{"before its branch review", fakeChecks{branch: "feat/x", reviewed: true, merged: true}, false},
+		{"before merge", fakeChecks{branch: "feat/x", reviewed: true, branchReviewed: true}, false},
+		{"after merge", fakeChecks{branch: "feat/x", reviewed: true, branchReviewed: true, merged: true}, true},
+	} {
+		if got, _ := review.Done(&tc.f); got != tc.want {
+			t.Errorf("review %s: Done = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	draft := NewDraft("/r", 1)
+	if ok, _ := draft.Step().Done(nil); ok {
+		t.Error("draft before filing is done")
+	}
+	Draft{draft}.MarkFiled(0, false)
+	if ok, _ := draft.Step().Done(nil); !ok {
+		t.Error("draft after filing isn't done")
+	}
+}
+
+func TestPrepare(t *testing.T) {
+	f := &fakeChecks{}
+	if err := New("/r", 9, "build").Step().Prepare(f); err != nil || f.saved != 9 {
+		t.Errorf("build Prepare = %v, saved #%d", err, f.saved)
+	}
+	err := New("/r", 9, "review").Step().Prepare(&fakeChecks{})
+	if err == nil || !strings.Contains(err.Error(), "#9 has no branch") {
+		t.Errorf("review Prepare on a detached worktree = %v", err)
+	}
+	if err := New("/r", 9, "review").Step().Prepare(&fakeChecks{hasBranch: true}); err != nil {
+		t.Errorf("review Prepare on a branch = %v", err)
+	}
+	if err := New("/r", 9, "plan").Step().Prepare(nil); err != nil {
+		t.Errorf("plan Prepare = %v", err)
+	}
+}
