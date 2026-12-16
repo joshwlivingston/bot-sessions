@@ -709,6 +709,7 @@ func TestGuardBodyFileSource(t *testing.T) {
 		{"git switch", "Bash", "git switch main && gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"git switch in a subfolder", "Bash", "git -C sub switch main && gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"git restore glob", "Bash", "git restore '*.md' && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"git checkout pathspec magic", "Bash", "git checkout -- ':/body.md' && gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"git checkout of another file", "Bash", "git checkout -- notes.md && gh issue create -t T -F body.md", "Body (from body.md):\nold body"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
