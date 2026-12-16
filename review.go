@@ -71,7 +71,7 @@ func (e *env) runReview(all bool, kinds kindFlags, args []string, stdout, stderr
 	// resolvePRs has printed each pull request that lacks a closing issue.
 	err := errors.New("found no issue to review")
 	if len(sel.issues) > 0 {
-		err = e.reviewIssues(sel.issues, sel.fromPR, stdout)
+		err = e.openReviewSessions(sel.issues, sel.fromPR, stdout)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review: %v\n", err)
@@ -80,12 +80,12 @@ func (e *env) runReview(all bool, kinds kindFlags, args []string, stdout, stderr
 	return 0
 }
 
-// reviewIssues opens a review session for each issue. fromPR maps an issue
+// openReviewSessions opens a review session for each issue. fromPR maps an issue
 // to the pull request that named it. An issue that fails leaves the others
 // to open. Inside one of the issues' build sessions, that issue goes last,
 // and only when the others opened: its hand-off ends this command, and an
 // error stays readable in the session.
-func (e *env) reviewIssues(issues []int, fromPR map[int]int, stdout io.Writer) error {
+func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Writer) error {
 	root, err := e.startRoot()
 	if err != nil {
 		return err
