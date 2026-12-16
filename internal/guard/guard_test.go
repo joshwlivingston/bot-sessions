@@ -300,6 +300,17 @@ func guardDecision(t *testing.T, event, tool, command, dir string) string {
 	return "none"
 }
 
+// unshownReason returns the reason when stdout asks with the unshown draft
+// warning, and fails otherwise.
+func unshownReason(t *testing.T, stdout string) string {
+	t.Helper()
+	reason := askReason(t, stdout)
+	if !strings.HasPrefix(reason, unshownWarning+"\n\n") {
+		t.Errorf("reason = %q, want it to start with the unshown draft warning", reason)
+	}
+	return reason
+}
+
 // denyReason returns the reason when stdout denies, and fails otherwise.
 func denyReason(t *testing.T, stdout string) string {
 	t.Helper()
@@ -1105,8 +1116,8 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	} {
 		t.Run(command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, unshownChat)
-			if reason := denyReason(t, stdout); !strings.HasPrefix(reason, denyUnshown) {
-				t.Errorf("reason = %q, want the draft deny", reason)
+			if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: ") {
+				t.Errorf("reason = %q, want a Missing line", reason)
 			}
 			_, stdout, _ = decide(t, "PreToolUse", command, shown)
 			askReason(t, stdout)
@@ -1132,9 +1143,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 			query := "```graphql\n" + tc.query + "\n```"
 			_, stdout, _ := decide(t, "PreToolUse", tc.command, chatTranscript(t, query))
 			if tc.vars {
-				if reason := denyReason(t, stdout); !strings.HasPrefix(reason, denyUnshown) {
-					t.Errorf("reason = %q, want the draft deny", reason)
-				}
+				unshownReason(t, stdout)
 			} else {
 				askReason(t, stdout)
 			}
@@ -1142,14 +1151,18 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 			askReason(t, stdout)
 		})
 	}
-	t.Run("deny message", func(t *testing.T) {
+	t.Run("ask message", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F body.md`, chatTranscript(t, "Title: Fix the guard"))
-		assertGolden(t, "guard-draft-unshown", denyReason(t, stdout))
+		reason := unshownReason(t, stdout)
+		if !strings.Contains(reason, "\nMissing: body\n") || !strings.HasSuffix(reason, "Body (from body.md):\nBody text.") {
+			t.Errorf("reason = %q, want Missing: body and the body text", reason)
+		}
+		assertGolden(t, "guard-draft-unshown-ask", reason)
 	})
 	t.Run("value that starts with an on/off flag", func(t *testing.T) {
 		command := `gh pr review 2 --repo o/r -b "-cBody text."`
 		_, stdout, _ := decide(t, "PreToolUse", command, shown)
-		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+		if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: body\n") {
 			t.Errorf("reason = %q, want Missing: body", reason)
 		}
 		_, stdout, _ = decide(t, "PreToolUse", command, chatTranscript(t, "```\n-cBody text.\n```"))
@@ -1157,7 +1170,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	})
 	t.Run("title missing", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix it" -F body.md`, shown)
-		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: title") {
+		if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: title\n") {
 			t.Errorf("reason = %q, want Missing: title", reason)
 		}
 	})
@@ -1205,13 +1218,13 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		query := `mutation { addComment(input: {subjectId: "x", body: "Body text."}) { clientMutationId } }`
 		command := `gh api graphql -f query='` + query + `'`
 		_, stdout, _ := decide(t, "PreToolUse", command, chatTranscript(t, "Body text."))
-		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+		if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: body\n") {
 			t.Errorf("reason = %q, want Missing: body", reason)
 		}
 		_, stdout, _ = decide(t, "PreToolUse", command, chatTranscript(t, "```graphql\n"+query+"\n```"))
 		askReason(t, stdout)
 		_, stdout, _ = decide(t, "PreToolUse", `gh api -if query='`+query+`' graphql`, chatTranscript(t, "Body text."))
-		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+		if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: body\n") {
 			t.Errorf("reason = %q, want Missing: body", reason)
 		}
 	})
@@ -1250,8 +1263,8 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, chatTranscript(t, "```\nUse \"approve\" here.\n```")))
 		askReason(t, stdout)
 		_, stdout, _ = runGuardInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, unshownChat))
-		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
-			t.Errorf("reason = %q, want a deny for the unshown body", reason)
+		if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: body\n") {
+			t.Errorf("reason = %q, want an ask for the unshown body", reason)
 		}
 	})
 	fenced := "Run:\n```\nmake\n```"
@@ -1275,7 +1288,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", `gh issue create --repo o/r -t "Fix the guard" -F crlf.md`, chatTranscript(t, tc.chat))
-			if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+			if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: body\n") {
 				t.Errorf("reason = %q, want Missing: body", reason)
 			}
 		})
@@ -1291,7 +1304,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 		prompt := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "file it"}}
 		command := `gh issue comment 1 --repo o/r -b "Body text."`
 		_, stdout, _ := decide(t, "PreToolUse", command, writeJSONL(t, prompt, say("Draft:\n```"), say("Body text.")))
-		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body") {
+		if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: body\n") {
 			t.Errorf("reason = %q, want Missing: body", reason)
 		}
 		_, stdout, _ = decide(t, "PreToolUse", command, writeJSONL(t, prompt, say("Draft:"), say("```\nBody text.\n```")))
@@ -1305,12 +1318,12 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 			map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Filing it."}}}},
 		)
 		_, stdout, _ := decide(t, "PreToolUse", `gh issue comment 1 --repo o/r -b "Body text."`, earlier)
-		denyReason(t, stdout)
+		unshownReason(t, stdout)
 	})
 	t.Run("skill", func(t *testing.T) {
 		code, stdout, stderr := decide(t, "PreSkillShellCommand", `gh issue comment 1 --repo o/r -b "Body text."`, unshownChat)
-		if code != 2 || stdout != "" || !strings.Contains(stderr, denyUnshown) {
-			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want the draft deny", code, stdout, stderr)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, unshownWarning) {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want the unshown draft warning", code, stdout, stderr)
 		}
 	})
 	for _, command := range []string{

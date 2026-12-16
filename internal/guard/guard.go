@@ -42,9 +42,11 @@ const denyCreate = `Only a session that bot-sessions draft opens can file an iss
 
 // Run makes Claude Code ask before a shell command writes to GitHub,
 // and shows the full text that each write sends. The permission prompt is
-// the only approval. Guard denies a write whose title or body the current
-// turn's chat lacks, and a body counts only inside a fenced code block.
-// A skill's shell command can't ask, so guard blocks it.
+// the only approval. When the current turn's chat lacks a write's title or
+// body, the prompt starts with a warning, and a body counts only inside a
+// fenced code block. Guard denies a write whose title or body it can't read,
+// because the prompt can't show it. A skill's shell command can't ask, so
+// guard blocks it.
 // Any input guard can't read asks too, because a GitHub write must never
 // pass unseen.
 //
@@ -73,12 +75,16 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		if in.TranscriptPath == "" || err != nil {
 			return guardAsk(in, noChatWarning+"\n\n"+reason, stdout, stderr)
 		}
-		if missing, unread := unshown(drafts, chat); missing != "" {
+		missing, unread, unknown := unshown(drafts, chat)
+		if unknown {
 			msg := denyUnshown
 			if unread {
 				msg += " " + denyUnread
 			}
 			return guardDeny(in, msg+"\n\n"+missing, stdout, stderr)
+		}
+		if missing != "" {
+			return guardAsk(in, unshownWarning+"\n\n"+missing+"\n\n"+reason, stdout, stderr)
 		}
 	}
 	return guardAsk(in, reason, stdout, stderr)
@@ -87,9 +93,13 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 // noChatWarning starts the prompt when guard can't read the transcript.
 const noChatWarning = "Warning: guard can't read the session's chat, so it didn't check that the draft was shown"
 
-// denyUnshown is guard's message when the chat in the current turn lacks a
-// write's title or body. The permission prompt can cut off a long body, so
-// the chat is where the maintainer reads it.
+// unshownWarning starts the prompt when the chat in the current turn lacks a
+// write's title or body that guard can read. The permission prompt can cut
+// off a long body, so the chat is where the maintainer usually reads it.
+const unshownWarning = "Warning: the chat in this turn lacks this write's exact title or body. Read the full text in this prompt before you approve."
+
+// denyUnshown is guard's message when a write's title or body is one that
+// guard can't read, so neither the chat nor the prompt can show it.
 const denyUnshown = "bot-sessions guard blocked this write, because the chat in this turn doesn't show its exact title and body. Show the draft as the rules describe: the repository, the title on its own line, and the body in a fenced code block. Then run the command again in the same turn."
 
 // denyUnread follows denyUnshown when guard can't read a title or body, so
@@ -117,9 +127,10 @@ type draftText struct {
 // unshown describes each draft whose title or body chat's messages lack, or
 // returns "" when they show them all. A title counts anywhere in a message. A
 // body counts only inside one fenced code block, because chat renders prose
-// as markdown, which hides link targets and HTML comments. unread reports
-// whether guard couldn't read one of them.
-func unshown(drafts []draft, chat []string) (missing string, unread bool) {
+// as markdown, which hides link targets and HTML comments. unknown reports
+// whether guard couldn't read a title or body, and unread whether the shell,
+// standard input or a missing file is the cause.
+func unshown(drafts []draft, chat []string) (missing string, unread, unknown bool) {
 	var blocks []string
 	for i, message := range chat {
 		chat[i] = strings.ReplaceAll(message, "\r\n", "\n")
@@ -127,6 +138,9 @@ func unshown(drafts []draft, chat []string) (missing string, unread bool) {
 	}
 	check := func(label string, texts []draftText, places []string) string {
 		for _, t := range texts {
+			if !t.known {
+				unknown = true
+			}
 			if !t.known && t.source != "" {
 				return label + ", which " + t.source
 			}
@@ -159,7 +173,7 @@ func unshown(drafts []draft, chat []string) (missing string, unread bool) {
 			parts = append(parts, "Action: "+d.action+"\nRepository: "+d.repo+"\nMissing: "+strings.Join(lacks, "; "))
 		}
 	}
-	return strings.Join(parts, "\n\n"), unread
+	return strings.Join(parts, "\n\n"), unread, unknown
 }
 
 // codeBlocks returns the content of each fenced code block in markdown, by
