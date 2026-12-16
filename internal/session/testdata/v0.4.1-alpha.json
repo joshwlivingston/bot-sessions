@@ -1,0 +1,34 @@
+[
+  {
+    "issue": 12,
+    "mode": "build",
+    "wrapperPid": 101,
+    "claudePid": 102,
+    "worktree": "/projects/app/.claude/worktrees/issue-12",
+    "started": "2026-11-30T10:00:00Z",
+    "closingPid": 103,
+    "closingStarted": "2026-11-30T10:05:00Z",
+    "filed": true,
+    "filedIssues": [
+      14,
+      15
+    ],
+    "ready": true,
+    "prompted": "2026-11-30T10:01:00Z",
+    "next": [
+      "review",
+      "12"
+    ],
+    "handOff": true,
+    "restarted": true
+  },
+  {
+    "issue": 13,
+    "mode": "plan",
+    "wrapperPid": 0,
+    "claudePid": 0,
+    "worktree": "/projects/app/.claude/worktrees/issue-13",
+    "started": "2026-11-30T11:00:00Z",
+    "error": "its tab opened, but the session didn't start within 30s"
+  }
+]

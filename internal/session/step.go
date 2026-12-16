@@ -1,0 +1,332 @@
+package session
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"time"
+)
+
+// ModeEnv names the environment variable that holds the session's mode.
+// The session wrapper sets it on Claude Code, and guard reads it. Hooks
+// inherit Claude Code's environment, which the agent's shell can't change.
+const ModeEnv = "BOT_SESSIONS_MODE"
+
+// HandOffCommands are the bot-sessions commands that a ready session hands
+// its tab to. bot-sessions records the command, and the session's tab runs
+// it after a turn that ends with the session ready.
+var HandOffCommands = []string{"build", "continue", "end", "plan", "restart", "review"}
+
+// WorktreesFolder holds one worktree per session, relative to the main
+// worktree.
+const WorktreesFolder = ".claude/worktrees"
+
+// Step is what differs from one workflow step to the next.
+type Step interface {
+	// HasIssue reports whether the step's session belongs to an issue.
+	HasIssue() bool
+	// Dir is the session's worktree for issue or draft n, under root, the
+	// main worktree.
+	Dir(root string, n int) string
+	// Title is the tab's name, such as app/12 (plan), where repo is the
+	// main worktree's folder.
+	Title(repo string) string
+	// FirstPrompt is the session's first prompt, or "" when a prompt file
+	// holds it.
+	FirstPrompt() string
+	// Describe names the session, such as the plan session for #422.
+	Describe() string
+	// StopHooks are the step's own Stop hooks, which run program.
+	StopHooks(program string) []string
+	// NextCommand is the command that the session's tab runs after it
+	// hands off, when the session ran bot-sessions with args.
+	NextCommand(args []string) []string
+	// Done reports whether the session finished its step's work.
+	Done(c Checks) (bool, error)
+	// Prepare checks what the step needs before a restart opens it in an
+	// existing worktree.
+	Prepare(c Checks) error
+	// FilesIssues reports whether the step's session may file issues.
+	FilesIssues() bool
+	// StartsOver reports whether restart --fresh may open the step. --fresh
+	// deletes the plan files, which every later step reads.
+	StartsOver() bool
+	// Replaces reports whether the step's session takes over a running
+	// session in mode in its worktree, instead of refusing to open there.
+	Replaces(mode string) bool
+	// Issues are the issues whose state decides whether the session's work
+	// is over.
+	Issues() []int
+	// Over reports whether the session's work is over, and why.
+	Over(c EndChecks) (reason string, over bool)
+}
+
+// EndChecks are what a step asks about issues to decide whether its
+// session's work is over.
+type EndChecks interface {
+	// Closed reports whether issue n is closed.
+	Closed(n int) bool
+	// HasSession reports whether issue n has a recorded session.
+	HasSession(n int) bool
+}
+
+// Checks are what a step asks of Git, roborev and gh.
+type Checks interface {
+	// PlanChanged reports whether issue n's plan draft or plan file, in
+	// the main worktree of dir, changed at or after since.
+	PlanChanged(dir string, n int, since time.Time) (bool, error)
+	// Branch is the branch that dir works on, or "" when dir is detached,
+	// on the default branch, or unreadable. A step's work counts only on
+	// a branch of its own, and a failure counts as unfinished.
+	Branch(dir string) string
+	// CommitsReviewed reports whether roborev reviewed each of dir's
+	// commits and every review is handled.
+	CommitsReviewed(dir string) (bool, error)
+	// BranchReviewed reports whether a branch review of dir's HEAD passed
+	// or was skipped.
+	BranchReviewed(dir string) (bool, error)
+	// Merged reports whether a merged pull request has branch as its head.
+	Merged(dir, branch string) (bool, error)
+	// SaveApproved saves issue n's approved plan draft as its plan file.
+	SaveApproved(n int) error
+	// HasBranch reports whether dir works on any branch, the default
+	// branch included. Unlike Branch, it fails when Git fails, so a
+	// worktree that holds work is never taken for a detached one.
+	HasBranch(dir string) (bool, error)
+}
+
+// Step returns the step for the session's mode, or nil for a mode that an
+// older bot-sessions wrote.
+func (s *Session) Step() Step {
+	switch s.Mode {
+	case "draft":
+		return Draft{s}
+	case "plan":
+		return Plan{issueStep{s}}
+	case "build":
+		return Build{issueStep{s}}
+	case "review":
+		return Review{issueStep{s}}
+	}
+	return nil
+}
+
+// Lookup returns the step for mode, and false when no step has that mode.
+func Lookup(mode string) (Step, bool) {
+	st := (&Session{Mode: mode}).Step()
+	return st, st != nil
+}
+
+// IssueDir is issue n's worktree under root, the main worktree.
+func IssueDir(root string, n int) string {
+	return filepath.Join(root, filepath.FromSlash(WorktreesFolder), "issue-"+strconv.Itoa(n))
+}
+
+// DraftDir is draft n's worktree under root, the main worktree.
+func DraftDir(root string, n int) string {
+	return filepath.Join(root, filepath.FromSlash(WorktreesFolder), "draft-"+strconv.Itoa(n))
+}
+
+// New is the session in mode for issue or draft n, in the worktree that
+// its step names under root, the main worktree. A mode that an older
+// bot-sessions wrote keeps the issue's worktree.
+func New(root string, n int, mode string) *Session {
+	s := &Session{Issue: n, Mode: mode, Worktree: IssueDir(root, n)}
+	if st := s.Step(); st != nil {
+		s.Worktree = st.Dir(root, n)
+		if !st.HasIssue() {
+			s.Issue = 0
+		}
+	}
+	return s
+}
+
+// nextCommand is args with build turned into continue. build approves the
+// plan draft as it is now. build again, after the turn, would approve a
+// draft written after this point, where continue builds only from a plan
+// whose approval matches its draft.
+func nextCommand(args []string) []string {
+	next := slices.Clone(args)
+	if len(next) > 0 && next[0] == "build" {
+		next[0] = "continue"
+	}
+	return next
+}
+
+// issueStep holds what the plan, build and review steps share.
+type issueStep struct{ *Session }
+
+func (s issueStep) HasIssue() bool { return true }
+
+func (s issueStep) Dir(root string, n int) string { return IssueDir(root, n) }
+
+func (s issueStep) Title(repo string) string {
+	return fmt.Sprintf("%s/%d (%s)", repo, s.Issue, s.Mode)
+}
+
+func (s issueStep) FirstPrompt() string { return s.Mode + " " + strconv.Itoa(s.Issue) }
+
+func (s issueStep) Describe() string {
+	return fmt.Sprintf("the %s session for #%d", s.Mode, s.Issue)
+}
+
+func (s issueStep) StopHooks(string) []string { return nil }
+
+func (s issueStep) NextCommand(args []string) []string { return nextCommand(args) }
+
+func (s issueStep) Prepare(Checks) error { return nil }
+
+func (s issueStep) FilesIssues() bool { return false }
+
+func (s issueStep) StartsOver() bool { return false }
+
+func (s issueStep) Replaces(string) bool { return false }
+
+func (s issueStep) Issues() []int { return []int{s.Issue} }
+
+func (s issueStep) Over(c EndChecks) (string, bool) {
+	return "the issue is closed", c.Closed(s.Issue)
+}
+
+// Draft is a session that drafts and files issues from a message. It lacks
+// an issue of its own.
+type Draft struct{ *Session }
+
+func (d Draft) HasIssue() bool { return false }
+
+func (d Draft) Dir(root string, n int) string { return DraftDir(root, n) }
+
+func (d Draft) Title(repo string) string {
+	return fmt.Sprintf("%s/%s (draft)", repo, filepath.Base(d.Worktree))
+}
+
+// FirstPrompt is "", because the prompt file holds the message.
+// MessagePrompt builds the file's text.
+func (d Draft) FirstPrompt() string { return "" }
+
+// MessagePrompt is the first prompt of a draft session for message.
+func (d Draft) MessagePrompt(message string) string {
+	return "draft an issue\n\nMessage:\n\n" + message
+}
+
+func (d Draft) Describe() string { return "a draft session" }
+
+func (d Draft) StopHooks(string) []string { return nil }
+
+func (d Draft) NextCommand(args []string) []string { return nextCommand(args) }
+
+// Done reports whether the session filed an issue.
+func (d Draft) Done(Checks) (bool, error) { return d.filed, nil }
+
+func (d Draft) Prepare(Checks) error { return nil }
+
+func (d Draft) FilesIssues() bool { return true }
+
+func (d Draft) StartsOver() bool { return false }
+
+func (d Draft) Replaces(string) bool { return false }
+
+// Issues are the issues that the session filed.
+func (d Draft) Issues() []int { return d.FiledIssues() }
+
+// Over reports whether the session filed issues and each one has a
+// recorded session or is closed.
+func (d Draft) Over(c EndChecks) (string, bool) {
+	open := func(n int) bool { return !c.HasSession(n) && !c.Closed(n) }
+	return "draft session; each filed issue has a session or is closed", d.filed && len(d.filedIssues) > 0 && !slices.ContainsFunc(d.filedIssues, open)
+}
+
+// MarkFiled records that the session filed an issue. With here, it records
+// the issue's number n too, which bot-sessions continue reads.
+func (d Draft) MarkFiled(n int, here bool) {
+	d.filed = true
+	if here && n > 0 {
+		d.filedIssues = append(d.filedIssues, n)
+	}
+}
+
+// Filed reports whether the session filed an issue.
+func (d Draft) Filed() bool { return d.filed }
+
+// FiledIssues lists the issues that the session filed in the upstream
+// repository.
+func (d Draft) FiledIssues() []int { return slices.Clone(d.filedIssues) }
+
+// Plan is a session that plans an issue.
+type Plan struct{ issueStep }
+
+func (p Plan) StartsOver() bool { return true }
+
+// Done reports whether the session wrote its plan draft since the
+// maintainer's last message, or since it started.
+func (p Plan) Done(c Checks) (bool, error) {
+	since := p.prompted
+	if since.IsZero() {
+		since = p.Started
+	}
+	return c.PlanChanged(p.Worktree, p.Issue, since)
+}
+
+// Build is a session that builds an issue's plan on a branch.
+type Build struct{ issueStep }
+
+// Replaces reports whether mode is plan. The plan session's work is done
+// once the build session opens.
+func (b Build) Replaces(mode string) bool { return mode == "plan" }
+
+func (b Build) StopHooks(program string) []string {
+	return []string{program + " review-gate"}
+}
+
+// Done reports whether the session works on a branch whose commits roborev
+// reviewed.
+func (b Build) Done(c Checks) (bool, error) {
+	if c.Branch(b.Worktree) == "" {
+		return false, nil
+	}
+	return c.CommitsReviewed(b.Worktree)
+}
+
+// Prepare saves the approved plan, which the session reads.
+func (b Build) Prepare(c Checks) error {
+	return c.SaveApproved(b.Issue)
+}
+
+// Review is a session that reviews an issue's branch and opens its pull
+// request.
+type Review struct{ issueStep }
+
+// Replaces reports whether mode is build. The build session's work is done
+// once the review session opens.
+func (r Review) Replaces(mode string) bool { return mode == "build" }
+
+func (r Review) StopHooks(program string) []string {
+	return []string{program + " review-gate --branch"}
+}
+
+// Done reports whether the branch's reviews passed and its pull request is
+// merged.
+func (r Review) Done(c Checks) (bool, error) {
+	branch := c.Branch(r.Worktree)
+	if branch == "" {
+		return false, nil
+	}
+	// The review-gate hook can keep the turn going, so its checks come
+	// first.
+	for _, reviewed := range []func(string) (bool, error){c.CommitsReviewed, c.BranchReviewed} {
+		if ok, err := reviewed(r.Worktree); !ok || err != nil {
+			return false, err
+		}
+	}
+	return c.Merged(r.Worktree, branch)
+}
+
+// Prepare requires a branch, which a review checks.
+func (r Review) Prepare(c Checks) error {
+	branch, err := c.HasBranch(r.Worktree)
+	if err == nil && !branch {
+		err = fmt.Errorf("#%d has no branch: %s is detached", r.Issue, r.Worktree)
+	}
+	return err
+}

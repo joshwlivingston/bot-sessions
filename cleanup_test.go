@@ -13,6 +13,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // countdownRunner reports a process as running for its first checks.
@@ -38,23 +39,28 @@ func TestDescribeProcesses(t *testing.T) {
 		{"without a host", []process{{pid: 7, name: "git.exe", started: started}}, "git.exe (process 7), started 12/13/2026 4:59 PM"},
 		{"without a start time", []process{{pid: 7, name: "git.exe", host: "bash.exe"}}, "git.exe (process 7) in bash.exe"},
 		{"several", []process{{pid: 7, name: "git.exe"}, {pid: 8, name: "pwsh.exe", host: "explorer.exe"}}, "git.exe (process 7), pwsh.exe (process 8) in explorer.exe"},
-		{"plan session", []process{{pid: 25876, name: "claude.exe", host: "bot-sessions.exe", started: started, session: sessionProcess{issue: 422, mode: "plan", wrapper: 22480}}}, "claude.exe (process 25876), the plan session for #422"},
-		{"draft session", []process{{pid: 9, name: "claude.exe", session: sessionProcess{mode: "draft", wrapper: 8}}}, "claude.exe (process 9), a draft session"},
+		{"plan session", []process{{pid: 25876, name: "claude.exe", host: "bot-sessions.exe", started: started, session: &session.Session{Issue: 422, Mode: "plan", WrapperPID: 22480}}}, "claude.exe (process 25876), the plan session for #422"},
+		{"draft session", []process{{pid: 9, name: "claude.exe", session: &session.Session{Mode: "draft", WrapperPID: 8}}}, "claude.exe (process 9), a draft session"},
+		{"older release's session", []process{{pid: 9, name: "claude.exe", session: &session.Session{Issue: 7, Mode: "execute", WrapperPID: 8}}}, "claude.exe (process 9), the execute session for #7"},
 	}
 	for _, tt := range tests {
 		if got := describeProcesses(tt.others); got != tt.want {
 			t.Errorf("%s: describeProcesses = %q, want %q", tt.name, got, tt.want)
 		}
 	}
+	older := process{session: &session.Session{Issue: 7, Mode: "execute", WrapperPID: 8}}
+	if got := older.sessionIssue(); got != 7 {
+		t.Errorf("sessionIssue in an older release's mode = %d, want 7", got)
+	}
 }
 
 func TestStopHint(t *testing.T) {
 	t.Parallel()
 	root := `C:\My repo`
-	plan := process{pid: 2, name: "claude.exe", session: sessionProcess{issue: 422, mode: "plan", wrapper: 1}}
-	wrapper := process{pid: 1, name: "bot-sessions.exe", session: sessionProcess{issue: 422, mode: "plan", wrapper: 1}}
-	build := process{pid: 4, name: "claude.exe", session: sessionProcess{issue: 14, mode: "build", wrapper: 3}}
-	draft := process{pid: 6, name: "claude.exe", session: sessionProcess{mode: "draft", wrapper: 5}}
+	plan := process{pid: 2, name: "claude.exe", session: &session.Session{Issue: 422, Mode: "plan", WrapperPID: 1}}
+	wrapper := process{pid: 1, name: "bot-sessions.exe", session: &session.Session{Issue: 422, Mode: "plan", WrapperPID: 1}}
+	build := process{pid: 4, name: "claude.exe", session: &session.Session{Issue: 14, Mode: "build", WrapperPID: 3}}
+	draft := process{pid: 6, name: "claude.exe", session: &session.Session{Mode: "draft", WrapperPID: 5}}
 	shell := process{pid: 7, name: "cmd.exe"}
 	tests := []struct {
 		name   string
@@ -91,7 +97,7 @@ func TestWaitEndedAsksTheRunner(t *testing.T) {
 
 func setCloser(t *testing.T, e *env, worktree string, pid int, claimed time.Time) {
 	t.Helper()
-	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
 			if e.samePath(records[i].Worktree, worktree) {
 				records[i].ClosingPID, records[i].ClosingStarted = pid, claimed
@@ -107,7 +113,7 @@ func setCloser(t *testing.T, e *env, worktree string, pid int, claimed time.Time
 func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 	t.Parallel()
 	e, wt := startedSession(t)
-	if err := e.updateSessions(func([]sessionRecord) ([]sessionRecord, error) { return nil, nil }); err != nil {
+	if err := e.updateSessions(func([]session.Session) ([]session.Session, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}
 	root, err := e.git.Root(e.dir)
@@ -115,7 +121,7 @@ func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout strings.Builder
-	removed, err := e.closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
+	removed, err := e.closeSession(root, session.Session{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
 	if err != nil || removed {
 		t.Fatalf("closeSession = %v, %v, want false", removed, err)
 	}
@@ -128,7 +134,7 @@ func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 
 	mustGit(t, root, "worktree", "remove", wt)
 	stdout.Reset()
-	removed, err = e.closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
+	removed, err = e.closeSession(root, session.Session{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
 	if err != nil || removed || stdout.String() != "" {
 		t.Errorf("after the folder is gone: closeSession = %v, %v, stdout = %q, want false and no output", removed, err, stdout.String())
 	}
@@ -161,7 +167,7 @@ func TestCloseSessionClaim(t *testing.T) {
 				closer = dead.Process.Pid
 			}
 			setCloser(t, e, wt, closer, claimed)
-			removed, err := e.closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return false }, io.Discard)
+			removed, err := e.closeSession(root, session.Session{Worktree: wt}, false, false, func(string) bool { return false }, io.Discard)
 			if err != nil || removed != tt.wantRemoved {
 				t.Fatalf("closeSession = %v, %v, want %v", removed, err, tt.wantRemoved)
 			}
@@ -208,7 +214,7 @@ func closeStarted(t *testing.T, e *env, wt string) (bool, string, error) {
 		t.Fatal(err)
 	}
 	var stdout strings.Builder
-	removed, err := e.closeSession(root, sessionRecord{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
+	removed, err := e.closeSession(root, session.Session{Worktree: wt}, false, false, func(string) bool { return true }, &stdout)
 	return removed, stdout.String(), err
 }
 
@@ -278,7 +284,7 @@ func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
 		t.Fatal(err)
 	}
 	confirm := func(string) bool { steps = append(steps, "question"); return true }
-	if removed, err := e.closeSession(root, sessionRecord{Worktree: wt}, false, false, confirm, io.Discard); err != nil || !removed {
+	if removed, err := e.closeSession(root, session.Session{Worktree: wt}, false, false, confirm, io.Discard); err != nil || !removed {
 		t.Fatalf("closeSession = %v, %v, want true", removed, err)
 	}
 	if want := []string{"question", "wait"}; !slices.Equal(steps, want) {

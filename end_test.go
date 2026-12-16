@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func runEndCode(t *testing.T, e *env, args ...string) (int, string, string) {
@@ -65,7 +66,7 @@ func TestEndHandsOffInsideReviewSession(t *testing.T) {
 	wt := worktreeOf(t, e, 14)
 	wrapper, _ := startHelper(t, "sleep")
 	setWrapper(t, e, wt, wrapper, time.Now())
-	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.Mode = "review" }); err != nil {
+	if _, err := e.updateRecord(wt, func(r *session.Session) { r.Mode = "review" }); err != nil {
 		t.Fatal(err)
 	}
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
@@ -90,7 +91,7 @@ func TestEndHandsOffInsideReviewSession(t *testing.T) {
 	if got := recordedIssues(t, e); !slices.Equal(got, []int{12, 14}) {
 		t.Errorf("recorded issues = %v, want 12 and 14", got)
 	}
-	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == 14 }); i < 0 || !slices.Equal(records[i].Next, []string{"end", "12", "14"}) {
+	if i := slices.IndexFunc(records, func(r session.Session) bool { return r.Issue == 14 }); i < 0 || !slices.Equal(records[i].Next(), []string{"end", "12", "14"}) {
 		t.Errorf("records = %+v, want #14's session with end 12 14 as its next command", records)
 	}
 }
@@ -121,7 +122,10 @@ func endInsideReviewSession(t *testing.T, ready bool, next []string, reason stri
 	wt := worktreeOf(t, e, 14)
 	wrapper, _ := startHelper(t, "sleep")
 	setWrapper(t, e, wt, wrapper, time.Now())
-	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.Mode, r.Next = "review", next }); err != nil {
+	if _, err := e.updateRecord(wt, func(r *session.Session) {
+		r.Mode = "review"
+		r.RecordNext(next)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
@@ -143,7 +147,7 @@ func endInsideReviewSession(t *testing.T, ready bool, next []string, reason stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || !slices.Equal(records[0].Next, next) {
+	if len(records) != 1 || !slices.Equal(records[0].Next(), next) {
 		t.Errorf("records = %+v, want the review session with next command %q", records, next)
 	}
 	return e
@@ -367,7 +371,7 @@ func TestEndAll(t *testing.T) {
 	t.Parallel()
 	e, pids := startPlans(t)
 	newer := filepath.Join(t.TempDir(), "issue-14")
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: newer, Started: time.Now().Add(time.Hour)})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", Worktree: newer, Started: time.Now().Add(time.Hour)})
 	e.fetchIssueStates = func(_ *env, _, _ string, numbers []int) (map[int]string, error) {
 		return map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN"}, nil
 	}
@@ -393,14 +397,14 @@ func TestEndCandidates(t *testing.T) {
 	e := testEnv(t, newRepo(t))
 	root := t.TempDir()
 	now := time.Now()
-	for _, r := range []sessionRecord{
+	for _, r := range []session.Session{
 		{Issue: 12, Mode: "plan", Worktree: filepath.Join(root, "issue-12"), Started: now},
 		{Issue: 12, Mode: "review", Worktree: filepath.Join(root, "issue-12-review"), Started: now},
 		{Issue: 14, Mode: "plan", Worktree: filepath.Join(root, "issue-14"), Started: now},
 		{Issue: 14, Mode: "build", Worktree: filepath.Join(root, "issue-14-build"), Started: now.Add(time.Hour)},
 		{Issue: 16, Mode: "plan", Worktree: filepath.Join(root, "issue-16"), Started: now},
-		{Mode: "draft", Worktree: filepath.Join(root, "draft-1"), Filed: true, FiledIssues: []int{16, 20}},
-		{Mode: "draft", Worktree: filepath.Join(root, "draft-2"), Filed: true, FiledIssues: []int{16, 22}},
+		withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, "draft-1")}, recordState{filed: true, filedIssues: []int{16, 20}}),
+		withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, "draft-2")}, recordState{filed: true, filedIssues: []int{16, 22}}),
 		{Mode: "draft", Worktree: filepath.Join(root, "draft-3")},
 	} {
 		addRecord(t, e, r)
@@ -433,7 +437,7 @@ func TestEndDraftLabel(t *testing.T) {
 	}
 	draft := filepath.Join(root, ".claude", "worktrees", "draft-1")
 	mustGit(t, root, "worktree", "add", "-q", "--detach", draft)
-	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: draft, Started: time.Now()})
+	addRecord(t, e, session.Session{Mode: "draft", Worktree: draft, Started: time.Now()})
 	code, stdout, stderr := runEndCode(t, e, "draft-1", "draft-9")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)

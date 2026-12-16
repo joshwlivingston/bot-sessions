@@ -17,12 +17,12 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/guard"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
 func newSessionCmd(e *env) *cobra.Command {
-	var opts sessionOptions
+	opts := opening{Session: &session.Session{}}
 	const summary = "run Claude Code in a session's tab and clean up when it exits"
 	cmd := &cobra.Command{
 		Use:    strings.TrimPrefix(sessionSynopsis, "bot-sessions "),
@@ -36,8 +36,8 @@ func newSessionCmd(e *env) *cobra.Command {
 	flags := cmd.Flags()
 	// Claude Code's own flags follow its name.
 	flags.SetInterspersed(false)
-	flags.IntVar(&opts.issue, "issue", 0, "the session's issue")
-	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, build, review or draft")
+	flags.IntVar(&opts.Issue, "issue", 0, "the session's issue")
+	flags.StringVar(&opts.Mode, "mode", "", "the session's mode: plan, build, review or draft")
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "the file that holds the first prompt, which draft mode needs")
 	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before Claude Code starts")
 	flags.StringVar(&opts.fresh, "fresh", "", "with --replace, recreate the worktree at this commit and delete the issue's plan files")
@@ -46,25 +46,8 @@ func newSessionCmd(e *env) *cobra.Command {
 
 const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH) -- claude ARGS..."
 
-type sessionOptions struct {
-	issue int
-	mode  string
-	// promptFile holds the first prompt of a draft session, or of a
-	// session that restart opened with a reason. The wrapper reads it,
-	// instead of taking the prompt as an argument, so a message with
-	// newlines skips the quoting that wt and tmux do.
-	promptFile string
-	// replace ends the session recorded in the worktree, as restart asks.
-	// The wrapper runs in a new tab, outside the old session's processes,
-	// so it keeps running after that session ends.
-	replace bool
-	// fresh is the commit that a replacing wrapper recreates the worktree
-	// from.
-	fresh string
-}
-
 // modeEnv holds the session's mode, which guard reads.
-const modeEnv = guard.ModeEnv
+const modeEnv = session.ModeEnv
 
 // worktreeEnv holds the session's worktree. Every process that Claude Code
 // starts inherits it, so end can tell the session's own processes from
@@ -74,17 +57,18 @@ const worktreeEnv = "BOT_SESSIONS_WORKTREE"
 // runSession is the program in each tab that bot-sessions opens. It
 // records its own PID and Claude Code's, waits for Claude Code to exit and
 // cleans up. It exits with status 0 so the terminal closes the tab.
-func (e *env) runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) int {
-	valid := opts.issue >= 1 && (opts.fresh == "" || opts.replace)
-	if opts.mode == "draft" {
-		valid = opts.issue == 0 && opts.promptFile != "" && !opts.replace
+func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) int {
+	st, known := session.Lookup(opts.Mode)
+	valid := opts.Issue >= 1 && (opts.fresh == "" || opts.replace)
+	if known && !st.HasIssue() {
+		valid = opts.Issue == 0 && opts.promptFile != "" && !opts.replace
 	}
 	if !valid || len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
 		return 2
 	}
-	if !slices.Contains(sessionModes, opts.mode) {
-		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review or draft\n", opts.mode)
+	if !known {
+		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review or draft\n", opts.Mode)
 		return 2
 	}
 	// wrapSession moves the process to the main worktree, and the pause
@@ -104,7 +88,7 @@ func (e *env) runSession(opts sessionOptions, args []string, stdout, stderr io.W
 	return 0
 }
 
-func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) (err error) {
+func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer) (err error) {
 	worktree := e.dir
 	// A wrapper that fails before Claude Code starts waits for Enter. Its
 	// record shows the error, and its claim would otherwise block the next
@@ -138,13 +122,13 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 		}
 	}
 	if opts.fresh != "" {
-		if err := e.startOver(root, opts.issue, opts.mode, worktree, opts.fresh, stdout); err != nil {
+		if err := e.startOver(root, opts.Issue, opts.Mode, worktree, opts.fresh, stdout); err != nil {
 			return err
 		}
 	}
-	rec := sessionRecord{
-		Issue:      opts.issue,
-		Mode:       opts.mode,
+	rec := session.Session{
+		Issue:      opts.Issue,
+		Mode:       opts.Mode,
 		WrapperPID: os.Getpid(),
 		Worktree:   worktree,
 		Started:    e.now(),
@@ -162,12 +146,12 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 		return err
 	}
 	repoGuard, repoRules := e.repoHooks(worktree, self)
-	argv = withSessionSettings(argv, self, opts.mode, repoGuard, repoRules)
+	argv = withSessionSettings(argv, self, opts.Step(), repoGuard, repoRules)
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
-	cmd.Env = append(os.Environ(), modeEnv+"="+opts.mode, worktreeEnv+"="+worktree)
+	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
@@ -239,8 +223,8 @@ func (e *env) removeEphemeral(root string, stdout io.Writer) error {
 		return nil
 	}
 	records, err := e.loadSessions()
-	handedOff := func(r sessionRecord) bool { return r.WrapperPID == 0 && r.HandOff }
-	if err != nil || slices.ContainsFunc(records, func(r sessionRecord) bool { return !handedOff(r) }) {
+	handedOff := func(r session.Session) bool { return r.WrapperPID == 0 && r.HandedOff() }
+	if err != nil || slices.ContainsFunc(records, func(r session.Session) bool { return !handedOff(r) }) {
 		return err
 	}
 	// Windows refuses to remove a folder that a process works in.
@@ -259,7 +243,7 @@ const handOffPoll = time.Second
 
 // watchHandOff ends rec's Claude Code once its record says the turn that
 // recorded a next command has ended. It returns when exited closes.
-func (e *env) watchHandOff(rec sessionRecord, exited <-chan struct{}, stderr io.Writer) {
+func (e *env) watchHandOff(rec session.Session, exited <-chan struct{}, stderr io.Writer) {
 	tick := time.NewTicker(e.handOffPoll)
 	defer tick.Stop()
 	for {
@@ -272,12 +256,12 @@ func (e *env) watchHandOff(rec sessionRecord, exited <-chan struct{}, stderr io.
 		if err != nil {
 			continue
 		}
-		i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, rec.Worktree) })
-		if i < 0 || !records[i].HandOff || len(records[i].Next) == 0 || records[i].closing() {
+		i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, rec.Worktree) })
+		if i < 0 || !records[i].HandedOff() || len(records[i].Next()) == 0 || records[i].Closing() {
 			continue
 		}
 		if err := e.endClaude(rec); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions session: %v; %s runs after Claude Code exits\n", err, quoteWords(append([]string{"bot-sessions"}, records[i].Next...)))
+			fmt.Fprintf(stderr, "bot-sessions session: %v; %s runs after Claude Code exits\n", err, quoteWords(append([]string{"bot-sessions"}, records[i].Next()...)))
 		}
 		return
 	}
@@ -289,13 +273,12 @@ func (e *env) watchHandOff(rec sessionRecord, exited <-chan struct{}, stderr io.
 // A session that another process is closing keeps its command.
 func (e *env) takeNext(worktree string) ([]string, error) {
 	var next []string
-	_, err := e.updateRecord(worktree, func(r *sessionRecord) {
+	_, err := e.updateRecord(worktree, func(r *session.Session) {
 		// updateRecord also matches a record of an enclosing folder.
-		if !e.samePath(r.Worktree, worktree) || !r.HandOff || len(r.Next) == 0 || r.closing() {
+		if !e.samePath(r.Worktree, worktree) || !r.HandedOff() || len(r.Next()) == 0 || r.Closing() {
 			return
 		}
-		next = r.Next
-		r.Next, r.WrapperPID, r.ClaudePID = nil, 0, 0
+		next = r.TakeNext()
 	})
 	return next, err
 }
@@ -305,12 +288,12 @@ func (e *env) takeNext(worktree string) ([]string, error) {
 // marks the session as handed off, as takeNext does. taken is false when
 // the record changed, or the session runs or is closing.
 func (e *env) takeStoppedNext(worktree string, next []string) (taken bool, err error) {
-	_, err = e.updateRecord(worktree, func(r *sessionRecord) {
+	_, err = e.updateRecord(worktree, func(r *session.Session) {
 		// updateRecord also matches a record of an enclosing folder.
-		if !e.samePath(r.Worktree, worktree) || !slices.Equal(r.Next, next) || r.closing() || e.sessionRunning(*r) {
+		if !e.samePath(r.Worktree, worktree) || !slices.Equal(r.Next(), next) || r.Closing() || e.sessionRunning(*r) {
 			return
 		}
-		r.Next, r.HandOff, r.WrapperPID, r.ClaudePID = nil, true, 0, 0
+		r.TakeNext()
 		taken = true
 	})
 	return taken, err
@@ -342,13 +325,13 @@ func runNext(self, root string, args []string) error {
 // after its hand-off command failed. A record that holds its own error or a
 // running wrapper stays as it is. A worktree whose record the command
 // removed gets a new failed record.
-func (e *env) failHandOff(rec sessionRecord, reason string) error {
-	return e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
-		i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, rec.Worktree) })
+func (e *env) failHandOff(rec session.Session, reason string) error {
+	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
+		i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, rec.Worktree) })
 		if i < 0 {
-			return append(records, sessionRecord{Issue: rec.Issue, Mode: rec.Mode, Worktree: rec.Worktree, Started: e.now(), Error: reason}), nil
+			return append(records, session.Session{Issue: rec.Issue, Mode: rec.Mode, Worktree: rec.Worktree, Started: e.now(), Error: reason}), nil
 		}
-		if r := &records[i]; r.WrapperPID == 0 && r.Error == "" && !r.closing() {
+		if r := &records[i]; r.WrapperPID == 0 && r.Error == "" && !r.Closing() {
 			r.Error, r.ClaudePID, r.Started = reason, 0, e.now()
 		}
 		return records, nil
@@ -362,7 +345,7 @@ func (e *env) takeOver(worktree string) error {
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, worktree) })
+	i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, worktree) })
 	if i < 0 {
 		return nil
 	}
@@ -387,10 +370,10 @@ func (e *env) startOver(root string, n int, mode, worktree, base string, stdout 
 	removeAgain := fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(worktree), again)
 	// On Windows, git worktree remove deletes the files of a worktree that
 	// another program works in, and then fails on the folder.
-	if err := e.endIdleShells(sessionRecord{Worktree: worktree}, stdout); err != nil {
+	if err := e.endIdleShells(session.Session{Worktree: worktree}, stdout); err != nil {
 		return fmt.Errorf("%v; then run %s", err, removeAgain)
 	}
-	if others := e.otherProcesses(sessionRecord{Worktree: worktree}); len(others) > 0 {
+	if others := e.otherProcesses(session.Session{Worktree: worktree}); len(others) > 0 {
 		then := removeAgain
 		// bot-sessions end n removes the worktree after it stops the
 		// session.
@@ -404,7 +387,7 @@ func (e *env) startOver(root string, n int, mode, worktree, base string, stdout 
 		// worktree remove then refuses to work without.
 		return fmt.Errorf("git worktree remove %s: %v: %s; delete the folder, run git -C %s worktree prune, then run %s", worktree, err, strings.TrimSpace(string(out)), shellQuote(root), again)
 	}
-	if err := e.addWorktree(root, session{issue: n, mode: mode, dir: worktree}, base); err != nil {
+	if err := e.addWorktree(root, opening{Session: &session.Session{Issue: n, Mode: mode, Worktree: worktree}}, base); err != nil {
 		return fmt.Errorf("%v; run %s", err, again)
 	}
 	return nil
@@ -426,7 +409,7 @@ func (e *env) sessionCommand(argv []string) *exec.Cmd {
 // repository's settings already run guard or a rules call, the session
 // leaves out its own, so each runs once. The wrapper adds the settings,
 // instead of claudeArgs, so the JSON skips the quoting that wt and tmux do.
-func withSessionSettings(argv []string, self, mode string, repoGuard bool, repoRules map[string]bool) []string {
+func withSessionSettings(argv []string, self string, st session.Step, repoGuard bool, repoRules map[string]bool) []string {
 	program := fmt.Sprintf("%q", filepath.ToSlash(self))
 	var h claude.Hooks
 	if !repoGuard {
@@ -437,13 +420,7 @@ func withSessionSettings(argv []string, self, mode string, repoGuard bool, repoR
 			h.Start = append(h.Start, program+" "+call)
 		}
 	}
-	switch mode {
-	case "build":
-		h.Stop = append(h.Stop, program+" review-gate")
-	case "review":
-		h.Stop = append(h.Stop, program+" review-gate --branch")
-	}
-	h.Stop = append(h.Stop, program+" session-hook")
+	h.Stop = append(st.StopHooks(program), program+" session-hook")
 	h.Prompt = []string{program + " session-hook"}
 	return claude.WithSettings(argv, h)
 }
@@ -452,14 +429,14 @@ func withSessionSettings(argv []string, self, mode string, repoGuard bool, repoR
 // starts. It refuses when another wrapper that still runs holds the record,
 // because the sessions file keeps one record per worktree, and a second
 // session would run unrecorded.
-func (e *env) claim(rec sessionRecord) error {
-	return e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+func (e *env) claim(rec session.Session) error {
+	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i, r := range records {
 			if !e.samePath(r.Worktree, rec.Worktree) {
 				continue
 			}
 			if r.WrapperPID > 0 && r.WrapperPID != os.Getpid() && e.sessionRunning(r) {
-				return nil, fmt.Errorf("%s already has a %s session in %s (process %d)", r.label(), r.Mode, r.Worktree, r.WrapperPID)
+				return nil, fmt.Errorf("%s already has a %s session in %s (process %d)", r.Label(), r.Mode, r.Worktree, r.WrapperPID)
 			}
 			records[i] = rec
 			return records, nil
@@ -470,8 +447,8 @@ func (e *env) claim(rec sessionRecord) error {
 
 // register fills in Claude Code's process on the record that claim wrote,
 // or adds the record when it is missing.
-func (e *env) register(rec sessionRecord) error {
-	return e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+func (e *env) register(rec session.Session) error {
+	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
 			if e.samePath(records[i].Worktree, rec.Worktree) {
 				records[i] = rec
@@ -504,30 +481,23 @@ func (e *env) handOff(stdout io.Writer) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, wt) })
+	i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wt) })
 	// The Stop hook reports the step's failures.
-	if i < 0 || len(records[i].Next) > 0 || !e.stepDone(records[i], io.Discard) {
+	if i < 0 || len(records[i].Next()) > 0 || !e.stepDone(records[i], io.Discard) {
 		return false, nil
 	}
 	rec := records[i]
-	next := slices.Clone(e.runArgs)
-	// build approves the draft that the plan session shows now. build again
-	// would approve a draft that the session writes after this point, where
-	// continue builds only from a plan whose approval matches its draft.
-	if len(next) > 0 && next[0] == "build" {
-		next[0] = "continue"
-	}
+	next := rec.Step().NextCommand(e.runArgs)
 	recorded := false
-	if _, err := e.updateRecord(wt, func(r *sessionRecord) {
+	if _, err := e.updateRecord(wt, func(r *session.Session) {
 		// Another command may have recorded its own since the check.
-		if !e.samePath(r.Worktree, wt) || len(r.Next) > 0 {
+		if !e.samePath(r.Worktree, wt) {
 			return
 		}
-		r.Next, r.HandOff = next, false
-		recorded = true
+		recorded = r.RecordNext(next)
 	}); err != nil || !recorded {
 		return false, err
 	}
-	fmt.Fprintf(stdout, "the %s session for %s closes after this turn when it is ready, and then %s runs in its tab\n", rec.Mode, rec.label(), quoteWords(append([]string{"bot-sessions"}, next...)))
+	fmt.Fprintf(stdout, "the %s session for %s closes after this turn when it is ready, and then %s runs in its tab\n", rec.Mode, rec.Label(), quoteWords(append([]string{"bot-sessions"}, next...)))
 	return true, nil
 }

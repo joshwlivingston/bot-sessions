@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func setIssueStates(t *testing.T, e *env, states map[int]string) {
@@ -34,7 +35,7 @@ func runPruneCode(t *testing.T, e *env) (int, string, string) {
 // setWrapper makes pid the recorded wrapper of the session in worktree.
 func setWrapper(t *testing.T, e *env, worktree string, pid int, started time.Time) {
 	t.Helper()
-	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
 			if e.samePath(records[i].Worktree, worktree) {
 				records[i].WrapperPID, records[i].Started = pid, started
@@ -150,7 +151,7 @@ func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
 	if err := dead.Run(); err != nil {
 		t.Fatal(err)
 	}
-	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		records[0].WrapperPID, records[0].ClaudePID, records[0].Started = wrapper, dead.Process.Pid, time.Now()
 		return records, nil
 	})

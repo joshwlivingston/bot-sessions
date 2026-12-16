@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // fakeSubmit stands in for GitHub: it lists the branch's open pull
@@ -29,7 +30,7 @@ func submitRepo(t *testing.T) (*env, *fakeSubmit, string) {
 	fakeStatusTools(t, e)
 	setSessionsDir(t, e)
 	root := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
-	wt := sessionDir(root, 12)
+	wt := session.IssueDir(root, 12)
 	mustGit(t, root, "worktree", "add", "-q", "-b", "feat/x", wt)
 	writeFile(t, filepath.Join(wt, "a.txt"), "a\n")
 	commitAll(t, wt, "feat: add a")
@@ -80,7 +81,7 @@ func remoteHead(t *testing.T, root, branch string) string {
 func TestSubmit(t *testing.T) {
 	t.Parallel()
 	e, f, root := submitRepo(t)
-	wt := sessionDir(root, 12)
+	wt := session.IssueDir(root, 12)
 	writePRDraft(t, root, 12, "feat: add a\r\n\r\nAdds a.\r\n\r\nCloses #12.\r\n")
 
 	step := func(name, wantStdout string, wantCalls ...string) {
@@ -132,9 +133,9 @@ func TestSubmitAllPicksReviewSessionsWithDraft(t *testing.T) {
 	t.Parallel()
 	e, _, root := submitRepo(t)
 	for _, n := range []int{12, 14} {
-		addRecord(t, e, sessionRecord{Issue: n, Mode: "review", Worktree: sessionDir(root, n), Started: time.Now()})
+		addRecord(t, e, session.Session{Issue: n, Mode: "review", Worktree: session.IssueDir(root, n), Started: time.Now()})
 	}
-	addRecord(t, e, sessionRecord{Issue: 16, Mode: "build", Worktree: sessionDir(root, 16), Started: time.Now()})
+	addRecord(t, e, session.Session{Issue: 16, Mode: "build", Worktree: session.IssueDir(root, 16), Started: time.Now()})
 	writePRDraft(t, root, 12, "feat: add a\n\nCloses #12.\n")
 	writePRDraft(t, root, 16, "feat: add c\n\nCloses #16.\n")
 	cands, err := submitCandidates(e)

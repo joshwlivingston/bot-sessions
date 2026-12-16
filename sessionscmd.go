@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -54,7 +55,7 @@ func (e *env) showSessions(stdout, stderr io.Writer) error {
 	return nil
 }
 
-func (e *env) writeSessionsTable(w io.Writer, root string, records []sessionRecord, states map[int]string) {
+func (e *env) writeSessionsTable(w io.Writer, root string, records []session.Session, states map[int]string) {
 	if len(records) == 0 {
 		fmt.Fprintln(w, "no recorded sessions")
 		return
@@ -70,24 +71,24 @@ func (e *env) writeSessionsTable(w io.Writer, root string, records []sessionReco
 	for _, r := range records {
 		state := strings.ToLower(states[r.Issue])
 		switch {
-		case r.Mode == "draft":
+		case !r.HasIssue():
 			state = "-"
 		case state == "":
 			state = "unknown"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.label(), r.Mode, state, e.processState(r), displayPath(root, r.Worktree))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Label(), r.Mode, state, e.processState(r), displayPath(root, r.Worktree))
 	}
 	tw.Flush()
 	for _, r := range records {
-		if r.Error != "" && !r.closing() {
-			fmt.Fprintf(w, "%s %s: %s\n", r.label(), r.Mode, r.Error)
+		if r.Error != "" && !r.Closing() {
+			fmt.Fprintf(w, "%s %s: %s\n", r.Label(), r.Mode, r.Error)
 		}
 	}
 }
 
-func (e *env) processState(r sessionRecord) string {
+func (e *env) processState(r session.Session) string {
 	switch {
-	case r.closing():
+	case r.Closing():
 		return "closing"
 	case r.Error != "":
 		return "failed"

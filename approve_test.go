@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func runApproveCode(e *env, args ...string) (int, string, string) {
@@ -25,9 +27,9 @@ func approveRepo(t *testing.T, plans ...int) string {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
-	addRecord(t, e, sessionRecord{Issue: 12, Mode: "build", Worktree: worktreeOf(t, e, 12)})
+	addRecord(t, e, session.Session{Issue: 12, Mode: "build", Worktree: worktreeOf(t, e, 12)})
 	for _, n := range plans {
-		addRecord(t, e, sessionRecord{Issue: n, Mode: "plan", Worktree: worktreeOf(t, e, n)})
+		addRecord(t, e, session.Session{Issue: n, Mode: "plan", Worktree: worktreeOf(t, e, n)})
 	}
 	return dir
 }

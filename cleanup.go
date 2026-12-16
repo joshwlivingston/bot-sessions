@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // newConfirm asks questions on w and reads answers from r. Only y or yes
@@ -35,17 +36,17 @@ func newConfirm(r io.Reader, w io.Writer) func(string) bool {
 // It asks before removing a worktree that holds uncommitted or unpushed
 // work. It returns false when the worktree stays. It leaves alone a session
 // that another running process is closing.
-func (e *env) closeSession(root string, rec sessionRecord, kill, issue bool, confirm func(string) bool, stdout io.Writer) (bool, error) {
+func (e *env) closeSession(root string, rec session.Session, kill, issue bool, confirm func(string) bool, stdout io.Writer) (bool, error) {
 	issue = kill && issue
 	found, claimed := false, false
-	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
 			r := &records[i]
 			if !e.samePath(r.Worktree, rec.Worktree) {
 				continue
 			}
 			found = true
-			if !r.closing() {
+			if !r.Closing() {
 				r.ClosingPID, r.ClosingStarted = os.Getpid(), e.now()
 				rec = *r
 				claimed = true
@@ -165,12 +166,12 @@ func (e *env) closeSession(root string, rec sessionRecord, kill, issue bool, con
 // handOver ends a running session and keeps its worktree, so another
 // session can open there. The claim makes the session's wrapper leave the
 // worktree alone when Claude Code exits.
-func (e *env) handOver(rec sessionRecord) error {
+func (e *env) handOver(rec session.Session) error {
 	claimed := false
-	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
 			r := &records[i]
-			if e.samePath(r.Worktree, rec.Worktree) && !r.closing() {
+			if e.samePath(r.Worktree, rec.Worktree) && !r.Closing() {
 				r.ClosingPID, r.ClosingStarted = os.Getpid(), e.now()
 				rec = *r
 				claimed = true
@@ -214,7 +215,7 @@ func waitEnded(r runner.Runner, pid int, started time.Time, wait time.Duration) 
 // Git status in that folder reports the main checkout, so nothing is asked.
 // It ends other sessions for the record's issue only with issue, which
 // closeSession sets only with kill.
-func (e *env) removeLeftover(root string, rec sessionRecord, kill, issue bool, stdout io.Writer) (bool, error) {
+func (e *env) removeLeftover(root string, rec session.Session, kill, issue bool, stdout io.Writer) (bool, error) {
 	// Git deletes a worktree's .git file before its folder. A folder that
 	// still has one may be a live worktree that git lists by another path
 	// form, such as a short name or a resolved link.
@@ -270,30 +271,25 @@ type process struct {
 	host    string
 	started time.Time
 	idle    bool
-	session sessionProcess
+	// session is read from its wrapper's command line, and its WrapperPID
+	// is the wrapper's PID. It stays nil when the process belongs to no
+	// session.
+	session *session.Session
 }
 
-// sessionProcess is the bot-sessions session that a process belongs to,
-// read from its wrapper's command line. wrapper is the wrapper's PID, and
-// stays 0 when the process belongs to no session.
-type sessionProcess struct {
-	issue   int
-	mode    string
-	wrapper int
-}
-
-// describe names the session, such as the plan session for #422.
-func (s sessionProcess) describe() string {
-	if s.mode == "draft" {
-		return "a draft session"
+// sessionIssue is the issue of the session that p belongs to, or 0 when p
+// belongs to no session or to one without an issue.
+func (p process) sessionIssue() int {
+	if p.session == nil || !p.session.HasIssue() {
+		return 0
 	}
-	return fmt.Sprintf("the %s session for #%d", s.mode, s.issue)
+	return p.session.Issue
 }
 
 // blocking lists the processes that keep rec's worktree from being removed.
 // Closing the session ends the idle shells, so they leave them out. With
 // issue, closing the session also ends the other sessions for its issue.
-func (e *env) blocking(rec sessionRecord, issue bool) []process {
+func (e *env) blocking(rec session.Session, issue bool) []process {
 	return slices.DeleteFunc(e.otherProcesses(rec), func(p process) bool {
 		return p.idle || issue && sameIssue(rec, p)
 	})
@@ -302,28 +298,28 @@ func (e *env) blocking(rec sessionRecord, issue bool) []process {
 // sameIssue reports whether p belongs to a session for rec's issue other
 // than rec's own. The error that such a session causes names bot-sessions
 // end with rec's issue, so end stops it with rec's session.
-func sameIssue(rec sessionRecord, p process) bool {
-	return rec.Issue > 0 && p.session.wrapper != 0 && p.session.mode != "draft" && p.session.issue == rec.Issue
+func sameIssue(rec session.Session, p process) bool {
+	return rec.Issue > 0 && p.sessionIssue() == rec.Issue
 }
 
 // issueSessions lists the processes in rec's worktree that belong to
 // another session for rec's issue.
-func (e *env) issueSessions(rec sessionRecord) []process {
+func (e *env) issueSessions(rec session.Session) []process {
 	return slices.DeleteFunc(e.otherProcesses(rec), func(p process) bool { return !sameIssue(rec, p) })
 }
 
 // endIssueSessions ends each other session for rec's issue that works in
 // rec's worktree, as endSession ends a recorded one.
-func (e *env) endIssueSessions(rec sessionRecord) error {
+func (e *env) endIssueSessions(rec session.Session) error {
 	ended := map[int]bool{}
 	var errs []error
 	for _, p := range e.issueSessions(rec) {
-		if ended[p.session.wrapper] {
+		if ended[p.session.WrapperPID] {
 			continue
 		}
-		ended[p.session.wrapper] = true
-		s := sessionRecord{WrapperPID: p.session.wrapper, Started: e.now()}
-		if p.pid != p.session.wrapper {
+		ended[p.session.WrapperPID] = true
+		s := session.Session{WrapperPID: p.session.WrapperPID, Started: e.now()}
+		if p.pid != p.session.WrapperPID {
 			s.ClaudePID = p.pid
 		}
 		errs = append(errs, e.endSession(s))
@@ -343,8 +339,8 @@ func describeProcesses(others []process) string {
 	names := make([]string, len(others))
 	for i, p := range others {
 		names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
-		if p.session.wrapper != 0 {
-			names[i] += ", " + p.session.describe()
+		if p.session != nil {
+			names[i] += ", " + p.session.Describe()
 			continue
 		}
 		if p.host != "" {
@@ -361,7 +357,7 @@ func describeProcesses(others []process) string {
 // others, the programs that work in its worktree, when there are any. On
 // Windows, git worktree remove deletes the files of a worktree that another
 // program works in, and then fails to delete the folder.
-func (e *env) checkUnused(root string, rec sessionRecord, others []process) error {
+func (e *env) checkUnused(root string, rec session.Session, others []process) error {
 	if len(others) == 0 {
 		return nil
 	}
@@ -385,7 +381,7 @@ func stopHint(root string, others []process) string {
 	if len(issues) > 1 {
 		hint += "s"
 	}
-	if slices.ContainsFunc(others, func(p process) bool { return p.session.wrapper == 0 || p.session.mode == "draft" }) {
+	if slices.ContainsFunc(others, func(p process) bool { return p.sessionIssue() == 0 }) {
 		hint = "close the other programs, and " + hint
 	}
 	return hint
@@ -396,8 +392,8 @@ func stopHint(root string, others []process) string {
 func sessionIssues(others []process) []int {
 	var issues []int
 	for _, p := range others {
-		if p.session.wrapper != 0 && p.session.mode != "draft" && !slices.Contains(issues, p.session.issue) {
-			issues = append(issues, p.session.issue)
+		if n := p.sessionIssue(); n != 0 && !slices.Contains(issues, n) {
+			issues = append(issues, n)
 		}
 	}
 	return issues
@@ -413,7 +409,7 @@ func (e *env) worktreeRegistered(root, dir string) (bool, error) {
 }
 
 func (e *env) dropRecord(worktree string) error {
-	return e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		kept := records[:0]
 		for _, r := range records {
 			if !e.samePath(r.Worktree, worktree) {
@@ -429,7 +425,7 @@ func (e *env) dropRecord(worktree string) error {
 // Windows only Claude Code's tree is ended: the wrapper then sees the claim
 // and exits with status 0. tmux closes a window however its program ends, so
 // elsewhere the wrapper's process group is ended.
-func (e *env) endSession(rec sessionRecord) error {
+func (e *env) endSession(rec session.Session) error {
 	r := e.newRunner(e)
 	if e.goos == "windows" && rec.ClaudePID > 0 {
 		if err := r.End(rec.ClaudePID, rec.Started); err != nil {
@@ -458,12 +454,12 @@ const startGrace = 2 * time.Minute
 // sessionRunning reports whether the session's wrapper runs, or may still
 // be starting. A session whose wrapper took its next command has ended, and
 // a session that failed to start never runs.
-func (e *env) sessionRunning(r sessionRecord) bool {
+func (e *env) sessionRunning(r session.Session) bool {
 	if r.Error != "" {
 		return false
 	}
 	if r.WrapperPID == 0 {
-		return !r.HandOff && time.Since(r.Started) < startGrace
+		return !r.HandedOff() && time.Since(r.Started) < startGrace
 	}
 	return e.newRunner(e).Running(r.WrapperPID, r.Started)
 }
@@ -471,7 +467,7 @@ func (e *env) sessionRunning(r sessionRecord) bool {
 // checkStarted refuses a session that is still starting. handOver can't end
 // a wrapper that hasn't recorded its process yet, and the old session would
 // run next to the new one.
-func (e *env) checkStarted(r sessionRecord) error {
+func (e *env) checkStarted(r session.Session) error {
 	if r.WrapperPID == 0 && e.sessionRunning(r) {
 		return fmt.Errorf("#%d's session in %s is still starting; run the command again after its tab opens", r.Issue, r.Worktree)
 	}
@@ -480,7 +476,7 @@ func (e *env) checkStarted(r sessionRecord) error {
 
 // release gives up the claim on a session that stays.
 func (e *env) release(worktree string) error {
-	return e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
 			if e.samePath(records[i].Worktree, worktree) {
 				records[i].ClosingPID, records[i].ClosingStarted = 0, time.Time{}
