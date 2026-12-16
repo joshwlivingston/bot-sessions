@@ -114,6 +114,13 @@ func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Wri
 		return 1
 	}
 	opts.filter.numbers, opts.filter.ranges = sel.issues, sel.ranges
+	// A closed issue that a pull request or a range named leaves the view
+	// quietly, as a closed issue inside an issue range does.
+	for _, n := range sel.named {
+		if slices.Contains(sel.issues, n) {
+			opts.filter.typed = append(opts.filter.typed, n)
+		}
+	}
 	if opts.watch {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
@@ -124,7 +131,7 @@ func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Wri
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
 	}
-	if !reportMissing(stderr, items, opts.filter.numbers) {
+	if !reportMissing(stderr, items, opts.filter.typed) {
 		return 2
 	}
 	if opts.md {
@@ -412,7 +419,7 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 	}
 	// Later refreshes skip the check, because a named issue that closes
 	// during the watch only leaves the view.
-	if !reportMissing(stderr, items, f.numbers) {
+	if !reportMissing(stderr, items, f.typed) {
 		return 2
 	}
 	// The interval runs from the start of each refresh, because a fetch
@@ -758,6 +765,8 @@ type statusFilter struct {
 	numbers   []int
 	// ranges list the open issues inside them, next to numbers.
 	ranges []issuerange.Range
+	// typed holds the numbers typed as issues. Each one must be open.
+	typed  []int
 	expand bool
 	chain  bool
 	around bool

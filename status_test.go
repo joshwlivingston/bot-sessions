@@ -1181,6 +1181,36 @@ func TestStatusRange(t *testing.T) {
 	}
 }
 
+func TestStatusPullRequests(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		code   int
+		stdout string
+		stderr string
+	}{
+		{name: "open issue", args: []string{"30"}, stdout: "PR #30 closes #3\nReady now\n  #3  unplanned  Issue 3\n"},
+		{name: "closed issue", args: []string{"31", "1"}, stdout: "PR #31 closes #2\nReady now\n  #1  unplanned  Issue 1\n"},
+		{name: "no issue", args: []string{"32"}, code: 1, stdout: "PR #32 closes no issue in this repository\n", stderr: "bot-sessions status: found no issue to list\n"},
+		{name: "pull request range", args: []string{"--prs-only", "30:40"}, stdout: "PR #30 closes #3\nPR #31 closes #2\nPR #32 closes no issue in this repository\nReady now\n  #3  unplanned  Issue 3\n"},
+		{name: "typed closed issue", args: []string{"2"}, code: 2, stderr: "bot-sessions status: #2 is not an open issue in this repository\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := testEnv(t, newRepo(t))
+			setRepo(t, e, []gh.Issue{issue(1), issue(3)}, nil)
+			setPRs(t, e, map[int][]int{30: {3}, 31: {2}, 32: {}}, nil)
+			e.rangePRs = func(_ *env, first, last int) ([]int, error) { return []int{30, 31, 32}, nil }
+			var stdout, stderr bytes.Buffer
+			code := e.run(append([]string{"status"}, tc.args...), &stdout, &stderr)
+			if code != tc.code || stdout.String() != tc.stdout || stderr.String() != tc.stderr {
+				t.Errorf("status %q: exit code = %d, stdout = %q, stderr = %q; want %d, %q and %q", tc.args, code, stdout.String(), stderr.String(), tc.code, tc.stdout, tc.stderr)
+			}
+		})
+	}
+}
+
 func TestStatusAll(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
