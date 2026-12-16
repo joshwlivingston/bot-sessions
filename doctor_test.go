@@ -124,7 +124,7 @@ func TestDoctorToken(t *testing.T) {
 		remotes []string
 	}{
 		{"doctor-token-set", []string{"origin", "https://github.com/o/r.git"}},
-		{"doctor-token-ssh", []string{"origin", "git@github.com:me/r.git", "upstream", "https://github.com/o/r.git", "fork", "ssh://git@ghe.example.com/me/r.git"}},
+		{"doctor-token-ssh", []string{"origin", "git@github.com:me/r.git", "upstream", "ssh://git@ghe.example.com/o/r.git", "fork", "ssh://git@github.com/me/r.git"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(gh.TokenEnv, "bot")

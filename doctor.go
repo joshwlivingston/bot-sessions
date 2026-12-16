@@ -88,8 +88,9 @@ func failed(name, text string, p problem) doctorCheck {
 }
 
 // tokenCheck reports whether gh.TokenEnv is set. bot-sessions passes the
-// token to git only over HTTPS, so it warns when the variable is set and the
-// upstream, origin or fork remote uses SSH, which signs in with an SSH key.
+// token to git only for github.com over HTTPS, so it warns when the variable
+// is set and the upstream, origin or fork remote reaches github.com over SSH,
+// which signs in with an SSH key.
 func (e *env) tokenCheck() doctorCheck {
 	const name = "token"
 	if os.Getenv(gh.TokenEnv) == "" {
@@ -102,11 +103,11 @@ func (e *env) tokenCheck() doctorCheck {
 	var ssh []string
 	for _, remote := range []string{"upstream", "origin", "fork"} {
 		host, nwo, isSSH, err := e.git.ReadRemote(e.dir, remote)
-		if err != nil || !isSSH {
+		if err != nil || !isSSH || host != "github.com" {
 			continue
 		}
 		ssh = append(ssh, remote)
-		c.fixes = append(c.fixes, "git remote set-url "+remote+" https://"+host+"/"+nwo+".git")
+		c.fixes = append(c.fixes, "git remote set-url "+remote+" https://github.com/"+nwo+".git")
 	}
 	if len(ssh) > 0 {
 		c.mark = markWarn

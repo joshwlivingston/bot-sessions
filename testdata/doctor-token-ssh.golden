@@ -5,5 +5,5 @@ ok   claude: 2.1.332 (Claude Code)
 ok   tmux: tmux 3.4
 warn token: BOT_SESSIONS_GH_TOKEN is set, but git signs in to the origin and fork remotes with an SSH key instead of the token
      -> git remote set-url origin https://github.com/me/r.git
-     -> git remote set-url fork https://ghe.example.com/me/r.git
+     -> git remote set-url fork https://github.com/me/r.git
 ok   opt-in: .claude/settings.json in <repo> is current
