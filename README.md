@@ -26,7 +26,12 @@ flowchart TD
     review["Review"] == "submit N" ==> pr([PR])
     pr == "merge N" ==> main
     workflow -. "draft" .-> draft
-    workflow -. "restart N" .-> workflow
+    plan -. "restart N" .-> plan
+    build -. "restart N" .-> build
+    build -. "restart N -m plan" .-> plan
+    review -. "restart N" .-> review
+    review -. "restart N -m build" .-> build
+    review -. "restart N -m plan" .-> plan
     main([main]) -. "test --draft" .-> draft
 ```
 
