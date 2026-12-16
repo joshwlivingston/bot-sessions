@@ -534,7 +534,7 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 	}
 	failed := map[int]bool{}
 	for _, r := range records {
-		if r.known() && r.Mode != "draft" && r.Error != "" {
+		if r.Known() && r.HasIssue() && r.Error != "" {
 			failed[r.Issue] = true
 		}
 	}

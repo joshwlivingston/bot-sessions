@@ -13,6 +13,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -96,11 +97,6 @@ func (e *env) runDraft(file string, args []string, stdout, stderr io.Writer) int
 	return 0
 }
 
-// draftPrompt is a draft session's first prompt.
-func draftPrompt(message string) string {
-	return "draft an issue\n\nMessage:\n\n" + message
-}
-
 // draftsFolder holds the prompt files, in the Git common directory's
 // bot-sessions folder. The session wrapper deletes each one after Claude
 // Code starts.
@@ -112,7 +108,7 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := e.ensureIgnored(root, worktreesFolder, stdout); err != nil {
+	if err := e.ensureIgnored(root, session.WorktreesFolder, stdout); err != nil {
 		return err
 	}
 	self, err := e.selfPath()
@@ -135,18 +131,12 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err := os.MkdirAll(prompts, 0o755); err != nil {
 		return err
 	}
-	n, err := e.reserveDraft(root, prompts, records, draftPrompt(message))
+	n, err := e.reserveDraft(root, prompts, records, session.Draft{}.MessagePrompt(message))
 	if err != nil {
 		return err
 	}
-	name := "draft-" + strconv.Itoa(n)
-	s := session{
-		mode:       "draft",
-		name:       fmt.Sprintf("%s/%s (draft)", filepath.Base(root), name),
-		dir:        filepath.Join(root, filepath.FromSlash(worktreesFolder), name),
-		promptFile: filepath.Join(prompts, name+".md"),
-	}
-	return e.launch(root, self, base, []session{s}, stdout)
+	s := opening{Session: session.New(root, n, "draft"), promptFile: filepath.Join(prompts, "draft-"+strconv.Itoa(n)+".md")}
+	return e.launch(root, self, base, []opening{s}, stdout)
 }
 
 // reserveDraft writes prompt to the lowest free draft-n's prompt file in
@@ -154,11 +144,11 @@ func (e *env) draft(message string, stdout io.Writer) error {
 // folder and prompt file are missing and it lacks a record. The file is
 // created only when missing, so two drafts at once get different numbers,
 // and a prompt kept from a failed start stays as it is.
-func (e *env) reserveDraft(root, prompts string, records []sessionRecord, prompt string) (int, error) {
+func (e *env) reserveDraft(root, prompts string, records []session.Session, prompt string) (int, error) {
 	for n := 1; ; n++ {
 		name := "draft-" + strconv.Itoa(n)
-		dir := filepath.Join(root, filepath.FromSlash(worktreesFolder), name)
-		if slices.ContainsFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, dir) }) {
+		dir := session.DraftDir(root, n)
+		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, dir) }) {
 			continue
 		}
 		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
@@ -268,7 +258,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	}
 	created := issueflags.Target{Number: number}
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
-	if os.Getenv(modeEnv) == "draft" {
+	if st, ok := session.Lookup(os.Getenv(modeEnv)); ok && st.FilesIssues() {
 		here, err := e.filedHere(url)
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions issue create: warning: checking #%s's repository for bot-sessions continue: %v\n", number, err)
@@ -304,11 +294,9 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 // issue already exists.
 func (e *env) markFiled(stderr io.Writer, number string, here bool) {
 	dir := e.callerDir
-	found, err := e.updateRecord(dir, func(r *sessionRecord) {
-		r.Filed = true
-		if n, err := strconv.Atoi(number); err == nil && here {
-			r.FiledIssues = append(r.FiledIssues, n)
-		}
+	found, err := e.updateRecord(dir, func(r *session.Session) {
+		n, _ := strconv.Atoi(number)
+		session.Draft{Session: r}.MarkFiled(n, here)
 	})
 	if err == nil && !found {
 		err = fmt.Errorf("no draft session's worktree holds %s", dir)

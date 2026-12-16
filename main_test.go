@@ -13,6 +13,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -499,7 +500,7 @@ func TestDashCBuildSkipsPlanSessionElsewhere(t *testing.T) {
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	elsewhere := t.TempDir()
-	addRecord(t, e, sessionRecord{Issue: 12, Mode: "plan", Worktree: elsewhere})
+	addRecord(t, e, session.Session{Issue: 12, Mode: "plan", Worktree: elsewhere})
 	code, stdout, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "build", "--all")
 	want := "; end it, then run bot-sessions -C " + shellQuote(dir) + " continue 12\n"
 	if code != 0 || !strings.Contains(stdout, want) {

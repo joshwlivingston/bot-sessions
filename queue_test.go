@@ -14,6 +14,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func runQueueCode(e *env, args ...string) (int, string, string) {
@@ -218,7 +219,7 @@ func TestQueueAll(t *testing.T) {
 			t.Parallel()
 			e := newQueueEnv(t)
 			// #52 has a recorded session, and continue --all doesn't skip it.
-			addRecord(t, e, sessionRecord{Issue: 52, Mode: "plan", Worktree: filepath.Join(e.dir, "wt-52")})
+			addRecord(t, e, session.Session{Issue: 52, Mode: "plan", Worktree: filepath.Join(e.dir, "wt-52")})
 			setStdin(e, tt.input)
 			code, stdout, stderr := runQueueCode(e, tt.args...)
 			want := tt.want

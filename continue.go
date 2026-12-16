@@ -13,6 +13,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -124,10 +125,10 @@ type stageFacts struct {
 	// branch review that is done and closed.
 	reviewPassed bool
 	// records are the issue's recorded sessions of a known mode.
-	records []sessionRecord
+	records []session.Session
 	// handOffs are the recorded sessions whose hand-off command names the
 	// issue, and the issue's own sessions with a hand-off command.
-	handOffs []sessionRecord
+	handOffs []session.Session
 	// planReady is whether the plan session's plan is approved or saved,
 	// and planStale whether that happened before the issue last changed.
 	planReady, planStale bool
@@ -141,17 +142,17 @@ type stageFacts struct {
 func (e *env) nextStep(n int, f stageFacts) step {
 	num := strconv.Itoa(n)
 	hasMode := func(mode string, ready bool) bool {
-		return slices.ContainsFunc(f.records, func(r sessionRecord) bool { return r.Mode == mode && (r.Ready || !ready) })
+		return slices.ContainsFunc(f.records, func(r session.Session) bool { return r.Mode == mode && (r.Ready() || !ready) })
 	}
 	for _, r := range f.handOffs {
 		// The process that closes the session runs or drops the command.
-		if r.closing() {
+		if r.Closing() {
 			continue
 		}
 		if !e.sessionRunning(r) {
-			return step{args: slices.Clone(r.Next), handOff: r.Worktree}
+			return step{args: r.Next(), handOff: r.Worktree}
 		}
-		return step{note: fmt.Sprintf("%s's %s session hands off to %s after its turn", r.label(), r.Mode, quoteWords(append([]string{"bot-sessions"}, r.Next...)))}
+		return step{note: fmt.Sprintf("%s's %s session hands off to %s after its turn", r.Label(), r.Mode, quoteWords(append([]string{"bot-sessions"}, r.Next()...)))}
 	}
 	switch {
 	case !f.open && len(f.records) > 0:
@@ -184,14 +185,15 @@ func waiting(f stageFacts) bool {
 
 // draftIssues returns the issues that draft session r filed, or the note
 // that says why continue can't plan them yet.
-func (e *env) draftIssues(r sessionRecord) (filed []int, note string) {
+func (e *env) draftIssues(r session.Session) (filed []int, note string) {
+	filed = session.Draft{Session: &r}.FiledIssues()
 	switch {
-	case !r.Ready:
-		return nil, fmt.Sprintf("%s's draft session is still in progress", r.label())
-	case len(r.FiledIssues) == 0:
-		return nil, fmt.Sprintf("%s is ready, but its record names no filed issue; run %s for each issue that it filed", r.label(), e.selfCommand("continue", "N"))
+	case !r.Ready():
+		return nil, fmt.Sprintf("%s's draft session is still in progress", r.Label())
+	case len(filed) == 0:
+		return nil, fmt.Sprintf("%s is ready, but its record names no filed issue; run %s for each issue that it filed", r.Label(), e.selfCommand("continue", "N"))
 	}
-	return r.FiledIssues, ""
+	return filed, ""
 }
 
 // modeStep is the step that runs stage mode's command for issue n. An issue
@@ -227,7 +229,7 @@ func (e *env) continueAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 	}
 	// A draft session's open issues are among the open issues.
 	for _, r := range records {
-		if _, note := e.draftIssues(r); r.Mode == "draft" && r.Ready && note != "" {
+		if _, note := e.draftIssues(r); !r.HasIssue() && r.Ready() && note != "" {
 			steps = append(steps, step{note: note})
 		}
 	}
@@ -259,7 +261,7 @@ func (e *env) continueAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 
 // nextSteps finds the next step for every open issue and every issue with a
 // recorded session, and returns each step with its issue.
-func (e *env) nextSteps(root string, records []sessionRecord) (steps []step, issues []int, err error) {
+func (e *env) nextSteps(root string, records []session.Session) (steps []step, issues []int, err error) {
 	work, err := e.loadRepo(e, context.Background(), root, e.upstreamRemote(root))
 	if err != nil {
 		return nil, nil, err
@@ -269,7 +271,7 @@ func (e *env) nextSteps(root string, records []sessionRecord) (steps []step, iss
 		numbers = append(numbers, is.Number)
 	}
 	for _, r := range records {
-		if r.known() && r.Mode != "draft" {
+		if r.Known() && r.HasIssue() {
 			numbers = append(numbers, r.Issue)
 		}
 	}
@@ -348,7 +350,7 @@ func (e *env) continueSteps(numbers []int, labels []string, mode string, stderr 
 	// A draft session's issues go through the rules as named numbers.
 	var notes []step
 	for _, l := range labels {
-		i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Mode == "draft" && r.label() == l })
+		i := slices.IndexFunc(records, func(r session.Session) bool { return !r.HasIssue() && r.Label() == l })
 		if i < 0 {
 			fail("%s has no recorded draft session", l)
 			continue
@@ -409,7 +411,7 @@ func newStep(s step, handOffs *[]string) (step, bool) {
 // issues, or is nil to load them. missing lists the numbers that aren't
 // issues in repo, the upstream repository as OWNER/NAME, and facts leaves
 // them out.
-func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord, work *gh.Repo) (facts map[int]stageFacts, missing []int, repo string, err error) {
+func (e *env) loadStageFacts(root string, numbers []int, records []session.Session, work *gh.Repo) (facts map[int]stageFacts, missing []int, repo string, err error) {
 	remote := e.upstreamRemote(root)
 	host, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
@@ -451,10 +453,10 @@ func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord
 		t := targets[n]
 		f := stageFacts{open: t.State == "OPEN", openPRs: t.OpenPRs}
 		for _, r := range records {
-			if r.Issue == n && r.known() && r.Mode != "draft" {
+			if r.Issue == n && r.Known() && r.HasIssue() {
 				f.records = append(f.records, r)
 			}
-			if len(r.Next) > 0 && r.known() && (r.Issue == n && r.Mode != "draft" || slices.Contains(r.Next[1:], strconv.Itoa(n))) {
+			if next := r.Next(); len(next) > 0 && r.Known() && (r.Issue == n && r.HasIssue() || slices.Contains(next[1:], strconv.Itoa(n))) {
 				f.handOffs = append(f.handOffs, r)
 			}
 		}
@@ -465,7 +467,7 @@ func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord
 		if f.open && len(f.openPRs) == 1 {
 			f.reviewPassed = e.branchReviewPassed(e, root, remote, f.openPRs[0])
 		}
-		if i := slices.IndexFunc(f.records, func(r sessionRecord) bool { return r.Mode == "plan" }); f.open && i >= 0 {
+		if i := slices.IndexFunc(f.records, func(r session.Session) bool { return r.Mode == "plan" }); f.open && i >= 0 {
 			var changed time.Time
 			if it != nil {
 				changed = it.Changed()

@@ -7,6 +7,7 @@ import (
 	"io"
 	"path/filepath"
 
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -64,7 +65,7 @@ func (e *env) prune(stdout io.Writer) error {
 			continue
 		}
 		pruned = true
-		fmt.Fprintf(stdout, "closing the %s session for %s: %s\n", r.Mode, r.label(), reason)
+		fmt.Fprintf(stdout, "closing the %s session for %s: %s\n", r.Mode, r.Label(), reason)
 		if _, err := e.closeSession(root, r, true, false, confirm, stdout); err != nil {
 			errs = append(errs, err)
 		}
@@ -77,7 +78,7 @@ func (e *env) prune(stdout io.Writer) error {
 
 // issueStates returns OPEN or CLOSED for each recorded issue that GitHub
 // knows, from one query.
-func (e *env) issueStates(root string, records []sessionRecord) (map[int]string, error) {
+func (e *env) issueStates(root string, records []session.Session) (map[int]string, error) {
 	var numbers []int
 	seen := map[int]bool{}
 	for _, r := range records {

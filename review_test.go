@@ -13,6 +13,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // fakeReview fakes continue's tools and GitHub. openPRs lists, by issue, the
@@ -121,7 +122,7 @@ func TestReviewHandsOverBuildSession(t *testing.T) {
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
 	wrapper, _ := startHelper(t, "sleep")
 	claude, _ := startHelper(t, "sleep")
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
 	code, stdout, stderr := runReviewCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -145,7 +146,7 @@ func TestReviewHandsOffInsideBuildSession(t *testing.T) {
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
 	wrapper, _ := startHelper(t, "sleep")
 	claude, _ := startHelper(t, "sleep")
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
 	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runReviewCode(e, "14")
@@ -162,14 +163,14 @@ func TestReviewHandsOffInsideBuildSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || records[0].Mode != "build" || !slices.Equal(records[0].Next, []string{"review", "14"}) {
+	if len(records) != 1 || records[0].Mode != "build" || !slices.Equal(records[0].Next(), []string{"review", "14"}) {
 		t.Fatalf("records = %+v, want the build session with review 14 as its next command", records)
 	}
 
 	// The wrapper runs the next command after the turn ends, outside the
 	// session.
 	os.Unsetenv(worktreeEnv)
-	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
 		t.Fatal(err)
 	}
 	next, err := e.takeNext(wt)
@@ -190,7 +191,7 @@ func TestReviewHandOffKeepsClaudeArgs(t *testing.T) {
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
 	wrapper, _ := startHelper(t, "sleep")
 	claude, _ := startHelper(t, "sleep")
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
 	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runReviewCode(e, "14", "--claude-args", "--model opus")
@@ -201,12 +202,12 @@ func TestReviewHandOffKeepsClaudeArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"review", "14", "--claude-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next, want) {
+	if want := []string{"review", "14", "--claude-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next(), want) {
 		t.Fatalf("records = %+v, want the build session with next command %q", records, want)
 	}
 
 	os.Unsetenv(worktreeEnv)
-	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
 		t.Fatal(err)
 	}
 	next, err := e.takeNext(wt)
@@ -228,7 +229,7 @@ func TestReviewInsideUnreadyBuildSessionRefuses(t *testing.T) {
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
 	wrapper, _ := startHelper(t, "sleep")
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, Worktree: wt, Started: time.Now()})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper, Worktree: wt, Started: time.Now()})
 	t.Setenv(worktreeEnv, wt)
 	e.moveTo(wt)
 	code, stdout, stderr := runReviewCode(e, "14")
@@ -245,7 +246,7 @@ func TestReviewInsideUnreadyBuildSessionRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || len(records[0].Next) != 0 {
+	if len(records) != 1 || len(records[0].Next()) != 0 {
 		t.Errorf("records = %+v, want the build session without a next command", records)
 	}
 }
@@ -353,7 +354,7 @@ func TestCheckOutsideSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.moveTo(repo)
-	r := sessionRecord{Issue: 14, Mode: "build", Worktree: wt}
+	r := session.Session{Issue: 14, Mode: "build", Worktree: wt}
 	const tail = " outside " + "WT" + ", because reviewing #14 ends the build session there"
 	for _, tc := range []struct {
 		name, caller string
@@ -439,7 +440,7 @@ func TestReviewRefuses(t *testing.T) {
 			prepare: func(t *testing.T, e *env, dir string) {
 				wt := branchWorktree(t, e, dir, 14, "feat/x")
 				wrapper, _ := startHelper(t, "sleep")
-				addRecord(t, e, sessionRecord{Issue: 14, Mode: "review", WrapperPID: wrapper, Worktree: wt, Started: time.Now()})
+				addRecord(t, e, session.Session{Issue: 14, Mode: "review", WrapperPID: wrapper, Worktree: wt, Started: time.Now()})
 			},
 			want: "bot-sessions review: #14 has a running review session in " + "WT" + "; end it first\n",
 		},
@@ -447,7 +448,7 @@ func TestReviewRefuses(t *testing.T) {
 			name: "starting build session",
 			prepare: func(t *testing.T, e *env, dir string) {
 				wt := branchWorktree(t, e, dir, 14, "feat/x")
-				addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now()})
+				addRecord(t, e, session.Session{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now()})
 			},
 			want: "bot-sessions review: #14's session in " + "WT" + " is still starting; run the command again after its tab opens\n",
 		},
@@ -481,7 +482,7 @@ func TestReviewReplacesFailedSession(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "review", Worktree: wt, Started: time.Now(), Error: "its tab opened, but the session didn't start within 30s"})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: wt, Started: time.Now(), Error: "its tab opened, but the session didn't start within 30s"})
 	code, stdout, stderr := runReviewCode(e, "14")
 	if want := "started " + filepath.Base(dir) + "/14 (review): review 14\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
@@ -522,8 +523,8 @@ func TestReviewAll(t *testing.T) {
 	argvs := fakeReview(t, e, nil, nil, nil)
 	ready := branchWorktree(t, e, dir, 14, "feat/x")
 	busy := branchWorktree(t, e, dir, 16, "feat/y")
-	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: ready, Ready: true})
-	addRecord(t, e, sessionRecord{Issue: 16, Mode: "build", Worktree: busy})
+	addRecord(t, e, withState(session.Session{Issue: 14, Mode: "build", Worktree: ready}, recordState{ready: true}))
+	addRecord(t, e, session.Session{Issue: 16, Mode: "build", Worktree: busy})
 	code, stdout, stderr := runReviewCode(e, "--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -563,7 +564,7 @@ func TestReviewInsideBuildSessionGoesLast(t *testing.T) {
 			}
 			wrapper, _ := startHelper(t, "sleep")
 			claude, _ := startHelper(t, "sleep")
-			addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+			addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
 			readyReviews(t, e, wt)
 			t.Setenv(worktreeEnv, wt)
 			code, stdout, stderr := runReviewCode(e, "14", "16")
@@ -579,8 +580,8 @@ func TestReviewInsideBuildSessionGoesLast(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == 14 && r.Mode == "build" })
-			if i < 0 || !slices.Equal(records[i].Next, tc.wantNext) {
+			i := slices.IndexFunc(records, func(r session.Session) bool { return r.Issue == 14 && r.Mode == "build" })
+			if i < 0 || !slices.Equal(records[i].Next(), tc.wantNext) {
 				t.Errorf("records = %+v, want #14's build session with next command %q", records, tc.wantNext)
 			}
 			if !runner.Alive(wrapper, time.Time{}) {

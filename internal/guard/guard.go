@@ -26,17 +26,12 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/pflag"
 )
 
 // goos is runtime.GOOS. Tests replace it to act as Windows.
 var goos = runtime.GOOS
-
-// ModeEnv names the environment variable that holds the session's mode:
-// plan, build, review or draft. The session wrapper sets it on Claude Code, and
-// hooks inherit Claude Code's environment, which the agent's shell can't
-// change.
-const ModeEnv = "BOT_SESSIONS_MODE"
 
 // denyCreate is guard's message when a session other than a draft session
 // tries to file an issue.
@@ -66,7 +61,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		psExe = toolPowerShell()
 	}
 	reason, drafts, creates := guardReason(in.Command, psExe, in.Cwd)
-	if creates && os.Getenv(ModeEnv) != "draft" {
+	if st, ok := session.Lookup(os.Getenv(session.ModeEnv)); creates && !(ok && st.FilesIssues()) {
 		return guardDeny(in, denyCreate, stdout, stderr)
 	}
 	if reason == "" {
@@ -2341,15 +2336,10 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 // A session that runs one acts for the maintainer, so guard asks first.
 var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "submit"}
 
-// handOffCommands are the sessionCommands that a ready session hands its
-// tab to. bot-sessions records the command, and the session's tab runs it
-// after a turn that ends with the session ready.
-var handOffCommands = []string{"build", "continue", "end", "plan", "restart", "review"}
-
 // addHandOff says when a session that runs bot-sessions sub hands its tab
 // to the command. Outside a session, the command runs at once.
 func addHandOff(p *promptLines, sub string) {
-	if os.Getenv(ModeEnv) != "" && slices.Contains(handOffCommands, sub) {
+	if os.Getenv(session.ModeEnv) != "" && slices.Contains(session.HandOffCommands, sub) {
 		p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
 	}
 }
@@ -2607,8 +2597,9 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	} else {
 		p.add("Mode", *mode)
 	}
+	st, _ := session.Lookup(*mode)
 	switch {
-	case *fresh && *mode == "plan":
+	case *fresh && st != nil && st.StartsOver():
 		p.add("Fresh", "yes: each worktree is recreated from the default branch, and its branch checkout, uncommitted files and plan files are discarded")
 	case *fresh:
 		p.add("Problem", "--fresh needs --mode plan, so the command restarts nothing")

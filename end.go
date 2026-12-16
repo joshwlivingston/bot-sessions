@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -87,10 +88,10 @@ func issueTargets(issues []int) []endTarget {
 }
 
 // matches reports whether t names the session that r records.
-func (e *env) matches(t endTarget, r sessionRecord) bool {
+func (e *env) matches(t endTarget, r session.Session) bool {
 	switch {
 	case t.label != "":
-		return r.Mode == "draft" && r.label() == t.label
+		return !r.HasIssue() && r.Label() == t.label
 	case t.worktree != "":
 		return r.Issue == t.issue && e.samePath(r.Worktree, t.worktree)
 	}
@@ -121,7 +122,9 @@ func (e *env) endCandidates() ([]candidate, error) {
 	var numbers []int
 	for _, r := range records {
 		numbers = append(numbers, r.Issue)
-		numbers = append(numbers, r.FiledIssues...)
+		if st := r.Step(); st != nil {
+			numbers = append(numbers, st.Issues()...)
+		}
 	}
 	// A draft session's record has issue 0.
 	numbers = slices.DeleteFunc(numbers, func(n int) bool { return n < 1 })
@@ -133,10 +136,7 @@ func (e *env) endCandidates() ([]candidate, error) {
 			return nil, err
 		}
 	}
-	closed := func(n int) bool { return states[n] == "CLOSED" }
-	hasSession := func(n int) bool {
-		return slices.ContainsFunc(records, func(r sessionRecord) bool { return r.known() && r.Mode != "draft" && r.Issue == n })
-	}
+	ends := endChecks{states: states, records: records}
 	var cands []candidate
 	add := func(c candidate) {
 		if !slices.Contains(cands, c) {
@@ -144,24 +144,36 @@ func (e *env) endCandidates() ([]candidate, error) {
 		}
 	}
 	for _, r := range records {
-		if !r.known() {
+		if !r.Known() {
 			continue
 		}
-		newer := func(o sessionRecord) bool {
-			return o.known() && o.Mode != "draft" && o.Issue == r.Issue && !e.samePath(o.Worktree, r.Worktree) && o.Started.After(r.Started)
+		newer := func(o session.Session) bool {
+			return o.Known() && o.HasIssue() && o.Issue == r.Issue && !e.samePath(o.Worktree, r.Worktree) && o.Started.After(r.Started)
 		}
+		reason, over := r.Step().Over(ends)
 		switch {
-		case r.Mode == "draft":
-			if r.Filed && len(r.FiledIssues) > 0 && !slices.ContainsFunc(r.FiledIssues, func(n int) bool { return !hasSession(n) && !closed(n) }) {
-				add(candidate{label: r.label(), text: "draft session; each filed issue has a session or is closed"})
-			}
-		case closed(r.Issue):
-			add(candidate{issue: r.Issue, text: "the issue is closed"})
+		case over && !r.HasIssue():
+			add(candidate{label: r.Label(), text: reason})
+		case over:
+			add(candidate{issue: r.Issue, text: reason})
 		case slices.ContainsFunc(records, newer):
 			add(candidate{issue: r.Issue, worktree: r.Worktree, text: fmt.Sprintf("%s session in %s; a later session runs in another worktree", r.Mode, r.Worktree)})
 		}
 	}
 	return cands, nil
+}
+
+// endChecks answers a step's questions about issues from their fetched
+// states and the recorded sessions.
+type endChecks struct {
+	states  map[int]string
+	records []session.Session
+}
+
+func (c endChecks) Closed(n int) bool { return c.states[n] == "CLOSED" }
+
+func (c endChecks) HasSession(n int) bool {
+	return slices.ContainsFunc(c.records, func(r session.Session) bool { return r.Known() && r.HasIssue() && r.Issue == n })
 }
 
 // endRemote is the main worktree and its upstream remote, which the pull
@@ -190,7 +202,7 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 			return err
 		}
 	}
-	named := func(r sessionRecord) bool {
+	named := func(r session.Session) bool {
 		return slices.ContainsFunc(targets, func(t endTarget) bool { return e.matches(t, r) })
 	}
 	records, err := e.loadSessions()
@@ -208,10 +220,10 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 			if !named(r) || !e.samePath(r.Worktree, wt) {
 				continue
 			}
-			if len(r.Next) > 0 {
-				return fmt.Errorf("the %s session for %s runs this command and already hands off to %s, so it stays open", r.Mode, r.label(), quoteWords(append([]string{"bot-sessions"}, r.Next...)))
+			if next := r.Next(); len(next) > 0 {
+				return fmt.Errorf("the %s session for %s runs this command and already hands off to %s, so it stays open", r.Mode, r.Label(), quoteWords(append([]string{"bot-sessions"}, next...)))
 			}
-			return fmt.Errorf("the %s session for %s runs this command and its step isn't done, so it stays open", r.Mode, r.label())
+			return fmt.Errorf("the %s session for %s runs this command and its step isn't done, so it stays open", r.Mode, r.Label())
 		}
 	}
 	confirm := newConfirm(e.stdin, stdout)
@@ -229,7 +241,7 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 				continue
 			}
 			closing[i] = true
-			fmt.Fprintf(stdout, "closing the %s session for %s\n", r.Mode, r.label())
+			fmt.Fprintf(stdout, "closing the %s session for %s\n", r.Mode, r.Label())
 			if _, err := e.closeSession(root, r, true, true, confirm, stdout); err != nil {
 				errs = append(errs, err)
 			}

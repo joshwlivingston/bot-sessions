@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // gateRepo makes a repository with one commit on main and checks out
@@ -303,7 +304,7 @@ func TestReviewGateBranchBlocks(t *testing.T) {
 				writeFile(t, dir+"/a.txt", "a\n")
 			}
 			if tc.name == "fixed" {
-				addRecord(t, e, sessionRecord{Issue: 14, Mode: "review", Worktree: dir, Started: started})
+				addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: dir, Started: started})
 			}
 			stdout, stderr := runGate(t, e, dir, strings.ReplaceAll(tc.jobs, "branch-review:HEAD", "branch-review:"+head), "--branch")
 			if stderr != "" {
@@ -341,7 +342,7 @@ func TestReviewGateBranchAllowsRestartedSession(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := gateRepo(t, e, "feat/x")
-			addRecord(t, e, sessionRecord{Issue: 14, Mode: "review", Worktree: dir, Started: time.Now(), Restarted: tc.restarted})
+			addRecord(t, e, withState(session.Session{Issue: 14, Mode: "review", Worktree: dir, Started: time.Now()}, recordState{restarted: tc.restarted}))
 			stdout, stderr := runGate(t, e, dir, tc.jobs, "--branch")
 			if stderr != "" {
 				t.Errorf("stderr = %q", stderr)

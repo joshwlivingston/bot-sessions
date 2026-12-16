@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -74,7 +75,7 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 		return nil, err
 	}
 	isPlan := func(n int) bool {
-		return slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.Mode == "plan" })
+		return slices.ContainsFunc(records, func(r session.Session) bool { return r.Issue == n && r.Mode == "plan" })
 	}
 	if all {
 		for _, r := range records {

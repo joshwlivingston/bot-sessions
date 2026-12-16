@@ -2,20 +2,31 @@ package main
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func TestParseSessionArgs(t *testing.T) {
 	t.Parallel()
-	for _, s := range []session{{issue: 422, mode: "plan"}, {issue: 7, mode: "build", replace: true, fresh: "abc"}, {mode: "draft", promptFile: "p.txt"}} {
-		got, ok := parseSessionArgs(sessionArgs(os.Args[0], s))
-		if want := (sessionProcess{issue: s.issue, mode: s.mode}); !ok || got != want {
+	for _, s := range []opening{
+		{Session: &session.Session{Issue: 422, Mode: "plan"}},
+		{Session: &session.Session{Issue: 7, Mode: "build"}, replace: true, fresh: "abc"},
+		{Session: &session.Session{Mode: "draft", Worktree: "/r/.claude/worktrees/draft-1"}, promptFile: "p.txt"},
+	} {
+		got, ok := parseSessionArgs(sessionArgs("/r", os.Args[0], s))
+		if want := (session.Session{Issue: s.Issue, Mode: s.Mode}); !ok || !reflect.DeepEqual(*got, want) {
 			t.Errorf("parseSessionArgs(sessionArgs(%+v)) = %+v, %v, want %+v, true", s, got, ok, want)
 		}
 	}
-	if got, ok := parseSessionArgs([]string{os.Args[0], "session", "--issue=7", "--mode=review", "--", "claude"}); !ok || got != (sessionProcess{issue: 7, mode: "review"}) {
+	if got, ok := parseSessionArgs([]string{os.Args[0], "session", "--issue=7", "--mode=review", "--", "claude"}); !ok || got.Issue != 7 || got.Mode != "review" {
 		t.Errorf("parseSessionArgs with --issue=7 = %+v, %v, want #7 in review, true", got, ok)
+	}
+	got, ok := parseSessionArgs([]string{os.Args[0], "session", "--issue", "7", "--mode", "execute"})
+	if !ok || got.Issue != 7 || got.Describe() != "the execute session for #7" {
+		t.Errorf("parseSessionArgs in an older release's mode = %+v, %v, want the execute session for #7", got, ok)
 	}
 	for _, argv := range [][]string{
 		{"claude.exe", "session", "--issue", "7", "--mode", "plan"},

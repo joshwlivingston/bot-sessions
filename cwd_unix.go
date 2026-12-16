@@ -2,11 +2,15 @@
 
 package main
 
-import "io"
+import (
+	"io"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
+)
 
 // otherProcesses returns nil, because git removes a worktree that a
 // process works in on Linux and macOS.
-func (e *env) otherProcesses(rec sessionRecord) []process { return nil }
+func (e *env) otherProcesses(rec session.Session) []process { return nil }
 
 // adoptSessions returns nil, because only Windows lists the processes that
 // work in a folder.
@@ -14,8 +18,8 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error { return
 
 // endLeftovers returns nil, because git removes a worktree that a process
 // works in on Linux and macOS.
-func (e *env) endLeftovers(rec sessionRecord, stdout io.Writer) error { return nil }
+func (e *env) endLeftovers(rec session.Session, stdout io.Writer) error { return nil }
 
 // endIdleShells returns nil, because git removes a worktree that a process
 // works in on Linux and macOS.
-func (e *env) endIdleShells(rec sessionRecord, stdout io.Writer) error { return nil }
+func (e *env) endIdleShells(rec session.Session, stdout io.Writer) error { return nil }
