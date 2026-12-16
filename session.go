@@ -87,6 +87,13 @@ func (e *env) runSession(opts sessionOptions, args []string, stdout, stderr io.W
 		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review or draft\n", opts.mode)
 		return 2
 	}
+	// wrapSession moves the process to the main worktree, and the pause
+	// after an error waits there too. The process returns to its folder
+	// afterward, so a caller in the same process, such as a test, keeps its
+	// folder.
+	if prev, err := os.Getwd(); err == nil {
+		defer os.Chdir(prev)
+	}
 	if err := e.wrapSession(opts, args, stdout, stderr); err != nil {
 		if _, serr := os.Stat(e.path(opts.promptFile)); opts.promptFile != "" && serr == nil {
 			err = fmt.Errorf("%v; the first prompt stays in %s", err, opts.promptFile)
@@ -111,12 +118,7 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 		return err
 	}
 	root := filepath.FromSlash(worktrees[0])
-	// Windows refuses to remove a folder that a process works in. The
-	// process returns to its folder afterward, so a caller in the same
-	// process, such as a test, keeps its folder.
-	if prev, err := os.Getwd(); err == nil {
-		defer os.Chdir(prev)
-	}
+	// Windows refuses to remove a folder that a process works in.
 	if err := os.Chdir(root); err != nil {
 		return err
 	}
