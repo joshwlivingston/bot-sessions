@@ -19,7 +19,8 @@ flowchart TD
     plan
     end
     end
-    plan["Plan"] == "build N" ==> build
+    plan["Plan"] == "save N" ==> plan_
+    plan_(["Plan"]) == "build N" ==> build
     build["Build"] == "submit N" ==> pr
     pr([PR]) == "review N" ==> review
     review["Review"] == "merge N" ==> main
