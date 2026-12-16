@@ -613,30 +613,22 @@ func TestPromptDropsCarriageReturns(t *testing.T) {
 	}
 }
 
-func TestIssueRepo(t *testing.T) {
+// TestIssueRepoFromLine checks the repository that the line walk passes to
+// issueprompt: a GH_REPO assignment before the command, and a line that sets
+// GH_REPO before it.
+func TestIssueRepoFromLine(t *testing.T) {
 	t.Setenv("GH_REPO", "")
 	dir := t.TempDir()
 	repo := branchRepo(t, "feat/x")
 	mustGit(t, repo, "remote", "add", "origin", "git@github.com:own/app.git")
-	fork := branchRepo(t, "main")
-	mustGit(t, fork, "remote", "add", "origin", "https://github.com/me/app.git")
-	mustGit(t, fork, "remote", "add", "upstream", "https://github.com/them/app.git")
-	for _, d := range []string{dir, repo, fork} {
+	for _, d := range []string{dir, repo} {
 		writeFile(t, filepath.Join(d, "b.md"), "B body.\n")
 	}
 	const create = "bot-sessions issue create -t T -F b.md"
-	prompt := func(t *testing.T, tool, command, cwd string) string {
-		t.Helper()
-		_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", tool, command, cwd))
-		return askReason(t, stdout)
-	}
 	for _, tc := range []struct{ name, tool, command, cwd, want string }{
-		{"repo flag", "Bash", create + " --repo o/r", repo, "Repository: o/r\n"},
+		{"origin remote", "Bash", create, repo, "Repository: own/app (from the origin remote)\n"},
 		{"GH_REPO assignment", "Bash", "GH_REPO=o/env " + create, dir, "Repository: o/env\n"},
 		{"GH_REPO assignment before gh", "Bash", "GH_REPO=o/x gh issue list; " + create, repo, "Repository: own/app (from the origin remote)\n"},
-		{"origin remote", "Bash", create, repo, "Repository: own/app (from the origin remote)\n"},
-		{"upstream before origin", "Bash", create, fork, "Repository: them/app (from the upstream remote)\n"},
-		{"unknown repository", "Bash", create, dir, "Repository: unknown; gh picks it from the folder " + dir + "\n"},
 		{"GH_REPO assignment before bot-sessions", "Bash", "GH_REPO=o/x " + create + "; " + create, repo, "Repository: unknown; an earlier command in the line sets GH_REPO\n"},
 		{"bare GH_REPO assignment", "Bash", "GH_REPO=o/x; " + create, repo, "Repository: unknown; an earlier command in the line sets GH_REPO\n"},
 		{"GH_REPO set in eval", "Bash", "eval 'export GH_REPO=o/x'; " + create, repo, "Repository: unknown; an earlier command in the line sets GH_REPO\n"},
@@ -645,23 +637,12 @@ func TestIssueRepo(t *testing.T) {
 		{"PowerShell Set-Item", "PowerShell", "Set-Item Env:GH_REPO o/x; " + create, repo, "Repository: unknown; an earlier command in the line sets GH_REPO\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if reason := prompt(t, tc.tool, tc.command, tc.cwd); !strings.Contains(reason, tc.want) {
+			_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", tc.tool, tc.command, tc.cwd))
+			if reason := askReason(t, stdout); !strings.Contains(reason, tc.want) {
 				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
 			}
 		})
 	}
-	t.Run("gh repo set-default", func(t *testing.T) {
-		mustGit(t, fork, "config", "remote.origin.gh-resolved", "base")
-		if want := "Repository: me/app (set with gh repo set-default)\n"; !strings.Contains(prompt(t, "Bash", create, fork), want) {
-			t.Errorf("reason = %q, want it to contain %q", prompt(t, "Bash", create, fork), want)
-		}
-	})
-	t.Run("GH_REPO environment variable", func(t *testing.T) {
-		t.Setenv("GH_REPO", "o/fromenv")
-		if want := "Repository: o/fromenv\n"; !strings.Contains(prompt(t, "Bash", create, repo), want) {
-			t.Errorf("reason = %q, want it to contain %q", prompt(t, "Bash", create, repo), want)
-		}
-	})
 }
 
 func TestSubmitPrompt(t *testing.T) {

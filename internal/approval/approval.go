@@ -21,7 +21,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
-	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
+	"github.com/joshwlivingston/bot-sessions/internal/issueprompt"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
@@ -946,76 +946,8 @@ func mayTakeValue(word string, boolFlags []string) bool {
 		(strings.HasPrefix(word, "--") || len(word) == 2)
 }
 
-// issueRepo names the repository that bot-sessions issue create files in,
-// without a network call. The repository comes from, in order: repo from
-// --repo or a GH_REPO assignment, the GH_REPO environment variable, and the
-// remotes in dir. ghRepoSet means an earlier command in the line sets
-// GH_REPO, which the hook can't follow.
-func issueRepo(repo string, ghRepoSet bool, dir string) string {
-	switch {
-	case repo != "":
-		return repo
-	case ghRepoSet:
-		return "unknown; an earlier command in the line sets GH_REPO"
-	case os.Getenv("GH_REPO") != "":
-		return os.Getenv("GH_REPO")
-	}
-	return defaultRepo(dir)
-}
-
 func isDigits(s string) bool {
 	return s != "" && strings.Trim(s, "0123456789") == ""
-}
-
-// defaultRepo is the repository gh picks from the remotes in dir: the one
-// saved by gh repo set-default, then the upstream, github and origin
-// remotes, in that order. It names where the repository came from.
-func defaultRepo(dir string) string {
-	entries, _ := (git.Git{}).ConfigMatches(dir, `^remote\..*\.gh-resolved$`)
-	for _, e := range entries {
-		remote := strings.TrimSuffix(strings.TrimPrefix(e.Key, "remote."), ".gh-resolved")
-		value := e.Value
-		if value == "base" {
-			value = (git.Git{}).RemoteRepo(dir, remote)
-		}
-		if value != "" {
-			return value + " (set with gh repo set-default)"
-		}
-	}
-	for _, remote := range []string{"upstream", "github", "origin"} {
-		if r := (git.Git{}).RemoteRepo(dir, remote); r != "" {
-			return r + " (from the " + remote + " remote)"
-		}
-	}
-	return "unknown; gh picks it from the folder " + dir
-}
-
-// flagTexts returns each named flag's values, in the --flag value,
-// --flag=value and -fvalue forms. A value is known when expands shows that
-// the shell leaves its word as written.
-func flagTexts(args []string, expands []bool, names ...string) []chatcheck.Text {
-	var values []chatcheck.Text
-	for i := 0; i < len(args); i++ {
-		for _, n := range names {
-			switch {
-			case args[i] == n && i+1 < len(args):
-				values = append(values, chatcheck.Text{Text: args[i+1], Known: !expands[i+1]})
-				i++
-			case strings.HasPrefix(n, "--") && strings.HasPrefix(args[i], n+"="):
-				values = append(values, chatcheck.Text{Text: args[i][len(n)+1:], Known: !expands[i]})
-			case !strings.HasPrefix(n, "--") && strings.HasPrefix(args[i], n) && len(args[i]) > len(n):
-				values = append(values, chatcheck.Text{Text: args[i][len(n):], Known: !expands[i]})
-			default:
-				continue
-			}
-			break
-		}
-	}
-	return values
-}
-
-func allKnown(texts []chatcheck.Text) bool {
-	return !slices.ContainsFunc(texts, func(t chatcheck.Text) bool { return !t.Known })
 }
 
 // positionals returns the arguments after the subcommand that aren't flags
@@ -1039,16 +971,18 @@ func positionals(args []string, boolFlags ...string) []string {
 	return out
 }
 
-// argWarnings adds a Warning line when the shell expands one of c's words
-// from index first on, and one when PowerShell splits one of them at a ".
-// effect says what the command may do instead.
-func argWarnings(p *promptLines, c shellCommand, first int, effect string) {
+// argWarnings returns a Warning line when the shell expands one of c's
+// words from index first on, and one when PowerShell splits one of them at a
+// ". effect says what the command may do instead.
+func argWarnings(c shellCommand, first int, effect string) []string {
+	var warnings []string
 	if c.expandsFrom(first) {
-		p.add("Warning", "the shell expands some of the arguments, and bot-sessions shows them unexpanded, so the command may "+effect)
+		warnings = append(warnings, "the shell expands some of the arguments, and bot-sessions shows them unexpanded, so the command may "+effect)
 	}
 	if c.splitsFrom(first) {
-		p.add("Warning", "PowerShell splits an argument that holds a double quote, so the command may "+effect)
+		warnings = append(warnings, "PowerShell splits an argument that holds a double quote, so the command may "+effect)
 	}
+	return warnings
 }
 
 // promptLines builds a permission prompt's text, one labeled line at a
@@ -1143,61 +1077,26 @@ func botSessionsIssueArgs(c shellCommand, dir string, posix bool) (botIssueCall,
 	return botIssueCall{}, false
 }
 
-// issuePrompt describes bot-sessions issue create: the repository, then the title,
-// labels, body, blockers and parent that it files, and its draft. It returns
-// "" for --help, which files nothing. The draft is nil when the arguments
-// don't parse.
+// issuePrompt describes bot-sessions issue create with issueprompt.Describe,
+// from what the line walk learns about c.
 func (g *lineWalk) issuePrompt(c shellCommand, call botIssueCall) (string, *chatcheck.Draft) {
-	p := &promptLines{}
-	p.add("Action", "bot-sessions issue create")
-	args := c.words[call.first:]
-	envRepo, dir := call.repo, call.dir
-	// The shell may split an expanded word into several flags.
-	expanded := c.changesFrom(call.start)
-	argWarnings(p, c, call.start, "file something other than this prompt shows")
+	warnings := argWarnings(c, call.start, "file something other than this prompt shows")
 	if call.unresolved != "" {
-		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository and body may differ from this prompt", call.unresolved))
+		warnings = append(warnings, fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository and body may differ from this prompt", call.unresolved))
 	}
-	req, err := issueflags.Parse(args)
-	switch {
-	case errors.Is(err, pflag.ErrHelp) && !expanded:
-		return "", nil
-	case errors.Is(err, pflag.ErrHelp):
-		p.add("Problem", "the arguments as written ask for help, but the expanded command may file an issue")
-		return p.String(), nil
-	case err != nil && expanded:
-		p.add("Problem", fmt.Sprintf("the arguments as written don't parse (%v)", err))
-		return p.String(), nil
-	case err != nil:
-		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v), so the command files nothing", err))
-		return p.String(), nil
-	}
-	repo := req.Repo
-	if repo == "" {
-		repo = envRepo
-	}
-	repo = issueRepo(repo, g.ghRepoSet, dir)
-	p.add("Repository", repo)
-	p.add("Title", req.Title)
-	if len(req.Labels) > 0 {
-		p.add("Labels", strings.Join(req.Labels, ", "))
-	}
-	text, known := g.fileBody(c, req.BodyFile, dir)
-	p.addText("Body (from "+req.BodyFile+")", text)
-	argExpands := c.expands[call.first:]
-	title := chatcheck.Text{Text: req.Title, Known: allKnown(flagTexts(args, argExpands, "--title", "-t"))}
-	body := chatcheck.Text{Text: text, Known: known && !slices.Contains(c.expands[call.start:call.sub], true) && allKnown(flagTexts(args, argExpands, "--body-file", "-F"))}
-	if len(req.Blockers) > 0 {
-		var refs []string
-		for _, b := range req.Blockers {
-			refs = append(refs, b.String())
-		}
-		p.add("Blocked by", strings.Join(refs, ", "))
-	}
-	if req.Parent != "" {
-		p.add("Parent", "#"+req.Parent)
-	}
-	return p.String(), &chatcheck.Draft{Action: "bot-sessions issue create", Repo: repo, Titles: []chatcheck.Text{title}, Bodies: []chatcheck.Text{body}}
+	return issueprompt.Describe(issueprompt.Call{
+		Args:       c.words[call.first:],
+		ArgExpands: c.expands[call.first:],
+		Expanded:   c.changesFrom(call.start),
+		DirExpands: slices.Contains(c.expands[call.start:call.sub], true),
+		Warnings:   warnings,
+		EnvRepo:    call.repo,
+		GhRepoSet:  g.ghRepoSet,
+		Dir:        call.dir,
+		Body: func(file string) (string, bool) {
+			return g.fileBody(c, file, call.dir)
+		},
+	})
 }
 
 // findJob is a variable so tests can supply a fixed job.
@@ -1246,7 +1145,7 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 	}
 	p := &promptLines{}
 	p.add("Action", "bot-sessions review-gate --skip")
-	argWarnings(p, c, call.start, "skip a job other than this prompt shows")
+	p.add("Warning", argWarnings(c, call.start, "skip a job other than this prompt shows")...)
 	if call.unresolved != "" {
 		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the job may differ from this prompt", call.unresolved))
 	}
@@ -1295,7 +1194,7 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 	p.add("Action", "bot-sessions "+sub)
 	args, dir := c.words[call.first:], call.dir
 	expanded := c.changesFrom(call.start)
-	argWarnings(p, c, call.start, "act on something other than this prompt shows")
+	p.add("Warning", argWarnings(c, call.start, "act on something other than this prompt shows")...)
 	if call.unresolved != "" {
 		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
 	}
@@ -1393,7 +1292,7 @@ func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, [
 	dir := call.dir
 	p := &promptLines{}
 	p.add("Action", "bot-sessions submit")
-	argWarnings(p, c, call.start, "submit something other than this prompt shows")
+	p.add("Warning", argWarnings(c, call.start, "submit something other than this prompt shows")...)
 	if call.unresolved != "" {
 		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
 	}
@@ -1518,7 +1417,7 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	}
 	p := &promptLines{}
 	p.add("Action", "bot-sessions restart")
-	argWarnings(p, c, call.start, "restart something other than this prompt shows")
+	p.add("Warning", argWarnings(c, call.start, "restart something other than this prompt shows")...)
 	if call.unresolved != "" {
 		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path", call.unresolved))
 	}
