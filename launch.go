@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -133,6 +134,7 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 	for i, s := range sessions {
 		windows[i] = runner.Window{Name: s.name, Dir: s.dir, Argv: sessionArgs(self, s)}
 	}
+	opened := e.now()
 	attach, err := e.newRunner(e).Open(windows, func(i int) {
 		launched++
 		if sessions[i].prompt == "" {
@@ -147,7 +149,67 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 	if attach != "" {
 		fmt.Fprintf(stdout, "to see the sessions, run: %s\n", attach)
 	}
-	return nil
+	return e.waitStarted(sessions, opened)
+}
+
+// launchWait is how long launch waits for a new tab's wrapper by default.
+const launchWait = 30 * time.Second
+
+// launchPoll is how often launch reads the records while it waits.
+const launchPoll = 200 * time.Millisecond
+
+// waitStarted waits until the wrapper in each session's tab has started
+// since opened, or has recorded why it failed. A terminal can open a tab
+// whose command never runs, and nothing else would report it. A session
+// whose wrapper never starts gets an error on its record, unless an older
+// wrapper that may still run holds the record.
+func (e *env) waitStarted(sessions []session, opened time.Time) error {
+	if e.launchWait <= 0 {
+		return nil
+	}
+	failed := func(s session, reason string) error {
+		label := sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir}.label()
+		return fmt.Errorf("%s's %s session failed to start: %s", label, s.mode, reason)
+	}
+	pending := slices.Clone(sessions)
+	var errs []error
+	deadline := time.Now().Add(e.launchWait)
+	for {
+		records, err := e.loadSessions()
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		pending = slices.DeleteFunc(pending, func(s session) bool {
+			i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, s.dir) })
+			if i < 0 {
+				return false
+			}
+			r := records[i]
+			switch {
+			case r.Error != "" && !r.Started.Before(opened):
+				errs = append(errs, failed(s, r.Error))
+				return true
+			case r.WrapperPID > 0 && !r.Started.Before(opened):
+				return true
+			default:
+				// A replacing wrapper first ends the session that it
+				// replaces, which can take minutes.
+				return r.ClosingPID > 0 && !r.ClosingStarted.Before(opened)
+			}
+		})
+		if len(pending) == 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(launchPoll)
+	}
+	for _, s := range pending {
+		reason := fmt.Sprintf("its tab opened, but the session didn't start within %s", e.launchWait)
+		if err := e.failRecord(s.dir, 0, reason); err != nil {
+			errs = append(errs, err)
+		}
+		errs = append(errs, failed(s, reason))
+	}
+	return errors.Join(errs...)
 }
 
 // within reports whether path is dir or inside it.

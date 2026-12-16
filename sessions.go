@@ -113,12 +113,13 @@ func (e *env) updateRecord(dir string, change func(*sessionRecord)) (found bool,
 // failRecord marks the session in worktree as failed to start, with reason.
 // It leaves a record alone that another wrapper holds, which pid, the
 // caller's own wrapper process or 0, doesn't name. That session may still
-// run.
+// run. Started becomes the time of the failure, so launch can tell it from
+// an older failure.
 func (e *env) failRecord(worktree string, pid int, reason string) error {
 	_, err := e.updateRecord(worktree, func(r *sessionRecord) {
 		// updateRecord also matches a record of an enclosing folder.
 		if e.samePath(r.Worktree, worktree) && (r.WrapperPID == 0 || r.WrapperPID == pid) {
-			r.WrapperPID, r.ClaudePID, r.Error = 0, 0, reason
+			r.WrapperPID, r.ClaudePID, r.Error, r.Started = 0, 0, reason, e.now()
 		}
 	})
 	return err

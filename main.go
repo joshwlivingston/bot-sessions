@@ -178,6 +178,9 @@ type env struct {
 	// handOffPoll is how often the wrapper checks its record for a
 	// hand-off.
 	handOffPoll time.Duration
+	// launchWait is how long launch waits for each new tab's wrapper to
+	// claim its record. 0 skips the wait.
+	launchWait time.Duration
 	// waitInterval is how often wait reads the records.
 	waitInterval time.Duration
 	// runGh runs gh and returns its output, or an error that holds what gh
@@ -258,6 +261,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		sessionsDir:        defaultSessionsDir,
 		lockTimeout:        lockTimeout,
 		handOffPoll:        handOffPoll,
+		launchWait:         launchWait,
 		waitInterval:       waitInterval,
 		runGh:              defaultRunGh,
 		sshHostname:        defaultSSHHostname,

@@ -27,6 +27,9 @@ type fakeRunner struct {
 	haveSession bool
 	// fail returns the error of a command line, or nil when it opens.
 	fail func(argv []string) error
+	// run stands in for the wrapper in each window that opens, and may be
+	// nil.
+	run func(w runner.Window)
 }
 
 func (f *fakeRunner) Open(windows []runner.Window, opened func(i int)) (string, error) {
@@ -39,6 +42,11 @@ func (f *fakeRunner) Open(windows []runner.Window, opened func(i int)) (string, 
 			}
 		}
 		opened(i)
+	}
+	for _, w := range windows {
+		if f.run != nil {
+			f.run(w)
+		}
 	}
 	return attach, nil
 }
@@ -73,6 +81,8 @@ func fakeStart(t *testing.T, e *env, system string) *[][]string {
 	e.toolVersion, e.ghAuth = fakeVersions, ghSignedIn
 	fake := &fakeRunner{Terminal: defaultNewRunner(e).(runner.Terminal), argvs: &argvs}
 	e.newRunner = func(*env) runner.Runner { return fake }
+	// The fake runner runs no wrappers, unless a test sets run.
+	e.launchWait = 0
 	return &argvs
 }
 
@@ -749,5 +759,83 @@ func TestStartPicker(t *testing.T) {
 	}
 	if !slices.Equal(*ran, []string{"merge 14"}) {
 		t.Errorf("commands = %q, want merge 14", *ran)
+	}
+}
+
+// wrapperRun makes each tab that e's fake runner opens change its record
+// with change, in place of a wrapper. A nil change leaves the record as it
+// is, like a wrapper that never runs.
+func wrapperRun(t *testing.T, e *env, wait time.Duration, change func(r *sessionRecord)) {
+	t.Helper()
+	e.launchWait = wait
+	e.newRunner(e).(*fakeRunner).run = func(w runner.Window) {
+		if change == nil {
+			return
+		}
+		if _, err := e.updateRecord(w.Dir, change); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestLaunchWaitsForTheWrapperToClaim(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	wrapperRun(t, e, time.Minute, func(r *sessionRecord) { r.WrapperPID, r.Started = os.Getpid(), time.Now() })
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 || stderr != "" {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
+	}
+}
+
+func TestLaunchReportsTheWrappersError(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	wrapperRun(t, e, time.Minute, func(r *sessionRecord) { r.Error, r.Started = "boom", time.Now() })
+	code, _, stderr := runPlanCode(e, "14")
+	if want := "bot-sessions plan: #14's plan session failed to start: boom\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].Error != "boom" {
+		t.Errorf("records = %+v, %v, want #14's record with the error", records, err)
+	}
+}
+
+func TestLaunchRecordsATabWhoseWrapperNeverStarts(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	wrapperRun(t, e, 10*time.Millisecond, nil)
+	code, _, stderr := runPlanCode(e, "14")
+	reason := "its tab opened, but the session didn't start within 10ms"
+	if want := "bot-sessions plan: #14's plan session failed to start: " + reason + "\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].Error != reason {
+		t.Errorf("records = %+v, %v, want #14's record with %q", records, err, reason)
+	}
+	if _, err := os.Stat(worktreeOf(t, e, 14)); err != nil {
+		t.Errorf("worktree: %v, want it kept", err)
+	}
+}
+
+func TestLaunchKeepsTheRunningSessionThatItFailedToReplace(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "build", "feat/x")
+	before, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapperRun(t, e, 10*time.Millisecond, nil)
+	code, _, stderr := runRestartCode(e, "14")
+	if want := "bot-sessions restart: #14's build session failed to start: its tab opened, but the session didn't start within 10ms\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if after, err := e.loadSessions(); err != nil || !reflect.DeepEqual(after, before) {
+		t.Errorf("records = %+v, %v, want %+v", after, err, before)
 	}
 }
