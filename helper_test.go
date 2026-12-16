@@ -124,6 +124,13 @@ func TestMain(m *testing.M) {
 		}
 	case "console":
 		fmt.Println(consoleState())
+	case "console-child":
+		child := helperCommand("console")
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "stdout":
 		fmt.Println(strings.Join(os.Args[1:], " "))
 	case "stderr":
