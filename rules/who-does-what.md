@@ -17,7 +17,7 @@ Before a write that sends text, show its draft in chat. The draft lists these it
 
 For several writes, give each write its own section, and repeat the repository in each one. Run the command without waiting for a reply. Copy the title and body exactly as the command sends them.
 
-When the maintainer denies the prompt for a write that sends text, ask what to change with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. Then show the whole draft again with their changes.
+When the maintainer denies the prompt for `bot-sessions issue create` or `bot-sessions submit`, ask what to change with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. Then show the whole draft again with their changes.
 
 Run GitHub writes as plain `gh` or `bot-sessions issue create` commands in the Bash or PowerShell tool. Don't write to GitHub from a script. When a command with several writes fails, read each target back with `gh issue view` or `gh pr view`, and report which writes ran and which were skipped.
 
