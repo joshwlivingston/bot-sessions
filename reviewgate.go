@@ -36,12 +36,15 @@ func newReviewGateCmd(e *env) *cobra.Command {
 	return cmd
 }
 
-// findJob is a variable so tests can supply a fixed job.
-var findJob = (roborev.Roborev{}).FindJob
+// defaultFindJob finds job id in roborev list in dir.
+func defaultFindJob(e *env, dir string, id int) (roborev.Job, error) {
+	return e.roborev.FindJob(dir, id)
+}
 
-// listReviews is a variable so tests can supply fixed job lists. args are
-// extra flags for roborev list.
-var listReviews = (roborev.Roborev{}).List
+// defaultListReviews runs roborev list in dir, with args as extra flags.
+func defaultListReviews(e *env, dir string, args ...string) ([]roborev.Job, error) {
+	return e.roborev.List(dir, args...)
+}
 
 // runReviewGate blocks the end of a turn while a roborev review on the
 // current branch is running or unhandled. With branch, it also blocks until
@@ -60,7 +63,7 @@ func (e *env) runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 	if branch == e.defaultBranch(cwd) {
 		return 0
 	}
-	jobs, err := listReviews(cwd)
+	jobs, err := e.listReviews(e, cwd)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: roborev list: %v\n", err)
 		return 0
@@ -177,7 +180,7 @@ func (e *env) skipJob(dir string, id int, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: "+format+"\n", a...)
 		return 1
 	}
-	job, err := findJob(dir, id)
+	job, err := e.findJob(e, dir, id)
 	if errors.Is(err, roborev.ErrJobMissing) {
 		branch, _ := e.git.Output(dir, "rev-parse", "--abbrev-ref", "HEAD")
 		return fail("job %d is missing from roborev list on branch %s", id, branch)

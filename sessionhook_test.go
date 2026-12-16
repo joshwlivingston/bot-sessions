@@ -147,9 +147,7 @@ func TestSessionHookBuild(t *testing.T) {
 			if tc.skipped != "" {
 				writeFile(t, filepath.Join(dir, ".git", "bot-sessions-skipped-jobs"), tc.skipped)
 			}
-			old := listReviews
-			t.Cleanup(func() { listReviews = old })
-			listReviews = func(string, ...string) ([]roborev.Job, error) { return decodeJobs(t, tc.jobs), nil }
+			e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return decodeJobs(t, tc.jobs), nil }
 			if got := stopReady(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: dir}, "Run bot-sessions review 14."); got != tc.want {
 				t.Errorf("ready = %v, want %v", got, tc.want)
 			}
@@ -177,9 +175,9 @@ func TestSessionHookReview(t *testing.T) {
 				head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 				jobs = strings.Replace(jobs, `"id":6,`, `"id":6,"git_ref":"`+branchReviewRef(head)+`",`, 1)
 			}
-			oldList, oldMerged := listReviews, mergedPR
-			t.Cleanup(func() { listReviews, mergedPR = oldList, oldMerged })
-			listReviews = func(string, ...string) ([]roborev.Job, error) { return decodeJobs(t, jobs), nil }
+			oldMerged := mergedPR
+			t.Cleanup(func() { mergedPR = oldMerged })
+			e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return decodeJobs(t, jobs), nil }
 			mergedPR = func(_ *env, _, branch string) (bool, error) {
 				if branch != "feat/x" {
 					t.Errorf("mergedPR(%q), want feat/x", branch)

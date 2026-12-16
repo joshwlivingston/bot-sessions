@@ -173,11 +173,11 @@ func TestCloseSessionClaim(t *testing.T) {
 // fakeReviews makes roborev list the jobs and makes roborev wait run finish
 // with the ids it got. It fails the test when roborev wait runs but finish is
 // nil.
-func fakeReviews(t *testing.T, jobs *[]roborev.Job, listErr error, finish func(ids []int)) {
+func fakeReviews(t *testing.T, e *env, jobs *[]roborev.Job, listErr error, finish func(ids []int)) {
 	t.Helper()
-	oldList, oldWait := listReviews, waitReviews
-	t.Cleanup(func() { listReviews, waitReviews = oldList, oldWait })
-	listReviews = func(_ string, args ...string) ([]roborev.Job, error) {
+	oldWait := waitReviews
+	t.Cleanup(func() { waitReviews = oldWait })
+	e.listReviews = func(_ *env, _ string, args ...string) ([]roborev.Job, error) {
 		if !slices.Contains(args, "--all-branches") {
 			t.Errorf("roborev list args = %q, want --all-branches", args)
 		}
@@ -213,7 +213,7 @@ func TestCloseSessionWaitsForReviews(t *testing.T) {
 	e, wt := startedSession(t)
 	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}}
 	var waited []int
-	fakeReviews(t, &jobs, nil, func(ids []int) {
+	fakeReviews(t, e, &jobs, nil, func(ids []int) {
 		waited = ids
 		jobs[0].Status = "done"
 	})
@@ -242,7 +242,7 @@ func TestCloseSessionWaitsForReviewThatWorksInTheWorktree(t *testing.T) {
 	e, wt := startedSession(t)
 	_, reviewEnds := runIn(t, wt)
 	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}}
-	fakeReviews(t, &jobs, nil, func([]int) {
+	fakeReviews(t, e, &jobs, nil, func([]int) {
 		reviewEnds()
 		jobs[0].Status = "done"
 	})
@@ -263,7 +263,7 @@ func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
 	writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
 	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}}
 	var steps []string
-	fakeReviews(t, &jobs, nil, func([]int) {
+	fakeReviews(t, e, &jobs, nil, func([]int) {
 		steps = append(steps, "wait")
 		jobs[0].Status = "done"
 	})
@@ -283,7 +283,7 @@ func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
 func TestCloseSessionReportsRunningReview(t *testing.T) {
 	e, wt := startedSession(t)
 	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}, {ID: 8, Status: "queued", WorktreePath: wt}}
-	fakeReviews(t, &jobs, nil, func([]int) { jobs[1].Status = "running" })
+	fakeReviews(t, e, &jobs, nil, func([]int) { jobs[1].Status = "running" })
 	removed, _, err := closeStarted(t, e, wt)
 	want := "roborev review 7 8 still runs in " + wt + "; run the command again after it finishes"
 	if removed || err == nil || err.Error() != want {
@@ -305,7 +305,7 @@ func TestCloseSessionIgnoresOtherReviews(t *testing.T) {
 		{ID: 7, Status: "done", WorktreePath: wt},
 		{ID: 8, Status: "failed", WorktreePath: wt},
 	}
-	fakeReviews(t, &jobs, nil, nil)
+	fakeReviews(t, e, &jobs, nil, nil)
 	removed, stdout, err := closeStarted(t, e, wt)
 	if err != nil || !removed || stdout != "removed "+wt+"\n" {
 		t.Fatalf("closeSession = %v, %v, stdout %q, want true and only the removal", removed, err, stdout)
@@ -314,7 +314,7 @@ func TestCloseSessionIgnoresOtherReviews(t *testing.T) {
 
 func TestCloseSessionRemovesWithoutRoborev(t *testing.T) {
 	e, wt := startedSession(t)
-	fakeReviews(t, nil, errors.New("exec: \"roborev\": executable file not found"), nil)
+	fakeReviews(t, e, nil, errors.New("exec: \"roborev\": executable file not found"), nil)
 	removed, stdout, err := closeStarted(t, e, wt)
 	if err != nil || !removed || stdout != "removed "+wt+"\n" {
 		t.Fatalf("closeSession = %v, %v, stdout %q, want true and only the removal", removed, err, stdout)

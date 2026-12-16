@@ -351,7 +351,7 @@ func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord
 		return nil, nil, "", err
 	}
 	repo = strings.TrimPrefix(repo, host+"/")
-	targets, err := fetchMergeTargets(e, root, remote, numbers)
+	targets, err := e.fetchMergeTargets(e, root, remote, numbers)
 	if err != nil {
 		return nil, nil, repo, err
 	}
@@ -395,7 +395,7 @@ func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord
 			f.blockers, f.subs = it.blockers, it.subs
 		}
 		if f.open && len(f.openPRs) == 1 {
-			f.reviewPassed = branchReviewPassed(e, root, remote, f.openPRs[0])
+			f.reviewPassed = e.branchReviewPassed(e, root, remote, f.openPRs[0])
 		}
 		if i := slices.IndexFunc(f.records, func(r sessionRecord) bool { return r.Mode == "plan" }); f.open && i >= 0 {
 			var changed time.Time

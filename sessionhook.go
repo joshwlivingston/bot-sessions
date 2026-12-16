@@ -122,7 +122,7 @@ func (e *env) stepDone(rec sessionRecord, stderr io.Writer) bool {
 		}
 		// The review-gate hook can keep the turn going, so its checks
 		// come first.
-		jobs, err := listReviews(dir)
+		jobs, err := e.listReviews(e, dir)
 		if err != nil {
 			return warn(fmt.Errorf("roborev list: %v", err))
 		}

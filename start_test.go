@@ -243,13 +243,11 @@ var (
 func setStages(t *testing.T, e *env, targets map[int]gh.MergeTarget, issues []gh.Issue, passed ...int) {
 	t.Helper()
 	stubGhRepo(t, e)
-	oldFetch, oldPassed := fetchMergeTargets, branchReviewPassed
-	t.Cleanup(func() { fetchMergeTargets, branchReviewPassed = oldFetch, oldPassed })
-	fetchMergeTargets = func(*env, string, string, []int) (map[int]gh.MergeTarget, error) { return targets, nil }
+	e.fetchMergeTargets = func(*env, string, string, []int) (map[int]gh.MergeTarget, error) { return targets, nil }
 	e.loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
 		return gh.Repo{Name: "o/r", Issues: issues}, nil
 	}
-	branchReviewPassed = func(_ *env, _, _ string, pr int) bool { return slices.Contains(passed, pr) }
+	e.branchReviewPassed = func(_ *env, _, _ string, pr int) bool { return slices.Contains(passed, pr) }
 }
 
 // recordCommands makes start record each command instead of running it.

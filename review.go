@@ -34,8 +34,8 @@ const reviewNumbersHelp = "N is an issue number or a pull request number. An iss
 // reviewInsideHelp explains review inside the session that it replaces.
 const reviewInsideHelp = "Run inside the build session that it replaces, review waits for the session's turn to end, ends the session, and then runs in the session's tab."
 
-// fetchPRHead asks GitHub for pull request pr's head. Tests replace it.
-var fetchPRHead = func(e *env, root, remote string, pr int) (gh.Head, error) {
+// defaultFetchPRHead asks GitHub for pull request pr's head.
+func defaultFetchPRHead(e *env, root, remote string, pr int) (gh.Head, error) {
 	_, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return gh.Head{}, err
@@ -43,9 +43,9 @@ var fetchPRHead = func(e *env, root, remote string, pr int) (gh.Head, error) {
 	return e.gh.PRHead(root, repo, pr)
 }
 
-// pushRepository is the push remote and its repository as OWNER/NAME. Tests
-// replace it, because a test remote is a local folder.
-var pushRepository = func(e *env, root string) (remote, repo string, err error) {
+// defaultPushRepository is the push remote and its repository as
+// OWNER/NAME.
+func defaultPushRepository(e *env, root string) (remote, repo string, err error) {
 	remote = e.pushRemote(root)
 	_, repo, err = e.remoteGitHubRepo(root, remote)
 	return remote, repo, err
@@ -83,7 +83,7 @@ func (e *env) review(n int, stdout io.Writer) error {
 	dir := sessionDir(root, issue)
 	var head gh.Head
 	if pr != 0 {
-		if head, err = fetchPRHead(e, root, remote, pr); err != nil {
+		if head, err = e.fetchPRHead(e, root, remote, pr); err != nil {
 			return err
 		}
 	}
@@ -123,7 +123,7 @@ func (e *env) reviewTarget(root, remote string, n int, stdout io.Writer) (issue,
 	if issue != n {
 		return issue, n, nil
 	}
-	targets, err := fetchMergeTargets(e, root, remote, []int{issue})
+	targets, err := e.fetchMergeTargets(e, root, remote, []int{issue})
 	if err != nil {
 		return 0, 0, err
 	}
@@ -210,7 +210,7 @@ func (e *env) restoreWorktree(root string, issue, pr int, head gh.Head, dir stri
 	if pr == 0 {
 		return fmt.Errorf("#%d has no branch: %s is missing, and no open pull request closes the issue", issue, dir)
 	}
-	push, pushRepo, err := pushRepository(e, root)
+	push, pushRepo, err := e.pushRepository(e, root)
 	if err != nil {
 		return err
 	}

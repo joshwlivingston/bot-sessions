@@ -137,6 +137,27 @@ type env struct {
 	isTerminal func(w io.Writer) bool
 	// spinEvery is how often the status watch's spinner turns.
 	spinEvery time.Duration
+	// listBranchPRs returns the open pull requests whose head is branch.
+	listBranchPRs func(e *env, root, remote, branch string) ([]gh.BranchPR, error)
+	// fetchIssueTexts reads each issue's title, body and comments.
+	fetchIssueTexts func(e *env, root, remote string, issues []int) ([]gh.IssueThread, error)
+	// enqueueRun queues prompt as a roborev task and returns the job's id.
+	enqueueRun func(e *env, dir, prompt, label string) (int, error)
+	// branchReviewPassed reports whether pull request pr's head has a
+	// branch review that is done and closed.
+	branchReviewPassed func(e *env, root, remote string, pr int) bool
+	// fetchMergeTargets asks GitHub for each issue's merge target.
+	fetchMergeTargets func(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error)
+	// mergePR squash-merges pull request pr if its head is still head.
+	mergePR func(e *env, root, remote string, pr int, head string, stdout, stderr io.Writer) error
+	// fetchPRHead asks GitHub for pull request pr's head.
+	fetchPRHead func(e *env, root, remote string, pr int) (gh.Head, error)
+	// pushRepository is the push remote and its repository as OWNER/NAME.
+	pushRepository func(e *env, root string) (remote, repo string, err error)
+	// findJob finds a roborev job by its id.
+	findJob func(e *env, dir string, id int) (roborev.Job, error)
+	// listReviews runs roborev list in dir, with args as extra flags.
+	listReviews func(e *env, dir string, args ...string) ([]roborev.Job, error)
 }
 
 // newEnv is the env of this process.
@@ -152,33 +173,43 @@ func newEnv() (*env, error) {
 // that reaches the system set to its real function.
 func newEnvIn(dir string, stdin io.Reader) *env {
 	return &env{
-		dir:               dir,
-		callerDir:         dir,
-		stdin:             stdin,
-		goos:              runtime.GOOS,
-		lookPath:          exec.LookPath,
-		selfPath:          os.Executable,
-		pathBinaries:      binariesOnPath,
-		toolVersion:       defaultToolVersion,
-		ghAuth:            defaultGhAuth,
-		newRunner:         defaultNewRunner,
-		interrupt:         systemInterrupt(),
-		fetchNumbers:      defaultFetchNumbers,
-		fetchChanged:      defaultFetchChanged,
-		askOptIn:          (*env).offerOptIn,
-		runCommand:        (*env).runStartCommand,
-		now:               time.Now,
-		sleep:             sleepContext,
-		ghRepo:            defaultGhRepo,
-		loadRepo:          defaultLoadRepo,
-		rangeIssues:       defaultRangeIssues,
-		stdinIsTerminal:   stdinTerminal,
-		watchKeys:         terminalKeys,
-		claudeProjectsDir: claude.ProjectsDir,
-		termWidth:         terminalWidth,
-		termHeight:        terminalHeight,
-		isTerminal:        writesToTerminal,
-		spinEvery:         spinEvery,
+		dir:                dir,
+		callerDir:          dir,
+		stdin:              stdin,
+		goos:               runtime.GOOS,
+		lookPath:           exec.LookPath,
+		selfPath:           os.Executable,
+		pathBinaries:       binariesOnPath,
+		toolVersion:        defaultToolVersion,
+		ghAuth:             defaultGhAuth,
+		newRunner:          defaultNewRunner,
+		interrupt:          systemInterrupt(),
+		fetchNumbers:       defaultFetchNumbers,
+		fetchChanged:       defaultFetchChanged,
+		askOptIn:           (*env).offerOptIn,
+		runCommand:         (*env).runStartCommand,
+		now:                time.Now,
+		sleep:              sleepContext,
+		ghRepo:             defaultGhRepo,
+		loadRepo:           defaultLoadRepo,
+		rangeIssues:        defaultRangeIssues,
+		stdinIsTerminal:    stdinTerminal,
+		watchKeys:          terminalKeys,
+		claudeProjectsDir:  claude.ProjectsDir,
+		termWidth:          terminalWidth,
+		termHeight:         terminalHeight,
+		isTerminal:         writesToTerminal,
+		spinEvery:          spinEvery,
+		listBranchPRs:      defaultListBranchPRs,
+		fetchIssueTexts:    defaultFetchIssueTexts,
+		enqueueRun:         defaultEnqueueRun,
+		branchReviewPassed: defaultBranchReviewPassed,
+		fetchMergeTargets:  defaultFetchMergeTargets,
+		mergePR:            defaultMergePR,
+		fetchPRHead:        defaultFetchPRHead,
+		pushRepository:     defaultPushRepository,
+		findJob:            defaultFindJob,
+		listReviews:        defaultListReviews,
 	}
 }
 

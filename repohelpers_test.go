@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
 // originFixture is a repository whose origin is the bare repository origin.
@@ -111,7 +113,11 @@ func copyOriginFixture(t *testing.T, f originFixture, repo string) string {
 // testEnv is an env that runs in dir, with empty standard input.
 func testEnv(t *testing.T, dir string) *env {
 	t.Helper()
-	return newEnvIn(dir, strings.NewReader(""))
+	e := newEnvIn(dir, strings.NewReader(""))
+	// Tests that close sessions would otherwise ask the developer's roborev
+	// daemon for jobs.
+	e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return nil, nil }
+	return e
 }
 
 // stubRemotes makes e's git answer git remote get-url from urls, which

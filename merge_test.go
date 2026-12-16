@@ -21,22 +21,20 @@ func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) (*en
 	e := testEnv(t, newRepo(t))
 	fakeStatusTools(t, e)
 	writeRoborevHook(t, filepath.Join(e.dir, ".git", "hooks"))
-	oldFetch, oldMerge, oldHead, oldList := fetchMergeTargets, mergePR, fetchPRHead, listReviews
-	t.Cleanup(func() { fetchMergeTargets, mergePR, fetchPRHead, listReviews = oldFetch, oldMerge, oldHead, oldList })
-	fetchMergeTargets = func(_ *env, _, _ string, numbers []int) (map[int]gh.MergeTarget, error) {
+	e.fetchMergeTargets = func(_ *env, _, _ string, numbers []int) (map[int]gh.MergeTarget, error) {
 		return targets, nil
 	}
 	// Each pull request's head is a commit named after it, with a closed
 	// branch review.
-	fetchPRHead = func(_ *env, _, _ string, pr int) (gh.Head, error) {
+	e.fetchPRHead = func(_ *env, _, _ string, pr int) (gh.Head, error) {
 		return gh.Head{Branch: fmt.Sprintf("feat/%d", pr), SHA: fmt.Sprintf("sha%d", pr)}, nil
 	}
-	setBranchReviews(t, func(branch string) string {
+	setBranchReviews(t, e, func(branch string) string {
 		pr := strings.TrimPrefix(branch, "feat/")
 		return `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:sha` + pr + `"}]`
 	})
 	var merged []int
-	mergePR = func(_ *env, _, _ string, pr int, head string, stdout, _ io.Writer) error {
+	e.mergePR = func(_ *env, _, _ string, pr int, head string, stdout, _ io.Writer) error {
 		if want := fmt.Sprintf("sha%d", pr); head != want {
 			t.Errorf("PR #%d merged at head %q, want the checked head %q", pr, head, want)
 		}
@@ -56,6 +54,7 @@ func runMergeCode(e *env, args ...string) (int, string, string) {
 }
 
 func TestMerge(t *testing.T) {
+	t.Parallel()
 	targets := map[int]gh.MergeTarget{
 		12: {OpenPRs: []int{20}},
 		14: {OpenPRs: []int{21}},
@@ -90,6 +89,7 @@ func TestMerge(t *testing.T) {
 }
 
 func TestMergeResolveFails(t *testing.T) {
+	t.Parallel()
 	targets := map[int]gh.MergeTarget{
 		12: {OpenPRs: []int{20}},
 		14: {},
@@ -121,6 +121,7 @@ func TestMergeResolveFails(t *testing.T) {
 }
 
 func TestMergeStopsAtFailedMerge(t *testing.T) {
+	t.Parallel()
 	e, merged := setMerge(t, map[int]gh.MergeTarget{
 		20: {IsPR: true, State: "OPEN"},
 		21: {IsPR: true, State: "OPEN"},
@@ -137,9 +138,9 @@ func TestMergeStopsAtFailedMerge(t *testing.T) {
 }
 
 // setBranchReviews makes roborev list, run with --branch, print jobs(branch).
-func setBranchReviews(t *testing.T, jobs func(branch string) string) {
+func setBranchReviews(t *testing.T, e *env, jobs func(branch string) string) {
 	t.Helper()
-	listReviews = func(_ string, args ...string) ([]roborev.Job, error) {
+	e.listReviews = func(_ *env, _ string, args ...string) ([]roborev.Job, error) {
 		if len(args) != 2 || args[0] != "--branch" {
 			t.Errorf("roborev list args = %q, want --branch and a branch", args)
 			return nil, nil
@@ -149,6 +150,7 @@ func setBranchReviews(t *testing.T, jobs func(branch string) string) {
 }
 
 func TestMergeChecksBranchReviews(t *testing.T) {
+	t.Parallel()
 	targets := map[int]gh.MergeTarget{
 		20: {IsPR: true, State: "OPEN"},
 		21: {IsPR: true, State: "OPEN"},
@@ -163,7 +165,7 @@ func TestMergeChecksBranchReviews(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, merged := setMerge(t, targets)
-			setBranchReviews(t, func(branch string) string {
+			setBranchReviews(t, e, func(branch string) string {
 				if branch == "feat/21" {
 					return tc.jobs
 				}
@@ -182,8 +184,9 @@ func TestMergeChecksBranchReviews(t *testing.T) {
 }
 
 func TestDashCMergeChecksBranchReviews(t *testing.T) {
+	t.Parallel()
 	e, _ := setMerge(t, map[int]gh.MergeTarget{21: {IsPR: true, State: "OPEN"}})
-	setBranchReviews(t, func(string) string { return "[]" })
+	setBranchReviews(t, e, func(string) string { return "[]" })
 	dir := e.dir
 	code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "merge", "21")
 	want := "bot-sessions merge: PR #21 at sha21 lacks a branch review; run bot-sessions -C " + shellQuote(dir) + " review 21\n"
@@ -193,24 +196,25 @@ func TestDashCMergeChecksBranchReviews(t *testing.T) {
 }
 
 func TestMergeBranchReviewLookupFails(t *testing.T) {
+	t.Parallel()
 	targets := map[int]gh.MergeTarget{20: {IsPR: true, State: "OPEN"}}
 	for _, tc := range []struct {
 		name    string
-		prepare func()
+		prepare func(e *env)
 		stderr  string
 	}{
-		{"pull request head", func() {
-			fetchPRHead = func(*env, string, string, int) (gh.Head, error) {
+		{"pull request head", func(e *env) {
+			e.fetchPRHead = func(*env, string, string, int) (gh.Head, error) {
 				return gh.Head{}, errors.New("gh pr view: exit status 1")
 			}
 		}, "PR #20: gh pr view: exit status 1"},
-		{"roborev list", func() {
-			listReviews = func(string, ...string) ([]roborev.Job, error) { return nil, errors.New("daemon not running") }
+		{"roborev list", func(e *env) {
+			e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return nil, errors.New("daemon not running") }
 		}, "PR #20: roborev list: daemon not running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, merged := setMerge(t, targets)
-			tc.prepare()
+			tc.prepare(e)
 			code, _, stderr := runMergeCode(e, "20")
 			want := "bot-sessions merge: " + tc.stderr + "\nbot-sessions merge: merged nothing\n"
 			if code != 1 || stderr != want {
@@ -224,6 +228,7 @@ func TestMergeBranchReviewLookupFails(t *testing.T) {
 }
 
 func TestMergeRejectsRange(t *testing.T) {
+	t.Parallel()
 	e, merged := setMerge(t, nil)
 	for args, want := range map[string]string{
 		"400:395": "bot-sessions merge: \"400:395\" is a range whose FIRST is greater than its LAST\n" + mergeUsage + "\n",
@@ -239,6 +244,7 @@ func TestMergeRejectsRange(t *testing.T) {
 }
 
 func TestMergeRejectsWord(t *testing.T) {
+	t.Parallel()
 	e, merged := setMerge(t, nil)
 	code, _, stderr := runMergeCode(e, "12", "x")
 	if want := "bot-sessions merge: \"x\" is not an issue or pull request number\n"; code != 2 || stderr != want {

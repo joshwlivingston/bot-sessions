@@ -21,8 +21,6 @@ import (
 func fakeReview(t *testing.T, e *env, prs map[int][]int, openPRs map[int][]int, heads map[int]string) *[][]string {
 	t.Helper()
 	argvs := fakeStart(t, e, "windows")
-	oldTargets, oldHead, oldPush := fetchMergeTargets, fetchPRHead, pushRepository
-	t.Cleanup(func() { fetchMergeTargets, fetchPRHead, pushRepository = oldTargets, oldHead, oldPush })
 	e.fetchNumbers = func(_ *env, _, _ string, numbers []int) (map[int][]int, error) {
 		out := map[int][]int{}
 		for _, n := range numbers {
@@ -32,17 +30,17 @@ func fakeReview(t *testing.T, e *env, prs map[int][]int, openPRs map[int][]int, 
 		}
 		return out, nil
 	}
-	fetchMergeTargets = func(_ *env, _, _ string, numbers []int) (map[int]gh.MergeTarget, error) {
+	e.fetchMergeTargets = func(_ *env, _, _ string, numbers []int) (map[int]gh.MergeTarget, error) {
 		out := map[int]gh.MergeTarget{}
 		for _, n := range numbers {
 			out[n] = gh.MergeTarget{OpenPRs: openPRs[n]}
 		}
 		return out, nil
 	}
-	fetchPRHead = func(_ *env, _, _ string, pr int) (gh.Head, error) {
+	e.fetchPRHead = func(_ *env, _, _ string, pr int) (gh.Head, error) {
 		return gh.Head{Branch: heads[pr], Repo: "me/r"}, nil
 	}
-	pushRepository = func(*env, string) (string, string, error) { return "origin", "Me/R", nil }
+	e.pushRepository = func(*env, string) (string, string, error) { return "origin", "Me/R", nil }
 	return argvs
 }
 
@@ -77,6 +75,7 @@ func assertReviewSession(t *testing.T, e *env, argvs [][]string, wt string, issu
 }
 
 func TestReviewOpensSessionOnIssueBranch(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -95,10 +94,11 @@ func TestReviewOpensSessionOnIssueBranch(t *testing.T) {
 }
 
 func TestReviewPullRequestClosingTwoIssues(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, map[int][]int{30: {14, 16}}, nil, map[int]string{30: "feat/x"})
-	fetchMergeTargets = func(*env, string, string, []int) (map[int]gh.MergeTarget, error) {
+	e.fetchMergeTargets = func(*env, string, string, []int) (map[int]gh.MergeTarget, error) {
 		t.Error("review looked up the pull request of a pull request")
 		return nil, nil
 	}
@@ -114,6 +114,7 @@ func TestReviewPullRequestClosingTwoIssues(t *testing.T) {
 }
 
 func TestReviewHandsOverBuildSession(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -145,7 +146,7 @@ func TestReviewHandsOffInsideBuildSession(t *testing.T) {
 	wrapper, _ := startHelper(t, "sleep")
 	claude, _ := startHelper(t, "sleep")
 	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
-	readyReviews(t, wt)
+	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runReviewCode(e, "14")
 	if want := "the build session for #14 closes after this turn when it is ready, and then bot-sessions review 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
@@ -223,6 +224,7 @@ func pushBranch(t *testing.T, dir string) string {
 }
 
 func TestReviewRestoresMissingWorktree(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		local bool
@@ -255,6 +257,7 @@ func TestReviewRestoresMissingWorktree(t *testing.T) {
 }
 
 func TestReviewLeavesBranchCheckedOutElsewhere(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	pushBranch(t, dir)
@@ -277,6 +280,7 @@ func TestReviewLeavesBranchCheckedOutElsewhere(t *testing.T) {
 }
 
 func TestReviewPullRequestWithoutIssues(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeReview(t, e, map[int][]int{30: {}}, nil, nil)
 	code, stdout, stderr := runReviewCode(e, "30")
@@ -286,6 +290,7 @@ func TestReviewPullRequestWithoutIssues(t *testing.T) {
 }
 
 func TestDashCReviewRefusesUnlistedFolder(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeReview(t, e, nil, nil, nil)
@@ -301,6 +306,7 @@ func TestDashCReviewRefusesUnlistedFolder(t *testing.T) {
 }
 
 func TestCheckOutsideSession(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	repo := t.TempDir()
 	wt := filepath.Join(repo, ".claude", "worktrees", "issue-14")
@@ -332,6 +338,7 @@ func TestCheckOutsideSession(t *testing.T) {
 }
 
 func TestReviewRefuses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		prepare func(t *testing.T, e *env, dir string)
@@ -355,7 +362,7 @@ func TestReviewRefuses(t *testing.T) {
 			openPRs: map[int][]int{14: {30}},
 			heads:   map[int]string{30: "feat/x"},
 			prepare: func(t *testing.T, e *env, dir string) {
-				pushRepository = func(*env, string) (string, string, error) { return "origin", "someone/r", nil }
+				e.pushRepository = func(*env, string) (string, string, error) { return "origin", "someone/r", nil }
 			},
 			want: "bot-sessions review: PR #30's branch is in me/r, and the push remote origin is someone/r\n",
 		},

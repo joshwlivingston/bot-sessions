@@ -32,9 +32,7 @@ func gateRepo(t *testing.T, branch string) string {
 // when jobs is nil.
 func runGate(t *testing.T, e *env, dir, jobs string, flags ...string) (string, string) {
 	t.Helper()
-	oldList := listReviews
-	t.Cleanup(func() { listReviews = oldList })
-	listReviews = func(got string, _ ...string) ([]roborev.Job, error) {
+	e.listReviews = func(_ *env, got string, _ ...string) ([]roborev.Job, error) {
 		if got != dir {
 			t.Errorf("roborev ran in %q, want %q", got, dir)
 		}
@@ -138,11 +136,9 @@ func TestReviewGateKeepsFailedJobs(t *testing.T) {
 
 // stubFindJob makes roborev list hold job, or lack every job when job is
 // the zero Job.
-func stubFindJob(t *testing.T, job roborev.Job) {
+func stubFindJob(t *testing.T, e *env, job roborev.Job) {
 	t.Helper()
-	old := findJob
-	t.Cleanup(func() { findJob = old })
-	findJob = func(_ string, id int) (roborev.Job, error) {
+	e.findJob = func(_ *env, _ string, id int) (roborev.Job, error) {
 		if job.ID != id {
 			return roborev.Job{}, fmt.Errorf("%w: job %d", roborev.ErrJobMissing, id)
 		}
@@ -161,7 +157,7 @@ func TestReviewGateSkip(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	dir := gateRepo(t, "feat/x")
 	jobs := `[{"id":4,"status":"failed","closed":false,"git_ref":"abc"}]`
-	stubFindJob(t, roborev.Job{ID: 4, Status: "failed", GitRef: "abc"})
+	stubFindJob(t, e, roborev.Job{ID: 4, Status: "failed", GitRef: "abc"})
 	if stdout, _ := runGate(t, e, dir, jobs); !strings.Contains(stdout, `"block"`) {
 		t.Fatalf("stdout = %q, want a block before the skip", stdout)
 	}
@@ -193,7 +189,7 @@ func TestReviewGateSkipRefuses(t *testing.T) {
 		{"missing job", roborev.Job{}, "bot-sessions review-gate: job 4 is missing from roborev list on branch feat/x\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stubFindJob(t, tc.job)
+			stubFindJob(t, e, tc.job)
 			code, stdout, stderr := runSkip(t, e, dir)
 			if code != 1 || stdout != "" || stderr != tc.want {
 				t.Errorf("skip = %d, %q, %q, want 1, empty, %q", code, stdout, stderr, tc.want)
@@ -249,6 +245,7 @@ func TestReviewGateUsesUpstreamDefaultBranch(t *testing.T) {
 }
 
 func TestBranchGateReason(t *testing.T) {
+	t.Parallel()
 	head := "abcdef0123456789"
 	ref := "branch-review:" + head
 	for _, tc := range []struct {

@@ -50,7 +50,7 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions merge: %v\n", err)
 		return 1
 	}
-	targets, err := fetchMergeTargets(e, root, remote, numbers)
+	targets, err := e.fetchMergeTargets(e, root, remote, numbers)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions merge: %v\n", err)
 		return 1
@@ -102,7 +102,7 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 	}
 	for i, pr := range prs {
 		fmt.Fprintf(stdout, "merging PR #%d\n", pr)
-		if err := mergePR(e, root, remote, pr, heads[pr], stdout, stderr); err != nil {
+		if err := e.mergePR(e, root, remote, pr, heads[pr], stdout, stderr); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions merge: PR #%d: %v\n", pr, err)
 			fmt.Fprintf(stderr, "bot-sessions merge: left unmerged: %s\n", refs(prs[i:]))
 			return 1
@@ -117,12 +117,12 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 func (e *env) checkBranchReviews(root, remote string, prs []int) (heads map[int]string, problems []string) {
 	heads = map[int]string{}
 	for _, pr := range prs {
-		head, err := fetchPRHead(e, root, remote, pr)
+		head, err := e.fetchPRHead(e, root, remote, pr)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("PR #%d: %v", pr, err))
 			continue
 		}
-		jobs, err := listReviews(root, "--branch", head.Branch)
+		jobs, err := e.listReviews(e, root, "--branch", head.Branch)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("PR #%d: roborev list: %v", pr, err))
 			continue
@@ -154,9 +154,9 @@ func (e *env) checkBranchReviews(root, remote string, prs []int) (heads map[int]
 	return heads, problems
 }
 
-// branchReviewPassed reports whether pull request pr's head has a branch
-// review that is done and closed. Tests replace it.
-var branchReviewPassed = func(e *env, root, remote string, pr int) bool {
+// defaultBranchReviewPassed reports whether pull request pr's head has a branch
+// review that is done and closed.
+func defaultBranchReviewPassed(e *env, root, remote string, pr int) bool {
 	_, problems := e.checkBranchReviews(root, remote, []int{pr})
 	return len(problems) == 0
 }
@@ -170,9 +170,9 @@ func refs(numbers []int) string {
 	return strings.Join(names, ", ")
 }
 
-// fetchMergeTargets asks GitHub what each number names. A number that names
-// nothing is left out. Tests replace it.
-var fetchMergeTargets = func(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error) {
+// defaultFetchMergeTargets asks GitHub what each number names. A number that names
+// nothing is left out.
+func defaultFetchMergeTargets(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error) {
 	host, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return nil, err
@@ -180,10 +180,10 @@ var fetchMergeTargets = func(e *env, root, remote string, numbers []int) (map[in
 	return e.gh.MergeTargets(context.Background(), host, repo, numbers)
 }
 
-// mergePR squash-merges pull request pr in the upstream remote's repository,
-// and only while its head is the commit head, which the branch review
-// checked. gh's output goes to stdout and stderr. Tests replace it.
-var mergePR = func(e *env, root, remote string, pr int, head string, stdout, stderr io.Writer) error {
+// defaultMergePR squash-merges pull request pr in the upstream remote's
+// repository, and only while its head is the commit head, which the branch
+// review checked. gh's output goes to stdout and stderr.
+func defaultMergePR(e *env, root, remote string, pr int, head string, stdout, stderr io.Writer) error {
 	_, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return err

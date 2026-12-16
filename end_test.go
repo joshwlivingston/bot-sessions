@@ -66,7 +66,7 @@ func TestEndHandsOffInsideReviewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
-	readyReviews(t, wt)
+	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runEndCode(t, e, "12", "14")
 	if want := "the review session for #14 closes after this turn when it is ready, and then bot-sessions end 12 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
@@ -123,7 +123,7 @@ func endInsideReviewSession(t *testing.T, ready bool, next []string, reason stri
 	}
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
 	if ready {
-		readyReviews(t, wt)
+		readyReviews(t, e, wt)
 	}
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runEndCode(t, e, "14")

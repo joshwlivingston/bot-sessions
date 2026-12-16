@@ -299,7 +299,7 @@ func TestRestartHandsOffInsideReadySession(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt, wrapper, _ := runningSession(t, e, dir, 14, "build", "feat/x")
-	readyReviews(t, wt)
+	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	e.moveTo(wt)
 	code, stdout, stderr := runRestartCode(e, "--mode", "review", "14")
@@ -346,7 +346,7 @@ func TestRestartInsideReadySessionWithErrorRunsAtOnce(t *testing.T) {
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt, _, _ := runningSession(t, e, dir, 14, "build", "feat/x")
 	runningSession(t, e, dir, 16, "build", "feat/y")
-	readyReviews(t, wt)
+	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, _, stderr := runRestartCode(e, "--mode", "review", "16", "99")
 	if code != 1 || !strings.Contains(stderr, "#99 has no recorded session") {

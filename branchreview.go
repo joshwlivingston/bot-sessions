@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
 )
 
@@ -33,39 +32,39 @@ func branchReviewRef(sha string) string {
 	return branchReviewPrefix + sha
 }
 
-// These are variables so tests can run review-branch without GitHub or
-// roborev.
-var (
-	// listBranchPRs returns the open pull requests whose head is branch, in
-	// the upstream remote's repository.
-	listBranchPRs = func(e *env, root, remote, branch string) ([]gh.BranchPR, error) {
-		_, repo, err := e.ghRepo(e, root, remote)
-		if err != nil {
-			return nil, err
-		}
-		_, nwo, err := e.remoteGitHubRepo(root, remote)
-		if err != nil {
-			return nil, err
-		}
-		_, pushNWO, err := e.remoteGitHubRepo(root, e.pushRemote(root))
-		if err != nil {
-			return nil, err
-		}
-		owner, _, _ := strings.Cut(pushNWO, "/")
-		return e.gh.BranchPRs(root, repo, branch, nwo, owner)
+// defaultListBranchPRs returns the open pull requests whose head is branch,
+// in the upstream remote's repository.
+func defaultListBranchPRs(e *env, root, remote, branch string) ([]gh.BranchPR, error) {
+	_, repo, err := e.ghRepo(e, root, remote)
+	if err != nil {
+		return nil, err
 	}
-	// fetchIssueTexts reads each issue's title, body and comments.
-	fetchIssueTexts = func(e *env, root, remote string, issues []int) ([]gh.IssueThread, error) {
-		_, repo, err := e.ghRepo(e, root, remote)
-		if err != nil {
-			return nil, err
-		}
-		return e.gh.IssueThreads(root, repo, issues)
+	_, nwo, err := e.remoteGitHubRepo(root, remote)
+	if err != nil {
+		return nil, err
 	}
-	// enqueueRun queues prompt as a roborev task labeled label, from dir, and
-	// returns the job's id.
-	enqueueRun = (roborev.Roborev{}).Enqueue
-)
+	_, pushNWO, err := e.remoteGitHubRepo(root, e.pushRemote(root))
+	if err != nil {
+		return nil, err
+	}
+	owner, _, _ := strings.Cut(pushNWO, "/")
+	return e.gh.BranchPRs(root, repo, branch, nwo, owner)
+}
+
+// defaultFetchIssueTexts reads each issue's title, body and comments.
+func defaultFetchIssueTexts(e *env, root, remote string, issues []int) ([]gh.IssueThread, error) {
+	_, repo, err := e.ghRepo(e, root, remote)
+	if err != nil {
+		return nil, err
+	}
+	return e.gh.IssueThreads(root, repo, issues)
+}
+
+// defaultEnqueueRun queues prompt as a roborev task labeled label, from dir,
+// and returns the job's id.
+func defaultEnqueueRun(e *env, dir, prompt, label string) (int, error) {
+	return e.roborev.Enqueue(dir, prompt, label)
+}
 
 func (e *env) runReviewBranch(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
@@ -123,11 +122,11 @@ func (e *env) reviewBranch(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	texts, err := fetchIssueTexts(e, root, remote, issues)
+	texts, err := e.fetchIssueTexts(e, root, remote, issues)
 	if err != nil {
 		return err
 	}
-	id, err := enqueueRun(dir, branchReviewPrompt(texts, base, head, diff), branchReviewRef(head))
+	id, err := e.enqueueRun(e, dir, branchReviewPrompt(texts, base, head, diff), branchReviewRef(head))
 	if err != nil {
 		return err
 	}
@@ -140,7 +139,7 @@ func (e *env) reviewBranch(stdout io.Writer) error {
 // open pull request closes. When the branch lacks an open pull request,
 // the issue is the one whose recorded session works in worktree.
 func (e *env) reviewIssues(root, remote, branch, worktree string) ([]int, error) {
-	prs, err := listBranchPRs(e, root, remote, branch)
+	prs, err := e.listBranchPRs(e, root, remote, branch)
 	if err != nil {
 		return nil, err
 	}
