@@ -76,6 +76,9 @@ type selector struct {
 	// without a GitHub lookup. When the lookup fails, the recorded issues
 	// stay selected, and the selection carries the error.
 	recorded bool
+	// filterRanges is whether the command filters its own list by each
+	// range, without a lookup, unless --prs-only limits N to pull requests.
+	filterRanges bool
 }
 
 // candidate is one issue or draft session that --all and the picker cover.
@@ -107,6 +110,8 @@ type selection struct {
 	ranged map[int]bool
 	// picked holds the candidates that --all or the picker selected.
 	picked []candidate
+	// ranges holds the ranges that a filterRanges selector keeps.
+	ranges []issuerange.Range
 }
 
 // selectIssues reads a command's --all and arguments, and checks the
@@ -159,10 +164,21 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 		}
 		return candidateSelection(true, cands), 0, true
 	}
+	var ranges []issuerange.Range
+	if s.filterRanges && !s.kinds.prsOnly {
+		items = slices.DeleteFunc(items, func(it issuerange.Item) bool {
+			if it.IsRange() {
+				ranges = append(ranges, it.Range)
+			}
+			return it.IsRange()
+		})
+	}
 	if sel, code, ok = e.expandRanges(s, items, stdout, stderr); !ok {
 		return sel, code, ok
 	}
-	return e.resolvePRs(s, sel, stdout, stderr)
+	sel, code, ok = e.resolvePRs(s, sel, stdout, stderr)
+	sel.ranges = ranges
+	return sel, code, ok
 }
 
 // resolvePRs replaces each pull request number in sel with the issues that

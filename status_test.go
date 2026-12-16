@@ -984,7 +984,7 @@ func setAroundRepo(t *testing.T) *env {
 
 func TestStatusAround(t *testing.T) {
 	t.Parallel()
-	for _, flag := range []string{"--around", "-a"} {
+	for _, flag := range []string{"--around", "-A"} {
 		t.Run(flag, func(t *testing.T) {
 			e := setAroundRepo(t)
 			assertGolden(t, "status-around", runStatusOK(t, e, flag, "2"))
@@ -1162,6 +1162,38 @@ func TestStatusNumbersWatchIssueCloses(t *testing.T) {
 	}
 }
 
+func TestStatusRange(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{issue(1), issue(3), issue(7)}, nil)
+	e.rangeIssues = func(*env, int, int) ([]int, error) {
+		t.Error("status looked up the issues in a range")
+		return nil, nil
+	}
+	if got, want := runStatusOK(t, e, "2:5"), "Ready now\n  #3  unplanned  Issue 3\n"; got != want {
+		t.Errorf("status 2:5 = %q, want %q", got, want)
+	}
+	if got, want := runStatusOK(t, e, "4:6"), "No named issue is open.\n"; got != want {
+		t.Errorf("status 4:6 = %q, want %q", got, want)
+	}
+	if got, want := runStatusOK(t, e, "7", "1:2"), "Ready now\n  #1  unplanned  Issue 1\n  #7  unplanned  Issue 7\n"; got != want {
+		t.Errorf("status 7 1:2 = %q, want %q", got, want)
+	}
+}
+
+func TestStatusAll(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{issue(1), issue(3)}, nil)
+	all := runStatusOK(t, e, "--all")
+	if want := "Ready now\n  #1  unplanned  Issue 1\n  #3  unplanned  Issue 3\n"; all != want {
+		t.Errorf("status --all = %q, want %q", all, want)
+	}
+	if bare := runStatusOK(t, e); bare != all {
+		t.Errorf("status = %q, want the --all output %q", bare, all)
+	}
+}
+
 func TestStatusNumbersNotOpen(t *testing.T) {
 	t.Parallel()
 	const want = "bot-sessions status: #2 is not an open issue in this repository\n" +
@@ -1194,8 +1226,13 @@ func TestStatusArgumentErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"x"}, "bot-sessions status: \"x\" is not an issue number\n"},
-		{[]string{"0"}, "bot-sessions status: \"0\" is not an issue number\n"},
+		{[]string{"x"}, "bot-sessions status: \"x\" is neither an issue number nor a range FIRST:LAST\nusage: " + statusUsage + "\n"},
+		{[]string{"0"}, "bot-sessions status: \"0\" is neither an issue number nor a range FIRST:LAST\nusage: " + statusUsage + "\n"},
+		{[]string{"400:395"}, "bot-sessions status: \"400:395\" is a range whose FIRST is greater than its LAST\nusage: " + statusUsage + "\n"},
+		{[]string{"--all", "14"}, "bot-sessions status: --all can't be used with numbers\nusage: " + statusUsage + "\n"},
+		{[]string{"--issues-only", "--prs-only", "14"}, "bot-sessions status: --issues-only can't be used with --prs-only\nusage: " + statusUsage + "\n"},
+		{[]string{"--prs-only"}, "bot-sessions status: --prs-only needs at least one number or range\nusage: " + statusUsage + "\n"},
+		{[]string{"--all", "--around"}, "bot-sessions status: --around needs issue numbers\n"},
 		{[]string{"--expand"}, "bot-sessions status: --expand needs issue numbers\n"},
 		{[]string{"--chain"}, "bot-sessions status: --chain needs issue numbers\n"},
 		{[]string{"--around"}, "bot-sessions status: --around needs issue numbers\n"},
