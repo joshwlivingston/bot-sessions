@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"path/filepath"
 	"slices"
@@ -77,11 +78,11 @@ func TestExpandRanges(t *testing.T) {
 		{name: "no issue", args: []string{"20:30"}, issues: []int{5},
 			code: 1, stderr: "bot-sessions start: \"20:30\" names no issue or pull request\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "large range without a terminal", args: []string{"20:30"}, issues: eleven,
-			want: selection{issues: eleven}, ok: true, stderr: "bot-sessions start: 20:30 names 11 issues, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
+			want: selection{issues: eleven}, ok: true, stderr: "bot-sessions start: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "large range declined", args: []string{"20:30"}, issues: eleven, answer: "n",
-			stdout: "Continue? [y/N] ran no command\n", stderr: "bot-sessions start: 20:30 names 11 issues, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
+			stdout: "Continue? [y/N] ran no command\n", stderr: "bot-sessions start: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "large range accepted", args: []string{"20:30"}, issues: eleven, answer: "y",
-			want: selection{issues: eleven}, ok: true, stdout: "Continue? [y/N] ", stderr: "bot-sessions start: 20:30 names 11 issues, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
+			want: selection{issues: eleven}, ok: true, stdout: "Continue? [y/N] ", stderr: "bot-sessions start: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "ten issues", args: []string{"20:29"}, issues: eleven, answer: "n",
 			want: selection{issues: eleven[:10]}, ok: true, wantLookups: [][2]int{{20, 29}}},
 	} {
@@ -277,5 +278,20 @@ func TestSelectionKinds(t *testing.T) {
 				t.Errorf("lookups = %v, want %v", *calls, tc.lookups)
 			}
 		})
+	}
+}
+
+func TestApproveRecordedPlanWithoutGitHub(t *testing.T) {
+	t.Parallel()
+	dir := approveRepo(t, 14)
+	e := testEnv(t, dir)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	calls := setPRs(t, e, nil, errors.New("gh is offline"))
+	code, stdout, stderr := runApproveCode(e, "14", "20")
+	if want := "approved #14; next: bot-sessions continue 14\n"; code != 1 || stdout != want || stderr != "bot-sessions approve: gh is offline\n" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 1, %q and the lookup error", code, stdout, stderr, want)
+	}
+	if want := [][]int{{20}}; !slices.EqualFunc(*calls, want, slices.Equal) {
+		t.Errorf("lookups = %v, want %v", *calls, want)
 	}
 }

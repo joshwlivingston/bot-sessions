@@ -19,7 +19,7 @@ import (
 
 // selectionHelp explains the arguments that every command that selects
 // issues accepts.
-const selectionHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 issues asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals."
+const selectionHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals."
 
 // prClosesHelp explains a pull request number for the commands that act on
 // issues.
@@ -46,7 +46,7 @@ func (k kindFlags) name() string {
 	return ""
 }
 
-// largeRange is the most issues a range names before the command asks.
+// largeRange is the most numbers a range names before the command asks.
 const largeRange = 10
 
 // selector says how a command selects issues.
@@ -415,7 +415,7 @@ func (e *env) expandRanges(s selector, items issuerange.Selection, stdout, stder
 			return selection{}, 1, false
 		}
 		if len(inside) > largeRange {
-			fmt.Fprintf(stderr, "bot-sessions %s: %s names %d issues, #%d to #%d\n", s.name, arg, len(inside), inside[0], inside[len(inside)-1])
+			fmt.Fprintf(stderr, "bot-sessions %s: %s names %d numbers, #%d to #%d\n", s.name, arg, len(inside), inside[0], inside[len(inside)-1])
 			if e.stdinIsTerminal() && !newConfirm(e.stdin, stdout)("Continue?") {
 				fmt.Fprintln(stdout, "ran no command")
 				return selection{}, 0, false

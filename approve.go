@@ -45,7 +45,8 @@ func (e *env) runApprove(all bool, kinds kindFlags, args []string, stdout, stder
 		return code
 	}
 	issues, all := sel.issues, sel.all
-	if _, err := e.approve(issues, all, true, stdout); err != nil {
+	_, err := e.approve(issues, all, true, stdout)
+	if err = errors.Join(err, sel.lookupErr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions approve: %v\n", err)
 		return 1
 	}
@@ -53,9 +54,10 @@ func (e *env) runApprove(all bool, kinds kindFlags, args []string, stdout, stder
 }
 
 // planSelector selects issues for approve, build and continue, whose --all
-// and picker cover the recorded plan sessions.
+// and picker cover the recorded plan sessions. They act on recorded
+// sessions only, so a recorded number is an issue without a GitHub lookup.
 func planSelector(name, usage string, kinds kindFlags) selector {
-	return selector{name: name, usage: usage, ownAll: true, candidates: planSessionCandidates, kinds: kinds}
+	return selector{name: name, usage: usage, ownAll: true, candidates: planSessionCandidates, kinds: kinds, recorded: true}
 }
 
 // approve records the hash of each plan session's draft among the named

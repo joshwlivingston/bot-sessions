@@ -41,9 +41,7 @@ const continueUsage = "usage: " + continueSynopsis
 const continueHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session."
 
 func (e *env) runContinue(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	s := planSelector("continue", continueUsage, kinds)
-	s.recorded = true
-	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(planSelector("continue", continueUsage, kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}

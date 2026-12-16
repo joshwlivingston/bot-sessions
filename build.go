@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -39,7 +40,7 @@ func (e *env) runBuild(all bool, kinds kindFlags, args []string, stdout, stderr 
 		return code
 	}
 	issues, all := sel.issues, sel.all
-	if err := e.build(issues, all, true, stdout); err != nil {
+	if err := errors.Join(e.build(issues, all, true, stdout), sel.lookupErr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions build: %v\n", err)
 		return 1
 	}
