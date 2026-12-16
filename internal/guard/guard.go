@@ -351,14 +351,15 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, drafts []
 		}
 		for _, sub := range sessionCommands {
 			if call, ok := botSessionsSubArgs(c, dir, !powershell, sub); ok {
-				if text := sessionCommandPrompt(c, call, sub); text != "" {
+				var text string
+				if sub == "restart" {
+					text = restartPrompt(c, call)
+				} else {
+					text = sessionCommandPrompt(c, call, sub)
+				}
+				if text != "" {
 					parts = append(parts, text)
 				}
-			}
-		}
-		if call, ok := botSessionsSubArgs(c, dir, !powershell, "restart"); ok {
-			if text := restartPrompt(c, call); text != "" {
-				parts = append(parts, text)
 			}
 		}
 		// An assignment before gh lasts for that command only.
@@ -2104,8 +2105,9 @@ func addHandOff(p *promptLines, sub string) {
 	}
 }
 
-// sessionCommandPrompt describes bot-sessions sub, one of sessionCommands:
-// the repository and each argument, with issue numbers as #N. It returns ""
+// sessionCommandPrompt describes bot-sessions sub, one of sessionCommands
+// other than restart, which restartPrompt describes: the repository and each
+// argument, with issue numbers as #N. It returns ""
 // for --help, which acts on nothing.
 func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) string {
 	p := &promptLines{}
