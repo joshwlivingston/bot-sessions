@@ -176,3 +176,20 @@ func TestBuildRecordedPlanWithoutGitHub(t *testing.T) {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }
+
+func TestBuildInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
+	t.Parallel()
+	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	wt := worktreeOf(t, e, 14)
+	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	setPRs(t, e, nil, errors.New("gh is offline"))
+	e.moveTo(wt)
+	code, _, stderr := runBuildCode(e, "14", "20")
+	if code != 1 || !strings.Contains(stderr, "gh is offline") || !strings.HasSuffix(stderr, "#14's session stays open, so these errors stay readable; run the command again for #14\n") {
+		t.Errorf("exit code = %d, stderr = %q, want 1, the lookup error and #14 kept open", code, stderr)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("build opened tabs: %q", *argvs)
+	}
+}
