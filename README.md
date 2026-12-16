@@ -17,6 +17,11 @@ flowchart TD
     build
     review
     end
+    subgraph workflow[" "]
+    plan
+    build
+    review
+    end
     issue(["Issue N"]) == "plan N" ==> plan
     draft["Draft"] == "issue create" ==> issue
     plan["Plan"] == "build N" ==> build
@@ -25,7 +30,7 @@ flowchart TD
     pr == "merge N" ==> main
     review -. "restart -m build N" .-> build
     build & review -. "restart -m plan N" .-> plan
-    plan & build & review -. "draft" .-> draft
+    workflow -. "draft" .-> draft
     review -. "restart N" .-> review
     plan -. "restart N" .-> plan
     build -. "restart N" .-> build
