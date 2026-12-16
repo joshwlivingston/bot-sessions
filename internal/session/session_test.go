@@ -117,7 +117,7 @@ func TestSteps(t *testing.T) {
 		next        []string
 		filesIssues bool
 	}{
-		{NewDraft("/r/app", 2), false, "app/draft-2 (draft)", "", "a draft session", nil, []string{"build", "5"}, true},
+		{New("/r/app", 2, "draft"), false, "app/draft-2 (draft)", "", "a draft session", nil, []string{"build", "5"}, true},
 		{New("/r/app", 5, "plan"), true, "app/5 (plan)", "plan 5", "the plan session for #5", nil, []string{"continue", "5"}, false},
 		{New("/r/app", 5, "build"), true, "app/5 (build)", "build 5", "the build session for #5", []string{"p review-gate"}, []string{"build", "5"}, false},
 		{New("/r/app", 5, "review"), true, "app/5 (review)", "review 5", "the review session for #5", []string{"p review-gate --branch"}, []string{"build", "5"}, false},
@@ -140,14 +140,23 @@ func TestSteps(t *testing.T) {
 	if st, ok := Lookup("draft"); !ok || !st.FilesIssues() {
 		t.Error("Lookup(draft) lacks the draft step")
 	}
-	if NewDraft("/r/app", 3).HasIssue() || !New("/r/app", 3, "plan").HasIssue() || !(Session{Issue: 3, Mode: "start"}).HasIssue() {
+	if New("/r/app", 3, "draft").HasIssue() || !New("/r/app", 3, "plan").HasIssue() || !(Session{Issue: 3, Mode: "start"}).HasIssue() {
 		t.Error("HasIssue: want false for draft and true for plan and an older release's mode")
 	}
-	if l := NewDraft("/r/app", 3).Label(); l != "draft-3" {
+	if l := New("/r/app", 3, "draft").Label(); l != "draft-3" {
 		t.Errorf("draft Label() = %q", l)
 	}
 	if l := New("/r/app", 3, "plan").Label(); l != "#3" {
 		t.Errorf("plan Label() = %q", l)
+	}
+	for mode, want := range map[string]*Session{
+		"draft":  {Mode: "draft", Worktree: filepath.Join("/r", ".claude", "worktrees", "draft-3")},
+		"review": {Issue: 3, Mode: "review", Worktree: filepath.Join("/r", ".claude", "worktrees", "issue-3")},
+		"start":  {Issue: 3, Mode: "start", Worktree: filepath.Join("/r", ".claude", "worktrees", "issue-3")},
+	} {
+		if got := New("/r", 3, mode); !reflect.DeepEqual(got, want) {
+			t.Errorf("New(%s) = %+v, want %+v", mode, got, want)
+		}
 	}
 }
 
@@ -221,7 +230,7 @@ func TestDone(t *testing.T) {
 		}
 	}
 
-	draft := NewDraft("/r", 1)
+	draft := New("/r", 1, "draft")
 	if ok, _ := draft.Step().Done(nil); ok {
 		t.Error("draft before filing is done")
 	}

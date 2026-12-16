@@ -135,7 +135,7 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	s := opening{Session: session.NewDraft(root, n), promptFile: filepath.Join(prompts, "draft-"+strconv.Itoa(n)+".md")}
+	s := opening{Session: session.New(root, n, "draft"), promptFile: filepath.Join(prompts, "draft-"+strconv.Itoa(n)+".md")}
 	return e.launch(root, self, base, []opening{s}, stdout)
 }
 

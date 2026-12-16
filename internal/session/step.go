@@ -26,6 +26,9 @@ const WorktreesFolder = ".claude/worktrees"
 type Step interface {
 	// HasIssue reports whether the step's session belongs to an issue.
 	HasIssue() bool
+	// Dir is the session's worktree for issue or draft n, under root, the
+	// main worktree.
+	Dir(root string, n int) string
 	// Title is the tab's name, such as app/12 (plan), where repo is the
 	// main worktree's folder.
 	Title(repo string) string
@@ -105,21 +108,26 @@ func DraftDir(root string, n int) string {
 	return filepath.Join(root, filepath.FromSlash(WorktreesFolder), "draft-"+strconv.Itoa(n))
 }
 
-// New is issue n's session in mode, in the issue's own worktree under
-// root, the main worktree.
+// New is the session in mode for issue or draft n, in the worktree that
+// its step names under root, the main worktree. A mode that an older
+// bot-sessions wrote keeps the issue's worktree.
 func New(root string, n int, mode string) *Session {
-	return &Session{Issue: n, Mode: mode, Worktree: IssueDir(root, n)}
-}
-
-// NewDraft is draft n's session, in its own worktree under root.
-func NewDraft(root string, n int) *Session {
-	return &Session{Mode: "draft", Worktree: DraftDir(root, n)}
+	s := &Session{Issue: n, Mode: mode, Worktree: IssueDir(root, n)}
+	if st := s.Step(); st != nil {
+		s.Worktree = st.Dir(root, n)
+		if !st.HasIssue() {
+			s.Issue = 0
+		}
+	}
+	return s
 }
 
 // issueStep holds what the plan, build and review steps share.
 type issueStep struct{ *Session }
 
 func (s issueStep) HasIssue() bool { return true }
+
+func (s issueStep) Dir(root string, n int) string { return IssueDir(root, n) }
 
 func (s issueStep) Title(repo string) string {
 	return fmt.Sprintf("%s/%d (%s)", repo, s.Issue, s.Mode)
@@ -144,6 +152,8 @@ func (s issueStep) FilesIssues() bool { return false }
 type Draft struct{ *Session }
 
 func (d Draft) HasIssue() bool { return false }
+
+func (d Draft) Dir(root string, n int) string { return DraftDir(root, n) }
 
 func (d Draft) Title(repo string) string {
 	return fmt.Sprintf("%s/%s (draft)", repo, filepath.Base(d.Worktree))
