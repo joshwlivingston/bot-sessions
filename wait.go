@@ -18,6 +18,8 @@ import (
 
 const waitSynopsis = "bot-sessions wait [--any] [--timeout DURATION] (--all | N...)"
 
+const waitUsage = "usage: " + waitSynopsis
+
 func newWaitCmd(e *env) *cobra.Command {
 	var opts waitOptions
 	const summary = "wait until a session is ready for the next step"
@@ -72,11 +74,11 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 		return 1
 	}
 	if opts.timeout < 0 {
-		fmt.Fprintf(stderr, "bot-sessions wait: --timeout is %s; give a positive duration\nusage: %s\n", opts.timeout, waitSynopsis)
+		fmt.Fprintf(stderr, "bot-sessions wait: --timeout is %s; give a positive duration\n%s\n", opts.timeout, waitUsage)
 		return 2
 	}
 	s := selector{
-		name: "wait", usage: "usage: " + waitSynopsis, labels: true, what: "recorded session",
+		name: "wait", usage: waitUsage, labels: true, what: "recorded session",
 		lookup: (*env).recordedRangeIssues, kinds: opts.kinds, recorded: true,
 		candidates: func(e *env) ([]candidate, error) {
 			// A stopped session that never became ready has nothing to

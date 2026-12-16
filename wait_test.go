@@ -251,7 +251,7 @@ func TestWaitUsageErrorsExit2(t *testing.T) {
 			t.Errorf("wait %q: exit code = %d, stdout = %q, want 2 and nothing", args, code, stdout)
 		}
 	}
-	checkWait(t, e, []string{"--timeout", "-1s", "75"}, 2, "", "bot-sessions wait: --timeout is -1s; give a positive duration\nusage: "+waitSynopsis+"\n")
+	checkWait(t, e, []string{"--timeout", "-1s", "75"}, 2, "", "bot-sessions wait: --timeout is -1s; give a positive duration\n"+waitUsage+"\n")
 }
 
 func TestWaitAllWithoutRecords(t *testing.T) {
