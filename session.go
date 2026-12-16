@@ -200,7 +200,9 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 	}
 	if next != nil {
 		if err := runNext(self, root, next); err != nil {
-			return err
+			// Only this tab shows the error otherwise, and nobody may be
+			// at it.
+			return errors.Join(err, e.failHandOff(rec, err.Error()))
 		}
 		return e.removeEphemeral(root, stdout)
 	}
@@ -302,11 +304,35 @@ func runNext(self, root string, args []string) error {
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, worktreeEnv+"=") || strings.HasPrefix(kv, modeEnv+"=")
 	})
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	var errOut strings.Builder
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, io.MultiWriter(os.Stderr, &errOut)
 	if err := cmd.Run(); err != nil {
+		// The command's own message says why, where the exit status
+		// only says that it failed.
+		lines := strings.FieldsFunc(errOut.String(), func(r rune) bool { return r == '\r' || r == '\n' })
+		if len(lines) > 0 {
+			return errors.New(strings.Join(lines, "; "))
+		}
 		return fmt.Errorf("bot-sessions %s: %v", strings.Join(args, " "), err)
 	}
 	return nil
+}
+
+// failHandOff records reason as the error of the session in rec's worktree
+// after its hand-off command failed. A record that holds its own error or a
+// running wrapper stays as it is. A worktree whose record the command
+// removed gets a new failed record.
+func (e *env) failHandOff(rec sessionRecord, reason string) error {
+	return e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, rec.Worktree) })
+		if i < 0 {
+			return append(records, sessionRecord{Issue: rec.Issue, Mode: rec.Mode, Worktree: rec.Worktree, Started: e.now(), Error: reason}), nil
+		}
+		if r := &records[i]; r.WrapperPID == 0 && r.Error == "" && !r.closing() {
+			r.Error, r.ClaudePID, r.Started = reason, 0, e.now()
+		}
+		return records, nil
+	})
 }
 
 // takeOver ends the session recorded in worktree, or drops its record when

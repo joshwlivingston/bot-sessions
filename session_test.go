@@ -290,7 +290,11 @@ func fakeHandOff() int {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if _, err := e.updateRecord(wd, func(r *sessionRecord) { r.Next, r.HandOff = []string{"end", "14"}, true }); err != nil {
+	next := []string{"end", "14"}
+	if n := os.Getenv("BOT_SESSIONS_NEXT"); n != "" {
+		next = strings.Fields(n)
+	}
+	if _, err := e.updateRecord(wd, func(r *sessionRecord) { r.Next, r.HandOff = next, true }); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -316,6 +320,56 @@ func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
 	}
 	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
 		t.Errorf("records after = %+v, %v, want none", after, err)
+	}
+}
+
+func TestSessionRecordsTheErrorOfAFailedNextCommand(t *testing.T) {
+	e, wt := startedSession(t)
+	e.selfPath = func() (string, error) { return os.Args[0], nil }
+	e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
+	setStdin(e, "\n")
+	t.Setenv("BOT_SESSIONS_NEXT", "fail-next")
+	const want = "bot-sessions review: the terminal refused the tab"
+	code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
+	if code != 0 || !strings.Contains(stderr, want) {
+		t.Errorf("exit code = %d, stderr:\n%s\nwant the next command's error", code, stderr)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records = %+v, %v, want one", records, err)
+	}
+	if r := records[0]; r.Error != want || r.WrapperPID != 0 || r.ClaudePID != 0 {
+		t.Errorf("record = %+v, want it failed with %q", r, want)
+	}
+}
+
+func TestFailHandOffKeepsAnotherError(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	setSessionsDir(t, e)
+	failed, running, gone := t.TempDir(), t.TempDir(), t.TempDir()
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "review", Worktree: failed, Error: "its tab opened, but the session didn't start within 30s"})
+	addRecord(t, e, sessionRecord{Issue: 15, Mode: "review", Worktree: running, WrapperPID: 7})
+	for _, wt := range []string{failed, running, gone} {
+		if err := e.failHandOff(sessionRecord{Issue: 16, Mode: "build", Worktree: wt}, "bot-sessions review: refused"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, len(records))
+	for i, r := range records {
+		got[i] = fmt.Sprintf("#%d %s %d %q", r.Issue, r.Mode, r.WrapperPID, r.Error)
+	}
+	want := []string{
+		`#14 review 0 "its tab opened, but the session didn't start within 30s"`,
+		`#15 review 7 ""`,
+		`#16 build 0 "bot-sessions review: refused"`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("records =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
