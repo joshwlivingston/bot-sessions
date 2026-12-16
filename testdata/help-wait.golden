@@ -1,6 +1,6 @@
 wait until a session is ready for the next step
 
-Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. A pull request number names the sessions of the issues in this repository that the pull request closes. N may also be a draft session's label, such as draft-1. A range names the recorded sessions in it, and the sessions of the pull requests in it. --all names every recorded session, draft sessions included.
+Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. A pull request number names the sessions of the issues in this repository that the pull request closes. N may also be a draft session's label, such as draft-1. A range names the recorded sessions in it, and the sessions of the pull requests in it. --all names every recorded session that is running or ready, draft sessions included.
 
 wait returns when every named session is ready, or with --any as soon as one is. Each ready session prints one line, such as "#75 plan session is ready".
 
@@ -19,7 +19,7 @@ Usage:
   bot-sessions wait [--any] [--timeout DURATION] (--all | N...)
 
 Flags:
-  -a, --all                wait on every recorded session
+  -a, --all                wait on every running or ready recorded session
       --any                return as soon as one named session is ready
   -h, --help               help for wait
       --issues-only        leave pull requests out of the numbers and ranges

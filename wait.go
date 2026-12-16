@@ -28,7 +28,7 @@ func newWaitCmd(e *env) *cobra.Command {
 		Short: summary,
 		Long: summary + `
 
-` + selectionHelp + ` A pull request number names the sessions of the issues in this repository that the pull request closes. N may also be a draft session's label, such as draft-1. A range names the recorded sessions in it, and the sessions of the pull requests in it. --all names every recorded session, draft sessions included.
+` + selectionHelp + ` A pull request number names the sessions of the issues in this repository that the pull request closes. N may also be a draft session's label, such as draft-1. A range names the recorded sessions in it, and the sessions of the pull requests in it. --all names every recorded session that is running or ready, draft sessions included.
 
 wait returns when every named session is ready, or with --any as soon as one is. Each ready session prints one line, such as "#75 plan session is ready".
 
@@ -46,7 +46,7 @@ wait exits 0 when the sessions are ready. It exits 2 on a usage error. It exits 
 			return e.runWait(opts, args, stdout, stderr)
 		}),
 	}
-	cmd.Flags().BoolVarP(&opts.all, "all", "a", false, "wait on every recorded session")
+	cmd.Flags().BoolVarP(&opts.all, "all", "a", false, "wait on every running or ready recorded session")
 	cmd.Flags().BoolVar(&opts.any, "any", false, "return as soon as one named session is ready")
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", 0, "give up after `DURATION`, such as 30m; without it, wait has no limit")
 	addKindFlags(cmd.Flags(), &opts.kinds)
