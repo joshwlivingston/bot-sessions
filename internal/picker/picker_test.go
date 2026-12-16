@@ -48,16 +48,19 @@ func TestPickKeys(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, in string
+		height   int
 		want     []int
 	}{
-		{"enter picks the cursor row", "\x1b[B\r", []int{1}},
-		{"space twice unchecks", "  \x1b[B\r", []int{1}},
-		{"down stops at the last row", "\x1b[B\x1b[B\x1b[B\x1b[B \r", []int{2}},
-		{"end and home", "\x1b[F \x1b[H \r", []int{0, 2}},
-		{"q cancels", " q", nil},
-		{"input ends", " \x1b[B", nil},
+		{"enter picks the cursor row", "\x1b[B\r", 0, []int{1}},
+		{"space twice unchecks", "  \x1b[B\r", 0, []int{1}},
+		{"down stops at the last row", "\x1b[B\x1b[B\x1b[B\x1b[B \r", 0, []int{2}},
+		{"end and home", "\x1b[F \x1b[H \r", 0, []int{0, 2}},
+		{"page down moves one window", "\x1b[6~\r", 5, []int{2}},
+		{"page up moves one window", "\x1b[F\x1b[5~\r", 4, []int{1}},
+		{"q cancels", " q", 0, nil},
+		{"input ends", " \x1b[B", 0, nil},
 	} {
-		got, err := Pick(strings.NewReader(tc.in), &strings.Builder{}, 0, 0, "", choices)
+		got, err := Pick(strings.NewReader(tc.in), &strings.Builder{}, 0, tc.height, "", choices)
 		if err != nil || !slices.Equal(got, tc.want) {
 			t.Errorf("%s: Pick = %v, %v; want %v, nil", tc.name, got, err, tc.want)
 		}
