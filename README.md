@@ -14,10 +14,10 @@ flowchart BT
     subgraph any[" "]
     draft
     subgraph workflow[" "]
-    review
+    plan
     subgraph builder[" "]
     build
-    plan
+    review
     end
     end
     end
