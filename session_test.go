@@ -97,11 +97,14 @@ func startedSession(t *testing.T) (*env, string) {
 
 func runSessionCode(t *testing.T, e *env, wt, mode string, args ...string) (int, string, string) {
 	t.Helper()
-	e.moveTo(wt)
+	// The session removes wt, and e stays in the main worktree for the
+	// test's later commands.
+	inside := *e
+	inside.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", mode)
 	var stdout, stderr strings.Builder
 	argv := append([]string{"session", "--issue", "14", "--mode", "plan", "--", os.Args[0]}, args...)
-	code := e.run(argv, &stdout, &stderr)
+	code := inside.run(argv, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -437,7 +440,8 @@ func TestSessionFreshFailureNamesTheRecovery(t *testing.T) {
 	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
 	pause := &folderReader{r: strings.NewReader("\n")}
 	e.stdin = pause
-	e.moveTo(wt)
+	inside := *e
+	inside.moveTo(wt)
 	before, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -445,7 +449,7 @@ func TestSessionFreshFailureNamesTheRecovery(t *testing.T) {
 	var stdout, stderr strings.Builder
 	missing := strings.Repeat("1", 40)
 	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", missing, "--", os.Args[0]}
-	if code := e.run(argv, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; run bot-sessions -C "+shellQuote(root)+" start --mode plan 14\n") {
+	if code := inside.run(argv, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; run bot-sessions -C "+shellQuote(root)+" start --mode plan 14\n") {
 		t.Errorf("exit code = %d, stderr = %q, want the command that starts #14 again", code, stderr.String())
 	}
 	if _, err := os.Stat(filepath.Join(root, "plans", "14.md")); !os.IsNotExist(err) {
