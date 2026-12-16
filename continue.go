@@ -151,7 +151,7 @@ func (e *env) nextStep(n int, f stageFacts) step {
 		if !e.sessionRunning(r) {
 			return step{args: slices.Clone(r.Next), handOff: r.Worktree}
 		}
-		return step{note: fmt.Sprintf("#%d's %s session hands off to %s after its turn", n, r.Mode, quoteWords(append([]string{"bot-sessions"}, r.Next...)))}
+		return step{note: fmt.Sprintf("%s's %s session hands off to %s after its turn", r.label(), r.Mode, quoteWords(append([]string{"bot-sessions"}, r.Next...)))}
 	}
 	switch {
 	case !f.open && len(f.records) > 0:

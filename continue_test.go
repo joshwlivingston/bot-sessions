@@ -230,6 +230,8 @@ func TestNextStep(t *testing.T) {
 	closingHandOff.ClosingPID, closingHandOff.ClosingStarted = os.Getpid(), time.Now()
 	// #14's session hands off to continue 12 14.
 	otherHandOff := sessionRecord{Issue: 14, Mode: "plan", Worktree: "wt14", Next: []string{"continue", "12", "14"}, HandOff: true}
+	otherRunning := otherHandOff
+	otherRunning.HandOff, otherRunning.Started = false, time.Now()
 	tests := []struct {
 		name string
 		f    stageFacts
@@ -240,6 +242,7 @@ func TestNextStep(t *testing.T) {
 		{"closed with a stopped hand-off", stageFacts{records: []sessionRecord{stoppedHandOff}, handOffs: []sessionRecord{stoppedHandOff}}, step{args: []string{"continue", "12"}, handOff: "wt"}},
 		{"closing hand-off", stageFacts{open: true, records: []sessionRecord{closingHandOff}, handOffs: []sessionRecord{closingHandOff}}, step{note: "#12's plan session is still in progress"}},
 		{"another issue's hand-off", stageFacts{open: true, handOffs: []sessionRecord{otherHandOff}}, step{args: []string{"continue", "12", "14"}, handOff: "wt14"}},
+		{"another issue's running hand-off", stageFacts{open: true, handOffs: []sessionRecord{otherRunning}}, step{note: "#14's plan session hands off to bot-sessions continue 12 14 after its turn"}},
 		{"closed with a session", stageFacts{records: []sessionRecord{review}}, step{args: []string{"end", "12"}}},
 		{"closed", stageFacts{}, step{note: "#12 is done"}},
 		{"review passed", stageFacts{open: true, openPRs: []int{30}, reviewPassed: true, records: []sessionRecord{review}}, step{args: []string{"merge", "12"}}},
