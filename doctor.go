@@ -94,9 +94,9 @@ func failed(name, text string, p problem) doctorCheck {
 func (e *env) tokenCheck() doctorCheck {
 	const name = "token"
 	if os.Getenv(gh.TokenEnv) == "" {
-		return doctorCheck{mark: markOK, name: name, text: gh.TokenEnv + " is unset, and bot-sessions uses the session's gh credentials"}
+		return doctorCheck{mark: markOK, name: name, text: gh.TokenEnv + " is unset, and bot-sessions uses the session's credentials"}
 	}
-	c := doctorCheck{mark: markOK, name: name, text: gh.TokenEnv + " is set, and bot-sessions uses it for gh and git"}
+	c := doctorCheck{mark: markOK, name: name, text: gh.TokenEnv + " is set, and bot-sessions uses it for gh, and for git with github.com over HTTPS"}
 	if _, err := e.lookPath("git"); err != nil {
 		return c
 	}
