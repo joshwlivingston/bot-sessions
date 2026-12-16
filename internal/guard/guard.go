@@ -102,7 +102,7 @@ const unshownWarning = "Warning: the chat in this turn lacks this write's exact 
 
 // denyUnknown is guard's message when a write's title or body is one that
 // guard can't read, so neither the chat nor the prompt can show it.
-const denyUnknown = "bot-sessions guard blocked this write, because it can't read the write's title or body, and the permission prompt must show the full text. Each Missing line names the text."
+const denyUnknown = "bot-sessions guard blocked this write, because it can't read the write's title or body, and the permission prompt must show the full text. A Missing entry with a which clause names text that guard can't read."
 
 // denyUnread follows denyUnknown when guard can't read a title or body, so
 // no chat can show it.
