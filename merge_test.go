@@ -71,9 +71,11 @@ func TestMerge(t *testing.T) {
 		{"issue", []string{"12"}, "PR #20 closes #12\nmerging PR #20\n", []int{20}},
 		{"pull request", []string{"22"}, "merging PR #22\n", []int{22}},
 		{"issue and its pull request", []string{"12", "20", "14"}, "PR #20 closes #12\nPR #21 closes #14\nmerging PR #20\nmerging PR #21\n", []int{20, 21}},
+		{"range", []string{"11:14", "12"}, "PR #20 closes #12\nPR #21 closes #14\nmerging PR #20\nmerging PR #21\n", []int{20, 21}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, merged := setMerge(t, targets)
+			setRangeIssues(t, e, 12, 14)
 			code, stdout, stderr := runMergeCode(e, tc.args...)
 			if code != 0 || stderr != "" {
 				t.Fatalf("exit code = %d, stderr = %q", code, stderr)
@@ -247,10 +249,46 @@ func TestMergeRejectsWord(t *testing.T) {
 	t.Parallel()
 	e, merged := setMerge(t, nil)
 	code, _, stderr := runMergeCode(e, "12", "x")
-	if want := "bot-sessions merge: \"x\" is not an issue or pull request number\n"; code != 2 || stderr != want {
+	if want := "bot-sessions merge: \"x\" is neither an issue number nor a range FIRST:LAST\n" + mergeUsage + "\n"; code != 2 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, want)
 	}
 	if len(*merged) != 0 {
 		t.Errorf("merged = %v, want none", *merged)
+	}
+}
+
+func TestMergeAll(t *testing.T) {
+	t.Parallel()
+	targets := map[int]gh.MergeTarget{
+		12: {State: "OPEN", OpenPRs: []int{20}},
+		14: {State: "OPEN", OpenPRs: []int{21}},
+		20: {IsPR: true, State: "OPEN"},
+		21: {IsPR: true, State: "OPEN"},
+	}
+	e, merged := setMerge(t, targets)
+	// Only #20's branch review passed, so #14 waits for its review.
+	setStages(t, e, targets, []gh.Issue{issue(12), issue(14)}, 20)
+	code, stdout, stderr := runMergeCode(e, "--all")
+	if want := "PR #20 closes #12\nmerging PR #20\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and %q", code, stdout, stderr, want)
+	}
+	if !slices.Equal(*merged, []int{20}) {
+		t.Errorf("merged = %v, want [20]", *merged)
+	}
+}
+
+func TestMergeTwoPullRequestsOfOneIssue(t *testing.T) {
+	t.Parallel()
+	e, merged := setMerge(t, map[int]gh.MergeTarget{
+		20: {IsPR: true, State: "OPEN"},
+		21: {IsPR: true, State: "OPEN"},
+	})
+	setPRs(t, e, map[int][]int{20: {12}, 21: {12}}, nil)
+	code, stdout, stderr := runMergeCode(e, "20", "21")
+	if want := "PR #20 closes #12\nPR #21 closes #12\nmerging PR #20\nmerging PR #21\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and %q", code, stdout, stderr, want)
+	}
+	if !slices.Equal(*merged, []int{20, 21}) {
+		t.Errorf("merged = %v, want [20 21]", *merged)
 	}
 }

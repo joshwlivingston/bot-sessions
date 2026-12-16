@@ -1,10 +1,13 @@
-// Package issuerange reads an issue range written as FIRST:LAST, such as
-// 395:400. The commands and the guard both read ranges, and the guard can't
-// import package main.
+// Package issuerange reads the arguments that name issues: numbers, ranges
+// written as FIRST:LAST, such as 395:400, and draft session labels. The
+// commands and the guard both read ranges, and the guard can't import
+// package main.
 package issuerange
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -33,4 +36,53 @@ func Parse(arg string) (r Range, isRange bool, err error) {
 		return Range{}, true, fmt.Errorf("%q is a range whose FIRST is greater than its LAST", arg)
 	}
 	return Range{lo, hi}, true, nil
+}
+
+// draftLabel matches a draft session's label, such as draft-1.
+var draftLabel = regexp.MustCompile(`^draft-[1-9][0-9]*$`)
+
+// IsDraftLabel reports whether arg is a draft session's label, such as
+// draft-1.
+func IsDraftLabel(arg string) bool { return draftLabel.MatchString(arg) }
+
+// Item is one argument that names issues: a number, a range or a draft
+// session's label. Exactly one field is set.
+type Item struct {
+	Number int
+	Range  Range
+	Label  string
+}
+
+// IsRange reports whether the item is a range.
+func (it Item) IsRange() bool { return it.Range != Range{} }
+
+// Selection is a command's arguments in order, each repeated item once.
+type Selection []Item
+
+// ParseArgs reads each arg as an issue number, a range FIRST:LAST or, when
+// labels is true, a draft session's label. Every command reports an arg that
+// is none of these with the same message.
+func ParseArgs(args []string, labels bool) (Selection, error) {
+	var sel Selection
+	for _, a := range args {
+		var it Item
+		r, isRange, err := Parse(a)
+		n, numErr := strconv.Atoi(a)
+		switch {
+		case err != nil:
+			return nil, err
+		case isRange:
+			it.Range = r
+		case numErr == nil && n >= 1:
+			it.Number = n
+		case labels && IsDraftLabel(a):
+			it.Label = a
+		default:
+			return nil, fmt.Errorf("%q is neither an issue number nor a range FIRST:LAST", a)
+		}
+		if !slices.Contains(sel, it) {
+			sel = append(sel, it)
+		}
+	}
+	return sel, nil
 }

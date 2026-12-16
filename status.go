@@ -21,15 +21,18 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/spf13/cobra"
 )
 
 func newStatusCmd(e *env) *cobra.Command {
 	var opts statusOptions
+	const summary = "show which open issues are building, ready or blocked"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
-		Short:       "show which open issues are building, ready or blocked",
+		Short:       summary,
+		Long:        summary + "\n\n" + statusHelp,
 		Annotations: toolsAnnotation("git", "gh"),
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
@@ -37,6 +40,8 @@ func newStatusCmd(e *env) *cobra.Command {
 		return e.runStatus(opts, args, stdout, stderr)
 	})
 	flags := cmd.Flags()
+	flags.BoolVarP(&opts.all, "all", "a", false, "list every open issue, as status does without N")
+	addKindFlags(flags, &opts.kinds)
 	flags.BoolVarP(&opts.md, "md", "M", false, "print the view as Markdown")
 	flags.BoolVarP(&opts.watch, "watch", "w", false, "keep the view open and refresh it; arrow keys, Page Up, Page Down, Home and End scroll it, and q stops it")
 	flags.DurationVarP(&opts.interval, "interval", "i", 30*time.Second, "time between refreshes with --watch")
@@ -46,11 +51,14 @@ func newStatusCmd(e *env) *cobra.Command {
 	flags.BoolVarP(&opts.filter.unblocked, "unblocked-by", "u", false, "list only issues whose blockers have all closed")
 	flags.BoolVarP(&opts.filter.expand, "expand", "e", false, "with issue numbers, also list each named parent's open sub-issues, at every level")
 	flags.BoolVarP(&opts.filter.chain, "chain", "c", false, "with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level")
-	flags.BoolVarP(&opts.filter.around, "around", "a", false, "with issue numbers, also list every open issue they wait on, as --chain does, and every open issue they block directly")
+	flags.BoolVarP(&opts.filter.around, "around", "A", false, "with issue numbers, also list every open issue they wait on, as --chain does, and every open issue they block directly")
 	return cmd
 }
 
-const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [N...]"
+const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [--all | N...]"
+
+// statusHelp explains the numbers that status accepts.
+const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue."
 
 type statusOptions struct {
 	md, watch bool
@@ -60,6 +68,8 @@ type statusOptions struct {
 	// blockedBy is the --blocked-by value as typed.
 	blockedBy string
 	filter    statusFilter
+	all       bool
+	kinds     kindFlags
 }
 
 func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int {
@@ -71,27 +81,14 @@ func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Wri
 		}
 		opts.filter.blockedBy = n
 	}
-	seen := map[int]bool{}
-	for _, a := range args {
-		n, err := strconv.Atoi(a)
-		switch {
-		case err != nil || n < 1:
-			fmt.Fprintf(stderr, "bot-sessions status: %q is not an issue number\n", a)
-			return 2
-		case !seen[n]:
-			seen[n] = true
-			opts.filter.numbers = append(opts.filter.numbers, n)
-		}
-	}
-	if opts.filter.expand && len(opts.filter.numbers) == 0 {
+	switch named := len(args) > 0; {
+	case opts.filter.expand && !named:
 		fmt.Fprintln(stderr, "bot-sessions status: --expand needs issue numbers")
 		return 2
-	}
-	if opts.filter.chain && len(opts.filter.numbers) == 0 {
+	case opts.filter.chain && !named:
 		fmt.Fprintln(stderr, "bot-sessions status: --chain needs issue numbers")
 		return 2
-	}
-	if opts.filter.around && len(opts.filter.numbers) == 0 {
+	case opts.filter.around && !named:
 		fmt.Fprintln(stderr, "bot-sessions status: --around needs issue numbers")
 		return 2
 	}
@@ -106,8 +103,23 @@ func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Wri
 		fmt.Fprintf(stderr, "bot-sessions status: --interval must be more than 0, got %v\n", opts.interval)
 		return 2
 	}
-	if !e.preflight("status", stderr) {
+	s := selector{name: "status", usage: "usage: " + statusUsage, noPicker: true, ownAll: true, filterRanges: true, kinds: opts.kinds}
+	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
+	if !ok {
+		return code
+	}
+	if len(args) > 0 && len(sel.issues) == 0 && len(sel.ranges) == 0 {
+		// resolvePRs has printed each pull request that lacks a closing issue.
+		fmt.Fprintln(stderr, "bot-sessions status: found no issue to list")
 		return 1
+	}
+	opts.filter.numbers, opts.filter.ranges = sel.issues, sel.ranges
+	// A closed issue that a pull request or a range named leaves the view
+	// quietly, as a closed issue inside an issue range does.
+	for _, n := range sel.named {
+		if slices.Contains(sel.issues, n) {
+			opts.filter.typed = append(opts.filter.typed, n)
+		}
 	}
 	if opts.watch {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -119,7 +131,7 @@ func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Wri
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
 	}
-	if !reportMissing(stderr, items, opts.filter.numbers) {
+	if !reportMissing(stderr, items, opts.filter.typed) {
 		return 2
 	}
 	if opts.md {
@@ -407,7 +419,7 @@ func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interva
 	}
 	// Later refreshes skip the check, because a named issue that closes
 	// during the watch only leaves the view.
-	if !reportMissing(stderr, items, f.numbers) {
+	if !reportMissing(stderr, items, f.typed) {
 		return 2
 	}
 	// The interval runs from the start of each refresh, because a fetch
@@ -751,20 +763,35 @@ type statusFilter struct {
 	// unblocked lists only issues that have blockers, all of them closed.
 	unblocked bool
 	numbers   []int
-	expand    bool
-	chain     bool
-	around    bool
+	// ranges list the open issues inside them, next to numbers.
+	ranges []issuerange.Range
+	// typed holds the numbers typed as issues. Each one must be open.
+	typed  []int
+	expand bool
+	chain  bool
+	around bool
 }
 
 func (f statusFilter) empty() bool {
-	return f.search == "" && f.label == "" && f.blockedBy == 0 && !f.unblocked && len(f.numbers) == 0
+	return f.search == "" && f.label == "" && f.blockedBy == 0 && !f.unblocked && !f.hasNumbers()
+}
+
+// hasNumbers reports whether the filter names issues by number or range.
+func (f statusFilter) hasNumbers() bool {
+	return len(f.numbers) > 0 || len(f.ranges) > 0
+}
+
+// names reports whether n is one of the numbers or inside one of the
+// ranges.
+func (f statusFilter) names(n int) bool {
+	return slices.Contains(f.numbers, n) || slices.ContainsFunc(f.ranges, func(r issuerange.Range) bool { return r.Contains(n) })
 }
 
 // named reports whether the issue is one of the numbers, or whether the
 // filter lacks numbers. With expand, an issue under a named open parent at
 // any level counts as named.
 func (f statusFilter) named(it *item, byNum map[int]*item) bool {
-	if len(f.numbers) == 0 || slices.Contains(f.numbers, it.Number) {
+	if !f.hasNumbers() || f.names(it.Number) {
 		return true
 	}
 	if !f.expand {
@@ -772,7 +799,7 @@ func (f statusFilter) named(it *item, byNum map[int]*item) bool {
 	}
 	visited := map[int]bool{it.Number: true}
 	for p := byNum[it.parentNumber]; p != nil && !visited[p.Number]; p = byNum[p.parentNumber] {
-		if slices.Contains(f.numbers, p.Number) {
+		if f.names(p.Number) {
 			return true
 		}
 		visited[p.Number] = true
@@ -819,7 +846,7 @@ func emptyMessage(f statusFilter) string {
 		return noOpenIssues
 	}
 	subject := "No open issue"
-	if len(f.numbers) > 0 {
+	if f.hasNumbers() {
 		subject = "No named issue"
 	}
 	var conditions []string
@@ -861,7 +888,13 @@ func filtered(items []*item, f statusFilter) []*item {
 		byNum[it.Number] = it
 	}
 	if f.chain || f.around {
-		named := f.numbers
+		named := slices.Clone(f.numbers)
+		for _, it := range items {
+			if f.names(it.Number) && !slices.Contains(named, it.Number) {
+				named = append(named, it.Number)
+			}
+		}
+		f.ranges = nil
 		f.numbers = chainNumbers(named, byNum)
 		if f.around {
 			f.numbers = append(f.numbers, blockedNumbers(named, items)...)

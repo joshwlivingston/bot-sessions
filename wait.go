@@ -7,16 +7,18 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/spf13/cobra"
 )
 
-const waitSynopsis = "bot-sessions wait [--all] [--timeout DURATION] [N|draft-K]..."
+const waitSynopsis = "bot-sessions wait [--any] [--timeout DURATION] (--all | N...)"
+
+const waitUsage = "usage: " + waitSynopsis
 
 func newWaitCmd(e *env) *cobra.Command {
 	var opts waitOptions
@@ -26,7 +28,9 @@ func newWaitCmd(e *env) *cobra.Command {
 		Short: summary,
 		Long: summary + `
 
-Name each session by its issue number N, or a draft session by its label, such as draft-1. A range FIRST:LAST, such as 395:400, names every recorded session whose issue number is from FIRST to LAST. Without arguments, wait watches every recorded session. wait returns as soon as one session is ready, or with --all when every one is. Each ready session prints one line, such as "#75 plan session is ready".
+` + selectionHelp + ` A pull request number names the sessions of the issues in this repository that the pull request closes. N may also be a draft session's label, such as draft-1. A range names the recorded sessions in it, and the sessions of the pull requests in it. --all names every recorded session that is running or ready, draft sessions included.
+
+wait returns when every named session is ready, or with --any as soon as one is. Each ready session prints one line, such as "#75 plan session is ready".
 
 A session is ready when it has finished its step's work and ended its turn without a question:
 
@@ -37,30 +41,26 @@ A session is ready when it has finished its step's work and ended its turn witho
 
 A session stays ready until it gets another message. wait sends no notifications.
 
-wait exits 0 when the sessions are ready. It exits 1 on a usage error, a named session that isn't running, a timeout, Ctrl+C, or a session that ended before it became ready.`,
-		Annotations: map[string]string{usageExitAnnotation: "1"},
+wait exits 0 when the sessions are ready. It exits 2 on a usage error. It exits 1 on a named session that isn't running, a timeout, Ctrl+C, a session that ended before it became ready, or a declined range.`,
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runWait(opts, args, stdout, stderr)
 		}),
 	}
-	cmd.Flags().BoolVarP(&opts.all, "all", "a", false, "wait until every named session is ready")
+	cmd.Flags().BoolVarP(&opts.all, "all", "a", false, "wait on every running or ready recorded session")
+	cmd.Flags().BoolVar(&opts.any, "any", false, "return as soon as one named session is ready")
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", 0, "give up after `DURATION`, such as 30m; without it, wait has no limit")
+	addKindFlags(cmd.Flags(), &opts.kinds)
 	return cmd
 }
 
 type waitOptions struct {
-	all     bool
-	timeout time.Duration
+	all, any bool
+	timeout  time.Duration
+	kinds    kindFlags
 }
-
-// usageExitAnnotation holds the exit code that run uses for a command's
-// usage errors, in place of 2.
-const usageExitAnnotation = "usageExit"
 
 // waitInterval is how often wait reads the records.
 const waitInterval = time.Second
-
-var draftLabel = regexp.MustCompile(`^draft-[1-9][0-9]*$`)
 
 // waited is a session that wait watches, found by its worktree.
 type waited struct {
@@ -74,19 +74,32 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 		return 1
 	}
 	if opts.timeout < 0 {
-		return fail("--timeout is %s; give a positive duration", opts.timeout)
+		fmt.Fprintf(stderr, "bot-sessions wait: --timeout is %s; give a positive duration\n%s\n", opts.timeout, waitUsage)
+		return 2
 	}
-	// wait's exit code 0 means a session is ready, so a declined range
-	// exits 1 too.
-	args, _, ok := e.expandRanges("wait", "usage: "+waitSynopsis, "recorded session", args, (*env).recordedRangeIssues, stdout, stderr)
+	s := selector{
+		name: "wait", usage: waitUsage, labels: true, what: "recorded session",
+		lookup: (*env).recordedRangeIssues, kinds: opts.kinds, recorded: true,
+		candidates: func(e *env) ([]candidate, error) {
+			// A stopped session that never became ready has nothing to
+			// wait for.
+			return recordCandidates(e, func(r sessionRecord) bool { return r.Ready || e.sessionRunning(r) })
+		},
+	}
+	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
 	if !ok {
-		return 1
+		// wait's exit code 0 means that the sessions are ready, so a
+		// declined range, an empty pick or a missing session exits 1.
+		return max(code, 1)
 	}
-	for _, a := range args {
-		if n, err := strconv.Atoi(a); (err != nil || n < 1) && !draftLabel.MatchString(a) {
-			return fail("%q is neither an issue number nor a draft label such as draft-1\nusage: %s", a, waitSynopsis)
-		}
+	if sel.lookupErr != nil {
+		return fail("%v", sel.lookupErr)
 	}
+	args = nil
+	for _, n := range sel.issues {
+		args = append(args, strconv.Itoa(n))
+	}
+	args = append(args, sel.labels...)
 	records, err := e.loadSessions()
 	if err != nil {
 		return fail("%v", err)
@@ -102,7 +115,7 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 			return r.known() && (r.label() == a || r.label() == "#"+a)
 		})
 		label := a
-		if !draftLabel.MatchString(a) {
+		if !issuerange.IsDraftLabel(a) {
 			label = "#" + a
 		}
 		if i < 0 {
@@ -112,16 +125,6 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 			return fail("%s has no running session", label)
 		}
 		add(records[i])
-	}
-	if len(args) == 0 {
-		for _, r := range records {
-			if r.known() {
-				add(r)
-			}
-		}
-		if len(sessions) == 0 {
-			return fail("no sessions are recorded")
-		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -155,14 +158,14 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 				printed++
 				done++
 			case i < 0 || !e.sessionRunning(records[i]):
-				if opts.all {
+				if !opts.any {
 					return fail("%s %s session ended before it became ready", s.label, s.mode)
 				}
 				ended++
 			}
 		}
 		switch {
-		case !opts.all && printed > 0, done == len(sessions):
+		case opts.any && printed > 0, done == len(sessions):
 			return 0
 		case ended == len(sessions):
 			return fail("every session ended before it became ready")

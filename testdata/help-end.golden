@@ -1,12 +1,15 @@
 close each issue's sessions and remove their worktrees
 
-Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes. A range FIRST:LAST, such as 395:400, names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts, when stdin is a terminal. Run inside a session whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. Inside a named session whose step isn't done, end refuses.
+Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. A pull request number names the issues in this repository that the pull request closes. N may also be a draft session's label, such as draft-1. --all names each recorded session whose issue is closed, each session of an open issue that has a session started later in another worktree, and each draft session whose filed issues all have a recorded session or are closed. Run inside a session whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. Inside a named session whose step isn't done, end refuses.
 
 Usage:
-  bot-sessions end N...
+  bot-sessions end (--all | N...)
 
 Flags:
-  -h, --help   help for end
+  -a, --all           close every session whose work is over, as the help describes
+  -h, --help          help for end
+      --issues-only   leave pull requests out of the numbers and ranges
+      --prs-only      leave issues out of the numbers and ranges
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

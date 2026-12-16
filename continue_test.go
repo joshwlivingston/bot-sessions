@@ -292,12 +292,6 @@ func TestContinueRejectsArguments(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for args, want := range map[string]string{
-		"":         "bot-sessions continue: name at least one issue or pull request number, or use --all\n",
-		"--all 14": "bot-sessions continue: --all can't be used with numbers\n",
-		"14 --all": "bot-sessions continue: --all can't be used with numbers\n",
-		"abc":      "bot-sessions continue: \"abc\" is not an issue or pull request number\n",
-		"0":        "bot-sessions continue: \"0\" is not an issue or pull request number\n",
-		"400:395":  "bot-sessions continue: \"400:395\" is a range whose FIRST is greater than its LAST\n" + continueUsage + "\n",
 		"395:":     "bot-sessions continue: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + continueUsage + "\n",
 		"--mode x": "bot-sessions continue: unknown flag: --mode\nUsage:\n",
 	} {

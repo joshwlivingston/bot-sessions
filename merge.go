@@ -14,29 +14,42 @@ import (
 )
 
 func newMergeCmd(e *env) *cobra.Command {
-	return &cobra.Command{
+	var all bool
+	var kinds kindFlags
+	const summary = "squash-merge each pull request, or the open pull request that closes each issue"
+	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(mergeSynopsis, "bot-sessions "),
-		Short:       "squash-merge each pull request, or the open pull request that closes each issue",
-		Long:        "squash-merge each pull request, or the open pull request that closes each issue\n\n" + mergeNumbersHelp,
+		Short:       summary,
+		Long:        summary + "\n\n" + mergeHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev"),
-		RunE:        runE(e.runMerge),
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return e.runMerge(all, kinds, args, stdout, stderr)
+		}),
 	}
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "merge the pull request of every open issue whose only open pull request passed its branch review")
+	addKindFlags(cmd.Flags(), &kinds)
+	return cmd
 }
 
-const mergeSynopsis = "bot-sessions merge N..."
+const mergeSynopsis = "bot-sessions merge (--all | N...)"
 
-const mergeUsage = "usage: " + mergeSynopsis + "\n" + mergeNumbersHelp
+const mergeUsage = "usage: " + mergeSynopsis
 
-// mergeNumbersHelp explains the numbers that merge accepts.
-const mergeNumbersHelp = "Each N is an issue number or a pull request number. An issue number names the open pull request in this repository that closes the issue. " + rangeHelp
+const mergeHelp = selectionHelp + " An issue number names the open pull request in this repository that closes the issue. A pull request number names that pull request. --all names each open issue with exactly one open pull request, whose branch review is done and closed."
 
-func (e *env) runMerge(args []string, stdout, stderr io.Writer) int {
-	numbers, code, ok := e.parseNumberArgs("merge", mergeUsage, args, stdout, stderr)
+func (e *env) runMerge(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
+	s := selector{name: "merge", usage: mergeUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
+		return e.stepCandidates(func(s step) bool { return s.args[0] == "merge" })
+	}}
+	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	if !e.preflight("merge", stderr) {
-		return 1
+	// merge finds each issue's open pull request itself, so it takes the
+	// numbers as named, and the issues that --all or the picker named.
+	numbers := sel.named
+	if numbers == nil {
+		numbers = sel.issues
 	}
 	return e.merge(numbers, stdout, stderr)
 }

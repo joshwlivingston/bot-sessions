@@ -18,59 +18,34 @@ import (
 
 func newContinueCmd(e *env) *cobra.Command {
 	var all bool
+	var kinds kindFlags
 	const summary = "open a build session for each plan session whose plan is saved, or for every one with --all"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(continueSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + numbersHelp,
+		Long:        summary + "\n\n" + continueHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return e.runContinue(all, args, stdout, stderr)
+			return e.runContinue(all, kinds, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "continue every recorded plan session whose plan is saved")
+	addKindFlags(cmd.Flags(), &kinds)
 	return cmd
 }
 
 const continueSynopsis = "bot-sessions continue (--all | N...)"
 
-const continueUsage = "usage: " + continueSynopsis + "\n" + numbersHelp
+const continueUsage = "usage: " + continueSynopsis
 
-func (e *env) runContinue(all bool, args []string, stdout, stderr io.Writer) int {
-	if all && len(args) > 0 {
-		fmt.Fprintf(stderr, "bot-sessions continue: --all can't be used with numbers\n%s\n", continueUsage)
-		return 2
-	}
-	if !all && len(args) == 0 {
-		fmt.Fprintf(stderr, "bot-sessions continue: name at least one issue or pull request number, or use --all\n%s\n", continueUsage)
-		return 2
-	}
-	args, code, ok := e.expandRanges("continue", continueUsage, "issue", args, e.rangeIssues, stdout, stderr)
+const continueHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session."
+
+func (e *env) runContinue(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
+	sel, code, ok := e.selectIssues(planSelector("continue", continueUsage, kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	var numbers []int
-	for _, a := range args {
-		n, err := strconv.Atoi(a)
-		switch {
-		case err != nil || n < 1:
-			fmt.Fprintf(stderr, "bot-sessions continue: %q is not an issue or pull request number\n%s\n", a, continueUsage)
-			return 2
-		}
-		numbers = append(numbers, n)
-	}
-	if !e.preflight("continue", stderr) {
-		return 1
-	}
-	var issues []int
-	var lookupErr error
-	if !all {
-		var err error
-		if issues, lookupErr, err = e.resolveRecorded(numbers, stdout); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
-			return 1
-		}
-	}
+	issues, all, lookupErr := sel.issues, sel.all, sel.lookupErr
 	err := lookupErr
 	if all || len(issues) > 0 || lookupErr == nil {
 		err = e.continueSessions(issues, all, true, lookupErr, stdout)
@@ -80,36 +55,6 @@ func (e *env) runContinue(all bool, args []string, stdout, stderr io.Writer) int
 		return 1
 	}
 	return 0
-}
-
-// resolveRecorded resolves numbers to issues. A recorded number is an issue,
-// because issues and pull requests share one sequence of numbers. Every other
-// number goes to GitHub. When that lookup fails, the recorded issues are
-// returned with lookupErr, so they still continue. A missing config is err,
-// because the caller needs it too.
-func (e *env) resolveRecorded(numbers []int, stdout io.Writer) (issues []int, lookupErr, err error) {
-	records, err := e.loadSessions()
-	if err != nil {
-		return nil, nil, err
-	}
-	var recorded, lookup []int
-	for _, n := range numbers {
-		if slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n }) {
-			recorded = append(recorded, n)
-		} else {
-			lookup = append(lookup, n)
-		}
-	}
-	root, err := e.startRoot()
-	if err != nil {
-		return nil, nil, err
-	}
-	issues, lookupErr = e.expandPRs(root, e.upstreamRemote(root), numbers, lookup, stdout)
-	if lookupErr != nil {
-		// Without a lookup, expandPRs only drops repeated issues.
-		issues, _ = e.expandPRs("", "", recorded, nil, io.Discard)
-	}
-	return issues, lookupErr, nil
 }
 
 // continueSessions opens a build session for each recorded plan session

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,7 +26,8 @@ func TestBuild(t *testing.T) {
 	for n, body := range drafts {
 		writeFile(t, filepath.Join(dir, "plans", n+".draft.md"), body)
 	}
-	code, stdout, stderr := runBuildCode(e, "14", "16")
+	setRangeIssues(t, e, 14, 16)
+	code, stdout, stderr := runBuildCode(e, "14", "15:16")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -153,16 +155,42 @@ func TestBuildRejectsArguments(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for args, want := range map[string]string{
-		"":         "bot-sessions build: name at least one issue number, or use --all\nusage: bot-sessions build (--all | N...)\n",
-		"--all 14": "bot-sessions build: --all can't be used with numbers\n",
-		"abc":      "bot-sessions build: \"abc\" is not an issue number\n",
-		"0":        "bot-sessions build: \"0\" is not an issue number\n",
-		"400:395":  "bot-sessions build: \"400:395\" is a range whose FIRST is greater than its LAST\nusage: bot-sessions build (--all | N...)\n",
-		"395:":     "bot-sessions build: \"395:\" is not a range FIRST:LAST of two positive issue numbers\nusage: bot-sessions build (--all | N...)\n",
+		"395:": "bot-sessions build: \"395:\" is not a range FIRST:LAST of two positive issue numbers\nusage: bot-sessions build (--all | N...)\n",
 	} {
 		code, _, stderr := runBuildCode(e, strings.Fields(args)...)
 		if code != 2 || !strings.HasPrefix(stderr, want) {
 			t.Errorf("build %s: exit code = %d, stderr = %q, want 2 and %q", args, code, stderr, want)
 		}
+	}
+}
+
+func TestBuildRecordedPlanWithoutGitHub(t *testing.T) {
+	t.Parallel()
+	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	setPRs(t, e, nil, errors.New("gh is offline"))
+	code, stdout, stderr := runBuildCode(e, "14", "20")
+	if code != 1 || !strings.HasPrefix(stdout, "approved #14\n") || stderr != "bot-sessions build: gh is offline\n" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 1, #14 approved and the lookup error", code, stdout, stderr)
+	}
+	if got, want := prompts(*argvs), "build 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestBuildInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
+	t.Parallel()
+	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	wt := worktreeOf(t, e, 14)
+	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
+	setPRs(t, e, nil, errors.New("gh is offline"))
+	e.moveTo(wt)
+	code, _, stderr := runBuildCode(e, "14", "20")
+	if code != 1 || !strings.Contains(stderr, "gh is offline") || !strings.HasSuffix(stderr, "#14's session stays open, so these errors stay readable; run the command again for #14\n") {
+		t.Errorf("exit code = %d, stderr = %q, want 1, the lookup error and #14 kept open", code, stderr)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("build opened tabs: %q", *argvs)
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"time"
 
@@ -123,9 +122,15 @@ type env struct {
 	loadRepo func(e *env, ctx context.Context, root, remote string) (gh.Repo, error)
 	// rangeIssues lists, sorted, the issues numbered from first to last.
 	rangeIssues func(e *env, first, last int) ([]int, error)
+	// rangePRs lists, sorted, the pull requests numbered from first to
+	// last.
+	rangePRs func(e *env, first, last int) ([]int, error)
 	// stdinIsTerminal reports whether a person can answer a question on
 	// stdin.
 	stdinIsTerminal func() bool
+	// pickInput turns on raw input and returns the input that the picker
+	// reads, with a function that restores the console.
+	pickInput func() (io.Reader, func(), error)
 	// watchKeys turns on raw input and returns the keys that the status
 	// watch reads, with a function that restores the console.
 	watchKeys func() (<-chan keys.Key, func())
@@ -228,7 +233,9 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		ghRepo:             defaultGhRepo,
 		loadRepo:           defaultLoadRepo,
 		rangeIssues:        defaultRangeIssues,
+		rangePRs:           defaultRangePRs,
 		stdinIsTerminal:    stdinTerminal,
+		pickInput:          terminalInput,
 		watchKeys:          terminalKeys,
 		claudeProjectsDir:  claude.ProjectsDir,
 		termWidth:          terminalWidth,
@@ -491,7 +498,7 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		cmd.InitDefaultHelpFlag()
 		if err := singledash.Check(cmd.Flags(), rest); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
-			return usageExit(cmd)
+			return 2
 		}
 	}
 	// Cobra reads os.Args when the arguments are nil.
@@ -505,17 +512,8 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		return exit.code
 	default:
 		fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
-		return usageExit(cmd)
+		return 2
 	}
-}
-
-// usageExit is cmd's exit code for a usage error: 2, or the code in its
-// usageExitAnnotation.
-func usageExit(cmd *cobra.Command) int {
-	if n, err := strconv.Atoi(cmd.Annotations[usageExitAnnotation]); err == nil {
-		return n
-	}
-	return 2
 }
 
 // exitCodeError carries a command's nonzero exit code. The command has

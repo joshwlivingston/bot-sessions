@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/spf13/cobra"
 )
 
@@ -31,12 +32,13 @@ func newStartCmd(e *env) *cobra.Command {
 	flags.BoolVarP(&opts.all, "all", "a", false, "run the next step for every open issue, every issue with a recorded session and every ready draft session")
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, run the commands without asking, and skip the opt-in question")
 	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that start would run, and run none of them")
+	addKindFlags(flags, &opts.kinds)
 	return cmd
 }
 
 const startSummary = "run the next workflow step for each issue"
 
-const startHelp = `Each N is an issue number, or a draft session's label, such as draft-1. ` + rangeHelp + ` For each issue, start uses the first rule that matches:
+const startHelp = selectionHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. For each issue, start uses the first rule that matches:
 
   1. The issue is closed and has recorded sessions: start runs bot-sessions end N.
   2. The issue is closed: start prints that the issue is done.
@@ -67,6 +69,7 @@ type startOptions struct {
 	all    bool
 	yes    bool
 	dryRun bool
+	kinds  kindFlags
 }
 
 func (e *env) runStart(opts startOptions, args []string, stdout, stderr io.Writer) int {
@@ -81,40 +84,18 @@ func (e *env) runStart(opts startOptions, args []string, stdout, stderr io.Write
 		return usage("--all can't be used with --mode")
 	case opts.yes && !opts.all:
 		return usage("--yes needs --all")
-	case opts.all && len(args) > 0:
-		return usage("--all can't be used with numbers")
-	case !opts.all && len(args) == 0:
-		return usage("name at least one issue number or draft label, or use --all")
+	case opts.mode != "" && slices.ContainsFunc(args, issuerange.IsDraftLabel):
+		return usage("--mode can't be used with a draft label")
 	}
-	args, code, ok := e.expandRanges("start", startUsage, "issue", args, e.rangeIssues, stdout, stderr)
+	s := selector{name: "start", usage: startUsage, labels: true, ownAll: true, candidates: (*env).startCandidates, kinds: opts.kinds}
+	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	var numbers []int
-	var labels []string
-	for _, a := range args {
-		n, err := strconv.Atoi(a)
-		switch {
-		case draftLabel.MatchString(a):
-			if !slices.Contains(labels, a) {
-				labels = append(labels, a)
-			}
-		case err != nil || n < 1:
-			return usage("%q is neither an issue number nor a draft label such as draft-1", a)
-		case !slices.Contains(numbers, n):
-			numbers = append(numbers, n)
-		}
-	}
-	if opts.mode != "" && len(labels) > 0 {
-		return usage("--mode can't be used with a draft label")
-	}
-	if !e.preflight("start", stderr) {
-		return 1
-	}
-	if opts.all {
+	if sel.all {
 		return e.startAll(opts.yes, opts.dryRun, stdout, stderr)
 	}
-	steps, ok := e.startSteps(numbers, labels, opts.mode, stderr)
+	steps, ok := e.startSteps(sel.issues, sel.labels, opts.mode, stderr)
 	if !ok {
 		return 1
 	}
@@ -216,32 +197,9 @@ func (e *env) startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	work, err := e.loadRepo(e, context.Background(), root, e.upstreamRemote(root))
+	steps, _, err := e.nextSteps(root, records)
 	if err != nil {
 		return fail(err)
-	}
-	var numbers []int
-	for _, is := range work.Issues {
-		numbers = append(numbers, is.Number)
-	}
-	for _, r := range records {
-		if r.known() && r.Mode != "draft" {
-			numbers = append(numbers, r.Issue)
-		}
-	}
-	slices.Sort(numbers)
-	numbers = slices.Compact(numbers)
-	var steps []step
-	if len(numbers) > 0 {
-		facts, missing, _, err := e.loadStageFacts(root, numbers, records, &work)
-		if err != nil {
-			return fail(err)
-		}
-		for _, n := range numbers {
-			if !slices.Contains(missing, n) {
-				steps = append(steps, e.nextStep(n, facts[n]))
-			}
-		}
 	}
 	// A draft session's open issues are among the open issues.
 	for _, r := range records {
@@ -273,6 +231,70 @@ func (e *env) startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 		return 0
 	}
 	return e.runSteps(steps, false, !yes, stdout, stderr)
+}
+
+// nextSteps finds the next step for every open issue and every issue with a
+// recorded session, and returns each step with its issue.
+func (e *env) nextSteps(root string, records []sessionRecord) (steps []step, issues []int, err error) {
+	work, err := e.loadRepo(e, context.Background(), root, e.upstreamRemote(root))
+	if err != nil {
+		return nil, nil, err
+	}
+	var numbers []int
+	for _, is := range work.Issues {
+		numbers = append(numbers, is.Number)
+	}
+	for _, r := range records {
+		if r.known() && r.Mode != "draft" {
+			numbers = append(numbers, r.Issue)
+		}
+	}
+	slices.Sort(numbers)
+	numbers = slices.Compact(numbers)
+	if len(numbers) == 0 {
+		return nil, nil, nil
+	}
+	facts, missing, _, err := e.loadStageFacts(root, numbers, records, &work)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, n := range numbers {
+		if !slices.Contains(missing, n) {
+			steps = append(steps, e.nextStep(n, facts[n]))
+			issues = append(issues, n)
+		}
+	}
+	return steps, issues, nil
+}
+
+// startCandidates lists each issue for which start --all finds a command,
+// with the command. A ready draft session's issues are among them.
+func (e *env) startCandidates() ([]candidate, error) {
+	return e.stepCandidates(func(step) bool { return true })
+}
+
+// stepCandidates lists each issue whose next step runs a command that keep
+// accepts, with the command.
+func (e *env) stepCandidates(keep func(step) bool) ([]candidate, error) {
+	root, err := e.startRoot()
+	if err != nil {
+		return nil, err
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		return nil, err
+	}
+	steps, issues, err := e.nextSteps(root, records)
+	if err != nil {
+		return nil, err
+	}
+	var cands []candidate
+	for i, s := range steps {
+		if s.note == "" && keep(s) {
+			cands = append(cands, candidate{issue: issues[i], text: e.selfCommand(s.args...)})
+		}
+	}
+	return cands, nil
 }
 
 // startSteps finds the step for each issue and draft label, or with mode
@@ -443,16 +465,16 @@ func (e *env) runStartCommand(args []string, ask bool, stdout, stderr io.Writer)
 	case "plan":
 		return e.planSessions(numbers, ask, stdout)
 	case "build":
-		return e.build(numbers, false, ask, stdout)
+		return e.build(numbers, false, ask, nil, stdout)
 	case "review":
-		return e.review(numbers[0], stdout)
+		return e.reviewIssues(numbers, nil, stdout)
 	case "merge":
 		if e.merge(numbers, stdout, stderr) != 0 {
 			return errReported
 		}
 		return nil
 	case "end":
-		return e.end(numbers, stdout)
+		return e.end(issueTargets(numbers), stdout)
 	case "restart":
 		return e.restart(numbers, mode, "", false, nil, stdout)
 	}

@@ -129,6 +129,10 @@ func testEnv(t *testing.T, dir string) *env {
 	// Tests that close sessions would otherwise ask the developer's roborev
 	// daemon for jobs.
 	e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return nil, nil }
+	// Every command asks GitHub which numbers name pull requests. A test
+	// that needs a pull request sets its own lookup.
+	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return nil, nil }
+	e.rangePRs = func(*env, int, int) ([]int, error) { return nil, nil }
 	// The developer's own rules would change what rules prints.
 	e.userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
 	e.machineRulesDir = func() string { return filepath.Join(os.TempDir(), "bot-sessions-tests-lack-a-machine-level") }

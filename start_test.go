@@ -151,12 +151,26 @@ func TestStartMissingSetup(t *testing.T) {
 			}
 			return file, nil
 		}
-		code, _, stderr := runStartCode(e, "12")
-		if want := "bot-sessions start: wt is not installed; install it with: winget install --id Microsoft.WindowsTerminal -e\n"; code != 1 || stderr != want {
-			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+		// The tools are checked before GitHub is asked about the numbers.
+		e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) {
+			t.Error("start asked GitHub before it checked the tools")
+			return nil, nil
+		}
+		code, stdout, stderr := runStartCode(e, "12")
+		if want := "bot-sessions start: wt is not installed; install it with: winget install --id Microsoft.WindowsTerminal -e\n"; code != 1 || stderr != want || stdout != "" {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 		}
 		if len(*argvs) != 0 {
 			t.Errorf("commands = %q, want none", *argvs)
+		}
+	})
+	t.Run("usage error before the tools", func(t *testing.T) {
+		e := testEnv(t, newStartRepo(t))
+		fakeStart(t, e, "windows")
+		e.lookPath = func(file string) (string, error) { return "", errors.New("not found") }
+		code, stdout, stderr := runStartCode(e, "--mode", "plan", "draft-1")
+		if want := "bot-sessions start: --mode can't be used with a draft label\nusage: " + startSynopsis + "\n"; code != 2 || stderr != want || stdout != "" {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, none and %q", code, stdout, stderr, want)
 		}
 	})
 }
@@ -169,13 +183,8 @@ func TestStartRejectsArguments(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"no numbers", nil, "bot-sessions start: name at least one issue number or draft label, or use --all\n" + usage},
-		{"--all with numbers", []string{"--all", "12"}, "bot-sessions start: --all can't be used with numbers\n" + usage},
 		{"--all with --mode", []string{"--all", "--mode", "plan"}, "bot-sessions start: --all can't be used with --mode\n" + usage},
 		{"--yes without --all", []string{"--yes", "12"}, "bot-sessions start: --yes needs --all\n" + usage},
-		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is neither an issue number nor a draft label such as draft-1\n" + usage},
-		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is neither an issue number nor a draft label such as draft-1\n" + usage},
-		{"reversed range", []string{"12", "400:395"}, "bot-sessions start: \"400:395\" is a range whose FIRST is greater than its LAST\n" + usage},
 		{"range without LAST", []string{"395:"}, "bot-sessions start: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + usage},
 		{"unknown mode", []string{"--mode", "ship", "12"}, "bot-sessions start: --mode is \"ship\"; use plan, build, review, merge or end\n" + usage},
 		{"mode with a draft label", []string{"--mode", "plan", "draft-1"}, "bot-sessions start: --mode can't be used with a draft label\n" + usage},
@@ -719,4 +728,26 @@ func TestStartHelp(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
 	assertGolden(t, "help-start", stdout)
+}
+
+func TestStartPicker(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	setStartAll(t, e, dir)
+	ran := recordCommands(t, e)
+	// Down, then Space checks #14, and Enter confirms.
+	setPicker(e, "\x1b[B \r")
+	code, stdout, stderr := runStartCode(e)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	list := "> [ ] #12  bot-sessions plan 12\n  [x] #14  bot-sessions merge 14\n  [ ] #16  bot-sessions review 16\n  [ ] #20  bot-sessions end 20\n  [ ] #41  bot-sessions plan 41"
+	if !strings.Contains(stdout, list) {
+		t.Errorf("stdout = %q, want the list %q", stdout, list)
+	}
+	if !slices.Equal(*ran, []string{"merge 14"}) {
+		t.Errorf("commands = %q, want merge 14", *ran)
+	}
 }

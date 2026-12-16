@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,11 +153,6 @@ func TestApproveRejectsArguments(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for args, want := range map[string]string{
-		"":         "bot-sessions approve: name at least one issue number, or use --all\n",
-		"--all 14": "bot-sessions approve: --all can't be used with numbers\n",
-		"abc":      "bot-sessions approve: \"abc\" is not an issue number\n",
-		"0":        "bot-sessions approve: \"0\" is not an issue number\n",
-		"400:395":  "bot-sessions approve: \"400:395\" is a range whose FIRST is greater than its LAST\nusage: bot-sessions approve (--all | N...)\n",
 		"395:":     "bot-sessions approve: \"395:\" is not a range FIRST:LAST of two positive issue numbers\nusage: bot-sessions approve (--all | N...)\n",
 		"--mode x": "bot-sessions approve: unknown flag: --mode\nUsage:\n",
 	} {
@@ -229,5 +226,20 @@ func setTime(t *testing.T, path string, at time.Time) {
 	t.Helper()
 	if err := os.Chtimes(path, at, at); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestApproveRecordedPlanWithoutGitHub(t *testing.T) {
+	t.Parallel()
+	dir := approveRepo(t, 14)
+	e := testEnv(t, dir)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	calls := setPRs(t, e, nil, errors.New("gh is offline"))
+	code, stdout, stderr := runApproveCode(e, "14", "20")
+	if want := "approved #14; next: bot-sessions continue 14\n"; code != 1 || stdout != want || stderr != "bot-sessions approve: gh is offline\n" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 1, %q and the lookup error", code, stdout, stderr, want)
+	}
+	if want := [][]int{{20}}; !slices.EqualFunc(*calls, want, slices.Equal) {
+		t.Errorf("lookups = %v, want %v", *calls, want)
 	}
 }
