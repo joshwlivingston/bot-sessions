@@ -22,6 +22,7 @@ Available Commands:
   sessions      show each session that bot-sessions start opened, its issue's state and its process
   start         run the next workflow step for each issue
   status        show which open issues are building, ready or blocked
+  test          run a repository's tests on a branch or commit
   wait          wait until a session is ready for the next step
 
 Flags:
