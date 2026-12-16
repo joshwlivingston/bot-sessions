@@ -327,6 +327,12 @@ func draftFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".draft.md"
 }
 
+// prDraftFile is the pull request draft that issue n's review session
+// showed last, relative to the main worktree.
+func prDraftFile(n int) string {
+	return planDir + "/" + strconv.Itoa(n) + ".pr.md"
+}
+
 // approvalFile records a hash of the draft that bot-sessions approve
 // approved, relative to the main worktree.
 func approvalFile(n int) string {

@@ -121,6 +121,7 @@ var selectingCommands = map[string]string{
 	"merge":    mergeUsage,
 	"end":      endUsage,
 	"review":   reviewUsage,
+	"submit":   submitUsage,
 	"wait":     waitUsage,
 }
 
