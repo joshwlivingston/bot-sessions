@@ -41,11 +41,16 @@ func TestDescribeProcesses(t *testing.T) {
 		{"several", []process{{pid: 7, name: "git.exe"}, {pid: 8, name: "pwsh.exe", host: "explorer.exe"}}, "git.exe (process 7), pwsh.exe (process 8) in explorer.exe"},
 		{"plan session", []process{{pid: 25876, name: "claude.exe", host: "bot-sessions.exe", started: started, session: &session.Session{Issue: 422, Mode: "plan", WrapperPID: 22480}}}, "claude.exe (process 25876), the plan session for #422"},
 		{"draft session", []process{{pid: 9, name: "claude.exe", session: &session.Session{Mode: "draft", WrapperPID: 8}}}, "claude.exe (process 9), a draft session"},
+		{"older release's session", []process{{pid: 9, name: "claude.exe", session: &session.Session{Issue: 7, Mode: "execute", WrapperPID: 8}}}, "claude.exe (process 9), the execute session for #7"},
 	}
 	for _, tt := range tests {
 		if got := describeProcesses(tt.others); got != tt.want {
 			t.Errorf("%s: describeProcesses = %q, want %q", tt.name, got, tt.want)
 		}
+	}
+	older := process{session: &session.Session{Issue: 7, Mode: "execute", WrapperPID: 8}}
+	if got := older.sessionIssue(); got != 7 {
+		t.Errorf("sessionIssue in an older release's mode = %d, want 7", got)
 	}
 }
 

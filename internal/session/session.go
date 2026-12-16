@@ -215,7 +215,7 @@ func (s Session) Describe() string {
 	if st := s.Step(); st != nil {
 		return st.Describe()
 	}
-	return fmt.Sprintf("the %s session for #%d", s.Mode, s.Issue)
+	return issueStep{&s}.Describe()
 }
 
 // Closing reports whether a running process is cleaning up the session.
