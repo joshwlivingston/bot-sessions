@@ -120,9 +120,15 @@ type pollerState struct {
 // recently. The check's age catches a process id that the system reused
 // after a restart, which runner.Alive misses outside Windows. The age is
 // measured against the poller's own wait, because a saved interval that
-// shrinks during a long wait would make a running poller look stale.
+// shrinks during a long wait would make a running poller look stale. The
+// default interval sets a floor, because a check that runs steps can
+// outlast a short wait.
 func (e *env) pollerRunning(p *pollerState) bool {
-	return p != nil && runner.Alive(p.PID, p.Started) && e.now().Sub(p.Checked) < 3*parseInterval(p.Interval, e.queueInterval)
+	if p == nil {
+		return false
+	}
+	wait := max(parseInterval(p.Interval, e.queueInterval), e.queueInterval)
+	return runner.Alive(p.PID, p.Started) && e.now().Sub(p.Checked) < 3*wait
 }
 
 func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Writer) int {

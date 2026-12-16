@@ -551,21 +551,33 @@ func TestPollKeepsIntervalAfterExit(t *testing.T) {
 
 func TestQueueSeesSlowPollerRunning(t *testing.T) {
 	t.Parallel()
-	e := newQueueEnv(t)
-	starts := fakePoller(e)
 	pid, _ := startHelper(t, "sleep")
-	// The poller started a 1-hour wait, and the saved interval changed to
-	// 30 seconds after that.
-	setPoller(t, e, &pollerState{PID: pid, Started: time.Now(), Checked: time.Now().Add(-2 * time.Hour), Interval: "1h0m0s"})
-	if code := e.saveInterval(30*time.Second, io.Discard, io.Discard); code != 0 {
-		t.Fatalf("saveInterval: exit code = %d", code)
+	tests := []struct {
+		name, interval string
+		checked        time.Duration
+	}{
+		// The poller started a 1-hour wait, and the saved interval changed
+		// to 30 seconds after that.
+		{"long wait", "1h0m0s", 2 * time.Hour},
+		// A check that runs steps outlasts three 10-second waits.
+		{"long check", "10s", time.Minute},
 	}
-	code, stdout, stderr := runQueueCode(e, "40")
-	if code != 0 || stderr != "" {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
-	}
-	if *starts != 0 || !strings.Contains(stdout, fmt.Sprintf("the poller runs as process %d;", pid)) {
-		t.Errorf("poller starts = %d, stdout = %q, want 0 and the running poller", *starts, stdout)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newQueueEnv(t)
+			starts := fakePoller(e)
+			setPoller(t, e, &pollerState{PID: pid, Started: time.Now(), Checked: time.Now().Add(-tt.checked), Interval: tt.interval})
+			if code := e.saveInterval(30*time.Second, io.Discard, io.Discard); code != 0 {
+				t.Fatalf("saveInterval: exit code = %d", code)
+			}
+			code, stdout, stderr := runQueueCode(e, "40")
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if *starts != 0 || !strings.Contains(stdout, fmt.Sprintf("the poller runs as process %d;", pid)) {
+				t.Errorf("poller starts = %d, stdout = %q, want 0 and the running poller", *starts, stdout)
+			}
+		})
 	}
 }
 
