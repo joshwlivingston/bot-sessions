@@ -1,5 +1,59 @@
 # Changelog
 
+## v0.4.1-alpha
+
+### Features
+
+- An idle shell in a finished session's worktree blocks prune, and the error can't identify it ([#337](https://github.com/joshwlivingston/bot-sessions/issues/337)).
+- Run issue draft as `bot-sessions` draft ([#401](https://github.com/joshwlivingston/bot-sessions/issues/401)).
+- Accept an issue range such as 395:400 wherever a command takes issue numbers ([#402](https://github.com/joshwlivingston/bot-sessions/issues/402)).
+- Name the `bot-sessions session` that blocks a worktree's removal, and stop it with end ([#435](https://github.com/joshwlivingston/bot-sessions/issues/435)).
+- End a session only when it is ready and runs a command that guard marks as a hand-off ([#441](https://github.com/joshwlivingston/bot-sessions/issues/441)).
+- Run a repository's tests, and draft an issue for each failure, with `bot-sessions` test ([#454](https://github.com/joshwlivingston/bot-sessions/issues/454)).
+
+### Fixes
+
+- Rules and agents say the permission prompt shows a write's full body ([#201](https://github.com/joshwlivingston/bot-sessions/issues/201)).
+- Agents file GitHub writes without showing the draft in chat ([#225](https://github.com/joshwlivingston/bot-sessions/issues/225)).
+- A session's wrapper holds its closing claim while the unsaved-work question waits ([#338](https://github.com/joshwlivingston/bot-sessions/issues/338)).
+- The root package's tests fail to compile because a test reads two of `runWrappedSession`'s three results ([#388](https://github.com/joshwlivingston/bot-sessions/issues/388)).
+- `runNext` starts `bot-sessions` outside every adapter, and `TestAdapters` fails ([#395](https://github.com/joshwlivingston/bot-sessions/issues/395)).
+- `runSessionHook` names Claude Code's `Stop` event outside `internal/claude`, and `TestClaudeFormats` fails ([#396](https://github.com/joshwlivingston/bot-sessions/issues/396)).
+- `TestEndHandsOffInsideReviewSession` fails because `start` needs a GitHub origin ([#397](https://github.com/joshwlivingston/bot-sessions/issues/397)).
+- The usage golden files show `start`'s old help line ([#398](https://github.com/joshwlivingston/bot-sessions/issues/398)).
+- `TestRulesOverrideLevels` expects the tests topic with `{baseBranch}` left unfilled ([#399](https://github.com/joshwlivingston/bot-sessions/issues/399)).
+- `TestSessionHookPlan` writes a plan into a missing `plans` folder ([#400](https://github.com/joshwlivingston/bot-sessions/issues/400)).
+- `runSessionHook` names Claude Code's `UserPromptSubmit` event outside `internal/claude`, and `TestClaudeFormats` misses it ([#405](https://github.com/joshwlivingston/bot-sessions/issues/405)).
+- Guard's gh write prompt shows expanded or split arguments without a warning ([#406](https://github.com/joshwlivingston/bot-sessions/issues/406)).
+- Guard asks before a read-only gh api graphql query that holds a double quote in pwsh 7.3 and later ([#415](https://github.com/joshwlivingston/bot-sessions/issues/415)).
+- Guard can't read a PowerShell @'...'@ here-string that holds both a double quote and a dollar sign ([#420](https://github.com/joshwlivingston/bot-sessions/issues/420)).
+- Guard can't read a single-quoted -Value argument to Set-Content that holds a dollar sign ([#422](https://github.com/joshwlivingston/bot-sessions/issues/422)).
+- Guard fails to compile on main because draftText literals leave out the source field ([#427](https://github.com/joshwlivingston/bot-sessions/issues/427)).
+- `internal/guard` fails to compile because `draftText` literals give two of its three fields ([#428](https://github.com/joshwlivingston/bot-sessions/issues/428)).
+- The guard package fails to compile on `main` ([#429](https://github.com/joshwlivingston/bot-sessions/issues/429)).
+- approve and build say the plan session has shown no plan when the plan is already saved ([#434](https://github.com/joshwlivingston/bot-sessions/issues/434)).
+- Two plan sessions for one issue can run in one worktree, and only one is recorded ([#436](https://github.com/joshwlivingston/bot-sessions/issues/436)).
+- The guard's shown-draft check covers only a fixed list of write shapes ([#438](https://github.com/joshwlivingston/bot-sessions/issues/438)).
+- Guard's issue-creation check misses gh api writes to a full URL ([#439](https://github.com/joshwlivingston/bot-sessions/issues/439)).
+- Guard misreads a gh api endpoint that follows a grouped -i short flag ([#440](https://github.com/joshwlivingston/bot-sessions/issues/440)).
+- Guard misses the issue-creation check and the prompt's repository for a full-URL gh api endpoint ([#442](https://github.com/joshwlivingston/bot-sessions/issues/442)).
+- Guard's issue-creation check misses GraphQL createIssue mutations sent to a full URL ([#445](https://github.com/joshwlivingston/bot-sessions/issues/445)).
+- Guard's issue-creation check misses a GraphQL createIssue mutation sent to /graphql ([#455](https://github.com/joshwlivingston/bot-sessions/issues/455)).
+- `psArgumentPassing` starts PowerShell outside every adapter, and `TestAdapters` fails ([#456](https://github.com/joshwlivingston/bot-sessions/issues/456)).
+- Two Windows tests find that the session wrapper exits with status 1 or waits for Claude Code ([#457](https://github.com/joshwlivingston/bot-sessions/issues/457)).
+- Guard's prompt for a restart that doesn't parse says the session hands off its tab ([#466](https://github.com/joshwlivingston/bot-sessions/issues/466)).
+- The root package's tests fail to build because two functions are named `runTests` ([#467](https://github.com/joshwlivingston/bot-sessions/issues/467)).
+- Guard denies a pull request whose draft the chat showed ([#470](https://github.com/joshwlivingston/bot-sessions/issues/470)).
+- `defaultStartDraft` starts `bot-sessions` outside every adapter, and `TestAdapters` fails ([#471](https://github.com/joshwlivingston/bot-sessions/issues/471)).
+- The usage golden files lack the `test` command ([#472](https://github.com/joshwlivingston/bot-sessions/issues/472)).
+- `TestTestDraftForFailedRun` compares a long path with its 8.3 short form on Windows ([#473](https://github.com/joshwlivingston/bot-sessions/issues/473)).
+- TestGuardCommand and TestTestsRunInParallel fail after guard asks about an unshown draft ([#478](https://github.com/joshwlivingston/bot-sessions/issues/478)).
+
+### CI
+
+- Build shared Git fixtures once and run tests in parallel ([#309](https://github.com/joshwlivingston/bot-sessions/issues/309)).
+- The scheduled test run on `main` never starts ([#390](https://github.com/joshwlivingston/bot-sessions/issues/390)).
+
 ## v0.4.0-alpha
 
 ### Breaking changes
