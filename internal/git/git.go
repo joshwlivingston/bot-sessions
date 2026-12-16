@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
@@ -23,13 +24,26 @@ type Git struct {
 }
 
 // command builds a git command through g.Command, or else through git on
-// PATH.
+// PATH. When gh.TokenVars returns values, git signs in to GitHub through gh's
+// credential helper with them in its environment, so the token stays off the
+// command line. The empty helper clears the helpers that git's config names,
+// such as Git Credential Manager.
 func (g Git) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	if g.Command != nil {
-		return g.Command(ctx, dir, args...)
+	tokens := gh.TokenVars()
+	if tokens != nil {
+		args = append([]string{"-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"}, args...)
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	var cmd *exec.Cmd
+	if g.Command != nil {
+		cmd = g.Command(ctx, dir, args...)
+	} else {
+		cmd = exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+	}
+	if tokens != nil {
+		// cmd.Environ keeps the environment that g.Command set.
+		cmd.Env = append(cmd.Environ(), tokens...)
+	}
 	return cmd
 }
 
