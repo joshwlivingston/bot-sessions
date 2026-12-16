@@ -436,8 +436,13 @@ func TestSessionFreshFailureNamesTheRecovery(t *testing.T) {
 	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
 	writeFile(t, filepath.Join(root, "plans", "14.md"), "x\n")
 	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
-	e.stdin = strings.NewReader("\n")
+	pause := &folderReader{r: strings.NewReader("\n")}
+	e.stdin = pause
 	e.moveTo(wt)
+	before, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var stdout, stderr strings.Builder
 	missing := strings.Repeat("1", 40)
 	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", missing, "--", os.Args[0]}
@@ -450,6 +455,25 @@ func TestSessionFreshFailureNamesTheRecovery(t *testing.T) {
 	if got := recordedModes(t, e); got != "" {
 		t.Errorf("records = %q, want none", got)
 	}
+	if !samePath(pause.folder, root) {
+		t.Errorf("the pause waited in %q, want the main worktree %q", pause.folder, root)
+	}
+	if after, _ := os.Getwd(); after != before {
+		t.Errorf("folder after the session = %q, want %q", after, before)
+	}
+}
+
+// folderReader records the process's folder when the first read starts.
+type folderReader struct {
+	r      io.Reader
+	folder string
+}
+
+func (f *folderReader) Read(p []byte) (int, error) {
+	if f.folder == "" {
+		f.folder, _ = os.Getwd()
+	}
+	return f.r.Read(p)
 }
 
 // sessionArgv runs a session in mode and returns the arguments Claude Code
