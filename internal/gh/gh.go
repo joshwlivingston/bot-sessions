@@ -46,7 +46,8 @@ const TokenEnv = "BOT_SESSIONS_GH_TOKEN"
 
 // TokenVars returns the environment entries that make gh use the token in
 // TokenEnv, for github.com and for a GitHub Enterprise host, or nil when
-// TokenEnv is unset or empty. Without them, gh uses the login it inherits.
+// TokenEnv is unset or empty. Without them, gh uses the credentials it
+// inherits.
 func TokenVars() []string {
 	token := os.Getenv(TokenEnv)
 	if token == "" {
