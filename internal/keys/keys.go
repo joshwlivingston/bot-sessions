@@ -1,4 +1,5 @@
-// Package keys reads scroll keys from a console in raw mode.
+// Package keys reads the keys that scroll a view or pick from a list, from a
+// console in raw mode.
 package keys
 
 import (
@@ -6,7 +7,7 @@ import (
 	"io"
 )
 
-// Key is a key that scrolls or ends a view.
+// Key is a key that scrolls, picks or ends a view.
 type Key int
 
 const (
@@ -17,6 +18,8 @@ const (
 	Home
 	End
 	Quit
+	Space
+	Enter
 )
 
 // finals maps the last byte of an ESC [ or ESC O sequence without digits.
@@ -34,7 +37,7 @@ func Read(r io.Reader) <-chan Key {
 		defer close(out)
 		br := bufio.NewReader(r)
 		for {
-			k, err := next(br)
+			k, err := Next(br)
 			if err != nil {
 				return
 			}
@@ -44,9 +47,10 @@ func Read(r io.Reader) <-chan Key {
 	return out
 }
 
-// next returns the next key in br. A byte that ends an unknown sequence is
-// dropped with it.
-func next(br *bufio.Reader) (Key, error) {
+// Next returns the next key in br, and drops other input. A byte that ends
+// an unknown sequence is dropped with it. A caller that stops reading
+// after a key calls Next instead of Read.
+func Next(br *bufio.Reader) (Key, error) {
 	for {
 		b, err := br.ReadByte()
 		if err != nil {
@@ -55,6 +59,12 @@ func next(br *bufio.Reader) (Key, error) {
 		switch b {
 		case 'q', 'Q':
 			return Quit, nil
+		case ' ':
+			return Space, nil
+		// Unix terminals turn Enter into a newline, and the Windows console
+		// sends a carriage return.
+		case '\r', '\n':
+			return Enter, nil
 		case 0x1b:
 			k, err := escape(br)
 			if err != nil {
