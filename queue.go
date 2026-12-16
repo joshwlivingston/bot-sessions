@@ -26,16 +26,18 @@ func newQueueCmd(e *env) *cobra.Command {
 		Short:       queueSummary,
 		Long:        queueSummary + "\n\n" + queueHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
-		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return e.runQueue(opts, args, stdout, stderr)
-		}),
 	}
+	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
+		opts.intervalSet = cmd.Flags().Changed("interval")
+		return e.runQueue(opts, args, stdout, stderr)
+	})
 	flags := cmd.Flags()
 	flags.BoolVarP(&opts.all, "all", "a", false, "queue every open issue without a recorded session that continue --all skips as blocked; with --remove, empty the queue")
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, queue the issues without asking")
 	flags.BoolVar(&opts.remove, "remove", false, "take the named issues off the queue")
 	flags.BoolVar(&opts.refresh, "refresh", false, "check the queue now, as the poller does")
 	flags.BoolVar(&opts.stop, "stop", false, "stop the poller, and leave the queue as it is")
+	flags.DurationVar(&opts.interval, "interval", queueInterval, "wait `DURATION` between the poller's checks, such as 30s, 2m or 1h30m; the queue keeps it")
 	// The process that queue starts runs the poller with --poll.
 	flags.BoolVar(&opts.poll, "poll", false, "run the poller")
 	flags.MarkHidden("poll")
@@ -48,9 +50,11 @@ const queueHelp = `To add issues, each N is an issue number, a pull request numb
 
 queue N... adds the issues to the queue, prints each one's open blockers and open sub-issues, and starts the poller when it is not running.
 
-The poller is a background process. Every 5 minutes, it reads each queued issue's blockers and sub-issues from GitHub. When they have all closed, the poller takes the issue off the queue and runs bot-sessions continue N without its questions. The poller exits when the queue is empty. It writes its output and errors to queue.log, in the folder that holds the session records.
+The poller is a background process. Every 5 minutes, or at the interval that --interval saved, it reads each queued issue's blockers and sub-issues from GitHub. When they have all closed, the poller takes the issue off the queue and runs bot-sessions continue N without its questions. The poller exits when the queue is empty. It writes its output and errors to queue.log, in the folder that holds the session records.
 
-Without N, queue lists each queued issue with its open blockers and open sub-issues. It names the poller's process id, or says that the poller is not running.
+Without N, queue lists each queued issue with its open blockers and open sub-issues. It names the poller's process id, or says that the poller is not running, and names the interval between the poller's checks.
+
+--interval DURATION sets how long the poller waits between its checks. DURATION is a Go duration, such as 30s, 2m or 1h30m. The queue keeps the interval after the poller exits and after the computer restarts. A running poller uses it after its current wait. Without N or --all, queue --interval only saves the interval.
 
 With --all, queue lists every open issue without a recorded session that bot-sessions continue --all skips as blocked, then asks once before it queues them and starts the poller. --yes skips the question.
 
@@ -60,7 +64,7 @@ With --refresh, queue checks the queue at once, in the terminal, as the poller d
 
 With --stop, queue stops the poller, and the queue stays as it is. Only queue N... and queue --all start the poller. After the computer restarts, run queue N... to start the poller again.`
 
-const queueSynopsis = "bot-sessions queue [N... | --all [--yes] | --remove (N... | --all) | --refresh | --stop]"
+const queueSynopsis = "bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop]"
 
 const queueUsage = "usage: " + queueSynopsis
 
@@ -69,11 +73,15 @@ const (
 	queueLog  = "queue.log"
 )
 
-// queueInterval is how long the poller waits between its checks.
+// queueInterval is how long the poller waits between its checks when the
+// queue lacks a saved interval.
 const queueInterval = 5 * time.Minute
 
 type queueOptions struct {
 	all, yes, remove, refresh, stop, poll bool
+	interval                              time.Duration
+	// intervalSet is whether --interval was given.
+	intervalSet bool
 }
 
 // queueState is what queue.json holds.
@@ -81,21 +89,46 @@ type queueState struct {
 	// Issues are the queued issues, sorted.
 	Issues []int        `json:"issues"`
 	Poller *pollerState `json:"poller,omitempty"`
+	// Interval is how long the poller waits between checks, as a Go
+	// duration. Empty means queueInterval.
+	Interval string `json:"interval,omitempty"`
+}
+
+// interval is the saved interval, or def without one. readQueue rejects an
+// interval that fails to parse.
+func (q queueState) interval(def time.Duration) time.Duration {
+	return parseInterval(q.Interval, def)
+}
+
+func parseInterval(s string, def time.Duration) time.Duration {
+	if d, err := time.ParseDuration(s); err == nil && d > 0 {
+		return d
+	}
+	return def
 }
 
 // pollerState is the poller's process. Checked is when the poller last
-// began a check.
+// began a check. Interval is the wait that the poller started last.
 type pollerState struct {
-	PID     int       `json:"pid"`
-	Started time.Time `json:"started"`
-	Checked time.Time `json:"checked"`
+	PID      int       `json:"pid"`
+	Started  time.Time `json:"started"`
+	Checked  time.Time `json:"checked"`
+	Interval string    `json:"interval,omitempty"`
 }
 
 // pollerRunning reports whether p's process runs and has checked the queue
 // recently. The check's age catches a process id that the system reused
-// after a restart, which runner.Alive misses outside Windows.
+// after a restart, which runner.Alive misses outside Windows. The age is
+// measured against the poller's own wait, because a saved interval that
+// shrinks during a long wait would make a running poller look stale. The
+// default interval sets a floor, because a check that runs steps can
+// outlast a short wait.
 func (e *env) pollerRunning(p *pollerState) bool {
-	return p != nil && runner.Alive(p.PID, p.Started) && e.now().Sub(p.Checked) < 3*e.queueInterval
+	if p == nil {
+		return false
+	}
+	wait := max(parseInterval(p.Interval, e.queueInterval), e.queueInterval)
+	return runner.Alive(p.PID, p.Started) && e.now().Sub(p.Checked) < 3*wait
 }
 
 func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Writer) int {
@@ -104,12 +137,16 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 		return 2
 	}
 	switch {
-	case opts.poll && (opts.all || opts.yes || opts.remove || opts.refresh || opts.stop || len(args) > 0):
+	case opts.poll && (opts.all || opts.yes || opts.remove || opts.refresh || opts.stop || opts.intervalSet || len(args) > 0):
 		return usage("--poll can't be used with other flags or numbers")
-	case opts.refresh && (opts.all || opts.yes || opts.remove || opts.stop || len(args) > 0):
+	case opts.refresh && (opts.all || opts.yes || opts.remove || opts.stop || opts.intervalSet || len(args) > 0):
 		return usage("--refresh can't be used with other flags or numbers")
-	case opts.stop && (opts.all || opts.yes || opts.remove || len(args) > 0):
+	case opts.stop && (opts.all || opts.yes || opts.remove || opts.intervalSet || len(args) > 0):
 		return usage("--stop can't be used with other flags or numbers")
+	case opts.intervalSet && opts.remove:
+		return usage("--interval can't be used with --remove")
+	case opts.intervalSet && opts.interval <= 0:
+		return usage("--interval must be more than 0, got %v", opts.interval)
 	case opts.yes && !opts.all:
 		return usage("--yes needs --all")
 	case opts.yes && opts.remove:
@@ -136,12 +173,22 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 		return e.dequeue(opts.all, items, stdout, stderr)
 	}
 	if !opts.all && len(args) == 0 {
+		if opts.intervalSet {
+			return e.saveInterval(opts.interval, stdout, stderr)
+		}
 		return e.listQueue(stdout, stderr)
 	}
 	s := selector{name: "queue", usage: queueUsage, ownAll: true}
 	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
 	if !ok {
 		return code
+	}
+	// The interval is saved before the poller starts, so that its first wait
+	// uses it.
+	if opts.intervalSet {
+		if code := e.saveInterval(opts.interval, stdout, stderr); code != 0 {
+			return code
+		}
 	}
 	if sel.all {
 		return e.queueAll(opts.yes, stdout, stderr)
@@ -257,7 +304,7 @@ func (e *env) listQueue(stdout, stderr io.Writer) int {
 	}
 	if len(q.Issues) == 0 {
 		fmt.Fprintln(stdout, "the queue is empty")
-		return e.printPoller(q.Poller, stdout, stderr)
+		return e.printPoller(q, stdout, stderr)
 	}
 	root, err := e.startRoot()
 	if err != nil {
@@ -278,7 +325,7 @@ func (e *env) listQueue(stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, queueLine(n, facts[n]))
 	}
-	return e.printPoller(q.Poller, stdout, stderr)
+	return e.printPoller(q, stdout, stderr)
 }
 
 // refreshQueue runs the poller's check once, in the terminal. It leaves
@@ -355,6 +402,16 @@ func queueLine(n int, f stageFacts) string {
 	return fmt.Sprintf("#%d has no open blockers or sub-issues", n)
 }
 
+// saveInterval saves how long the poller waits between checks.
+func (e *env) saveInterval(d time.Duration, stdout, stderr io.Writer) int {
+	if err := e.updateQueue(func(q *queueState) { q.Interval = d.String() }); err != nil {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "the poller checks GitHub every %v\n", d)
+	return 0
+}
+
 // addToQueue adds each issue that the queue lacks.
 func (e *env) addToQueue(issues []int) error {
 	return e.updateQueue(func(q *queueState) {
@@ -424,6 +481,15 @@ func readQueue(dir string) (queueState, error) {
 	if err := json.Unmarshal(data, &q); err != nil {
 		return queueState{}, fmt.Errorf("%s: %v", path, err)
 	}
+	if q.Interval != "" {
+		d, err := time.ParseDuration(q.Interval)
+		if err == nil && d <= 0 {
+			err = fmt.Errorf("interval %q isn't more than 0", q.Interval)
+		}
+		if err != nil {
+			return queueState{}, fmt.Errorf("%s: %v", path, err)
+		}
+	}
 	return q, nil
 }
 
@@ -437,17 +503,18 @@ func (e *env) queueLogPath() (string, error) {
 }
 
 // printPoller prints the poller's process id, or that it is not running,
-// and its log.
-func (e *env) printPoller(p *pollerState, stdout, stderr io.Writer) int {
+// the interval between its checks, and its log.
+func (e *env) printPoller(q queueState, stdout, stderr io.Writer) int {
 	log, err := e.queueLogPath()
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
 		return 1
 	}
-	if e.pollerRunning(p) {
-		fmt.Fprintf(stdout, "the poller runs as process %d; its log is %s\n", p.PID, log)
+	wait := q.interval(e.queueInterval)
+	if p := q.Poller; e.pollerRunning(p) {
+		fmt.Fprintf(stdout, "the poller runs as process %d and checks GitHub every %v; its log is %s\n", p.PID, wait, log)
 	} else {
-		fmt.Fprintf(stdout, "the poller is not running; its log is %s\n", log)
+		fmt.Fprintf(stdout, "the poller is not running; it checks GitHub every %v when it runs; its log is %s\n", wait, log)
 	}
 	return 0
 }
@@ -472,7 +539,7 @@ func (e *env) ensurePoller(root string, stdout, stderr io.Writer) int {
 			startErr = err
 			return
 		}
-		started = &pollerState{PID: pid, Started: at, Checked: at}
+		started = &pollerState{PID: pid, Started: at, Checked: at, Interval: q.interval(e.queueInterval).String()}
 		q.Poller = started
 	})
 	if err == nil && startErr != nil {
@@ -541,6 +608,7 @@ func (e *env) poll(stdout, stderr io.Writer) int {
 		return 1
 	}
 	pid := os.Getpid()
+	wait := e.queueInterval
 	for {
 		issues, done, err := e.beginCheck(pid)
 		switch {
@@ -552,7 +620,12 @@ func (e *env) poll(stdout, stderr io.Writer) int {
 		default:
 			e.checkQueue(root, pid, issues, false, stdout, stderr)
 		}
-		if !e.sleep(context.Background(), e.queueInterval) {
+		if w, err := e.pollerWait(pid); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		} else {
+			wait = w
+		}
+		if !e.sleep(context.Background(), wait) {
 			return 0
 		}
 	}
@@ -577,6 +650,19 @@ func (e *env) beginCheck(pid int) (issues []int, done string, err error) {
 		}
 	})
 	return issues, done, err
+}
+
+// pollerWait reads the saved interval and records it in pid's entry as the
+// wait that the poller starts.
+func (e *env) pollerWait(pid int) (time.Duration, error) {
+	var wait time.Duration
+	err := e.updateQueue(func(q *queueState) {
+		wait = q.interval(e.queueInterval)
+		if q.Poller != nil && q.Poller.PID == pid {
+			q.Poller.Interval = wait.String()
+		}
+	})
+	return wait, err
 }
 
 // checkQueue runs continue's next step for each queued issue whose
