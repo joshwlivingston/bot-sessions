@@ -251,6 +251,11 @@ func TestQueueRejectsArguments(t *testing.T) {
 		{[]string{"--stop", "3"}, "--stop can't be used with other flags or numbers"},
 		{[]string{"--stop", "--remove", "--all"}, "--stop can't be used with other flags or numbers"},
 		{[]string{"--poll", "--stop"}, "--poll can't be used with other flags or numbers"},
+		{[]string{"--poll", "--refresh"}, "--poll can't be used with other flags or numbers"},
+		{[]string{"--refresh", "3"}, "--refresh can't be used with other flags or numbers"},
+		{[]string{"--refresh", "--all"}, "--refresh can't be used with other flags or numbers"},
+		{[]string{"--refresh", "--remove", "--all"}, "--refresh can't be used with other flags or numbers"},
+		{[]string{"--refresh", "--stop"}, "--refresh can't be used with other flags or numbers"},
 	}
 	for _, tt := range tests {
 		e := testEnv(t, newStartRepo(t))
@@ -519,5 +524,87 @@ func TestPollSkipsIssuesThatLeaveTheQueueDuringCheck(t *testing.T) {
 				t.Errorf("queue = %v, want %v", got, tt.queued)
 			}
 		})
+	}
+}
+
+func TestQueueRefreshRunsUnblockedIssues(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	starts := fakePoller(e)
+	ran := recordCommands(t, e)
+	setQueue(t, e, 40, 60, 61)
+	code, stdout, stderr := runQueueCode(e, "--refresh")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := []string{"plan 61 without asking"}; !slices.Equal(*ran, want) {
+		t.Errorf("commands = %q, want %q", *ran, want)
+	}
+	want := "#40 is blocked by #38\n#60 is closed\n#61 has no open blockers or sub-issues\ntook #60, #61 off the queue\n"
+	if !strings.HasPrefix(stdout, want) || !strings.Contains(stdout, "bot-sessions plan 61\n") {
+		t.Errorf("stdout = %q, want it to start with %q and hold bot-sessions plan 61", stdout, want)
+	}
+	q := loadQueue(t, e)
+	if !slices.Equal(q.Issues, []int{40}) || q.Poller != nil {
+		t.Errorf("queue = %+v, want issue 40 without a poller", q)
+	}
+	if *starts != 0 {
+		t.Errorf("poller starts = %d, want 0", *starts)
+	}
+}
+
+func TestQueueRefreshLeavesPollerAsItIs(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	ran := recordCommands(t, e)
+	setQueue(t, e, 40, 61)
+	at := time.Now().Add(-time.Minute)
+	before := pollerState{PID: os.Getpid(), Started: at, Checked: at}
+	setPoller(t, e, &before)
+	if code, _, stderr := runQueueCode(e, "--refresh"); code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	got := loadQueue(t, e).Poller
+	if got == nil || got.PID != before.PID || !got.Started.Equal(before.Started) || !got.Checked.Equal(before.Checked) {
+		t.Errorf("poller = %+v, want %+v", got, before)
+	}
+	if code, _, stderr := runPoll(t, e, 1); code != 0 || stderr != "" {
+		t.Fatalf("poll exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := []string{"plan 61 without asking"}; !slices.Equal(*ran, want) {
+		t.Errorf("commands = %q, want %q", *ran, want)
+	}
+	if got, want := queuedIssues(t, e), []int{40}; !slices.Equal(got, want) {
+		t.Errorf("queue = %v, want %v", got, want)
+	}
+}
+
+func TestQueueRefreshEmptyQueue(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	starts := fakePoller(e)
+	code, stdout, stderr := runQueueCode(e, "--refresh")
+	if want := "the queue is empty\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if *starts != 0 {
+		t.Errorf("poller starts = %d, want 0", *starts)
+	}
+}
+
+func TestQueueRefreshKeepsIssuesAfterGitHubError(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	ran := recordCommands(t, e)
+	e.fetchMergeTargets = func(*env, string, string, []int) (map[int]gh.MergeTarget, error) {
+		return nil, errors.New("GitHub is down")
+	}
+	setQueue(t, e, 40, 61)
+	code, _, stderr := runQueueCode(e, "--refresh")
+	if want := "bot-sessions queue: GitHub is down\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if got, want := queuedIssues(t, e), []int{40, 61}; !slices.Equal(got, want) || len(*ran) != 0 {
+		t.Errorf("queue = %v, commands = %q, want %v and none", got, *ran, want)
 	}
 }

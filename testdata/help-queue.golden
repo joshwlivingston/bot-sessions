@@ -12,17 +12,20 @@ With --all, queue lists every open issue without a recorded session that bot-ses
 
 With --remove, queue takes the named issues off the queue without asking. Each N is an issue number or a range, and a range takes off every queued issue in it. --remove --all empties the queue.
 
+With --refresh, queue checks the queue at once, in the terminal, as the poller does. It prints each queued issue's line, takes each issue whose blockers and sub-issues have all closed off the queue, and runs bot-sessions continue N without its questions. --refresh works whether or not the poller runs, and leaves the poller as it is.
+
 With --stop, queue stops the poller, and the queue stays as it is. Only queue N... and queue --all start the poller. After the computer restarts, run queue N... to start the poller again.
 
 Usage:
-  bot-sessions queue [N... | --all [--yes] | --remove (N... | --all) | --stop]
+  bot-sessions queue [N... | --all [--yes] | --remove (N... | --all) | --refresh | --stop]
 
 Flags:
-  -a, --all      queue every open issue without a recorded session that continue --all skips as blocked; with --remove, empty the queue
-  -h, --help     help for queue
-      --remove   take the named issues off the queue
-      --stop     stop the poller, and leave the queue as it is
-  -y, --yes      with --all, queue the issues without asking
+  -a, --all       queue every open issue without a recorded session that continue --all skips as blocked; with --remove, empty the queue
+  -h, --help      help for queue
+      --refresh   check the queue now, as the poller does
+      --remove    take the named issues off the queue
+      --stop      stop the poller, and leave the queue as it is
+  -y, --yes       with --all, queue the issues without asking
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

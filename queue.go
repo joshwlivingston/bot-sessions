@@ -34,6 +34,7 @@ func newQueueCmd(e *env) *cobra.Command {
 	flags.BoolVarP(&opts.all, "all", "a", false, "queue every open issue without a recorded session that continue --all skips as blocked; with --remove, empty the queue")
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, queue the issues without asking")
 	flags.BoolVar(&opts.remove, "remove", false, "take the named issues off the queue")
+	flags.BoolVar(&opts.refresh, "refresh", false, "check the queue now, as the poller does")
 	flags.BoolVar(&opts.stop, "stop", false, "stop the poller, and leave the queue as it is")
 	// The process that queue starts runs the poller with --poll.
 	flags.BoolVar(&opts.poll, "poll", false, "run the poller")
@@ -55,9 +56,11 @@ With --all, queue lists every open issue without a recorded session that bot-ses
 
 With --remove, queue takes the named issues off the queue without asking. Each N is an issue number or a range, and a range takes off every queued issue in it. --remove --all empties the queue.
 
+With --refresh, queue checks the queue at once, in the terminal, as the poller does. It prints each queued issue's line, takes each issue whose blockers and sub-issues have all closed off the queue, and runs bot-sessions continue N without its questions. --refresh works whether or not the poller runs, and leaves the poller as it is.
+
 With --stop, queue stops the poller, and the queue stays as it is. Only queue N... and queue --all start the poller. After the computer restarts, run queue N... to start the poller again.`
 
-const queueSynopsis = "bot-sessions queue [N... | --all [--yes] | --remove (N... | --all) | --stop]"
+const queueSynopsis = "bot-sessions queue [N... | --all [--yes] | --remove (N... | --all) | --refresh | --stop]"
 
 const queueUsage = "usage: " + queueSynopsis
 
@@ -70,7 +73,7 @@ const (
 const queueInterval = 5 * time.Minute
 
 type queueOptions struct {
-	all, yes, remove, stop, poll bool
+	all, yes, remove, refresh, stop, poll bool
 }
 
 // queueState is what queue.json holds.
@@ -101,8 +104,10 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 		return 2
 	}
 	switch {
-	case opts.poll && (opts.all || opts.yes || opts.remove || opts.stop || len(args) > 0):
+	case opts.poll && (opts.all || opts.yes || opts.remove || opts.refresh || opts.stop || len(args) > 0):
 		return usage("--poll can't be used with other flags or numbers")
+	case opts.refresh && (opts.all || opts.yes || opts.remove || opts.stop || len(args) > 0):
+		return usage("--refresh can't be used with other flags or numbers")
 	case opts.stop && (opts.all || opts.yes || opts.remove || len(args) > 0):
 		return usage("--stop can't be used with other flags or numbers")
 	case opts.yes && !opts.all:
@@ -116,6 +121,9 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 	}
 	if opts.poll {
 		return e.poll(stdout, stderr)
+	}
+	if opts.refresh {
+		return e.refreshQueue(stdout, stderr)
 	}
 	if opts.stop {
 		return e.stopPoller(stdout, stderr)
@@ -271,6 +279,28 @@ func (e *env) listQueue(stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, queueLine(n, facts[n]))
 	}
 	return e.printPoller(q.Poller, stdout, stderr)
+}
+
+// refreshQueue runs the poller's check once, in the terminal. It leaves
+// the poller's entry as it is, and never starts a poller.
+func (e *env) refreshQueue(stdout, stderr io.Writer) int {
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return 1
+	}
+	q, err := e.loadQueue()
+	if err != nil {
+		return fail(err)
+	}
+	if len(q.Issues) == 0 {
+		fmt.Fprintln(stdout, "the queue is empty")
+		return 0
+	}
+	root, err := e.startRoot()
+	if err != nil {
+		return fail(err)
+	}
+	return e.checkQueue(root, 0, q.Issues, true, stdout, stderr)
 }
 
 // dequeue takes the issues that items name off the queue, or every issue
