@@ -11,13 +11,17 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 // TestMain lets tests run the test binary as a helper process, chosen by
-// BOT_SESSIONS_HELPER.
+// BOT_SESSIONS_HELPER. The tests unset a developer's own gh.TokenEnv, so it
+// can't change them.
 func TestMain(m *testing.M) {
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
+		os.Unsetenv(gh.TokenEnv)
 		os.Exit(runWithFixtures(m))
 	case "sleep":
 		time.Sleep(time.Minute)
@@ -75,8 +79,9 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeHandOff())
 	case "claude-args":
 		// The arguments go to the file that BOT_SESSIONS_ARGS names, and
-		// the session's mode variable to that name plus .mode, and its
-		// worktree variable to that name plus .worktree.
+		// the session's mode variable to that name plus .mode, its
+		// worktree variable to that name plus .worktree, and its gh tokens
+		// to that name plus .tokens.
 		data, _ := json.Marshal(os.Args[1:])
 		file := os.Getenv("BOT_SESSIONS_ARGS")
 		if err := os.WriteFile(file, data, 0o644); err != nil {
@@ -88,6 +93,11 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		if err := os.WriteFile(file+".worktree", []byte(os.Getenv(worktreeEnv)), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		tokens := "GH_TOKEN=" + os.Getenv("GH_TOKEN") + " GH_ENTERPRISE_TOKEN=" + os.Getenv("GH_ENTERPRISE_TOKEN")
+		if err := os.WriteFile(file+".tokens", []byte(tokens), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
