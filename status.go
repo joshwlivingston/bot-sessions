@@ -538,8 +538,13 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 			failed[r.Issue] = true
 		}
 	}
+	q, err := e.loadQueue()
+	if err != nil {
+		return nil, err
+	}
 	for _, it := range items {
 		it.failed = failed[it.Number]
+		it.queued = slices.Contains(q.Issues, it.Number)
 	}
 	return items, nil
 }
@@ -607,6 +612,8 @@ type item struct {
 	session bool
 	// failed is set when the issue's recorded session failed to start.
 	failed bool
+	// queued is set when the issue is on bot-sessions queue's queue.
+	queued bool
 	// blockers are the open issues that must close first, written as #N in
 	// this repository and owner/repo#N elsewhere.
 	blockers []string
@@ -1020,6 +1027,15 @@ func arrange(rows []*item, byNum map[int]*item) []entry {
 }
 
 func (e entry) note() string {
+	note := e.stateNote()
+	if e.queued && note != "" {
+		note += ", queued"
+	}
+	return note
+}
+
+// stateNote is the note without the queue's mark.
+func (e entry) stateNote() string {
 	failed := ""
 	if e.failed {
 		failed = ", session failed"
