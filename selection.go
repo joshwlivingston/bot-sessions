@@ -270,8 +270,7 @@ func (e *env) pickSelection(s selector, stdout, stderr io.Writer) (selection, in
 	if err != nil {
 		return fail(err)
 	}
-	// An interrupt right after the pick would otherwise run the cleanup
-	// twice, at the same time.
+	// An interrupt can arrive while the pick returns.
 	var once sync.Once
 	cleanup := func() {
 		once.Do(func() {
@@ -283,8 +282,9 @@ func (e *env) pickSelection(s selector, stdout, stderr io.Writer) (selection, in
 	// stopped, so an interrupt restores the console and exits.
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
-	picking := make(chan struct{})
+	picking, decided := make(chan struct{}), make(chan struct{})
 	go func() {
+		defer close(decided)
 		select {
 		case <-interrupts:
 			cleanup()
@@ -294,8 +294,11 @@ func (e *env) pickSelection(s selector, stdout, stderr io.Writer) (selection, in
 	}()
 	fmt.Fprint(stdout, enterAltScreen)
 	picked, err := picker.Pick(in, stdout, e.termWidth(stdout), e.termHeight(stdout), "Check the issues for bot-sessions "+s.name, choices)
-	signal.Stop(interrupts)
+	// The goroutine alone decides whether an interrupt exits, before the
+	// command acts on the pick.
 	close(picking)
+	<-decided
+	signal.Stop(interrupts)
 	cleanup()
 	if err != nil {
 		return fail(err)
