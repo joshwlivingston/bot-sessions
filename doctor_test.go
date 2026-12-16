@@ -124,7 +124,7 @@ func TestDoctorToken(t *testing.T) {
 		remotes []string
 	}{
 		{"doctor-token-set", []string{"origin", "https://github.com/o/r.git"}},
-		{"doctor-token-ssh", []string{"origin", "git@github.com:me/r.git", "upstream", "ssh://git@ghe.example.com/o/r.git", "fork", "ssh://git@github.com/me/r.git"}},
+		{"doctor-token-ssh", []string{"origin", "git@github.com:me/r.git", "upstream", "ssh://git@ghe.example.com/o/r.git", "fork", "git@github-work:me/r.git"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(gh.TokenEnv, "bot")
@@ -133,6 +133,12 @@ func TestDoctorToken(t *testing.T) {
 				mustGit(t, dir, "remote", "add", tc.remotes[i], tc.remotes[i+1])
 			}
 			e := testEnv(t, dir)
+			e.sshHostname = func(alias string) string {
+				if alias == "github-work" {
+					return "github.com"
+				}
+				return alias
+			}
 			if _, err := writeOptIn(dir); err != nil {
 				t.Fatal(err)
 			}

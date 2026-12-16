@@ -102,8 +102,13 @@ func (e *env) tokenCheck() doctorCheck {
 	}
 	var ssh []string
 	for _, remote := range []string{"upstream", "origin", "fork"} {
-		host, nwo, isSSH, err := e.git.ReadRemote(e.dir, remote)
-		if err != nil || !isSSH || host != "github.com" {
+		_, _, isSSH, err := e.git.ReadRemote(e.dir, remote)
+		if err != nil || !isSSH {
+			continue
+		}
+		// An SSH config alias, such as github-work, can name github.com.
+		host, nwo, err := e.remoteGitHubRepo(e.dir, remote)
+		if err != nil || host != "github.com" {
 			continue
 		}
 		ssh = append(ssh, remote)
