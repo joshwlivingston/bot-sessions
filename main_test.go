@@ -367,7 +367,7 @@ func TestDashCPlan(t *testing.T) {
 	assertGolden(t, "plan-wt", formatArgvs(t, e, *argvs))
 }
 
-func TestDashCApproveThenContinue(t *testing.T) {
+func TestDashCApproveThenNext(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
@@ -381,7 +381,7 @@ func TestDashCApproveThenContinue(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e, dir, pids, argvs := continuePlans(t, []int{14}, nil)
+			e, dir, pids, argvs := buildPlans(t, []int{14}, nil)
 			setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 			draft := filepath.Join(dir, "plans", "14.draft.md")
 			writeFile(t, draft, "# Plan\n")
@@ -416,7 +416,7 @@ func TestDashCApproveThenContinue(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsApproveAgainHint(t *testing.T) {
+func TestBuildSessionsApproveAgainHint(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
@@ -441,7 +441,7 @@ func TestContinueSessionsApproveAgainHint(t *testing.T) {
 			if tt.dash {
 				args = []string{"-C", dir, "14"}
 			}
-			code, stdout, stderr := runContinueSessions(e, args...)
+			code, stdout, stderr := runBuildSessions(e, args...)
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
@@ -478,7 +478,7 @@ func TestSelfCommand(t *testing.T) {
 
 func TestDashCApproveFromFolderWithSpace(t *testing.T) {
 	t.Parallel()
-	e, dir, _, _ := continuePlans(t, []int{14}, nil)
+	e, dir, _, _ := buildPlans(t, []int{14}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	if err := os.Mkdir(filepath.Join(dir, "sub dir"), 0o755); err != nil {
 		t.Fatal(err)
@@ -506,7 +506,7 @@ func TestDashCBuildSkipsPlanSessionElsewhere(t *testing.T) {
 
 func TestDashCBuild(t *testing.T) {
 	t.Parallel()
-	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	if code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "build", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)

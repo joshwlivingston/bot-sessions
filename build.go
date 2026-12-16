@@ -70,16 +70,16 @@ func (e *env) build(issues []int, all, ask bool, earlier error, stdout io.Writer
 	if !all && len(issues) == 0 {
 		return earlier
 	}
-	return e.continueSessions(issues, all, ask, earlier, stdout)
+	return e.buildSessions(issues, all, ask, earlier, stdout)
 }
 
-// continueSessions opens a build session for each recorded plan session
+// buildSessions opens a build session for each recorded plan session
 // whose plan file is saved and current, among the named issues or, with all,
 // among every recorded plan session. A plan session that another process is
 // closing stays as it is. With ask false, it skips the opt-in question.
 // earlier is an error from before continue, which it reports with its own.
-func (e *env) continueSessions(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
-	ready, onBranch, err := e.readyToContinue(issues, all, stdout)
+func (e *env) buildSessions(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
+	ready, onBranch, err := e.readyToBuild(issues, all, stdout)
 	if err != nil {
 		return errors.Join(earlier, err)
 	}
@@ -117,9 +117,9 @@ func (e *env) continueSessions(issues []int, all, ask bool, earlier error, stdou
 	return errors.Join(errs...)
 }
 
-// readyToContinue returns the issues whose plan sessions continue: ready
+// readyToBuild returns the issues whose plan sessions continue: ready
 // ones in a detached worktree, and onBranch ones in a worktree on a branch.
-func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, onBranch []int, err error) {
+func (e *env) readyToBuild(issues []int, all bool, stdout io.Writer) (ready, onBranch []int, err error) {
 	root, err := e.startRoot()
 	if err != nil {
 		return nil, nil, err

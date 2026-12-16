@@ -55,7 +55,7 @@ func TestExpandRanges(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	eleven := []int{20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}
-	s := selector{name: "continue", usage: continueUsage, labels: true}
+	s := selector{name: "continue", usage: nextUsage, labels: true}
 	for _, tc := range []struct {
 		name        string
 		args        []string
@@ -114,7 +114,7 @@ func TestExpandRanges(t *testing.T) {
 var selectingCommands = map[string]string{
 	"approve":  approveUsage,
 	"build":    buildUsage,
-	"continue": continueUsage,
+	"continue": nextUsage,
 	"plan":     planUsage,
 	"restart":  restartUsage,
 	"merge":    mergeUsage,
@@ -228,14 +228,14 @@ func TestApproveByPullRequest(t *testing.T) {
 	}
 }
 
-func TestContinueByPullRequest(t *testing.T) {
+func TestNextByPullRequest(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	setPRs(t, e, map[int][]int{20: {14}}, nil)
 	ran := recordCommands(t, e)
-	code, stdout, stderr := runContinueCode(e, "20")
+	code, stdout, stderr := runNextCode(e, "20")
 	if code != 0 || !strings.HasPrefix(stdout, "PR #20 closes #14\n") {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and the pull request's issue first", code, stdout, stderr)
 	}

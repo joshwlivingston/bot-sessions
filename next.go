@@ -17,15 +17,15 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newContinueCmd(e *env) *cobra.Command {
-	var opts continueOptions
+func newNextCmd(e *env) *cobra.Command {
+	var opts nextOptions
 	cmd := &cobra.Command{
-		Use:         strings.TrimPrefix(continueSynopsis, "bot-sessions "),
-		Short:       continueSummary,
-		Long:        continueSummary + "\n\n" + continueHelp,
+		Use:         strings.TrimPrefix(nextSynopsis, "bot-sessions "),
+		Short:       nextSummary,
+		Long:        nextSummary + "\n\n" + nextHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return e.runContinue(opts, args, stdout, stderr)
+			return e.runNext(opts, args, stdout, stderr)
 		}),
 	}
 	flags := cmd.Flags()
@@ -38,9 +38,9 @@ func newContinueCmd(e *env) *cobra.Command {
 	return cmd
 }
 
-const continueSummary = "run the next workflow step for each issue"
+const nextSummary = "run the next workflow step for each issue"
 
-const continueHelp = selectionHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run in its tab after its turn ends. For each issue, continue uses the first rule that matches:
+const nextHelp = selectionHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run in its tab after its turn ends. For each issue, continue uses the first rule that matches:
 
   1. A session of the issue has a hand-off command, and its tab has stopped: continue runs the hand-off command.
   2. A session of the issue has a hand-off command, and its tab still runs: continue prints that the session hands off to that command after its turn.
@@ -62,14 +62,14 @@ With --all, continue finds the next step for every open issue, every issue with 
 
 continue prints each command before it runs it. With --dry-run, continue prints the commands and runs none of them.`
 
-const continueSynopsis = "bot-sessions continue [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)"
+const nextSynopsis = "bot-sessions continue [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)"
 
-const continueUsage = "usage: " + continueSynopsis
+const nextUsage = "usage: " + nextSynopsis
 
-// continueModes lists the stages that continue --mode accepts.
-var continueModes = []string{"plan", "build", "review", "merge", "end"}
+// nextModes lists the stages that continue --mode accepts.
+var nextModes = []string{"plan", "build", "review", "merge", "end"}
 
-type continueOptions struct {
+type nextOptions struct {
 	mode   string
 	all    bool
 	yes    bool
@@ -77,13 +77,13 @@ type continueOptions struct {
 	kinds  kindFlags
 }
 
-func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io.Writer) int {
+func (e *env) runNext(opts nextOptions, args []string, stdout, stderr io.Writer) int {
 	usage := func(format string, a ...any) int {
-		fmt.Fprintf(stderr, "bot-sessions continue: "+format+"\n%s\n", append(a, continueUsage)...)
+		fmt.Fprintf(stderr, "bot-sessions continue: "+format+"\n%s\n", append(a, nextUsage)...)
 		return 2
 	}
 	switch {
-	case opts.mode != "" && !slices.Contains(continueModes, opts.mode):
+	case opts.mode != "" && !slices.Contains(nextModes, opts.mode):
 		return usage("--mode is %q; use plan, build, review, merge or end", opts.mode)
 	case opts.mode != "" && opts.all:
 		return usage("--all can't be used with --mode")
@@ -92,15 +92,15 @@ func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io
 	case opts.mode != "" && slices.ContainsFunc(args, issuerange.IsDraftLabel):
 		return usage("--mode can't be used with a draft label")
 	}
-	s := selector{name: "continue", usage: continueUsage, labels: true, ownAll: true, candidates: (*env).continueCandidates, kinds: opts.kinds}
+	s := selector{name: "continue", usage: nextUsage, labels: true, ownAll: true, candidates: (*env).nextCandidates, kinds: opts.kinds}
 	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
 	if sel.all {
-		return e.continueAll(opts.yes, opts.dryRun, stdout, stderr)
+		return e.nextAll(opts.yes, opts.dryRun, stdout, stderr)
 	}
-	steps, ok := e.continueSteps(sel.issues, sel.labels, opts.mode, stderr)
+	steps, ok := e.issueSteps(sel.issues, sel.labels, opts.mode, stderr)
 	if !ok {
 		return 1
 	}
@@ -211,11 +211,11 @@ func modeStep(n int, mode string, f stageFacts) step {
 	return step{args: []string{mode, num}}
 }
 
-// continueAll runs the next step for every open issue, every issue with a
+// nextAll runs the next step for every open issue, every issue with a
 // recorded session and every ready draft session. It lists the commands
 // and asks once before it runs them, unless yes is set. With yes, it skips
 // the opt-in question too.
-func (e *env) continueAll(yes, dryRun bool, stdout, stderr io.Writer) int {
+func (e *env) nextAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
 		return 1
@@ -302,9 +302,9 @@ func (e *env) nextSteps(root string, records []session.Session) (steps []step, i
 	return steps, issues, nil
 }
 
-// continueCandidates lists each issue for which continue --all finds a command,
+// nextCandidates lists each issue for which continue --all finds a command,
 // with the command. A ready draft session's issues are among them.
-func (e *env) continueCandidates() ([]candidate, error) {
+func (e *env) nextCandidates() ([]candidate, error) {
 	return e.stepCandidates(func(step) bool { return true })
 }
 
@@ -332,11 +332,11 @@ func (e *env) stepCandidates(keep func(step) bool) ([]candidate, error) {
 	return cands, nil
 }
 
-// continueSteps finds the step for each issue and draft label, or with mode
+// issueSteps finds the step for each issue and draft label, or with mode
 // the step that runs that stage. It reports each number that isn't an
 // issue, and each label without a draft session, on stderr, and then ok is
 // false.
-func (e *env) continueSteps(numbers []int, labels []string, mode string, stderr io.Writer) (steps []step, ok bool) {
+func (e *env) issueSteps(numbers []int, labels []string, mode string, stderr io.Writer) (steps []step, ok bool) {
 	fail := func(format string, a ...any) {
 		fmt.Fprintf(stderr, "bot-sessions continue: "+format+"\n", a...)
 		ok = false
@@ -492,9 +492,9 @@ func (e *env) loadStageFacts(root string, numbers []int, records []session.Sessi
 // errReported is a command's failure that the command already printed.
 var errReported = errors.New("the command failed")
 
-// runContinueCommand runs s's bot-sessions command in this process, which
+// runStepCommand runs s's bot-sessions command in this process, which
 // keeps the -C options and the working directory.
-func (e *env) runContinueCommand(s step, ask bool, stdout, stderr io.Writer) error {
+func (e *env) runStepCommand(s step, ask bool, stdout, stderr io.Writer) error {
 	if s.handOff != "" {
 		return e.runHandOff(s, ask, stdout, stderr)
 	}

@@ -257,7 +257,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		fetchChanged:       defaultFetchChanged,
 		fetchUnlabeled:     defaultFetchUnlabeled,
 		askOptIn:           (*env).offerOptIn,
-		runCommand:         (*env).runContinueCommand,
+		runCommand:         (*env).runStepCommand,
 		now:                time.Now,
 		sleep:              sleepContext,
 		ghRepo:             defaultGhRepo,
@@ -368,7 +368,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 	root.AddCommand(
 		newApproveCmd(e),
 		newBuildCmd(e),
-		newContinueCmd(e),
+		newNextCmd(e),
 		newDoctorCmd(e),
 		newDraftCmd(e),
 		newEndCmd(e),

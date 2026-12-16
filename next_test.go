@@ -87,7 +87,7 @@ func fakeStart(t *testing.T, e *env, system string) *[][]string {
 	return &argvs
 }
 
-func runContinueCode(e *env, args ...string) (int, string, string) {
+func runNextCode(e *env, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
 	code := e.run(append([]string{"continue"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
@@ -151,7 +151,7 @@ func newStartRepo(t *testing.T) string {
 	return dir
 }
 
-func TestContinueMissingSetup(t *testing.T) {
+func TestNextMissingSetup(t *testing.T) {
 	t.Parallel()
 	t.Run("no wt", func(t *testing.T) {
 		e := testEnv(t, newStartRepo(t))
@@ -167,7 +167,7 @@ func TestContinueMissingSetup(t *testing.T) {
 			t.Error("continue asked GitHub before it checked the tools")
 			return nil, nil
 		}
-		code, stdout, stderr := runContinueCode(e, "12")
+		code, stdout, stderr := runNextCode(e, "12")
 		if want := "bot-sessions continue: wt is not installed; install it with: winget install --id Microsoft.WindowsTerminal -e\n"; code != 1 || stderr != want || stdout != "" {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 		}
@@ -179,16 +179,16 @@ func TestContinueMissingSetup(t *testing.T) {
 		e := testEnv(t, newStartRepo(t))
 		fakeStart(t, e, "windows")
 		e.lookPath = func(file string) (string, error) { return "", errors.New("not found") }
-		code, stdout, stderr := runContinueCode(e, "--mode", "plan", "draft-1")
-		if want := "bot-sessions continue: --mode can't be used with a draft label\nusage: " + continueSynopsis + "\n"; code != 2 || stderr != want || stdout != "" {
+		code, stdout, stderr := runNextCode(e, "--mode", "plan", "draft-1")
+		if want := "bot-sessions continue: --mode can't be used with a draft label\nusage: " + nextSynopsis + "\n"; code != 2 || stderr != want || stdout != "" {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, none and %q", code, stdout, stderr, want)
 		}
 	})
 }
 
-func TestContinueRejectsArguments(t *testing.T) {
+func TestNextRejectsArguments(t *testing.T) {
 	t.Parallel()
-	const usage = "usage: " + continueSynopsis + "\n"
+	const usage = "usage: " + nextSynopsis + "\n"
 	tests := []struct {
 		name string
 		args []string
@@ -204,7 +204,7 @@ func TestContinueRejectsArguments(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e := testEnv(t, newStartRepo(t))
 			argvs := fakeStart(t, e, "windows")
-			code, stdout, stderr := runContinueCode(e, tt.args...)
+			code, stdout, stderr := runNextCode(e, tt.args...)
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2", code)
 			}
@@ -304,7 +304,7 @@ func recordCommands(t *testing.T, e *env, failing ...string) *[]string {
 	return &ran
 }
 
-func TestContinueRunsEachIssuesNextStep(t *testing.T) {
+func TestNextRunsEachIssuesNextStep(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -318,7 +318,7 @@ func TestContinueRunsEachIssuesNextStep(t *testing.T) {
 	}, []gh.Issue{issue(12), issue(16), issue(18, blockedBy(ref(12, "OPEN")))}, 30)
 	addRecord(t, e, session.Session{Issue: 20, Mode: "review", Worktree: filepath.Join(dir, "wt-20")})
 	ran := recordCommands(t, e)
-	code, stdout, stderr := runContinueCode(e, "12", "14", "16", "18", "20", "12")
+	code, stdout, stderr := runNextCode(e, "12", "14", "16", "18", "20", "12")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -331,13 +331,13 @@ func TestContinueRunsEachIssuesNextStep(t *testing.T) {
 	}
 }
 
-func TestContinueSkipsUnlabeledIssues(t *testing.T) {
+func TestNextSkipsUnlabeledIssues(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14, unlabeled)})
 	ran := recordCommands(t, e)
-	code, stdout, stderr := runContinueCode(e, "12", "14")
+	code, stdout, stderr := runNextCode(e, "12", "14")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -349,7 +349,7 @@ func TestContinueSkipsUnlabeledIssues(t *testing.T) {
 	}
 }
 
-func TestContinueRange(t *testing.T) {
+func TestNextRange(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
@@ -362,7 +362,7 @@ func TestContinueRange(t *testing.T) {
 	}, []gh.Issue{issue(12), issue(14), issue(16)}, 30)
 	setRangeIssues(t, e, 12, 13, 14, 16)
 	ran := recordCommands(t, e)
-	code, stdout, stderr := runContinueCode(e, "12:16", "13")
+	code, stdout, stderr := runNextCode(e, "12:16", "13")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -375,7 +375,7 @@ func TestContinueRange(t *testing.T) {
 	}
 }
 
-func TestContinueRejectsNumbersThatArentIssues(t *testing.T) {
+func TestNextRejectsNumbersThatArentIssues(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
@@ -390,7 +390,7 @@ func TestContinueRejectsNumbersThatArentIssues(t *testing.T) {
 		{[]string{"99"}, missing},
 		{[]string{"12", "20", "99"}, pr + missing},
 	} {
-		code, stdout, stderr := runContinueCode(e, tt.args...)
+		code, stdout, stderr := runNextCode(e, tt.args...)
 		if code != 1 || stdout != "" || stderr != tt.want {
 			t.Errorf("continue %v: exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", tt.args, code, stdout, stderr, tt.want)
 		}
@@ -398,12 +398,12 @@ func TestContinueRejectsNumbersThatArentIssues(t *testing.T) {
 	if len(*ran) != 0 {
 		t.Errorf("commands = %q, want none", *ran)
 	}
-	if code, stdout, _ := runContinueCode(e, "12"); code != 0 || stdout != "bot-sessions plan 12\n" {
+	if code, stdout, _ := runNextCode(e, "12"); code != 0 || stdout != "bot-sessions plan 12\n" {
 		t.Errorf("continue 12: exit code = %d, stdout = %q, want 0 and the plan command", code, stdout)
 	}
 }
 
-func TestContinueDraftLabel(t *testing.T) {
+func TestNextDraftLabel(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -412,21 +412,21 @@ func TestContinueDraftLabel(t *testing.T) {
 	ran := recordCommands(t, e)
 	draft := session.Session{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-1")}
 	addRecord(t, e, draft)
-	code, stdout, stderr := runContinueCode(e, "draft-1")
+	code, stdout, stderr := runNextCode(e, "draft-1")
 	if want := "draft-1's draft session is still in progress\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("working: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 	if _, err := e.updateRecord(draft.Worktree, func(r *session.Session) { *r = withState(*r, recordState{ready: true, filedIssues: []int{41, 42}}) }); err != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr = runContinueCode(e, "draft-1")
+	code, stdout, stderr = runNextCode(e, "draft-1")
 	if want := "bot-sessions plan 41\n#42 is blocked by #41\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("ready: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 	if want := []string{"plan 41"}; !slices.Equal(*ran, want) {
 		t.Errorf("commands = %q, want %q", *ran, want)
 	}
-	code, stdout, stderr = runContinueCode(e, "draft-1", "draft-2")
+	code, stdout, stderr = runNextCode(e, "draft-1", "draft-2")
 	if want := "bot-sessions continue: draft-2 has no recorded draft session\n"; code != 1 || stdout != "" || stderr != want {
 		t.Errorf("missing: exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 	}
@@ -435,7 +435,7 @@ func TestContinueDraftLabel(t *testing.T) {
 	}
 }
 
-func TestContinueStalePlan(t *testing.T) {
+func TestNextStalePlan(t *testing.T) {
 	t.Parallel()
 	changed := time.Now().Add(-time.Hour)
 	for _, tt := range []struct {
@@ -455,7 +455,7 @@ func TestContinueStalePlan(t *testing.T) {
 			setTime(t, filepath.Join(dir, "plans", "14.approved"), changed.Add(-time.Minute))
 			addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, e, 14), Started: tt.started})
 			ran := recordCommands(t, e)
-			code, stdout, stderr := runContinueCode(e, "14")
+			code, stdout, stderr := runNextCode(e, "14")
 			if code != 0 || stdout != tt.want || stderr != "" {
 				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, tt.want)
 			}
@@ -466,13 +466,13 @@ func TestContinueStalePlan(t *testing.T) {
 	}
 }
 
-func TestContinueHandsOffInsidePlanSession(t *testing.T) {
-	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+func TestNextHandsOffInsidePlanSession(t *testing.T) {
+	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	writeApprovedDraft(t, dir, 14)
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
-	code, stdout, stderr := runContinueCode(e, "14")
+	code, stdout, stderr := runNextCode(e, "14")
 	if want := "then bot-sessions continue 14 runs in its tab\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
@@ -504,12 +504,12 @@ func TestContinueHandsOffInsidePlanSession(t *testing.T) {
 	}
 }
 
-func TestContinueClaudeArgs(t *testing.T) {
+func TestNextClaudeArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
-	if code, _, stderr := runContinueCode(e, "--claude-args", "--model opus", "14"); code != 0 {
+	if code, _, stderr := runNextCode(e, "--claude-args", "--model opus", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if len(*argvs) != 1 || prompts(*argvs) != "plan 14" {
@@ -520,13 +520,13 @@ func TestContinueClaudeArgs(t *testing.T) {
 	}
 }
 
-func TestContinueHandOffKeepsClaudeArgs(t *testing.T) {
-	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+func TestNextHandOffKeepsClaudeArgs(t *testing.T) {
+	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	writeApprovedDraft(t, dir, 14)
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
-	code, stdout, stderr := runContinueCode(e, "--claude-args", "--model opus", "14")
+	code, stdout, stderr := runNextCode(e, "--claude-args", "--model opus", "14")
 	if want := `then bot-sessions continue 14 --claude-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
@@ -596,10 +596,10 @@ func recordedNext(t *testing.T, e *env) []string {
 	return next
 }
 
-func TestContinueRunsStoppedHandOff(t *testing.T) {
+func TestNextRunsStoppedHandOff(t *testing.T) {
 	t.Parallel()
 	e, wt := handOffPlan(t, false)
-	code, stdout, stderr := runContinueCode(e, "14")
+	code, stdout, stderr := runNextCode(e, "14")
 	if code != 0 || !strings.HasPrefix(stdout, "bot-sessions end 14\n") {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and the hand-off command first", code, stdout, stderr)
 	}
@@ -610,7 +610,7 @@ func TestContinueRunsStoppedHandOff(t *testing.T) {
 		t.Errorf("next = %q, want none", got)
 	}
 	ran := recordCommands(t, e)
-	if code, stdout, stderr := runContinueCode(e, "14"); code != 0 || strings.Contains(stdout, "end 14") {
+	if code, stdout, stderr := runNextCode(e, "14"); code != 0 || strings.Contains(stdout, "end 14") {
 		t.Errorf("again: exit code = %d, stdout = %q, stderr = %q, want 0 and no hand-off", code, stdout, stderr)
 	}
 	if want := []string{"plan 14"}; !slices.Equal(*ran, want) {
@@ -618,11 +618,11 @@ func TestContinueRunsStoppedHandOff(t *testing.T) {
 	}
 }
 
-func TestContinueReportsRunningHandOff(t *testing.T) {
+func TestNextReportsRunningHandOff(t *testing.T) {
 	t.Parallel()
 	e, _ := handOffPlan(t, true)
 	ran := recordCommands(t, e)
-	code, stdout, stderr := runContinueCode(e, "14")
+	code, stdout, stderr := runNextCode(e, "14")
 	if want := "#14's plan session hands off to bot-sessions end 14 after its turn\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -634,10 +634,10 @@ func TestContinueReportsRunningHandOff(t *testing.T) {
 	}
 }
 
-func TestContinueDryRunKeepsHandOff(t *testing.T) {
+func TestNextDryRunKeepsHandOff(t *testing.T) {
 	t.Parallel()
 	e, wt := handOffPlan(t, false)
-	code, stdout, stderr := runContinueCode(e, "--dry-run", "14")
+	code, stdout, stderr := runNextCode(e, "--dry-run", "14")
 	if want := "bot-sessions end 14\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -649,9 +649,9 @@ func TestContinueDryRunKeepsHandOff(t *testing.T) {
 	}
 }
 
-func TestContinueRunsHandOffOnceForEachSession(t *testing.T) {
+func TestNextRunsHandOffOnceForEachSession(t *testing.T) {
 	t.Parallel()
-	e, _, _, _ := continuePlans(t, []int{14, 16}, []int{14, 16})
+	e, _, _, _ := buildPlans(t, []int{14, 16}, []int{14, 16})
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
 	if _, err := e.updateRecord(worktreeOf(t, e, 14), func(r *session.Session) {
 		r.WrapperPID, r.Started = 0, time.Now().Add(-time.Hour)
@@ -660,21 +660,21 @@ func TestContinueRunsHandOffOnceForEachSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"--dry-run", "14", "16"}, {"--dry-run", "--all"}} {
-		code, stdout, stderr := runContinueCode(e, args...)
+		code, stdout, stderr := runNextCode(e, args...)
 		if want := "bot-sessions continue 14 16\n"; code != 0 || !strings.HasSuffix(stdout, want) || strings.Count(stdout, "bot-sessions ") != 1 {
 			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want 0 and only %q", args, code, stdout, stderr, want)
 		}
 	}
 }
 
-func TestContinueDryRun(t *testing.T) {
+func TestNextDryRun(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
 	ran := recordCommands(t, e)
 	for _, flag := range []string{"--dry-run", "-n"} {
-		code, stdout, stderr := runContinueCode(e, flag, "12")
+		code, stdout, stderr := runNextCode(e, flag, "12")
 		if code != 0 || stdout != "bot-sessions review 12\n" || stderr != "" {
 			t.Errorf("%s: exit code = %d, stdout = %q, stderr = %q, want 0 and the review command", flag, code, stdout, stderr)
 		}
@@ -684,28 +684,28 @@ func TestContinueDryRun(t *testing.T) {
 	}
 }
 
-func TestContinueDryRunPrintsClaudeArgs(t *testing.T) {
+func TestNextDryRunPrintsClaudeArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
-	code, stdout, stderr := runContinueCode(e, "--dry-run", "--claude-args", "--model opus", "12")
+	code, stdout, stderr := runNextCode(e, "--dry-run", "--claude-args", "--model opus", "12")
 	if want := `bot-sessions review 12 --claude-args "--model opus"` + "\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
-	code, stdout, stderr = runContinueCode(e, "--dry-run", "--claude-args", `--append-system-prompt "be brief"`, "12")
+	code, stdout, stderr = runNextCode(e, "--dry-run", "--claude-args", `--append-system-prompt "be brief"`, "12")
 	if want := `bot-sessions review 12 --claude-args '--append-system-prompt "be brief"'` + "\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 }
 
-func TestContinueContinuesAfterFailedCommand(t *testing.T) {
+func TestNextContinuesAfterFailedCommand(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
 	ran := recordCommands(t, e, "plan 12")
-	code, stdout, stderr := runContinueCode(e, "12", "14")
+	code, stdout, stderr := runNextCode(e, "12", "14")
 	if want := "bot-sessions plan: boom\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -717,7 +717,7 @@ func TestContinueContinuesAfterFailedCommand(t *testing.T) {
 	}
 }
 
-func TestContinueMode(t *testing.T) {
+func TestNextMode(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -736,7 +736,7 @@ func TestContinueMode(t *testing.T) {
 	}
 	for _, tt := range tests {
 		ran := recordCommands(t, e)
-		code, stdout, stderr := runContinueCode(e, tt.args...)
+		code, stdout, stderr := runNextCode(e, tt.args...)
 		if code != 0 || stdout != "bot-sessions "+tt.want+"\n" || stderr != "" {
 			t.Errorf("continue %v: exit code = %d, stdout = %q, stderr = %q, want 0 and bot-sessions %s", tt.args, code, stdout, stderr, tt.want)
 		}
@@ -785,7 +785,7 @@ const startAllList = "#18 is blocked by #12\n#22's build session is still in pro
 	"draft-2 is ready, but its record names no filed issue; run bot-sessions continue N for each issue that it filed\n" +
 	"bot-sessions plan 12\nbot-sessions merge 14\nbot-sessions review 16\nbot-sessions end 20\nbot-sessions plan 41\n"
 
-func TestContinueAll(t *testing.T) {
+func TestNextAll(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name, input string
@@ -807,7 +807,7 @@ func TestContinueAll(t *testing.T) {
 			setStartAll(t, e, dir)
 			ran := recordCommands(t, e)
 			setStdin(e, tt.input)
-			code, stdout, stderr := runContinueCode(e, tt.args...)
+			code, stdout, stderr := runNextCode(e, tt.args...)
 			if code != 0 || stderr != "" {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
@@ -824,13 +824,13 @@ func TestContinueAll(t *testing.T) {
 	}
 }
 
-func TestContinueAllWithoutSteps(t *testing.T) {
+func TestNextAllWithoutSteps(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12, blockedBy(refIn("o/other", 1, "OPEN")))})
 	ran := recordCommands(t, e)
-	code, stdout, stderr := runContinueCode(e, "--all")
+	code, stdout, stderr := runNextCode(e, "--all")
 	if want := "#12 is blocked by o/other#1\nno issue has a next step\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -839,7 +839,7 @@ func TestContinueAllWithoutSteps(t *testing.T) {
 	}
 }
 
-func TestContinueAllYesSkipsOptInQuestion(t *testing.T) {
+func TestNextAllYesSkipsOptInQuestion(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -853,7 +853,7 @@ func TestContinueAllYesSkipsOptInQuestion(t *testing.T) {
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
 	e.askOptIn = (*env).offerOptIn
 	setStdin(e, "")
-	code, stdout, stderr := runContinueCode(e, "--yes", "--all")
+	code, stdout, stderr := runNextCode(e, "--yes", "--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -939,18 +939,18 @@ func prompts(argvs [][]string) string {
 	return strings.Join(p, ", ")
 }
 
-func TestContinueHelp(t *testing.T) {
+func TestNextHelp(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	// Help wins over --yes, which needs --all.
-	code, stdout, stderr := runContinueCode(e, "--yes", "-h")
+	code, stdout, stderr := runNextCode(e, "--yes", "-h")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
 	assertGolden(t, "help-continue", stdout)
 }
 
-func TestContinuePicker(t *testing.T) {
+func TestNextPicker(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -959,7 +959,7 @@ func TestContinuePicker(t *testing.T) {
 	ran := recordCommands(t, e)
 	// Down, then Space checks #14, and Enter confirms.
 	setPicker(e, "\x1b[B \r")
-	code, stdout, stderr := runContinueCode(e)
+	code, stdout, stderr := runNextCode(e)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}

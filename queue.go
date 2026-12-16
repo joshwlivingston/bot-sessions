@@ -730,7 +730,7 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 		return 0
 	}
 	fmt.Fprintf(stdout, "took %s off the queue\n", refs(ready))
-	steps, ok := e.continueSteps(ready, nil, "", stderr)
+	steps, ok := e.issueSteps(ready, nil, "", stderr)
 	if !ok {
 		return 1
 	}
