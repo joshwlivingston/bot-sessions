@@ -332,7 +332,7 @@ func TestParseClosingIssues(t *testing.T) {
 	}
 }
 
-func TestParseNumbers(t *testing.T) {
+func TestParsePageNumbers(t *testing.T) {
 	t.Parallel()
 	page := func(more bool, numbers ...int) []byte {
 		var nodes []string
