@@ -37,11 +37,11 @@ func newReviewGateCmd(e *env) *cobra.Command {
 }
 
 // findJob is a variable so tests can supply a fixed job.
-var findJob = roborev.FindJob
+var findJob = (roborev.Roborev{}).FindJob
 
 // listReviews is a variable so tests can supply fixed job lists. args are
 // extra flags for roborev list.
-var listReviews = roborev.List
+var listReviews = (roborev.Roborev{}).List
 
 // runReviewGate blocks the end of a turn while a roborev review on the
 // current branch is running or unhandled. With branch, it also blocks until

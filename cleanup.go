@@ -506,7 +506,7 @@ const reviewWait = 5 * time.Minute
 var waitReviews = func(dir string, ids []int, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	roborev.Wait(ctx, dir, ids)
+	(roborev.Roborev{}).Wait(ctx, dir, ids)
 }
 
 // worktreeReviews returns the queued or running roborev jobs' ids for

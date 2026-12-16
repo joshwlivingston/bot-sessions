@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 
 	// main.go's version variable holds the build's own version.
@@ -160,7 +159,7 @@ var (
 		case "gh":
 			return e.gh.Version()
 		case "roborev":
-			return roborev.Version()
+			return e.roborev.Version()
 		case claude.Program:
 			return e.claude.Version()
 		case "tmux":

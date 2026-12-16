@@ -15,6 +15,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/singledash"
 	"github.com/spf13/cobra"
 )
@@ -68,6 +69,8 @@ type env struct {
 	gh gh.GH
 	// claude runs Claude Code. A test sets its Command to stub Claude Code.
 	claude claude.Claude
+	// roborev runs roborev. A test sets its Command to stub roborev.
+	roborev roborev.Roborev
 }
 
 // newEnv is the env of this process.

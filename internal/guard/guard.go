@@ -2011,7 +2011,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) (string, *dra
 }
 
 // findJob is a variable so tests can supply a fixed job.
-var findJob = roborev.FindJob
+var findJob = (roborev.Roborev{}).FindJob
 
 // botSessionsCall is a bot-sessions command that botSessionsSubArgs finds.
 type botSessionsCall struct {

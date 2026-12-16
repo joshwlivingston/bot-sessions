@@ -64,7 +64,7 @@ var (
 	}
 	// enqueueRun queues prompt as a roborev task labeled label, from dir, and
 	// returns the job's id.
-	enqueueRun = roborev.Enqueue
+	enqueueRun = (roborev.Roborev{}).Enqueue
 )
 
 func (e *env) runReviewBranch(args []string, stdout, stderr io.Writer) int {
