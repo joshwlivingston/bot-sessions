@@ -530,6 +530,17 @@ func TestStartDryRun(t *testing.T) {
 	}
 }
 
+func TestStartDryRunPrintsClaudeArgs(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
+	code, stdout, stderr := runStartCode(e, "--dry-run", "--claude-args", "--model opus", "12")
+	if want := `bot-sessions review 12 --claude-args "--model opus"` + "\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+}
+
 func TestStartContinuesAfterFailedCommand(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))

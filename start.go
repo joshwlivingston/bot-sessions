@@ -222,7 +222,7 @@ func (e *env) startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 		return 0
 	}
 	for _, s := range steps {
-		fmt.Fprintln(stdout, e.selfCommand(s.args...))
+		fmt.Fprintln(stdout, e.stepCommand(s.args))
 	}
 	if dryRun {
 		return 0
@@ -292,7 +292,7 @@ func (e *env) stepCandidates(keep func(step) bool) ([]candidate, error) {
 	var cands []candidate
 	for i, s := range steps {
 		if s.note == "" && keep(s) {
-			cands = append(cands, candidate{issue: issues[i], text: e.selfCommand(s.args...)})
+			cands = append(cands, candidate{issue: issues[i], text: e.stepCommand(s.args)})
 		}
 	}
 	return cands, nil
@@ -492,7 +492,7 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 			fmt.Fprintln(stdout, s.note)
 			continue
 		}
-		fmt.Fprintln(stdout, e.selfCommand(s.args...))
+		fmt.Fprintln(stdout, e.stepCommand(s.args))
 		if dryRun {
 			continue
 		}
