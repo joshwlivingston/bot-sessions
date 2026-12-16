@@ -49,8 +49,7 @@ func (e *env) runRestart(mode, reason string, fresh, all bool, kinds kindFlags, 
 		fmt.Fprintf(stderr, "bot-sessions restart: --mode is %q; use plan, build or review\n", mode)
 		return 2
 	}
-	// A build session needs the plan file that --fresh deletes.
-	if fresh && mode != "plan" {
+	if st, _ := session.Lookup(mode); fresh && (st == nil || !st.StartsOver()) {
 		fmt.Fprintf(stderr, "bot-sessions restart: --fresh needs --mode plan\n%s\n", restartUsage)
 		return 2
 	}

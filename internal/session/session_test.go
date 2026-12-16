@@ -116,19 +116,20 @@ func TestSteps(t *testing.T) {
 		hooks       []string
 		next        []string
 		filesIssues bool
+		startsOver  bool
 	}{
-		{New("/r/app", 2, "draft"), false, "app/draft-2 (draft)", "", "a draft session", nil, []string{"build", "5"}, true},
-		{New("/r/app", 5, "plan"), true, "app/5 (plan)", "plan 5", "the plan session for #5", nil, []string{"continue", "5"}, false},
-		{New("/r/app", 5, "build"), true, "app/5 (build)", "build 5", "the build session for #5", []string{"p review-gate"}, []string{"build", "5"}, false},
-		{New("/r/app", 5, "review"), true, "app/5 (review)", "review 5", "the review session for #5", []string{"p review-gate --branch"}, []string{"build", "5"}, false},
+		{New("/r/app", 2, "draft"), false, "app/draft-2 (draft)", "", "a draft session", nil, []string{"build", "5"}, true, false},
+		{New("/r/app", 5, "plan"), true, "app/5 (plan)", "plan 5", "the plan session for #5", nil, []string{"continue", "5"}, false, true},
+		{New("/r/app", 5, "build"), true, "app/5 (build)", "build 5", "the build session for #5", []string{"p review-gate"}, []string{"build", "5"}, false, false},
+		{New("/r/app", 5, "review"), true, "app/5 (review)", "review 5", "the review session for #5", []string{"p review-gate --branch"}, []string{"build", "5"}, false, false},
 	} {
 		t.Run(tc.s.Mode, func(t *testing.T) {
 			st := tc.s.Step()
 			if st == nil {
 				t.Fatal("Step() = nil")
 			}
-			got := []any{st.HasIssue(), st.Title("app"), st.FirstPrompt(), st.Describe(), st.StopHooks("p"), st.NextCommand([]string{"build", "5"}), st.FilesIssues()}
-			want := []any{tc.hasIssue, tc.title, tc.prompt, tc.describe, tc.hooks, tc.next, tc.filesIssues}
+			got := []any{st.HasIssue(), st.Title("app"), st.FirstPrompt(), st.Describe(), st.StopHooks("p"), st.NextCommand([]string{"build", "5"}), st.FilesIssues(), st.StartsOver()}
+			want := []any{tc.hasIssue, tc.title, tc.prompt, tc.describe, tc.hooks, tc.next, tc.filesIssues, tc.startsOver}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("got %v, want %v", got, want)
 			}

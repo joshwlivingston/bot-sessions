@@ -49,6 +49,9 @@ type Step interface {
 	Prepare(c Checks) error
 	// FilesIssues reports whether the step's session may file issues.
 	FilesIssues() bool
+	// StartsOver reports whether restart --fresh may open the step. --fresh
+	// deletes the plan files, which every later step reads.
+	StartsOver() bool
 }
 
 // Checks are what a step asks of Git, roborev and gh.
@@ -147,6 +150,8 @@ func (s issueStep) Prepare(Checks) error { return nil }
 
 func (s issueStep) FilesIssues() bool { return false }
 
+func (s issueStep) StartsOver() bool { return false }
+
 // Draft is a session that drafts and files issues from a message. It lacks
 // an issue of its own.
 type Draft struct{ *Session }
@@ -181,6 +186,8 @@ func (d Draft) Prepare(Checks) error { return nil }
 
 func (d Draft) FilesIssues() bool { return true }
 
+func (d Draft) StartsOver() bool { return false }
+
 // MarkFiled records that the session filed an issue. With here, it records
 // the issue's number n too, which bot-sessions continue reads.
 func (d Draft) MarkFiled(n int, here bool) {
@@ -199,6 +206,8 @@ func (d Draft) FiledIssues() []int { return slices.Clone(d.filedIssues) }
 
 // Plan is a session that plans an issue.
 type Plan struct{ issueStep }
+
+func (p Plan) StartsOver() bool { return true }
 
 // NextCommand turns build into continue. build approves the draft that the
 // session shows now. build again, after the turn, would approve a draft

@@ -2597,8 +2597,9 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	} else {
 		p.add("Mode", *mode)
 	}
+	st, _ := session.Lookup(*mode)
 	switch {
-	case *fresh && *mode == "plan":
+	case *fresh && st != nil && st.StartsOver():
 		p.add("Fresh", "yes: each worktree is recreated from the default branch, and its branch checkout, uncommitted files and plan files are discarded")
 	case *fresh:
 		p.add("Problem", "--fresh needs --mode plan, so the command restarts nothing")
