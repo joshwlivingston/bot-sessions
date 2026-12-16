@@ -18,7 +18,7 @@ flowchart TD
     build
     review
     end
-    issue["Issue N"] == "plan N" ==> plan
+    issue{"Issue N"} == "plan N" ==> plan
     draft["Draft"] == "issue create" ==> issue
     plan["Plan"] == "build N" ==> build
     build["Build"] == "review N" ==> review
@@ -26,7 +26,7 @@ flowchart TD
     pr == "merge N" ==> main
     review -. "restart -m build N" .-> build
     build & review -. "restart -m plan N" .-> plan
-    any -. "draft" .-> draft
+    plan & build & review -. "draft" .-> draft
     review -. "restart N" .-> review
     plan -. "restart N" .-> plan
     build -. "restart N" .-> build
