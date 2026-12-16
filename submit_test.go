@@ -174,3 +174,37 @@ func TestSubmitAllPicksReviewSessionsWithDraft(t *testing.T) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 }
+
+func TestSubmitErrorLeavesOtherIssues(t *testing.T) {
+	t.Parallel()
+	e, f, root := submitRepo(t)
+	writePRDraft(t, root, 12, "feat: add a\n\nCloses #12.\n")
+	code, stdout, stderr := runSubmitCode(e, "11", "12")
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if want := "pushed feat/x to origin for #12\nopened PR #30 for #12 from feat/x\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if want := "bot-sessions submit: #11's review session has shown no pull request draft: plans/11.pr.md is missing\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	if len(f.calls) != 1 {
+		t.Errorf("gh calls = %q, want one create", f.calls)
+	}
+}
+
+func TestSubmitSeveralPRs(t *testing.T) {
+	t.Parallel()
+	e, f, root := submitRepo(t)
+	writePRDraft(t, root, 12, "feat: add a\n\nCloses #12.\n")
+	f.prs = []gh.BranchPR{{Number: 30}, {Number: 31}}
+	code, stdout, stderr := runSubmitCode(e, "12")
+	want := "bot-sessions submit: #12's branch feat/x has several open pull requests: #30, #31\n"
+	if code != 1 || stdout != "pushed feat/x to origin for #12\n" || stderr != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, the push and %q", code, stdout, stderr, want)
+	}
+	if f.calls != nil {
+		t.Errorf("gh calls = %q, want none", f.calls)
+	}
+}
