@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 
 	// main.go's version variable holds the build's own version.
@@ -149,9 +148,9 @@ func TestStartSkipsSignInCheckForOldGh(t *testing.T) {
 }
 
 func TestToolVersionUsesAdapters(t *testing.T) {
-	oldGh, oldRoborev, oldClaude := gh.Command, roborev.Command, claude.Command
+	oldRoborev, oldClaude := roborev.Command, claude.Command
 	t.Cleanup(func() {
-		gh.Command, roborev.Command, claude.Command = oldGh, oldRoborev, oldClaude
+		roborev.Command, claude.Command = oldRoborev, oldClaude
 	})
 	adapter := func(label string) func(context.Context, string, ...string) *exec.Cmd {
 		return func(context.Context, string, ...string) *exec.Cmd {
@@ -159,8 +158,8 @@ func TestToolVersionUsesAdapters(t *testing.T) {
 		}
 	}
 	e := testEnv(t, t.TempDir())
-	e.git.Command = adapter("adapter-git")
-	gh.Command, roborev.Command = adapter("adapter-gh"), adapter("adapter-roborev")
+	e.git.Command, e.gh.Command = adapter("adapter-git"), adapter("adapter-gh")
+	roborev.Command = adapter("adapter-roborev")
 	claude.Command = func(context.Context, ...string) *exec.Cmd {
 		return helperCommand("stdout", "adapter-claude", "1.2.3")
 	}

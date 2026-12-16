@@ -7,7 +7,6 @@ import (
 	"io"
 	"path/filepath"
 
-	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/spf13/cobra"
 )
 
@@ -100,5 +99,5 @@ var fetchIssueStates = func(e *env, root, remote string, numbers []int) (map[int
 	if err != nil {
 		return nil, err
 	}
-	return gh.IssueStates(context.Background(), host, repo, numbers)
+	return e.gh.IssueStates(context.Background(), host, repo, numbers)
 }

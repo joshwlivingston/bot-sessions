@@ -210,7 +210,7 @@ func newIssueCreateCmd(e *env) *cobra.Command {
 // runGh runs gh and returns its output, or an error that holds what gh
 // printed to stderr. Tests replace it.
 var runGh = func(e *env, args ...string) ([]byte, error) {
-	return gh.Output(e.dir, nil, args...)
+	return e.gh.Output(e.dir, nil, args...)
 }
 
 // runIssue files an issue, then links each blocker and the parent. The gh

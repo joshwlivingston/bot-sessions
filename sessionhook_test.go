@@ -180,7 +180,7 @@ func TestSessionHookReview(t *testing.T) {
 			oldList, oldMerged := listReviews, mergedPR
 			t.Cleanup(func() { listReviews, mergedPR = oldList, oldMerged })
 			listReviews = func(string, ...string) ([]roborev.Job, error) { return decodeJobs(t, jobs), nil }
-			mergedPR = func(_, branch string) (bool, error) {
+			mergedPR = func(_ *env, _, branch string) (bool, error) {
 				if branch != "feat/x" {
 					t.Errorf("mergedPR(%q), want feat/x", branch)
 				}

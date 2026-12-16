@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-
-	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 func TestRemoteGitHubRepo(t *testing.T) {
@@ -88,10 +86,8 @@ func TestGraphQLTargetsUpstreamHost(t *testing.T) {
 	e := testEnv(t, dir)
 	mustGit(t, dir, "init", "-q")
 	mustGit(t, dir, "remote", "add", "upstream", "https://ghe.example.com/o/n.git")
-	old := gh.GraphQL
-	t.Cleanup(func() { gh.GraphQL = old })
 	var gotHost, gotRepo string
-	gh.GraphQL = func(_ context.Context, host, repo, _ string, _ map[string]string) ([]byte, error) {
+	e.gh.GraphQL = func(_ context.Context, host, repo, _ string, _ map[string]string) ([]byte, error) {
 		gotHost, gotRepo = host, repo
 		return nil, errors.New("stop")
 	}

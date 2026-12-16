@@ -1135,7 +1135,7 @@ func readyReviews(t *testing.T, wt string) {
 	listReviews = func(string, ...string) ([]roborev.Job, error) {
 		return []roborev.Job{{ID: 6, Status: "done", Closed: true, GitRef: branchReviewRef(head)}}, nil
 	}
-	mergedPR = func(string, string) (bool, error) { return true, nil }
+	mergedPR = func(*env, string, string) (bool, error) { return true, nil }
 }
 
 func TestHandOff(t *testing.T) {

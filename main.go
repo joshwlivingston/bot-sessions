@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/singledash"
 	"github.com/spf13/cobra"
@@ -62,6 +63,8 @@ type env struct {
 	stdin io.Reader
 	// git runs git. A test sets its Command to stub git.
 	git git.Git
+	// gh runs gh. A test sets its Command or GraphQL to stub gh.
+	gh gh.GH
 }
 
 // newEnv is the env of this process.

@@ -52,7 +52,7 @@ var (
 			return nil, err
 		}
 		owner, _, _ := strings.Cut(pushNWO, "/")
-		return gh.BranchPRs(root, repo, branch, nwo, owner)
+		return e.gh.BranchPRs(root, repo, branch, nwo, owner)
 	}
 	// fetchIssueTexts reads each issue's title, body and comments.
 	fetchIssueTexts = func(e *env, root, remote string, issues []int) ([]gh.IssueThread, error) {
@@ -60,7 +60,7 @@ var (
 		if err != nil {
 			return nil, err
 		}
-		return gh.IssueThreads(root, repo, issues)
+		return e.gh.IssueThreads(root, repo, issues)
 	}
 	// enqueueRun queues prompt as a roborev task labeled label, from dir, and
 	// returns the job's id.

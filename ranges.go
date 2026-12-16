@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 )
 
@@ -26,7 +25,7 @@ var rangeIssues = func(e *env, first, last int) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	return gh.IssueNumbers(context.Background(), host, repo, first, last)
+	return e.gh.IssueNumbers(context.Background(), host, repo, first, last)
 }
 
 // stdinIsTerminal reports whether a person can answer a question on stdin.

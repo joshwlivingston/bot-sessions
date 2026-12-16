@@ -40,7 +40,7 @@ var fetchPRHead = func(e *env, root, remote string, pr int) (gh.Head, error) {
 	if err != nil {
 		return gh.Head{}, err
 	}
-	return gh.PRHead(root, repo, pr)
+	return e.gh.PRHead(root, repo, pr)
 }
 
 // pushRepository is the push remote and its repository as OWNER/NAME. Tests

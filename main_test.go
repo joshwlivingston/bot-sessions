@@ -307,7 +307,7 @@ func TestDashCStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setPages(t, fixture, fixture, fixture, fixture)
+	setPages(t, e, fixture, fixture, fixture, fixture)
 	control := runStatusOK(t, e)
 	other := t.TempDir()
 	parent, name := filepath.Dir(dir), filepath.Base(dir)

@@ -6,8 +6,6 @@ import (
 	"io"
 	"strings"
 	"time"
-
-	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 // fetchNumbers asks GitHub which of the numbers name pull requests, and
@@ -18,7 +16,7 @@ var fetchNumbers = func(e *env, root, remote string, numbers []int) (map[int][]i
 	if err != nil {
 		return nil, err
 	}
-	return gh.PullRequestClosings(context.Background(), host, repo, numbers)
+	return e.gh.PullRequestClosings(context.Background(), host, repo, numbers)
 }
 
 // fetchChanged asks GitHub when each issue last changed. Tests replace it.
@@ -27,7 +25,7 @@ var fetchChanged = func(e *env, root, remote string, issues []int) (map[int]time
 	if err != nil {
 		return nil, err
 	}
-	return gh.Changed(context.Background(), host, repo, issues)
+	return e.gh.Changed(context.Background(), host, repo, issues)
 }
 
 // expandPRs replaces each pull request number in args with the issues it

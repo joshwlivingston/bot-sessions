@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/spf13/cobra"
 )
 
@@ -73,7 +72,9 @@ func (e *env) runSessionHook(stderr io.Writer) int {
 
 // mergedPR reports whether a merged pull request has the branch as its
 // head. Tests replace it.
-var mergedPR = gh.MergedPR
+var mergedPR = func(e *env, dir, branch string) (bool, error) {
+	return e.gh.MergedPR(dir, branch)
+}
 
 // turnEndsDone reports whether the turn's last message hands the session
 // back without a question. A missing message counts as unknown, so the
@@ -142,7 +143,7 @@ func (e *env) stepDone(rec sessionRecord, stderr io.Writer) bool {
 		if reason != "" {
 			return false
 		}
-		merged, err := mergedPR(dir, branch)
+		merged, err := mergedPR(e, dir, branch)
 		if err != nil {
 			return warn(fmt.Errorf("gh pr list: %v", err))
 		}

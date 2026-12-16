@@ -30,7 +30,7 @@ import (
 const changelogPath = "CHANGELOG.md"
 
 func main() {
-	os.Exit(run(".", gh.ClosingIssues, os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(".", (gh.GH{}).ClosingIssues, os.Args[1:], os.Stdout, os.Stderr))
 }
 
 // fetchFunc asks GitHub for the repository's URL and the issues that the pull

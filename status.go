@@ -525,7 +525,7 @@ var loadRepo = func(e *env, ctx context.Context, root, remote string) (gh.Repo, 
 	if err != nil {
 		return gh.Repo{}, err
 	}
-	return gh.OpenWork(ctx, host, repo)
+	return e.gh.OpenWork(ctx, host, repo)
 }
 
 // claudeProjectsDir returns the folder where Claude Code keeps one folder of

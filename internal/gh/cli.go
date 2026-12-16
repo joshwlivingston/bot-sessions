@@ -41,8 +41,8 @@ type Head struct {
 
 // readJSON runs gh in dir against repo, in the HOST/OWNER/NAME form, and
 // reads its JSON output into v.
-func readJSON(dir, repo string, v any, args ...string) error {
-	out, err := Output(dir, []string{"GH_REPO=" + repo}, args...)
+func (g GH) readJSON(dir, repo string, v any, args ...string) error {
+	out, err := g.Output(dir, []string{"GH_REPO=" + repo}, args...)
 	if err != nil {
 		return wrap(args, err)
 	}
@@ -54,8 +54,8 @@ func readJSON(dir, repo string, v any, args ...string) error {
 
 // MergedPR reports whether a merged pull request has branch as its head, in
 // the repository that gh picks for dir.
-func MergedPR(dir, branch string) (bool, error) {
-	out, err := Output(dir, nil, "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--jq", "length")
+func (g GH) MergedPR(dir, branch string) (bool, error) {
+	out, err := g.Output(dir, nil, "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--jq", "length")
 	if err != nil {
 		return false, err
 	}
@@ -67,9 +67,9 @@ func MergedPR(dir, branch string) (bool, error) {
 // keeps the pull requests whose head belongs to headOwner, because gh
 // matches a head branch by name in every fork. It keeps the closing issues
 // in the repository nwo, as OWNER/NAME.
-func BranchPRs(dir, repo, branch, nwo, headOwner string) ([]BranchPR, error) {
+func (g GH) BranchPRs(dir, repo, branch, nwo, headOwner string) ([]BranchPR, error) {
 	var out json.RawMessage
-	if err := readJSON(dir, repo, &out, "pr", "list", "--head", branch, "--state", "open", "--json", "number,headRepositoryOwner,closingIssuesReferences"); err != nil {
+	if err := g.readJSON(dir, repo, &out, "pr", "list", "--head", branch, "--state", "open", "--json", "number,headRepositoryOwner,closingIssuesReferences"); err != nil {
 		return nil, err
 	}
 	return parseBranchPRs(out, nwo, headOwner)
@@ -111,11 +111,11 @@ func parseBranchPRs(out []byte, nwo, headOwner string) ([]BranchPR, error) {
 }
 
 // IssueThreads reads each issue's title, body and comments from repo.
-func IssueThreads(dir, repo string, issues []int) ([]IssueThread, error) {
+func (g GH) IssueThreads(dir, repo string, issues []int) ([]IssueThread, error) {
 	var threads []IssueThread
 	for _, n := range issues {
 		var t IssueThread
-		if err := readJSON(dir, repo, &t, "issue", "view", fmt.Sprint(n), "--json", "number,title,body,comments"); err != nil {
+		if err := g.readJSON(dir, repo, &t, "issue", "view", fmt.Sprint(n), "--json", "number,title,body,comments"); err != nil {
 			return nil, err
 		}
 		threads = append(threads, t)
@@ -125,7 +125,7 @@ func IssueThreads(dir, repo string, issues []int) ([]IssueThread, error) {
 
 // PRHead reads pull request pr's head branch, commit and repository from
 // repo.
-func PRHead(dir, repo string, pr int) (Head, error) {
+func (g GH) PRHead(dir, repo string, pr int) (Head, error) {
 	var v struct {
 		HeadRefName string `json:"headRefName"`
 		HeadRefOid  string `json:"headRefOid"`
@@ -136,7 +136,7 @@ func PRHead(dir, repo string, pr int) (Head, error) {
 			Name string `json:"name"`
 		} `json:"headRepository"`
 	}
-	if err := readJSON(dir, repo, &v, "pr", "view", fmt.Sprint(pr), "--json", "headRefName,headRefOid,headRepositoryOwner,headRepository"); err != nil {
+	if err := g.readJSON(dir, repo, &v, "pr", "view", fmt.Sprint(pr), "--json", "headRefName,headRefOid,headRepositoryOwner,headRepository"); err != nil {
 		return Head{}, err
 	}
 	return Head{Branch: v.HeadRefName, SHA: v.HeadRefOid, Repo: v.Owner.Login + "/" + v.Repo.Name}, nil

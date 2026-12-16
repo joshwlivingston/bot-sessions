@@ -177,7 +177,7 @@ var fetchMergeTargets = func(e *env, root, remote string, numbers []int) (map[in
 	if err != nil {
 		return nil, err
 	}
-	return gh.MergeTargets(context.Background(), host, repo, numbers)
+	return e.gh.MergeTargets(context.Background(), host, repo, numbers)
 }
 
 // mergePR squash-merges pull request pr in the upstream remote's repository,
@@ -188,7 +188,7 @@ var mergePR = func(e *env, root, remote string, pr int, head string, stdout, std
 	if err != nil {
 		return err
 	}
-	err = gh.Stream(root, []string{"GH_REPO=" + repo}, stdout, stderr, "pr", "merge", fmt.Sprint(pr), "--squash", "--match-head-commit", head)
+	err = e.gh.Stream(root, []string{"GH_REPO=" + repo}, stdout, stderr, "pr", "merge", fmt.Sprint(pr), "--squash", "--match-head-commit", head)
 	if errors.Is(err, gh.ErrNotInstalled) {
 		return err
 	}

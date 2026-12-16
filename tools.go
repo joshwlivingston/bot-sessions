@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 
@@ -159,7 +158,7 @@ var (
 		case "git":
 			return e.git.Version()
 		case "gh":
-			return gh.Version()
+			return e.gh.Version()
 		case "roborev":
 			return roborev.Version()
 		case claude.Program:
@@ -172,7 +171,7 @@ var (
 	}
 	// ghAuth runs gh auth token, which fails when gh is signed out.
 	ghAuth = func(e *env) error {
-		_, err := gh.Output(e.dir, nil, "auth", "token")
+		_, err := e.gh.Output(e.dir, nil, "auth", "token")
 		return err
 	}
 )
