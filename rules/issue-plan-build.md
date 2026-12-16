@@ -14,7 +14,7 @@ Each session ends with the command that opens the next step. The session shows t
     - Write each title, label and body as [Issues](#issues) describes.
     - Ask the maintainer each question about [behavior or product](#issues) with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. Ask before showing the drafts. Write each answer into the desired outcome or the acceptance criteria.
     - Check dependencies with each item under [Choosing the next issue](#checklists). Pass each open issue that must close first with `--blocked-by <n>`, and the parent with `--parent <n>`.
-    - If an existing issue depends on a new one, add the blocker to it after filing, with the `gh api` command in [Issues](#issues).
+    - If an existing issue depends on a new one, add the blocker to it after filing, with the `gh api` command in [Issues](#issues), as [Drafts and writes](#drafts-and-writes) describes.
     - Run the [Before presenting an issue](#checklists) checklist for each issue.
     - After the last answer, save each body in a file outside the repository. File each blocker and each parent before the issues that depend on it, with one `bot-sessions issue create` per issue. Pass the numbers that earlier commands printed with `--blocked-by` and `--parent`.
     - Show each issue's draft as [Who does what](#who-does-what) describes, and run its `bot-sessions issue create` without waiting for a reply.
