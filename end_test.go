@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -419,5 +420,33 @@ func TestEndCandidates(t *testing.T) {
 	}
 	if !slices.Equal(asked, []int{12, 14, 16, 20, 22}) {
 		t.Errorf("states asked for %v, want [12 14 16 20 22]", asked)
+	}
+}
+
+func TestEndDraftLabel(t *testing.T) {
+	t.Parallel()
+	e, pids := startPlans(t)
+	root, err := e.startRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := filepath.Join(root, ".claude", "worktrees", "draft-1")
+	mustGit(t, root, "worktree", "add", "-q", "--detach", draft)
+	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: draft, Started: time.Now()})
+	code, stdout, stderr := runEndCode(t, e, "draft-1", "draft-9")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "closing the draft session for draft-1\nremoved " + draft + "\ndraft-9 has no recorded session\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if _, err := os.Stat(draft); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the draft worktree stays: %v", err)
+	}
+	if !runner.Alive(pids[12], time.Time{}) {
+		t.Error("the session for 12 ended")
+	}
+	if got := recordedIssues(t, e); !slices.Equal(got, []int{12, 14, 16}) {
+		t.Errorf("recorded issues = %v, want [12 14 16]", got)
 	}
 }
