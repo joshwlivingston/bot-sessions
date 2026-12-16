@@ -733,6 +733,7 @@ func TestShortFlagForms(t *testing.T) {
 		"restart --all":             "a",
 		"merge --all":               "a",
 		"end --all":                 "a",
+		"review --all":              "a",
 		"wait --all":                "a",
 		"restart --mode":            "m",
 		"status --watch":            "w",
