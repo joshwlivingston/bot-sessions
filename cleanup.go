@@ -464,6 +464,16 @@ func (e *env) sessionRunning(r sessionRecord) bool {
 	return e.newRunner(e).Running(r.WrapperPID, r.Started)
 }
 
+// checkStarted refuses a session that is still starting. handOver can't end
+// a wrapper that hasn't recorded its process yet, and the old session would
+// run next to the new one.
+func (e *env) checkStarted(r sessionRecord) error {
+	if r.WrapperPID == 0 && e.sessionRunning(r) {
+		return fmt.Errorf("#%d's session in %s is still starting; run the command again after its tab opens", r.Issue, r.Worktree)
+	}
+	return nil
+}
+
 // release gives up the claim on a session that stays.
 func (e *env) release(worktree string) error {
 	return e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
