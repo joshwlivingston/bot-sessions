@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"path/filepath"
 	"slices"
@@ -278,20 +277,5 @@ func TestSelectionKinds(t *testing.T) {
 				t.Errorf("lookups = %v, want %v", *calls, tc.lookups)
 			}
 		})
-	}
-}
-
-func TestApproveRecordedPlanWithoutGitHub(t *testing.T) {
-	t.Parallel()
-	dir := approveRepo(t, 14)
-	e := testEnv(t, dir)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
-	calls := setPRs(t, e, nil, errors.New("gh is offline"))
-	code, stdout, stderr := runApproveCode(e, "14", "20")
-	if want := "approved #14; next: bot-sessions continue 14\n"; code != 1 || stdout != want || stderr != "bot-sessions approve: gh is offline\n" {
-		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 1, %q and the lookup error", code, stdout, stderr, want)
-	}
-	if want := [][]int{{20}}; !slices.EqualFunc(*calls, want, slices.Equal) {
-		t.Errorf("lookups = %v, want %v", *calls, want)
 	}
 }

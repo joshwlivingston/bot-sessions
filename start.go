@@ -459,7 +459,7 @@ func (e *env) runStartCommand(args []string, ask bool, stdout, stderr io.Writer)
 	case "plan":
 		return e.planSessions(numbers, ask, stdout)
 	case "build":
-		return e.build(numbers, false, ask, stdout)
+		return e.build(numbers, false, ask, nil, stdout)
 	case "review":
 		return e.review(numbers[0], stdout)
 	case "merge":

@@ -40,7 +40,7 @@ func (e *env) runBuild(all bool, kinds kindFlags, args []string, stdout, stderr 
 		return code
 	}
 	issues, all := sel.issues, sel.all
-	if err := errors.Join(e.build(issues, all, true, stdout), sel.lookupErr); err != nil {
+	if err := e.build(issues, all, true, sel.lookupErr, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions build: %v\n", err)
 		return 1
 	}
@@ -49,16 +49,17 @@ func (e *env) runBuild(all bool, kinds kindFlags, args []string, stdout, stderr 
 
 // build approves the plan of each issue's plan session, or of every plan
 // session with all, and opens the build sessions. With ask false, it skips
-// the opt-in question.
-func (e *env) build(issues []int, all, ask bool, stdout io.Writer) error {
+// the opt-in question. earlier is an error from before build, which it
+// reports with its own.
+func (e *env) build(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
 	missing, err := e.approve(issues, all, false, stdout)
 	if err != nil {
-		return err
+		return errors.Join(earlier, err)
 	}
 	// approve already reported each issue without a plan session.
 	issues = slices.DeleteFunc(issues, func(n int) bool { return slices.Contains(missing, n) })
 	if !all && len(issues) == 0 {
-		return nil
+		return earlier
 	}
-	return e.continueSessions(issues, all, ask, nil, stdout)
+	return e.continueSessions(issues, all, ask, earlier, stdout)
 }

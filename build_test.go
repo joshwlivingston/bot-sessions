@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -159,5 +160,19 @@ func TestBuildRejectsArguments(t *testing.T) {
 		if code != 2 || !strings.HasPrefix(stderr, want) {
 			t.Errorf("build %s: exit code = %d, stderr = %q, want 2 and %q", args, code, stderr, want)
 		}
+	}
+}
+
+func TestBuildRecordedPlanWithoutGitHub(t *testing.T) {
+	t.Parallel()
+	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	setPRs(t, e, nil, errors.New("gh is offline"))
+	code, stdout, stderr := runBuildCode(e, "14", "20")
+	if code != 1 || !strings.HasPrefix(stdout, "approved #14\n") || stderr != "bot-sessions build: gh is offline\n" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 1, #14 approved and the lookup error", code, stdout, stderr)
+	}
+	if got, want := prompts(*argvs), "build 14"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }
