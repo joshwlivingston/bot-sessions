@@ -57,23 +57,19 @@ func guardDecision(t *testing.T, stdout string) (decision, reason string) {
 func TestGuardCommand(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	code, out := runGuardCommand(t, e, "gh issue close 1 --repo o/r")
+	code, out := runGuardCommand(t, e, "bot-sessions merge 3")
 	if code != 0 || !strings.Contains(out, `"permissionDecision":"ask"`) || !strings.Contains(out, `"hookEventName":"PreToolUse"`) {
-		t.Errorf("close: code %d, stdout %q, want a PreToolUse ask", code, out)
+		t.Errorf("merge: code %d, stdout %q, want a PreToolUse ask", code, out)
 	}
-	// guard.unshownWarning is unexported, so the root package repeats it.
-	const warning = "Warning: the chat in this turn lacks this write's exact title or body."
-	const comment = "gh issue comment 1 --repo o/r --body hi"
-	code, out = runGuardCommandWith(t, e, comment, "I'll comment now.")
-	if decision, reason := guardDecision(t, out); code != 0 || decision != "ask" || !strings.HasPrefix(reason, warning) {
-		t.Errorf("comment without a draft: code %d, stdout %q, want an ask that starts with the unshown-draft warning", code, out)
+	// Tests run outside a draft session, where guard denies filing an issue.
+	code, out = runGuardCommand(t, e, "bot-sessions issue create --repo o/r --title T --body-file b.md")
+	if decision, reason := guardDecision(t, out); code != 0 || decision != "deny" || !strings.Contains(reason, "bot-sessions draft") {
+		t.Errorf("issue create: code %d, stdout %q, want a deny that names bot-sessions draft", code, out)
 	}
-	code, out = runGuardCommandWith(t, e, comment, "Repository: o/r\n\n```\nhi\n```")
-	if decision, reason := guardDecision(t, out); code != 0 || decision != "ask" || strings.Contains(reason, warning) {
-		t.Errorf("comment with a draft: code %d, stdout %q, want an ask without the unshown-draft warning", code, out)
-	}
-	code, out = runGuardCommand(t, e, "gh issue list")
-	if code != 0 || out != "" {
-		t.Errorf("list: code %d, stdout %q, want exit 0 and nothing", code, out)
+	for _, command := range []string{"gh issue list", "gh issue close 1 --repo o/r", "git push origin feat/x"} {
+		code, out = runGuardCommand(t, e, command)
+		if code != 0 || out != "" {
+			t.Errorf("%s: code %d, stdout %q, want exit 0 and nothing", command, code, out)
+		}
 	}
 }

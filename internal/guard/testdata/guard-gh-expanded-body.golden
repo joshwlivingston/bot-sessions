@@ -1,8 +1,0 @@
-Warning: guard can't read the session's chat, so it didn't check that the draft was shown
-
-Action: gh issue comment
-Warning: the shell expands some of the arguments, and guard shows them unexpanded, so the command may write something other than this prompt shows
-Repository: o/r
-Number: #4
-Body:
-$B

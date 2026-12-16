@@ -1,4 +1,0 @@
-Action: gh issue close
-Warning: the shell expands some of the arguments, and guard shows them unexpanded, so the command may write something other than this prompt shows
-Repository: $R
-Number: #4

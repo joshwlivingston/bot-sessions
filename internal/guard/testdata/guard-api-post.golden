@@ -1,7 +1,0 @@
-Action: gh api
-Repository: o/r
-Method: POST
-Endpoint: repos/o/r/issues
-Field note: hi
-Input (input.json):
-{"title":"T","body":"B"}

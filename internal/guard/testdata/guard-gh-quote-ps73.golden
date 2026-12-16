@@ -1,5 +1,0 @@
-Action: gh issue comment
-Repository: o/r
-Number: #4
-Body:
-x" --repo other/r "y
