@@ -32,7 +32,7 @@ const tokenHelp = `Recommended GitHub tokens:
 
 A session runs gh and git with the token in GH_TOKEN, from the environment that starts bot-sessions, or with the gh login when GH_TOKEN is unset. Give the session a read-only token in GH_TOKEN, and GitHub refuses each write that the session tries. Run gh auth setup-git, and the session's git uses the same token. Remotes use HTTPS, because git over SSH signs in with an SSH key instead of a token.
 
-bot-sessions runs its own gh commands, and its git commands that reach github.com over HTTPS, with the token in ` + gh.TokenEnv + `. When ` + gh.TokenEnv + ` is unset, bot-sessions uses the session's credentials, and a read-only GH_TOKEN makes its writes fail. Give the token in ` + gh.TokenEnv + ` read and write access to contents, issues and pull requests on the upstream repository and on the repository that bot-sessions pushes branches to. A session's own commands keep the session's token.
+bot-sessions runs its own gh commands, and its git commands that reach github.com over HTTPS, with the token in ` + gh.TokenEnv + `. When ` + gh.TokenEnv + ` is unset, bot-sessions uses the session's credentials, and a read-only GH_TOKEN makes its writes fail. Give the token in ` + gh.TokenEnv + ` read and write access to contents, issues, pull requests and workflows on the upstream repository and on the repository that bot-sessions pushes branches to. A session's own commands keep the session's token.
 
 An agent that runs as the same OS user as bot-sessions can read ` + gh.TokenEnv + `. The machine's security configuration, such as a separate OS user for the agent, keeps the token from such an agent.`
 
