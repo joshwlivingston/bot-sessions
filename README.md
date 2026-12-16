@@ -14,9 +14,9 @@ flowchart TD
     subgraph any[" "]
     draft
     subgraph workflow[" "]
-    plan
-    build
     review
+    build
+    plan
     end
     end
     plan["Plan"] == "build N" ==> build
