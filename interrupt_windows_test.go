@@ -11,8 +11,6 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
-const createNoWindow = 0x08000000
-
 func TestEndSendsCtrlCThroughInterruptCommand(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	e.selfPath = func() (string, error) { return os.Args[0], nil }

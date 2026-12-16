@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
@@ -17,4 +19,14 @@ func allowCtrlC() { kernel32.NewProc("SetConsoleCtrlHandler").Call(0, 0) }
 func processStarted(pid int) time.Time {
 	started, _ := runner.Created(pid)
 	return started
+}
+
+// consoleState names how many processes share this process's console, or 0
+// when it lacks one, and whether the console's window is visible.
+func consoleState() string {
+	var pids [16]uint32
+	n, _, _ := kernel32.NewProc("GetConsoleProcessList").Call(uintptr(unsafe.Pointer(&pids[0])), uintptr(len(pids)))
+	window, _, _ := kernel32.NewProc("GetConsoleWindow").Call()
+	visible, _, _ := syscall.NewLazyDLL("user32.dll").NewProc("IsWindowVisible").Call(window)
+	return fmt.Sprintf("processes %d, window visible %t", n, visible != 0)
 }

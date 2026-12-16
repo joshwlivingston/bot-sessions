@@ -122,6 +122,8 @@ func TestMain(m *testing.M) {
 		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_MARKER"), nil, 0o644); err != nil {
 			os.Exit(1)
 		}
+	case "console":
+		fmt.Println(consoleState())
 	case "stdout":
 		fmt.Println(strings.Join(os.Args[1:], " "))
 	case "stderr":
