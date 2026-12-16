@@ -128,31 +128,6 @@ func TestSubmitWithoutDraft(t *testing.T) {
 	}
 }
 
-func TestReadPRDraft(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	for _, tc := range []struct {
-		text, title, body, err string
-	}{
-		{"fix: x\n\nBody.\n", "fix: x", "Body.", ""},
-		{"fix: x\n\n", "fix: x", "", ""},
-		{"\n\nBody.\n", "", "", "the first line, which holds the title, is empty"},
-		{"fix: x\nBody.\n", "", "", "a blank line must follow the title"},
-		{"fix: x", "", "", "a blank line must follow the title"},
-	} {
-		path := filepath.Join(dir, "pr.md")
-		writeFile(t, path, tc.text)
-		title, body, err := readPRDraft(path)
-		gotErr := ""
-		if err != nil {
-			gotErr = err.Error()
-		}
-		if title != tc.title || body != tc.body || gotErr != tc.err {
-			t.Errorf("readPRDraft(%q) = %q, %q, %q, want %q, %q, %q", tc.text, title, body, gotErr, tc.title, tc.body, tc.err)
-		}
-	}
-}
-
 func TestSubmitAllPicksReviewSessionsWithDraft(t *testing.T) {
 	t.Parallel()
 	e, _, root := submitRepo(t)

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
@@ -330,7 +331,7 @@ func draftFile(n int) string {
 // prDraftFile is the pull request draft that issue n's review session
 // showed last, relative to the main worktree.
 func prDraftFile(n int) string {
-	return planDir + "/" + strconv.Itoa(n) + ".pr.md"
+	return prdraft.Path(n)
 }
 
 // approvalFile records a hash of the draft that bot-sessions approve

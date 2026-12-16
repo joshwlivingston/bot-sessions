@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/spf13/cobra"
 )
 
@@ -85,11 +86,14 @@ func submitCandidates(e *env) ([]candidate, error) {
 // submit pushes issue n's branch, and opens or updates its pull request
 // from the review session's draft.
 func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
-	path := filepath.Join(root, filepath.FromSlash(prDraftFile(n)))
-	title, body, err := readPRDraft(path)
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(prDraftFile(n))))
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("#%d's review session has shown no pull request draft: %s is missing", n, prDraftFile(n))
 	}
+	if err != nil {
+		return fmt.Errorf("#%d: %v", n, err)
+	}
+	title, body, err := prdraft.Parse(data)
 	if err != nil {
 		return fmt.Errorf("#%d: %s: %v", n, prDraftFile(n), err)
 	}
@@ -139,7 +143,7 @@ func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
 	case 1:
 		pr := prs[0]
 		switch {
-		case normalizeText(pr.Title) != title || normalizeText(pr.Body) != body:
+		case prdraft.Normalize(pr.Title) != title || prdraft.Normalize(pr.Body) != body:
 			if err := e.editPR(e, root, remote, pr.Number, title, body); err != nil {
 				return fmt.Errorf("#%d: %v", n, err)
 			}
@@ -178,32 +182,6 @@ func (e *env) pushBranch(dir, remote, branch string, stderr io.Writer) (pushed b
 		}
 	}
 	return false, nil
-}
-
-// readPRDraft reads a pull request draft: the title on the first line, a
-// blank line, then the body.
-func readPRDraft(path string) (title, body string, err error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", "", err
-	}
-	first, rest, _ := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
-	title = strings.TrimSpace(first)
-	if title == "" {
-		return "", "", errors.New("the first line, which holds the title, is empty")
-	}
-	blank, body, found := strings.Cut(rest, "\n")
-	if !found || strings.TrimSpace(blank) != "" {
-		return "", "", errors.New("a blank line must follow the title")
-	}
-	return title, normalizeText(body), nil
-}
-
-// normalizeText is s with Unix line endings and without trailing white
-// space, so that a draft and a pull request's text compare equal when
-// GitHub changed only those.
-func normalizeText(s string) string {
-	return strings.TrimRightFunc(strings.ReplaceAll(s, "\r\n", "\n"), func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' })
 }
 
 var createdPR = regexp.MustCompile(`/pull/(\d+)\s*$`)
