@@ -1,6 +1,6 @@
 keep a list of blocked issues, and run each one's next step when its blockers close
 
-Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A pull request number names the issues in this repository that the pull request closes.
+To add issues, each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A pull request number names the issues in this repository that the pull request closes.
 
 queue N... adds the issues to the queue, prints each one's open blockers and open sub-issues, and starts the poller when it is not running.
 

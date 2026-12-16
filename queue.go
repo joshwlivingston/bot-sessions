@@ -43,7 +43,7 @@ func newQueueCmd(e *env) *cobra.Command {
 
 const queueSummary = "keep a list of blocked issues, and run each one's next step when its blockers close"
 
-const queueHelp = `Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. ` + prClosesHelp + `
+const queueHelp = `To add issues, each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. ` + prClosesHelp + `
 
 queue N... adds the issues to the queue, prints each one's open blockers and open sub-issues, and starts the poller when it is not running.
 

@@ -138,6 +138,26 @@ func TestQueueLeavesOutNumbersThatArentIssues(t *testing.T) {
 	}
 }
 
+func TestQueueWritesNothingWithoutIssues(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	starts := fakePoller(e)
+	code, stdout, stderr := runQueueCode(e, "99")
+	if want := "bot-sessions queue: #99 isn't an issue in o/r\n"; code != 1 || stdout != "" || stderr != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+	}
+	dir, err := e.sessionsDir(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, queueFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stat %s: %v, want the file to be missing", queueFile, err)
+	}
+	if *starts != 0 {
+		t.Errorf("poller starts = %d, want 0", *starts)
+	}
+}
+
 func TestQueueList(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
