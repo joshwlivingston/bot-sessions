@@ -17,7 +17,7 @@ flowchart TD
     build
     review
     end
-    issue{"Issue N"} == "plan N" ==> plan
+    issue(["Issue N"]) == "plan N" ==> plan
     draft["Draft"] == "issue create" ==> issue
     plan["Plan"] == "build N" ==> build
     build["Build"] == "review N" ==> review
