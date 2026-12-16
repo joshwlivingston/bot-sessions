@@ -236,7 +236,6 @@ func TestClaudeFormats(t *testing.T) {
 // reason each one runs alone.
 var serialTests = map[string]string{
 	"internal/guard/guard_test.go:TestSplitsQuotes":                        "stubs the package's PowerShell lookup",
-	"internal/guard/guard_test.go:TestGuardGraphqlQuote":                   "stubs the package's PowerShell lookup",
 	"internal/guard/guard_test.go:TestGuardBodyFileSource":                 "swaps the package's goos and cygpath",
 	"internal/guard/guard_test.go:TestGuardSessionCommandPrompt":           "swaps the package's goos and cygpath",
 	"internal/guard/guard_test.go:TestGuardWithoutCygpath":                 "swaps the package's goos and cygpath",
