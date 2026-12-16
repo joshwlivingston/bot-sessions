@@ -469,7 +469,7 @@ func (e *env) stopPoller(stdout, stderr io.Writer) int {
 	err := e.updateQueue(func(q *queueState) {
 		p := q.Poller
 		q.Poller = nil
-		if p == nil || !runner.Alive(p.PID, p.Started) {
+		if !e.pollerRunning(p) {
 			return
 		}
 		proc, err := os.FindProcess(p.PID)
@@ -520,7 +520,7 @@ func (e *env) poll(stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, done)
 			return 0
 		default:
-			e.checkQueue(root, issues, stdout, stderr)
+			e.checkQueue(root, pid, issues, stdout, stderr)
 		}
 		if !e.sleep(context.Background(), e.queueInterval) {
 			return 0
@@ -551,8 +551,9 @@ func (e *env) beginCheck(pid int) (issues []int, done string, err error) {
 
 // checkQueue runs continue's next step for each queued issue whose
 // blockers and sub-issues have all closed. A GitHub error keeps every issue
-// on the queue until the next check.
-func (e *env) checkQueue(root string, issues []int, stdout, stderr io.Writer) {
+// on the queue until the next check. The poller runs a step only for an
+// issue that is still queued while pid is still the recorded poller.
+func (e *env) checkQueue(root string, pid int, issues []int, stdout, stderr io.Writer) {
 	records, err := e.loadSessions()
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
@@ -581,6 +582,14 @@ func (e *env) checkQueue(root string, issues []int, stdout, stderr io.Writer) {
 	// The issues leave the queue before continue runs, so that a failed
 	// step never runs again on the next check.
 	err = e.updateQueue(func(q *queueState) {
+		if q.Poller == nil || q.Poller.PID != pid {
+			ready, dropped = nil, nil
+			return
+		}
+		q.Poller.Checked = e.now()
+		queued := func(n int) bool { return slices.Contains(q.Issues, n) }
+		ready = slices.DeleteFunc(ready, func(n int) bool { return !queued(n) })
+		dropped = slices.DeleteFunc(dropped, func(n int) bool { return !queued(n) })
 		q.Issues = slices.DeleteFunc(q.Issues, func(n int) bool { return slices.Contains(ready, n) || slices.Contains(dropped, n) })
 	})
 	if err != nil {

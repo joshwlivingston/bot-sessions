@@ -346,6 +346,25 @@ func TestQueueStop(t *testing.T) {
 	}
 }
 
+func TestQueueStopLeavesStaleProcessAlone(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	setQueue(t, e, 40)
+	pid, _ := startHelper(t, "sleep")
+	started := time.Now()
+	setPoller(t, e, &pollerState{PID: pid, Started: started, Checked: started.Add(-time.Hour)})
+	code, stdout, stderr := runQueueCode(e, "--stop")
+	if want := "the poller is not running\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if !runner.Alive(pid, started) {
+		t.Error("--stop ended a process whose poller entry is stale")
+	}
+	if q := loadQueue(t, e); q.Poller != nil {
+		t.Errorf("poller = %+v, want none", q.Poller)
+	}
+}
+
 // runPoll runs the poller until the queue is empty or it has slept checks
 // times.
 func runPoll(t *testing.T, e *env, checks int) (int, string, string) {
@@ -445,5 +464,40 @@ func TestPollKeepsIssuesAfterGitHubError(t *testing.T) {
 	}
 	if got, want := queuedIssues(t, e), []int{40, 61}; !slices.Equal(got, want) || len(*ran) != 0 {
 		t.Errorf("queue = %v, commands = %q, want %v and none", got, *ran, want)
+	}
+}
+
+func TestPollSkipsIssuesThatLeaveTheQueueDuringCheck(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		change func(q *queueState)
+	}{
+		{"removed", func(q *queueState) { q.Issues = []int{40} }},
+		{"another poller", func(q *queueState) { q.Poller = &pollerState{PID: 1} }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newQueueEnv(t)
+			ran := recordCommands(t, e)
+			setQueue(t, e, 40, 61)
+			fetch := e.fetchMergeTargets
+			e.fetchMergeTargets = func(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error) {
+				if err := e.updateQueue(tt.change); err != nil {
+					t.Fatal(err)
+				}
+				return fetch(e, root, remote, numbers)
+			}
+			if code, _, stderr := runPoll(t, e, 1); code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if len(*ran) != 0 {
+				t.Errorf("commands = %q, want none", *ran)
+			}
+			if got := queuedIssues(t, e); !slices.Contains(got, 40) {
+				t.Errorf("queue = %v, want #40 still queued", got)
+			}
+		})
 	}
 }
