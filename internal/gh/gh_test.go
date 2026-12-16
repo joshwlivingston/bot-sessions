@@ -353,12 +353,12 @@ func TestParseNumbers(t *testing.T) {
 		{"last page", page(false, 5, 4), []int{5}, ""},
 		{"empty page", page(false), nil, ""},
 	} {
-		got, next, err := parseNumbers(tc.out, "issues", 5, 10)
+		got, next, err := parsePageNumbers(tc.out, "issues", 5, 10)
 		if err != nil || !slices.Equal(got, tc.want) || next != tc.next {
-			t.Errorf("%s: parseNumbers = %v, %q, %v; want %v, %q", tc.name, got, next, err, tc.want, tc.next)
+			t.Errorf("%s: parsePageNumbers = %v, %q, %v; want %v, %q", tc.name, got, next, err, tc.want, tc.next)
 		}
 	}
-	if _, _, err := parseNumbers([]byte(`{"data":{"repository":null}}`), "issues", 5, 10); err == nil || err.Error() != "the gh api graphql output names no repository" {
+	if _, _, err := parsePageNumbers([]byte(`{"data":{"repository":null}}`), "issues", 5, 10); err == nil || err.Error() != "the gh api graphql output names no repository" {
 		t.Errorf("missing repository: err = %v", err)
 	}
 }

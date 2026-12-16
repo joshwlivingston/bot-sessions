@@ -526,7 +526,7 @@ func (g GH) numbers(ctx context.Context, host, repo, query, field string, first,
 		if err != nil {
 			return nil, err
 		}
-		page, next, err := parseNumbers(out, field, first, last)
+		page, next, err := parsePageNumbers(out, field, first, last)
 		if err != nil {
 			return nil, err
 		}
@@ -539,11 +539,11 @@ func (g GH) numbers(ctx context.Context, host, repo, query, field string, first,
 	}
 }
 
-// parseNumbers reads one page of issueNumbersQuery or
+// parsePageNumbers reads one page of issueNumbersQuery or
 // pullRequestNumbersQuery, whose connection is named field. It returns the
 // page's numbers from first to last, and the cursor of the next page, which
 // is empty when the pages stop.
-func parseNumbers(out []byte, field string, first, last int) (numbers []int, next string, err error) {
+func parsePageNumbers(out []byte, field string, first, last int) (numbers []int, next string, err error) {
 	type connection struct {
 		PageInfo struct {
 			HasNextPage bool   `json:"hasNextPage"`
