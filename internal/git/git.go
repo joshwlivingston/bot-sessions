@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"os/exec"
 	"strings"
 
@@ -24,14 +23,17 @@ type Git struct {
 }
 
 // command builds a git command through g.Command, or else through git on
-// PATH. When gh.TokenVars returns values, git signs in to GitHub through gh's
-// credential helper with them in its environment, so the token stays off the
-// command line. The empty helper clears the helpers that git's config names,
-// such as Git Credential Manager.
+// PATH. When gh.TokenVars returns values, git signs in to github.com over
+// HTTPS through gh's credential helper with them in its environment, so the
+// token stays off the command line. The empty helper clears the helpers that
+// git's config names for github.com, such as Git Credential Manager. The
+// helpers stay scoped to github.com, so the token never reaches another
+// host. An SSH remote signs in with an SSH key, and bot-sessions doctor
+// warns about it.
 func (g Git) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	tokens := gh.TokenVars()
 	if tokens != nil {
-		args = append([]string{"-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"}, args...)
+		args = append([]string{"-c", tokenHelperKey + "=", "-c", tokenHelperKey + "=!gh auth git-credential"}, args...)
 	}
 	var cmd *exec.Cmd
 	if g.Command != nil {
@@ -46,6 +48,10 @@ func (g Git) command(ctx context.Context, dir string, args ...string) *exec.Cmd 
 	}
 	return cmd
 }
+
+// tokenHelperKey is the git config key for the credential helpers that
+// github.com uses over HTTPS.
+const tokenHelperKey = "credential.https://github.com.helper"
 
 // Cmd builds the git command that runs args in dir.
 func (g Git) Cmd(dir string, args ...string) *exec.Cmd {
@@ -319,7 +325,7 @@ var ErrNotRepository = errors.New("the folder is outside a Git repository")
 func (g Git) CheckRepo(dir string) error {
 	cmd := g.command(context.Background(), dir, "rev-parse", "--git-dir")
 	// The message check reads git's English text.
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=C")
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C", "LANGUAGE=C")
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	switch {
