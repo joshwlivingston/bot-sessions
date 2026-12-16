@@ -17,19 +17,18 @@ flowchart BT
     build
     plan
     end
-    plan["Plan"] == "save N" ==> build
-    build["Build"] == "submit N" ==> pr
-    pr([PR]) == "review N" ==> review
-    review["Review"] == "merge N" ==> main
-    draft["Draft"] == "plan" ==> plan
-    workflow -. "draft" .-> draft
-    plan -. "restart N" .-> plan
-    build -. "restart N" .-> build
-    review -. "restart N" .-> review
-    review -. "restart -m build N" .-> build
-    review & build -. "restart -m plan N" .-> plan
-    main([main]) -. "test --draft" .-> draft
-    main == "draft" ==> draft
+    plan["Plan"] ==> build
+    build["Build"] ==> pr
+    pr([PR]) ==> review
+    review["Review"] ==> main
+    main([main]) ==> draft
+    draft["Draft"] ==> plan
+    workflow .-> draft
+    plan .-> plan
+    build .-> build
+    review .-> review
+    review .-> build
+    review & build .-> plan    
 ```
 
 ## Install
