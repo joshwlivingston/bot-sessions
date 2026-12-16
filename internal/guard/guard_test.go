@@ -784,6 +784,51 @@ func TestGuardTarget(t *testing.T) {
 	})
 }
 
+func TestGuardSubmitPrompt(t *testing.T) {
+	repo := branchRepo(t, "main")
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	mustGit(t, repo, "worktree", "add", "-q", "-b", "feat/x", filepath.Join(repo, ".claude", "worktrees", "issue-3"))
+	if err := os.Mkdir(filepath.Join(repo, "plans"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "plans", "3.pr.md"), "feat: add x\r\n\r\nAdds x.\r\n\r\nCloses #3.\r\n")
+	shown := "Repository: o/r (from the origin remote)\nArguments: %s\nIssue: #3\nPush: feat/x to origin (o/r)\nTitle: feat: add x\nBody:\nAdds x.\n\nCloses #3."
+	for _, tc := range []struct{ name, command, want string }{
+		{"number", "bot-sessions submit 3", strings.Replace(shown, "%s", "#3", 1)},
+		{"all", "bot-sessions submit --all", strings.Replace(shown, "%s", "--all", 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", tc.command, repo))
+			if reason := askReason(t, stdout); !strings.Contains(reason, "Action: bot-sessions submit\n"+tc.want) {
+				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
+			}
+		})
+	}
+	t.Run("draft missing from the chat", func(t *testing.T) {
+		_, stdout, _ := runGuardInput(t, hookInputWith("PreToolUse", "Bash", "bot-sessions submit 3", repo, chatTranscript(t, "Submitting.")))
+		if want := "Missing: title; body"; !strings.Contains(askReason(t, stdout), want) {
+			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
+		}
+	})
+	for _, tc := range []struct{ name, command, want string }{
+		{"missing draft", "bot-sessions submit 4", "4.pr.md, which guard can't read"},
+		{"range", "bot-sessions submit 3:4", "comes from a range"},
+		{"expanded number", "bot-sessions submit $N", "comes from arguments that the shell expands"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", tc.command, repo))
+			if reason := denyReason(t, stdout); !strings.Contains(reason, tc.want) {
+				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
+			}
+		})
+	}
+	t.Run("help", func(t *testing.T) {
+		if code, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions submit -h", repo)); code != 0 || stdout != "" {
+			t.Errorf("exit code = %d, stdout = %q, want 0 and nothing", code, stdout)
+		}
+	})
+}
+
 func TestGuardSessionCommandPrompt(t *testing.T) {
 	repo := branchRepo(t, "main")
 	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
@@ -792,7 +837,7 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 	mustGit(t, fork, "remote", "add", "upstream", "https://github.com/them/r.git")
 	_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions -C "+filepath.ToSlash(fork)+" build 3", repo))
 	assertGolden(t, "guard-bot-sessions-build", askReason(t, stdout))
-	for _, sub := range []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "review", "start", "submit"} {
+	for _, sub := range []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "review", "start"} {
 		for _, tc := range []struct{ tool, command string }{
 			{"Bash", "bot-sessions " + sub + " 3"},
 			{"PowerShell", "& 'C:/bin/bot-sessions.exe' " + sub + " 3"},
