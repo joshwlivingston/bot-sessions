@@ -17,7 +17,7 @@ flowchart TD
     review
     end
     any -. "draft" .-> draft
-    main([main]) .-> ci([CI]) -. "test --draft" .-> draft
+    main([main]) -. "test --draft" .-> draft
     draft["Draft"] == "plan N" ==> plan
     plan["Plan"] == "build N" ==> build
     build["Build"] == "review N" ==> review
@@ -25,6 +25,9 @@ flowchart TD
     pr == "merge N" ==> main
     review -. "restart -m build N" .-> build
     build & review -. "restart -m plan N" .-> plan
+    review -. "restart N" .-> review
+    plan -. "restart N" .-> plan
+    build -. "restart N" .-> build
 ```
 
 ## Install
