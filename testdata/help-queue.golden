@@ -1,0 +1,23 @@
+keep a list of blocked issues
+
+Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A pull request number names the issues in this repository that the pull request closes.
+
+queue N... adds the issues to the queue and prints each one's open blockers and open sub-issues.
+
+Without N, queue lists each queued issue with its open blockers and open sub-issues.
+
+With --all, queue lists every open issue without a recorded session that bot-sessions continue --all skips as blocked, then asks once before it queues them. --yes skips the question.
+
+With --remove, queue takes the named issues off the queue. A range takes off every queued issue in it. --remove --all empties the queue.
+
+Usage:
+  bot-sessions queue [N... | --all [--yes] | --remove (N... | --all)]
+
+Flags:
+  -a, --all      queue every open issue without a recorded session that continue --all skips as blocked; with --remove, empty the queue
+  -h, --help     help for queue
+      --remove   take the named issues off the queue
+  -y, --yes      with --all, queue the issues without asking
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

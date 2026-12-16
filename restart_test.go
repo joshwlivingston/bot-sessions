@@ -570,6 +570,7 @@ func TestRestartAll(t *testing.T) {
 	runningSession(t, e, dir, 14, "plan", "feat/x")
 	runningSession(t, e, dir, 16, "build", "feat/y")
 	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, "draft-1")})
+	setQueue(t, e, 14, 40)
 	code, _, stderr := runRestartCode(e, "--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -577,5 +578,8 @@ func TestRestartAll(t *testing.T) {
 	want := []string{"--issue 14 --mode plan --replace plan 14", "--issue 16 --mode build --replace build 16"}
 	if got := tabs(*argvs); !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
+	}
+	if got, want := queuedIssues(t, e), []int{14, 40}; !slices.Equal(got, want) {
+		t.Errorf("queue = %v, want %v", got, want)
 	}
 }
