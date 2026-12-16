@@ -311,12 +311,18 @@ func TestDashCStatus(t *testing.T) {
 	control := runStatusOK(t, e)
 	other := t.TempDir()
 	parent, name := filepath.Dir(dir), filepath.Base(dir)
-	for _, args := range [][]string{
+	cases := [][]string{
 		{"-C", dir, "status"},
 		{"-C", parent, "-C", name, "status"},
 		// A root-relative path, which Windows resolves against the current drive.
 		{"-C", strings.TrimPrefix(dir, filepath.VolumeName(dir)), "status"},
-	} {
+	}
+	if vol := filepath.VolumeName(dir); vol != "" {
+		// A drive-relative path, which starts at the folder that the -C
+		// before it names.
+		cases = append(cases, []string{"-C", parent, "-C", vol + name, "status"})
+	}
+	for _, args := range cases {
 		code, stdout, stderr := runFrom(t, e, other, args...)
 		if code != 0 || stdout != control {
 			t.Errorf("%q: exit code = %d, stdout =\n%s\nstderr = %q, want the output from inside the repository:\n%s", args, code, stdout, stderr, control)

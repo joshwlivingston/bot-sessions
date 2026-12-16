@@ -86,8 +86,12 @@ func resolvePath(dir, p string) string {
 	case filepath.IsAbs(p):
 		return filepath.Clean(p)
 	case filepath.VolumeName(p) != "":
-		// A drive-relative path, such as C:app, depends on the drive's own
-		// folder, which only the system knows.
+		// A drive-relative path, such as C:app, starts at dir when dir is on
+		// that drive. On another drive, it starts at the drive's own folder,
+		// which only the system knows.
+		if vol := filepath.VolumeName(p); strings.EqualFold(vol, filepath.VolumeName(dir)) {
+			return filepath.Join(dir, p[len(vol):])
+		}
 		if abs, err := filepath.Abs(p); err == nil {
 			return abs
 		}
