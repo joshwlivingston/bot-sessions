@@ -2,7 +2,7 @@
 
 A session's `gh` and `git` writes run on the session's token, without a prompt from bot-sessions. The token decides which writes GitHub accepts. When GitHub refuses a write, hand the exact command to the maintainer. A `gh` or `git` write that these rules say needs approval runs after its draft is shown in chat.
 
-Guard asks before each bot-sessions command that acts for the maintainer, and that permission prompt is the approval for the command. Run each such command without asking for `approve` in chat. When `bot-sessions` is on the PATH, the prompt names the action and the repository. The prompts for `bot-sessions issue create` and `bot-sessions submit` show the title and body that the command sends. Each of these prompts starts with a warning when the current turn's chat lacks that title or body, and guard denies the command when it can't read the title or body. A `bot-sessions issue create` prompt also lists the labels, each blocker and the parent. One approval covers one command.
+Guard asks before each bot-sessions command that acts for the maintainer, and that permission prompt is the approval for the command. Run each such command without asking for `approve` in chat. When `bot-sessions` is on the PATH, the prompt names the action and the repository. The prompt for `bot-sessions issue create` shows the title and body that the command sends. The prompt starts with a warning when the current turn's chat lacks that title or body, and guard denies the command when it can't read the title or body. A `bot-sessions issue create` prompt also lists the labels, each blocker and the parent. One approval covers one command.
 
 Send each set of related writes as one command, joined with `&&`.
 
@@ -17,7 +17,7 @@ Before a write that sends text, show its draft in chat. The draft lists these it
 
 For several writes, give each write its own section, and repeat the repository in each one. Run the command without waiting for a reply. Copy the title and body exactly as the command sends them.
 
-When the maintainer denies the prompt for `bot-sessions issue create` or `bot-sessions submit`, ask what to change with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. Then show the whole draft again with their changes.
+When the maintainer denies the prompt for `bot-sessions issue create`, ask what to change with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. Then show the whole draft again with their changes.
 
 Run GitHub writes as plain `gh` or `bot-sessions issue create` commands in the Bash or PowerShell tool. Don't write to GitHub from a script. When a command with several writes fails, read each target back with `gh issue view` or `gh pr view`, and report which writes ran and which were skipped.
 
