@@ -5,10 +5,7 @@ import (
 	"syscall"
 )
 
-const (
-	detachedProcess        = 0x00000008
-	createBreakawayFromJob = 0x01000000
-)
+const createBreakawayFromJob = 0x01000000
 
 // startDetached starts the command without a console, outside this
 // process's job, so that closing the terminal leaves it running. A job that
