@@ -310,3 +310,16 @@ func TestPrepare(t *testing.T) {
 		t.Errorf("plan Prepare = %v", err)
 	}
 }
+
+func TestDenyIssueCreate(t *testing.T) {
+	t.Parallel()
+	if got := DenyIssueCreate("draft"); got != "" {
+		t.Errorf("DenyIssueCreate(draft) = %q, want none", got)
+	}
+	want := `Only a session that bot-sessions draft opens can file an issue. Run bot-sessions draft "<the finding>", or bot-sessions draft --file <path>, and keep working.`
+	for _, mode := range []string{"plan", "build", "review", "", "unknown"} {
+		if got := DenyIssueCreate(mode); got != want {
+			t.Errorf("DenyIssueCreate(%q) = %q, want %q", mode, got, want)
+		}
+	}
+}

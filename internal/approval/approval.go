@@ -32,10 +32,6 @@ import (
 // goos is runtime.GOOS. Tests replace it to act as Windows.
 var goos = runtime.GOOS
 
-// denyCreate is the hook's message when a session other than a draft session
-// tries to file an issue.
-const denyCreate = `Only a session that bot-sessions draft opens can file an issue. Run bot-sessions draft "<the finding>", or bot-sessions draft --file <path>, and keep working.`
-
 // Run makes Claude Code ask before a shell command runs a bot-sessions
 // command that acts for the maintainer, and shows the full text that each
 // such command sends. A session's own gh and git commands run on the
@@ -63,8 +59,8 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		psExe = toolPowerShell()
 	}
 	reason, drafts, creates := lineReason(in.Command, psExe, in.Cwd)
-	if st, ok := session.Lookup(os.Getenv(session.ModeEnv)); creates && !(ok && st.FilesIssues()) {
-		return deny(in, denyCreate, stdout, stderr)
+	if denial := session.DenyIssueCreate(os.Getenv(session.ModeEnv)); creates && denial != "" {
+		return deny(in, denial, stdout, stderr)
 	}
 	if reason == "" {
 		return 0

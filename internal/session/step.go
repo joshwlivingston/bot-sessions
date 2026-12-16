@@ -118,6 +118,17 @@ func Lookup(mode string) (Step, bool) {
 	return st, st != nil
 }
 
+// DenyIssueCreate returns the denial for bot-sessions issue create in a
+// session whose mode is mode, or "" when that session may file issues. Only
+// a draft session files issues. Every other step, and a shell outside a
+// session, sends its findings to a draft session instead.
+func DenyIssueCreate(mode string) string {
+	if st, ok := Lookup(mode); ok && st.FilesIssues() {
+		return ""
+	}
+	return `Only a session that bot-sessions draft opens can file an issue. Run bot-sessions draft "<the finding>", or bot-sessions draft --file <path>, and keep working.`
+}
+
 // IssueDir is issue n's worktree under root, the main worktree.
 func IssueDir(root string, n int) string {
 	return filepath.Join(root, filepath.FromSlash(WorktreesFolder), "issue-"+strconv.Itoa(n))
