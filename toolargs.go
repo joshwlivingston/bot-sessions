@@ -100,7 +100,7 @@ func (e *env) withClaudeArgs(args []string) []string {
 	return append(slices.Clone(args), "--claude-args", e.claudeArgsText)
 }
 
-// stepCommand is the command line that start prints for a step that runs
+// stepCommand is the command line that continue prints for a step that runs
 // args, with this run's --claude-args.
 func (e *env) stepCommand(args []string) string {
 	return e.selfCommand(quoteWords(e.withClaudeArgs(args)))

@@ -1,335 +1,595 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/spf13/cobra"
 )
 
 func newContinueCmd(e *env) *cobra.Command {
-	var all bool
-	var kinds kindFlags
-	const summary = "open a build session for each plan session whose plan is saved, or for every one with --all"
+	var opts continueOptions
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(continueSynopsis, "bot-sessions "),
-		Short:       summary,
-		Long:        summary + "\n\n" + continueHelp,
+		Short:       continueSummary,
+		Long:        continueSummary + "\n\n" + continueHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return e.runContinue(all, kinds, args, stdout, stderr)
+			return e.runContinue(opts, args, stdout, stderr)
 		}),
 	}
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "continue every recorded plan session whose plan is saved")
-	addKindFlags(cmd.Flags(), &kinds)
+	flags := cmd.Flags()
+	flags.StringVarP(&opts.mode, "mode", "m", "", "run this stage's command for each issue instead: plan, build, review, merge or end")
+	flags.BoolVarP(&opts.all, "all", "a", false, "run the next step for every open issue, every issue with a recorded session and every ready draft session")
+	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, run the commands without asking, and skip the opt-in question")
+	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that continue would run, and run none of them")
+	addKindFlags(flags, &opts.kinds)
 	addClaudeArgsFlag(cmd, e)
 	return cmd
 }
 
-const continueSynopsis = "bot-sessions continue (--all | N...)"
+const continueSummary = "run the next workflow step for each issue"
+
+const continueHelp = selectionHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run in its tab after its turn ends. For each issue, continue uses the first rule that matches:
+
+  1. A session of the issue has a hand-off command, and its tab has stopped: continue runs the hand-off command.
+  2. A session of the issue has a hand-off command, and its tab still runs: continue prints that the session hands off to that command after its turn.
+  3. The issue is closed and has recorded sessions: continue runs bot-sessions end N.
+  4. The issue is closed: continue prints that the issue is done.
+  5. One open pull request closes the issue, and its branch review is done and closed: continue runs bot-sessions merge N.
+  6. A ready build session is recorded, or an open pull request closes the issue and the issue has no recorded session: continue runs bot-sessions review N.
+  7. A plan session is recorded, and its plan is approved or saved: continue runs bot-sessions build N.
+  8. A session is recorded: continue prints that the session is still in progress.
+  9. The issue has open blockers or open sub-issues: continue prints them.
+  10. Otherwise, continue runs bot-sessions plan N.
+
+A session is ready as bot-sessions wait -h describes. For a draft session's label, continue prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed.
+
+With --mode, continue runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, continue runs bot-sessions restart --mode STAGE N instead.
+
+With --all, continue finds the next step for every open issue, every issue with a recorded session and every ready draft session. It prints the line for each issue without a command, lists each command, then asks once before it runs them.
+
+continue prints each command before it runs it. With --dry-run, continue prints the commands and runs none of them.`
+
+const continueSynopsis = "bot-sessions continue [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)"
 
 const continueUsage = "usage: " + continueSynopsis
 
-const continueHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session."
+// continueModes lists the stages that continue --mode accepts.
+var continueModes = []string{"plan", "build", "review", "merge", "end"}
 
-func (e *env) runContinue(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	sel, code, ok := e.selectIssues(planSelector("continue", continueUsage, kinds), all, args, stdout, stderr)
+type continueOptions struct {
+	mode   string
+	all    bool
+	yes    bool
+	dryRun bool
+	kinds  kindFlags
+}
+
+func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io.Writer) int {
+	usage := func(format string, a ...any) int {
+		fmt.Fprintf(stderr, "bot-sessions continue: "+format+"\n%s\n", append(a, continueUsage)...)
+		return 2
+	}
+	switch {
+	case opts.mode != "" && !slices.Contains(continueModes, opts.mode):
+		return usage("--mode is %q; use plan, build, review, merge or end", opts.mode)
+	case opts.mode != "" && opts.all:
+		return usage("--all can't be used with --mode")
+	case opts.yes && !opts.all:
+		return usage("--yes needs --all")
+	case opts.mode != "" && slices.ContainsFunc(args, issuerange.IsDraftLabel):
+		return usage("--mode can't be used with a draft label")
+	}
+	s := selector{name: "continue", usage: continueUsage, labels: true, ownAll: true, candidates: (*env).continueCandidates, kinds: opts.kinds}
+	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	issues, all, lookupErr := sel.issues, sel.all, sel.lookupErr
-	err := lookupErr
-	if all || len(issues) > 0 || lookupErr == nil {
-		err = e.continueSessions(issues, all, true, lookupErr, stdout)
+	if sel.all {
+		return e.continueAll(opts.yes, opts.dryRun, stdout, stderr)
 	}
-	if err != nil {
+	steps, ok := e.continueSteps(sel.issues, sel.labels, opts.mode, stderr)
+	if !ok {
+		return 1
+	}
+	return e.runSteps(steps, opts.dryRun, true, stdout, stderr)
+}
+
+// step is what continue does for one issue or draft session: run the command
+// args, or print note. handOff is the worktree of the session that recorded
+// args as its hand-off command.
+type step struct {
+	args    []string
+	note    string
+	handOff string
+}
+
+// stageFacts is what continue knows about one issue.
+type stageFacts struct {
+	open bool
+	// openPRs are the open pull requests in this repository that close the
+	// issue.
+	openPRs []int
+	// reviewPassed is whether the only open pull request's head has a
+	// branch review that is done and closed.
+	reviewPassed bool
+	// records are the issue's recorded sessions of a known mode.
+	records []sessionRecord
+	// handOffs are the recorded sessions whose hand-off command names the
+	// issue, and the issue's own sessions with a hand-off command.
+	handOffs []sessionRecord
+	// planReady is whether the plan session's plan is approved or saved,
+	// and planStale whether that happened before the issue last changed.
+	planReady, planStale bool
+	// blockers are the issue's open blockers and those of its parents.
+	blockers []string
+	// subs are the issue's open sub-issues.
+	subs []int
+}
+
+// nextStep applies continue's rules, in order, to issue n.
+func (e *env) nextStep(n int, f stageFacts) step {
+	num := strconv.Itoa(n)
+	hasMode := func(mode string, ready bool) bool {
+		return slices.ContainsFunc(f.records, func(r sessionRecord) bool { return r.Mode == mode && (r.Ready || !ready) })
+	}
+	for _, r := range f.handOffs {
+		// The process that closes the session runs or drops the command.
+		if r.closing() {
+			continue
+		}
+		if !e.sessionRunning(r) {
+			return step{args: slices.Clone(r.Next), handOff: r.Worktree}
+		}
+		return step{note: fmt.Sprintf("%s's %s session hands off to %s after its turn", r.label(), r.Mode, quoteWords(append([]string{"bot-sessions"}, r.Next...)))}
+	}
+	switch {
+	case !f.open && len(f.records) > 0:
+		return step{args: []string{"end", num}}
+	case !f.open:
+		return step{note: fmt.Sprintf("#%d is done", n)}
+	case len(f.openPRs) == 1 && f.reviewPassed:
+		return step{args: []string{"merge", num}}
+	case hasMode("build", true), len(f.openPRs) > 0 && len(f.records) == 0:
+		return step{args: []string{"review", num}}
+	case hasMode("plan", false) && f.planReady:
+		return step{args: []string{"build", num}}
+	case hasMode("plan", false) && f.planStale:
+		return step{note: fmt.Sprintf("#%d changed after its plan was approved; run %s", n, e.selfCommand("restart", "--mode", "plan", num))}
+	case len(f.records) > 0:
+		return step{note: fmt.Sprintf("#%d's %s session is still in progress", n, f.records[0].Mode)}
+	case len(f.blockers) > 0:
+		return step{note: fmt.Sprintf("#%d is blocked by %s", n, strings.Join(f.blockers, ", "))}
+	case len(f.subs) > 0:
+		return step{note: fmt.Sprintf("#%d has open sub-issues: %s", n, refs(f.subs))}
+	}
+	return step{args: []string{"plan", num}}
+}
+
+// draftIssues returns the issues that draft session r filed, or the note
+// that says why continue can't plan them yet.
+func (e *env) draftIssues(r sessionRecord) (filed []int, note string) {
+	switch {
+	case !r.Ready:
+		return nil, fmt.Sprintf("%s's draft session is still in progress", r.label())
+	case len(r.FiledIssues) == 0:
+		return nil, fmt.Sprintf("%s is ready, but its record names no filed issue; run %s for each issue that it filed", r.label(), e.selfCommand("continue", "N"))
+	}
+	return r.FiledIssues, ""
+}
+
+// modeStep is the step that runs stage mode's command for issue n. An issue
+// with a recorded session restarts it in plan, build and review.
+func modeStep(n int, mode string, f stageFacts) step {
+	num := strconv.Itoa(n)
+	if len(f.records) > 0 && mode != "merge" && mode != "end" {
+		return step{args: []string{"restart", "--mode", mode, num}}
+	}
+	return step{args: []string{mode, num}}
+}
+
+// continueAll runs the next step for every open issue, every issue with a
+// recorded session and every ready draft session. It lists the commands
+// and asks once before it runs them, unless yes is set. With yes, it skips
+// the opt-in question too.
+func (e *env) continueAll(yes, dryRun bool, stdout, stderr io.Writer) int {
+	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
 		return 1
 	}
-	return 0
-}
-
-// continueSessions opens a build session for each recorded plan session
-// whose plan file is saved and current, among the named issues or, with all,
-// among every recorded plan session. A plan session that another process is
-// closing stays as it is. With ask false, it skips the opt-in question.
-// earlier is an error from before continue, which it reports with its own.
-func (e *env) continueSessions(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
-	ready, onBranch, err := e.readyToContinue(issues, all, stdout)
-	if err != nil {
-		return errors.Join(earlier, err)
-	}
-	if len(ready)+len(onBranch) == 0 {
-		fmt.Fprintln(stdout, "no plan session is ready to continue")
-		return earlier
-	}
-	errs := []error{earlier}
-	if len(ready) > 0 {
-		handedOff, err := e.openBuildSessions(ready, ask, stdout)
-		// The recorded command does the rest after the session's turn
-		// ends.
-		if handedOff {
-			return errors.Join(errs...)
-		}
-		errs = append(errs, err)
-	}
-	// A plan session on a branch came from restart, and its worktree holds
-	// the build work. openBuildSessions would remove that worktree. restart keeps it,
-	// and goes last because it may end the session that continue runs in.
-	if len(onBranch) > 0 {
-		return e.restart(onBranch, "build", "", false, errors.Join(errs...), stdout)
-	}
-	return errors.Join(errs...)
-}
-
-// readyToContinue returns the issues whose plan sessions continue: ready
-// ones in a detached worktree, and onBranch ones in a worktree on a branch.
-func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, onBranch []int, err error) {
 	root, err := e.startRoot()
 	if err != nil {
-		return nil, nil, err
+		return fail(err)
 	}
 	records, err := e.loadSessions()
 	if err != nil {
-		return nil, nil, err
+		return fail(err)
 	}
-	isCandidate := func(r sessionRecord) bool { return r.Mode == "plan" && !r.closing() }
-	var candidates []int
-	add := func(r sessionRecord) {
-		if slices.Contains(candidates, r.Issue) {
-			return
-		}
-		// start replaces only a plan session in the issue's own worktree.
-		if dir := sessionDir(root, r.Issue); !e.samePath(r.Worktree, dir) {
-			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run %s\n", r.Issue, r.Worktree, dir, e.selfCommand("start", strconv.Itoa(r.Issue)))
-			return
-		}
-		candidates = append(candidates, r.Issue)
-	}
-	if all {
-		for _, r := range records {
-			if isCandidate(r) {
-				add(r)
-			}
-		}
-	}
-	for _, n := range issues {
-		if i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == n && isCandidate(r) }); i >= 0 {
-			add(records[i])
-			continue
-		}
-		switch {
-		case slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.Mode == "build" }):
-			fmt.Fprintf(stdout, "#%d has a build session\n", n)
-		case slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n && r.Mode == "plan" }):
-			fmt.Fprintf(stdout, "#%d's plan session is closing\n", n)
-		default:
-			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
-		}
-	}
-	planned, current, err := e.planCurrent(root, candidates, stdout)
+	steps, _, err := e.nextSteps(root, records)
 	if err != nil {
-		return nil, nil, err
+		return fail(err)
 	}
-	for _, n := range candidates {
-		branch := false
-		if current[n] {
-			if branch, err = e.hasBranch(sessionDir(root, n)); err != nil {
-				num := strconv.Itoa(n)
-				fmt.Fprintf(stdout, "#%d stays in planning: %v; run %s, then %s\n", n, err, e.selfCommand("end", num), e.selfCommand("start", num))
-				continue
-			}
-		}
-		switch {
-		case branch:
-			onBranch = append(onBranch, n)
-		case current[n]:
-			ready = append(ready, n)
-		case !planned[n]:
-			fmt.Fprintf(stdout, "#%d is still planning: %s is missing\n", n, planFile(n))
-		default:
-			fmt.Fprintf(stdout, "#%d is still planning: its plan is older than the issue's last change\n", n)
-		}
-	}
-	return ready, onBranch, nil
-}
-
-// planCurrent saves each issue's approved draft as its plan file. planned
-// holds the issues whose plan file exists in root, the main worktree, and
-// current holds those whose plan file was saved after the issue last
-// changed.
-func (e *env) planCurrent(root string, issues []int, stdout io.Writer) (planned, current map[int]bool, err error) {
-	saved := map[int]time.Time{}
-	var withPlan []int
-	for _, n := range issues {
-		if err := e.saveApproved(root, n, stdout); err != nil {
-			return nil, nil, err
-		}
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		saved[n] = info.ModTime()
-		withPlan = append(withPlan, n)
-	}
-	planned, current = map[int]bool{}, map[int]bool{}
-	if len(withPlan) == 0 {
-		return planned, current, nil
-	}
-	changed, err := e.fetchChanged(e, root, e.upstreamRemote(root), withPlan)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, n := range withPlan {
-		planned[n] = true
-		current[n] = !saved[n].Before(changed[n])
-	}
-	return planned, current, nil
-}
-
-// openBuildSessions opens a build session for each issue, whose plan is
-// saved and current, and closes the issue's plan session in the same
-// worktree. Every check runs before a plan session closes, so a failure
-// leaves it running. With ask false, it skips the opt-in question.
-// handedOff is true when openBuildSessions runs inside a ready session,
-// whose tab runs the whole command again after the session's turn ends.
-func (e *env) openBuildSessions(issues []int, ask bool, stdout io.Writer) (handedOff bool, err error) {
-	root, err := e.startRoot()
-	if err != nil {
-		return false, err
-	}
-	records, err := e.loadSessions()
-	if err != nil {
-		return false, err
-	}
-	sessions := make([]session, len(issues))
-	var plans []sessionRecord
-	for i, n := range issues {
-		sessions[i] = newSession(root, n, "build")
-		if r, ok := e.planToReplace(sessions[i], records); ok {
-			plans = append(plans, r)
-			continue
-		}
-		if err := e.checkWorktreePath(sessions[i], records); err != nil {
-			return false, err
-		}
-	}
-	if ok, err := e.handOff(stdout); ok || err != nil {
-		return ok, err
-	}
-	if err := e.checkOutside(plans); err != nil {
-		return false, err
-	}
-	return false, e.openNew(root, sessions, ask, func() error { return e.closePlanSessions(root, plans, stdout) }, stdout)
-}
-
-// hasBranch reports whether worktree has a branch checked out. start
-// creates each worktree detached. Any other git failure is an error, so a
-// worktree that holds build work is never taken for a detached one.
-func (e *env) hasBranch(worktree string) (bool, error) {
-	// start creates a missing worktree again.
-	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	// Without its .git entry, git in the folder reads the main worktree.
-	if _, err := os.Lstat(filepath.Join(worktree, ".git")); err != nil {
-		return false, fmt.Errorf("%s lacks a readable .git entry: %v", worktree, err)
-	}
-	out, err := e.git.Cmd(worktree, "symbolic-ref", "-q", "HEAD").CombinedOutput()
-	var exit *exec.ExitError
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.As(err, &exit) && exit.ExitCode() == 1:
-		return false, nil
-	}
-	return false, fmt.Errorf("git symbolic-ref HEAD in %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
-}
-
-// planToReplace returns the recorded plan session that s replaces. A
-// build session replaces the plan session once the plan file exists,
-// because the plan is done.
-func (e *env) planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
+	// A draft session's open issues are among the open issues.
 	for _, r := range records {
-		if s.mode == "build" && r.Issue == s.issue && r.Mode == "plan" && e.samePath(r.Worktree, s.dir) {
-			return r, true
+		if _, note := e.draftIssues(r); r.Mode == "draft" && r.Ready && note != "" {
+			steps = append(steps, step{note: note})
 		}
 	}
-	return sessionRecord{}, false
+	var commands []step
+	for _, s := range steps {
+		if s.note != "" {
+			fmt.Fprintln(stdout, s.note)
+		} else {
+			commands = append(commands, s)
+		}
+	}
+	steps = commands
+	if len(steps) == 0 {
+		fmt.Fprintln(stdout, "no issue has a next step")
+		return 0
+	}
+	for _, s := range steps {
+		fmt.Fprintln(stdout, e.stepLine(s))
+	}
+	if dryRun {
+		return 0
+	}
+	if !yes && !newConfirm(e.stdin, stdout)(fmt.Sprintf("Run %d commands?", len(steps))) {
+		fmt.Fprintln(stdout, "ran no command")
+		return 0
+	}
+	return e.runSteps(steps, false, !yes, stdout, stderr)
 }
 
-// checkOutside refuses to close a plan session that bot-sessions runs
-// inside, because ending the session would end bot-sessions too. It compares
-// only the working directory that bot-sessions began in. With -C, it runs in
-// another folder, but its process still belongs to the session it began in.
-// The hint names continue, which opens build sessions.
-func (e *env) checkOutside(plans []sessionRecord) error {
-	wd := e.callerDir
-	if wd == "" {
-		wd = e.dir
+// nextSteps finds the next step for every open issue and every issue with a
+// recorded session, and returns each step with its issue.
+func (e *env) nextSteps(root string, records []sessionRecord) (steps []step, issues []int, err error) {
+	work, err := e.loadRepo(e, context.Background(), root, e.upstreamRemote(root))
+	if err != nil {
+		return nil, nil, err
 	}
-	for _, r := range plans {
-		if e.within(r.Worktree, wd) {
-			hint := e.selfCommandElsewhere("continue")
-			return fmt.Errorf("run %s outside %s, because starting the build session for #%d ends the plan session there", hint, r.Worktree, r.Issue)
+	var numbers []int
+	for _, is := range work.Issues {
+		numbers = append(numbers, is.Number)
+	}
+	for _, r := range records {
+		if r.known() && r.Mode != "draft" {
+			numbers = append(numbers, r.Issue)
 		}
+	}
+	slices.Sort(numbers)
+	numbers = slices.Compact(numbers)
+	if len(numbers) == 0 {
+		return nil, nil, nil
+	}
+	facts, missing, _, err := e.loadStageFacts(root, numbers, records, &work)
+	if err != nil {
+		return nil, nil, err
+	}
+	var handOffs []string
+	for _, n := range numbers {
+		if slices.Contains(missing, n) {
+			continue
+		}
+		if s, ok := newStep(e.nextStep(n, facts[n]), &handOffs); ok {
+			steps = append(steps, s)
+			issues = append(issues, n)
+		}
+	}
+	return steps, issues, nil
+}
+
+// continueCandidates lists each issue for which continue --all finds a command,
+// with the command. A ready draft session's issues are among them.
+func (e *env) continueCandidates() ([]candidate, error) {
+	return e.stepCandidates(func(step) bool { return true })
+}
+
+// stepCandidates lists each issue whose next step runs a command that keep
+// accepts, with the command.
+func (e *env) stepCandidates(keep func(step) bool) ([]candidate, error) {
+	root, err := e.startRoot()
+	if err != nil {
+		return nil, err
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		return nil, err
+	}
+	steps, issues, err := e.nextSteps(root, records)
+	if err != nil {
+		return nil, err
+	}
+	var cands []candidate
+	for i, s := range steps {
+		if s.note == "" && keep(s) {
+			cands = append(cands, candidate{issue: issues[i], text: e.stepLine(s)})
+		}
+	}
+	return cands, nil
+}
+
+// continueSteps finds the step for each issue and draft label, or with mode
+// the step that runs that stage. It reports each number that isn't an
+// issue, and each label without a draft session, on stderr, and then ok is
+// false.
+func (e *env) continueSteps(numbers []int, labels []string, mode string, stderr io.Writer) (steps []step, ok bool) {
+	fail := func(format string, a ...any) {
+		fmt.Fprintf(stderr, "bot-sessions continue: "+format+"\n", a...)
+		ok = false
+	}
+	root, err := e.startRoot()
+	if err != nil {
+		fail("%v", err)
+		return nil, false
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		fail("%v", err)
+		return nil, false
+	}
+	ok = true
+	// A draft session's issues go through the rules as named numbers.
+	var notes []step
+	for _, l := range labels {
+		i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Mode == "draft" && r.label() == l })
+		if i < 0 {
+			fail("%s has no recorded draft session", l)
+			continue
+		}
+		filed, note := e.draftIssues(records[i])
+		if note != "" {
+			notes = append(notes, step{note: note})
+		}
+		for _, n := range filed {
+			if !slices.Contains(numbers, n) {
+				numbers = append(numbers, n)
+			}
+		}
+	}
+	var facts map[int]stageFacts
+	if len(numbers) > 0 {
+		var missing []int
+		var repo string
+		facts, missing, repo, err = e.loadStageFacts(root, numbers, records, nil)
+		if err != nil {
+			fail("%v", err)
+			return nil, false
+		}
+		for _, n := range missing {
+			fail("#%d isn't an issue in %s", n, repo)
+		}
+	}
+	if !ok {
+		return nil, false
+	}
+	var handOffs []string
+	for _, n := range numbers {
+		if mode != "" {
+			steps = append(steps, modeStep(n, mode, facts[n]))
+		} else if s, ok := newStep(e.nextStep(n, facts[n]), &handOffs); ok {
+			steps = append(steps, s)
+		}
+	}
+	return append(steps, notes...), true
+}
+
+// newStep reports false for a hand-off step whose session is in handOffs,
+// because the session's command names several issues and runs once. It adds
+// the session of every other hand-off step to handOffs.
+func newStep(s step, handOffs *[]string) (step, bool) {
+	if s.handOff == "" {
+		return s, true
+	}
+	if slices.Contains(*handOffs, s.handOff) {
+		return s, false
+	}
+	*handOffs = append(*handOffs, s.handOff)
+	return s, true
+}
+
+// loadStageFacts reads what continue needs about each issue from GitHub,
+// roborev, the records and the plan files. work holds the repository's open
+// issues, or is nil to load them. missing lists the numbers that aren't
+// issues in repo, the upstream repository as OWNER/NAME, and facts leaves
+// them out.
+func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord, work *gh.Repo) (facts map[int]stageFacts, missing []int, repo string, err error) {
+	remote := e.upstreamRemote(root)
+	host, repo, err := e.ghRepo(e, root, remote)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	repo = strings.TrimPrefix(repo, host+"/")
+	targets, err := e.fetchMergeTargets(e, root, remote, numbers)
+	if err != nil {
+		return nil, nil, repo, err
+	}
+	anyOpen := false
+	for _, n := range numbers {
+		t, found := targets[n]
+		switch {
+		case !found || t.IsPR:
+			missing = append(missing, n)
+		case t.State == "OPEN":
+			anyOpen = true
+		}
+	}
+	byNum := map[int]*item{}
+	if anyOpen && work == nil {
+		loaded, err := e.loadRepo(e, context.Background(), root, remote)
+		if err != nil {
+			return nil, nil, repo, err
+		}
+		work = &loaded
+	}
+	if anyOpen {
+		for _, it := range classify(*work, func(int) (time.Time, bool) { return time.Time{}, false }, nil) {
+			byNum[it.Number] = it
+		}
+	}
+	facts = map[int]stageFacts{}
+	for _, n := range numbers {
+		if slices.Contains(missing, n) {
+			continue
+		}
+		t := targets[n]
+		f := stageFacts{open: t.State == "OPEN", openPRs: t.OpenPRs}
+		for _, r := range records {
+			if r.Issue == n && r.known() && r.Mode != "draft" {
+				f.records = append(f.records, r)
+			}
+			if len(r.Next) > 0 && r.known() && (r.Issue == n && r.Mode != "draft" || slices.Contains(r.Next[1:], strconv.Itoa(n))) {
+				f.handOffs = append(f.handOffs, r)
+			}
+		}
+		it := byNum[n]
+		if it != nil {
+			f.blockers, f.subs = it.blockers, it.subs
+		}
+		if f.open && len(f.openPRs) == 1 {
+			f.reviewPassed = e.branchReviewPassed(e, root, remote, f.openPRs[0])
+		}
+		if i := slices.IndexFunc(f.records, func(r sessionRecord) bool { return r.Mode == "plan" }); f.open && i >= 0 {
+			var changed time.Time
+			if it != nil {
+				changed = it.Changed()
+			}
+			if f.planReady, f.planStale, err = planReady(root, n, changed); err != nil {
+				return nil, nil, repo, err
+			}
+			// A plan session that started after the change is revising the
+			// plan already.
+			f.planStale = f.planStale && f.records[i].Started.Before(changed)
+		}
+		facts[n] = f
+	}
+	return facts, missing, repo, nil
+}
+
+// errReported is a command's failure that the command already printed.
+var errReported = errors.New("the command failed")
+
+// runContinueCommand runs s's bot-sessions command in this process, which
+// keeps the -C options and the working directory.
+func (e *env) runContinueCommand(s step, ask bool, stdout, stderr io.Writer) error {
+	if s.handOff != "" {
+		return e.runHandOff(s, ask, stdout, stderr)
+	}
+	args := s.args
+	// A session that hands off runs this step's command again after its
+	// turn ends. continue's own command line would take the step again from
+	// the beginning, and build would then find no draft to approve.
+	old := e.runArgs
+	e.runArgs = e.withClaudeArgs(args)
+	defer func() { e.runArgs = old }()
+	words, mode := args[1:], ""
+	if args[0] == "restart" {
+		// restart --mode STAGE N
+		words, mode = args[3:], args[2]
+	}
+	var numbers []int
+	for _, a := range words {
+		n, err := strconv.Atoi(a)
+		if err != nil {
+			return fmt.Errorf("%q is not an issue number", a)
+		}
+		numbers = append(numbers, n)
+	}
+	switch args[0] {
+	case "plan":
+		return e.planSessions(numbers, ask, stdout)
+	case "build":
+		return e.build(numbers, false, ask, nil, stdout)
+	case "review":
+		return e.openReviewSessions(numbers, nil, stdout)
+	case "merge":
+		if e.merge(numbers, stdout, stderr) != 0 {
+			return errReported
+		}
+		return nil
+	case "end":
+		return e.end(issueTargets(numbers), stdout)
+	case "restart":
+		return e.restart(numbers, mode, "", false, nil, stdout)
+	}
+	return fmt.Errorf("continue can't run %s", args[0])
+}
+
+// runHandOff runs a stopped session's hand-off command in the main worktree,
+// as the session's wrapper would have. It first clears the command from the
+// record, so that two runs of continue can't both run it. With ask false,
+// the command skips the opt-in question.
+func (e *env) runHandOff(s step, ask bool, stdout, stderr io.Writer) error {
+	root, err := e.startRoot()
+	if err != nil {
+		return err
+	}
+	taken, err := e.takeStoppedNext(s.handOff, s.args)
+	if err != nil {
+		return err
+	}
+	if !taken {
+		return fmt.Errorf("the session in %s no longer waits to run this command", s.handOff)
+	}
+	run := *e
+	if !ask {
+		run.askOptIn = func(*env, string, io.Writer) error { return nil }
+	}
+	if run.run(append([]string{"-C", root}, s.args...), stdout, stderr) != 0 {
+		return errReported
 	}
 	return nil
 }
 
-// closePlanSessions closes the plan sessions that build sessions replace.
-// It asks about every worktree with unsaved work before it closes any, so a
-// no to those questions leaves every plan session running. Work added after
-// the questions is asked about one session at a time.
-func (e *env) closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) error {
-	confirm := newConfirm(e.stdin, stdout)
-	approved := map[string]bool{}
-	for _, r := range plans {
-		if _, err := os.Stat(r.Worktree); err != nil {
-			continue
-		}
-		// Git status in an unregistered folder reports the main checkout.
-		registered, err := e.worktreeRegistered(root, r.Worktree)
-		if err != nil {
-			return err
-		}
-		if !registered {
-			continue
-		}
-		work, err := e.unsavedWork(r.Worktree)
-		if err != nil {
-			return err
-		}
-		if work == "" {
-			continue
-		}
-		if !confirm(fmt.Sprintf("%s has %s. Remove it anyway?", r.Worktree, work)) {
-			return fmt.Errorf("%s stays, so the build session for #%d can't start there", r.Worktree, r.Issue)
-		}
-		approved[r.Worktree] = true
+// stepLine is the command line that continue prints for a step that runs a
+// command. A hand-off command already holds its own --claude-args.
+func (e *env) stepLine(s step) string {
+	if s.handOff != "" {
+		return e.selfCommand(quoteWords(s.args))
 	}
-	for _, r := range plans {
-		fmt.Fprintf(stdout, "closing the plan session for #%d\n", r.Issue)
-		// Claude Code may add work until it ends, which closeSession asks about.
-		answer := func(q string) bool { return approved[r.Worktree] || confirm(q) }
-		if _, err := e.closeSession(root, r, true, false, answer, stdout); err != nil {
-			return err
+	return e.stepCommand(s.args)
+}
+
+// runSteps prints each step and runs its command, unless dryRun is set.
+// With ask false, plan and build skip the opt-in question. A failed command doesn't
+// stop the steps that follow, and makes the exit code 1.
+func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer) int {
+	code := 0
+	for _, s := range steps {
+		if s.note != "" {
+			fmt.Fprintln(stdout, s.note)
+			continue
 		}
-		if _, err := os.Lstat(r.Worktree); !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("%s stays, so the build session for #%d can't start there", r.Worktree, r.Issue)
+		fmt.Fprintln(stdout, e.stepLine(s))
+		if dryRun {
+			continue
+		}
+		if err := e.runCommand(e, s, ask, stdout, stderr); err != nil {
+			if !errors.Is(err, errReported) {
+				fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.args[0], err)
+			}
+			code = 1
 		}
 	}
-	return nil
+	return code
+}
+
+// startRoot returns the main worktree. Plan files are gitignored, so they
+// live in the main worktree only.
+func (e *env) startRoot() (string, error) {
+	worktrees, err := e.git.WorktreePaths(e.dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.FromSlash(worktrees[0]), nil
 }

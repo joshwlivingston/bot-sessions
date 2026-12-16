@@ -15,7 +15,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
-// fakeReview fakes start's tools and GitHub. openPRs lists, by issue, the
+// fakeReview fakes continue's tools and GitHub. openPRs lists, by issue, the
 // open pull requests that close it, and heads names each pull request's
 // head branch in the repository me/r.
 func fakeReview(t *testing.T, e *env, prs map[int][]int, openPRs map[int][]int, heads map[int]string) *[][]string {

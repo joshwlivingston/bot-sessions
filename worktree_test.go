@@ -181,7 +181,7 @@ func TestAddWorktreeDropsRecordWhenGitFails(t *testing.T) {
 	}
 }
 
-func TestContinueClosesPlanSession(t *testing.T) {
+func TestContinueSessionsClosesPlanSession(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -194,7 +194,7 @@ func TestContinueClosesPlanSession(t *testing.T) {
 	setWrapper(t, e, wt, planWrapper, time.Now())
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 
-	code, stdout, stderr := runContinueCode(e, "14")
+	code, stdout, stderr := runContinueSessions(e, "14")
 	if code != 0 {
 		t.Fatalf("continue: exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -214,7 +214,7 @@ func TestContinueClosesPlanSession(t *testing.T) {
 	}
 }
 
-func TestContinueKeepsPlanSessionOnFailure(t *testing.T) {
+func TestBuildKeepsPlanSessionOnFailure(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
@@ -224,19 +224,19 @@ func TestContinueKeepsPlanSessionOnFailure(t *testing.T) {
 	}{
 		{"fetch fails", []string{"14"}, func(t *testing.T, e *env, dir, wt string) {
 			mustGit(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing"))
-		}, "bot-sessions continue: git fetch origin: "},
-		{"inside the plan worktree with -C", []string{"-C", "<dir>", "continue", "14"}, func(t *testing.T, e *env, dir, wt string) {
+		}, "bot-sessions build: git fetch origin: "},
+		{"inside the plan worktree with -C", []string{"-C", "<dir>", "build", "14"}, func(t *testing.T, e *env, dir, wt string) {
 			e.moveTo(wt)
-		}, "bot-sessions continue: run bot-sessions -C <dir> continue outside <wt>, because starting the build session for #14 ends the plan session there\n"},
-		{"inside the plan worktree with a relative -C", []string{"-C", "../../..", "continue", "14"}, func(t *testing.T, e *env, dir, wt string) {
+		}, "bot-sessions build: run bot-sessions -C <dir> continue outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		{"inside the plan worktree with a relative -C", []string{"-C", "../../..", "build", "14"}, func(t *testing.T, e *env, dir, wt string) {
 			e.moveTo(wt)
-		}, "bot-sessions continue: run bot-sessions -C <root> continue outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		}, "bot-sessions build: run bot-sessions -C <root> continue outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"another program in the worktree", []string{"14"}, func(t *testing.T, e *env, dir, wt string) {
 			if runtime.GOOS != "windows" {
 				t.Skip("git removes a worktree that a process works in outside Windows")
 			}
 			runIn(t, wt)
-		}, "bot-sessions continue: <wt> stays, because other programs work in it: " + filepath.Base(os.Args[0]) + " (process "},
+		}, "bot-sessions build: <wt> stays, because other programs work in it: " + filepath.Base(os.Args[0]) + " (process "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -258,7 +258,7 @@ func TestContinueKeepsPlanSessionOnFailure(t *testing.T) {
 					args[1] = dir
 				}
 			} else {
-				args = append([]string{"continue"}, args...)
+				args = append([]string{"build"}, args...)
 			}
 			var stdout, errOut bytes.Buffer
 			code := e.run(args, &stdout, &errOut)
@@ -278,7 +278,7 @@ func TestContinueKeepsPlanSessionOnFailure(t *testing.T) {
 	}
 }
 
-func TestContinueKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
+func TestContinueSessionsKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -296,7 +296,7 @@ func TestContinueKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
 	writeFile(t, filepath.Join(worktreeOf(t, e, 16), "notes.txt"), "draft\n")
 	setStdin(e, "n\n")
 
-	code, _, stderr := runContinueCode(e, "14", "16")
+	code, _, stderr := runContinueSessions(e, "14", "16")
 	if want := "bot-sessions continue: " + worktreeOf(t, e, 16) + " stays, so the build session for #16 can't start there\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -310,7 +310,7 @@ func TestContinueKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
 	}
 }
 
-func TestContinueAsksOnceBeforeClosingPlanSessions(t *testing.T) {
+func TestContinueSessionsAsksOnceBeforeClosingPlanSessions(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -328,7 +328,7 @@ func TestContinueAsksOnceBeforeClosingPlanSessions(t *testing.T) {
 	writeFile(t, filepath.Join(worktreeOf(t, e, 16), "notes.txt"), "draft\n")
 	setStdin(e, "y\n")
 
-	code, stdout, stderr := runContinueCode(e, "14", "16")
+	code, stdout, stderr := runContinueSessions(e, "14", "16")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}

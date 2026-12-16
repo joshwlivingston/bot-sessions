@@ -885,7 +885,7 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 	mustGit(t, fork, "remote", "add", "upstream", "https://github.com/them/r.git")
 	_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions -C "+filepath.ToSlash(fork)+" build 3", repo))
 	assertGolden(t, "guard-bot-sessions-build", askReason(t, stdout))
-	for _, sub := range []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "review", "start"} {
+	for _, sub := range []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "review"} {
 		for _, tc := range []struct{ tool, command string }{
 			{"Bash", "bot-sessions " + sub + " 3"},
 			{"PowerShell", "& 'C:/bin/bot-sessions.exe' " + sub + " 3"},
@@ -902,9 +902,9 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 	for _, tc := range []struct{ name, tool, command, cwd, want string }{
 		{"several numbers", "PowerShell", "& 'C:/bin/bot-sessions.exe' merge 3 4", repo, "Arguments: #3, #4"},
 		{"all", "Bash", "bot-sessions approve --all", repo, "Arguments: --all"},
-		{"range", "Bash", "bot-sessions start 380 395:397", repo, "Arguments: #380, issues #395 to #397"},
+		{"range", "Bash", "bot-sessions continue 380 395:397", repo, "Arguments: #380, issues #395 to #397"},
 		{"reversed range", "Bash", "bot-sessions merge 400:395", repo, "Arguments: 400:395"},
-		{"mode", "Bash", "bot-sessions start --mode build 3", repo, "Arguments: --mode, build, #3"},
+		{"mode", "Bash", "bot-sessions continue --mode build 3", repo, "Arguments: --mode, build, #3"},
 		{"without arguments", "Bash", "bot-sessions prune", repo, "Action: bot-sessions prune\nRepository: o/r (from the origin remote)\nArguments: none"},
 		{"upstream remote", "Bash", "bot-sessions merge 3", fork, "Repository: them/r (from the upstream remote)"},
 		{"expanded number", "Bash", "bot-sessions merge $N", repo, "Warning: the shell expands some of the arguments"},

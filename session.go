@@ -27,7 +27,7 @@ func newSessionCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:    strings.TrimPrefix(sessionSynopsis, "bot-sessions "),
 		Short:  summary,
-		Long:   summary + "\n\nEach tab that bot-sessions start or bot-sessions draft opens runs this command.",
+		Long:   summary + "\n\nEach tab that bot-sessions opens runs this command.",
 		Hidden: true,
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runSession(opts, args, stdout, stderr)
@@ -71,7 +71,7 @@ const modeEnv = guard.ModeEnv
 // other programs, even after their parent has exited.
 const worktreeEnv = "BOT_SESSIONS_WORKTREE"
 
-// runSession is the program in each tab that start or draft opens. It
+// runSession is the program in each tab that bot-sessions opens. It
 // records its own PID and Claude Code's, waits for Claude Code to exit and
 // cleans up. It exits with status 0 so the terminal closes the tab.
 func (e *env) runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) int {
@@ -300,6 +300,22 @@ func (e *env) takeNext(worktree string) ([]string, error) {
 	return next, err
 }
 
+// takeStoppedNext clears next, the hand-off command recorded in worktree's
+// session, when the record still holds it and the session has stopped. It
+// marks the session as handed off, as takeNext does. taken is false when
+// the record changed, or the session runs or is closing.
+func (e *env) takeStoppedNext(worktree string, next []string) (taken bool, err error) {
+	_, err = e.updateRecord(worktree, func(r *sessionRecord) {
+		// updateRecord also matches a record of an enclosing folder.
+		if !e.samePath(r.Worktree, worktree) || !slices.Equal(r.Next, next) || r.closing() || e.sessionRunning(*r) {
+			return
+		}
+		r.Next, r.HandOff, r.WrapperPID, r.ClaudePID = nil, true, 0, 0
+		taken = true
+	})
+	return taken, err
+}
+
 // runNext runs bot-sessions with args in the main worktree, in this tab.
 // The command's own processes lack the session's variables, because the
 // session has ended.
@@ -367,7 +383,7 @@ func (e *env) startOver(root string, n int, mode, worktree, base string, stdout 
 		}
 	}
 	// The tab lacks -C, and the maintainer may run the command elsewhere.
-	again := "bot-sessions -C " + shellQuote(root) + " start --mode plan " + strconv.Itoa(n)
+	again := "bot-sessions -C " + shellQuote(root) + " continue --mode plan " + strconv.Itoa(n)
 	removeAgain := fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(worktree), again)
 	// On Windows, git worktree remove deletes the files of a worktree that
 	// another program works in, and then fails on the folder.
@@ -495,8 +511,9 @@ func (e *env) handOff(stdout io.Writer) (bool, error) {
 	}
 	rec := records[i]
 	next := slices.Clone(e.runArgs)
-	// build has already approved the plan and saved it as the plan file,
-	// so approving it again would find no draft.
+	// build approves the draft that the plan session shows now. build again
+	// would approve a draft that the session writes after this point, where
+	// continue builds only from a plan whose approval matches its draft.
 	if len(next) > 0 && next[0] == "build" {
 		next[0] = "continue"
 	}

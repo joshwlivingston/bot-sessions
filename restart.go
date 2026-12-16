@@ -100,7 +100,7 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 			targets = append(targets, r)
 		}
 		if !found {
-			errs = append(errs, fmt.Errorf("#%d has no recorded session; run %s", n, e.selfCommand("start", strconv.Itoa(n))))
+			errs = append(errs, fmt.Errorf("#%d has no recorded session; run %s", n, e.selfCommand("continue", strconv.Itoa(n))))
 		}
 	}
 	// Inside a ready session, the session's tab runs the command after the
@@ -254,7 +254,7 @@ func (e *env) checkRestartable(root string, r sessionRecord) error {
 		return err
 	}
 	num := strconv.Itoa(r.Issue)
-	advice := fmt.Sprintf("run %s, then %s", e.selfCommand("end", num), e.selfCommand("start", num))
+	advice := fmt.Sprintf("run %s, then %s", e.selfCommand("end", num), e.selfCommand("continue", num))
 	if _, err := os.Stat(r.Worktree); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("#%d's worktree %s is missing; %s", r.Issue, r.Worktree, advice)
 	} else if err != nil {

@@ -7,7 +7,7 @@ Available Commands:
   approve       approve the plan that each named issue's plan session showed last, or every plan session's plan with --all
   build         approve the plan and open the build session for each named issue, or for every plan session with --all
   completion    Generate the autocompletion script for the specified shell
-  continue      open a build session for each plan session whose plan is saved, or for every one with --all
+  continue      run the next workflow step for each issue
   doctor        check the tools that bot-sessions needs, and how to fix them
   draft         open a session that drafts an issue, or a set of linked issues, from a message and files them
   end           close each issue's sessions and remove their worktrees
@@ -20,8 +20,7 @@ Available Commands:
   restart       open a new session in each issue's worktree and mode, and close the old one
   review        open a review session that checks each issue's branch against the issue
   rules         print one topic of the shared rules, filled in for the current repository
-  sessions      show each session that bot-sessions start opened, its issue's state and its process
-  start         run the next workflow step for each issue
+  sessions      show each session that bot-sessions opened, its issue's state and its process
   status        show which open issues are building, ready or blocked
   submit        push each issue's branch, and open or update its pull request from the review session's draft
   test          run a repository's tests on a branch or commit
