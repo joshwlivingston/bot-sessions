@@ -578,7 +578,7 @@ func TestContinueSessionsAllHandsOffBeforeRestarting(t *testing.T) {
 	mustGit(t, worktreeOf(t, e, 16), "checkout", "-q", "-b", "feat/x")
 	t.Setenv(worktreeEnv, worktreeOf(t, e, 14))
 	code, stdout, stderr := runContinueSessions(e, "--all")
-	if want := "the plan session for #14 closes after this turn when it is ready, and then bot-sessions continue --all runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "the plan session for #14 closes after this turn when it is ready, and then bot-sessions continue 14 16 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {

@@ -86,6 +86,17 @@ func (e *env) continueSessions(issues []int, all, ask bool, earlier error, stdou
 		return earlier
 	}
 	errs := []error{earlier}
+	if all {
+		// continue --all, as a hand-off command, would run the next step of
+		// every issue instead of only these plan sessions'.
+		words := []string{"build"}
+		for _, n := range slices.Sorted(slices.Values(append(slices.Clone(ready), onBranch...))) {
+			words = append(words, strconv.Itoa(n))
+		}
+		old := e.runArgs
+		e.runArgs = e.withClaudeArgs(words)
+		defer func() { e.runArgs = old }()
+	}
 	if len(ready) > 0 {
 		handedOff, err := e.openBuildSessions(ready, ask, stdout)
 		// The recorded command does the rest after the session's turn
