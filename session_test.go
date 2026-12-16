@@ -466,8 +466,23 @@ func TestSessionReleasesClaimWhenClaudeFailsToStart(t *testing.T) {
 	if code := e.run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "missing-claude") {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and the start error", code, stderr.String())
 	}
-	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].ClaudePID != 0 {
-		t.Errorf("records = %+v, %v, want the record without a wrapper", records, err)
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].ClaudePID != 0 || !strings.Contains(records[0].Error, "missing-claude") {
+		t.Errorf("records = %+v, %v, want the record without a wrapper and with the start error", records, err)
+	}
+}
+
+func TestSessionRecordsErrorBeforeItsClaim(t *testing.T) {
+	e, wt := startedSession(t)
+	setStdin(e, "\n")
+	e.moveTo(wt)
+	var stdout, stderr strings.Builder
+	missing := filepath.Join(t.TempDir(), "missing-prompt")
+	argv := []string{"session", "--issue", "14", "--mode", "plan", "--prompt-file", missing, "--", os.Args[0]}
+	if code := e.run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "missing-prompt") {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and the read error", code, stderr.String())
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != 0 || !strings.Contains(records[0].Error, "missing-prompt") {
+		t.Errorf("records = %+v, %v, want the record with the read error", records, err)
 	}
 }
 

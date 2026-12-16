@@ -104,7 +104,17 @@ func (e *env) runSession(opts sessionOptions, args []string, stdout, stderr io.W
 	return 0
 }
 
-func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) error {
+func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) (err error) {
+	worktree := e.dir
+	// A wrapper that fails before Claude Code starts waits for Enter. Its
+	// record shows the error, and its claim would otherwise block the next
+	// command in the worktree until then.
+	started := false
+	defer func() {
+		if err != nil && !started {
+			e.failRecord(worktree, os.Getpid(), err.Error())
+		}
+	}()
 	if opts.promptFile != "" {
 		prompt, err := os.ReadFile(e.path(opts.promptFile))
 		if err != nil {
@@ -112,7 +122,6 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 		}
 		argv = append(argv, string(prompt))
 	}
-	worktree := e.dir
 	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		return err
@@ -143,18 +152,6 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 	if err := e.claim(rec); err != nil {
 		return err
 	}
-	// A wrapper that fails before Claude Code starts waits for Enter, and
-	// its claim would block the next wrapper in the worktree until then.
-	started := false
-	defer func() {
-		if !started {
-			e.updateRecord(worktree, func(r *sessionRecord) {
-				if e.samePath(r.Worktree, worktree) && r.WrapperPID == rec.WrapperPID {
-					r.WrapperPID = 0
-				}
-			})
-		}
-	}()
 
 	// Ctrl+C belongs to Claude Code. Notify, unlike Ignore, leaves the
 	// child's handling as it is.

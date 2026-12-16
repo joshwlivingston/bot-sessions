@@ -436,6 +436,25 @@ func TestReviewRefuses(t *testing.T) {
 	}
 }
 
+func TestReviewReplacesFailedSession(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	wt := branchWorktree(t, e, dir, 14, "feat/x")
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "review", Worktree: wt, Started: time.Now(), Error: "its tab opened, but the session didn't start within 30s"})
+	code, stdout, stderr := runReviewCode(e, "14")
+	if want := "started " + filepath.Base(dir) + "/14 (review): review 14\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 1 {
+		t.Errorf("commands = %q, want one tab", *argvs)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].Mode != "review" || records[0].Error != "" {
+		t.Errorf("records = %+v, %v, want the new review session without an error", records, err)
+	}
+}
+
 func TestReviewSeveralIssues(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)

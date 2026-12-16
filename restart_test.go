@@ -475,6 +475,21 @@ func TestRestartRefusesStartingSession(t *testing.T) {
 	}
 }
 
+func TestRestartReplacesFailedSession(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	wt := branchWorktree(t, e, dir, 14, "feat/x")
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now(), Error: "its tab opened, but the session didn't start within 30s"})
+	if code, _, stderr := runRestartCode(e, "14"); code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := tabs(*argvs), []string{"--issue 14 --mode plan --replace plan 14"}; !slices.Equal(got, want) {
+		t.Errorf("tabs = %q, want %q", got, want)
+	}
+}
+
 func TestRestartRefusesMissingWorktree(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
