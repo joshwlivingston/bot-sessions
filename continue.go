@@ -125,6 +125,9 @@ type stageFacts struct {
 	reviewPassed bool
 	// records are the issue's recorded sessions of a known mode.
 	records []sessionRecord
+	// handOffs are the recorded sessions whose hand-off command names the
+	// issue, and the issue's own sessions with a hand-off command.
+	handOffs []sessionRecord
 	// planReady is whether the plan session's plan is approved or saved,
 	// and planStale whether that happened before the issue last changed.
 	planReady, planStale bool
@@ -140,8 +143,9 @@ func (e *env) nextStep(n int, f stageFacts) step {
 	hasMode := func(mode string, ready bool) bool {
 		return slices.ContainsFunc(f.records, func(r sessionRecord) bool { return r.Mode == mode && (r.Ready || !ready) })
 	}
-	for _, r := range f.records {
-		if len(r.Next) == 0 {
+	for _, r := range f.handOffs {
+		// The process that closes the session runs or drops the command.
+		if r.closing() {
 			continue
 		}
 		if !e.sessionRunning(r) {
@@ -272,9 +276,13 @@ func (e *env) nextSteps(root string, records []sessionRecord) (steps []step, iss
 	if err != nil {
 		return nil, nil, err
 	}
+	var handOffs []string
 	for _, n := range numbers {
-		if !slices.Contains(missing, n) {
-			steps = append(steps, e.nextStep(n, facts[n]))
+		if slices.Contains(missing, n) {
+			continue
+		}
+		if s, ok := newStep(e.nextStep(n, facts[n]), &handOffs); ok {
+			steps = append(steps, s)
 			issues = append(issues, n)
 		}
 	}
@@ -365,14 +373,29 @@ func (e *env) continueSteps(numbers []int, labels []string, mode string, stderr 
 	if !ok {
 		return nil, false
 	}
+	var handOffs []string
 	for _, n := range numbers {
 		if mode != "" {
 			steps = append(steps, modeStep(n, mode, facts[n]))
-		} else {
-			steps = append(steps, e.nextStep(n, facts[n]))
+		} else if s, ok := newStep(e.nextStep(n, facts[n]), &handOffs); ok {
+			steps = append(steps, s)
 		}
 	}
 	return append(steps, notes...), true
+}
+
+// newStep reports false for a hand-off step whose session is in handOffs,
+// because the session's command names several issues and runs once. It adds
+// the session of every other hand-off step to handOffs.
+func newStep(s step, handOffs *[]string) (step, bool) {
+	if s.handOff == "" {
+		return s, true
+	}
+	if slices.Contains(*handOffs, s.handOff) {
+		return s, false
+	}
+	*handOffs = append(*handOffs, s.handOff)
+	return s, true
 }
 
 // loadStageFacts reads what continue needs about each issue from GitHub,
@@ -425,6 +448,9 @@ func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord
 			if r.Issue == n && r.known() && r.Mode != "draft" {
 				f.records = append(f.records, r)
 			}
+			if len(r.Next) > 0 && r.known() && (r.Issue == n && r.Mode != "draft" || slices.Contains(r.Next[1:], strconv.Itoa(n))) {
+				f.handOffs = append(f.handOffs, r)
+			}
 		}
 		it := byNum[n]
 		if it != nil {
@@ -457,7 +483,7 @@ var errReported = errors.New("the command failed")
 // keeps the -C options and the working directory.
 func (e *env) runContinueCommand(s step, ask bool, stdout, stderr io.Writer) error {
 	if s.handOff != "" {
-		return e.runHandOff(s, stdout, stderr)
+		return e.runHandOff(s, ask, stdout, stderr)
 	}
 	args := s.args
 	// A session that hands off runs this step's command again after its
@@ -501,8 +527,9 @@ func (e *env) runContinueCommand(s step, ask bool, stdout, stderr io.Writer) err
 
 // runHandOff runs a stopped session's hand-off command in the main worktree,
 // as the session's wrapper would have. It first clears the command from the
-// record, so that two runs of continue can't both run it.
-func (e *env) runHandOff(s step, stdout, stderr io.Writer) error {
+// record, so that two runs of continue can't both run it. With ask false,
+// the command skips the opt-in question.
+func (e *env) runHandOff(s step, ask bool, stdout, stderr io.Writer) error {
 	root, err := e.startRoot()
 	if err != nil {
 		return err
@@ -514,7 +541,11 @@ func (e *env) runHandOff(s step, stdout, stderr io.Writer) error {
 	if !taken {
 		return fmt.Errorf("the session in %s no longer waits to run this command", s.handOff)
 	}
-	if e.run(append([]string{"-C", root}, s.args...), stdout, stderr) != 0 {
+	run := *e
+	if !ask {
+		run.askOptIn = func(*env, string, io.Writer) error { return nil }
+	}
+	if run.run(append([]string{"-C", root}, s.args...), stdout, stderr) != 0 {
 		return errReported
 	}
 	return nil

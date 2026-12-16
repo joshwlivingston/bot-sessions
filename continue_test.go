@@ -226,14 +226,20 @@ func TestNextStep(t *testing.T) {
 	review := sessionRecord{Issue: 12, Mode: "review"}
 	stoppedHandOff := sessionRecord{Issue: 12, Mode: "plan", Worktree: "wt", Next: []string{"continue", "12"}, HandOff: true}
 	runningHandOff := sessionRecord{Issue: 12, Mode: "plan", Worktree: "wt", Next: []string{"continue", "12"}, Started: time.Now()}
+	closingHandOff := stoppedHandOff
+	closingHandOff.ClosingPID, closingHandOff.ClosingStarted = os.Getpid(), time.Now()
+	// #14's session hands off to continue 12 14.
+	otherHandOff := sessionRecord{Issue: 14, Mode: "plan", Worktree: "wt14", Next: []string{"continue", "12", "14"}, HandOff: true}
 	tests := []struct {
 		name string
 		f    stageFacts
 		want step
 	}{
-		{"stopped hand-off", stageFacts{open: true, records: []sessionRecord{stoppedHandOff}, planReady: true}, step{args: []string{"continue", "12"}, handOff: "wt"}},
-		{"running hand-off", stageFacts{open: true, records: []sessionRecord{runningHandOff}, planReady: true}, step{note: "#12's plan session hands off to bot-sessions continue 12 after its turn"}},
-		{"closed with a stopped hand-off", stageFacts{records: []sessionRecord{stoppedHandOff}}, step{args: []string{"continue", "12"}, handOff: "wt"}},
+		{"stopped hand-off", stageFacts{open: true, records: []sessionRecord{stoppedHandOff}, handOffs: []sessionRecord{stoppedHandOff}, planReady: true}, step{args: []string{"continue", "12"}, handOff: "wt"}},
+		{"running hand-off", stageFacts{open: true, records: []sessionRecord{runningHandOff}, handOffs: []sessionRecord{runningHandOff}, planReady: true}, step{note: "#12's plan session hands off to bot-sessions continue 12 after its turn"}},
+		{"closed with a stopped hand-off", stageFacts{records: []sessionRecord{stoppedHandOff}, handOffs: []sessionRecord{stoppedHandOff}}, step{args: []string{"continue", "12"}, handOff: "wt"}},
+		{"closing hand-off", stageFacts{open: true, records: []sessionRecord{closingHandOff}, handOffs: []sessionRecord{closingHandOff}}, step{note: "#12's plan session is still in progress"}},
+		{"another issue's hand-off", stageFacts{open: true, handOffs: []sessionRecord{otherHandOff}}, step{args: []string{"continue", "12", "14"}, handOff: "wt14"}},
 		{"closed with a session", stageFacts{records: []sessionRecord{review}}, step{args: []string{"end", "12"}}},
 		{"closed", stageFacts{}, step{note: "#12 is done"}},
 		{"review passed", stageFacts{open: true, openPRs: []int{30}, reviewPassed: true, records: []sessionRecord{review}}, step{args: []string{"merge", "12"}}},
@@ -618,6 +624,23 @@ func TestContinueDryRunKeepsHandOff(t *testing.T) {
 	}
 	if _, err := os.Stat(wt); err != nil {
 		t.Errorf("the plan worktree is gone: %v", err)
+	}
+}
+
+func TestContinueRunsHandOffOnceForEachSession(t *testing.T) {
+	t.Parallel()
+	e, _, _, _ := continuePlans(t, []int{14, 16}, []int{14, 16})
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	if _, err := e.updateRecord(worktreeOf(t, e, 14), func(r *sessionRecord) {
+		r.WrapperPID, r.Started, r.Next = 0, time.Now().Add(-time.Hour), []string{"continue", "14", "16"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--dry-run", "14", "16"}, {"--dry-run", "--all"}} {
+		code, stdout, stderr := runContinueCode(e, args...)
+		if want := "bot-sessions continue 14 16\n"; code != 0 || !strings.HasSuffix(stdout, want) || strings.Count(stdout, "bot-sessions ") != 1 {
+			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want 0 and only %q", args, code, stdout, stderr, want)
+		}
 	}
 }
 
