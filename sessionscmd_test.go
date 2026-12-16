@@ -31,6 +31,7 @@ func TestSessionsCommand(t *testing.T) {
 		{Issue: 14, Mode: "plan", WrapperPID: running, Started: time.Now()},
 		{Issue: 12, Mode: "build", Started: time.Now().Add(-time.Hour)},
 		{Issue: 16, Mode: "plan", Started: time.Now()},
+		{Issue: 24, Mode: "build", Started: time.Now(), Error: "its tab opened, but the session didn't start within 30s"},
 	} {
 		r.Worktree = worktreeOf(t, e, r.Issue)
 		addRecord(t, e, r)
@@ -39,7 +40,7 @@ func TestSessionsCommand(t *testing.T) {
 	addRecord(t, e, sessionRecord{Issue: 20, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: elsewhere})
 	addRecord(t, e, sessionRecord{Issue: 22, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: worktreeOf(t, e, 22), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
 	addRecord(t, e, sessionRecord{Mode: "draft", WrapperPID: running, Started: time.Now(), Worktree: filepath.Join(filepath.Dir(worktreeOf(t, e, 12)), "draft-1")})
-	setIssueStates(t, e, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "OPEN", 22: "CLOSED"})
+	setIssueStates(t, e, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "OPEN", 22: "CLOSED", 24: "OPEN"})
 	code, stdout, stderr := runSessionsCode(t, e)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)

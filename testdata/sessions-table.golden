@@ -6,3 +6,5 @@ draft-1  draft  -            running   .claude/worktrees/draft-1
 #18      build  unknown      ended     .claude/worktrees/issue-18
 #20      plan   open         running   <elsewhere>
 #22      plan   closed       closing   .claude/worktrees/issue-22
+#24      build  open         failed    .claude/worktrees/issue-24
+#24 build: its tab opened, but the session didn't start within 30s
