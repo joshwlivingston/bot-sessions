@@ -1,12 +1,31 @@
 ## Who does what
 
-A session's `gh` and `git` writes run on the session's token, without a prompt from bot-sessions. The token decides which writes GitHub accepts. When GitHub refuses a write, hand the exact command to the maintainer. A `gh` or `git` write that these rules say needs approval runs after its draft is shown in chat.
+A session's `gh` and `git` writes run on the session's token, without a prompt from bot-sessions. The token decides which writes GitHub accepts. When GitHub refuses a write, hand the exact command to the maintainer.
 
 `bot-sessions approval` asks before each bot-sessions command that acts for the maintainer, and that permission prompt is the approval for the command. Run each such command without asking for `approve` in chat. When `bot-sessions` is on the PATH, the prompt names the action and the repository. The prompt for `bot-sessions issue create` shows the title and body that the command sends. The prompt starts with a warning when the current turn's chat lacks that title or body, and `bot-sessions approval` denies the command when it can't read the title or body. A `bot-sessions issue create` prompt also lists the labels, each blocker and the parent. One approval covers one command.
 
+Every `gh issue` and `gh pr` command names the repository with `--repo {upstreamRepo}`, and every `bot-sessions issue create` command with `--repo {upstreamRepo}`. Every `gh api` path starts with `repos/{upstreamRepo}`. Every `git push` names the remote `{pushRemote}`.
+
+The agent writes issues and pull requests. The maintainer pushes and merges.
+
+- The agent may run read-only commands, such as `gh issue view` and `gh api --method GET`, at any time. A `gh api` call with `-f` or `-F` and without a method is a POST.
+- The agent may run `gh issue edit`, `gh issue comment`, `gh issue close`, `gh pr create`, `gh pr edit` and `gh pr comment`, as [Drafts and writes](#drafts-and-writes) describes. In a session that `bot-sessions draft` opened, it may also run `bot-sessions issue create`. `bot-sessions approval` blocks `bot-sessions issue create` in every other session.
+    - Keep each body in a file outside the repository.
+    - Show a comment's exact text first. Show a revised comment's diff too.
+    - After writing, read it back with `gh issue view` or `gh pr view` and report what it shows.
+- The agent may set a blocker or a parent, move an issue to the top level, and reopen an issue, as [Drafts and writes](#drafts-and-writes) describes.
+- The maintainer runs `bot-sessions submit N` in a terminal. The command pushes issue N's branch to `{pushRemote}`, and opens or updates its pull request from the review session's draft. The maintainer merges the pull request with `bot-sessions merge N` in a terminal, after its branch review is done and closed. Hand over the exact command. Ask what it printed. Push only when the maintainer asks.
+- A handed-over command works from any folder and branch.
+    - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.claude\worktrees\x log --oneline {upstreamRemote}/{baseBranch}..feat/csv-export`.
+    - A gh command names the repository with `--repo`, and the PR or issue number when the command acts on one, e.g. `gh pr checks 12 --repo {upstreamRepo} --watch`.
+
+### Drafts and writes
+
+Show a draft in chat before each `gh` write and each `bot-sessions issue create`, and run the command right after the draft, without waiting for a reply.
+
 Send each set of related writes as one command, joined with `&&`.
 
-Before a write that sends text, show its draft in chat. The draft lists these items:
+A draft for a write that sends text lists these items:
 
 - the repository as `owner/repo`
 - the issue or PR number as `#N`
@@ -15,24 +34,10 @@ Before a write that sends text, show its draft in chat. The draft lists these it
 - a PR's base branch
 - the exact body in a fenced code block
 
-For several writes, give each write its own section, and repeat the repository in each one. Run the command without waiting for a reply. Copy the title and body exactly as the command sends them.
+For several writes, give each write its own section, and repeat the repository in each one. Copy the title and body exactly as the command sends them.
+
+A draft for a close names the issue and the reason. A draft for setting a blocker or a parent, moving an issue to the top level, or reopening an issue names both issues.
 
 When the maintainer denies the prompt for `bot-sessions issue create`, ask what to change with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. Then show the whole draft again with their changes.
 
 Run GitHub writes as plain `gh` or `bot-sessions issue create` commands in the Bash or PowerShell tool. Don't write to GitHub from a script. When a command with several writes fails, read each target back with `gh issue view` or `gh pr view`, and report which writes ran and which were skipped.
-
-Every `gh issue` and `gh pr` command names the repository with `--repo {upstreamRepo}`, and every `bot-sessions issue create` command with `--repo {upstreamRepo}`. Every `gh api` path starts with `repos/{upstreamRepo}`. Every `git push` names the remote `{pushRemote}`.
-
-The agent writes issues and pull requests. The maintainer pushes and merges.
-
-- The agent may run read-only commands, such as `gh issue view` and `gh api --method GET`, at any time. A `gh api` call with `-f` or `-F` and without a method is a POST.
-- With approval, the agent may run `gh issue edit`, `gh issue comment`, `gh issue close`, `gh pr create`, `gh pr edit` and `gh pr comment`. In a session that `bot-sessions draft` opened, it may also run `bot-sessions issue create`. `bot-sessions approval` blocks `bot-sessions issue create` in every other session.
-    - Keep the approved body in a file outside the repository.
-    - Show a comment's exact text first. Show a revised comment's diff too.
-    - Before closing an issue, name it and the reason.
-    - After writing, read it back with `gh issue view` or `gh pr view` and report what it shows.
-- Setting a blocker or a parent, moving an issue to the top level, and reopening an issue each need approval, as a close does. Name both issues first.
-- The maintainer runs `bot-sessions submit N` in a terminal. The command pushes issue N's branch to `{pushRemote}`, and opens or updates its pull request from the review session's draft. The maintainer merges the pull request with `bot-sessions merge N` in a terminal, after its branch review is done and closed. Hand over the exact command. Ask what it printed. Push only when the maintainer asks.
-- A handed-over command works from any folder and branch.
-    - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.claude\worktrees\x log --oneline {upstreamRemote}/{baseBranch}..feat/csv-export`.
-    - A gh command names the repository with `--repo`, and the PR or issue number when the command acts on one, e.g. `gh pr checks 12 --repo {upstreamRepo} --watch`.
