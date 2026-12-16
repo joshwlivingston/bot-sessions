@@ -284,12 +284,10 @@ func (e *env) hasBranch(worktree string) (bool, error) {
 	return false, fmt.Errorf("git symbolic-ref HEAD in %s: %v: %s", worktree, err, strings.TrimSpace(string(out)))
 }
 
-// planToReplace returns the recorded plan session that s replaces. A
-// build session replaces the plan session once the plan file exists,
-// because the plan is done.
+// planToReplace returns the recorded plan session that s replaces.
 func (e *env) planToReplace(s opening, records []session.Session) (session.Session, bool) {
 	for _, r := range records {
-		if s.Mode == "build" && r.Issue == s.Issue && r.Mode == "plan" && e.samePath(r.Worktree, s.Worktree) {
+		if r.Issue == s.Issue && e.samePath(r.Worktree, s.Worktree) && s.Step().Replaces(r.Mode) {
 			return r, true
 		}
 	}

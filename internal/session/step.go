@@ -52,6 +52,23 @@ type Step interface {
 	// StartsOver reports whether restart --fresh may open the step. --fresh
 	// deletes the plan files, which every later step reads.
 	StartsOver() bool
+	// Replaces reports whether the step's session takes over a running
+	// session in mode in its worktree, instead of refusing to open there.
+	Replaces(mode string) bool
+	// Issues are the issues whose state decides whether the session's work
+	// is over.
+	Issues() []int
+	// Over reports whether the session's work is over, and why.
+	Over(c EndChecks) (reason string, over bool)
+}
+
+// EndChecks are what a step asks about issues to decide whether its
+// session's work is over.
+type EndChecks interface {
+	// Closed reports whether issue n is closed.
+	Closed(n int) bool
+	// HasSession reports whether issue n has a recorded session.
+	HasSession(n int) bool
 }
 
 // Checks are what a step asks of Git, roborev and gh.
@@ -164,6 +181,14 @@ func (s issueStep) FilesIssues() bool { return false }
 
 func (s issueStep) StartsOver() bool { return false }
 
+func (s issueStep) Replaces(string) bool { return false }
+
+func (s issueStep) Issues() []int { return []int{s.Issue} }
+
+func (s issueStep) Over(c EndChecks) (string, bool) {
+	return "the issue is closed", c.Closed(s.Issue)
+}
+
 // Draft is a session that drafts and files issues from a message. It lacks
 // an issue of its own.
 type Draft struct{ *Session }
@@ -200,6 +225,18 @@ func (d Draft) FilesIssues() bool { return true }
 
 func (d Draft) StartsOver() bool { return false }
 
+func (d Draft) Replaces(string) bool { return false }
+
+// Issues are the issues that the session filed.
+func (d Draft) Issues() []int { return d.FiledIssues() }
+
+// Over reports whether the session filed issues and each one has a
+// recorded session or is closed.
+func (d Draft) Over(c EndChecks) (string, bool) {
+	open := func(n int) bool { return !c.HasSession(n) && !c.Closed(n) }
+	return "draft session; each filed issue has a session or is closed", d.filed && len(d.filedIssues) > 0 && !slices.ContainsFunc(d.filedIssues, open)
+}
+
 // MarkFiled records that the session filed an issue. With here, it records
 // the issue's number n too, which bot-sessions continue reads.
 func (d Draft) MarkFiled(n int, here bool) {
@@ -234,6 +271,10 @@ func (p Plan) Done(c Checks) (bool, error) {
 // Build is a session that builds an issue's plan on a branch.
 type Build struct{ issueStep }
 
+// Replaces reports whether mode is plan. The plan session's work is done
+// once the build session opens.
+func (b Build) Replaces(mode string) bool { return mode == "plan" }
+
 func (b Build) StopHooks(program string) []string {
 	return []string{program + " review-gate"}
 }
@@ -255,6 +296,10 @@ func (b Build) Prepare(c Checks) error {
 // Review is a session that reviews an issue's branch and opens its pull
 // request.
 type Review struct{ issueStep }
+
+// Replaces reports whether mode is build. The build session's work is done
+// once the review session opens.
+func (r Review) Replaces(mode string) bool { return mode == "build" }
 
 func (r Review) StopHooks(program string) []string {
 	return []string{program + " review-gate --branch"}

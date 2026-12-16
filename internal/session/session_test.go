@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -158,6 +159,58 @@ func TestSteps(t *testing.T) {
 		if got := New("/r", 3, mode); !reflect.DeepEqual(got, want) {
 			t.Errorf("New(%s) = %+v, want %+v", mode, got, want)
 		}
+	}
+}
+
+func TestReplaces(t *testing.T) {
+	var got []string
+	for _, mode := range []string{"draft", "plan", "build", "review"} {
+		st, _ := Lookup(mode)
+		for _, prev := range []string{"draft", "plan", "build", "review", "start"} {
+			if st.Replaces(prev) {
+				got = append(got, mode+" replaces "+prev)
+			}
+		}
+	}
+	want := []string{"build replaces plan", "review replaces build"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+type fakeEnds struct{ closed, sessions []int }
+
+func (f fakeEnds) Closed(n int) bool     { return slices.Contains(f.closed, n) }
+func (f fakeEnds) HasSession(n int) bool { return slices.Contains(f.sessions, n) }
+
+func TestOver(t *testing.T) {
+	filed := func(n ...int) *Session {
+		s := New("/r/app", 1, "draft")
+		for _, i := range n {
+			s.Step().(Draft).MarkFiled(i, true)
+		}
+		return s
+	}
+	ends := fakeEnds{closed: []int{7}, sessions: []int{8}}
+	for _, tc := range []struct {
+		name   string
+		s      *Session
+		issues []int
+		reason string
+		over   bool
+	}{
+		{"draft that filed nothing", New("/r/app", 1, "draft"), nil, "draft session; each filed issue has a session or is closed", false},
+		{"draft whose filed issues are closed or have sessions", filed(7, 8), []int{7, 8}, "draft session; each filed issue has a session or is closed", true},
+		{"draft with an open filed issue", filed(7, 9), []int{7, 9}, "draft session; each filed issue has a session or is closed", false},
+		{"build of a closed issue", New("/r/app", 7, "build"), []int{7}, "the issue is closed", true},
+		{"plan of an open issue", New("/r/app", 9, "plan"), []int{9}, "the issue is closed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reason, over := tc.s.Step().Over(ends)
+			if got := tc.s.Step().Issues(); !reflect.DeepEqual(got, tc.issues) || reason != tc.reason || over != tc.over {
+				t.Errorf("Issues() = %v, Over() = %q %v, want %v %q %v", got, reason, over, tc.issues, tc.reason, tc.over)
+			}
+		})
 	}
 }
 

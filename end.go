@@ -122,8 +122,8 @@ func (e *env) endCandidates() ([]candidate, error) {
 	var numbers []int
 	for _, r := range records {
 		numbers = append(numbers, r.Issue)
-		if d, ok := r.Step().(session.Draft); ok {
-			numbers = append(numbers, d.FiledIssues()...)
+		if st := r.Step(); st != nil {
+			numbers = append(numbers, st.Issues()...)
 		}
 	}
 	// A draft session's record has issue 0.
@@ -136,10 +136,7 @@ func (e *env) endCandidates() ([]candidate, error) {
 			return nil, err
 		}
 	}
-	closed := func(n int) bool { return states[n] == "CLOSED" }
-	hasSession := func(n int) bool {
-		return slices.ContainsFunc(records, func(r session.Session) bool { return r.Known() && r.HasIssue() && r.Issue == n })
-	}
+	ends := endChecks{states: states, records: records}
 	var cands []candidate
 	add := func(c candidate) {
 		if !slices.Contains(cands, c) {
@@ -153,18 +150,30 @@ func (e *env) endCandidates() ([]candidate, error) {
 		newer := func(o session.Session) bool {
 			return o.Known() && o.HasIssue() && o.Issue == r.Issue && !e.samePath(o.Worktree, r.Worktree) && o.Started.After(r.Started)
 		}
-		switch d, draft := r.Step().(session.Draft); {
-		case draft:
-			if filed := d.FiledIssues(); d.Filed() && len(filed) > 0 && !slices.ContainsFunc(filed, func(n int) bool { return !hasSession(n) && !closed(n) }) {
-				add(candidate{label: r.Label(), text: "draft session; each filed issue has a session or is closed"})
-			}
-		case closed(r.Issue):
-			add(candidate{issue: r.Issue, text: "the issue is closed"})
+		reason, over := r.Step().Over(ends)
+		switch {
+		case over && !r.HasIssue():
+			add(candidate{label: r.Label(), text: reason})
+		case over:
+			add(candidate{issue: r.Issue, text: reason})
 		case slices.ContainsFunc(records, newer):
 			add(candidate{issue: r.Issue, worktree: r.Worktree, text: fmt.Sprintf("%s session in %s; a later session runs in another worktree", r.Mode, r.Worktree)})
 		}
 	}
 	return cands, nil
+}
+
+// endChecks answers a step's questions about issues from their fetched
+// states and the recorded sessions.
+type endChecks struct {
+	states  map[int]string
+	records []session.Session
+}
+
+func (c endChecks) Closed(n int) bool { return c.states[n] == "CLOSED" }
+
+func (c endChecks) HasSession(n int) bool {
+	return slices.ContainsFunc(c.records, func(r session.Session) bool { return r.Known() && r.HasIssue() && r.Issue == n })
 }
 
 // endRemote is the main worktree and its upstream remote, which the pull

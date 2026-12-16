@@ -198,6 +198,7 @@ func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir stri
 	if err != nil {
 		return false, err
 	}
+	review, _ := session.Lookup("review")
 	for _, r := range records {
 		if !e.samePath(r.Worktree, dir) {
 			continue
@@ -207,7 +208,7 @@ func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir stri
 			if err := e.dropRecord(r.Worktree); err != nil {
 				return false, err
 			}
-		case r.Mode != "build":
+		case !review.Replaces(r.Mode):
 			return false, fmt.Errorf("#%d has a running %s session in %s; end it first", issue, r.Mode, dir)
 		default:
 			if err := e.checkStarted(r); err != nil {
