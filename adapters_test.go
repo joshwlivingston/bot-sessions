@@ -239,6 +239,7 @@ var serialTests = map[string]string{
 	"internal/guard/guard_test.go:TestGuardBodyFileSource":                 "swaps the package's goos and cygpath",
 	"internal/guard/guard_test.go:TestGuardSessionCommandPrompt":           "swaps the package's goos and cygpath",
 	"internal/guard/guard_test.go:TestGuardWithoutCygpath":                 "swaps the package's goos and cygpath",
+	"internal/guard/guard_test.go:TestGuardReviewGatePrompt":               "swaps the package's findJob",
 	"session_test.go:TestSessionReleasesClaimWhenClaudeFailsToStart":       "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestSessionFreshFailureNamesTheRecovery":              "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestDraftSessionKeepsThePromptWhenClaudeFailsToStart": "runs the session wrapper in the test process, which changes its folder",

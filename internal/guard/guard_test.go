@@ -911,7 +911,6 @@ func TestGuardRestartPrompt(t *testing.T) {
 }
 
 func TestGuardReviewGatePrompt(t *testing.T) {
-	t.Parallel()
 	cwd, other := t.TempDir(), t.TempDir()
 	var lookedIn string
 	old := findJob
