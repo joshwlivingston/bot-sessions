@@ -19,7 +19,7 @@ When the maintainer denies the prompt for a write that sends text, ask what to c
 
 Run GitHub writes as plain `gh` or `bot-sessions issue create` commands in the Bash or PowerShell tool, so the prompt can show them. Don't write to GitHub from a script. When a command with several writes fails, read each target back with `gh issue view` or `gh pr view`, and report which writes ran and which were skipped.
 
-Every `gh issue` and `gh pr` command names the repository with `--repo {upstreamRepo}`, and every `bot-sessions issue create` command with `--repo {upstreamRepo}`. Every `gh api` path starts with `repos/{upstreamRepo}`.
+Every `gh issue` and `gh pr` command names the repository with `--repo {upstreamRepo}`, and every `bot-sessions issue create` command with `--repo {upstreamRepo}`. Every `gh api` path starts with `repos/{upstreamRepo}`. Every `git push` names the remote `{pushRemote}`.
 
 The agent writes issues and pull requests. The maintainer pushes and merges.
 
