@@ -304,8 +304,9 @@ func (e *env) pickSelection(s selector, stdout, stderr io.Writer) (selection, in
 	// command acts on the pick.
 	close(picking)
 	<-decided
-	signal.Stop(interrupts)
+	// The console is restored before Ctrl+C ends the process again.
 	cleanup()
+	signal.Stop(interrupts)
 	if err != nil {
 		return fail(err)
 	}
