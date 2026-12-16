@@ -404,6 +404,14 @@ func TestReviewRefuses(t *testing.T) {
 			},
 			want: "bot-sessions review: #14 has a running review session in " + "WT" + "; end it first\n",
 		},
+		{
+			name: "starting build session",
+			prepare: func(t *testing.T, e *env, dir string) {
+				wt := branchWorktree(t, e, dir, 14, "feat/x")
+				addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now()})
+			},
+			want: "bot-sessions review: #14's session in " + "WT" + " is still starting; run the command again after its tab opens\n",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := newStartRepo(t)

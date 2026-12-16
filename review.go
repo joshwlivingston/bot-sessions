@@ -211,6 +211,9 @@ func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir stri
 		case r.Mode != "build":
 			return false, fmt.Errorf("#%d has a running %s session in %s; end it first", issue, r.Mode, dir)
 		default:
+			if err := e.checkStarted(r); err != nil {
+				return false, err
+			}
 			if err := e.checkOutsideSession(r, "review", fmt.Sprintf("reviewing #%d ends the build session there", issue)); err != nil {
 				return false, err
 			}

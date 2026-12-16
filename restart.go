@@ -249,10 +249,8 @@ func (e *env) checkRestartable(root string, r sessionRecord) error {
 	if r.closing() {
 		return fmt.Errorf("another process is closing #%d's session in %s", r.Issue, r.Worktree)
 	}
-	// handOver can't end a wrapper that hasn't recorded its process yet,
-	// and the old session would run next to the new one.
-	if r.WrapperPID == 0 && e.sessionRunning(r) {
-		return fmt.Errorf("#%d's session in %s is still starting; run the command again after its tab opens", r.Issue, r.Worktree)
+	if err := e.checkStarted(r); err != nil {
+		return err
 	}
 	num := strconv.Itoa(r.Issue)
 	advice := fmt.Sprintf("run %s, then %s", e.selfCommand("end", num), e.selfCommand("start", num))
