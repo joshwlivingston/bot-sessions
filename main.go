@@ -413,11 +413,18 @@ func shellQuote(s string) string {
 }
 
 // quoteWords joins words into a command line, with each word quoted as
-// shellQuote quotes it.
+// shellQuote quotes it. A word with a double quote and without a single
+// quote goes in single quotes instead, such as a --claude-args value that
+// quotes a phrase. Single quotes keep a double quote as written in
+// PowerShell and POSIX shells.
 func quoteWords(words []string) string {
 	quoted := make([]string, len(words))
 	for i, w := range words {
-		quoted[i] = shellQuote(w)
+		if strings.Contains(w, `"`) && !strings.Contains(w, "'") {
+			quoted[i] = "'" + w + "'"
+		} else {
+			quoted[i] = shellQuote(w)
+		}
 	}
 	return strings.Join(quoted, " ")
 }

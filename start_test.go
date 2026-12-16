@@ -539,6 +539,10 @@ func TestStartDryRunPrintsClaudeArgs(t *testing.T) {
 	if want := `bot-sessions review 12 --claude-args "--model opus"` + "\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
+	code, stdout, stderr = runStartCode(e, "--dry-run", "--claude-args", `--append-system-prompt "be brief"`, "12")
+	if want := `bot-sessions review 12 --claude-args '--append-system-prompt "be brief"'` + "\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
 }
 
 func TestStartContinuesAfterFailedCommand(t *testing.T) {
