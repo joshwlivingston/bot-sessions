@@ -19,7 +19,7 @@ When the maintainer denies the prompt for a write that sends text, ask what to c
 
 Run GitHub writes as plain `gh` or `bot-sessions issue create` commands in the Bash or PowerShell tool, so the prompt can show them. Don't write to GitHub from a script. When a command with several writes fails, read each target back with `gh issue view` or `gh pr view`, and report which writes ran and which were skipped.
 
-Every `gh issue` and `gh pr` command names the repository with `--repo {upstreamRepo}`, and every `bot-sessions issue create` command with `--repo {upstreamRepo}`. Every `gh api` path starts with `repos/{upstreamRepo}`. Every `git push` names the remote `{pushRemote}`.
+Every `gh issue` and `gh pr` command names the repository with `--repo {upstreamRepo}`, and every `bot-sessions issue create` command with `--repo {upstreamRepo}`. Every `gh api` path starts with `repos/{upstreamRepo}`.
 
 The agent writes issues and pull requests. The maintainer pushes and merges.
 
@@ -31,7 +31,7 @@ The agent writes issues and pull requests. The maintainer pushes and merges.
     - After writing, read it back with `gh issue view` or `gh pr view` and report what it shows.
     - If the token can't write, hand over the exact command.
 - Setting a blocker or a parent, moving an issue to the top level, and reopening an issue each need approval, as a close does. Name both issues first.
-- The maintainer runs `git push` and `gh pr merge`. Hand over the exact command. Ask what it printed. Push only when the maintainer asks.
+- The maintainer runs `bot-sessions submit N` in a terminal. The command pushes issue N's branch to `{pushRemote}`, and opens or updates its pull request from the review session's draft. The maintainer also runs `gh pr merge`. Hand over the exact command. Ask what it printed. Push only when the maintainer asks.
 - A handed-over command works from any folder and branch.
-    - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.claude\worktrees\x push -u {pushRemote} feat/csv-export`.
+    - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.claude\worktrees\x log --oneline {upstreamRemote}/{baseBranch}..feat/csv-export`.
     - A gh command names the repository with `--repo`, and the PR or issue number when the command acts on one, e.g. `gh pr merge 12 --repo {upstreamRepo} --squash`.
