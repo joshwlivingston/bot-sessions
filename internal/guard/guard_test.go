@@ -695,6 +695,10 @@ func TestGuardBodyFileSource(t *testing.T) {
 		{"Move-Item", "PowerShell", "Move-Item -Path x.md -Destination body.md; gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"Set-Content after cp", "PowerShell", "cp x.md body.md; Set-Content body.md -Value 'lit'; gh issue create -t T -F body.md", "Body (from body.md):\nlit"},
 		{"cp that reads the body", "Bash", "cp body.md /tmp/x && gh issue create -t T -F body.md", "Body (from body.md):\nold body"},
+		{"sed -i", "Bash", "sed -i 's/a/b/' body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"sed -i with a suffix and -e", "Bash", "sed -i.bak -e s/a/b/ body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"sed -ni", "Bash", "sed -ni p body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"sed that reads the body", "Bash", "sed 's/a/b/' body.md > /tmp/y && gh issue create -t T -F body.md", "Body (from body.md):\nold body"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Some bodies stay unread, and the chat can't show them.

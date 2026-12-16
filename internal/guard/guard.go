@@ -628,7 +628,8 @@ func (g *lineGuard) changeDir(c shellCommand) bool {
 
 // recordWrites notes the files that c writes with > or >>, tee, or
 // PowerShell's Set-Content, Out-File, Add-Content and Tee-Object. It marks
-// the files that cp, mv, install, ln, Copy-Item and Move-Item change.
+// the files that cp, mv, install, ln, Copy-Item, Move-Item and sed -i
+// change.
 func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 	if len(c.words) == 0 {
 		return
@@ -683,6 +684,10 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 		}
 	case "copy", "cpi", "copy-item", "move", "mi", "move-item":
 		g.psCopy(name, args, dir)
+	case "sed":
+		for _, p := range sedInPlace(args) {
+			g.markChanged(dir, p)
+		}
 	case "set-content", "out-file", "add-content", "tee-object":
 		named, pos := psParams(args, "-nonewline", "-force", "-append", "-noclobber", "-passthru", "-whatif", "-confirm")
 		_, appending := named["-append"]
@@ -764,6 +769,57 @@ func copyArgs(args []string, values string) (pos []string, target string) {
 		}
 	}
 	return pos, target
+}
+
+// sedInPlace returns the files that sed edits in place, or none when sed
+// only reads them. Without -e or -f, the first positional is the script.
+func sedInPlace(args []string) []string {
+	var pos []string
+	inPlace, hasScript := false, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			pos = append(pos, args[i+1:]...)
+			i = len(args)
+		case strings.HasPrefix(a, "--"):
+			name, _, hasValue := strings.Cut(a, "=")
+			switch name {
+			case "--in-place":
+				inPlace = true
+			case "--expression", "--file", "--line-length":
+				hasScript = hasScript || name != "--line-length"
+				if !hasValue {
+					i++
+				}
+			}
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			for j := 1; j < len(a); j++ {
+				c := a[j]
+				if c == 'i' {
+					// The rest of the group is the backup suffix.
+					inPlace = true
+					break
+				}
+				if c == 'e' || c == 'f' || c == 'l' {
+					hasScript = hasScript || c != 'l'
+					if j == len(a)-1 {
+						i++
+					}
+					break
+				}
+			}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if !inPlace {
+		return nil
+	}
+	if !hasScript && len(pos) > 0 {
+		pos = pos[1:]
+	}
+	return pos
 }
 
 // psCopy marks the files that PowerShell's Copy-Item or Move-Item, or one
