@@ -468,6 +468,10 @@ type lineGuard struct {
 	// written maps each file that an earlier command in the line writes to
 	// its text.
 	written map[string]writtenFile
+	// changed holds each path that an earlier command in the line changes
+	// without a text that guard can read, such as a copy's target. A path
+	// covers the files under it, because a target may be a folder.
+	changed []string
 }
 
 type writtenFile struct {
@@ -551,7 +555,7 @@ func shellOperands(args []string) (script string, readsStdin bool) {
 // the line writes. Other script files stay unread.
 func (g *lineGuard) writtenScript(dir, file string) (string, bool, error) {
 	path, ok := resolvePath(dir, file, !g.ps)
-	f, found := g.written[path]
+	f, found := g.writtenAt(path)
 	switch {
 	case !ok || !found:
 		return "", false, nil
@@ -623,7 +627,9 @@ func (g *lineGuard) changeDir(c shellCommand) bool {
 }
 
 // recordWrites notes the files that c writes with > or >>, tee, or
-// PowerShell's Set-Content, Out-File, Add-Content and Tee-Object.
+// PowerShell's Set-Content, Out-File, Add-Content and Tee-Object. It marks
+// the files that cp, mv, install, ln, Copy-Item, Move-Item, sed -i and git
+// checkout, restore and switch change.
 func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 	if len(c.words) == 0 {
 		return
@@ -650,6 +656,37 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 		}
 		for _, p := range positionals(args, "-a", "--append", "-i", "-p") {
 			g.record(dir, p, w)
+		}
+	case "cp", "install", "ln", "mv":
+		if g.ps {
+			g.psCopy(name, args, dir)
+			break
+		}
+		values := "tS"
+		if name == "install" {
+			values += "mog"
+		}
+		pos, target := copyArgs(args, values)
+		switch {
+		case name == "mv":
+			// The sources disappear, so they change too.
+			for _, p := range pos {
+				g.markChanged(dir, p)
+			}
+		case target == "" && len(pos) == 1:
+			// ln with one target links it into the folder it runs in.
+			target = "."
+		case target == "" && len(pos) > 1:
+			target = pos[len(pos)-1]
+		}
+		if target != "" {
+			g.markChanged(dir, target)
+		}
+	case "copy", "cpi", "copy-item", "move", "mi", "move-item":
+		g.psCopy(name, args, dir)
+	case "sed":
+		for _, p := range sedInPlace(args) {
+			g.markChanged(dir, p)
 		}
 	case "set-content", "out-file", "add-content", "tee-object":
 		named, pos := psParams(args, "-nonewline", "-force", "-append", "-noclobber", "-passthru", "-whatif", "-confirm")
@@ -686,6 +723,171 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 			}
 		}
 	}
+	g.gitChanges(c, dir)
+}
+
+// copyArgs reads the arguments of cp, mv, install or ln: the positionals,
+// and the folder that -t or --target-directory names. Each short flag in
+// values takes a value, and every other short flag is a switch.
+func copyArgs(args []string, values string) (pos []string, target string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		next := func() string {
+			if i+1 < len(args) {
+				i++
+				return args[i]
+			}
+			return ""
+		}
+		switch {
+		case a == "--":
+			return append(pos, args[i+1:]...), target
+		case strings.HasPrefix(a, "--"):
+			name, value, hasValue := strings.Cut(a, "=")
+			takesValue := slices.Contains([]string{"--target-directory", "--suffix", "--mode", "--owner", "--group"}, name)
+			if takesValue && !hasValue {
+				value = next()
+			}
+			if name == "--target-directory" {
+				target = value
+			}
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			for j := 1; j < len(a); j++ {
+				if !strings.ContainsRune(values, rune(a[j])) {
+					continue
+				}
+				value := a[j+1:]
+				if value == "" {
+					value = next()
+				}
+				if a[j] == 't' {
+					target = value
+				}
+				break
+			}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	return pos, target
+}
+
+// sedInPlace returns the files that sed edits in place, or none when sed
+// only reads them. Without -e or -f, the first positional is the script.
+func sedInPlace(args []string) []string {
+	var pos []string
+	inPlace, hasScript := false, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			pos = append(pos, args[i+1:]...)
+			i = len(args)
+		case strings.HasPrefix(a, "--"):
+			name, _, hasValue := strings.Cut(a, "=")
+			switch name {
+			case "--in-place":
+				inPlace = true
+			case "--expression", "--file", "--line-length":
+				hasScript = hasScript || name != "--line-length"
+				if !hasValue {
+					i++
+				}
+			}
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			for j := 1; j < len(a); j++ {
+				c := a[j]
+				if c == 'i' {
+					// The rest of the group is the backup suffix.
+					inPlace = true
+					break
+				}
+				if c == 'e' || c == 'f' || c == 'l' {
+					hasScript = hasScript || c != 'l'
+					if j == len(a)-1 {
+						i++
+					}
+					break
+				}
+			}
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if !inPlace {
+		return nil
+	}
+	if !hasScript && len(pos) > 0 {
+		pos = pos[1:]
+	}
+	return pos
+}
+
+// psCopy marks the files that PowerShell's Copy-Item or Move-Item, or one
+// of their aliases, changes. A move's source disappears, so it changes too.
+func (g *lineGuard) psCopy(name string, args []string, dir string) {
+	named, pos := psParams(args, "-recurse", "-force", "-container", "-passthru", "-whatif", "-confirm")
+	var source, dest string
+	if len(pos) > 0 {
+		source = pos[0]
+	}
+	if len(pos) > 1 {
+		dest = pos[1]
+	}
+	for _, k := range []string{"-path", "-literalpath"} {
+		if v, ok := named[k]; ok {
+			source = v.value
+		}
+	}
+	if v, ok := named["-destination"]; ok {
+		dest = v.value
+	}
+	if dest == "" {
+		// Without a destination, the item lands in the folder the command
+		// runs in.
+		dest = "."
+	}
+	g.markChanged(dir, dest)
+	if move := slices.Contains([]string{"mv", "move", "mi", "move-item"}, name); move && source != "" {
+		g.markChanged(dir, source)
+	}
+}
+
+// markChanged notes that an earlier command in the line changes path, or
+// the files under it, with a text that guard can't read. A later write to
+// one of those files sets its text again.
+func (g *lineGuard) markChanged(dir, path string) {
+	p, ok := resolvePath(dir, path, !g.ps)
+	if !ok {
+		return
+	}
+	g.changed = append(g.changed, p)
+	for w := range g.written {
+		if covers(p, w) {
+			delete(g.written, w)
+		}
+	}
+}
+
+// writtenAt is the file at path as an earlier command in the line leaves
+// it. A file under a changed path has an unknown text. found is false when
+// the line leaves the file as it is on disk.
+func (g *lineGuard) writtenAt(path string) (w writtenFile, found bool) {
+	if w, ok := g.written[path]; ok {
+		return w, true
+	}
+	for _, c := range g.changed {
+		if covers(c, path) {
+			return writtenFile{}, true
+		}
+	}
+	return writtenFile{}, false
+}
+
+// covers reports whether path is root or a file under it.
+func covers(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (g *lineGuard) record(dir, path string, w writtenFile) {
@@ -762,7 +964,7 @@ type psParam struct {
 	word  int
 }
 
-var knownParams = []string{"-path", "-filepath", "-literalpath", "-value", "-encoding", "-inputobject", "-width"}
+var knownParams = []string{"-path", "-filepath", "-literalpath", "-value", "-encoding", "-inputobject", "-width", "-destination"}
 
 // expandParam returns the one name in names that name shortens, or name.
 func expandParam(name string, names []string) string {
@@ -2184,7 +2386,7 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 // text that command writes. A written file with the draft's name, under
 // another form of its path, leaves the text unknown.
 func (g *lineGuard) draftFile(path string) (text, problem string) {
-	if w, ok := g.written[path]; ok {
+	if w, ok := g.writtenAt(path); ok {
 		if w.known {
 			return w.text, ""
 		}
@@ -2193,6 +2395,11 @@ func (g *lineGuard) draftFile(path string) (text, problem string) {
 	for written := range g.written {
 		if strings.EqualFold(filepath.Base(written), filepath.Base(path)) {
 			return "", "an earlier command in the line writes " + written + ", which may be the draft"
+		}
+	}
+	for _, changed := range g.changed {
+		if strings.EqualFold(filepath.Base(changed), filepath.Base(path)) || covers(strings.ToLower(changed), strings.ToLower(path)) {
+			return "", "an earlier command in the line changes " + changed + ", which may hold the draft"
 		}
 	}
 	data, err := os.ReadFile(path)
@@ -2425,7 +2632,7 @@ func (g *lineGuard) fileBody(c shellCommand, file, dir string) (text string, kno
 	if !ok {
 		return fmt.Sprintf("(guard can't find %s, because cygpath couldn't convert the path)", file), false
 	}
-	if w, ok := g.written[path]; ok {
+	if w, ok := g.writtenAt(path); ok {
 		if w.known {
 			return w.text, true
 		}
@@ -2441,9 +2648,9 @@ func (g *lineGuard) fileBody(c shellCommand, file, dir string) (text string, kno
 	return string(data), true
 }
 
-// gitPushArgs finds git push in words and returns the folder git runs in
-// and the arguments after push.
-func gitPushArgs(words []string, dir string, posix bool) (string, []string, bool) {
+// gitArgs finds git in words and returns the folder git runs in, which -C
+// sets, the subcommand and the arguments after it.
+func gitArgs(words []string, dir string, posix bool) (gitDir, sub string, args []string, ok bool) {
 	for i, w := range words {
 		if !isProgram(w, "git") {
 			continue
@@ -2458,12 +2665,81 @@ func gitPushArgs(words []string, dir string, posix bool) (string, []string, bool
 			}
 			args = args[1:]
 		}
-		if len(args) > 0 && args[0] == "push" {
-			return dir, args[1:], true
+		if len(args) == 0 {
+			return "", "", nil, false
 		}
+		return dir, args[0], args[1:], true
+	}
+	return "", "", nil, false
+}
+
+// gitPushArgs finds git push in words and returns the folder git runs in
+// and the arguments after push.
+func gitPushArgs(words []string, dir string, posix bool) (string, []string, bool) {
+	gitDir, sub, args, ok := gitArgs(words, dir, posix)
+	if !ok || sub != "push" {
 		return "", nil, false
 	}
-	return "", nil, false
+	return gitDir, args, true
+}
+
+// gitPaths returns the paths, relative to git's folder, that git checkout,
+// restore or switch may change. whole is set when guard can't tell which
+// files change, such as when git checkout may name a branch or a path.
+func gitPaths(sub string, args []string) (paths []string, whole bool) {
+	switch sub {
+	case "switch":
+		return nil, true
+	case "checkout":
+		// Before --, git checkout may name a commit or a path.
+		i := slices.Index(args, "--")
+		if i < 0 {
+			return nil, true
+		}
+		return args[i+1:], false
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			return append(paths, args[i+1:]...), false
+		case strings.HasPrefix(a, "--pathspec-from-file"):
+			return nil, true
+		case a == "-s" || a == "--source":
+			i++
+		case strings.HasPrefix(a, "-"):
+		default:
+			paths = append(paths, a)
+		}
+	}
+	return paths, false
+}
+
+// gitChanges marks the files that git checkout, restore or switch changes.
+// A change that guard can't narrow covers the worktree. --show-cdup names
+// the worktree relative to git's folder, so the mark keeps the form of the
+// line's paths, where --show-toplevel may give a long or resolved form.
+func (g *lineGuard) gitChanges(c shellCommand, dir string) {
+	gitDir, sub, args, ok := gitArgs(c.words, dir, !g.ps)
+	if !ok || (sub != "checkout" && sub != "restore" && sub != "switch") {
+		return
+	}
+	paths, whole := gitPaths(sub, args)
+	// Git expands globs and pathspec magic, such as :/, which guard can't
+	// resolve to files.
+	whole = whole || slices.ContainsFunc(paths, func(p string) bool {
+		return strings.ContainsAny(p, "*?[") || strings.HasPrefix(p, ":")
+	})
+	if !whole {
+		for _, p := range paths {
+			g.markChanged(gitDir, p)
+		}
+		return
+	}
+	g.markChanged(gitDir, ".")
+	if up, err := (git.Git{}).Output(gitDir, "rev-parse", "--show-cdup"); err == nil && up != "" {
+		g.markChanged(gitDir, filepath.FromSlash(up))
+	}
 }
 
 // pushPrompt describes a git push: the remote and its repository, the
