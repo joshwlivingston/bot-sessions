@@ -19,8 +19,8 @@ flowchart TD
     review
     end
     end
-    issue(["Issue N"]) == "plan N" ==> plan
     draft["Draft"] == "issue create" ==> issue
+    issue(["Issue N"]) == "plan N" ==> plan
     plan["Plan"] == "build N" ==> build
     build["Build"] == "submit N" ==> pr
     pr([PR]) == "review N" ==> review
