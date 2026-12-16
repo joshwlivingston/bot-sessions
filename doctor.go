@@ -17,12 +17,24 @@ import (
 )
 
 func newDoctorCmd(e *env) *cobra.Command {
+	const summary = "check the tools that bot-sessions needs, and how to fix them"
 	return &cobra.Command{
 		Use:   "doctor",
-		Short: "check the tools that bot-sessions needs, and how to fix them",
+		Short: summary,
+		Long:  summary + "\n\n" + tokenHelp,
 		RunE:  runE(e.runDoctor),
 	}
 }
+
+// tokenHelp describes the recommended GitHub tokens for bot-sessions and
+// its sessions.
+const tokenHelp = `Recommended GitHub tokens:
+
+A session runs gh and git with the token in GH_TOKEN, from the environment that starts bot-sessions. Give the session a read-only token, and GitHub refuses each write that the session tries. Run gh auth setup-git, and the session's git uses the same token. Remotes use HTTPS, because git over SSH signs in with an SSH key instead of a token.
+
+bot-sessions runs its own gh and git commands with the token in ` + gh.TokenEnv + ` when it is set, and with the gh login otherwise. Give that token read and write access to contents, issues and pull requests on the upstream repository and on the repository that bot-sessions pushes branches to. A session's own commands keep the session's token.
+
+An agent that runs as the same OS user as bot-sessions can read ` + gh.TokenEnv + `. The machine's security configuration, such as a separate OS user for the agent, keeps the token from such an agent.`
 
 func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
