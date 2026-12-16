@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"time"
 
@@ -499,7 +498,7 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		cmd.InitDefaultHelpFlag()
 		if err := singledash.Check(cmd.Flags(), rest); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
-			return usageExit(cmd)
+			return 2
 		}
 	}
 	// Cobra reads os.Args when the arguments are nil.
@@ -513,17 +512,8 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		return exit.code
 	default:
 		fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
-		return usageExit(cmd)
+		return 2
 	}
-}
-
-// usageExit is cmd's exit code for a usage error: 2, or the code in its
-// usageExitAnnotation.
-func usageExit(cmd *cobra.Command) int {
-	if n, err := strconv.Atoi(cmd.Annotations[usageExitAnnotation]); err == nil {
-		return n
-	}
-	return 2
 }
 
 // exitCodeError carries a command's nonzero exit code. The command has

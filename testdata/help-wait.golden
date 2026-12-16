@@ -1,6 +1,8 @@
 wait until a session is ready for the next step
 
-Name each session by its issue number N, or a draft session by its label, such as draft-1. A range FIRST:LAST, such as 395:400, names every recorded session whose issue number is from FIRST to LAST. Without arguments, wait watches every recorded session. wait returns as soon as one session is ready, or with --all when every one is. Each ready session prints one line, such as "#75 plan session is ready".
+Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. A pull request number names the sessions of the issues in this repository that the pull request closes. N may also be a draft session's label, such as draft-1. A range names the recorded sessions in it, and the sessions of the pull requests in it. --all names every recorded session, draft sessions included.
+
+wait returns when every named session is ready, or with --any as soon as one is. Each ready session prints one line, such as "#75 plan session is ready".
 
 A session is ready when it has finished its step's work and ended its turn without a question:
 
@@ -11,14 +13,17 @@ A session is ready when it has finished its step's work and ended its turn witho
 
 A session stays ready until it gets another message. wait sends no notifications.
 
-wait exits 0 when the sessions are ready. It exits 1 on a usage error, a named session that isn't running, a timeout, Ctrl+C, or a session that ended before it became ready.
+wait exits 0 when the sessions are ready. It exits 2 on a usage error. It exits 1 on a named session that isn't running, a timeout, Ctrl+C, a session that ended before it became ready, or a declined range.
 
 Usage:
-  bot-sessions wait [--all] [--timeout DURATION] [N|draft-K]...
+  bot-sessions wait [--any] [--timeout DURATION] (--all | N...)
 
 Flags:
-  -a, --all                wait until every named session is ready
+  -a, --all                wait on every recorded session
+      --any                return as soon as one named session is ready
   -h, --help               help for wait
+      --issues-only        leave pull requests out of the numbers and ranges
+      --prs-only           leave issues out of the numbers and ranges
       --timeout DURATION   give up after DURATION, such as 30m; without it, wait has no limit
 
 Global Flags:
