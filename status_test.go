@@ -317,6 +317,31 @@ func TestStatusMarksQueuedIssues(t *testing.T) {
 	}
 }
 
+func TestStatusMarksQueuedParent(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{
+		issue(1, subIssues(ref(2, "OPEN"))),
+		issue(2, parentOf(1)),
+		issue(3, subIssues(ref(4, "OPEN"))),
+		issue(4, parentOf(3)),
+	}, nil)
+	setQueue(t, e, 1)
+	out := runStatusOK(t, e)
+	if got, want := statusLine(t, out, 1), "#1 queued Issue 1"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
+	}
+	if got, want := statusLine(t, out, 3), "#3 Issue 3"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
+	}
+	md := runStatusOK(t, e, "--md")
+	for _, want := range []string{"- #1 Issue 1 (queued)\n", "- #3 Issue 3\n"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown = %q, want it to hold %q", md, want)
+		}
+	}
+}
+
 func TestStatusStalePlan(t *testing.T) {
 	t.Parallel()
 	saved := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)

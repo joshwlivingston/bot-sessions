@@ -1028,7 +1028,11 @@ func arrange(rows []*item, byNum map[int]*item) []entry {
 
 func (e entry) note() string {
 	note := e.stateNote()
-	if e.queued && note != "" {
+	switch {
+	case !e.queued:
+	case note == "":
+		note = "queued"
+	default:
 		note += ", queued"
 	}
 	return note
@@ -1273,6 +1277,9 @@ func writeMarkdown(w io.Writer, items []*item, f statusFilter) {
 				title += " `" + l + "`"
 			}
 			if e.heading {
+				if note := e.note(); note != "" {
+					title += " (" + note + ")"
+				}
 				fmt.Fprintf(w, "- #%d %s\n", e.Number, title)
 				continue
 			}
