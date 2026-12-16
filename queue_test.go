@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -162,7 +163,7 @@ func TestQueueWritesNothingWithoutIssues(t *testing.T) {
 func TestQueueList(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
-	notRunning := "the poller is not running; its log is " + logPath(t, e) + "\n"
+	notRunning := "the poller is not running; it checks GitHub every 5m0s when it runs; its log is " + logPath(t, e) + "\n"
 	code, stdout, stderr := runQueueCode(e)
 	if want := "the queue is empty\n" + notRunning; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
@@ -176,8 +177,69 @@ func TestQueueList(t *testing.T) {
 	pid, _ := startHelper(t, "sleep")
 	setPoller(t, e, &pollerState{PID: pid, Started: time.Now(), Checked: time.Now()})
 	_, stdout, _ = runQueueCode(e)
-	if want := fmt.Sprintf("the poller runs as process %d; its log is %s\n", pid, logPath(t, e)); !strings.HasSuffix(stdout, want) {
+	if want := fmt.Sprintf("the poller runs as process %d and checks GitHub every 5m0s; its log is %s\n", pid, logPath(t, e)); !strings.HasSuffix(stdout, want) {
 		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
+	}
+	if code := e.saveInterval(2*time.Minute, io.Discard, io.Discard); code != 0 {
+		t.Fatalf("saveInterval: exit code = %d", code)
+	}
+	_, stdout, _ = runQueueCode(e)
+	if want := fmt.Sprintf("the poller runs as process %d and checks GitHub every 2m0s; its log is %s\n", pid, logPath(t, e)); !strings.HasSuffix(stdout, want) {
+		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
+	}
+}
+
+func TestQueueIntervalWithoutIssues(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	starts := fakePoller(e)
+	setQueue(t, e, 40)
+	checked := time.Now().Add(-time.Minute).Truncate(time.Second)
+	setPoller(t, e, &pollerState{PID: 99, Started: checked, Checked: checked})
+	for _, tt := range []struct{ arg, want string }{{"2m", "2m0s"}, {"30s", "30s"}} {
+		code, stdout, stderr := runQueueCode(e, "--interval", tt.arg)
+		if want := "the poller checks GitHub every " + tt.want + "\n"; code != 0 || stdout != want || stderr != "" {
+			t.Errorf("--interval %s: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", tt.arg, code, stdout, stderr, want)
+		}
+		q := loadQueue(t, e)
+		if q.Interval != tt.want || !slices.Equal(q.Issues, []int{40}) || q.Poller == nil || q.Poller.PID != 99 || !q.Poller.Checked.Equal(checked) {
+			t.Errorf("--interval %s: queue = %+v, want interval %s, issue 40 and process 99 checked at %v", tt.arg, q, tt.want, checked)
+		}
+	}
+	if *starts != 0 {
+		t.Errorf("poller starts = %d, want 0", *starts)
+	}
+}
+
+func TestQueueSavesIntervalBeforeStartingPoller(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"40", "--interval", "2m"}, {"--all", "--yes", "--interval", "2m"}} {
+		e := newQueueEnv(t)
+		var saved []string
+		e.startPoller = func(e *env, _ string) (int, time.Time, error) {
+			// startPoller runs under the records' lock, so it reads the file
+			// directly.
+			dir, err := e.sessionsDir(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q, err := readQueue(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved = append(saved, q.Interval)
+			return 4321, time.Now(), nil
+		}
+		code, stdout, stderr := runQueueCode(e, args...)
+		if code != 0 || stderr != "" {
+			t.Fatalf("%q: exit code = %d, stderr:\n%s", args, code, stderr)
+		}
+		if want := []string{"2m0s"}; !slices.Equal(saved, want) {
+			t.Errorf("%q: interval when the poller started = %q, want %q", args, saved, want)
+		}
+		if !strings.Contains(stdout, "the poller checks GitHub every 2m0s\n") {
+			t.Errorf("%q: stdout = %q, want the saved interval", args, stdout)
+		}
 	}
 }
 
@@ -256,6 +318,12 @@ func TestQueueRejectsArguments(t *testing.T) {
 		{[]string{"--refresh", "--all"}, "--refresh can't be used with other flags or numbers"},
 		{[]string{"--refresh", "--remove", "--all"}, "--refresh can't be used with other flags or numbers"},
 		{[]string{"--refresh", "--stop"}, "--refresh can't be used with other flags or numbers"},
+		{[]string{"--interval", "0"}, "--interval must be more than 0, got 0s"},
+		{[]string{"--interval", "-1m"}, "--interval must be more than 0, got -1m0s"},
+		{[]string{"--interval", "1m", "--stop"}, "--stop can't be used with other flags or numbers"},
+		{[]string{"--interval", "1m", "--remove", "3"}, "--interval can't be used with --remove"},
+		{[]string{"--interval", "1m", "--poll"}, "--poll can't be used with other flags or numbers"},
+		{[]string{"--interval", "1m", "--refresh"}, "--refresh can't be used with other flags or numbers"},
 	}
 	for _, tt := range tests {
 		e := testEnv(t, newStartRepo(t))
@@ -266,6 +334,10 @@ func TestQueueRejectsArguments(t *testing.T) {
 		}
 	}
 	e := testEnv(t, newStartRepo(t))
+	want := `bot-sessions queue: invalid argument "x" for "--interval" flag: time: invalid duration "x"`
+	if code, stdout, stderr := runQueueCode(e, "--interval", "x"); code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
+		t.Errorf("--interval x: exit code = %d, stdout = %q, stderr = %q, want 2, none and %q", code, stdout, stderr, want)
+	}
 	if code, stdout, stderr := runQueueCode(e); code != 0 || !strings.HasPrefix(stdout, "the queue is empty\n") || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and an empty queue", code, stdout, stderr)
 	}
