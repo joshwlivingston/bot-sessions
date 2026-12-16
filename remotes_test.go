@@ -15,9 +15,7 @@ func TestRemoteGitHubRepo(t *testing.T) {
 		}
 		return alias
 	}
-	dir := t.TempDir()
-	e := testEnv(t, dir)
-	mustGit(t, dir, "init", "-q")
+	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct{ url, host, nwo string }{
 		{"git@github.com:o/n.git", "github.com", "o/n"},
 		{"ssh://git@ghe.example.com:2222/o/n", "ghe.example.com", "o/n"},
@@ -26,36 +24,32 @@ func TestRemoteGitHubRepo(t *testing.T) {
 		{"ssh://git@ssh.github.com:443/o/n.git", "github.com", "o/n"},
 		{"https://web.example.com/o/n", "web.example.com", "o/n"},
 	} {
-		mustGit(t, dir, "remote", "add", "r", tc.url)
-		host, nwo, err := e.remoteGitHubRepo(dir, "r")
+		stubRemotes(e, map[string]string{"r": tc.url})
+		host, nwo, err := e.remoteGitHubRepo(e.dir, "r")
 		if err != nil || host != tc.host || nwo != tc.nwo {
 			t.Errorf("%s: got %q, %q, %v, want %q, %q", tc.url, host, nwo, err, tc.host, tc.nwo)
 		}
-		mustGit(t, dir, "remote", "remove", "r")
 	}
 }
 
 func TestRemoteGitHubRepoRejectsLocalPath(t *testing.T) {
-	dir := t.TempDir()
-	e := testEnv(t, dir)
-	mustGit(t, dir, "init", "-q")
-	mustGit(t, dir, "remote", "add", "r", "C:/repos/o/n.git")
-	_, _, err := e.remoteGitHubRepo(dir, "r")
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	stubRemotes(e, map[string]string{"r": "C:/repos/o/n.git"})
+	_, _, err := e.remoteGitHubRepo(e.dir, "r")
 	if want := `the r remote's URL "C:/repos/o/n.git" names no GitHub repository`; err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
 	}
 }
 
 func TestGhRepo(t *testing.T) {
-	dir := t.TempDir()
-	e := testEnv(t, dir)
-	mustGit(t, dir, "init", "-q")
-	mustGit(t, dir, "remote", "add", "origin", "git@github.com:me/n.git")
-	mustGit(t, dir, "remote", "add", "upstream", "https://ghe.example.com/o/n.git")
-	if host, repo, err := ghRepo(e, dir, "upstream"); err != nil || host != "ghe.example.com" || repo != "ghe.example.com/o/n" {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	stubRemotes(e, map[string]string{"origin": "git@github.com:me/n.git", "upstream": "https://ghe.example.com/o/n.git"})
+	if host, repo, err := ghRepo(e, e.dir, "upstream"); err != nil || host != "ghe.example.com" || repo != "ghe.example.com/o/n" {
 		t.Errorf("ghRepo(upstream) = %q, %q, %v, want ghe.example.com, ghe.example.com/o/n", host, repo, err)
 	}
-	_, _, err := ghRepo(e, dir, "fork")
+	_, _, err := ghRepo(e, e.dir, "fork")
 	if want := "git remote get-url fork failed; add the remote or fix its name"; err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
 	}

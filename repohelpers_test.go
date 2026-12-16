@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -111,6 +112,20 @@ func copyOriginFixture(t *testing.T, f originFixture, repo string) string {
 func testEnv(t *testing.T, dir string) *env {
 	t.Helper()
 	return &env{dir: dir, callerDir: dir, stdin: strings.NewReader("")}
+}
+
+// stubRemotes makes e's git answer git remote get-url from urls, which
+// maps each remote to its URL. A remote that urls lacks, and every other git
+// command, fails.
+func stubRemotes(e *env, urls map[string]string) {
+	e.git.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+		if len(args) == 3 && args[0] == "remote" && args[1] == "get-url" {
+			if url, ok := urls[args[2]]; ok {
+				return helperCommand("stdout", url)
+			}
+		}
+		return helperCommand("stderr", "unexpected git "+strings.Join(args, " "))
+	}
 }
 
 // moveTo makes e run in dir, as if bot-sessions started there.
