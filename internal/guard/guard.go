@@ -2127,10 +2127,10 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 	return p.String()
 }
 
-// sessionCommands are the bot-sessions commands that merge a pull request,
-// approve a plan, or open or close a session. A session that runs one acts
-// for the maintainer, so guard asks first.
-var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "start"}
+// sessionCommands are the bot-sessions commands that push a branch, open,
+// edit or merge a pull request, approve a plan, or open or close a session.
+// A session that runs one acts for the maintainer, so guard asks first.
+var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "start", "submit"}
 
 // handOffCommands are the sessionCommands that a ready session hands its
 // tab to. bot-sessions records the command, and the session's tab runs it
