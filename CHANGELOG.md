@@ -1,5 +1,42 @@
 # Changelog
 
+## v0.5.0-alpha
+
+### Breaking changes
+
+- Every command that takes issue numbers accepts issue and pull request numbers, ranges and `--all`, and shows a checkbox picker when it gets none. `status --around` uses `-A`, because `-a` means `--all`. Replace `status -a` with `status -A` in your commands and scripts ([#409](https://github.com/joshwlivingston/bot-sessions/issues/409)).
+- `bot-sessions continue N` runs issue N's next workflow step, and `bot-sessions start` is gone. Replace `bot-sessions start` with `bot-sessions continue` in your commands and scripts ([#481](https://github.com/joshwlivingston/bot-sessions/issues/481)).
+- The hook that asks before each bot-sessions command is `bot-sessions approval`, and `bot-sessions guard` is gone. Run `bot-sessions opt-in` in each repository whose `.claude/settings.json` still names `bot-sessions guard` ([#485](https://github.com/joshwlivingston/bot-sessions/issues/485)).
+
+### Features
+
+- `bot-sessions submit N` pushes issue N's branch and opens or updates its pull request from the draft in `plans/N.pr.md` ([#482](https://github.com/joshwlivingston/bot-sessions/issues/482)).
+- A session's `gh` and `git push` commands run without a prompt from bot-sessions, and the session's token decides which writes GitHub accepts. bot-sessions runs its own GitHub calls with the token in `BOT_SESSIONS_GH_TOKEN` ([#484](https://github.com/joshwlivingston/bot-sessions/issues/484)).
+- Commands that open Claude Code sessions accept `--claude-args`, and `review-branch` accepts `--roborev-args`. Each flag passes its words, such as a model, to that tool for one run ([#490](https://github.com/joshwlivingston/bot-sessions/issues/490)).
+- `bot-sessions queue N` adds blocked issues to a queue, and a background poller opens each issue's next step after its blockers and sub-issues close ([#499](https://github.com/joshwlivingston/bot-sessions/issues/499)).
+- `bot-sessions queue --refresh` runs the poller's check at once, in the terminal ([#512](https://github.com/joshwlivingston/bot-sessions/issues/512)).
+- `bot-sessions queue --interval <duration>` sets how long the queue's poller waits between its checks of GitHub. The poller waits 5 minutes when the queue lacks an interval ([#513](https://github.com/joshwlivingston/bot-sessions/issues/513)).
+
+### Fixes
+
+- `bot-sessions review N` refuses to open a session in a worktree whose build session is still starting ([#320](https://github.com/joshwlivingston/bot-sessions/issues/320)).
+- A session that fails to start shows its error in `bot-sessions sessions` and `bot-sessions status`, and `review` and `restart` replace it at once ([#483](https://github.com/joshwlivingston/bot-sessions/issues/483)).
+- Package main declares `reviewIssues` once, and bot-sessions compiles ([#488](https://github.com/joshwlivingston/bot-sessions/issues/488)).
+- When an earlier command in the same line changes a body file with `cp`, `mv`, `sed -i` or `git checkout`, the approval hook treats the file's text as unknown and denies the command instead of showing the file's old text ([#495](https://github.com/joshwlivingston/bot-sessions/issues/495)).
+- Package main declares `detachedProcess` once, and bot-sessions compiles on Windows ([#505](https://github.com/joshwlivingston/bot-sessions/issues/505)).
+- On Windows, the queue's poller runs on a hidden console and opens no console windows ([#514](https://github.com/joshwlivingston/bot-sessions/issues/514)).
+
+### Documentation
+
+- The review session saves the pull request's title and body in `plans/N.pr.md` and ends with `bot-sessions submit N` for the maintainer to run. "Who does what" is the one rule that says who pushes ([#339](https://github.com/joshwlivingston/bot-sessions/issues/339)).
+- The README rule in `AGENTS.md` keeps the README under 100 lines, and the README keeps its badges ([#491](https://github.com/joshwlivingston/bot-sessions/issues/491)).
+- The shared rules name `bot-sessions merge N` as the command that merges an issue's pull request ([#504](https://github.com/joshwlivingston/bot-sessions/issues/504)).
+- The shared rules have a session run each `gh` write right after it shows the draft in chat. Approval means only the permission prompt before a bot-sessions command ([#507](https://github.com/joshwlivingston/bot-sessions/issues/507)).
+
+### Other
+
+- One `Session` type in `internal/session` holds each workflow step's behavior. Commands, their output and `sessions.json` stay as they are ([#498](https://github.com/joshwlivingston/bot-sessions/issues/498)).
+
 ## v0.4.1-alpha
 
 ### Features
