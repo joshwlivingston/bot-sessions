@@ -22,7 +22,7 @@ func newContinueCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(continueSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + numbersHelp,
+		Long:        summary + "\n\n" + continueHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runContinue(all, args, stdout, stderr)
@@ -34,31 +34,16 @@ func newContinueCmd(e *env) *cobra.Command {
 
 const continueSynopsis = "bot-sessions continue (--all | N...)"
 
-const continueUsage = "usage: " + continueSynopsis + "\n" + numbersHelp
+const continueUsage = "usage: " + continueSynopsis
+
+const continueHelp = selectionHelp + " N may also be a pull request number, which names the issues in this repository that the pull request closes. --all names every recorded plan session."
 
 func (e *env) runContinue(all bool, args []string, stdout, stderr io.Writer) int {
-	if all && len(args) > 0 {
-		fmt.Fprintf(stderr, "bot-sessions continue: --all can't be used with numbers\n%s\n", continueUsage)
-		return 2
-	}
-	if !all && len(args) == 0 {
-		fmt.Fprintf(stderr, "bot-sessions continue: name at least one issue or pull request number, or use --all\n%s\n", continueUsage)
-		return 2
-	}
-	args, code, ok := e.expandRanges("continue", continueUsage, "issue", args, e.rangeIssues, stdout, stderr)
+	sel, code, ok := e.selectIssues(planSelector("continue", continueUsage), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	var numbers []int
-	for _, a := range args {
-		n, err := strconv.Atoi(a)
-		switch {
-		case err != nil || n < 1:
-			fmt.Fprintf(stderr, "bot-sessions continue: %q is not an issue or pull request number\n%s\n", a, continueUsage)
-			return 2
-		}
-		numbers = append(numbers, n)
-	}
+	numbers, all := sel.issues, sel.all
 	if !e.preflight("continue", stderr) {
 		return 1
 	}

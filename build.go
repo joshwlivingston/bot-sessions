@@ -27,15 +27,16 @@ func newBuildCmd(e *env) *cobra.Command {
 
 const buildSynopsis = "bot-sessions build (--all | N...)"
 
-const buildHelp = "Each N is an issue number. " + rangeHelp + " build runs bot-sessions approve on the named issues, then bot-sessions continue on each issue that approve accepted. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then continues the issue in the session's tab."
+const buildHelp = selectionHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then bot-sessions continue on each issue that approve accepted. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then continues the issue in the session's tab."
 
 const buildUsage = "usage: " + buildSynopsis
 
 func (e *env) runBuild(all bool, args []string, stdout, stderr io.Writer) int {
-	issues, code, ok := e.parseIssueArgs("build", all, args, buildUsage, stdout, stderr)
+	sel, code, ok := e.selectIssues(planSelector("build", buildUsage), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
+	issues, all := sel.issues, sel.all
 	if !e.preflight("build", stderr) {
 		return 1
 	}

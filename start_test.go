@@ -169,13 +169,8 @@ func TestStartRejectsArguments(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"no numbers", nil, "bot-sessions start: name at least one issue number or draft label, or use --all\n" + usage},
-		{"--all with numbers", []string{"--all", "12"}, "bot-sessions start: --all can't be used with numbers\n" + usage},
 		{"--all with --mode", []string{"--all", "--mode", "plan"}, "bot-sessions start: --all can't be used with --mode\n" + usage},
 		{"--yes without --all", []string{"--yes", "12"}, "bot-sessions start: --yes needs --all\n" + usage},
-		{"not a number", []string{"abc"}, "bot-sessions start: \"abc\" is neither an issue number nor a draft label such as draft-1\n" + usage},
-		{"zero", []string{"12", "0"}, "bot-sessions start: \"0\" is neither an issue number nor a draft label such as draft-1\n" + usage},
-		{"reversed range", []string{"12", "400:395"}, "bot-sessions start: \"400:395\" is a range whose FIRST is greater than its LAST\n" + usage},
 		{"range without LAST", []string{"395:"}, "bot-sessions start: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + usage},
 		{"unknown mode", []string{"--mode", "ship", "12"}, "bot-sessions start: --mode is \"ship\"; use plan, build, review, merge or end\n" + usage},
 		{"mode with a draft label", []string{"--mode", "plan", "draft-1"}, "bot-sessions start: --mode can't be used with a draft label\n" + usage},

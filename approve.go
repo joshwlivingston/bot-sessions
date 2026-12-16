@@ -33,15 +33,16 @@ func newApproveCmd(e *env) *cobra.Command {
 
 const approveSynopsis = "bot-sessions approve (--all | N...)"
 
-const approveHelp = "Each N is an issue number. " + rangeHelp + " A plan session writes each plan it shows to plans/N.draft.md in the main worktree. approve records the draft's hash in plans/N.approved. The next bot-sessions continue or bot-sessions start saves the draft as plans/N.md, unless the draft changed after approval."
+const approveHelp = selectionHelp + " --all names every recorded plan session. A plan session writes each plan it shows to plans/N.draft.md in the main worktree. approve records the draft's hash in plans/N.approved. The next bot-sessions continue or bot-sessions start saves the draft as plans/N.md, unless the draft changed after approval."
 
 const approveUsage = "usage: " + approveSynopsis
 
 func (e *env) runApprove(all bool, args []string, stdout, stderr io.Writer) int {
-	issues, code, ok := e.parseIssueArgs("approve", all, args, approveUsage, stdout, stderr)
+	sel, code, ok := e.selectIssues(planSelector("approve", approveUsage), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
+	issues, all := sel.issues, sel.all
 	if !e.preflight("approve", stderr) {
 		return 1
 	}
@@ -52,33 +53,10 @@ func (e *env) runApprove(all bool, args []string, stdout, stderr io.Writer) int 
 	return 0
 }
 
-// parseIssueArgs reads issue numbers for the named command. When ok is
-// false, the command returns code. parseIssueArgs reports each error on
-// stderr.
-func (e *env) parseIssueArgs(name string, all bool, args []string, usage string, stdout, stderr io.Writer) (issues []int, code int, ok bool) {
-	if all && len(args) > 0 {
-		fmt.Fprintf(stderr, "bot-sessions %s: --all can't be used with numbers\n%s\n", name, usage)
-		return nil, 2, false
-	}
-	if !all && len(args) == 0 {
-		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue number, or use --all\n%s\n", name, usage)
-		return nil, 2, false
-	}
-	args, code, ok = e.expandRanges(name, usage, "issue", args, e.rangeIssues, stdout, stderr)
-	if !ok {
-		return nil, code, false
-	}
-	for _, a := range args {
-		n, err := strconv.Atoi(a)
-		if err != nil || n < 1 {
-			fmt.Fprintf(stderr, "bot-sessions %s: %q is not an issue number\n%s\n", name, a, usage)
-			return nil, 2, false
-		}
-		if !slices.Contains(issues, n) {
-			issues = append(issues, n)
-		}
-	}
-	return issues, 0, true
+// planSelector selects issues for approve, build and continue, whose --all
+// and picker cover the recorded plan sessions.
+func planSelector(name, usage string) selector {
+	return selector{name: name, usage: usage, ownAll: true, candidates: planSessionCandidates}
 }
 
 // approve records the hash of each plan session's draft among the named

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/spf13/cobra"
 )
 
@@ -95,19 +96,25 @@ func (e *env) parseNumberArgs(name, usage string, args []string, stdout, stderr 
 		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue or pull request number\n%s\n", name, usage)
 		return nil, 2, false
 	}
-	args, code, ok = e.expandRanges(name, usage, "issue", args, e.rangeIssues, stdout, stderr)
-	if !ok {
-		return nil, code, false
-	}
+	var items issuerange.Selection
 	for _, a := range args {
-		n, err := strconv.Atoi(a)
-		if err != nil || n < 1 {
+		r, isRange, err := issuerange.Parse(a)
+		n, numErr := strconv.Atoi(a)
+		switch {
+		case err != nil:
+			fmt.Fprintf(stderr, "bot-sessions %s: %v\n%s\n", name, err, usage)
+			return nil, 2, false
+		case isRange:
+			items = append(items, issuerange.Item{Range: r})
+		case numErr != nil || n < 1:
 			fmt.Fprintf(stderr, "bot-sessions %s: %q is not an issue or pull request number\n", name, a)
 			return nil, 2, false
+		default:
+			items = append(items, issuerange.Item{Number: n})
 		}
-		numbers = append(numbers, n)
 	}
-	return numbers, 0, true
+	sel, code, ok := e.expandRanges(selector{name: name, usage: usage}, items, stdout, stderr)
+	return sel.issues, code, ok
 }
 
 // endRemote is the main worktree and its upstream remote, which the pull

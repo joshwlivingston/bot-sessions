@@ -126,6 +126,9 @@ type env struct {
 	// stdinIsTerminal reports whether a person can answer a question on
 	// stdin.
 	stdinIsTerminal func() bool
+	// pickInput turns on raw input and returns the input that the picker
+	// reads, with a function that restores the console.
+	pickInput func() (io.Reader, func(), error)
 	// watchKeys turns on raw input and returns the keys that the status
 	// watch reads, with a function that restores the console.
 	watchKeys func() (<-chan keys.Key, func())
@@ -229,6 +232,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		loadRepo:           defaultLoadRepo,
 		rangeIssues:        defaultRangeIssues,
 		stdinIsTerminal:    stdinTerminal,
+		pickInput:          terminalInput,
 		watchKeys:          terminalKeys,
 		claudeProjectsDir:  claude.ProjectsDir,
 		termWidth:          terminalWidth,

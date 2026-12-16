@@ -76,14 +76,31 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 	}
 	// wait's exit code 0 means a session is ready, so a declined range
 	// exits 1 too.
-	args, _, ok := e.expandRanges("wait", "usage: "+waitSynopsis, "recorded session", args, (*env).recordedRangeIssues, stdout, stderr)
+	var items issuerange.Selection
+	for _, a := range args {
+		r, isRange, err := issuerange.Parse(a)
+		n, numErr := strconv.Atoi(a)
+		switch {
+		case err != nil:
+			return fail("%v\nusage: %s", err, waitSynopsis)
+		case isRange:
+			items = append(items, issuerange.Item{Range: r})
+		case issuerange.IsDraftLabel(a):
+			items = append(items, issuerange.Item{Label: a})
+		case numErr != nil || n < 1:
+			return fail("%q is neither an issue number nor a draft label such as draft-1\nusage: %s", a, waitSynopsis)
+		default:
+			items = append(items, issuerange.Item{Number: n})
+		}
+	}
+	s := selector{name: "wait", usage: "usage: " + waitSynopsis, what: "recorded session", lookup: (*env).recordedRangeIssues}
+	sel, _, ok := e.expandRanges(s, items, stdout, stderr)
 	if !ok {
 		return 1
 	}
-	for _, a := range args {
-		if n, err := strconv.Atoi(a); (err != nil || n < 1) && !issuerange.IsDraftLabel(a) {
-			return fail("%q is neither an issue number nor a draft label such as draft-1\nusage: %s", a, waitSynopsis)
-		}
+	args = sel.labels
+	for _, n := range sel.issues {
+		args = append(args, strconv.Itoa(n))
 	}
 	records, err := e.loadSessions()
 	if err != nil {

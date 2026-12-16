@@ -153,12 +153,7 @@ func TestBuildRejectsArguments(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for args, want := range map[string]string{
-		"":         "bot-sessions build: name at least one issue number, or use --all\nusage: bot-sessions build (--all | N...)\n",
-		"--all 14": "bot-sessions build: --all can't be used with numbers\n",
-		"abc":      "bot-sessions build: \"abc\" is not an issue number\n",
-		"0":        "bot-sessions build: \"0\" is not an issue number\n",
-		"400:395":  "bot-sessions build: \"400:395\" is a range whose FIRST is greater than its LAST\nusage: bot-sessions build (--all | N...)\n",
-		"395:":     "bot-sessions build: \"395:\" is not a range FIRST:LAST of two positive issue numbers\nusage: bot-sessions build (--all | N...)\n",
+		"395:": "bot-sessions build: \"395:\" is not a range FIRST:LAST of two positive issue numbers\nusage: bot-sessions build (--all | N...)\n",
 	} {
 		code, _, stderr := runBuildCode(e, strings.Fields(args)...)
 		if code != 2 || !strings.HasPrefix(stderr, want) {
