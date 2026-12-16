@@ -1,15 +1,17 @@
 run the next workflow step for each issue
 
-Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. A pull request number names the issues in this repository that the pull request closes. N may also be a draft session's label, such as draft-1. For each issue, continue uses the first rule that matches:
+Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. A pull request number names the issues in this repository that the pull request closes. N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run in its tab after its turn ends. For each issue, continue uses the first rule that matches:
 
-  1. The issue is closed and has recorded sessions: continue runs bot-sessions end N.
-  2. The issue is closed: continue prints that the issue is done.
-  3. One open pull request closes the issue, and its branch review is done and closed: continue runs bot-sessions merge N.
-  4. A ready build session is recorded, or an open pull request closes the issue and the issue has no recorded session: continue runs bot-sessions review N.
-  5. A plan session is recorded, and its plan is approved or saved: continue runs bot-sessions build N.
-  6. A session is recorded: continue prints that the session is still in progress.
-  7. The issue has open blockers or open sub-issues: continue prints them.
-  8. Otherwise, continue runs bot-sessions plan N.
+  1. A session of the issue has a hand-off command, and its tab has stopped: continue runs the hand-off command.
+  2. A session of the issue has a hand-off command, and its tab still runs: continue prints that the session hands off to that command after its turn.
+  3. The issue is closed and has recorded sessions: continue runs bot-sessions end N.
+  4. The issue is closed: continue prints that the issue is done.
+  5. One open pull request closes the issue, and its branch review is done and closed: continue runs bot-sessions merge N.
+  6. A ready build session is recorded, or an open pull request closes the issue and the issue has no recorded session: continue runs bot-sessions review N.
+  7. A plan session is recorded, and its plan is approved or saved: continue runs bot-sessions build N.
+  8. A session is recorded: continue prints that the session is still in progress.
+  9. The issue has open blockers or open sub-issues: continue prints them.
+  10. Otherwise, continue runs bot-sessions plan N.
 
 A session is ready as bot-sessions wait -h describes. For a draft session's label, continue prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed.
 

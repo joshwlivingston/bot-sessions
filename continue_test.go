@@ -224,11 +224,16 @@ func TestNextStep(t *testing.T) {
 	build := sessionRecord{Issue: 12, Mode: "build"}
 	readyBuild := sessionRecord{Issue: 12, Mode: "build", Ready: true}
 	review := sessionRecord{Issue: 12, Mode: "review"}
+	stoppedHandOff := sessionRecord{Issue: 12, Mode: "plan", Worktree: "wt", Next: []string{"continue", "12"}, HandOff: true}
+	runningHandOff := sessionRecord{Issue: 12, Mode: "plan", Worktree: "wt", Next: []string{"continue", "12"}, Started: time.Now()}
 	tests := []struct {
 		name string
 		f    stageFacts
 		want step
 	}{
+		{"stopped hand-off", stageFacts{open: true, records: []sessionRecord{stoppedHandOff}, planReady: true}, step{args: []string{"continue", "12"}, handOff: "wt"}},
+		{"running hand-off", stageFacts{open: true, records: []sessionRecord{runningHandOff}, planReady: true}, step{note: "#12's plan session hands off to bot-sessions continue 12 after its turn"}},
+		{"closed with a stopped hand-off", stageFacts{records: []sessionRecord{stoppedHandOff}}, step{args: []string{"continue", "12"}, handOff: "wt"}},
 		{"closed with a session", stageFacts{records: []sessionRecord{review}}, step{args: []string{"end", "12"}}},
 		{"closed", stageFacts{}, step{note: "#12 is done"}},
 		{"review passed", stageFacts{open: true, openPRs: []int{30}, reviewPassed: true, records: []sessionRecord{review}}, step{args: []string{"merge", "12"}}},
@@ -275,8 +280,8 @@ func setStages(t *testing.T, e *env, targets map[int]gh.MergeTarget, issues []gh
 func recordCommands(t *testing.T, e *env, failing ...string) *[]string {
 	t.Helper()
 	var ran []string
-	e.runCommand = func(_ *env, args []string, ask bool, _, _ io.Writer) error {
-		words := strings.Join(args, " ")
+	e.runCommand = func(_ *env, s step, ask bool, _, _ io.Writer) error {
+		words := strings.Join(s.args, " ")
 		if ask {
 			ran = append(ran, words)
 		} else {
@@ -520,6 +525,99 @@ func TestContinueHandOffKeepsClaudeArgs(t *testing.T) {
 	}
 	if len(*argvs) != 1 || prompts(*argvs) != "build 14" || claudeFlags((*argvs)[0]) != "--model opus" {
 		t.Errorf("commands = %q, want the build 14 tab with --model opus", *argvs)
+	}
+}
+
+// handOffPlan records a plan session for #14 whose hand-off command is
+// end 14, and whose wrapper runs when running is set and has stopped
+// otherwise.
+func handOffPlan(t *testing.T, running bool) (*env, string) {
+	t.Helper()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
+		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, e, 14)
+	pid := 0
+	if running {
+		pid, _ = startHelper(t, "sleep")
+	}
+	if _, err := e.updateRecord(wt, func(r *sessionRecord) {
+		r.WrapperPID, r.Started, r.Next = pid, time.Now().Add(-time.Hour), []string{"end", "14"}
+		if running {
+			r.Started = time.Now()
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return e, wt
+}
+
+func recordedNext(t *testing.T, e *env) []string {
+	t.Helper()
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var next []string
+	for _, r := range records {
+		next = append(next, r.Next...)
+	}
+	return next
+}
+
+func TestContinueRunsStoppedHandOff(t *testing.T) {
+	t.Parallel()
+	e, wt := handOffPlan(t, false)
+	code, stdout, stderr := runContinueCode(e, "14")
+	if code != 0 || !strings.HasPrefix(stdout, "bot-sessions end 14\n") {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and the hand-off command first", code, stdout, stderr)
+	}
+	if _, err := os.Stat(wt); err == nil {
+		t.Errorf("%s stays after end 14", wt)
+	}
+	if got := recordedNext(t, e); len(got) != 0 {
+		t.Errorf("next = %q, want none", got)
+	}
+	ran := recordCommands(t, e)
+	if code, stdout, stderr := runContinueCode(e, "14"); code != 0 || strings.Contains(stdout, "end 14") {
+		t.Errorf("again: exit code = %d, stdout = %q, stderr = %q, want 0 and no hand-off", code, stdout, stderr)
+	}
+	if want := []string{"plan 14"}; !slices.Equal(*ran, want) {
+		t.Errorf("again: commands = %q, want %q", *ran, want)
+	}
+}
+
+func TestContinueReportsRunningHandOff(t *testing.T) {
+	t.Parallel()
+	e, _ := handOffPlan(t, true)
+	ran := recordCommands(t, e)
+	code, stdout, stderr := runContinueCode(e, "14")
+	if want := "#14's plan session hands off to bot-sessions end 14 after its turn\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if len(*ran) != 0 {
+		t.Errorf("commands = %q, want none", *ran)
+	}
+	if got, want := recordedNext(t, e), []string{"end", "14"}; !slices.Equal(got, want) {
+		t.Errorf("next = %q, want %q", got, want)
+	}
+}
+
+func TestContinueDryRunKeepsHandOff(t *testing.T) {
+	t.Parallel()
+	e, wt := handOffPlan(t, false)
+	code, stdout, stderr := runContinueCode(e, "--dry-run", "14")
+	if want := "bot-sessions end 14\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if got, want := recordedNext(t, e), []string{"end", "14"}; !slices.Equal(got, want) {
+		t.Errorf("next = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("the plan worktree is gone: %v", err)
 	}
 }
 

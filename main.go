@@ -118,7 +118,7 @@ type env struct {
 	askOptIn func(e *env, root string, stdout io.Writer) error
 	// runCommand runs one command that continue prints. With ask false, plan
 	// and build skip the opt-in question.
-	runCommand func(e *env, args []string, ask bool, stdout, stderr io.Writer) error
+	runCommand func(e *env, s step, ask bool, stdout, stderr io.Writer) error
 	// now is the clock.
 	now func() time.Time
 	// sleep waits for d and reports false if ctx ends first.

@@ -39,16 +39,18 @@ func newContinueCmd(e *env) *cobra.Command {
 
 const continueSummary = "run the next workflow step for each issue"
 
-const continueHelp = selectionHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. For each issue, continue uses the first rule that matches:
+const continueHelp = selectionHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run in its tab after its turn ends. For each issue, continue uses the first rule that matches:
 
-  1. The issue is closed and has recorded sessions: continue runs bot-sessions end N.
-  2. The issue is closed: continue prints that the issue is done.
-  3. One open pull request closes the issue, and its branch review is done and closed: continue runs bot-sessions merge N.
-  4. A ready build session is recorded, or an open pull request closes the issue and the issue has no recorded session: continue runs bot-sessions review N.
-  5. A plan session is recorded, and its plan is approved or saved: continue runs bot-sessions build N.
-  6. A session is recorded: continue prints that the session is still in progress.
-  7. The issue has open blockers or open sub-issues: continue prints them.
-  8. Otherwise, continue runs bot-sessions plan N.
+  1. A session of the issue has a hand-off command, and its tab has stopped: continue runs the hand-off command.
+  2. A session of the issue has a hand-off command, and its tab still runs: continue prints that the session hands off to that command after its turn.
+  3. The issue is closed and has recorded sessions: continue runs bot-sessions end N.
+  4. The issue is closed: continue prints that the issue is done.
+  5. One open pull request closes the issue, and its branch review is done and closed: continue runs bot-sessions merge N.
+  6. A ready build session is recorded, or an open pull request closes the issue and the issue has no recorded session: continue runs bot-sessions review N.
+  7. A plan session is recorded, and its plan is approved or saved: continue runs bot-sessions build N.
+  8. A session is recorded: continue prints that the session is still in progress.
+  9. The issue has open blockers or open sub-issues: continue prints them.
+  10. Otherwise, continue runs bot-sessions plan N.
 
 A session is ready as bot-sessions wait -h describes. For a draft session's label, continue prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed.
 
@@ -104,10 +106,12 @@ func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io
 }
 
 // step is what continue does for one issue or draft session: run the command
-// args, or print note.
+// args, or print note. handOff is the worktree of the session that recorded
+// args as its hand-off command.
 type step struct {
-	args []string
-	note string
+	args    []string
+	note    string
+	handOff string
 }
 
 // stageFacts is what continue knows about one issue.
@@ -135,6 +139,15 @@ func (e *env) nextStep(n int, f stageFacts) step {
 	num := strconv.Itoa(n)
 	hasMode := func(mode string, ready bool) bool {
 		return slices.ContainsFunc(f.records, func(r sessionRecord) bool { return r.Mode == mode && (r.Ready || !ready) })
+	}
+	for _, r := range f.records {
+		if len(r.Next) == 0 {
+			continue
+		}
+		if !e.sessionRunning(r) {
+			return step{args: slices.Clone(r.Next), handOff: r.Worktree}
+		}
+		return step{note: fmt.Sprintf("#%d's %s session hands off to %s after its turn", n, r.Mode, quoteWords(append([]string{"bot-sessions"}, r.Next...)))}
 	}
 	switch {
 	case !f.open && len(f.records) > 0:
@@ -222,7 +235,7 @@ func (e *env) continueAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 		return 0
 	}
 	for _, s := range steps {
-		fmt.Fprintln(stdout, e.stepCommand(s.args))
+		fmt.Fprintln(stdout, e.stepLine(s))
 	}
 	if dryRun {
 		return 0
@@ -292,7 +305,7 @@ func (e *env) stepCandidates(keep func(step) bool) ([]candidate, error) {
 	var cands []candidate
 	for i, s := range steps {
 		if s.note == "" && keep(s) {
-			cands = append(cands, candidate{issue: issues[i], text: e.stepCommand(s.args)})
+			cands = append(cands, candidate{issue: issues[i], text: e.stepLine(s)})
 		}
 	}
 	return cands, nil
@@ -440,9 +453,13 @@ func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord
 // errReported is a command's failure that the command already printed.
 var errReported = errors.New("the command failed")
 
-// runContinueCommand runs the bot-sessions command args in this process,
-// which keeps the -C options and the working directory.
-func (e *env) runContinueCommand(args []string, ask bool, stdout, stderr io.Writer) error {
+// runContinueCommand runs s's bot-sessions command in this process, which
+// keeps the -C options and the working directory.
+func (e *env) runContinueCommand(s step, ask bool, stdout, stderr io.Writer) error {
+	if s.handOff != "" {
+		return e.runHandOff(s, stdout, stderr)
+	}
+	args := s.args
 	// A session that hands off runs this step's command again after its
 	// turn ends. continue's own command line would take the step again from
 	// the beginning, and build would then find no draft to approve.
@@ -482,6 +499,36 @@ func (e *env) runContinueCommand(args []string, ask bool, stdout, stderr io.Writ
 	return fmt.Errorf("continue can't run %s", args[0])
 }
 
+// runHandOff runs a stopped session's hand-off command in the main worktree,
+// as the session's wrapper would have. It first clears the command from the
+// record, so that two runs of continue can't both run it.
+func (e *env) runHandOff(s step, stdout, stderr io.Writer) error {
+	root, err := e.startRoot()
+	if err != nil {
+		return err
+	}
+	taken, err := e.takeStoppedNext(s.handOff, s.args)
+	if err != nil {
+		return err
+	}
+	if !taken {
+		return fmt.Errorf("the session in %s no longer waits to run this command", s.handOff)
+	}
+	if e.run(append([]string{"-C", root}, s.args...), stdout, stderr) != 0 {
+		return errReported
+	}
+	return nil
+}
+
+// stepLine is the command line that continue prints for a step that runs a
+// command. A hand-off command already holds its own --claude-args.
+func (e *env) stepLine(s step) string {
+	if s.handOff != "" {
+		return e.selfCommand(quoteWords(s.args))
+	}
+	return e.stepCommand(s.args)
+}
+
 // runSteps prints each step and runs its command, unless dryRun is set.
 // With ask false, plan and build skip the opt-in question. A failed command doesn't
 // stop the steps that follow, and makes the exit code 1.
@@ -492,11 +539,11 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 			fmt.Fprintln(stdout, s.note)
 			continue
 		}
-		fmt.Fprintln(stdout, e.stepCommand(s.args))
+		fmt.Fprintln(stdout, e.stepLine(s))
 		if dryRun {
 			continue
 		}
-		if err := e.runCommand(e, s.args, ask, stdout, stderr); err != nil {
+		if err := e.runCommand(e, s, ask, stdout, stderr); err != nil {
 			if !errors.Is(err, errReported) {
 				fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.args[0], err)
 			}

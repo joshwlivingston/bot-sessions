@@ -300,6 +300,22 @@ func (e *env) takeNext(worktree string) ([]string, error) {
 	return next, err
 }
 
+// takeStoppedNext clears next, the hand-off command recorded in worktree's
+// session, when the record still holds it and the session has stopped. It
+// marks the session as handed off, as takeNext does. taken is false when
+// the record changed, or the session runs or is closing.
+func (e *env) takeStoppedNext(worktree string, next []string) (taken bool, err error) {
+	_, err = e.updateRecord(worktree, func(r *sessionRecord) {
+		// updateRecord also matches a record of an enclosing folder.
+		if !e.samePath(r.Worktree, worktree) || !slices.Equal(r.Next, next) || r.closing() || e.sessionRunning(*r) {
+			return
+		}
+		r.Next, r.HandOff, r.WrapperPID, r.ClaudePID = nil, true, 0, 0
+		taken = true
+	})
+	return taken, err
+}
+
 // runNext runs bot-sessions with args in the main worktree, in this tab.
 // The command's own processes lack the session's variables, because the
 // session has ended.
