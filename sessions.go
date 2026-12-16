@@ -51,6 +51,9 @@ type sessionRecord struct {
 	// end without a branch review of HEAD. The new session's record starts
 	// without it.
 	Restarted bool `json:"restarted,omitempty"`
+	// Error is why the session failed to start. A record with an error
+	// blocks no command, and the next wrapper's claim clears it.
+	Error string `json:"error,omitempty"`
 }
 
 // sessionModes lists the modes that session accepts.
@@ -105,6 +108,21 @@ func (e *env) updateRecord(dir string, change func(*sessionRecord)) (found bool,
 		return records, nil
 	})
 	return found, err
+}
+
+// failRecord marks the session in worktree as failed to start, with reason.
+// It leaves a record alone that another wrapper holds, which pid, the
+// caller's own wrapper process or 0, doesn't name. That session may still
+// run. Started becomes the time of the failure, so launch can tell it from
+// an older failure.
+func (e *env) failRecord(worktree string, pid int, reason string) error {
+	_, err := e.updateRecord(worktree, func(r *sessionRecord) {
+		// updateRecord also matches a record of an enclosing folder.
+		if e.samePath(r.Worktree, worktree) && (r.WrapperPID == 0 || r.WrapperPID == pid) {
+			r.WrapperPID, r.ClaudePID, r.Error, r.Started = 0, 0, reason, e.now()
+		}
+	})
+	return err
 }
 
 // defaultSessionsDir holds the records in the Git common directory, which every

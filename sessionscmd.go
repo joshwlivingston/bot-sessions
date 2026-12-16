@@ -78,12 +78,19 @@ func (e *env) writeSessionsTable(w io.Writer, root string, records []sessionReco
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.label(), r.Mode, state, e.processState(r), displayPath(root, r.Worktree))
 	}
 	tw.Flush()
+	for _, r := range records {
+		if r.Error != "" && !r.closing() {
+			fmt.Fprintf(w, "%s %s: %s\n", r.label(), r.Mode, r.Error)
+		}
+	}
 }
 
 func (e *env) processState(r sessionRecord) string {
 	switch {
 	case r.closing():
 		return "closing"
+	case r.Error != "":
+		return "failed"
 	case r.WrapperPID == 0 && time.Since(r.Started) < startGrace:
 		return "starting"
 	case e.sessionRunning(r):

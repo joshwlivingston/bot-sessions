@@ -104,7 +104,17 @@ func (e *env) runSession(opts sessionOptions, args []string, stdout, stderr io.W
 	return 0
 }
 
-func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) error {
+func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) (err error) {
+	worktree := e.dir
+	// A wrapper that fails before Claude Code starts waits for Enter. Its
+	// record shows the error, and its claim would otherwise block the next
+	// command in the worktree until then.
+	started := false
+	defer func() {
+		if err != nil && !started {
+			e.failRecord(worktree, os.Getpid(), err.Error())
+		}
+	}()
 	if opts.promptFile != "" {
 		prompt, err := os.ReadFile(e.path(opts.promptFile))
 		if err != nil {
@@ -112,7 +122,6 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 		}
 		argv = append(argv, string(prompt))
 	}
-	worktree := e.dir
 	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		return err
@@ -143,18 +152,6 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 	if err := e.claim(rec); err != nil {
 		return err
 	}
-	// A wrapper that fails before Claude Code starts waits for Enter, and
-	// its claim would block the next wrapper in the worktree until then.
-	started := false
-	defer func() {
-		if !started {
-			e.updateRecord(worktree, func(r *sessionRecord) {
-				if e.samePath(r.Worktree, worktree) && r.WrapperPID == rec.WrapperPID {
-					r.WrapperPID = 0
-				}
-			})
-		}
-	}()
 
 	// Ctrl+C belongs to Claude Code. Notify, unlike Ignore, leaves the
 	// child's handling as it is.
@@ -203,7 +200,13 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 	}
 	if next != nil {
 		if err := runNext(self, root, next); err != nil {
-			return err
+			// Only this tab shows the error otherwise, and nobody may be
+			// at it. end opens no session, so its failure is no failed
+			// start.
+			if next[0] == "end" {
+				return err
+			}
+			return errors.Join(err, e.failHandOff(rec, err.Error()))
 		}
 		return e.removeEphemeral(root, stdout)
 	}
@@ -305,11 +308,35 @@ func runNext(self, root string, args []string) error {
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, worktreeEnv+"=") || strings.HasPrefix(kv, modeEnv+"=")
 	})
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	var errOut strings.Builder
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, io.MultiWriter(os.Stderr, &errOut)
 	if err := cmd.Run(); err != nil {
+		// The command's last line says why, where the exit status only
+		// says that it failed. Earlier lines can be warnings.
+		lines := strings.FieldsFunc(errOut.String(), func(r rune) bool { return r == '\r' || r == '\n' })
+		if len(lines) > 0 {
+			return errors.New(strings.TrimSpace(lines[len(lines)-1]))
+		}
 		return fmt.Errorf("bot-sessions %s: %v", strings.Join(args, " "), err)
 	}
 	return nil
+}
+
+// failHandOff records reason as the error of the session in rec's worktree
+// after its hand-off command failed. A record that holds its own error or a
+// running wrapper stays as it is. A worktree whose record the command
+// removed gets a new failed record.
+func (e *env) failHandOff(rec sessionRecord, reason string) error {
+	return e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, rec.Worktree) })
+		if i < 0 {
+			return append(records, sessionRecord{Issue: rec.Issue, Mode: rec.Mode, Worktree: rec.Worktree, Started: e.now(), Error: reason}), nil
+		}
+		if r := &records[i]; r.WrapperPID == 0 && r.Error == "" && !r.closing() {
+			r.Error, r.ClaudePID, r.Started = reason, 0, e.now()
+		}
+		return records, nil
+	})
 }
 
 // takeOver ends the session recorded in worktree, or drops its record when

@@ -527,7 +527,21 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 	if err != nil {
 		return nil, err
 	}
-	return classify(repo, planSaved, sessions), nil
+	items := classify(repo, planSaved, sessions)
+	records, err := e.loadSessions()
+	if err != nil {
+		return nil, err
+	}
+	failed := map[int]bool{}
+	for _, r := range records {
+		if r.known() && r.Mode != "draft" && r.Error != "" {
+			failed[r.Issue] = true
+		}
+	}
+	for _, it := range items {
+		it.failed = failed[it.Number]
+	}
+	return items, nil
 }
 
 // defaultLoadRepo reads the open issues and pull requests of the remote's
@@ -591,6 +605,8 @@ type item struct {
 	// session is set when a Claude Code session started with the issue's
 	// build prompt.
 	session bool
+	// failed is set when the issue's recorded session failed to start.
+	failed bool
 	// blockers are the open issues that must close first, written as #N in
 	// this repository and owner/repo#N elsewhere.
 	blockers []string
@@ -1004,13 +1020,20 @@ func arrange(rows []*item, byNum map[int]*item) []entry {
 }
 
 func (e entry) note() string {
+	failed := ""
+	if e.failed {
+		failed = ", session failed"
+	}
 	switch {
 	case e.heading:
 		return ""
 	case e.pr != 0 || e.session:
 		label := "session"
-		if e.pr != 0 {
-			label = fmt.Sprintf("PR #%d", e.pr)
+		switch {
+		case e.pr != 0:
+			label = fmt.Sprintf("PR #%d", e.pr) + failed
+		case e.failed:
+			label = "session failed"
 		}
 		if len(e.blockers) == 0 {
 			return label
@@ -1021,11 +1044,11 @@ func (e entry) note() string {
 		if e.hiddenSubs == 1 {
 			subs = "1 sub-issue"
 		}
-		return strings.Join(append(slices.Clone(e.blockers), subs), ", ")
+		return strings.Join(append(slices.Clone(e.blockers), subs), ", ") + failed
 	case e.state == stateBlocked:
-		return strings.Join(e.blockers, ", ")
+		return strings.Join(e.blockers, ", ") + failed
 	}
-	return e.state
+	return e.state + failed
 }
 
 func (e entry) labels() []string {

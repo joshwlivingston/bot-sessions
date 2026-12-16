@@ -456,8 +456,12 @@ func defaultNewRunner(e *env) runner.Runner {
 const startGrace = 2 * time.Minute
 
 // sessionRunning reports whether the session's wrapper runs, or may still
-// be starting. A session whose wrapper took its next command has ended.
+// be starting. A session whose wrapper took its next command has ended, and
+// a session that failed to start never runs.
 func (e *env) sessionRunning(r sessionRecord) bool {
+	if r.Error != "" {
+		return false
+	}
 	if r.WrapperPID == 0 {
 		return !r.HandOff && time.Since(r.Started) < startGrace
 	}

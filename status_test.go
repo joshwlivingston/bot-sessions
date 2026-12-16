@@ -271,6 +271,31 @@ func TestStatusStates(t *testing.T) {
 	}
 }
 
+func TestStatusMarksFailedSessions(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	writeNested(t, filepath.Join(dir, "plans", "4.md"), "plan\n")
+	fixture, err := os.ReadFile(filepath.Join(testdataDir, "status-states.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setPages(t, e, fixture)
+	for _, n := range []int{2, 4} {
+		addRecord(t, e, sessionRecord{Issue: n, Mode: "build", Worktree: worktreeOf(t, e, n), Started: time.Now(), Error: "boom"})
+	}
+	out := runStatusOK(t, e)
+	for n, want := range map[int]string{
+		2: "#2 PR #6, session failed Show what is planned, building and ready next in a repository",
+		4: "#4 planned, session failed Read the convention file",
+		5: "#5 unplanned Release binaries",
+	} {
+		if got := statusLine(t, out, n); got != want {
+			t.Errorf("#%d's row = %q, want %q", n, got, want)
+		}
+	}
+}
+
 func TestStatusStalePlan(t *testing.T) {
 	t.Parallel()
 	saved := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
@@ -818,6 +843,12 @@ func TestStatusBuildingNote(t *testing.T) {
 	}{
 		{item{session: true, blockers: []string{"#4", "x/y#3"}}, "session, blocked by #4, x/y#3"},
 		{item{session: true}, "session"},
+		{item{session: true, failed: true}, "session failed"},
+		{item{session: true, failed: true, blockers: []string{"#4"}}, "session failed, blocked by #4"},
+		{item{pr: 12, failed: true}, "PR #12, session failed"},
+		{item{pr: 12, failed: true, blockers: []string{"#4"}}, "PR #12, session failed, blocked by #4"},
+		{item{state: statePlanned, failed: true}, "planned, session failed"},
+		{item{state: stateBlocked, blockers: []string{"#7"}, failed: true}, "#7, session failed"},
 	} {
 		if got := (entry{item: &tc.it}).note(); got != tc.want {
 			t.Errorf("note() = %q, want %q", got, tc.want)
