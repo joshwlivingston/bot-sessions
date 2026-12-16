@@ -11,12 +11,6 @@ bot-sessions is a command-line program for coding with Claude Code. Each change 
 
 ```mermaid
 flowchart TD
-    subgraph any[" "]
-    plan
-    build
-    review
-    end
-    any -. "draft" .-> draft
     main([main]) -. "test --draft" .-> draft
     draft["Draft"] == "plan N" ==> plan
     plan["Plan"] == "build N" ==> build
@@ -25,6 +19,7 @@ flowchart TD
     pr == "merge N" ==> main
     review -. "restart -m build N" .-> build
     build & review -. "restart -m plan N" .-> plan
+    plan & build & review -. "draft" .-> draft
     review -. "restart N" .-> review
     plan -. "restart N" .-> plan
     build -. "restart N" .-> build
