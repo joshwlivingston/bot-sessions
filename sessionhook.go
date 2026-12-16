@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -80,68 +81,107 @@ func turnEndsDone(last string) bool {
 }
 
 // stepDone reports whether rec's session finished its step's work. A
-// failure counts as unfinished.
+// failure counts as unfinished, and so does a mode that no step has.
 func (e *env) stepDone(rec session.Session, stderr io.Writer) bool {
-	dir := rec.Worktree
-	warn := func(err error) bool {
+	st := rec.Step()
+	if st == nil {
+		return false
+	}
+	done, err := st.Done(&stepChecks{e: e})
+	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
 		return false
 	}
-	switch rec.Mode {
-	case "draft":
-		return session.Draft{Session: &rec}.Filed()
-	case "plan":
-		worktrees, err := e.git.WorktreePaths(dir)
-		if err != nil {
-			return warn(err)
-		}
-		since := rec.Prompted()
-		if since.IsZero() {
-			since = rec.Started
-		}
-		// build renames the approved draft to the plan file before it
-		// hands off, so either file counts.
-		for _, rel := range []string{draftFile(rec.Issue), planFile(rec.Issue)} {
-			info, err := os.Stat(filepath.Join(filepath.FromSlash(worktrees[0]), filepath.FromSlash(rel)))
-			// Some file systems keep whole seconds.
-			if err == nil && !info.ModTime().Before(since.Truncate(time.Second)) {
-				return true
-			}
-		}
-		return false
-	case "build", "review":
-		branch, err := e.git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
-		if err != nil || branch == e.defaultBranch(dir) {
-			return false
-		}
-		// The review-gate hook can keep the turn going, so its checks
-		// come first.
-		jobs, err := e.listReviews(e, dir)
-		if err != nil {
-			return warn(fmt.Errorf("roborev list: %v", err))
-		}
-		skipped, err := e.skippedJobs(dir)
-		if err != nil {
-			return warn(fmt.Errorf("reading the skipped jobs: %v", err))
-		}
-		if len(jobs) == 0 || gateReason(jobs, skipped) != "" {
-			return false
-		}
-		if rec.Mode == "build" {
-			return true
-		}
-		reason, err := e.branchGate(dir, jobs, skipped)
-		if err != nil {
-			return warn(err)
-		}
-		if reason != "" {
-			return false
-		}
-		merged, err := e.mergedPR(e, dir, branch)
-		if err != nil {
-			return warn(fmt.Errorf("gh pr list: %v", err))
-		}
-		return merged
+	return done
+}
+
+// stepChecks runs a step's checks with Git, roborev and gh. root and stdout
+// serve SaveApproved.
+type stepChecks struct {
+	e      *env
+	root   string
+	stdout io.Writer
+	// reviews holds the roborev jobs and skipped jobs that CommitsReviewed
+	// read, so BranchReviewed reads them once.
+	reviews *reviewState
+}
+
+type reviewState struct {
+	dir     string
+	jobs    []roborev.Job
+	skipped map[int]bool
+}
+
+func (c *stepChecks) PlanChanged(dir string, n int, since time.Time) (bool, error) {
+	worktrees, err := c.e.git.WorktreePaths(dir)
+	if err != nil {
+		return false, err
 	}
-	return false
+	// build renames the approved draft to the plan file before it hands
+	// off, so either file counts.
+	for _, rel := range []string{draftFile(n), planFile(n)} {
+		info, err := os.Stat(filepath.Join(filepath.FromSlash(worktrees[0]), filepath.FromSlash(rel)))
+		// Some file systems keep whole seconds.
+		if err == nil && !info.ModTime().Before(since.Truncate(time.Second)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (c *stepChecks) Branch(dir string) string {
+	branch, err := c.e.git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
+	if err != nil || branch == c.e.defaultBranch(dir) {
+		return ""
+	}
+	return branch
+}
+
+func (c *stepChecks) loadReviews(dir string) (*reviewState, error) {
+	if c.reviews != nil && c.reviews.dir == dir {
+		return c.reviews, nil
+	}
+	jobs, err := c.e.listReviews(c.e, dir)
+	if err != nil {
+		return nil, fmt.Errorf("roborev list: %v", err)
+	}
+	skipped, err := c.e.skippedJobs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading the skipped jobs: %v", err)
+	}
+	c.reviews = &reviewState{dir: dir, jobs: jobs, skipped: skipped}
+	return c.reviews, nil
+}
+
+func (c *stepChecks) CommitsReviewed(dir string) (bool, error) {
+	r, err := c.loadReviews(dir)
+	if err != nil {
+		return false, err
+	}
+	return len(r.jobs) > 0 && gateReason(r.jobs, r.skipped) == "", nil
+}
+
+func (c *stepChecks) BranchReviewed(dir string) (bool, error) {
+	r, err := c.loadReviews(dir)
+	if err != nil {
+		return false, err
+	}
+	reason, err := c.e.branchGate(dir, r.jobs, r.skipped)
+	return err == nil && reason == "", err
+}
+
+func (c *stepChecks) Merged(dir, branch string) (bool, error) {
+	merged, err := c.e.mergedPR(c.e, dir, branch)
+	if err != nil {
+		return false, fmt.Errorf("gh pr list: %v", err)
+	}
+	return merged, nil
+}
+
+func (c *stepChecks) SaveApproved(n int) error {
+	return c.e.saveApproved(c.root, n, c.stdout)
+}
+
+func (c *stepChecks) HasBranch(dir string) (bool, error) {
+	return c.e.hasBranch(dir)
 }

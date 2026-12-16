@@ -45,7 +45,7 @@ const restartUsage = "usage: " + restartSynopsis
 const restartHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan, build and review session."
 
 func (e *env) runRestart(mode, reason string, fresh, all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	if mode != "" && mode != "plan" && mode != "build" && mode != "review" {
+	if st, ok := session.Lookup(mode); mode != "" && (!ok || !st.HasIssue()) {
 		fmt.Fprintf(stderr, "bot-sessions restart: --mode is %q; use plan, build or review\n", mode)
 		return 2
 	}
@@ -55,7 +55,7 @@ func (e *env) runRestart(mode, reason string, fresh, all bool, kinds kindFlags, 
 		return 2
 	}
 	s := selector{name: "restart", usage: restartUsage, kinds: kinds, recorded: true, candidates: func(e *env) ([]candidate, error) {
-		return recordCandidates(e, func(r session.Session) bool { return r.Mode != "draft" })
+		return recordCandidates(e, session.Session.HasIssue)
 	}}
 	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
 	if !ok {
@@ -90,7 +90,7 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 	for _, n := range issues {
 		found := false
 		for _, r := range records {
-			if r.Issue != n || r.Mode == "draft" || !r.Known() {
+			if r.Issue != n || !r.HasIssue() || !r.Known() {
 				continue
 			}
 			found = true
@@ -128,25 +128,13 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 		if m == "" {
 			m = r.Mode
 		}
-		if m == "build" {
-			if err := e.saveApproved(root, r.Issue, stdout); err != nil {
-				errs = append(errs, err)
-				continue
-			}
-		}
-		// A review checks the branch, which a detached worktree lacks.
-		if m == "review" {
-			branch, err := e.hasBranch(r.Worktree)
-			if err == nil && !branch {
-				err = fmt.Errorf("#%d has no branch: %s is detached", r.Issue, r.Worktree)
-			}
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
+		next := &session.Session{Issue: r.Issue, Mode: m, Worktree: r.Worktree}
+		if err := next.Step().Prepare(&stepChecks{e: e, root: root, stdout: stdout}); err != nil {
+			errs = append(errs, err)
+			continue
 		}
 		s := opening{
-			Session:  &session.Session{Issue: r.Issue, Mode: m, Worktree: r.Worktree},
+			Session:  next,
 			existing: true,
 			replace:  true,
 			fresh:    base,

@@ -140,6 +140,9 @@ func TestSteps(t *testing.T) {
 	if st, ok := Lookup("draft"); !ok || !st.FilesIssues() {
 		t.Error("Lookup(draft) lacks the draft step")
 	}
+	if NewDraft("/r/app", 3).HasIssue() || !New("/r/app", 3, "plan").HasIssue() || !(Session{Issue: 3, Mode: "start"}).HasIssue() {
+		t.Error("HasIssue: want false for draft and true for plan and an older release's mode")
+	}
 	if l := NewDraft("/r/app", 3).Label(); l != "draft-3" {
 		t.Errorf("draft Label() = %q", l)
 	}

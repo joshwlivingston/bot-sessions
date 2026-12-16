@@ -192,10 +192,18 @@ func (s Session) Known() bool {
 	return s.Step() != nil
 }
 
+// HasIssue reports whether the session belongs to an issue. Only a step
+// without an issue, such as draft, lacks one, so a record in a mode from an
+// older release keeps its issue.
+func (s Session) HasIssue() bool {
+	st := s.Step()
+	return st == nil || st.HasIssue()
+}
+
 // Label names the session's issue as #N, or a session without an issue by
 // its worktree's folder, such as draft-1.
 func (s Session) Label() string {
-	if st := s.Step(); st != nil && !st.HasIssue() {
+	if !s.HasIssue() {
 		return filepath.Base(s.Worktree)
 	}
 	return fmt.Sprintf("#%d", s.Issue)

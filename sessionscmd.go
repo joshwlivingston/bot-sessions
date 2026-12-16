@@ -71,7 +71,7 @@ func (e *env) writeSessionsTable(w io.Writer, root string, records []session.Ses
 	for _, r := range records {
 		state := strings.ToLower(states[r.Issue])
 		switch {
-		case r.Mode == "draft":
+		case !r.HasIssue():
 			state = "-"
 		case state == "":
 			state = "unknown"

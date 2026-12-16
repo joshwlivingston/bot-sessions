@@ -223,7 +223,7 @@ func (e *env) continueAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 	}
 	// A draft session's open issues are among the open issues.
 	for _, r := range records {
-		if _, note := e.draftIssues(r); r.Mode == "draft" && r.Ready() && note != "" {
+		if _, note := e.draftIssues(r); !r.HasIssue() && r.Ready() && note != "" {
 			steps = append(steps, step{note: note})
 		}
 	}
@@ -265,7 +265,7 @@ func (e *env) nextSteps(root string, records []session.Session) (steps []step, i
 		numbers = append(numbers, is.Number)
 	}
 	for _, r := range records {
-		if r.Known() && r.Mode != "draft" {
+		if r.Known() && r.HasIssue() {
 			numbers = append(numbers, r.Issue)
 		}
 	}
@@ -344,7 +344,7 @@ func (e *env) continueSteps(numbers []int, labels []string, mode string, stderr 
 	// A draft session's issues go through the rules as named numbers.
 	var notes []step
 	for _, l := range labels {
-		i := slices.IndexFunc(records, func(r session.Session) bool { return r.Mode == "draft" && r.Label() == l })
+		i := slices.IndexFunc(records, func(r session.Session) bool { return !r.HasIssue() && r.Label() == l })
 		if i < 0 {
 			fail("%s has no recorded draft session", l)
 			continue
@@ -447,10 +447,10 @@ func (e *env) loadStageFacts(root string, numbers []int, records []session.Sessi
 		t := targets[n]
 		f := stageFacts{open: t.State == "OPEN", openPRs: t.OpenPRs}
 		for _, r := range records {
-			if r.Issue == n && r.Known() && r.Mode != "draft" {
+			if r.Issue == n && r.Known() && r.HasIssue() {
 				f.records = append(f.records, r)
 			}
-			if next := r.Next(); len(next) > 0 && r.Known() && (r.Issue == n && r.Mode != "draft" || slices.Contains(next[1:], strconv.Itoa(n))) {
+			if next := r.Next(); len(next) > 0 && r.Known() && (r.Issue == n && r.HasIssue() || slices.Contains(next[1:], strconv.Itoa(n))) {
 				f.handOffs = append(f.handOffs, r)
 			}
 		}

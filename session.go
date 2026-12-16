@@ -59,15 +59,16 @@ const worktreeEnv = "BOT_SESSIONS_WORKTREE"
 // records its own PID and Claude Code's, waits for Claude Code to exit and
 // cleans up. It exits with status 0 so the terminal closes the tab.
 func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) int {
+	st, known := session.Lookup(opts.Mode)
 	valid := opts.Issue >= 1 && (opts.fresh == "" || opts.replace)
-	if opts.Mode == "draft" {
+	if known && !st.HasIssue() {
 		valid = opts.Issue == 0 && opts.promptFile != "" && !opts.replace
 	}
 	if !valid || len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
 		return 2
 	}
-	if _, ok := session.Lookup(opts.Mode); !ok {
+	if !known {
 		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review or draft\n", opts.Mode)
 		return 2
 	}
@@ -146,7 +147,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		return err
 	}
 	repoGuard, repoRules := e.repoHooks(worktree, self)
-	argv = withSessionSettings(argv, self, opts.Mode, repoGuard, repoRules)
+	argv = withSessionSettings(argv, self, opts.Step(), repoGuard, repoRules)
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
@@ -409,7 +410,7 @@ func (e *env) sessionCommand(argv []string) *exec.Cmd {
 // repository's settings already run guard or a rules call, the session
 // leaves out its own, so each runs once. The wrapper adds the settings,
 // instead of claudeArgs, so the JSON skips the quoting that wt and tmux do.
-func withSessionSettings(argv []string, self, mode string, repoGuard bool, repoRules map[string]bool) []string {
+func withSessionSettings(argv []string, self string, st session.Step, repoGuard bool, repoRules map[string]bool) []string {
 	program := fmt.Sprintf("%q", filepath.ToSlash(self))
 	var h claude.Hooks
 	if !repoGuard {
@@ -420,13 +421,7 @@ func withSessionSettings(argv []string, self, mode string, repoGuard bool, repoR
 			h.Start = append(h.Start, program+" "+call)
 		}
 	}
-	switch mode {
-	case "build":
-		h.Stop = append(h.Stop, program+" review-gate")
-	case "review":
-		h.Stop = append(h.Stop, program+" review-gate --branch")
-	}
-	h.Stop = append(h.Stop, program+" session-hook")
+	h.Stop = append(st.StopHooks(program), program+" session-hook")
 	h.Prompt = []string{program + " session-hook"}
 	return claude.WithSettings(argv, h)
 }
@@ -493,13 +488,7 @@ func (e *env) handOff(stdout io.Writer) (bool, error) {
 		return false, nil
 	}
 	rec := records[i]
-	next := slices.Clone(e.runArgs)
-	// build approves the draft that the plan session shows now. build again
-	// would approve a draft that the session writes after this point, where
-	// continue builds only from a plan whose approval matches its draft.
-	if len(next) > 0 && next[0] == "build" {
-		next[0] = "continue"
-	}
+	next := rec.Step().NextCommand(e.runArgs)
 	recorded := false
 	if _, err := e.updateRecord(wt, func(r *session.Session) {
 		// Another command may have recorded its own since the check.

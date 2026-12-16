@@ -91,7 +91,7 @@ func issueTargets(issues []int) []endTarget {
 func (e *env) matches(t endTarget, r session.Session) bool {
 	switch {
 	case t.label != "":
-		return r.Mode == "draft" && r.Label() == t.label
+		return !r.HasIssue() && r.Label() == t.label
 	case t.worktree != "":
 		return r.Issue == t.issue && e.samePath(r.Worktree, t.worktree)
 	}
@@ -138,7 +138,7 @@ func (e *env) endCandidates() ([]candidate, error) {
 	}
 	closed := func(n int) bool { return states[n] == "CLOSED" }
 	hasSession := func(n int) bool {
-		return slices.ContainsFunc(records, func(r session.Session) bool { return r.Known() && r.Mode != "draft" && r.Issue == n })
+		return slices.ContainsFunc(records, func(r session.Session) bool { return r.Known() && r.HasIssue() && r.Issue == n })
 	}
 	var cands []candidate
 	add := func(c candidate) {
@@ -151,7 +151,7 @@ func (e *env) endCandidates() ([]candidate, error) {
 			continue
 		}
 		newer := func(o session.Session) bool {
-			return o.Known() && o.Mode != "draft" && o.Issue == r.Issue && !e.samePath(o.Worktree, r.Worktree) && o.Started.After(r.Started)
+			return o.Known() && o.HasIssue() && o.Issue == r.Issue && !e.samePath(o.Worktree, r.Worktree) && o.Started.After(r.Started)
 		}
 		switch d, draft := r.Step().(session.Draft); {
 		case draft:

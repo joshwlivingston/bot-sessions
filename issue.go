@@ -258,7 +258,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	}
 	created := issueflags.Target{Number: number}
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
-	if os.Getenv(modeEnv) == "draft" {
+	if st, ok := session.Lookup(os.Getenv(modeEnv)); ok && st.FilesIssues() {
 		here, err := e.filedHere(url)
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions issue create: warning: checking #%s's repository for bot-sessions continue: %v\n", number, err)

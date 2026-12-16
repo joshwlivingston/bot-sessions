@@ -495,7 +495,7 @@ func (e *env) recordedRangeIssues(first, last int) ([]int, error) {
 	}
 	var numbers []int
 	for _, r := range records {
-		if r.Known() && r.Mode != "draft" && first <= r.Issue && r.Issue <= last && !slices.Contains(numbers, r.Issue) {
+		if r.Known() && r.HasIssue() && first <= r.Issue && r.Issue <= last && !slices.Contains(numbers, r.Issue) {
 			numbers = append(numbers, r.Issue)
 		}
 	}
@@ -522,8 +522,8 @@ func recordCandidates(e *env, keep func(session.Session) bool) ([]candidate, err
 			continue
 		}
 		c := candidate{issue: r.Issue, text: r.Mode + " session"}
-		if r.Mode == "draft" {
-			c = candidate{label: r.Label(), text: "draft session"}
+		if !r.HasIssue() {
+			c = candidate{label: r.Label(), text: r.Mode + " session"}
 		}
 		if !slices.ContainsFunc(cands, func(o candidate) bool { return o.issue == c.issue && o.label == c.label }) {
 			cands = append(cands, c)
