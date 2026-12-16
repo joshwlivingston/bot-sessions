@@ -846,6 +846,7 @@ func TestStatusBuildingNote(t *testing.T) {
 		{item{session: true, failed: true}, "session failed"},
 		{item{session: true, failed: true, blockers: []string{"#4"}}, "session failed, blocked by #4"},
 		{item{pr: 12, failed: true}, "PR #12, session failed"},
+		{item{pr: 12, failed: true, blockers: []string{"#4"}}, "PR #12, session failed, blocked by #4"},
 		{item{state: statePlanned, failed: true}, "planned, session failed"},
 		{item{state: stateBlocked, blockers: []string{"#7"}, failed: true}, "#7, session failed"},
 	} {

@@ -1020,29 +1020,20 @@ func arrange(rows []*item, byNum map[int]*item) []entry {
 }
 
 func (e entry) note() string {
-	note := e.stateNote()
-	switch {
-	case !e.failed || e.heading || e.pr == 0 && e.session:
-		return note
-	case note == "":
-		return "session failed"
+	failed := ""
+	if e.failed {
+		failed = ", session failed"
 	}
-	return note + ", session failed"
-}
-
-// stateNote is the note without a failed session, except that a session
-// without a pull request shows as failed.
-func (e entry) stateNote() string {
 	switch {
 	case e.heading:
 		return ""
 	case e.pr != 0 || e.session:
 		label := "session"
-		if e.failed {
+		switch {
+		case e.pr != 0:
+			label = fmt.Sprintf("PR #%d", e.pr) + failed
+		case e.failed:
 			label = "session failed"
-		}
-		if e.pr != 0 {
-			label = fmt.Sprintf("PR #%d", e.pr)
 		}
 		if len(e.blockers) == 0 {
 			return label
@@ -1053,11 +1044,11 @@ func (e entry) stateNote() string {
 		if e.hiddenSubs == 1 {
 			subs = "1 sub-issue"
 		}
-		return strings.Join(append(slices.Clone(e.blockers), subs), ", ")
+		return strings.Join(append(slices.Clone(e.blockers), subs), ", ") + failed
 	case e.state == stateBlocked:
-		return strings.Join(e.blockers, ", ")
+		return strings.Join(e.blockers, ", ") + failed
 	}
-	return e.state
+	return e.state + failed
 }
 
 func (e entry) labels() []string {
