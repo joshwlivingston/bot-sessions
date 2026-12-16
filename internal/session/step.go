@@ -9,11 +9,13 @@ import (
 )
 
 // ModeEnv names the environment variable that holds the session's mode.
-// The session wrapper sets it for Claude Code, and guard reads it.
+// The session wrapper sets it on Claude Code, and guard reads it. Hooks
+// inherit Claude Code's environment, which the agent's shell can't change.
 const ModeEnv = "BOT_SESSIONS_MODE"
 
 // HandOffCommands are the bot-sessions commands that a ready session hands
-// its tab to, instead of running them at once.
+// its tab to. bot-sessions records the command, and the session's tab runs
+// it after a turn that ends with the session ready.
 var HandOffCommands = []string{"build", "continue", "end", "plan", "restart", "review"}
 
 // WorktreesFolder holds one worktree per session, relative to the main

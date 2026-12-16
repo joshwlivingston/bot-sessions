@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/guard"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -48,7 +47,7 @@ func newSessionCmd(e *env) *cobra.Command {
 const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH) -- claude ARGS..."
 
 // modeEnv holds the session's mode, which guard reads.
-const modeEnv = guard.ModeEnv
+const modeEnv = session.ModeEnv
 
 // worktreeEnv holds the session's worktree. Every process that Claude Code
 // starts inherits it, so end can tell the session's own processes from

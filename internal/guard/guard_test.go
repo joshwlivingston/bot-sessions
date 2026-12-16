@@ -15,16 +15,17 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 
 // TestMain runs the tests as a draft session, where guard asks before an
 // issue is filed, with pwsh 7.3 as the PowerShell tool's program. Tests of
-// other sessions set ModeEnv themselves, and stubPowerShell picks another
+// other sessions set session.ModeEnv themselves, and stubPowerShell picks another
 // PowerShell.
 func TestMain(m *testing.M) {
-	os.Setenv(ModeEnv, "draft")
+	os.Setenv(session.ModeEnv, "draft")
 	findPwsh = func() bool { return true }
 	psArgumentPassing = func() (string, error) { return "Standard\n", nil }
 	chatWait = 0
@@ -434,7 +435,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 			{"unparsable", "Bash", `gh issue create --title "x`},
 		} {
 			t.Run(mode+" "+tc.name, func(t *testing.T) {
-				t.Setenv(ModeEnv, mode)
+				t.Setenv(session.ModeEnv, mode)
 				code, stdout, stderr := runGuardInput(t, hookInput(t, "PreToolUse", tc.tool, tc.command, dir))
 				if code != 0 || stderr != "" {
 					t.Fatalf("exit code = %d, stderr = %q", code, stderr)
@@ -444,7 +445,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 		}
 	}
 	t.Run("skill", func(t *testing.T) {
-		t.Setenv(ModeEnv, "")
+		t.Setenv(session.ModeEnv, "")
 		code, stdout, stderr := runGuardInput(t, hookInput(t, "PreSkillShellCommand", "Bash", "gh issue create -t T -b B", dir))
 		if code != 2 || stdout != "" || !strings.Contains(stderr, "bot-sessions draft") {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
@@ -461,7 +462,7 @@ func TestGuardDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 		`gh api /graphql -f query='{ viewer { login } }'`,
 	} {
 		t.Run("other write "+command, func(t *testing.T) {
-			t.Setenv(ModeEnv, "build")
+			t.Setenv(session.ModeEnv, "build")
 			_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", command, dir))
 			askReason(t, stdout)
 		})
@@ -479,7 +480,7 @@ func TestGuardLetsIssueDraftRun(t *testing.T) {
 			`bot-sessions draft "Fix the issue in the plan step."`,
 		} {
 			t.Run(mode+" "+command, func(t *testing.T) {
-				t.Setenv(ModeEnv, mode)
+				t.Setenv(session.ModeEnv, mode)
 				code, stdout, stderr := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", command, dir))
 				if code != 0 || stdout != "" || stderr != "" {
 					t.Errorf("exit code = %d, stdout = %q, stderr = %q, want no output", code, stdout, stderr)
@@ -971,7 +972,7 @@ func TestGuardHandOffPrompt(t *testing.T) {
 		{"plan outside a session", "", "bot-sessions plan 50", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(ModeEnv, tc.mode)
+			t.Setenv(session.ModeEnv, tc.mode)
 			_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", tc.command, repo))
 			if got := strings.Contains(askReason(t, stdout), line); got != tc.want {
 				t.Errorf("reason = %q, want the session line %v", askReason(t, stdout), tc.want)
