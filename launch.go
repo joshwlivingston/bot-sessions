@@ -90,6 +90,10 @@ func (e *env) openNew(root string, sessions []session, ask bool, before func() e
 // that never opened. An existing worktree stays.
 func (e *env) launch(root, self, base string, sessions []session, stdout io.Writer) (err error) {
 	created, launched := 0, 0
+	// cleared holds the error of each failed record that a replacing tab
+	// would clear, by worktree. opening is set once every record is ready.
+	cleared := map[string]string{}
+	opening := false
 	defer func() {
 		for _, s := range sessions[launched:] {
 			if s.promptFile != "" {
@@ -100,9 +104,14 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 		for _, s := range sessions[launched:created] {
 			if s.replace {
 				// The failed session that the tab would have replaced
-				// stays failed.
-				if err != nil {
-					if ferr := e.failRecord(s.dir, 0, err.Error()); ferr != nil {
+				// stays failed, with the error of the tab that failed to
+				// open.
+				reason, ok := cleared[s.dir]
+				if opening {
+					reason = err.Error()
+				}
+				if ok {
+					if ferr := e.failRecord(s.dir, 0, reason); ferr != nil {
 						err = errors.Join(err, ferr)
 					}
 				}
@@ -128,6 +137,7 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 			// it.
 			_, err = e.updateRecord(s.dir, func(r *sessionRecord) {
 				if e.samePath(r.Worktree, s.dir) && r.Error != "" {
+					cleared[s.dir] = r.Error
 					r.Error, r.Started = "", e.now()
 				}
 			})
@@ -149,6 +159,7 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 		windows[i] = runner.Window{Name: s.name, Dir: s.dir, Argv: sessionArgs(self, s)}
 	}
 	opened := e.now()
+	opening = true
 	attach, err := e.newRunner(e).Open(windows, func(i int) {
 		launched++
 		if sessions[i].prompt == "" {
