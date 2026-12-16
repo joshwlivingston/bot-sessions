@@ -52,20 +52,20 @@ func Alive(pid int, started time.Time) bool {
 // killTree ends pid and every process it started, and waits for pid to end.
 // It sends Ctrl+C to pid's console with interrupt first, so Claude Code can
 // end its Remote Control session, and forces the tree to end when pid still
-// runs after KillWait. After a clean exit it forces the processes pid
+// runs after wait. After a clean exit it forces the processes pid
 // started that still run, because one can hold the worktree open. It leaves
 // alone a process that Alive rejects for started. taskkill finds the process
 // by PID, so a PID reused between the check and taskkill would still be
 // ended; the window is the few milliseconds between them. A nil interrupt
 // skips the Ctrl+C.
-func killTree(pid int, started time.Time, interrupt func(pid int) error) error {
+func killTree(pid int, started time.Time, interrupt func(pid int) error, wait time.Duration) error {
 	if !Alive(pid, started) {
 		return nil
 	}
 	if interrupt != nil && !sharesConsole(pid) {
 		// taskkill /T can't find the tree once pid has exited.
 		children := Descendants(pid)
-		if interrupt(pid) == nil && WaitDead(pid, started) == nil {
+		if interrupt(pid) == nil && WaitDead(pid, started, wait) == nil {
 			var errs []error
 			for c, created := range children {
 				// Descendants already holds the tree. /T would also
@@ -94,7 +94,7 @@ func force(pid int, started time.Time, flags ...string) error {
 	if err != nil && Alive(pid, started) {
 		return &KillError{pid, err, string(out)}
 	}
-	return WaitDead(pid, started)
+	return WaitDead(pid, started, DefaultKillWait)
 }
 
 // Descendants lists the processes that pid started, and theirs in turn,

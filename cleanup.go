@@ -437,7 +437,7 @@ func (e *env) endSession(rec sessionRecord) error {
 			return err
 		}
 		// A wrapper that stays, for example to show an error, is ended too.
-		if waitEnded(r, rec.WrapperPID, rec.Started, runner.KillWait) {
+		if waitEnded(r, rec.WrapperPID, rec.Started, e.killWait) {
 			return nil
 		}
 	}
@@ -446,7 +446,7 @@ func (e *env) endSession(rec sessionRecord) error {
 
 // defaultNewRunner opens, finds and ends sessions in e's terminal.
 func defaultNewRunner(e *env) runner.Runner {
-	t := runner.Terminal{GOOS: e.goos}
+	t := runner.Terminal{GOOS: e.goos, KillWait: e.killWait}
 	if e.interrupt != nil {
 		t.Interrupt = func(pid int) error { return e.interrupt(e, pid) }
 	}

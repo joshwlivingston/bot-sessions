@@ -15,7 +15,7 @@ func (e *env) endClaude(rec sessionRecord) error {
 	// one can hold the worktree open.
 	children := runner.Descendants(rec.ClaudePID)
 	var errs []error
-	if e.interrupt(e, rec.ClaudePID) != nil || runner.WaitDead(rec.ClaudePID, rec.Started) != nil {
+	if e.interrupt(e, rec.ClaudePID) != nil || runner.WaitDead(rec.ClaudePID, rec.Started, e.killWait) != nil {
 		errs = append(errs, runner.Force(rec.ClaudePID, rec.Started))
 	}
 	for pid, created := range children {

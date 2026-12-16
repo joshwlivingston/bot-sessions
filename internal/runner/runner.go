@@ -26,6 +26,9 @@ type Terminal struct {
 	// Interrupt sends Ctrl+C to a process's console on Windows. End sends
 	// it before it forces the process to end.
 	Interrupt func(pid int) error
+	// KillWait is how long End waits for a process to end. Zero means
+	// DefaultKillWait.
+	KillWait time.Duration
 }
 
 func (Terminal) Running(pid int, started time.Time) bool {
@@ -33,5 +36,9 @@ func (Terminal) Running(pid int, started time.Time) bool {
 }
 
 func (t Terminal) End(pid int, started time.Time) error {
-	return killTree(pid, started, t.Interrupt)
+	wait := t.KillWait
+	if wait == 0 {
+		wait = DefaultKillWait
+	}
+	return killTree(pid, started, t.Interrupt, wait)
 }

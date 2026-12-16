@@ -100,6 +100,8 @@ type env struct {
 	// interrupt sends Ctrl+C to a process's console. It is nil outside
 	// Windows.
 	interrupt func(e *env, pid int) error
+	// killWait is how long ending a session waits for a process to end.
+	killWait time.Duration
 	// fetchNumbers asks GitHub which numbers name pull requests, and
 	// returns each one's closing issues.
 	fetchNumbers func(e *env, root, remote string, numbers []int) (map[int][]int, error)
@@ -184,6 +186,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		ghAuth:             defaultGhAuth,
 		newRunner:          defaultNewRunner,
 		interrupt:          systemInterrupt(),
+		killWait:           runner.DefaultKillWait,
 		fetchNumbers:       defaultFetchNumbers,
 		fetchChanged:       defaultFetchChanged,
 		askOptIn:           (*env).offerOptIn,

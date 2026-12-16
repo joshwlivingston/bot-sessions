@@ -157,9 +157,7 @@ func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldWait := runner.KillWait
-	runner.KillWait = 500 * time.Millisecond
-	t.Cleanup(func() { runner.KillWait = oldWait })
+	e.killWait = 500 * time.Millisecond
 	setIssueStates(t, map[int]string{14: "CLOSED"})
 
 	if code, _, stderr := runPruneCode(t, e); code != 0 {

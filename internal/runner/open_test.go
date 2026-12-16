@@ -6,6 +6,7 @@ import (
 )
 
 func TestCommands(t *testing.T) {
+	t.Parallel()
 	windows := []Window{
 		{Name: "app/12 (build)", Dir: "/w/12", Argv: []string{"bot-sessions", "session", "--", "claude", "a; b"}},
 		{Name: "app/14 (plan)", Dir: "/w/14", Argv: []string{"bot-sessions", "session", "--", "claude", "plan 14"}},
