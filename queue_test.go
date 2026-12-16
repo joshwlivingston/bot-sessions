@@ -1,0 +1,523 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
+)
+
+func runQueueCode(e *env, args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := e.run(append([]string{"queue"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func setQueue(t *testing.T, e *env, issues ...int) {
+	t.Helper()
+	if err := e.addToQueue(issues); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setPoller(t *testing.T, e *env, p *pollerState) {
+	t.Helper()
+	if err := e.updateQueue(func(q *queueState) { q.Poller = p }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func loadQueue(t *testing.T, e *env) queueState {
+	t.Helper()
+	q, err := e.loadQueue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return q
+}
+
+func queuedIssues(t *testing.T, e *env) []int {
+	t.Helper()
+	return loadQueue(t, e).Issues
+}
+
+func logPath(t *testing.T, e *env) string {
+	t.Helper()
+	path, err := e.queueLogPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// fakePoller makes queue record each poller start instead of starting one.
+// Each started poller gets process id 4321.
+func fakePoller(e *env) *int {
+	var starts int
+	e.startPoller = func(*env, string) (int, time.Time, error) {
+		starts++
+		return 4321, time.Now(), nil
+	}
+	return &starts
+}
+
+// newQueueEnv is an env in an adopted repository where every tool is
+// installed, and GitHub reports #40 as blocked by #38, #41 with the open
+// sub-issue #42, #52 as blocked by #40 with the open sub-issue #53, #60 as
+// closed and #61 as open without blockers.
+func newQueueEnv(t *testing.T) *env {
+	t.Helper()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	fakePoller(e)
+	setStages(t, e, map[int]gh.MergeTarget{
+		40: openIssue,
+		41: openIssue,
+		52: openIssue,
+		60: closedIssue,
+		61: openIssue,
+	}, []gh.Issue{
+		issue(40, blockedBy(ref(38, "OPEN"))),
+		issue(41, subIssues(ref(42, "OPEN"))),
+		issue(52, blockedBy(ref(40, "OPEN")), subIssues(ref(53, "OPEN"))),
+		issue(61),
+	})
+	return e
+}
+
+// deadProcess is the id of a process that has exited.
+func deadProcess(t *testing.T) int {
+	t.Helper()
+	cmd := helperCommand("stdout", "done")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid
+}
+
+func TestQueueAddsRangeAndPullRequest(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	e.rangeIssues = func(_ *env, first, last int) ([]int, error) { return []int{40, 41}, nil }
+	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return map[int][]int{50: {52}}, nil }
+	code, stdout, stderr := runQueueCode(e, "40:41", "50")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := "PR #50 closes #52\n#40 is blocked by #38\n#41 has open sub-issues: #42\n#52 is blocked by #40 and has open sub-issues: #53\n" +
+		"started the poller as process 4321; its log is " + logPath(t, e) + "\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if got, want := queuedIssues(t, e), []int{40, 41, 52}; !slices.Equal(got, want) {
+		t.Errorf("queue = %v, want %v", got, want)
+	}
+}
+
+func TestQueueLeavesOutNumbersThatArentIssues(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	code, stdout, stderr := runQueueCode(e, "40", "99")
+	if want := "bot-sessions queue: #99 isn't an issue in o/r\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if want := "#40 is blocked by #38\nstarted the poller as process 4321; its log is " + logPath(t, e) + "\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if got, want := queuedIssues(t, e), []int{40}; !slices.Equal(got, want) {
+		t.Errorf("queue = %v, want %v", got, want)
+	}
+}
+
+func TestQueueWritesNothingWithoutIssues(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	starts := fakePoller(e)
+	code, stdout, stderr := runQueueCode(e, "99")
+	if want := "bot-sessions queue: #99 isn't an issue in o/r\n"; code != 1 || stdout != "" || stderr != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+	}
+	dir, err := e.sessionsDir(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, queueFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stat %s: %v, want the file to be missing", queueFile, err)
+	}
+	if *starts != 0 {
+		t.Errorf("poller starts = %d, want 0", *starts)
+	}
+}
+
+func TestQueueList(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	notRunning := "the poller is not running; its log is " + logPath(t, e) + "\n"
+	code, stdout, stderr := runQueueCode(e)
+	if want := "the queue is empty\n" + notRunning; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	setQueue(t, e, 61, 40, 52, 60)
+	code, stdout, stderr = runQueueCode(e)
+	want := "#40 is blocked by #38\n#52 is blocked by #40 and has open sub-issues: #53\n#60 is closed\n#61 has no open blockers or sub-issues\n" + notRunning
+	if code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	pid, _ := startHelper(t, "sleep")
+	setPoller(t, e, &pollerState{PID: pid, Started: time.Now(), Checked: time.Now()})
+	_, stdout, _ = runQueueCode(e)
+	if want := fmt.Sprintf("the poller runs as process %d; its log is %s\n", pid, logPath(t, e)); !strings.HasSuffix(stdout, want) {
+		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
+	}
+}
+
+func TestQueueRemove(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	setQueue(t, e, 40, 41, 52, 60)
+	code, stdout, stderr := runQueueCode(e, "--remove", "41", "45", "50:59")
+	if want := "took #41 off the queue\ntook #52 off the queue\n#45 isn't on the queue\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if got, want := queuedIssues(t, e), []int{40, 60}; !slices.Equal(got, want) {
+		t.Errorf("queue = %v, want %v", got, want)
+	}
+	code, stdout, stderr = runQueueCode(e, "--remove", "--all")
+	if want := "took #40 off the queue\ntook #60 off the queue\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if got := queuedIssues(t, e); len(got) != 0 {
+		t.Errorf("queue = %v, want it empty", got)
+	}
+}
+
+func TestQueueAll(t *testing.T) {
+	t.Parallel()
+	const list = "#40 is blocked by #38\n#41 has open sub-issues: #42\n"
+	tests := []struct {
+		name, input string
+		args        []string
+		want        string
+		queued      []int
+	}{
+		{"no", "n\n", []string{"--all"}, list + "Queue 2 issues? [y/N] queued no issue\n", nil},
+		{"yes", "y\n", []string{"--all"}, list + "Queue 2 issues? [y/N] started the poller", []int{40, 41}},
+		{"--yes", "", []string{"--all", "--yes"}, list + "started the poller", []int{40, 41}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newQueueEnv(t)
+			// #52 has a recorded session, and continue --all doesn't skip it.
+			addRecord(t, e, session.Session{Issue: 52, Mode: "plan", Worktree: filepath.Join(e.dir, "wt-52")})
+			setStdin(e, tt.input)
+			code, stdout, stderr := runQueueCode(e, tt.args...)
+			want := tt.want
+			if tt.queued != nil {
+				want += " as process 4321; its log is " + logPath(t, e) + "\n"
+			}
+			if code != 0 || stdout != want || stderr != "" {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+			}
+			if got := queuedIssues(t, e); !slices.Equal(got, tt.queued) {
+				t.Errorf("queue = %v, want %v", got, tt.queued)
+			}
+		})
+	}
+}
+
+func TestQueueRejectsArguments(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--yes"}, "--yes needs --all"},
+		{[]string{"--remove"}, "--remove needs at least one number or range, or --all"},
+		{[]string{"--remove", "--all", "3"}, "--all can't be used with numbers"},
+		{[]string{"--remove", "--all", "--yes"}, "--yes can't be used with --remove"},
+		{[]string{"--remove", "x"}, `"x" is neither an issue number nor a range FIRST:LAST`},
+		{[]string{"--all", "3"}, "--all can't be used with numbers"},
+		{[]string{"--stop", "3"}, "--stop can't be used with other flags or numbers"},
+		{[]string{"--stop", "--remove", "--all"}, "--stop can't be used with other flags or numbers"},
+		{[]string{"--poll", "--stop"}, "--poll can't be used with other flags or numbers"},
+	}
+	for _, tt := range tests {
+		e := testEnv(t, newStartRepo(t))
+		code, stdout, stderr := runQueueCode(e, tt.args...)
+		want := "bot-sessions queue: " + tt.want + "\n" + queueUsage + "\n"
+		if code != 2 || stdout != "" || stderr != want {
+			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q, want 2, none and %q", tt.args, code, stdout, stderr, want)
+		}
+	}
+	e := testEnv(t, newStartRepo(t))
+	if code, stdout, stderr := runQueueCode(e); code != 0 || !strings.HasPrefix(stdout, "the queue is empty\n") || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and an empty queue", code, stdout, stderr)
+	}
+}
+
+func TestQueueStartsOnePoller(t *testing.T) {
+	t.Parallel()
+	pid, _ := startHelper(t, "sleep")
+	tests := []struct {
+		name   string
+		poller func(t *testing.T) *pollerState
+		starts int
+	}{
+		{"running", func(*testing.T) *pollerState {
+			return &pollerState{PID: pid, Started: time.Now(), Checked: time.Now()}
+		}, 0},
+		{"dead process", func(t *testing.T) *pollerState {
+			return &pollerState{PID: deadProcess(t), Started: time.Now(), Checked: time.Now()}
+		}, 1},
+		{"old check", func(*testing.T) *pollerState {
+			return &pollerState{PID: pid, Started: time.Now(), Checked: time.Now().Add(-time.Hour)}
+		}, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newQueueEnv(t)
+			starts := fakePoller(e)
+			setPoller(t, e, tt.poller(t))
+			code, stdout, stderr := runQueueCode(e, "40")
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if *starts != tt.starts {
+				t.Errorf("poller starts = %d, want %d", *starts, tt.starts)
+			}
+			wantPID := pid
+			if tt.starts == 1 {
+				wantPID = 4321
+			}
+			if got := loadQueue(t, e).Poller; got == nil || got.PID != wantPID {
+				t.Errorf("poller = %+v, want process %d", got, wantPID)
+			}
+			if tt.starts == 0 && !strings.Contains(stdout, fmt.Sprintf("the poller runs as process %d;", pid)) {
+				t.Errorf("stdout = %q, want the running poller", stdout)
+			}
+		})
+	}
+}
+
+func TestQueueStartFailureKeepsIssues(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	e.startPoller = func(*env, string) (int, time.Time, error) { return 0, time.Time{}, errors.New("boom") }
+	code, _, stderr := runQueueCode(e, "40")
+	if want := "bot-sessions queue: can't start the poller: boom\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if got, want := queuedIssues(t, e), []int{40}; !slices.Equal(got, want) {
+		t.Errorf("queue = %v, want %v", got, want)
+	}
+}
+
+func TestQueueStop(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	setQueue(t, e, 40, 41)
+	pid, _ := startHelper(t, "sleep")
+	started := time.Now()
+	setPoller(t, e, &pollerState{PID: pid, Started: started, Checked: started})
+	code, stdout, stderr := runQueueCode(e, "--stop")
+	if want := fmt.Sprintf("stopped the poller, process %d\n", pid); code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if err := runner.WaitDead(pid, started, 10*time.Second); err != nil {
+		t.Errorf("the poller's process still runs: %v", err)
+	}
+	q := loadQueue(t, e)
+	if q.Poller != nil || !slices.Equal(q.Issues, []int{40, 41}) {
+		t.Errorf("queue = %+v, want issues [40 41] without a poller", q)
+	}
+	code, stdout, stderr = runQueueCode(e, "--stop")
+	if want := "the poller is not running\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+}
+
+func TestQueueStopLeavesStaleProcessAlone(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	setQueue(t, e, 40)
+	pid, _ := startHelper(t, "sleep")
+	started := time.Now()
+	setPoller(t, e, &pollerState{PID: pid, Started: started, Checked: started.Add(-time.Hour)})
+	code, stdout, stderr := runQueueCode(e, "--stop")
+	if want := "the poller is not running\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if !runner.Alive(pid, started) {
+		t.Error("--stop ended a process whose poller entry is stale")
+	}
+	if q := loadQueue(t, e); q.Poller != nil {
+		t.Errorf("poller = %+v, want none", q.Poller)
+	}
+}
+
+// runPoll runs the poller until the queue is empty or it has slept checks
+// times.
+func runPoll(t *testing.T, e *env, checks int) (int, string, string) {
+	t.Helper()
+	if loadQueue(t, e).Poller == nil {
+		setPoller(t, e, &pollerState{PID: os.Getpid(), Started: time.Now(), Checked: time.Now()})
+	}
+	slept := 0
+	e.sleep = func(_ context.Context, d time.Duration) bool {
+		if d != queueInterval {
+			t.Errorf("the poller sleeps %s, want %s", d, queueInterval)
+		}
+		slept++
+		return slept < checks
+	}
+	return runQueueCode(e, "--poll")
+}
+
+func TestPollRunsUnblockedIssues(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	ran := recordCommands(t, e)
+	setQueue(t, e, 40, 60, 61)
+	code, stdout, stderr := runPoll(t, e, 1)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := []string{"plan 61 without asking"}; !slices.Equal(*ran, want) {
+		t.Errorf("commands = %q, want %q", *ran, want)
+	}
+	for _, want := range []string{" took #60, #61 off the queue\n", " #60 is done\n", " bot-sessions plan 61\n"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout = %q, want it to hold %q", stdout, want)
+		}
+	}
+	q := loadQueue(t, e)
+	if !slices.Equal(q.Issues, []int{40}) || q.Poller == nil || q.Poller.PID != os.Getpid() {
+		t.Errorf("queue = %+v, want issue 40 and this process as the poller", q)
+	}
+}
+
+func TestPollExitsWhenQueueEmpties(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	recordCommands(t, e)
+	setQueue(t, e, 61)
+	code, stdout, stderr := runPoll(t, e, 5)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !strings.HasSuffix(stdout, " the queue is empty; the poller exits\n") {
+		t.Errorf("stdout = %q, want the poller to exit", stdout)
+	}
+	if q := loadQueue(t, e); len(q.Issues) != 0 || q.Poller != nil {
+		t.Errorf("queue = %+v, want it empty without a poller", q)
+	}
+}
+
+func TestPollExitsWhenAnotherPollerRuns(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	ran := recordCommands(t, e)
+	setQueue(t, e, 61)
+	pid, _ := startHelper(t, "sleep")
+	setPoller(t, e, &pollerState{PID: pid, Started: time.Now(), Checked: time.Now()})
+	code, stdout, _ := runPoll(t, e, 5)
+	if want := fmt.Sprintf(" the poller in process %d replaced this one; this poller exits\n", pid); code != 0 || !strings.HasSuffix(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q, want 0 and %q", code, stdout, want)
+	}
+	if len(*ran) != 0 {
+		t.Errorf("commands = %q, want none", *ran)
+	}
+}
+
+func TestPollExitsAfterStop(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	ran := recordCommands(t, e)
+	setQueue(t, e, 61)
+	e.sleep = func(context.Context, time.Duration) bool { return true }
+	code, stdout, _ := runQueueCode(e, "--poll")
+	if want := " the poller was stopped; this poller exits\n"; code != 0 || !strings.HasSuffix(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q, want 0 and %q", code, stdout, want)
+	}
+	if q := loadQueue(t, e); len(*ran) != 0 || q.Poller != nil {
+		t.Errorf("commands = %q, poller = %+v, want none and none", *ran, q.Poller)
+	}
+}
+
+func TestPollLogsFailedStep(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	recordCommands(t, e, "plan 61")
+	setQueue(t, e, 40, 61)
+	code, _, stderr := runPoll(t, e, 1)
+	if code != 0 || !strings.HasSuffix(stderr, " bot-sessions plan: boom\n") {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and the failure", code, stderr)
+	}
+	if got, want := queuedIssues(t, e), []int{40}; !slices.Equal(got, want) {
+		t.Errorf("queue = %v, want %v", got, want)
+	}
+}
+
+func TestPollKeepsIssuesAfterGitHubError(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	ran := recordCommands(t, e)
+	e.fetchMergeTargets = func(*env, string, string, []int) (map[int]gh.MergeTarget, error) {
+		return nil, errors.New("GitHub is down")
+	}
+	setQueue(t, e, 40, 61)
+	code, _, stderr := runPoll(t, e, 2)
+	if want := " bot-sessions queue: GitHub is down\n"; code != 0 || strings.Count(stderr, want) != 2 {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and %q twice", code, stderr, want)
+	}
+	if got, want := queuedIssues(t, e), []int{40, 61}; !slices.Equal(got, want) || len(*ran) != 0 {
+		t.Errorf("queue = %v, commands = %q, want %v and none", got, *ran, want)
+	}
+}
+
+func TestPollSkipsIssuesThatLeaveTheQueueDuringCheck(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		change func(q *queueState)
+		queued []int
+	}{
+		{"removed", func(q *queueState) { q.Issues = []int{40} }, []int{40}},
+		{"another poller", func(q *queueState) { q.Poller = &pollerState{PID: 1} }, []int{40, 61}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newQueueEnv(t)
+			ran := recordCommands(t, e)
+			setQueue(t, e, 40, 61)
+			fetch := e.fetchMergeTargets
+			e.fetchMergeTargets = func(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error) {
+				if err := e.updateQueue(tt.change); err != nil {
+					t.Fatal(err)
+				}
+				return fetch(e, root, remote, numbers)
+			}
+			if code, _, stderr := runPoll(t, e, 1); code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if len(*ran) != 0 {
+				t.Errorf("commands = %q, want none", *ran)
+			}
+			if got := queuedIssues(t, e); !slices.Equal(got, tt.queued) {
+				t.Errorf("queue = %v, want %v", got, tt.queued)
+			}
+		})
+	}
+}

@@ -57,7 +57,7 @@ Each session ends with the command that opens the next step. The session shows t
         - add cases for inputs that users never write,
         - harden one function for the third time.
     - If unsure, ask the maintainer. Don't add code.
-4. After the last review is closed, show and run the command that reviews the branch, as [Draft, plan, build, review](#draft-plan-build-review) describes. The command names the main worktree's full path, such as `bot-sessions -C C:\projects\app review 60`. The review session pushes and opens the PR.
+4. After the last review is closed, show and run the command that reviews the branch, as [Draft, plan, build, review](#draft-plan-build-review) describes. The command names the main worktree's full path, such as `bot-sessions -C C:\projects\app review 60`. [Who does what](#who-does-what) names who pushes the branch and opens the PR.
 5. Review with roborev and by hand. Squash-merge the PR. The issue closes itself.
 
 The branch types are `feat`, `fix`, `docs`, `refactor`, `perf`, `style`, `test`, `ci` and `chore`. Labels match the types, except that `fix` uses the `bug` label.

@@ -297,6 +297,52 @@ func TestStatusMarksFailedSessions(t *testing.T) {
 	}
 }
 
+func TestStatusMarksQueuedIssues(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	fixture, err := os.ReadFile(filepath.Join(testdataDir, "status-states.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setPages(t, e, fixture)
+	setQueue(t, e, 3)
+	out := runStatusOK(t, e)
+	for n, want := range map[int]string{
+		3: "#3 #4, queued Open sessions",
+		5: "#5 unplanned Release binaries",
+	} {
+		if got := statusLine(t, out, n); got != want {
+			t.Errorf("#%d's row = %q, want %q", n, got, want)
+		}
+	}
+}
+
+func TestStatusMarksQueuedParent(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{
+		issue(1, subIssues(ref(2, "OPEN"))),
+		issue(2, parentOf(1)),
+		issue(3, subIssues(ref(4, "OPEN"))),
+		issue(4, parentOf(3)),
+	}, nil)
+	setQueue(t, e, 1)
+	out := runStatusOK(t, e)
+	if got, want := statusLine(t, out, 1), "#1 queued Issue 1"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
+	}
+	if got, want := statusLine(t, out, 3), "#3 Issue 3"; got != want {
+		t.Errorf("row = %q, want %q", got, want)
+	}
+	md := runStatusOK(t, e, "--md")
+	for _, want := range []string{"- #1 Issue 1 (queued)\n", "- #3 Issue 3\n"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown = %q, want it to hold %q", md, want)
+		}
+	}
+}
+
 func TestStatusStalePlan(t *testing.T) {
 	t.Parallel()
 	saved := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
@@ -850,6 +896,8 @@ func TestStatusBuildingNote(t *testing.T) {
 		{item{pr: 12, failed: true, blockers: []string{"#4"}}, "PR #12, session failed, blocked by #4"},
 		{item{state: statePlanned, failed: true}, "planned, session failed"},
 		{item{state: stateBlocked, blockers: []string{"#7"}, failed: true}, "#7, session failed"},
+		{item{state: stateBlocked, blockers: []string{"#7"}, queued: true}, "#7, queued"},
+		{item{session: true, failed: true, queued: true}, "session failed, queued"},
 	} {
 		if got := (entry{item: &tc.it}).note(); got != tc.want {
 			t.Errorf("note() = %q, want %q", got, tc.want)
