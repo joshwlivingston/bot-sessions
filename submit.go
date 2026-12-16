@@ -13,6 +13,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -97,7 +98,7 @@ func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("#%d: %s: %v", n, prDraftFile(n), err)
 	}
-	dir := sessionDir(root, n)
+	dir := session.IssueDir(root, n)
 	if _, err := os.Lstat(dir); err != nil {
 		return fmt.Errorf("#%d has no worktree: %s is missing", n, dir)
 	}

@@ -6,12 +6,12 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -92,7 +92,7 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 		return err
 	}
 	inside := os.Getenv(worktreeEnv)
-	own := slices.IndexFunc(issues, func(n int) bool { return inside != "" && e.samePath(sessionDir(root, n), inside) })
+	own := slices.IndexFunc(issues, func(n int) bool { return inside != "" && e.samePath(session.IssueDir(root, n), inside) })
 	var errs []error
 	for i, n := range issues {
 		if i != own {
@@ -125,7 +125,7 @@ func (e *env) review(root string, issue, pr int, handOff bool, stdout io.Writer)
 			return err
 		}
 	}
-	dir := sessionDir(root, issue)
+	dir := session.IssueDir(root, issue)
 	var head gh.Head
 	if pr != 0 {
 		if head, err = e.fetchPRHead(e, root, remote, pr); err != nil {
@@ -146,10 +146,8 @@ func (e *env) review(root string, issue, pr int, handOff bool, stdout io.Writer)
 	if err != nil {
 		return err
 	}
-	num := fmt.Sprint(issue)
-	name := fmt.Sprintf("%s/%s (review)", filepath.Base(root), num)
-	s := session{issue: issue, mode: "review", name: name, prompt: "review " + num, dir: dir, existing: true}
-	return e.launch(root, self, "", []session{s}, stdout)
+	s := opening{Session: session.New(root, issue, "review"), existing: true}
+	return e.launch(root, self, "", []opening{s}, stdout)
 }
 
 // openPR is the open pull request that closes issue, or 0 when the issue
@@ -259,7 +257,7 @@ func (e *env) restoreWorktree(root string, issue, pr int, head gh.Head, dir stri
 	if out, err := e.git.Cmd(root, "fetch", "-q", push, "+refs/heads/"+head.Branch+":"+tracking).CombinedOutput(); err != nil {
 		return fmt.Errorf("git fetch %s %s: %v: %s", push, head.Branch, err, strings.TrimSpace(string(out)))
 	}
-	if err := e.ensureIgnored(root, worktreesFolder, io.Discard); err != nil {
+	if err := e.ensureIgnored(root, session.WorktreesFolder, io.Discard); err != nil {
 		return err
 	}
 	upstream := push + "/" + head.Branch

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // fakeGh makes runGh answer each call from replies, keyed by the call's
@@ -239,7 +241,7 @@ func TestIssueDraftRunsAsDraft(t *testing.T) {
 			if len(*argvs) != 1 {
 				t.Errorf("commands = %q, want one tab", *argvs)
 			}
-			if got, want := readFile(t, draftPromptFile(dir, 1)), draftPrompt("x"); got != want {
+			if got, want := readFile(t, draftPromptFile(dir, 1)), (session.Draft{}).MessagePrompt("x"); got != want {
 				t.Errorf("prompt = %q, want %q", got, want)
 			}
 		})

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func worktreeOf(t *testing.T, e *env, issue int) string {
@@ -149,7 +150,7 @@ func TestAddWorktreeRefusesRecordedPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = e.addWorktree(dir, session{issue: 14, mode: "plan", dir: wt}, "HEAD")
+	err = e.addWorktree(dir, opening{Session: &session.Session{Issue: 14, Mode: "plan", Worktree: wt}}, "HEAD")
 	if want := "issue 14 already has a plan session in " + wt + "; end it or run bot-sessions prune"; err == nil || err.Error() != want {
 		t.Errorf("addWorktree = %v, want %q", err, want)
 	}
@@ -166,7 +167,7 @@ func TestAddWorktreeDropsRecordWhenGitFails(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
-	s := session{issue: 14, mode: "plan", dir: worktreeOf(t, e, 14)}
+	s := opening{Session: &session.Session{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, e, 14)}}
 	if err := e.addWorktree(dir, s, "refs/heads/missing"); err == nil || !strings.HasPrefix(err.Error(), "git worktree add ") {
 		t.Errorf("addWorktree = %v, want a git worktree add error", err)
 	}

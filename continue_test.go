@@ -16,6 +16,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // fakeRunner records the command lines that would open each window instead
@@ -1049,12 +1050,12 @@ func TestLaunchKeepsAFailedRecordsErrorWhenAnotherSessionFails(t *testing.T) {
 	argvs := fakeStart(t, e, "windows")
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
 	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now(), Error: "boom"})
-	taken := newSession(dir, 16, "plan")
-	if err := os.MkdirAll(taken.dir, 0o755); err != nil {
+	taken := opening{Session: session.New(dir, 16, "plan")}
+	if err := os.MkdirAll(taken.Worktree, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	replace := session{issue: 14, mode: "plan", name: "r/14 (plan)", prompt: "plan 14", dir: wt, existing: true, replace: true}
-	if err := e.launch(dir, "bot-sessions", "", []session{replace, taken}, io.Discard); err == nil || !strings.Contains(err.Error(), "didn't create it") {
+	replace := opening{Session: &session.Session{Issue: 14, Mode: "plan", Worktree: wt}, existing: true, replace: true}
+	if err := e.launch(dir, "bot-sessions", "", []opening{replace, taken}, io.Discard); err == nil || !strings.Contains(err.Error(), "didn't create it") {
 		t.Errorf("launch error = %v, want #16's taken folder", err)
 	}
 	if len(*argvs) != 0 {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // newConfirm asks questions on w and reads answers from r. Only y or yes
@@ -270,24 +271,19 @@ type process struct {
 	host    string
 	started time.Time
 	idle    bool
-	session sessionProcess
+	// session is read from its wrapper's command line, and its WrapperPID
+	// is the wrapper's PID. It stays nil when the process belongs to no
+	// session.
+	session *session.Session
 }
 
-// sessionProcess is the bot-sessions session that a process belongs to,
-// read from its wrapper's command line. wrapper is the wrapper's PID, and
-// stays 0 when the process belongs to no session.
-type sessionProcess struct {
-	issue   int
-	mode    string
-	wrapper int
-}
-
-// describe names the session, such as the plan session for #422.
-func (s sessionProcess) describe() string {
-	if s.mode == "draft" {
-		return "a draft session"
+// sessionIssue is the issue of the session that p belongs to, or 0 when p
+// belongs to no session or to one without an issue.
+func (p process) sessionIssue() int {
+	if p.session == nil || !p.session.Step().HasIssue() {
+		return 0
 	}
-	return fmt.Sprintf("the %s session for #%d", s.mode, s.issue)
+	return p.session.Issue
 }
 
 // blocking lists the processes that keep rec's worktree from being removed.
@@ -303,7 +299,7 @@ func (e *env) blocking(rec sessionRecord, issue bool) []process {
 // than rec's own. The error that such a session causes names bot-sessions
 // end with rec's issue, so end stops it with rec's session.
 func sameIssue(rec sessionRecord, p process) bool {
-	return rec.Issue > 0 && p.session.wrapper != 0 && p.session.mode != "draft" && p.session.issue == rec.Issue
+	return rec.Issue > 0 && p.sessionIssue() == rec.Issue
 }
 
 // issueSessions lists the processes in rec's worktree that belong to
@@ -318,12 +314,12 @@ func (e *env) endIssueSessions(rec sessionRecord) error {
 	ended := map[int]bool{}
 	var errs []error
 	for _, p := range e.issueSessions(rec) {
-		if ended[p.session.wrapper] {
+		if ended[p.session.WrapperPID] {
 			continue
 		}
-		ended[p.session.wrapper] = true
-		s := sessionRecord{WrapperPID: p.session.wrapper, Started: e.now()}
-		if p.pid != p.session.wrapper {
+		ended[p.session.WrapperPID] = true
+		s := sessionRecord{WrapperPID: p.session.WrapperPID, Started: e.now()}
+		if p.pid != p.session.WrapperPID {
 			s.ClaudePID = p.pid
 		}
 		errs = append(errs, e.endSession(s))
@@ -343,8 +339,8 @@ func describeProcesses(others []process) string {
 	names := make([]string, len(others))
 	for i, p := range others {
 		names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
-		if p.session.wrapper != 0 {
-			names[i] += ", " + p.session.describe()
+		if p.session != nil {
+			names[i] += ", " + p.session.Step().Describe()
 			continue
 		}
 		if p.host != "" {
@@ -385,7 +381,7 @@ func stopHint(root string, others []process) string {
 	if len(issues) > 1 {
 		hint += "s"
 	}
-	if slices.ContainsFunc(others, func(p process) bool { return p.session.wrapper == 0 || p.session.mode == "draft" }) {
+	if slices.ContainsFunc(others, func(p process) bool { return p.sessionIssue() == 0 }) {
 		hint = "close the other programs, and " + hint
 	}
 	return hint
@@ -396,8 +392,8 @@ func stopHint(root string, others []process) string {
 func sessionIssues(others []process) []int {
 	var issues []int
 	for _, p := range others {
-		if p.session.wrapper != 0 && p.session.mode != "draft" && !slices.Contains(issues, p.session.issue) {
-			issues = append(issues, p.session.issue)
+		if n := p.sessionIssue(); n != 0 && !slices.Contains(issues, n) {
+			issues = append(issues, n)
 		}
 	}
 	return issues

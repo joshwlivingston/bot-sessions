@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -121,8 +122,7 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
-	repo := filepath.Base(root)
-	var sessions []session
+	var sessions []opening
 	for _, r := range targets {
 		m := mode
 		if m == "" {
@@ -145,24 +145,19 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 				continue
 			}
 		}
-		num := strconv.Itoa(r.Issue)
-		s := session{
-			issue:    r.Issue,
-			mode:     m,
-			name:     fmt.Sprintf("%s/%s (%s)", repo, num, m),
-			prompt:   m + " " + num,
-			dir:      r.Worktree,
+		s := opening{
+			Session:  &session.Session{Issue: r.Issue, Mode: m, Worktree: r.Worktree},
 			existing: true,
 			replace:  true,
 			fresh:    base,
 		}
 		if reason != "" {
-			file, err := e.writeRestartPrompt(r.Issue, s.prompt+"\n\nReason for going back: "+reason)
+			file, err := e.writeRestartPrompt(r.Issue, s.firstPrompt()+"\n\nReason for going back: "+reason)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("#%d: %v", r.Issue, err))
 				continue
 			}
-			s.prompt, s.promptFile = "", file
+			s.promptFile = file
 		}
 		sessions = append(sessions, s)
 	}
@@ -172,8 +167,8 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 	// The new tab of the session that restart runs in ends restart, so
 	// that tab opens last. It stays closed after an error, which then stays
 	// readable in the session.
-	var own []session
-	if i := slices.IndexFunc(sessions, func(s session) bool { return e.runsIn(s.dir) }); i >= 0 {
+	var own []opening
+	if i := slices.IndexFunc(sessions, func(s opening) bool { return e.runsIn(s.Worktree) }); i >= 0 {
 		own = sessions[i : i+1]
 		sessions = slices.Delete(slices.Clone(sessions), i, i+1)
 	}
@@ -187,12 +182,12 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 		if own[0].promptFile != "" {
 			os.Remove(own[0].promptFile)
 		}
-		return fmt.Errorf("%w\n#%d's session stays open, so these errors stay readable; run the command again for #%d", err, own[0].issue, own[0].issue)
+		return fmt.Errorf("%w\n#%d's session stays open, so these errors stay readable; run the command again for #%d", err, own[0].Issue, own[0].Issue)
 	}
 	// The new tab's wrapper can end this session before or after its turn
 	// ends, so the mark goes on before the tab opens.
 	mark := func(on bool) error {
-		_, err := e.updateRecord(own[0].dir, func(r *sessionRecord) { r.Restarted = on })
+		_, err := e.updateRecord(own[0].Worktree, func(r *sessionRecord) { r.Restarted = on })
 		return err
 	}
 	if err := mark(true); err != nil {

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func newBuildCmd(e *env) *cobra.Command {
@@ -133,7 +135,7 @@ func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, 
 			return
 		}
 		// build replaces only a plan session in the issue's own worktree.
-		if dir := sessionDir(root, r.Issue); !e.samePath(r.Worktree, dir) {
+		if dir := session.IssueDir(root, r.Issue); !e.samePath(r.Worktree, dir) {
 			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run %s\n", r.Issue, r.Worktree, dir, e.selfCommand("continue", strconv.Itoa(r.Issue)))
 			return
 		}
@@ -167,7 +169,7 @@ func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, 
 	for _, n := range candidates {
 		branch := false
 		if current[n] {
-			if branch, err = e.hasBranch(sessionDir(root, n)); err != nil {
+			if branch, err = e.hasBranch(session.IssueDir(root, n)); err != nil {
 				num := strconv.Itoa(n)
 				fmt.Fprintf(stdout, "#%d stays in planning: %v; run %s, then %s\n", n, err, e.selfCommand("end", num), e.selfCommand("continue", num))
 				continue
@@ -238,10 +240,10 @@ func (e *env) openBuildSessions(issues []int, ask bool, stdout io.Writer) (hande
 	if err != nil {
 		return false, err
 	}
-	sessions := make([]session, len(issues))
+	sessions := make([]opening, len(issues))
 	var plans []sessionRecord
 	for i, n := range issues {
-		sessions[i] = newSession(root, n, "build")
+		sessions[i] = opening{Session: session.New(root, n, "build")}
 		if r, ok := e.planToReplace(sessions[i], records); ok {
 			plans = append(plans, r)
 			continue
@@ -285,9 +287,9 @@ func (e *env) hasBranch(worktree string) (bool, error) {
 // planToReplace returns the recorded plan session that s replaces. A
 // build session replaces the plan session once the plan file exists,
 // because the plan is done.
-func (e *env) planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
+func (e *env) planToReplace(s opening, records []sessionRecord) (sessionRecord, bool) {
 	for _, r := range records {
-		if s.mode == "build" && r.Issue == s.issue && r.Mode == "plan" && e.samePath(r.Worktree, s.dir) {
+		if s.Mode == "build" && r.Issue == s.Issue && r.Mode == "plan" && e.samePath(r.Worktree, s.Worktree) {
 			return r, true
 		}
 	}

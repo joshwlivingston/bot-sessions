@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // waitForProcessIn waits until processesIn lists pid, because a process
@@ -211,7 +213,7 @@ func TestReadCommandLine(t *testing.T) {
 // Claude Code. It returns both PIDs.
 func startWrapper(t *testing.T, e *env, dir string, issue int, mode string) (wrapper, child int) {
 	t.Helper()
-	cmd := helperCommand("wrapper", sessionArgs(os.Args[0], session{issue: issue, mode: mode})[1:]...)
+	cmd := helperCommand("wrapper", sessionArgs(dir, os.Args[0], opening{Session: &session.Session{Issue: issue, Mode: mode}})[1:]...)
 	cmd.Env = append(cmd.Env, "BOT_SESSIONS_HELPER_DIR="+dir)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -251,10 +253,10 @@ func TestProcessesInNamesSession(t *testing.T) {
 	t.Cleanup(func() { plain.Process.Kill(); plain.Wait() })
 
 	found := waitForProcessIn(t, e, dir, plain.Process.Pid)
-	want := map[int]sessionProcess{child: {issue: 422, mode: "plan", wrapper: wrapper}, plain.Process.Pid: {}}
+	want := map[int]*session.Session{child: {Issue: 422, Mode: "plan", WrapperPID: wrapper}, plain.Process.Pid: nil}
 	for pid, s := range want {
 		i := slices.IndexFunc(found, func(p process) bool { return p.pid == pid })
-		if i < 0 || found[i].session != s {
+		if i < 0 || !reflect.DeepEqual(found[i].session, s) {
 			t.Errorf("processesIn = %+v, want process %d with session %+v", found, pid, s)
 		}
 	}

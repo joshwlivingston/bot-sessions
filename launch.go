@@ -18,16 +18,17 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
-type session struct {
-	issue  int
-	mode   string
-	name   string
-	prompt string
-	// dir is the session's worktree.
-	dir string
-	// promptFile holds the session's first prompt, in place of prompt.
+// opening is a request to open a session's tab. Its flags describe the one
+// tab, and sessions.json never holds them.
+type opening struct {
+	*session.Session
+	// promptFile holds the session's first prompt, in place of the step's
+	// first prompt. The wrapper reads it, instead of taking the prompt as
+	// an argument, so a message with newlines skips the quoting that wt and
+	// tmux do.
 	promptFile string
 	// existing is true when the session opens in a worktree that is already
 	// there, which stays when the tab fails to open.
@@ -41,23 +42,24 @@ type session struct {
 	fresh string
 }
 
-// newSession is issue n's session in mode, in the issue's own worktree
-// under root, the main worktree.
-func newSession(root string, n int, mode string) session {
-	num := strconv.Itoa(n)
-	return session{
-		issue:  n,
-		mode:   mode,
-		name:   fmt.Sprintf("%s/%s (%s)", filepath.Base(root), num, mode),
-		prompt: mode + " " + num,
-		dir:    sessionDir(root, n),
+// title is the tab's name, under root, the main worktree.
+func (o opening) title(root string) string {
+	return o.Step().Title(filepath.Base(root))
+}
+
+// firstPrompt is the prompt on the tab's command line, or "" when the
+// prompt file holds it.
+func (o opening) firstPrompt() string {
+	if o.promptFile != "" {
+		return ""
 	}
+	return o.Step().FirstPrompt()
 }
 
 // openNew opens each session in a new worktree from the default branch.
 // With ask, it asks the opt-in question first. before runs after every
 // check, just before the worktrees are created, and may be nil.
-func (e *env) openNew(root string, sessions []session, ask bool, before func() error, stdout io.Writer) error {
+func (e *env) openNew(root string, sessions []opening, ask bool, before func() error, stdout io.Writer) error {
 	if ask {
 		if err := e.askOptIn(e, root, stdout); err != nil {
 			return err
@@ -66,7 +68,7 @@ func (e *env) openNew(root string, sessions []session, ask bool, before func() e
 	if err := e.ensurePlanFolder(root, planDir, stdout); err != nil {
 		return err
 	}
-	if err := e.ensureIgnored(root, worktreesFolder, stdout); err != nil {
+	if err := e.ensureIgnored(root, session.WorktreesFolder, stdout); err != nil {
 		return err
 	}
 	self, err := e.selfPath()
@@ -89,7 +91,7 @@ func (e *env) openNew(root string, sessions []session, ask bool, before func() e
 // in its existing worktree, and opens its tab or window. When a tab fails to
 // open, it removes the worktrees, records and prompt files of the sessions
 // that never opened. An existing worktree stays.
-func (e *env) launch(root, self, base string, sessions []session, stdout io.Writer) (err error) {
+func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writer) (err error) {
 	created, launched := 0, 0
 	// cleared holds the error of each failed record that a replacing tab
 	// would clear, by worktree. opening is set once every record is ready.
@@ -107,26 +109,26 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 				// The failed session that the tab would have replaced
 				// stays failed, with the error of the tab that failed to
 				// open.
-				reason, ok := cleared[s.dir]
+				reason, ok := cleared[s.Worktree]
 				if opening {
 					reason = err.Error()
 				}
 				if ok {
-					if ferr := e.failRecord(s.dir, 0, reason); ferr != nil {
+					if ferr := e.failRecord(s.Worktree, 0, reason); ferr != nil {
 						err = errors.Join(err, ferr)
 					}
 				}
 				continue
 			}
 			if s.existing {
-				if derr := e.dropRecord(s.dir); derr != nil {
+				if derr := e.dropRecord(s.Worktree); derr != nil {
 					err = errors.Join(err, derr)
 				}
 				continue
 			}
 			// closeSession says why a worktree stays.
-			if _, cerr := e.closeSession(root, sessionRecord{Worktree: s.dir}, false, false, func(string) bool { return false }, stdout); cerr != nil {
-				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
+			if _, cerr := e.closeSession(root, sessionRecord{Worktree: s.Worktree}, false, false, func(string) bool { return false }, stdout); cerr != nil {
+				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.Worktree, cerr))
 			}
 		}
 	}()
@@ -136,15 +138,15 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 			// A failed record lets every command replace the session.
 			// Cleared, it counts as starting until the new wrapper claims
 			// it.
-			_, err = e.updateRecord(s.dir, func(r *sessionRecord) {
-				if e.samePath(r.Worktree, s.dir) && r.Error != "" {
-					cleared[s.dir] = r.Error
+			_, err = e.updateRecord(s.Worktree, func(r *sessionRecord) {
+				if e.samePath(r.Worktree, s.Worktree) && r.Error != "" {
+					cleared[s.Worktree] = r.Error
 					r.Error, r.Started = "", e.now()
 				}
 			})
 		case s.existing:
 			err = e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
-				return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: e.now()}), nil
+				return append(r, sessionRecord{Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
 			})
 		default:
 			err = e.addWorktree(root, s, base)
@@ -157,16 +159,16 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 
 	windows := make([]runner.Window, len(sessions))
 	for i, s := range sessions {
-		windows[i] = runner.Window{Name: s.name, Dir: s.dir, Argv: sessionArgs(self, s, e.claudeArgs...)}
+		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, e.claudeArgs...)}
 	}
 	opened := e.now()
 	opening = true
 	attach, err := e.newRunner(e).Open(windows, func(i int) {
 		launched++
-		if sessions[i].prompt == "" {
-			fmt.Fprintf(stdout, "started %s\n", sessions[i].name)
+		if prompt := sessions[i].firstPrompt(); prompt == "" {
+			fmt.Fprintf(stdout, "started %s\n", sessions[i].title(root))
 		} else {
-			fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].name, sessions[i].prompt)
+			fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].title(root), prompt)
 		}
 	})
 	if err != nil {
@@ -189,13 +191,12 @@ const launchPoll = 200 * time.Millisecond
 // whose command never runs, and nothing else would report it. A session
 // whose wrapper never starts gets an error on its record, unless an older
 // wrapper that may still run holds the record.
-func (e *env) waitStarted(sessions []session, opened time.Time) error {
+func (e *env) waitStarted(sessions []opening, opened time.Time) error {
 	if e.launchWait <= 0 {
 		return nil
 	}
-	failed := func(s session, reason string) error {
-		label := sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir}.label()
-		return fmt.Errorf("%s's %s session failed to start: %s", label, s.mode, reason)
+	failed := func(s opening, reason string) error {
+		return fmt.Errorf("%s's %s session failed to start: %s", s.Label(), s.Mode, reason)
 	}
 	pending := slices.Clone(sessions)
 	var errs []error
@@ -205,8 +206,8 @@ func (e *env) waitStarted(sessions []session, opened time.Time) error {
 		if err != nil {
 			return errors.Join(append(errs, err)...)
 		}
-		pending = slices.DeleteFunc(pending, func(s session) bool {
-			i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, s.dir) })
+		pending = slices.DeleteFunc(pending, func(s opening) bool {
+			i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, s.Worktree) })
 			if i < 0 {
 				return false
 			}
@@ -230,7 +231,7 @@ func (e *env) waitStarted(sessions []session, opened time.Time) error {
 	}
 	for _, s := range pending {
 		reason := fmt.Sprintf("its tab opened, but the session didn't start within %s; the tab may show why", e.launchWait)
-		if err := e.failRecord(s.dir, 0, reason); err != nil {
+		if err := e.failRecord(s.Worktree, 0, reason); err != nil {
 			errs = append(errs, err)
 		}
 		errs = append(errs, failed(s, reason))
@@ -247,23 +248,19 @@ func (e *env) within(dir, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// worktreesFolder holds one worktree per session, relative to the main
-// worktree.
-const worktreesFolder = ".claude/worktrees"
-
 // checkWorktreePath refuses a session whose worktree path is taken, because
 // a worktree left over from an earlier session may be built on an old main.
-func (e *env) checkWorktreePath(s session, records []sessionRecord) error {
+func (e *env) checkWorktreePath(s opening, records []sessionRecord) error {
 	for _, r := range records {
-		if r.known() && e.samePath(r.Worktree, s.dir) {
-			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.dir, e.selfCommand("prune"))
+		if r.known() && e.samePath(r.Worktree, s.Worktree) {
+			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.Worktree, e.selfCommand("prune"))
 		}
 	}
-	if _, err := os.Lstat(s.dir); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(s.Worktree); !errors.Is(err, fs.ErrNotExist) {
 		if err != nil {
 			return err
 		}
-		return fmt.Errorf("%s exists, and bot-sessions didn't create it; move or remove it", s.dir)
+		return fmt.Errorf("%s exists, and bot-sessions didn't create it; move or remove it", s.Worktree)
 	}
 	return nil
 }
@@ -302,7 +299,7 @@ func (e *env) freshBase(root, remote string) (string, error) {
 
 // addWorktree creates the session's worktree, detached at base, and records
 // the session.
-func (e *env) addWorktree(root string, s session, base string) error {
+func (e *env) addWorktree(root string, s opening, base string) error {
 	// The check runs again under the lock, because another start for the
 	// same issue can pass the first check while this one fetches.
 	err := e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
@@ -312,39 +309,34 @@ func (e *env) addWorktree(root string, s session, base string) error {
 		// checkWorktreePath let only a record with an unknown mode through.
 		// Left in place, it would share the path, and prune or end would
 		// remove the new session's worktree with it.
-		r = slices.DeleteFunc(r, func(old sessionRecord) bool { return e.samePath(old.Worktree, s.dir) })
-		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: e.now()}), nil
+		r = slices.DeleteFunc(r, func(old sessionRecord) bool { return e.samePath(old.Worktree, s.Worktree) })
+		return append(r, sessionRecord{Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
 	})
 	if err != nil {
 		return err
 	}
-	if out, err := e.git.Cmd(root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
-		err = fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
+	if out, err := e.git.Cmd(root, "worktree", "add", "-q", "--detach", s.Worktree, base).CombinedOutput(); err != nil {
+		err = fmt.Errorf("git worktree add %s: %v: %s", s.Worktree, err, strings.TrimSpace(string(out)))
 		// A record without a worktree would block the next start.
-		return errors.Join(err, e.dropRecord(s.dir))
+		return errors.Join(err, e.dropRecord(s.Worktree))
 	}
 	return nil
 }
 
-// sessionDir is the worktree that start opens for issue n.
-func sessionDir(root string, n int) string {
-	return filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+strconv.Itoa(n))
-}
-
-// claudeArgs is the command line that starts Claude Code for session s,
-// with extra flags for Claude Code.
-func claudeArgs(s session, extra []string) []string {
-	return claude.Args(s.name, s.prompt, extra...)
+// claudeArgs is the command line that starts Claude Code for session s
+// under root, the main worktree, with extra flags for Claude Code.
+func claudeArgs(root string, s opening, extra []string) []string {
+	return claude.Args(s.title(root), s.firstPrompt(), extra...)
 }
 
 // sessionArgs runs Claude Code through the session wrapper, which records
 // the session and cleans up after it. extra holds flags for Claude Code.
-func sessionArgs(self string, s session, extra ...string) []string {
+func sessionArgs(root, self string, s opening, extra ...string) []string {
 	argv := []string{self, "session"}
-	if s.mode != "draft" {
-		argv = append(argv, "--issue", strconv.Itoa(s.issue))
+	if s.Step().HasIssue() {
+		argv = append(argv, "--issue", strconv.Itoa(s.Issue))
 	}
-	argv = append(argv, "--mode", s.mode)
+	argv = append(argv, "--mode", s.Mode)
 	if s.promptFile != "" {
 		argv = append(argv, "--prompt-file", s.promptFile)
 	}
@@ -355,21 +347,21 @@ func sessionArgs(self string, s session, extra ...string) []string {
 		argv = append(argv, "--fresh", s.fresh)
 	}
 	argv = append(argv, "--")
-	return append(argv, claudeArgs(s, extra)...)
+	return append(argv, claudeArgs(root, s, extra)...)
 }
 
 // parseSessionArgs reads the issue and mode from a session wrapper's
 // command line, as sessionArgs builds it. The program must be bot-sessions,
 // by the name that this process runs under. A draft session lacks an issue.
-func parseSessionArgs(argv []string) (sessionProcess, bool) {
+func parseSessionArgs(argv []string) (*session.Session, bool) {
 	program := func(path string) string {
 		base := strings.ToLower(filepath.Base(strings.ReplaceAll(path, `\`, "/")))
 		return strings.TrimSuffix(base, ".exe")
 	}
 	if len(argv) < 2 || program(argv[0]) != program(os.Args[0]) || argv[1] != "session" {
-		return sessionProcess{}, false
+		return nil, false
 	}
-	var s sessionProcess
+	s := &session.Session{}
 	issue := ""
 	for i := 2; i < len(argv) && argv[i] != "--"; i++ {
 		name, value, inline := strings.Cut(argv[i], "=")
@@ -386,18 +378,19 @@ func parseSessionArgs(argv []string) (sessionProcess, bool) {
 		if name == "--issue" {
 			issue = value
 		} else {
-			s.mode = value
+			s.Mode = value
 		}
 	}
-	if s.mode == "" {
-		return sessionProcess{}, false
+	st, ok := session.Lookup(s.Mode)
+	if !ok {
+		return nil, false
 	}
-	if s.mode != "draft" {
+	if st.HasIssue() {
 		n, err := strconv.Atoi(issue)
 		if err != nil || n < 1 {
-			return sessionProcess{}, false
+			return nil, false
 		}
-		s.issue = n
+		s.Issue = n
 	}
 	return s, true
 }

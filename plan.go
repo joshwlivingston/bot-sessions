@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func newPlanCmd(e *env) *cobra.Command {
@@ -85,9 +87,9 @@ func (e *env) planSessions(issues []int, ask bool, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	sessions := make([]session, len(issues))
+	sessions := make([]opening, len(issues))
 	for i, n := range issues {
-		sessions[i] = newSession(root, n, "plan")
+		sessions[i] = opening{Session: session.New(root, n, "plan")}
 		if err := e.checkWorktreePath(sessions[i], records); err != nil {
 			return err
 		}

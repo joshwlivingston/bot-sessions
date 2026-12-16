@@ -18,11 +18,12 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/guard"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
 func newSessionCmd(e *env) *cobra.Command {
-	var opts sessionOptions
+	opts := opening{Session: &session.Session{}}
 	const summary = "run Claude Code in a session's tab and clean up when it exits"
 	cmd := &cobra.Command{
 		Use:    strings.TrimPrefix(sessionSynopsis, "bot-sessions "),
@@ -36,8 +37,8 @@ func newSessionCmd(e *env) *cobra.Command {
 	flags := cmd.Flags()
 	// Claude Code's own flags follow its name.
 	flags.SetInterspersed(false)
-	flags.IntVar(&opts.issue, "issue", 0, "the session's issue")
-	flags.StringVar(&opts.mode, "mode", "", "the session's mode: plan, build, review or draft")
+	flags.IntVar(&opts.Issue, "issue", 0, "the session's issue")
+	flags.StringVar(&opts.Mode, "mode", "", "the session's mode: plan, build, review or draft")
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "the file that holds the first prompt, which draft mode needs")
 	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before Claude Code starts")
 	flags.StringVar(&opts.fresh, "fresh", "", "with --replace, recreate the worktree at this commit and delete the issue's plan files")
@@ -45,23 +46,6 @@ func newSessionCmd(e *env) *cobra.Command {
 }
 
 const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH) -- claude ARGS..."
-
-type sessionOptions struct {
-	issue int
-	mode  string
-	// promptFile holds the first prompt of a draft session, or of a
-	// session that restart opened with a reason. The wrapper reads it,
-	// instead of taking the prompt as an argument, so a message with
-	// newlines skips the quoting that wt and tmux do.
-	promptFile string
-	// replace ends the session recorded in the worktree, as restart asks.
-	// The wrapper runs in a new tab, outside the old session's processes,
-	// so it keeps running after that session ends.
-	replace bool
-	// fresh is the commit that a replacing wrapper recreates the worktree
-	// from.
-	fresh string
-}
 
 // modeEnv holds the session's mode, which guard reads.
 const modeEnv = guard.ModeEnv
@@ -74,17 +58,17 @@ const worktreeEnv = "BOT_SESSIONS_WORKTREE"
 // runSession is the program in each tab that bot-sessions opens. It
 // records its own PID and Claude Code's, waits for Claude Code to exit and
 // cleans up. It exits with status 0 so the terminal closes the tab.
-func (e *env) runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) int {
-	valid := opts.issue >= 1 && (opts.fresh == "" || opts.replace)
-	if opts.mode == "draft" {
-		valid = opts.issue == 0 && opts.promptFile != "" && !opts.replace
+func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) int {
+	valid := opts.Issue >= 1 && (opts.fresh == "" || opts.replace)
+	if opts.Mode == "draft" {
+		valid = opts.Issue == 0 && opts.promptFile != "" && !opts.replace
 	}
 	if !valid || len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
 		return 2
 	}
-	if !slices.Contains(sessionModes, opts.mode) {
-		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review or draft\n", opts.mode)
+	if !slices.Contains(sessionModes, opts.Mode) {
+		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review or draft\n", opts.Mode)
 		return 2
 	}
 	// wrapSession moves the process to the main worktree, and the pause
@@ -104,7 +88,7 @@ func (e *env) runSession(opts sessionOptions, args []string, stdout, stderr io.W
 	return 0
 }
 
-func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.Writer) (err error) {
+func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer) (err error) {
 	worktree := e.dir
 	// A wrapper that fails before Claude Code starts waits for Enter. Its
 	// record shows the error, and its claim would otherwise block the next
@@ -138,13 +122,13 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 		}
 	}
 	if opts.fresh != "" {
-		if err := e.startOver(root, opts.issue, opts.mode, worktree, opts.fresh, stdout); err != nil {
+		if err := e.startOver(root, opts.Issue, opts.Mode, worktree, opts.fresh, stdout); err != nil {
 			return err
 		}
 	}
 	rec := sessionRecord{
-		Issue:      opts.issue,
-		Mode:       opts.mode,
+		Issue:      opts.Issue,
+		Mode:       opts.Mode,
 		WrapperPID: os.Getpid(),
 		Worktree:   worktree,
 		Started:    e.now(),
@@ -162,12 +146,12 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 		return err
 	}
 	repoGuard, repoRules := e.repoHooks(worktree, self)
-	argv = withSessionSettings(argv, self, opts.mode, repoGuard, repoRules)
+	argv = withSessionSettings(argv, self, opts.Mode, repoGuard, repoRules)
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
-	cmd.Env = append(os.Environ(), modeEnv+"="+opts.mode, worktreeEnv+"="+worktree)
+	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
@@ -404,7 +388,7 @@ func (e *env) startOver(root string, n int, mode, worktree, base string, stdout 
 		// worktree remove then refuses to work without.
 		return fmt.Errorf("git worktree remove %s: %v: %s; delete the folder, run git -C %s worktree prune, then run %s", worktree, err, strings.TrimSpace(string(out)), shellQuote(root), again)
 	}
-	if err := e.addWorktree(root, session{issue: n, mode: mode, dir: worktree}, base); err != nil {
+	if err := e.addWorktree(root, opening{Session: &session.Session{Issue: n, Mode: mode, Worktree: worktree}}, base); err != nil {
 		return fmt.Errorf("%v; run %s", err, again)
 	}
 	return nil

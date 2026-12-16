@@ -13,6 +13,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // countdownRunner reports a process as running for its first checks.
@@ -38,8 +39,8 @@ func TestDescribeProcesses(t *testing.T) {
 		{"without a host", []process{{pid: 7, name: "git.exe", started: started}}, "git.exe (process 7), started 12/13/2026 4:59 PM"},
 		{"without a start time", []process{{pid: 7, name: "git.exe", host: "bash.exe"}}, "git.exe (process 7) in bash.exe"},
 		{"several", []process{{pid: 7, name: "git.exe"}, {pid: 8, name: "pwsh.exe", host: "explorer.exe"}}, "git.exe (process 7), pwsh.exe (process 8) in explorer.exe"},
-		{"plan session", []process{{pid: 25876, name: "claude.exe", host: "bot-sessions.exe", started: started, session: sessionProcess{issue: 422, mode: "plan", wrapper: 22480}}}, "claude.exe (process 25876), the plan session for #422"},
-		{"draft session", []process{{pid: 9, name: "claude.exe", session: sessionProcess{mode: "draft", wrapper: 8}}}, "claude.exe (process 9), a draft session"},
+		{"plan session", []process{{pid: 25876, name: "claude.exe", host: "bot-sessions.exe", started: started, session: &session.Session{Issue: 422, Mode: "plan", WrapperPID: 22480}}}, "claude.exe (process 25876), the plan session for #422"},
+		{"draft session", []process{{pid: 9, name: "claude.exe", session: &session.Session{Mode: "draft", WrapperPID: 8}}}, "claude.exe (process 9), a draft session"},
 	}
 	for _, tt := range tests {
 		if got := describeProcesses(tt.others); got != tt.want {
@@ -51,10 +52,10 @@ func TestDescribeProcesses(t *testing.T) {
 func TestStopHint(t *testing.T) {
 	t.Parallel()
 	root := `C:\My repo`
-	plan := process{pid: 2, name: "claude.exe", session: sessionProcess{issue: 422, mode: "plan", wrapper: 1}}
-	wrapper := process{pid: 1, name: "bot-sessions.exe", session: sessionProcess{issue: 422, mode: "plan", wrapper: 1}}
-	build := process{pid: 4, name: "claude.exe", session: sessionProcess{issue: 14, mode: "build", wrapper: 3}}
-	draft := process{pid: 6, name: "claude.exe", session: sessionProcess{mode: "draft", wrapper: 5}}
+	plan := process{pid: 2, name: "claude.exe", session: &session.Session{Issue: 422, Mode: "plan", WrapperPID: 1}}
+	wrapper := process{pid: 1, name: "bot-sessions.exe", session: &session.Session{Issue: 422, Mode: "plan", WrapperPID: 1}}
+	build := process{pid: 4, name: "claude.exe", session: &session.Session{Issue: 14, Mode: "build", WrapperPID: 3}}
+	draft := process{pid: 6, name: "claude.exe", session: &session.Session{Mode: "draft", WrapperPID: 5}}
 	shell := process{pid: 7, name: "cmd.exe"}
 	tests := []struct {
 		name   string

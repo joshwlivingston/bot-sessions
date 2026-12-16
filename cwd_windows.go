@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 const (
@@ -64,7 +65,7 @@ func (e *env) otherProcesses(rec sessionRecord) []process {
 	}
 	var others []process
 	for _, p := range e.processesIn(rec.Worktree) {
-		if !skip[p.pid] && (p.session.wrapper != 0 || !e.ownedBy(p.pid, rec.Worktree)) {
+		if !skip[p.pid] && (p.session != nil || !e.ownedBy(p.pid, rec.Worktree)) {
 			others = append(others, p)
 		}
 	}
@@ -80,7 +81,7 @@ func (e *env) otherProcesses(rec sessionRecord) []process {
 func (e *env) ownProcesses(rec sessionRecord) []process {
 	var own []process
 	for _, p := range e.processesIn(rec.Worktree) {
-		if p.session.wrapper == 0 && e.ownedBy(p.pid, rec.Worktree) {
+		if p.session == nil && e.ownedBy(p.pid, rec.Worktree) {
 			own = append(own, p)
 		}
 	}
@@ -107,7 +108,7 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	dirs := []string{sessionDir(root, n)}
+	dirs := []string{session.IssueDir(root, n)}
 	for _, r := range records {
 		if r.Issue == n && !slices.ContainsFunc(dirs, func(d string) bool { return e.samePath(d, r.Worktree) }) {
 			dirs = append(dirs, r.Worktree)
@@ -119,14 +120,14 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error {
 			continue
 		}
 		found := e.processesIn(dir)
-		j := slices.IndexFunc(found, func(p process) bool { return p.session.wrapper != 0 && p.session.issue == n })
+		j := slices.IndexFunc(found, func(p process) bool { return p.session != nil && p.session.Issue == n })
 		if j < 0 {
 			continue
 		}
 		p := found[j]
-		rec := sessionRecord{Issue: n, Mode: p.session.mode, WrapperPID: p.session.wrapper, Worktree: dir, Started: e.now()}
+		rec := sessionRecord{Issue: n, Mode: p.session.Mode, WrapperPID: p.session.WrapperPID, Worktree: dir, Started: e.now()}
 		// Without a Claude Code PID, endSession ends the wrapper's tree.
-		if p.pid != p.session.wrapper {
+		if p.pid != p.session.WrapperPID {
 			rec.ClaudePID = p.pid
 		}
 		err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
@@ -140,7 +141,7 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error {
 		if i >= 0 {
 			why = "whose record names a wrapper that has ended"
 		}
-		fmt.Fprintf(stdout, "found %s in %s, %s\n", p.session.describe(), dir, why)
+		fmt.Fprintf(stdout, "found %s in %s, %s\n", p.session.Step().Describe(), dir, why)
 	}
 	return nil
 }
@@ -296,36 +297,36 @@ func (t processTable) process(pid int) process {
 // session finds the bot-sessions session that pid belongs to: pid is the
 // session's wrapper, or its parent is. A parent created after pid has only
 // reused the PID of pid's ended parent.
-func (t processTable) session(pid int) (sessionProcess, bool) {
+func (t processTable) session(pid int) (*session.Session, bool) {
 	if s, ok := wrapperSession(pid); ok {
 		return s, true
 	}
 	e, ok := t.entries[pid]
 	if _, running := t.entries[e.parent]; !ok || !running || e.parent == pid {
-		return sessionProcess{}, false
+		return nil, false
 	}
 	started, ok := t.created(pid)
 	if !ok {
-		return sessionProcess{}, false
+		return nil, false
 	}
 	if created, ok := t.created(e.parent); !ok || created.After(started) {
-		return sessionProcess{}, false
+		return nil, false
 	}
 	return wrapperSession(e.parent)
 }
 
 // wrapperSession reads the session from pid's command line when pid is a
 // session's wrapper.
-func wrapperSession(pid int) (sessionProcess, bool) {
+func wrapperSession(pid int) (*session.Session, bool) {
 	argv, ok := processArgs(pid)
 	if !ok {
-		return sessionProcess{}, false
+		return nil, false
 	}
 	s, ok := parseSessionArgs(argv)
 	if !ok {
-		return sessionProcess{}, false
+		return nil, false
 	}
-	s.wrapper = pid
+	s.WrapperPID = pid
 	return s, true
 }
 
