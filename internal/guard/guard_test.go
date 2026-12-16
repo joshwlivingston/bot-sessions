@@ -1355,6 +1355,7 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 }
 
 func TestChatMissingWaitsForLateText(t *testing.T) {
+	t.Parallel()
 	drafts := []draft{{
 		action: "gh issue create",
 		repo:   "o/r",
