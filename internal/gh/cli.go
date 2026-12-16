@@ -8,10 +8,12 @@ import (
 	"strings"
 )
 
-// BranchPR is an open pull request whose head is a branch, with the issues
-// in the upstream repository that it closes.
+// BranchPR is an open pull request whose head is a branch, with its title,
+// its body and the issues in the upstream repository that it closes.
 type BranchPR struct {
 	Number int
+	Title  string
+	Body   string
 	Issues []int
 }
 
@@ -69,7 +71,7 @@ func (g GH) MergedPR(dir, branch string) (bool, error) {
 // in the repository nwo, as OWNER/NAME.
 func (g GH) BranchPRs(dir, repo, branch, nwo, headOwner string) ([]BranchPR, error) {
 	var out json.RawMessage
-	if err := g.readJSON(dir, repo, &out, "pr", "list", "--head", branch, "--state", "open", "--json", "number,headRepositoryOwner,closingIssuesReferences"); err != nil {
+	if err := g.readJSON(dir, repo, &out, "pr", "list", "--head", branch, "--state", "open", "--json", "number,title,body,headRepositoryOwner,closingIssuesReferences"); err != nil {
 		return nil, err
 	}
 	return parseBranchPRs(out, nwo, headOwner)
@@ -77,7 +79,9 @@ func (g GH) BranchPRs(dir, repo, branch, nwo, headOwner string) ([]BranchPR, err
 
 func parseBranchPRs(out []byte, nwo, headOwner string) ([]BranchPR, error) {
 	var list []struct {
-		Number    int `json:"number"`
+		Number    int    `json:"number"`
+		Title     string `json:"title"`
+		Body      string `json:"body"`
 		HeadOwner struct {
 			Login string `json:"login"`
 		} `json:"headRepositoryOwner"`
@@ -99,7 +103,7 @@ func parseBranchPRs(out []byte, nwo, headOwner string) ([]BranchPR, error) {
 		if !strings.EqualFold(p.HeadOwner.Login, headOwner) {
 			continue
 		}
-		pr := BranchPR{Number: p.Number}
+		pr := BranchPR{Number: p.Number, Title: p.Title, Body: p.Body}
 		for _, c := range p.Closing {
 			if strings.EqualFold(c.Repository.Owner.Login+"/"+c.Repository.Name, nwo) {
 				pr.Issues = append(pr.Issues, c.Number)

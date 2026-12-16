@@ -248,7 +248,7 @@ func TestParseMergeTargets(t *testing.T) {
 func TestParseBranchPRs(t *testing.T) {
 	t.Parallel()
 	out := `[
-		{"number": 30, "headRepositoryOwner": {"login": "Me"}, "closingIssuesReferences": [
+		{"number": 30, "title": "feat: add x", "body": "Closes #12.", "headRepositoryOwner": {"login": "Me"}, "closingIssuesReferences": [
 			{"number": 12, "repository": {"name": "r", "owner": {"login": "o"}}},
 			{"number": 5, "repository": {"name": "other", "owner": {"login": "o"}}}
 		]},
@@ -260,8 +260,8 @@ func TestParseBranchPRs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].Number != 30 || !slices.Equal(got[0].Issues, []int{12}) {
-		t.Errorf("prs = %+v, want PR 30 closing [12]", got)
+	if len(got) != 1 || got[0].Number != 30 || got[0].Title != "feat: add x" || got[0].Body != "Closes #12." || !slices.Equal(got[0].Issues, []int{12}) {
+		t.Errorf("prs = %+v, want PR 30 titled \"feat: add x\" closing [12]", got)
 	}
 }
 
