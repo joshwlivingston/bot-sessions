@@ -164,6 +164,15 @@ func TestStartMissingSetup(t *testing.T) {
 			t.Errorf("commands = %q, want none", *argvs)
 		}
 	})
+	t.Run("usage error before the tools", func(t *testing.T) {
+		e := testEnv(t, newStartRepo(t))
+		fakeStart(t, e, "windows")
+		e.lookPath = func(file string) (string, error) { return "", errors.New("not found") }
+		code, stdout, stderr := runStartCode(e, "--mode", "plan", "draft-1")
+		if want := "bot-sessions start: --mode can't be used with a draft label\nusage: " + startSynopsis + "\n"; code != 2 || stderr != want || stdout != "" {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, none and %q", code, stdout, stderr, want)
+		}
+	})
 }
 
 func TestStartRejectsArguments(t *testing.T) {
