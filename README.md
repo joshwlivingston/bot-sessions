@@ -17,13 +17,11 @@ flowchart BT
     build
     plan
     end
-    plan["Plan"] == "save N" ==> plan_
-    plan_(["Plan"]) == "build N" ==> build
+    plan["Plan"] == "save N" ==> build
     build["Build"] == "submit N" ==> pr
     pr([PR]) == "review N" ==> review
     review["Review"] == "merge N" ==> main
-    draft["Draft"] == "issue create" ==> issue
-    issue(["Issue N"]) == "plan N" ==> plan
+    draft["Draft"] == "issue create" ==> plan
     workflow -. "draft" .-> draft
     plan -. "restart N" .-> plan
     build -. "restart N" .-> build
