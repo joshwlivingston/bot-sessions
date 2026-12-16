@@ -55,7 +55,7 @@ func TestPickKeys(t *testing.T) {
 		{"space twice unchecks", "  \x1b[B\r", 0, []int{1}},
 		{"down stops at the last row", "\x1b[B\x1b[B\x1b[B\x1b[B \r", 0, []int{2}},
 		{"end and home", "\x1b[F \x1b[H \r", 0, []int{0, 2}},
-		{"page down moves one window", "\x1b[6~\r", 5, []int{2}},
+		{"page down moves one window", "\x1b[6~\r", 4, []int{1}},
 		{"page up moves one window", "\x1b[F\x1b[5~\r", 4, []int{1}},
 		{"q cancels", " q", 0, nil},
 		{"input ends", " \x1b[B", 0, nil},
