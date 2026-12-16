@@ -32,6 +32,7 @@ flowchart TD
     review -. "restart -m build N" .-> build
     review & build -. "restart -m plan N" .-> plan
     main([main]) -. "test --draft" .-> draft
+    main == "draft" .-> draft
 ```
 
 ## Install
