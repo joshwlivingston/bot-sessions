@@ -6,6 +6,7 @@ import (
 )
 
 func TestParse(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		arg     string
 		want    Range
@@ -25,6 +26,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestParseErrors(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ arg, want string }{
 		{"400:395", `"400:395" is a range whose FIRST is greater than its LAST`},
 		{"395:", `"395:" is not a range FIRST:LAST of two positive issue numbers`},
@@ -41,6 +43,7 @@ func TestParseErrors(t *testing.T) {
 }
 
 func TestContains(t *testing.T) {
+	t.Parallel()
 	r := Range{395, 400}
 	for n, want := range map[int]bool{394: false, 395: true, 398: true, 400: true, 401: false} {
 		if got := r.Contains(n); got != want {

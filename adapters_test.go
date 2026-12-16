@@ -231,8 +231,14 @@ func TestClaudeFormats(t *testing.T) {
 }
 
 // serialTests names the tests that may skip t.Parallel() without calling
-// t.Setenv, as FILE:TEST, with the reason each one runs alone.
+// t.Setenv, as PATH:TEST with PATH relative to the module root, with the
+// reason each one runs alone.
 var serialTests = map[string]string{
+	"internal/guard/guard_test.go:TestSplitsQuotes":                        "stubs the package's PowerShell lookup",
+	"internal/guard/guard_test.go:TestGuardGraphqlQuote":                   "stubs the package's PowerShell lookup",
+	"internal/guard/guard_test.go:TestGuardBodyFileSource":                 "swaps the package's goos and cygpath",
+	"internal/guard/guard_test.go:TestGuardSessionCommandPrompt":           "swaps the package's goos and cygpath",
+	"internal/guard/guard_test.go:TestGuardWithoutCygpath":                 "swaps the package's goos and cygpath",
 	"session_test.go:TestSessionReleasesClaimWhenClaudeFailsToStart":       "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestSessionFreshFailureNamesTheRecovery":              "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestDraftSessionKeepsThePromptWhenClaudeFailsToStart": "runs the session wrapper in the test process, which changes its folder",
@@ -242,26 +248,45 @@ var serialTests = map[string]string{
 	"main_test.go:TestCompleteFlagErrorWritesNothingToStderr":              "a completion request points os.Stderr at the null device",
 }
 
-// TestTestsRunInParallel fails on each t.Chdir call in this package's test
+// TestTestsRunInParallel fails on each t.Chdir call in the module's test
 // files, and on each test whose first statement is other than t.Parallel(),
-// unless the test calls t.Setenv, itself or through a helper, or
-// serialTests names it. Go holds parallel tests back until every serial test
-// ends, so each serial test slows the whole run.
+// unless the test calls t.Setenv, itself or through a helper in its folder,
+// or serialTests names it. Go holds parallel tests back until every serial
+// test ends, so each serial test slows the whole run.
 func TestTestsRunInParallel(t *testing.T) {
 	t.Parallel()
-	paths, err := filepath.Glob("*_test.go")
+	fset := token.NewFileSet()
+	packages := map[string]map[string]*ast.File{}
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && path != "." {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		dir := filepath.Dir(path)
+		if packages[dir] == nil {
+			packages[dir] = map[string]*ast.File{}
+		}
+		packages[dir][path], err = parser.ParseFile(fset, path, nil, 0)
+		return err
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fset := token.NewFileSet()
-	files := map[string]*ast.File{}
-	for _, path := range paths {
-		if files[path], err = parser.ParseFile(fset, path, nil, 0); err != nil {
-			t.Fatal(err)
-		}
+	if len(packages) < 2 {
+		t.Fatalf("found test files in %d folders, want the root and internal/", len(packages))
 	}
-	for _, v := range parallelViolations(fset, files, serialTests) {
-		t.Error(v)
+	for _, dir := range slices.Sorted(maps.Keys(packages)) {
+		for _, v := range parallelViolations(fset, packages[dir], serialTests) {
+			t.Error(v)
+		}
 	}
 }
 
@@ -318,7 +343,7 @@ func parallelViolations(fset *token.FileSet, files map[string]*ast.File, serial 
 			if startsParallel(fn) || callsSetenv(fn.Name.Name) {
 				continue
 			}
-			if _, ok := serial[filepath.Base(path)+":"+fn.Name.Name]; !ok {
+			if _, ok := serial[filepath.ToSlash(path)+":"+fn.Name.Name]; !ok {
 				found = append(found, fmt.Sprintf("%s: %s skips t.Parallel()", fset.Position(fn.Pos()), fn.Name.Name))
 			}
 		}

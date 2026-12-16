@@ -16,6 +16,7 @@ func collect(r io.Reader) []Key {
 }
 
 func TestRead(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, in string
 		want     []Key
@@ -41,6 +42,7 @@ func TestRead(t *testing.T) {
 }
 
 func TestReadSplit(t *testing.T) {
+	t.Parallel()
 	r := io.MultiReader(strings.NewReader("\x1b["), strings.NewReader("6~q"))
 	if got, want := collect(r), []Key{PageDown, Quit}; !slices.Equal(got, want) {
 		t.Errorf("Read = %v, want %v", got, want)

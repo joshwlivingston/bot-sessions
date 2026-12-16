@@ -9,6 +9,7 @@ import (
 )
 
 func TestParse(t *testing.T) {
+	t.Parallel()
 	got, err := Parse([]string{"--title=Fix it", "--body-file", "b.md", "--label", "bug", "--label=a, b", "--blocked-by", "o/r#3", "--parent", "#9"})
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +36,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestParseErrors(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want string

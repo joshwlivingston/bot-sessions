@@ -3,6 +3,7 @@ package release
 import "testing"
 
 func TestBefore(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		a, b string
 		want bool
@@ -28,6 +29,7 @@ func TestBefore(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
+	t.Parallel()
 	v, ok := Parse("v1.2.3-rc")
 	if !ok || v != (Version{Core: [3]int{1, 2, 3}, Pre: "rc"}) {
 		t.Errorf("Parse(v1.2.3-rc) = %v, %v", v, ok)

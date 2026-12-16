@@ -173,6 +173,7 @@ func askReason(t *testing.T, stdout string) string {
 }
 
 func TestGuardDecisions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "f.md"), "F body.\n")
 	writeFile(t, filepath.Join(dir, "b.md"), "B body.\n")
@@ -474,6 +475,7 @@ func TestGuardLetsIssueDraftRun(t *testing.T) {
 }
 
 func TestGuardAsksOnBadInput(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{"not json", `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"cmd":"x"}}`} {
 		code, stdout, _ := runGuardInput(t, input)
 		if code != 0 {
@@ -597,6 +599,7 @@ func TestGuardBotSessionsDashC(t *testing.T) {
 }
 
 func TestGuardPushPromptNamesForkRemote(t *testing.T) {
+	t.Parallel()
 	repo := branchRepo(t, "feat/x")
 	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
 	mustGit(t, repo, "remote", "add", "fork", "https://github.com/me/r.git")
@@ -679,6 +682,7 @@ func TestGuardBodyFileSource(t *testing.T) {
 }
 
 func TestGuardPromptDropsCarriageReturns(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "crlf.md"), "one\r\n\r\ntwo\r\n")
 	_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", "gh -R o/r issue create -t T -F crlf.md", dir))
@@ -869,6 +873,7 @@ func TestGuardHandOffPrompt(t *testing.T) {
 }
 
 func TestGuardRestartPrompt(t *testing.T) {
+	t.Parallel()
 	repo := branchRepo(t, "main")
 	other := t.TempDir()
 	prompt := func(command string) string {
@@ -906,6 +911,7 @@ func TestGuardRestartPrompt(t *testing.T) {
 }
 
 func TestGuardReviewGatePrompt(t *testing.T) {
+	t.Parallel()
 	cwd, other := t.TempDir(), t.TempDir()
 	var lookedIn string
 	old := findJob
@@ -962,6 +968,7 @@ func TestGuardWithoutCygpath(t *testing.T) {
 }
 
 func TestSplitCommands(t *testing.T) {
+	t.Parallel()
 	line, err := splitCommands(`A=1 gh issue view 1 2>&1 | grep x; echo 'a;b' "c\"d" && (cd x) || f > out.txt`, false)
 	if err != nil {
 		t.Fatal(err)

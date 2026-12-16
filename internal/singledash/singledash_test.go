@@ -18,6 +18,7 @@ func newFlags() *pflag.FlagSet {
 }
 
 func TestCheck(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -35,6 +36,7 @@ func TestCheck(t *testing.T) {
 }
 
 func TestCheckPasses(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{"--mode", "plan"},
 		{"--search", "-md"},
