@@ -111,6 +111,7 @@ func TestContinueNamedIssue(t *testing.T) {
 }
 
 func TestContinueNamedRange(t *testing.T) {
+	t.Parallel()
 	e, _, pids, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
 	setRangeIssues(t, e, 14, 16)
 	if code, _, stderr := runContinueCode(e, "13:15"); code != 0 {
@@ -389,6 +390,7 @@ func TestContinueKeepsUnsavedApproval(t *testing.T) {
 }
 
 func TestStartSavesApprovedDraft(t *testing.T) {
+	t.Parallel()
 	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	if code, _, stderr := runApproveCode(e, "14"); code != 0 {

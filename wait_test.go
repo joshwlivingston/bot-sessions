@@ -12,9 +12,7 @@ import (
 func waitRecords(t *testing.T, e *env, recs ...sessionRecord) string {
 	t.Helper()
 	setSessionsDir(t, e)
-	old := waitInterval
-	t.Cleanup(func() { waitInterval = old })
-	waitInterval = 10 * time.Millisecond
+	e.waitInterval = 10 * time.Millisecond
 	root := t.TempDir()
 	for _, r := range recs {
 		if r.Worktree == "" {
@@ -73,12 +71,14 @@ func checkWait(t *testing.T, e *env, args []string, wantCode int, wantStdout, wa
 }
 
 func TestWaitReturnsAtOnceForReadySession(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Ready: true}, sessionRecord{Issue: 76, Mode: "build"})
 	checkWait(t, e, []string{"75", "76", "--timeout", "1s"}, 0, "#75 plan session is ready\n", "")
 }
 
 func TestWaitReturnsForFirstReadySession(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "build"})
 	readyLater(t, e, 76, 50*time.Millisecond)
@@ -86,6 +86,7 @@ func TestWaitReturnsForFirstReadySession(t *testing.T) {
 }
 
 func TestWaitAllWaitsForEverySession(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "build"})
 	readyLater(t, e, 76, 50*time.Millisecond)
@@ -94,12 +95,14 @@ func TestWaitAllWaitsForEverySession(t *testing.T) {
 }
 
 func TestWaitWithoutArgumentsWatchesEverySession(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Ready: true}, sessionRecord{Mode: "draft", Ready: true, Worktree: filepath.Join(t.TempDir(), "draft-1")})
 	checkWait(t, e, []string{"-a"}, 0, "#75 plan session is ready\ndraft-1 draft session is ready\n", "")
 }
 
 func TestWaitAcceptsDraftLabel(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	root := t.TempDir()
 	waitRecords(t, e,
@@ -109,6 +112,7 @@ func TestWaitAcceptsDraftLabel(t *testing.T) {
 }
 
 func TestWaitAcceptsRange(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 3, Mode: "plan", Ready: true}, sessionRecord{Issue: 4, Mode: "build", Ready: true}, sessionRecord{Issue: 7, Mode: "plan"})
 	code, stdout, stderr := runWaitArgs(e, "3", "4", "--timeout", "1s")
@@ -119,6 +123,7 @@ func TestWaitAcceptsRange(t *testing.T) {
 }
 
 func TestWaitFailures(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	ended := time.Now().Add(-time.Hour)
 	for _, tc := range []struct {
@@ -156,12 +161,14 @@ func TestWaitFailures(t *testing.T) {
 }
 
 func TestWaitReturnsForStoppedReadySession(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Ready: true, Started: time.Now().Add(-time.Hour)})
 	checkWait(t, e, []string{"75"}, 0, "#75 plan session is ready\n", "")
 }
 
 func TestWaitFailsWhenEverySessionEnds(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "plan"})
 	endLater(t, e, 75, 20*time.Millisecond)
@@ -170,6 +177,7 @@ func TestWaitFailsWhenEverySessionEnds(t *testing.T) {
 }
 
 func TestWaitAllFailsWhenOneSessionEnds(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "build"})
 	endLater(t, e, 76, 50*time.Millisecond)
@@ -177,6 +185,7 @@ func TestWaitAllFailsWhenOneSessionEnds(t *testing.T) {
 }
 
 func TestWaitKeepsWaitingWhileOneSessionRuns(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"}, sessionRecord{Issue: 76, Mode: "build"})
 	endLater(t, e, 76, 20*time.Millisecond)
@@ -185,6 +194,7 @@ func TestWaitKeepsWaitingWhileOneSessionRuns(t *testing.T) {
 }
 
 func TestWaitFailsWhenRecordIsRemoved(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"})
 	go func() {
@@ -195,6 +205,7 @@ func TestWaitFailsWhenRecordIsRemoved(t *testing.T) {
 }
 
 func TestWaitFlagErrorExits1(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Ready: true})
 	for _, args := range [][]string{{"--timeout", "soon"}, {"-timeout", "5s"}} {
@@ -205,12 +216,14 @@ func TestWaitFlagErrorExits1(t *testing.T) {
 }
 
 func TestWaitWatchesARepeatedSessionOnce(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Ready: true})
 	checkWait(t, e, []string{"--all", "75", "75"}, 0, "#75 plan session is ready\n", "")
 }
 
 func TestWaitNamesTheCurrentMode(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"})
 	go func() {

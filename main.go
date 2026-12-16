@@ -173,6 +173,19 @@ type env struct {
 	// handOffPoll is how often the wrapper checks its record for a
 	// hand-off.
 	handOffPoll time.Duration
+	// waitInterval is how often wait reads the records.
+	waitInterval time.Duration
+	// runGh runs gh and returns its output, or an error that holds what gh
+	// printed to stderr.
+	runGh func(e *env, args ...string) ([]byte, error)
+	// sshHostname is the host that ssh connects to for alias.
+	sshHostname func(alias string) string
+	// userRulesDir is the user level's rules folder.
+	userRulesDir func() (string, error)
+	// machineRulesDir is the machine level's rules folder.
+	machineRulesDir func() string
+	// version is the version that the build set, or "dev".
+	version string
 }
 
 // newEnv is the env of this process.
@@ -232,6 +245,12 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		sessionsDir:        defaultSessionsDir,
 		lockTimeout:        lockTimeout,
 		handOffPoll:        handOffPoll,
+		waitInterval:       waitInterval,
+		runGh:              defaultRunGh,
+		sshHostname:        defaultSSHHostname,
+		userRulesDir:       defaultUserRulesDir,
+		machineRulesDir:    defaultMachineRulesDir,
+		version:            version,
 	}
 }
 
@@ -271,7 +290,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "bot-sessions",
 		Short:         "set up repositories for issue, plan and build sessions",
-		Version:       versionFrom(version, info, ok),
+		Version:       versionFrom(e.version, info, ok),
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}

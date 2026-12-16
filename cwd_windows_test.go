@@ -31,6 +31,7 @@ func waitForProcessIn(t *testing.T, e *env, dir string, pid int) []process {
 }
 
 func TestProcessesIn(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "sub")
@@ -76,6 +77,7 @@ func TestProcessesIn(t *testing.T) {
 }
 
 func TestProcessTableNamesHost(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
 	table := processTable{
 		entries: map[int]processEntry{
@@ -110,6 +112,7 @@ func TestProcessTableNamesHost(t *testing.T) {
 }
 
 func TestIdleShell(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
 	// tree lists each process as its PID, parent and name. A process
 	// starts one minute after the one before it, unless its start time is
@@ -154,6 +157,7 @@ func TestIdleShell(t *testing.T) {
 }
 
 func TestOtherProcessesAsksTheRunner(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	wrapper := helperCommand("sleep")
@@ -178,6 +182,7 @@ func TestOtherProcessesAsksTheRunner(t *testing.T) {
 }
 
 func TestUnicodeStringChars(t *testing.T) {
+	t.Parallel()
 	for length, want := range map[uint16]int{0: 0, 1: 0, 3: 1, 8: 4, maxUnicodeStringLength: 32767, maxUnicodeStringLength + 1: 0} {
 		if got := unicodeStringChars(length); got != want {
 			t.Errorf("unicodeStringChars(%d) = %d, want %d", length, got, want)
@@ -186,6 +191,7 @@ func TestUnicodeStringChars(t *testing.T) {
 }
 
 func TestReadCommandLine(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	cmd := helperCommand("sleep", "a b", `c"d`, "")
@@ -233,6 +239,7 @@ func startWrapper(t *testing.T, e *env, dir string, issue int, mode string) (wra
 }
 
 func TestProcessesInNamesSession(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	wrapper, child := startWrapper(t, e, dir, 422, "plan")
@@ -254,6 +261,7 @@ func TestProcessesInNamesSession(t *testing.T) {
 }
 
 func TestOtherProcessesKeepsAnotherSession(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	_, child := startWrapper(t, e, dir, 14, "plan")
@@ -279,6 +287,7 @@ func envWithout(mode string) []string {
 }
 
 func TestSessionWorktree(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	start := func(cmd *exec.Cmd) int {
@@ -316,6 +325,7 @@ func TestSessionWorktree(t *testing.T) {
 }
 
 func TestEnvValue(t *testing.T) {
+	t.Parallel()
 	block := utf16.Encode([]rune("=C:=C:\\x\x00Path=C:\\bin\x00bot_sessions_worktree=C:\\wt\x00\x00"))
 	if got, ok := envValue(block, worktreeEnv); !ok || got != `C:\wt` {
 		t.Errorf("envValue = %q, %v, want %q, true", got, ok, `C:\wt`)
@@ -329,6 +339,7 @@ func TestEnvValue(t *testing.T) {
 }
 
 func TestEnvironmentChars(t *testing.T) {
+	t.Parallel()
 	for size, want := range map[uint64]int{0: 0, 1: 0, 8: 4, maxEnvironmentSize: maxEnvironmentSize / 2, maxEnvironmentSize + 1: 0, 1 << 40: 0} {
 		if got := environmentChars(size); got != want {
 			t.Errorf("environmentChars(%d) = %d, want %d", size, got, want)
@@ -339,6 +350,7 @@ func TestEnvironmentChars(t *testing.T) {
 // TestEndStopsTheSessionsOwnCommands sits next to the Windows process
 // checks, because git removes a busy worktree elsewhere.
 func TestEndStopsTheSessionsOwnCommands(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
@@ -432,6 +444,7 @@ func closedPlanSession(t *testing.T) (*env, string) {
 }
 
 func TestPruneStopsIdleShell(t *testing.T) {
+	t.Parallel()
 	e, wt := closedPlanSession(t)
 	shell := startShell(t, wt, "/k")
 	waitForIdleShell(t, e, wt, shell)
@@ -446,6 +459,7 @@ func TestPruneStopsIdleShell(t *testing.T) {
 }
 
 func TestPruneKeepsShellWithAChild(t *testing.T) {
+	t.Parallel()
 	e, wt := closedPlanSession(t)
 	shell := startShell(t, wt, "/c", os.Args[0])
 	self := filepath.Base(os.Args[0])
@@ -475,6 +489,7 @@ func TestPruneKeepsShellWithAChild(t *testing.T) {
 }
 
 func TestEndStopsIdleShell(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
@@ -522,6 +537,7 @@ func TestSessionFreshStopsIdleShell(t *testing.T) {
 }
 
 func TestEndStopsUnrecordedSession(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
@@ -549,6 +565,7 @@ func TestEndStopsUnrecordedSession(t *testing.T) {
 }
 
 func TestEndStopsSessionWithStaleRecord(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
@@ -574,6 +591,7 @@ func TestEndStopsSessionWithStaleRecord(t *testing.T) {
 }
 
 func TestEndKeepsAnotherIssuesSession(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
@@ -599,6 +617,7 @@ func TestEndKeepsAnotherIssuesSession(t *testing.T) {
 }
 
 func TestEndNamesBlockingSession(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
@@ -621,6 +640,7 @@ func TestEndNamesBlockingSession(t *testing.T) {
 }
 
 func TestEndStopsSecondSessionForIssue(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
@@ -673,6 +693,7 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 }
 
 func TestPruneKeepsSessionForIssue(t *testing.T) {
+	t.Parallel()
 	e, wt := closedPlanSession(t)
 	_, child := startWrapper(t, e, wt, 14, "plan")
 

@@ -17,6 +17,7 @@ import (
 )
 
 func TestRunWithoutArgsPrintsUsage(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
 	if code := e.run(nil, &stdout, &stderr); code != 0 {
@@ -29,6 +30,7 @@ func TestRunWithoutArgsPrintsUsage(t *testing.T) {
 }
 
 func TestRunHelp(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for _, flag := range []string{"-h", "--help"} {
 		var stdout, stderr bytes.Buffer
@@ -64,6 +66,7 @@ func TestUsageLeavesOutHiddenCommands(t *testing.T) {
 }
 
 func TestFlagBeforeCommand(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	calls := fakeGh(t, e, nil, nil)
 	for _, args := range [][]string{
@@ -86,6 +89,7 @@ func TestFlagBeforeCommand(t *testing.T) {
 }
 
 func TestCompletion(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"completion", "powershell"}, &stdout, &stderr); code != 0 {
@@ -97,6 +101,7 @@ func TestCompletion(t *testing.T) {
 }
 
 func TestCompleteWritesNothingToStderr(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for _, cmd := range []string{"__complete", "__completeNoDesc"} {
 		t.Run(cmd, func(t *testing.T) {
@@ -121,6 +126,7 @@ func TestCompleteWritesNothingToStderr(t *testing.T) {
 }
 
 func TestCompleteFlagErrorWritesNothingToStderr(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for _, cmd := range []string{"__complete", "__completeNoDesc"} {
 		t.Run(cmd, func(t *testing.T) {
@@ -155,6 +161,7 @@ func TestCompleteFlagErrorWritesNothingToStderr(t *testing.T) {
 }
 
 func TestRunUnknownCommand(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"x"}, &stdout, &stderr); code != 2 {
@@ -167,6 +174,7 @@ func TestRunUnknownCommand(t *testing.T) {
 }
 
 func TestVersionFrom(t *testing.T) {
+	t.Parallel()
 	withVersion := func(v string) *debug.BuildInfo {
 		return &debug.BuildInfo{Main: debug.Module{Version: v}}
 	}
@@ -191,10 +199,9 @@ func TestVersionFrom(t *testing.T) {
 }
 
 func TestRunVersion(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	old := version
-	version = "v1.2.3"
-	t.Cleanup(func() { version = old })
+	e.version = "v1.2.3"
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"--version"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
@@ -225,6 +232,7 @@ func TestRunVersion(t *testing.T) {
 }
 
 func TestFlagBeforeSubcommand(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	calls := fakeGh(t, e, nil, nil)
 	for _, args := range [][]string{
@@ -301,6 +309,7 @@ func runFrom(t *testing.T, e *env, dir string, args ...string) (int, string, str
 }
 
 func TestDashCStatus(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	fixture, err := os.ReadFile(filepath.Join(testdataDir, "status-states.json"))
@@ -331,6 +340,7 @@ func TestDashCStatus(t *testing.T) {
 }
 
 func TestDashCPlan(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeStart(t, e, "windows")
@@ -343,6 +353,7 @@ func TestDashCPlan(t *testing.T) {
 }
 
 func TestDashCApproveThenContinue(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		edit    bool
@@ -390,6 +401,7 @@ func TestDashCApproveThenContinue(t *testing.T) {
 }
 
 func TestContinueApproveAgainHint(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		dash bool
@@ -428,6 +440,7 @@ func TestContinueApproveAgainHint(t *testing.T) {
 }
 
 func TestSelfCommand(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct {
 		dirs []string
@@ -448,6 +461,7 @@ func TestSelfCommand(t *testing.T) {
 }
 
 func TestDashCApproveFromFolderWithSpace(t *testing.T) {
+	t.Parallel()
 	e, dir, _, _ := continuePlans(t, []int{14}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	if err := os.Mkdir(filepath.Join(dir, "sub dir"), 0o755); err != nil {
@@ -461,6 +475,7 @@ func TestDashCApproveFromFolderWithSpace(t *testing.T) {
 }
 
 func TestDashCContinueSkipsPlanSessionElsewhere(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -474,6 +489,7 @@ func TestDashCContinueSkipsPlanSessionElsewhere(t *testing.T) {
 }
 
 func TestDashCBuild(t *testing.T) {
+	t.Parallel()
 	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	if code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "build", "14"); code != 0 {
@@ -488,6 +504,7 @@ func TestDashCBuild(t *testing.T) {
 }
 
 func TestDashCIssueDraftReadsFileFromDir(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeStart(t, e, "windows")
@@ -548,6 +565,7 @@ func TestDashCErrors(t *testing.T) {
 }
 
 func TestHelpAfterFlag(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for name, args := range map[string][]string{
 		"status":       {"status", "--md", "-h"},
@@ -565,6 +583,7 @@ func TestHelpAfterFlag(t *testing.T) {
 }
 
 func TestUnknownFlagPrintsUsageToStderr(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for _, name := range []string{"status", "issue create"} {
 		var stdout, stderr bytes.Buffer
@@ -579,6 +598,7 @@ func TestUnknownFlagPrintsUsageToStderr(t *testing.T) {
 }
 
 func TestMissingFlagValuePrintsUsageToStderr(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"start", "--mode"}, &stdout, &stderr); code != 2 {
@@ -594,6 +614,7 @@ func TestMissingFlagValuePrintsUsageToStderr(t *testing.T) {
 }
 
 func TestSingleDashLongFlag(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	tests := []struct {
 		args []string

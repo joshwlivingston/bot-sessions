@@ -53,6 +53,7 @@ func withoutRepo(t *testing.T, e *env, out string) string {
 }
 
 func TestDoctorOptIn(t *testing.T) {
+	t.Parallel()
 	outdated := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "bot-sessions guard"}]}]}}`
 	tests := []struct{ name, settings, want string }{
 		{"missing", "", "warn opt-in: bot-sessions hooks not found in .claude/settings.json in <repo>\n     -> bot-sessions opt-in\n"},
@@ -84,6 +85,7 @@ func TestDoctorOptIn(t *testing.T) {
 }
 
 func TestDoctorAllTools(t *testing.T) {
+	t.Parallel()
 	for _, system := range []string{"linux", "windows"} {
 		t.Run(system, func(t *testing.T) {
 			dir := newRepo(t)
@@ -103,6 +105,7 @@ func TestDoctorAllTools(t *testing.T) {
 }
 
 func TestDoctorProblems(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "darwin")
 	e.lookPath = missingTool("claude", "git")
@@ -122,6 +125,7 @@ func fakeOutputs(outputs map[string]string) func(*env, string) (vers.Info, error
 }
 
 func TestDoctorOldTools(t *testing.T) {
+	t.Parallel()
 	for _, system := range []string{"linux", "windows"} {
 		t.Run(system, func(t *testing.T) {
 			e := testEnv(t, newRepo(t))
@@ -143,6 +147,7 @@ func TestDoctorOldTools(t *testing.T) {
 }
 
 func TestDoctorUnreadableVersion(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "linux")
 	e.toolVersion = fakeVersionOutput("roborev", "roborev dev\n")
@@ -154,6 +159,7 @@ func TestDoctorUnreadableVersion(t *testing.T) {
 }
 
 func TestDoctorFailedVersionCommand(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "linux")
 	e.toolVersion = func(e *env, name string) (vers.Info, error) {
@@ -170,6 +176,7 @@ func TestDoctorFailedVersionCommand(t *testing.T) {
 }
 
 func TestDoctorMinimumVersions(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	if _, err := writeOptIn(dir); err != nil {
@@ -230,6 +237,7 @@ func TestBinariesOnPath(t *testing.T) {
 }
 
 func TestDoctorWarnsAboutSeveralBinaries(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		system, golden string
 		paths          []string
@@ -252,6 +260,7 @@ func TestDoctorWarnsAboutSeveralBinaries(t *testing.T) {
 }
 
 func TestRemoveCommand(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct{ system, path, want string }{
 		{"linux", "/home/me/bin/bot-sessions", `rm '/home/me/bin/bot-sessions'`},
@@ -267,6 +276,7 @@ func TestRemoveCommand(t *testing.T) {
 }
 
 func TestDoctorOneBinary(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "linux")
 	e.toolVersion = fakeVersions

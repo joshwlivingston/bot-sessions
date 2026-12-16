@@ -22,6 +22,7 @@ func runOptInCode(t *testing.T, e *env) (int, string, string) {
 }
 
 func TestOptInWritesHooks(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	code, stdout, stderr := runOptInCode(t, e)
@@ -38,6 +39,7 @@ func TestOptInWritesHooks(t *testing.T) {
 }
 
 func TestOptInKeepsOtherSettingsAndReplacesOldHooks(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
@@ -84,6 +86,7 @@ func TestOptInKeepsOtherSettingsAndReplacesOldHooks(t *testing.T) {
 }
 
 func TestOptInTwiceChangesNothing(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	runOptInCode(t, e)
@@ -99,6 +102,7 @@ func TestOptInTwiceChangesNothing(t *testing.T) {
 }
 
 func TestOptInKeepsCurrentHooksBeforeOtherGroups(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	runOptInCode(t, e)
@@ -120,6 +124,7 @@ func TestOptInKeepsCurrentHooksBeforeOtherGroups(t *testing.T) {
 }
 
 func TestOptInRefusesBrokenSettings(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
@@ -170,6 +175,7 @@ func hookBash(t *testing.T) string {
 }
 
 func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
+	t.Parallel()
 	bash := hookBash(t)
 	stubs := t.TempDir()
 	writeFile(t, filepath.Join(stubs, "bot-sessions"), "#!/bin/sh\necho \"ran $*\"\n")
@@ -194,6 +200,7 @@ func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
 }
 
 func TestRepoHooksFindsOptInHooks(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	runOptInCode(t, e)

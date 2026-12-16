@@ -3,12 +3,10 @@ package main
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +17,6 @@ import (
 func TestMain(m *testing.M) {
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
-		// The developer's own rules would change what rules prints.
-		userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
-		machineRulesDir = func() string { return filepath.Join(os.TempDir(), "bot-sessions-tests-lack-a-machine-level") }
 		os.Exit(runTests(m))
 	case "sleep":
 		time.Sleep(time.Minute)

@@ -5,6 +5,7 @@ import (
 )
 
 func TestRenderRules(t *testing.T) {
+	t.Parallel()
 	p := rulesParams{PushRemote: "fork", UpstreamRemote: "upstream", BaseBranch: "trunk", UpstreamRepo: "o/r"}
 	got := renderRules("{upstreamRemote}/{baseBranch}; push -u {pushRemote}; --repo {upstreamRepo}", p)
 	if want := "upstream/trunk; push -u fork; --repo o/r"; got != want {
@@ -13,6 +14,7 @@ func TestRenderRules(t *testing.T) {
 }
 
 func TestRulesParamsFor(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	e := testEnv(t, dir)
 	mustGit(t, dir, "init", "-q")

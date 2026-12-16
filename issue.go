@@ -207,9 +207,9 @@ func newIssueCreateCmd(e *env) *cobra.Command {
 	return cmd
 }
 
-// runGh runs gh and returns its output, or an error that holds what gh
-// printed to stderr. Tests replace it.
-var runGh = func(e *env, args ...string) ([]byte, error) {
+// defaultRunGh runs gh and returns its output, or an error that holds what
+// gh printed to stderr.
+func defaultRunGh(e *env, args ...string) ([]byte, error) {
 	return e.gh.Output(e.dir, nil, args...)
 }
 
@@ -233,7 +233,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	// Every number is checked before the create, so a typo files nothing.
 	blockerIDs := make([]string, len(req.Blockers))
 	for i, b := range req.Blockers {
-		out, err := runGh(e, "api", endpoint(b), "--jq", ".id")
+		out, err := e.runGh(e, "api", endpoint(b), "--jq", ".id")
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions issue create: blocker %s: %v\n", b, err)
 			return 1
@@ -242,7 +242,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	}
 	parent := issueflags.Target{Number: req.Parent}
 	if req.Parent != "" {
-		if _, err := runGh(e, "api", endpoint(parent), "--jq", ".number"); err != nil {
+		if _, err := e.runGh(e, "api", endpoint(parent), "--jq", ".number"); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions issue create: parent %s: %v\n", parent, err)
 			return 1
 		}
@@ -255,7 +255,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	for _, l := range req.Labels {
 		create = append(create, "--label", l)
 	}
-	out, err := runGh(e, create...)
+	out, err := e.runGh(e, create...)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions issue create: gh issue create: %v\n", err)
 		return 1
@@ -280,14 +280,14 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 		code = 1
 	}
 	for i, b := range req.Blockers {
-		if _, err := runGh(e, "api", "--method", "POST", endpoint(created)+"/dependencies/blocked_by", "-F", "issue_id="+blockerIDs[i]); err != nil {
+		if _, err := e.runGh(e, "api", "--method", "POST", endpoint(created)+"/dependencies/blocked_by", "-F", "issue_id="+blockerIDs[i]); err != nil {
 			failed("blocker "+b.String(), err)
 		}
 	}
 	if req.Parent != "" {
-		id, err := runGh(e, "api", endpoint(created), "--jq", ".id")
+		id, err := e.runGh(e, "api", endpoint(created), "--jq", ".id")
 		if err == nil {
-			_, err = runGh(e, "api", "--method", "POST", endpoint(parent)+"/sub_issues", "-F", "sub_issue_id="+gh.IssueID(id))
+			_, err = e.runGh(e, "api", "--method", "POST", endpoint(parent)+"/sub_issues", "-F", "sub_issue_id="+gh.IssueID(id))
 		}
 		if err != nil {
 			failed("parent "+parent.String(), err)

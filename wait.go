@@ -57,8 +57,8 @@ type waitOptions struct {
 // usage errors, in place of 2.
 const usageExitAnnotation = "usageExit"
 
-// waitInterval is how often wait reads the records. Tests shorten it.
-var waitInterval = time.Second
+// waitInterval is how often wait reads the records.
+const waitInterval = time.Second
 
 var draftLabel = regexp.MustCompile(`^draft-[1-9][0-9]*$`)
 
@@ -131,7 +131,7 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 		ctx, cancel = context.WithTimeout(ctx, opts.timeout)
 		defer cancel()
 	}
-	tick := time.NewTicker(waitInterval)
+	tick := time.NewTicker(e.waitInterval)
 	defer tick.Stop()
 	for {
 		records, err := e.loadSessions()

@@ -78,6 +78,7 @@ func TestBranchReviewPrompt(t *testing.T) {
 }
 
 func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
+	t.Parallel()
 	e, dir, head := branchReviewRepo(t)
 	addRecord(t, e, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{12, 14}}}}
@@ -105,6 +106,7 @@ func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 }
 
 func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
+	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
 	addRecord(t, e, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{}
@@ -122,6 +124,7 @@ func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
 }
 
 func TestReviewBranchRefuses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		prepare func(t *testing.T, dir string)

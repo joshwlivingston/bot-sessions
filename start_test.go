@@ -272,6 +272,7 @@ func recordCommands(t *testing.T, e *env, failing ...string) *[]string {
 }
 
 func TestStartRunsEachIssuesNextStep(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -298,6 +299,7 @@ func TestStartRunsEachIssuesNextStep(t *testing.T) {
 }
 
 func TestStartRange(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{
@@ -323,6 +325,7 @@ func TestStartRange(t *testing.T) {
 }
 
 func TestStartRejectsNumbersThatArentIssues(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 20: {IsPR: true, State: "OPEN"}}, []gh.Issue{issue(12)})
@@ -350,6 +353,7 @@ func TestStartRejectsNumbersThatArentIssues(t *testing.T) {
 }
 
 func TestStartDraftLabel(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -381,6 +385,7 @@ func TestStartDraftLabel(t *testing.T) {
 }
 
 func TestStartStalePlan(t *testing.T) {
+	t.Parallel()
 	changed := time.Now().Add(-time.Hour)
 	for _, tt := range []struct {
 		name    string
@@ -449,6 +454,7 @@ func TestStartHandsOffInsidePlanSession(t *testing.T) {
 }
 
 func TestStartDryRun(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
@@ -465,6 +471,7 @@ func TestStartDryRun(t *testing.T) {
 }
 
 func TestStartContinuesAfterFailedCommand(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
@@ -482,6 +489,7 @@ func TestStartContinuesAfterFailedCommand(t *testing.T) {
 }
 
 func TestStartMode(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -510,6 +518,7 @@ func TestStartMode(t *testing.T) {
 }
 
 func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -548,6 +557,7 @@ const startAllList = "#18 is blocked by #12\n#22's build session is still in pro
 	"bot-sessions plan 12\nbot-sessions merge 14\nbot-sessions review 16\nbot-sessions end 20\nbot-sessions plan 41\n"
 
 func TestStartAll(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, input string
 		args        []string
@@ -586,6 +596,7 @@ func TestStartAll(t *testing.T) {
 }
 
 func TestStartAllWithoutSteps(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12, blockedBy(refIn("o/other", 1, "OPEN")))})
@@ -600,6 +611,7 @@ func TestStartAllWithoutSteps(t *testing.T) {
 }
 
 func TestStartAllYesSkipsOptInQuestion(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeStart(t, e, "windows")

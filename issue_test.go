@@ -16,10 +16,8 @@ import (
 func fakeGh(t *testing.T, e *env, replies map[string]string, failures map[string]string) *[]string {
 	t.Helper()
 	fakeStatusTools(t, e)
-	old := runGh
-	t.Cleanup(func() { runGh = old })
 	var calls []string
-	runGh = func(_ *env, args ...string) ([]byte, error) {
+	e.runGh = func(_ *env, args ...string) ([]byte, error) {
 		call := strings.Join(args, " ")
 		calls = append(calls, call)
 		if msg, ok := failures[call]; ok {
@@ -39,6 +37,7 @@ func runIssueArgs(e *env, args ...string) (int, string, string) {
 var issueArgs = []string{"--repo", "o/r", "--title", "Fix it", "--body-file", "body.md", "--label", "bug", "--label", "docs", "--blocked-by", "84", "--blocked-by", "a/b#12", "--parent", "135"}
 
 func TestIssueFilesAndLinks(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	calls := fakeGh(t, e, map[string]string{
 		"api repos/o/r/issues/84 --jq .id":                                                    "1084\n",
@@ -70,6 +69,7 @@ func TestIssueFilesAndLinks(t *testing.T) {
 }
 
 func TestIssueWithoutRepoUsesGhDefault(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	calls := fakeGh(t, e, map[string]string{
 		"api repos/{owner}/{repo}/issues/84 --jq .id": "1084\n",
@@ -84,6 +84,7 @@ func TestIssueWithoutRepoUsesGhDefault(t *testing.T) {
 }
 
 func TestIssueMissingBlockerFilesNothing(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	calls := fakeGh(t, e, map[string]string{"api repos/o/r/issues/84 --jq .id": "1084\n"},
 		map[string]string{"api repos/a/b/issues/12 --jq .id": "gh: Not Found (HTTP 404)"})
@@ -100,6 +101,7 @@ func TestIssueMissingBlockerFilesNothing(t *testing.T) {
 }
 
 func TestIssueLinkFailureNamesTheLink(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	calls := fakeGh(t, e, map[string]string{
 		"api repos/o/r/issues/84 --jq .id":                                                    "1084\n",
@@ -126,6 +128,7 @@ func TestIssueLinkFailureNamesTheLink(t *testing.T) {
 }
 
 func TestIssueUsageErrors(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct {
 		name string
@@ -153,6 +156,7 @@ func TestIssueUsageErrors(t *testing.T) {
 }
 
 func TestIssueWithoutSubcommandFilesNothing(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	calls := fakeGh(t, e, nil, nil)
 	var stdout, stderr bytes.Buffer
@@ -167,6 +171,7 @@ func TestIssueWithoutSubcommandFilesNothing(t *testing.T) {
 }
 
 func TestIssueAlonePrintsHelp(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"issue"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
@@ -187,6 +192,7 @@ func draftPromptFile(root string, n int) string {
 }
 
 func TestIssueDraftOpensASession(t *testing.T) {
+	t.Parallel()
 	message := "The README skips install.\nIt needs a section."
 	for name, args := range map[string]func(t *testing.T) []string{
 		"message": func(*testing.T) []string { return []string{message} },
@@ -220,6 +226,7 @@ func TestIssueDraftOpensASession(t *testing.T) {
 }
 
 func TestIssueDraftRunsAsDraft(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"issue", "draft", "x"}, {"draft", "x"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			dir := newStartRepo(t)
@@ -261,6 +268,7 @@ func TestIssueDraftInsideFiledDraftSessionOpensAtOnce(t *testing.T) {
 }
 
 func TestIssueDraftTakesTheNextFreeNumber(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	for _, want := range []string{"draft-1", "draft-2"} {
@@ -274,6 +282,7 @@ func TestIssueDraftTakesTheNextFreeNumber(t *testing.T) {
 }
 
 func TestIssueDraftKeepsAPromptFileLeftFromAFailedStart(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeStart(t, e, "windows")
@@ -294,6 +303,7 @@ func TestIssueDraftKeepsAPromptFileLeftFromAFailedStart(t *testing.T) {
 }
 
 func TestIssueDraftRefusesBadArguments(t *testing.T) {
+	t.Parallel()
 	const usage = "usage: bot-sessions draft \"MESSAGE\"\n       bot-sessions draft --file PATH\n"
 	empty := filepath.Join(t.TempDir(), "empty.md")
 	writeFile(t, empty, " \n")
@@ -330,6 +340,7 @@ func TestIssueDraftRefusesBadArguments(t *testing.T) {
 }
 
 func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -431,6 +442,7 @@ func TestIssueOutsideDraftWorktreeWarns(t *testing.T) {
 }
 
 func TestFiledHere(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	stubGhRepo(t, e)
 	for url, want := range map[string]bool{

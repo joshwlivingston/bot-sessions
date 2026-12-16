@@ -39,6 +39,7 @@ func runGuardCommandWith(t *testing.T, e *env, command, chat string) (int, strin
 }
 
 func TestGuardCommand(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	code, out := runGuardCommand(t, e, "gh issue close 1 --repo o/r")
 	if code != 0 || !strings.Contains(out, `"permissionDecision":"ask"`) || !strings.Contains(out, `"hookEventName":"PreToolUse"`) {

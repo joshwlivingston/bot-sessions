@@ -33,6 +33,7 @@ func missingTool(names ...string) func(string) (string, error) {
 }
 
 func TestStartReportsMissingGh(t *testing.T) {
+	t.Parallel()
 	for _, system := range []string{"windows", "darwin", "linux"} {
 		t.Run(system, func(t *testing.T) {
 			e := testEnv(t, newStartRepo(t))
@@ -51,6 +52,7 @@ func TestStartReportsMissingGh(t *testing.T) {
 }
 
 func TestStartReportsEveryProblem(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	if err := os.Remove(filepath.Join(e.dir, ".git", "hooks", "post-commit")); err != nil {
@@ -70,6 +72,7 @@ func TestStartReportsEveryProblem(t *testing.T) {
 }
 
 func TestRoborevStatusFollowsHooksPath(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	mustGit(t, dir, "config", "core.hooksPath", "custom-hooks")
@@ -93,6 +96,7 @@ func TestRoborevStatusFollowsHooksPath(t *testing.T) {
 }
 
 func TestVersionAtLeast(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		have, want []int
 		ok         bool
@@ -120,6 +124,7 @@ func fakeVersionOutput(tool, out string) func(*env, string) (vers.Info, error) {
 }
 
 func TestStartReportsOldTool(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "linux")
 	e.toolVersion = fakeVersionOutput("claude", "2.1.331 (Claude Code)\n")
@@ -134,6 +139,7 @@ func TestStartReportsOldTool(t *testing.T) {
 }
 
 func TestStartSkipsSignInCheckForOldGh(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "linux")
 	e.toolVersion, e.ghAuth = fakeVersionOutput("gh", "gh version 2.16.1 (2022-09-28)\n"), ghSignedOut

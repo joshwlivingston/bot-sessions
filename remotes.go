@@ -16,7 +16,7 @@ func (e *env) remoteGitHubRepo(dir, remote string) (host, nwo string, err error)
 		return "", "", err
 	}
 	if ssh {
-		host = sshHostname(host)
+		host = e.sshHostname(host)
 	}
 	// GitHub serves SSH on port 443 from ssh.github.com.
 	if host == "ssh.github.com" {
@@ -25,10 +25,9 @@ func (e *env) remoteGitHubRepo(dir, remote string) (host, nwo string, err error)
 	return host, nwo, nil
 }
 
-// sshHostname is the host that ssh connects to for alias, as gh resolves
-// it, so that an alias from the SSH config names the real host. Tests
-// replace it.
-var sshHostname = func(alias string) string {
+// defaultSSHHostname is the host that ssh connects to for alias, as gh
+// resolves it, so that an alias from the SSH config names the real host.
+func defaultSSHHostname(alias string) string {
 	out, err := exec.Command("ssh", "-G", alias).Output()
 	if err != nil {
 		return alias

@@ -7,15 +7,14 @@ import (
 )
 
 func TestRemoteGitHubRepo(t *testing.T) {
-	old := sshHostname
-	t.Cleanup(func() { sshHostname = old })
-	sshHostname = func(alias string) string {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.sshHostname = func(alias string) string {
 		if alias == "github-work" || alias == "web.example.com" {
 			return "github.com"
 		}
 		return alias
 	}
-	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct{ url, host, nwo string }{
 		{"git@github.com:o/n.git", "github.com", "o/n"},
 		{"ssh://git@ghe.example.com:2222/o/n", "ghe.example.com", "o/n"},
@@ -56,6 +55,7 @@ func TestGhRepo(t *testing.T) {
 }
 
 func TestRemoteNames(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	e := testEnv(t, dir)
 	mustGit(t, dir, "init", "-q")
@@ -76,6 +76,7 @@ func TestRemoteNames(t *testing.T) {
 }
 
 func TestGraphQLTargetsUpstreamHost(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	e := testEnv(t, dir)
 	mustGit(t, dir, "init", "-q")

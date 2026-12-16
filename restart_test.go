@@ -43,6 +43,7 @@ func tabs(argvs [][]string) []string {
 }
 
 func TestRestartKeepsWorktreeBranchAndMode(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -83,6 +84,7 @@ func TestRestartKeepsWorktreeBranchAndMode(t *testing.T) {
 }
 
 func TestRestartStoppedSession(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -106,6 +108,7 @@ func TestRestartStoppedSession(t *testing.T) {
 }
 
 func TestRestartMode(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -133,6 +136,7 @@ func TestRestartMode(t *testing.T) {
 }
 
 func TestRestartReason(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -163,6 +167,7 @@ func TestRestartReason(t *testing.T) {
 }
 
 func TestRestartFresh(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -177,6 +182,7 @@ func TestRestartFresh(t *testing.T) {
 }
 
 func TestRestartFreshNeedsPlanMode(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -193,6 +199,7 @@ func TestRestartFreshNeedsPlanMode(t *testing.T) {
 }
 
 func TestRestartPullRequestAndSeveralIssues(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, map[int][]int{30: {14, 16}}, nil, nil)
@@ -212,6 +219,7 @@ func TestRestartPullRequestAndSeveralIssues(t *testing.T) {
 }
 
 func TestRestartRefusesUnrecordedIssue(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -226,6 +234,7 @@ func TestRestartRefusesUnrecordedIssue(t *testing.T) {
 }
 
 func TestRestartSkipsUnknownModeRecords(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -241,6 +250,7 @@ func TestRestartSkipsUnknownModeRecords(t *testing.T) {
 }
 
 func TestRestartHintKeepsDashC(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -255,6 +265,7 @@ func TestRestartHintKeepsDashC(t *testing.T) {
 }
 
 func TestRestartMissingWorktreeHintKeepsDashC(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -272,6 +283,7 @@ func TestRestartMissingWorktreeHintKeepsDashC(t *testing.T) {
 }
 
 func TestRestartInsideWorktree(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -381,6 +393,7 @@ func restartedIssues(t *testing.T, e *env) []int {
 }
 
 func TestRestartInsideWorktreeKeepsSessionAfterError(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -409,6 +422,7 @@ func TestRestartInsideWorktreeKeepsSessionAfterError(t *testing.T) {
 }
 
 func TestRestartInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -425,6 +439,7 @@ func TestRestartInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
 }
 
 func TestRestartRefusesStartingSession(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -444,6 +459,7 @@ func TestRestartRefusesStartingSession(t *testing.T) {
 }
 
 func TestRestartRefusesMissingWorktree(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := worktreeOf(t, e, 14)
@@ -462,6 +478,7 @@ func TestRestartRefusesMissingWorktree(t *testing.T) {
 }
 
 func TestRestartModeReview(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -475,6 +492,7 @@ func TestRestartModeReview(t *testing.T) {
 }
 
 func TestRestartModeReviewRefusesDetachedWorktree(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)

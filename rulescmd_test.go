@@ -22,6 +22,7 @@ import (
 const hookOutputLimit = 10000
 
 func TestRuleTopicsFitInHookOutput(t *testing.T) {
+	t.Parallel()
 	p := rulesParams{
 		PushRemote:     strings.Repeat("p", 30),
 		UpstreamRemote: strings.Repeat("u", 30),
@@ -41,6 +42,7 @@ func TestRuleTopicsFitInHookOutput(t *testing.T) {
 }
 
 func TestRuleTopicsMatchFiles(t *testing.T) {
+	t.Parallel()
 	entries, err := ruleTopicFiles.ReadDir("rules")
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +58,7 @@ func TestRuleTopicsMatchFiles(t *testing.T) {
 }
 
 func TestRulePartsHoldKeptSections(t *testing.T) {
+	t.Parallel()
 	all := allRules()
 	headings := map[string]bool{}
 	for _, m := range regexp.MustCompile(`(?m)^#+ (.+)$`).FindAllStringSubmatch(all, -1) {
@@ -77,6 +80,7 @@ func TestRulePartsHoldKeptSections(t *testing.T) {
 }
 
 func TestRulesOpenThePullRequestOnce(t *testing.T) {
+	t.Parallel()
 	all := allRules()
 	if n := strings.Count(all, "gh pr create --repo"); n != 1 {
 		t.Errorf("the rules name the gh pr create command %d times, want 1", n)
@@ -109,6 +113,7 @@ func runRulesCmd(t *testing.T, e *env, args ...string) (int, string, string) {
 }
 
 func TestRulesFillsInRepository(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
@@ -128,6 +133,7 @@ func TestRulesFillsInRepository(t *testing.T) {
 }
 
 func TestRulesWithoutConfigUsesDefaults(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	code, out, errOut := runRulesCmd(t, e, "issue-plan-build")
 	if code != 0 || !strings.Contains(out, "`plans/N.md`") {
@@ -136,6 +142,7 @@ func TestRulesWithoutConfigUsesDefaults(t *testing.T) {
 }
 
 func TestRulesRejectsUnknownTopic(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	for _, tt := range []struct {
 		args    []string
@@ -154,14 +161,12 @@ func TestRulesRejectsUnknownTopic(t *testing.T) {
 
 // isolateRuleLevels points the user and machine levels at folders that
 // don't exist yet, and returns them.
-func isolateRuleLevels(t *testing.T) (user, machine string) {
+func isolateRuleLevels(t *testing.T, e *env) (user, machine string) {
 	t.Helper()
 	base := t.TempDir()
 	user, machine = filepath.Join(base, "user"), filepath.Join(base, "machine")
-	oldUser, oldMachine := userRulesDir, machineRulesDir
-	t.Cleanup(func() { userRulesDir, machineRulesDir = oldUser, oldMachine })
-	userRulesDir = func() (string, error) { return user, nil }
-	machineRulesDir = func() string { return machine }
+	e.userRulesDir = func() (string, error) { return user, nil }
+	e.machineRulesDir = func() string { return machine }
 	return user, machine
 }
 
@@ -184,13 +189,14 @@ func newRulesRepo(t *testing.T) (e *env, repo, user, machine string) {
 	dir := newRepo(t)
 	e = testEnv(t, dir)
 	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
-	user, machine = isolateRuleLevels(t)
+	user, machine = isolateRuleLevels(t, e)
 	// git names the root with its own casing, which export prints.
 	root := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
 	return e, filepath.Join(root, ".bot-sessions", "rules"), user, machine
 }
 
 func TestRulesOverrideLevels(t *testing.T) {
+	t.Parallel()
 	e, repo, user, machine := newRulesRepo(t)
 	builtIn, _ := ruleTopic("tests")
 	for _, step := range []struct {
@@ -213,6 +219,7 @@ func TestRulesOverrideLevels(t *testing.T) {
 }
 
 func TestRulesEmptyOverrideTurnsTopicOff(t *testing.T) {
+	t.Parallel()
 	e, repo, _, machine := newRulesRepo(t)
 	writeRule(t, repo, "override", "tests", "")
 	writeRule(t, machine, "override", "checklists", " \r\n\n")
@@ -227,6 +234,7 @@ func TestRulesEmptyOverrideTurnsTopicOff(t *testing.T) {
 }
 
 func TestRulesLeavesOutExportHeader(t *testing.T) {
+	t.Parallel()
 	e, repo, _, _ := newRulesRepo(t)
 	header := "<!-- bot-sessions rules export: tests sha256:" + strings.Repeat("ab", 32) + " -->"
 	for _, tt := range []struct{ text, want string }{
@@ -244,6 +252,7 @@ func TestRulesLeavesOutExportHeader(t *testing.T) {
 }
 
 func TestRulesCreatesNoLevelFolders(t *testing.T) {
+	t.Parallel()
 	e, repo, user, machine := newRulesRepo(t)
 	if code, _, errOut := runRulesCmd(t, e, "tests"); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
@@ -256,6 +265,7 @@ func TestRulesCreatesNoLevelFolders(t *testing.T) {
 }
 
 func TestRulesAddedLoadsTopicsFromEveryLevel(t *testing.T) {
+	t.Parallel()
 	e, repo, user, machine := newRulesRepo(t)
 	writeRule(t, machine, "added", "c-machine", "# C {upstreamRepo}\n")
 	writeRule(t, user, "added", "a-user", "# A\n")
@@ -273,6 +283,7 @@ func TestRulesAddedLoadsTopicsFromEveryLevel(t *testing.T) {
 }
 
 func TestRulesAddedHigherLevelReplacesName(t *testing.T) {
+	t.Parallel()
 	e, repo, user, _ := newRulesRepo(t)
 	writeRule(t, user, "added", "a", "# User A\n")
 	writeRule(t, user, "added", "b", "# User B\n")
@@ -291,6 +302,7 @@ func TestRulesAddedHigherLevelReplacesName(t *testing.T) {
 }
 
 func TestRulesAddedRejectsBadSlot(t *testing.T) {
+	t.Parallel()
 	e, _, _, _ := newRulesRepo(t)
 	for _, args := range [][]string{nil, {"0"}, {"11"}, {"x"}, {"1", "2"}} {
 		code, out, errOut := runRulesCmd(t, e, append([]string{"added"}, args...)...)
@@ -301,6 +313,7 @@ func TestRulesAddedRejectsBadSlot(t *testing.T) {
 }
 
 func TestOptInHooksStayAsTheyAreWhenAddedTopicsChange(t *testing.T) {
+	t.Parallel()
 	e, repo, user, _ := newRulesRepo(t)
 	if code, _, errOut := runOptInCode(t, e); code != 0 {
 		t.Fatalf("opt-in: exit code = %d, stderr = %q", code, errOut)
@@ -326,6 +339,7 @@ func TestOptInHooksStayAsTheyAreWhenAddedTopicsChange(t *testing.T) {
 }
 
 func TestRulesIgnoresByteOrderMark(t *testing.T) {
+	t.Parallel()
 	e, repo, _, _ := newRulesRepo(t)
 	bom := string(rune(0xFEFF))
 	header := "<!-- bot-sessions rules export: tests sha256:" + strings.Repeat("ab", 32) + " -->"
@@ -348,6 +362,7 @@ func TestRulesIgnoresByteOrderMark(t *testing.T) {
 }
 
 func TestRulesExport(t *testing.T) {
+	t.Parallel()
 	e, repo, user, machine := newRulesRepo(t)
 	builtIn, _ := ruleTopic("who-does-what")
 	_, before, _ := runRulesCmd(t, e, "who-does-what")
@@ -376,6 +391,7 @@ func TestRulesExport(t *testing.T) {
 }
 
 func TestRulesExportKeepsExistingFile(t *testing.T) {
+	t.Parallel()
 	e, repo, _, _ := newRulesRepo(t)
 	path := writeRule(t, repo, "override", "tests", "# Mine\n")
 	code, out, errOut := runRulesCmd(t, e, "export", "tests", "--level", "repo")
@@ -388,6 +404,7 @@ func TestRulesExportKeepsExistingFile(t *testing.T) {
 }
 
 func TestRulesExportRejectsBadArguments(t *testing.T) {
+	t.Parallel()
 	e, _, user, _ := newRulesRepo(t)
 	for _, tt := range []struct {
 		args    []string
@@ -409,6 +426,7 @@ func TestRulesExportRejectsBadArguments(t *testing.T) {
 }
 
 func TestRulesList(t *testing.T) {
+	t.Parallel()
 	e, repo, user, machine := newRulesRepo(t)
 	writeRule(t, machine, "override", "tests", "# Machine tests\n")
 	writeRule(t, user, "override", "checklists", "# User checklists\n")
@@ -431,6 +449,7 @@ func TestRulesList(t *testing.T) {
 }
 
 func TestRulesListCreatesNoLevelFolders(t *testing.T) {
+	t.Parallel()
 	e, repo, user, machine := newRulesRepo(t)
 	if code, _, errOut := runRulesCmd(t, e, "list"); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)

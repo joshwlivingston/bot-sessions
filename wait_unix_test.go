@@ -9,6 +9,7 @@ import (
 )
 
 func TestWaitStopsOnInterrupt(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan"})
 	go func() {

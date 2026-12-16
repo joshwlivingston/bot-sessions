@@ -38,6 +38,7 @@ var adapterAllowlist = map[string]string{
 // TestAdapters fails when code outside an adapter starts git, gh, claude,
 // roborev, tmux, wt or taskkill with exec.Command or exec.CommandContext.
 func TestAdapters(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -150,6 +151,7 @@ func programName(arg ast.Expr) (string, bool) {
 }
 
 func TestAdapterViolations(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, path, src string
 		want            int
@@ -183,6 +185,7 @@ var claudeFormats = []string{"--settings", "hookSpecificOutput", "hook_event_nam
 // transcript files. It matches whole literals, because help text names
 // .claude/settings.json and PreToolUse for people to read.
 func TestClaudeFormats(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

@@ -54,14 +54,14 @@ func (e *env) runRulesList(args []string, stdout, stderr io.Writer) int {
 	tw := tabwriter.NewWriter(&table, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "TOPIC\tKIND\tFROM\tSTATE\tFILE")
 	for _, topic := range ruleTopics {
-		text, src, err := resolveTopic(root, topic)
+		text, src, err := e.resolveTopic(root, topic)
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions rules list: %v\n", err)
 			return 1
 		}
 		fmt.Fprintf(tw, "%s\tbuilt-in\t%s\t%s\t%s\n", topic, src.level, topicState(text, true), src.path)
 	}
-	added, err := addedTopicFiles(root)
+	added, err := e.addedTopicFiles(root)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules list: %v\n", err)
 		return 1
@@ -131,7 +131,7 @@ func (e *env) runRulesExport(level string, args []string, stdout, stderr io.Writ
 		}
 	}
 	var dir string
-	for _, l := range ruleLevels(root) {
+	for _, l := range e.ruleLevels(root) {
 		if l.name == level {
 			dir = l.dir
 		}
@@ -216,7 +216,7 @@ func (e *env) runRules(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions rules: %v\n", err)
 		return 1
 	}
-	text, _, err := resolveTopic(root, args[0])
+	text, _, err := e.resolveTopic(root, args[0])
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules: %v\n", err)
 		return 1
@@ -242,7 +242,7 @@ func (e *env) runRulesAdded(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions rules added: %v\n", err)
 		return 1
 	}
-	topics, err := addedTopics(root)
+	topics, err := e.addedTopics(root)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules added: %v\n", err)
 		return 1

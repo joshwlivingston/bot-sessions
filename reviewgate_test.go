@@ -61,6 +61,7 @@ func decodeJobs(t *testing.T, jobs string) []roborev.Job {
 }
 
 func TestReviewGateBlocks(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := gateRepo(t, e, "feat/x")
 	for _, tc := range []struct{ name, jobs string }{
@@ -88,6 +89,7 @@ func TestReviewGateBlocks(t *testing.T) {
 }
 
 func TestReviewGateAllows(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	closed := `[{"id":6,"status":"done","closed":true},{"id":3,"status":"failed","closed":true}]`
 	reviewedAgain := `[{"id":5,"status":"done","closed":true,"git_ref":"abc"},{"id":4,"status":"failed","closed":false,"git_ref":"abc"}]`
@@ -111,6 +113,7 @@ func TestReviewGateAllows(t *testing.T) {
 }
 
 func TestReviewGateKeepsFailedJobs(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := gateRepo(t, e, "feat/x")
 	withRef := `{"id":4,"status":"failed","closed":false,"git_ref":"abc"}`
@@ -154,6 +157,7 @@ func runSkip(t *testing.T, e *env, dir string) (int, string, string) {
 }
 
 func TestReviewGateSkip(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := gateRepo(t, e, "feat/x")
 	jobs := `[{"id":4,"status":"failed","closed":false,"git_ref":"abc"}]`
@@ -177,6 +181,7 @@ func TestReviewGateSkip(t *testing.T) {
 }
 
 func TestReviewGateSkipRefuses(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := gateRepo(t, e, "feat/x")
 	for _, tc := range []struct {
@@ -202,6 +207,7 @@ func TestReviewGateSkipRefuses(t *testing.T) {
 }
 
 func TestReviewGateAllowsWhenRoborevFails(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	stdout, stderr := runGate(t, e, gateRepo(t, e, "feat/x"), "")
 	if stdout != "" {
@@ -214,6 +220,7 @@ func TestReviewGateAllowsWhenRoborevFails(t *testing.T) {
 }
 
 func TestReviewGateUsesOriginDefaultBranch(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := gateRepo(t, e, "trunk")
 	mustGit(t, dir, "update-ref", "refs/remotes/origin/trunk", "HEAD")
@@ -228,6 +235,7 @@ func TestReviewGateUsesOriginDefaultBranch(t *testing.T) {
 }
 
 func TestReviewGateUsesUpstreamDefaultBranch(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := gateRepo(t, e, "trunk")
 	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/r.git")
@@ -279,6 +287,7 @@ func TestBranchGateReason(t *testing.T) {
 }
 
 func TestReviewGateBranchBlocks(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	started := time.Now().Add(-time.Hour)
 	reviewed := started.Add(time.Minute).UTC().Format(time.RFC3339)
@@ -319,6 +328,7 @@ func TestReviewGateBranchBlocks(t *testing.T) {
 }
 
 func TestReviewGateBranchAllowsRestartedSession(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct {
 		name      string
@@ -348,6 +358,7 @@ func TestReviewGateBranchAllowsRestartedSession(t *testing.T) {
 }
 
 func TestReviewGateBranchAllowsClosedReviewOfHead(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := gateRepo(t, e, "feat/x")
 	head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
@@ -361,6 +372,7 @@ func TestReviewGateBranchAllowsClosedReviewOfHead(t *testing.T) {
 }
 
 func TestReviewGateBranchAllowsSkippedReviewOfHead(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := gateRepo(t, e, "feat/x")
 	head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
