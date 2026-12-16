@@ -9,11 +9,12 @@ import (
 	"testing"
 )
 
-func gitRepo(t *testing.T) func(args ...string) string {
-	t.Chdir(t.TempDir())
+func gitRepo(t *testing.T) (string, func(args ...string) string) {
+	dir := t.TempDir()
 	gitRun := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -22,7 +23,7 @@ func gitRepo(t *testing.T) func(args ...string) string {
 		return strings.TrimSpace(string(out))
 	}
 	gitRun("init", "-q")
-	return gitRun
+	return dir, gitRun
 }
 
 func commit(gitRun func(args ...string) string, subject string) (full, short string) {
@@ -30,14 +31,15 @@ func commit(gitRun func(args ...string) string, subject string) (full, short str
 	return gitRun("rev-parse", "HEAD"), gitRun("rev-parse", "--short", "HEAD")
 }
 
-func runCitest(t *testing.T, stdin string, args ...string) (int, string, string) {
+func runCitest(t *testing.T, dir, stdin string, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := run(args, strings.NewReader(stdin), &stdout, &stderr)
+	code := run(dir, args, strings.NewReader(stdin), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 func TestResultsKeepsOldestRun(t *testing.T) {
+	t.Parallel()
 	runs := "a success\nb cancelled\na failure\nc success\nd failed\n"
 	got := results(strings.NewReader(runs))
 	want := map[string]string{"a": "failure", "c": "success", "d": "failure"}
@@ -47,7 +49,8 @@ func TestResultsKeepsOldestRun(t *testing.T) {
 }
 
 func TestPick(t *testing.T) {
-	gitRun := gitRepo(t)
+	t.Parallel()
+	dir, gitRun := gitRepo(t)
 	head, _ := commit(gitRun, "feat: first")
 	for _, tt := range []struct{ runs, want string }{
 		{head + " success\n", "sha=" + head + "\nrun=false\n"},
@@ -55,7 +58,7 @@ func TestPick(t *testing.T) {
 		{head + " cancelled\n", "sha=" + head + "\nrun=true\n"},
 		{"", "sha=" + head + "\nrun=true\n"},
 	} {
-		code, stdout, stderr := runCitest(t, tt.runs, "pick")
+		code, stdout, stderr := runCitest(t, dir, tt.runs, "pick")
 		if code != 0 || stdout != tt.want {
 			t.Errorf("pick with runs %q = %d %q %q, want 0 %q", tt.runs, code, stdout, stderr, tt.want)
 		}
@@ -63,10 +66,11 @@ func TestPick(t *testing.T) {
 }
 
 func TestChanges(t *testing.T) {
-	gitRun := gitRepo(t)
+	t.Parallel()
+	dir, gitRun := gitRepo(t)
 	a, _ := commit(gitRun, "feat: first")
 	c, cShort := commit(gitRun, "fix: second (#2)")
-	code, stdout, stderr := runCitest(t, c+" failure\n"+a+" success\n", "changes", c)
+	code, stdout, stderr := runCitest(t, dir, c+" failure\n"+a+" success\n", "changes", c)
 	want := "Commits since the last green run:\n" + cShort + " fix: second (#2)\n\nPull requests:\n#2\n"
 	if code != 0 || stdout != want {
 		t.Errorf("changes = %d %q %q, want 0 %q", code, stdout, stderr, want)
@@ -74,8 +78,9 @@ func TestChanges(t *testing.T) {
 }
 
 func TestRunUsage(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{nil, {"pick", "x"}, {"changes"}, {"other"}} {
-		code, stdout, stderr := runCitest(t, "", args...)
+		code, stdout, stderr := runCitest(t, t.TempDir(), "", args...)
 		if code != 2 || stdout != "" || stderr != "usage: citest pick | citest changes <sha>\n" {
 			t.Errorf("run(%q) = %d %q %q, want 2 and the usage line", args, code, stdout, stderr)
 		}

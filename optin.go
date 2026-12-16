@@ -9,29 +9,28 @@ import (
 	"path/filepath"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
-func newOptInCmd() *cobra.Command {
+func newOptInCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:         "opt-in",
 		Short:       "write the hooks that load the rules and the guard into every Claude session in this repository",
 		Long:        "write the hooks that load the rules and the guard into every Claude session in this repository\n\nThe hooks go into .claude/settings.json, and every other setting in the file stays as it is. bot-sessions leaves the file uncommitted. Review it and commit it.",
 		Annotations: toolsAnnotation("git"),
-		RunE:        runE(runOptIn),
+		RunE:        runE(e.runOptIn),
 	}
 }
 
-func runOptIn(args []string, stdout, stderr io.Writer) int {
+func (e *env) runOptIn(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions opt-in: unexpected argument %q\n", args[0])
 		return 2
 	}
-	if !preflight("opt-in", stderr) {
+	if !e.preflight("opt-in", stderr) {
 		return 1
 	}
-	root, err := git.Root("")
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions opt-in: %v\n", err)
 		return 1

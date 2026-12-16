@@ -22,6 +22,7 @@ import (
 const hookOutputLimit = 10000
 
 func TestRuleTopicsFitInHookOutput(t *testing.T) {
+	t.Parallel()
 	p := rulesParams{
 		PushRemote:     strings.Repeat("p", 30),
 		UpstreamRemote: strings.Repeat("u", 30),
@@ -41,6 +42,7 @@ func TestRuleTopicsFitInHookOutput(t *testing.T) {
 }
 
 func TestRuleTopicsMatchFiles(t *testing.T) {
+	t.Parallel()
 	entries, err := ruleTopicFiles.ReadDir("rules")
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +58,7 @@ func TestRuleTopicsMatchFiles(t *testing.T) {
 }
 
 func TestRulePartsHoldKeptSections(t *testing.T) {
+	t.Parallel()
 	all := allRules()
 	headings := map[string]bool{}
 	for _, m := range regexp.MustCompile(`(?m)^#+ (.+)$`).FindAllStringSubmatch(all, -1) {
@@ -77,6 +80,7 @@ func TestRulePartsHoldKeptSections(t *testing.T) {
 }
 
 func TestRulesOpenThePullRequestOnce(t *testing.T) {
+	t.Parallel()
 	all := allRules()
 	if n := strings.Count(all, "gh pr create --repo"); n != 1 {
 		t.Errorf("the rules name the gh pr create command %d times, want 1", n)
@@ -101,19 +105,21 @@ func TestRulesOpenThePullRequestOnce(t *testing.T) {
 	}
 }
 
-func runRulesCmd(t *testing.T, args ...string) (int, string, string) {
+func runRulesCmd(t *testing.T, e *env, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"rules"}, args...), &stdout, &stderr)
+	code := e.run(append([]string{"rules"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 func TestRulesFillsInRepository(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
 	placeholder := regexp.MustCompile(`\{(` + strings.Join(placeholders, "|") + `)\}`)
 	for n, want := range map[string]string{"issue-plan-build": "`plans/N.md`", "who-does-what": "--repo o/r", "checklists": "`origin/main`"} {
-		code, out, errOut := runRulesCmd(t, n)
+		code, out, errOut := runRulesCmd(t, e, n)
 		if code != 0 {
 			t.Fatalf("rules %s: exit code = %d, stderr:\n%s", n, code, errOut)
 		}
@@ -127,15 +133,17 @@ func TestRulesFillsInRepository(t *testing.T) {
 }
 
 func TestRulesWithoutConfigUsesDefaults(t *testing.T) {
-	newRepo(t)
-	code, out, errOut := runRulesCmd(t, "issue-plan-build")
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	code, out, errOut := runRulesCmd(t, e, "issue-plan-build")
 	if code != 0 || !strings.Contains(out, "`plans/N.md`") {
 		t.Errorf("exit code = %d, stderr = %q; want 0 and the default plan file", code, errOut)
 	}
 }
 
 func TestRulesRejectsUnknownTopic(t *testing.T) {
-	newRepo(t)
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
 	for _, tt := range []struct {
 		args    []string
 		wantErr string
@@ -144,7 +152,7 @@ func TestRulesRejectsUnknownTopic(t *testing.T) {
 		{[]string{"x"}, `bot-sessions rules: topic "x" is unknown` + "\n"},
 		{nil, "usage: bot-sessions rules TOPIC"},
 	} {
-		code, out, errOut := runRulesCmd(t, tt.args...)
+		code, out, errOut := runRulesCmd(t, e, tt.args...)
 		if code != 2 || out != "" || !strings.HasPrefix(errOut, tt.wantErr) {
 			t.Errorf("rules %q: exit code = %d, stdout = %q, stderr = %q; want 2 and %q", tt.args, code, out, errOut, tt.wantErr)
 		}
@@ -153,14 +161,12 @@ func TestRulesRejectsUnknownTopic(t *testing.T) {
 
 // isolateRuleLevels points the user and machine levels at folders that
 // don't exist yet, and returns them.
-func isolateRuleLevels(t *testing.T) (user, machine string) {
+func isolateRuleLevels(t *testing.T, e *env) (user, machine string) {
 	t.Helper()
 	base := t.TempDir()
 	user, machine = filepath.Join(base, "user"), filepath.Join(base, "machine")
-	oldUser, oldMachine := userRulesDir, machineRulesDir
-	t.Cleanup(func() { userRulesDir, machineRulesDir = oldUser, oldMachine })
-	userRulesDir = func() (string, error) { return user, nil }
-	machineRulesDir = func() string { return machine }
+	e.userRulesDir = func() (string, error) { return user, nil }
+	e.machineRulesDir = func() string { return machine }
 	return user, machine
 }
 
@@ -178,18 +184,20 @@ func writeRule(t *testing.T, dir, kind, name, text string) string {
 
 // newRulesRepo creates a repository with origin o/r and returns its rules
 // folder with the user and machine folders.
-func newRulesRepo(t *testing.T) (repo, user, machine string) {
+func newRulesRepo(t *testing.T) (e *env, repo, user, machine string) {
 	t.Helper()
 	dir := newRepo(t)
+	e = testEnv(t, dir)
 	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
-	user, machine = isolateRuleLevels(t)
+	user, machine = isolateRuleLevels(t, e)
 	// git names the root with its own casing, which export prints.
 	root := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
-	return filepath.Join(root, ".bot-sessions", "rules"), user, machine
+	return e, filepath.Join(root, ".bot-sessions", "rules"), user, machine
 }
 
 func TestRulesOverrideLevels(t *testing.T) {
-	repo, user, machine := newRulesRepo(t)
+	t.Parallel()
+	e, repo, user, machine := newRulesRepo(t)
 	builtIn, _ := ruleTopic("tests")
 	for _, step := range []struct {
 		dir, want string
@@ -203,7 +211,7 @@ func TestRulesOverrideLevels(t *testing.T) {
 			writeRule(t, step.dir, "override", "tests", step.want)
 		}
 		want := strings.NewReplacer("{upstreamRepo}", "o/r", "{baseBranch}", "main").Replace(step.want)
-		code, out, errOut := runRulesCmd(t, "tests")
+		code, out, errOut := runRulesCmd(t, e, "tests")
 		if code != 0 || out != want {
 			t.Errorf("after writing to %q: exit code = %d, stdout = %q, stderr = %q; want 0 and %q", step.dir, code, out, errOut, want)
 		}
@@ -211,21 +219,23 @@ func TestRulesOverrideLevels(t *testing.T) {
 }
 
 func TestRulesEmptyOverrideTurnsTopicOff(t *testing.T) {
-	repo, _, machine := newRulesRepo(t)
+	t.Parallel()
+	e, repo, _, machine := newRulesRepo(t)
 	writeRule(t, repo, "override", "tests", "")
 	writeRule(t, machine, "override", "checklists", " \r\n\n")
 	for _, topic := range []string{"tests", "checklists"} {
-		if code, out, errOut := runRulesCmd(t, topic); code != 0 || out != "" {
+		if code, out, errOut := runRulesCmd(t, e, topic); code != 0 || out != "" {
 			t.Errorf("rules %s: exit code = %d, stdout = %q, stderr = %q; want 0 and nothing", topic, code, out, errOut)
 		}
 	}
-	if code, out, _ := runRulesCmd(t, "branch-review"); code != 0 || !strings.HasPrefix(out, "## Branch review") {
+	if code, out, _ := runRulesCmd(t, e, "branch-review"); code != 0 || !strings.HasPrefix(out, "## Branch review") {
 		t.Errorf("rules branch-review: exit code = %d, stdout starts %q; want 0 and the built-in topic", code, out[:min(len(out), 40)])
 	}
 }
 
 func TestRulesLeavesOutExportHeader(t *testing.T) {
-	repo, _, _ := newRulesRepo(t)
+	t.Parallel()
+	e, repo, _, _ := newRulesRepo(t)
 	header := "<!-- bot-sessions rules export: tests sha256:" + strings.Repeat("ab", 32) + " -->"
 	for _, tt := range []struct{ text, want string }{
 		{header + "\n# Tests\n", "# Tests\n"},
@@ -235,15 +245,16 @@ func TestRulesLeavesOutExportHeader(t *testing.T) {
 		{"# Tests\n" + header + "\n", "# Tests\n" + header + "\n"},
 	} {
 		writeRule(t, repo, "override", "tests", tt.text)
-		if code, out, _ := runRulesCmd(t, "tests"); code != 0 || out != tt.want {
+		if code, out, _ := runRulesCmd(t, e, "tests"); code != 0 || out != tt.want {
 			t.Errorf("override %q: exit code = %d, stdout = %q; want 0 and %q", tt.text, code, out, tt.want)
 		}
 	}
 }
 
 func TestRulesCreatesNoLevelFolders(t *testing.T) {
-	repo, user, machine := newRulesRepo(t)
-	if code, _, errOut := runRulesCmd(t, "tests"); code != 0 {
+	t.Parallel()
+	e, repo, user, machine := newRulesRepo(t)
+	if code, _, errOut := runRulesCmd(t, e, "tests"); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
 	for _, dir := range []string{filepath.Dir(repo), user, machine} {
@@ -254,44 +265,47 @@ func TestRulesCreatesNoLevelFolders(t *testing.T) {
 }
 
 func TestRulesAddedLoadsTopicsFromEveryLevel(t *testing.T) {
-	repo, user, machine := newRulesRepo(t)
+	t.Parallel()
+	e, repo, user, machine := newRulesRepo(t)
 	writeRule(t, machine, "added", "c-machine", "# C {upstreamRepo}\n")
 	writeRule(t, user, "added", "a-user", "# A\n")
 	writeRule(t, repo, "added", "b-repo", "# B\n")
 	writeFile(t, filepath.Join(machine, "added", "notes.txt"), "# Skipped\n")
 	for n, want := range []string{"# A\n", "# B\n", "# C o/r\n", "", ""} {
-		code, out, errOut := runRulesCmd(t, "added", strconv.Itoa(n+1))
+		code, out, errOut := runRulesCmd(t, e, "added", strconv.Itoa(n+1))
 		if code != 0 || out != want {
 			t.Errorf("rules added %d: exit code = %d, stdout = %q, stderr = %q; want 0 and %q", n+1, code, out, errOut, want)
 		}
 	}
-	if code, out, errOut := runRulesCmd(t, "added", "10"); code != 0 || out != "" {
+	if code, out, errOut := runRulesCmd(t, e, "added", "10"); code != 0 || out != "" {
 		t.Errorf("rules added 10: exit code = %d, stdout = %q, stderr = %q; want 0 and nothing", code, out, errOut)
 	}
 }
 
 func TestRulesAddedHigherLevelReplacesName(t *testing.T) {
-	repo, user, _ := newRulesRepo(t)
+	t.Parallel()
+	e, repo, user, _ := newRulesRepo(t)
 	writeRule(t, user, "added", "a", "# User A\n")
 	writeRule(t, user, "added", "b", "# User B\n")
 	writeRule(t, repo, "added", "a", "# Repo A\n")
 	for n, want := range []string{"# Repo A\n", "# User B\n", ""} {
-		if _, out, _ := runRulesCmd(t, "added", strconv.Itoa(n+1)); out != want {
+		if _, out, _ := runRulesCmd(t, e, "added", strconv.Itoa(n+1)); out != want {
 			t.Errorf("rules added %d = %q, want %q", n+1, out, want)
 		}
 	}
 	writeRule(t, repo, "added", "a", "\n")
 	for n, want := range []string{"# User B\n", ""} {
-		if _, out, _ := runRulesCmd(t, "added", strconv.Itoa(n+1)); out != want {
+		if _, out, _ := runRulesCmd(t, e, "added", strconv.Itoa(n+1)); out != want {
 			t.Errorf("with a hidden: rules added %d = %q, want %q", n+1, out, want)
 		}
 	}
 }
 
 func TestRulesAddedRejectsBadSlot(t *testing.T) {
-	newRulesRepo(t)
+	t.Parallel()
+	e, _, _, _ := newRulesRepo(t)
 	for _, args := range [][]string{nil, {"0"}, {"11"}, {"x"}, {"1", "2"}} {
-		code, out, errOut := runRulesCmd(t, append([]string{"added"}, args...)...)
+		code, out, errOut := runRulesCmd(t, e, append([]string{"added"}, args...)...)
 		if want := "usage: bot-sessions rules added N, where N is from 1 to 10\n"; code != 2 || out != "" || errOut != want {
 			t.Errorf("rules added %q: exit code = %d, stdout = %q, stderr = %q; want 2 and %q", args, code, out, errOut, want)
 		}
@@ -299,8 +313,9 @@ func TestRulesAddedRejectsBadSlot(t *testing.T) {
 }
 
 func TestOptInHooksStayAsTheyAreWhenAddedTopicsChange(t *testing.T) {
-	repo, user, _ := newRulesRepo(t)
-	if code, _, errOut := runOptInCode(t); code != 0 {
+	t.Parallel()
+	e, repo, user, _ := newRulesRepo(t)
+	if code, _, errOut := runOptInCode(t, e); code != 0 {
 		t.Fatalf("opt-in: exit code = %d, stderr = %q", code, errOut)
 	}
 	settingsPath := filepath.Join(filepath.Dir(filepath.Dir(repo)), ".claude", "settings.json")
@@ -309,13 +324,13 @@ func TestOptInHooksStayAsTheyAreWhenAddedTopicsChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	added := writeRule(t, user, "added", "security", "# Security\n")
-	if _, out, _ := runRulesCmd(t, "added", "1"); out != "# Security\n" {
+	if _, out, _ := runRulesCmd(t, e, "added", "1"); out != "# Security\n" {
 		t.Errorf("after adding: rules added 1 = %q, want the new topic", out)
 	}
 	if err := os.Remove(added); err != nil {
 		t.Fatal(err)
 	}
-	if _, out, _ := runRulesCmd(t, "added", "1"); out != "" {
+	if _, out, _ := runRulesCmd(t, e, "added", "1"); out != "" {
 		t.Errorf("after removing: rules added 1 = %q, want nothing", out)
 	}
 	if after, err := os.ReadFile(settingsPath); err != nil || !bytes.Equal(after, before) {
@@ -324,7 +339,8 @@ func TestOptInHooksStayAsTheyAreWhenAddedTopicsChange(t *testing.T) {
 }
 
 func TestRulesIgnoresByteOrderMark(t *testing.T) {
-	repo, _, _ := newRulesRepo(t)
+	t.Parallel()
+	e, repo, _, _ := newRulesRepo(t)
 	bom := string(rune(0xFEFF))
 	header := "<!-- bot-sessions rules export: tests sha256:" + strings.Repeat("ab", 32) + " -->"
 	writeRule(t, repo, "override", "tests", bom+header+"\n# Tests\n")
@@ -339,19 +355,20 @@ func TestRulesIgnoresByteOrderMark(t *testing.T) {
 		{[]string{"checklists"}, ""},
 		{[]string{"added", "1"}, "# B\n"},
 	} {
-		if code, out, _ := runRulesCmd(t, tt.args...); code != 0 || out != tt.want {
+		if code, out, _ := runRulesCmd(t, e, tt.args...); code != 0 || out != tt.want {
 			t.Errorf("rules %q: exit code = %d, stdout = %q; want 0 and %q", tt.args, code, out, tt.want)
 		}
 	}
 }
 
 func TestRulesExport(t *testing.T) {
-	repo, user, machine := newRulesRepo(t)
+	t.Parallel()
+	e, repo, user, machine := newRulesRepo(t)
 	builtIn, _ := ruleTopic("who-does-what")
-	_, before, _ := runRulesCmd(t, "who-does-what")
+	_, before, _ := runRulesCmd(t, e, "who-does-what")
 	for level, dir := range map[string]string{"repo": repo, "user": user, "machine": machine} {
 		path := filepath.Join(dir, "override", "who-does-what.md")
-		code, out, errOut := runRulesCmd(t, "export", "who-does-what", "--level", level)
+		code, out, errOut := runRulesCmd(t, e, "export", "who-does-what", "--level", level)
 		if code != 0 || out != "wrote "+path+"\n" {
 			t.Fatalf("export --level %s: exit code = %d, stdout = %q, stderr = %q", level, code, out, errOut)
 		}
@@ -367,16 +384,17 @@ func TestRulesExport(t *testing.T) {
 		if body != normalizeRules(builtIn)+"\n" || !strings.Contains(body, "{upstreamRepo}") {
 			t.Errorf("%s: body differs from the built-in topic with its placeholders", level)
 		}
-		if _, after, _ := runRulesCmd(t, "who-does-what"); after != before {
+		if _, after, _ := runRulesCmd(t, e, "who-does-what"); after != before {
 			t.Errorf("%s: rules who-does-what after export differs from the built-in output", level)
 		}
 	}
 }
 
 func TestRulesExportKeepsExistingFile(t *testing.T) {
-	repo, _, _ := newRulesRepo(t)
+	t.Parallel()
+	e, repo, _, _ := newRulesRepo(t)
 	path := writeRule(t, repo, "override", "tests", "# Mine\n")
-	code, out, errOut := runRulesCmd(t, "export", "tests", "--level", "repo")
+	code, out, errOut := runRulesCmd(t, e, "export", "tests", "--level", "repo")
 	if want := "bot-sessions rules export: " + path + " already exists\n"; code != 1 || out != "" || errOut != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 1 and %q", code, out, errOut, want)
 	}
@@ -386,7 +404,8 @@ func TestRulesExportKeepsExistingFile(t *testing.T) {
 }
 
 func TestRulesExportRejectsBadArguments(t *testing.T) {
-	_, user, _ := newRulesRepo(t)
+	t.Parallel()
+	e, _, user, _ := newRulesRepo(t)
 	for _, tt := range []struct {
 		args    []string
 		wantErr string
@@ -396,7 +415,7 @@ func TestRulesExportRejectsBadArguments(t *testing.T) {
 		{[]string{"tests"}, "usage: bot-sessions rules export TOPIC --level repo|user|machine"},
 		{[]string{"--level", "user"}, "usage: bot-sessions rules export TOPIC --level repo|user|machine"},
 	} {
-		code, out, errOut := runRulesCmd(t, append([]string{"export"}, tt.args...)...)
+		code, out, errOut := runRulesCmd(t, e, append([]string{"export"}, tt.args...)...)
 		if code != 2 || out != "" || !strings.HasPrefix(errOut, tt.wantErr) {
 			t.Errorf("export %q: exit code = %d, stdout = %q, stderr = %q; want 2 and %q", tt.args, code, out, errOut, tt.wantErr)
 		}
@@ -407,7 +426,8 @@ func TestRulesExportRejectsBadArguments(t *testing.T) {
 }
 
 func TestRulesList(t *testing.T) {
-	repo, user, machine := newRulesRepo(t)
+	t.Parallel()
+	e, repo, user, machine := newRulesRepo(t)
 	writeRule(t, machine, "override", "tests", "# Machine tests\n")
 	writeRule(t, user, "override", "checklists", "# User checklists\n")
 	writeRule(t, repo, "override", "branch-review", "")
@@ -420,7 +440,7 @@ func TestRulesList(t *testing.T) {
 		}
 		writeRule(t, dir, "added", fmt.Sprintf("topic-%02d", i+1), "# Added\n")
 	}
-	code, out, errOut := runRulesCmd(t, "list")
+	code, out, errOut := runRulesCmd(t, e, "list")
 	if code != 0 || errOut != "" {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
@@ -429,8 +449,9 @@ func TestRulesList(t *testing.T) {
 }
 
 func TestRulesListCreatesNoLevelFolders(t *testing.T) {
-	repo, user, machine := newRulesRepo(t)
-	if code, _, errOut := runRulesCmd(t, "list"); code != 0 {
+	t.Parallel()
+	e, repo, user, machine := newRulesRepo(t)
+	if code, _, errOut := runRulesCmd(t, e, "list"); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 	}
 	for _, dir := range []string{filepath.Dir(repo), user, machine} {

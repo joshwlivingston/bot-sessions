@@ -13,8 +13,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 //go:embed rules/*.md
@@ -78,17 +76,17 @@ const unknownRepo = "<owner>/<repo>"
 // rulesParamsFor reads the placeholder values for the repository at root.
 // BaseBranch is base when <remote>/HEAD is unset, which is common: a remote
 // added by hand and many CI checkouts lack it.
-func rulesParamsFor(root, base string) rulesParams {
-	upstream := upstreamRemote(root)
-	repo := git.RemoteRepo(root, upstream)
+func (e *env) rulesParamsFor(root, base string) rulesParams {
+	upstream := e.upstreamRemote(root)
+	repo := e.git.RemoteRepo(root, upstream)
 	if repo == "" {
 		repo = unknownRepo
 	}
-	if b, ok := remoteDefaultBranch(root, upstream); ok {
+	if b, ok := e.remoteDefaultBranch(root, upstream); ok {
 		base = b
 	}
 	return rulesParams{
-		PushRemote:     pushRemote(root),
+		PushRemote:     e.pushRemote(root),
 		UpstreamRemote: upstream,
 		BaseBranch:     base,
 		UpstreamRepo:   repo,
@@ -97,8 +95,8 @@ func rulesParamsFor(root, base string) rulesParams {
 
 // remoteDefaultBranch is remote's default branch. It reports false when
 // <remote>/HEAD is unset.
-func remoteDefaultBranch(dir, remote string) (string, bool) {
-	ref, err := git.Output(dir, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD")
+func (e *env) remoteDefaultBranch(dir, remote string) (string, bool) {
+	ref, err := e.git.Output(dir, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD")
 	if err != nil {
 		return "", false
 	}
@@ -133,8 +131,8 @@ type ruleLevel struct {
 	dir  string
 }
 
-// userRulesDir is the user level's folder. Tests replace it.
-var userRulesDir = func() (string, error) {
+// defaultUserRulesDir is the user level's folder.
+func defaultUserRulesDir() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
@@ -142,8 +140,8 @@ var userRulesDir = func() (string, error) {
 	return filepath.Join(dir, "bot-sessions", "rules"), nil
 }
 
-// machineRulesDir is the machine level's folder. Tests replace it.
-var machineRulesDir = func() string {
+// defaultMachineRulesDir is the machine level's folder.
+func defaultMachineRulesDir() string {
 	if runtime.GOOS == "windows" {
 		// An empty ProgramData would make the path relative to the
 		// working folder.
@@ -159,12 +157,12 @@ var machineRulesDir = func() string {
 // ruleLevels returns the levels for the repository at root, from the one
 // that wins to the one that loses. A user whose config folder is unknown
 // lacks a user level.
-func ruleLevels(root string) []ruleLevel {
+func (e *env) ruleLevels(root string) []ruleLevel {
 	levels := []ruleLevel{{"repo", filepath.Join(filepath.FromSlash(root), ".bot-sessions", "rules")}}
-	if dir, err := userRulesDir(); err == nil {
+	if dir, err := e.userRulesDir(); err == nil {
 		levels = append(levels, ruleLevel{"user", dir})
 	}
-	return append(levels, ruleLevel{"machine", machineRulesDir()})
+	return append(levels, ruleLevel{"machine", e.machineRulesDir()})
 }
 
 // builtInLevel names the source of a topic without an override at any level.
@@ -180,8 +178,8 @@ type ruleSource struct {
 // resolveTopic returns topic's text before rendering, from the first level
 // whose override folder holds the topic, or else the built-in default. It
 // only reads files. A missing file or folder counts as a missing override.
-func resolveTopic(root, topic string) (string, ruleSource, error) {
-	for _, l := range ruleLevels(root) {
+func (e *env) resolveTopic(root, topic string) (string, ruleSource, error) {
+	for _, l := range e.ruleLevels(root) {
 		path := filepath.Join(l.dir, "override", topic+".md")
 		data, err := os.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -229,9 +227,9 @@ type addedTopic struct {
 // addedTopicFiles returns the added topics for the repository at root,
 // sorted by name. A topic at a higher level replaces one with the same name
 // at a lower level. Topics that hold only white space stay in the list.
-func addedTopicFiles(root string) ([]addedTopic, error) {
+func (e *env) addedTopicFiles(root string) ([]addedTopic, error) {
 	byName := map[string]addedTopic{}
-	for _, l := range ruleLevels(root) {
+	for _, l := range e.ruleLevels(root) {
 		dir := filepath.Join(l.dir, "added")
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -276,8 +274,8 @@ func isOff(text string) bool {
 }
 
 // addedTopics returns the added topics that load, in slot order.
-func addedTopics(root string) ([]addedTopic, error) {
-	files, err := addedTopicFiles(root)
+func (e *env) addedTopics(root string) ([]addedTopic, error) {
+	files, err := e.addedTopicFiles(root)
 	if err != nil {
 		return nil, err
 	}

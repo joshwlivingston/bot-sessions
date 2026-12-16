@@ -1,21 +1,17 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
-	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
 )
 
-func newReviewBranchCmd() *cobra.Command {
+func newReviewBranchCmd(e *env) *cobra.Command {
 	const summary = "queue a roborev review of the current branch against its issues"
 	return &cobra.Command{
 		Use:         "review-branch",
@@ -23,7 +19,7 @@ func newReviewBranchCmd() *cobra.Command {
 		Long:        summary + "\n\nA review session runs this command in the issue's worktree. roborev reviews the diff from the upstream remote's default branch to HEAD. The review checks the diff against each issue's body and comments, for every issue that the branch's pull request closes. When the branch lacks a pull request, the review uses the session's issue.",
 		Hidden:      true,
 		Annotations: toolsAnnotation("git", "gh", "roborev"),
-		RunE:        runE(runReviewBranch),
+		RunE:        runE(e.runReviewBranch),
 	}
 }
 
@@ -36,104 +32,101 @@ func branchReviewRef(sha string) string {
 	return branchReviewPrefix + sha
 }
 
-// These are variables so tests can run review-branch without GitHub or
-// roborev.
-var (
-	// listBranchPRs returns the open pull requests whose head is branch, in
-	// the upstream remote's repository.
-	listBranchPRs = func(root, remote, branch string) ([]gh.BranchPR, error) {
-		_, repo, err := ghRepo(root, remote)
-		if err != nil {
-			return nil, err
-		}
-		_, nwo, err := remoteGitHubRepo(root, remote)
-		if err != nil {
-			return nil, err
-		}
-		_, pushNWO, err := remoteGitHubRepo(root, pushRemote(root))
-		if err != nil {
-			return nil, err
-		}
-		owner, _, _ := strings.Cut(pushNWO, "/")
-		return gh.BranchPRs(root, repo, branch, nwo, owner)
+// defaultListBranchPRs returns the open pull requests whose head is branch,
+// in the upstream remote's repository.
+func defaultListBranchPRs(e *env, root, remote, branch string) ([]gh.BranchPR, error) {
+	_, repo, err := e.ghRepo(e, root, remote)
+	if err != nil {
+		return nil, err
 	}
-	// fetchIssueTexts reads each issue's title, body and comments.
-	fetchIssueTexts = func(root, remote string, issues []int) ([]gh.IssueThread, error) {
-		_, repo, err := ghRepo(root, remote)
-		if err != nil {
-			return nil, err
-		}
-		return gh.IssueThreads(root, repo, issues)
+	_, nwo, err := e.remoteGitHubRepo(root, remote)
+	if err != nil {
+		return nil, err
 	}
-	// enqueueRun queues prompt as a roborev task labeled label, from dir, and
-	// returns the job's id.
-	enqueueRun = roborev.Enqueue
-)
+	_, pushNWO, err := e.remoteGitHubRepo(root, e.pushRemote(root))
+	if err != nil {
+		return nil, err
+	}
+	owner, _, _ := strings.Cut(pushNWO, "/")
+	return e.gh.BranchPRs(root, repo, branch, nwo, owner)
+}
 
-func runReviewBranch(args []string, stdout, stderr io.Writer) int {
+// defaultFetchIssueTexts reads each issue's title, body and comments.
+func defaultFetchIssueTexts(e *env, root, remote string, issues []int) ([]gh.IssueThread, error) {
+	_, repo, err := e.ghRepo(e, root, remote)
+	if err != nil {
+		return nil, err
+	}
+	return e.gh.IssueThreads(root, repo, issues)
+}
+
+// defaultEnqueueRun queues prompt as a roborev task labeled label, from dir,
+// and returns the job's id.
+func defaultEnqueueRun(e *env, dir, prompt, label string) (int, error) {
+	return e.roborev.Enqueue(dir, prompt, label)
+}
+
+func (e *env) runReviewBranch(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintln(stderr, "usage: bot-sessions review-branch")
 		return 2
 	}
-	if err := reviewBranch(stdout); err != nil {
+	if err := e.reviewBranch(stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-branch: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func reviewBranch(stdout io.Writer) error {
-	wd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
+func (e *env) reviewBranch(stdout io.Writer) error {
+	wd := e.dir
 	// Session records name the worktree's top folder.
-	top, err := git.Output(wd, "rev-parse", "--show-toplevel")
+	top, err := e.git.Output(wd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return fmt.Errorf("git rev-parse --show-toplevel: %v", err)
 	}
 	dir := filepath.FromSlash(top)
-	branch, err := git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
+	branch, err := e.git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
 		return errors.New("HEAD is detached; check out the issue's branch, because roborev files each review under a branch")
 	}
-	dirty, err := git.Dirty(dir)
+	dirty, err := e.git.Dirty(dir)
 	if err != nil {
 		return fmt.Errorf("git status: %v", err)
 	}
 	if dirty {
 		return errors.New("the worktree has uncommitted changes; commit each fix first, because the review covers commits only")
 	}
-	worktrees, err := git.WorktreePaths("")
+	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		return err
 	}
 	root := filepath.FromSlash(worktrees[0])
-	remote := upstreamRemote(dir)
-	if out, err := git.Command(context.Background(), dir, "fetch", "-q", remote).CombinedOutput(); err != nil {
+	remote := e.upstreamRemote(dir)
+	if out, err := e.git.Cmd(dir, "fetch", "-q", remote).CombinedOutput(); err != nil {
 		return fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
-	base := remote + "/" + defaultBranch(dir)
-	head, err := git.Output(dir, "rev-parse", "HEAD")
+	base := remote + "/" + e.defaultBranch(dir)
+	head, err := e.git.Output(dir, "rev-parse", "HEAD")
 	if err != nil {
 		return fmt.Errorf("git rev-parse HEAD: %v", err)
 	}
-	diff, err := git.Output(dir, "diff", base+"...HEAD")
+	diff, err := e.git.Output(dir, "diff", base+"...HEAD")
 	if err != nil {
 		return fmt.Errorf("git diff %s...HEAD: %v", base, err)
 	}
 	if diff == "" {
 		return fmt.Errorf("%s has no changes against %s", branch, base)
 	}
-	issues, err := reviewIssues(root, remote, branch, dir)
+	issues, err := e.reviewIssues(root, remote, branch, dir)
 	if err != nil {
 		return err
 	}
-	texts, err := fetchIssueTexts(root, remote, issues)
+	texts, err := e.fetchIssueTexts(e, root, remote, issues)
 	if err != nil {
 		return err
 	}
-	id, err := enqueueRun(dir, branchReviewPrompt(texts, base, head, diff), branchReviewRef(head))
+	id, err := e.enqueueRun(e, dir, branchReviewPrompt(texts, base, head, diff), branchReviewRef(head))
 	if err != nil {
 		return err
 	}
@@ -145,8 +138,8 @@ func reviewBranch(stdout io.Writer) error {
 // reviewIssues are the issues in the upstream repository that the branch's
 // open pull request closes. When the branch lacks an open pull request,
 // the issue is the one whose recorded session works in worktree.
-func reviewIssues(root, remote, branch, worktree string) ([]int, error) {
-	prs, err := listBranchPRs(root, remote, branch)
+func (e *env) reviewIssues(root, remote, branch, worktree string) ([]int, error) {
+	prs, err := e.listBranchPRs(e, root, remote, branch)
 	if err != nil {
 		return nil, err
 	}
@@ -163,12 +156,12 @@ func reviewIssues(root, remote, branch, worktree string) ([]int, error) {
 		}
 		return prs[0].Issues, nil
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range records {
-		if r.Issue > 0 && samePath(r.Worktree, worktree) {
+		if r.Issue > 0 && e.samePath(r.Worktree, worktree) {
 			return []int{r.Issue}, nil
 		}
 	}

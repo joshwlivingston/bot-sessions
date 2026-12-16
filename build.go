@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newBuildCmd() *cobra.Command {
+func newBuildCmd(e *env) *cobra.Command {
 	var all bool
 	const summary = "approve the plan and open the build session for each named issue, or for every plan session with --all"
 	cmd := &cobra.Command{
@@ -18,7 +18,7 @@ func newBuildCmd() *cobra.Command {
 		Long:        summary + "\n\n" + buildHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return runBuild(all, args, stdout, stderr)
+			return e.runBuild(all, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "approve and continue every recorded plan session")
@@ -31,15 +31,15 @@ const buildHelp = "Each N is an issue number. " + rangeHelp + " build runs bot-s
 
 const buildUsage = "usage: " + buildSynopsis
 
-func runBuild(all bool, args []string, stdout, stderr io.Writer) int {
-	issues, code, ok := parseIssueArgs("build", all, args, buildUsage, stdout, stderr)
+func (e *env) runBuild(all bool, args []string, stdout, stderr io.Writer) int {
+	issues, code, ok := e.parseIssueArgs("build", all, args, buildUsage, stdout, stderr)
 	if !ok {
 		return code
 	}
-	if !preflight("build", stderr) {
+	if !e.preflight("build", stderr) {
 		return 1
 	}
-	if err := build(issues, all, true, stdout); err != nil {
+	if err := e.build(issues, all, true, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions build: %v\n", err)
 		return 1
 	}
@@ -49,8 +49,8 @@ func runBuild(all bool, args []string, stdout, stderr io.Writer) int {
 // build approves the plan of each issue's plan session, or of every plan
 // session with all, and opens the build sessions. With ask false, it skips
 // the opt-in question.
-func build(issues []int, all, ask bool, stdout io.Writer) error {
-	missing, err := approve(issues, all, false, stdout)
+func (e *env) build(issues []int, all, ask bool, stdout io.Writer) error {
+	missing, err := e.approve(issues, all, false, stdout)
 	if err != nil {
 		return err
 	}
@@ -59,5 +59,5 @@ func build(issues []int, all, ask bool, stdout io.Writer) error {
 	if !all && len(issues) == 0 {
 		return nil
 	}
-	return continueSessions(issues, all, ask, nil, stdout)
+	return e.continueSessions(issues, all, ask, nil, stdout)
 }

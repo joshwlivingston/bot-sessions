@@ -16,10 +16,10 @@ var prSuffix = regexp.MustCompile(`\(#(\d+)\)$`)
 // Since lists each first-parent commit of sha since the newest earlier
 // commit whose result is "success", then the pull requests those commits
 // merged. A merged pull request is a subject that ends in "(#N)". results
-// maps a full commit hash to "success" or "failure". dir is the repository,
-// or "" for the current folder.
-func Since(dir, sha string, results map[string]string) (string, error) {
-	out, err := git.Output(dir, "log", "--first-parent", "--format=%H %h %s", sha)
+// maps a full commit hash to "success" or "failure". g runs git in dir, the
+// repository.
+func Since(g git.Git, dir, sha string, results map[string]string) (string, error) {
+	out, err := g.Output(dir, "log", "--first-parent", "--format=%H %h %s", sha)
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {

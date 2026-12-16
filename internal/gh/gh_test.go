@@ -39,52 +39,67 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func stubGh(t *testing.T) {
-	t.Helper()
-	old := Command
-	t.Cleanup(func() { Command = old })
-	t.Setenv("GH_TEST_HELPER", "1")
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+// stubGh runs the test binary as gh, with env added to its environment.
+// GH_REPO starts empty, so the fake gh shows only the GH_REPO that a run
+// passes.
+func stubGh(env ...string) GH {
+	return GH{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, os.Args[0], args...)
 		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), append([]string{"GH_TEST_HELPER=1", "GH_REPO="}, env...)...)
 		return cmd
-	}
+	}}
 }
 
-func TestGraphQL(t *testing.T) {
-	stubGh(t)
-	out, err := GraphQL(context.Background(), "ghe.example.com", "ghe.example.com/o/r", "Q", map[string]string{"cursor": "c1"})
+// missingGh is a GH whose program is missing.
+var missingGh = GH{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, "gh-does-not-exist", args...)
+}}
+
+func TestQuery(t *testing.T) {
+	t.Parallel()
+	g := stubGh()
+	out, err := g.Query(context.Background(), "ghe.example.com", "ghe.example.com/o/r", "Q", map[string]string{"cursor": "c1"})
 	if want := "api --hostname ghe.example.com graphql -F owner={owner} -F name={repo} -f query=Q -f cursor=c1 GH_REPO=ghe.example.com/o/r"; err != nil || string(out) != want {
-		t.Errorf("GraphQL = %q, %v, want %q", out, err, want)
+		t.Errorf("Query = %q, %v, want %q", out, err, want)
 	}
-	t.Setenv("GH_REPO", "")
-	out, err = GraphQL(context.Background(), "", "", "Q", nil)
+	out, err = g.Query(context.Background(), "", "", "Q", nil)
 	if want := "api graphql -F owner={owner} -F name={repo} -f query=Q GH_REPO="; err != nil || string(out) != want {
-		t.Errorf("GraphQL without a repository = %q, %v, want %q", out, err, want)
+		t.Errorf("Query without a repository = %q, %v, want %q", out, err, want)
 	}
 }
 
-func TestGraphQLQuotesExitStatusAndStderr(t *testing.T) {
-	old := Command
-	t.Cleanup(func() { Command = old })
-	t.Setenv("GH_TEST_HELPER", "1")
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, os.Args[0], "fail")
-	}
-	_, err := GraphQL(context.Background(), "", "", "Q", nil)
+func TestQueryQuotesExitStatusAndStderr(t *testing.T) {
+	t.Parallel()
+	stub := stubGh()
+	g := GH{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return stub.Command(ctx, dir, "fail")
+	}}
+	_, err := g.Query(context.Background(), "", "", "Q", nil)
 	if want := "gh api graphql: exit status 1: HTTP 404: Not Found"; err == nil || err.Error() != want {
-		t.Errorf("GraphQL error = %v, want %q", err, want)
+		t.Errorf("Query error = %v, want %q", err, want)
+	}
+}
+
+func TestQueryUsesGraphQL(t *testing.T) {
+	t.Parallel()
+	g := GH{GraphQL: func(_ context.Context, host, repo, query string, _ map[string]string) ([]byte, error) {
+		return []byte(host + " " + repo + " " + query), nil
+	}}
+	if out, err := g.Query(context.Background(), "h", "h/o/r", "Q", nil); err != nil || string(out) != "h h/o/r Q" {
+		t.Errorf("Query with GraphQL set = %q, %v, want GraphQL's answer", out, err)
 	}
 }
 
 func TestStream(t *testing.T) {
-	stubGh(t)
+	t.Parallel()
+	g := stubGh()
 	var stdout, stderr strings.Builder
-	if err := Stream("", []string{"GH_REPO=o/r"}, &stdout, &stderr, "pr", "merge"); err != nil || stdout.String() != "pr merge GH_REPO=o/r" {
+	if err := g.Stream("", []string{"GH_REPO=o/r"}, &stdout, &stderr, "pr", "merge"); err != nil || stdout.String() != "pr merge GH_REPO=o/r" {
 		t.Errorf("Stream(pr merge) = %v, stdout %q, want pr merge GH_REPO=o/r", err, stdout.String())
 	}
 	stdout.Reset()
-	err := Stream("", nil, &stdout, &stderr, "fail")
+	err := g.Stream("", nil, &stdout, &stderr, "fail")
 	if stderr.String() != "HTTP 404: Not Found\n" || stdout.String() != "" {
 		t.Errorf("Stream(fail) stdout %q, stderr %q, want gh's stderr passed through", stdout.String(), stderr.String())
 	}
@@ -94,12 +109,13 @@ func TestStream(t *testing.T) {
 }
 
 func TestOutput(t *testing.T) {
-	stubGh(t)
-	out, err := Output("", []string{"GH_REPO=o/r"}, "pr", "list")
+	t.Parallel()
+	g := stubGh()
+	out, err := g.Output("", []string{"GH_REPO=o/r"}, "pr", "list")
 	if want := "pr list GH_REPO=o/r"; err != nil || string(out) != want {
 		t.Errorf("Output(pr list) = %q, %v, want %q", out, err, want)
 	}
-	_, err = Output("", nil, "fail")
+	_, err = g.Output("", nil, "fail")
 	if err == nil || err.Error() != "HTTP 404: Not Found" {
 		t.Errorf("Output(fail) error = %v, want gh's stderr", err)
 	}
@@ -110,29 +126,25 @@ func TestOutput(t *testing.T) {
 }
 
 func TestVersion(t *testing.T) {
-	stubGh(t)
-	if info, err := Version(); err != nil || info.Line != "gh version 2.40.0 (2023-12-07)" || info.Number != "2.40.0" {
+	t.Parallel()
+	if info, err := stubGh().Version(); err != nil || info.Line != "gh version 2.40.0 (2023-12-07)" || info.Number != "2.40.0" {
 		t.Errorf("Version() = %+v, %v, want gh version 2.40.0", info, err)
 	}
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, "gh-does-not-exist", args...)
-	}
-	if _, err := Version(); err != ErrNotInstalled {
+	if _, err := missingGh.Version(); err != ErrNotInstalled {
 		t.Errorf("Version() without gh = %v, want %v", err, ErrNotInstalled)
 	}
 }
 
 func TestMergedPR(t *testing.T) {
-	stubGh(t)
-	stub := Command
+	t.Parallel()
 	var ran []string
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
-		ran = args
-		return stub(ctx, dir, args...)
-	}
 	for out, want := range map[string]bool{"1\n": true, "0\n": false} {
-		t.Setenv("GH_TEST_STDOUT", out)
-		if got, err := MergedPR("", "feat/x"); err != nil || got != want {
+		stub := stubGh("GH_TEST_STDOUT=" + out)
+		g := GH{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+			ran = args
+			return stub.Command(ctx, dir, args...)
+		}}
+		if got, err := g.MergedPR("", "feat/x"); err != nil || got != want {
 			t.Errorf("MergedPR with gh printing %q = %v, %v, want %v", out, got, err, want)
 		}
 	}
@@ -142,21 +154,18 @@ func TestMergedPR(t *testing.T) {
 }
 
 func TestOutputMissingGh(t *testing.T) {
-	old := Command
-	t.Cleanup(func() { Command = old })
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, "gh-does-not-exist", args...)
-	}
-	out, err := Output("", nil, "pr", "list")
+	t.Parallel()
+	out, err := missingGh.Output("", nil, "pr", "list")
 	if !errors.Is(err, ErrNotInstalled) || out != nil {
 		t.Errorf("Output without gh = %q, %v, want %v", out, err, ErrNotInstalled)
 	}
-	if _, err := GraphQL(context.Background(), "", "", "Q", nil); err != ErrNotInstalled {
-		t.Errorf("GraphQL without gh = %v, want %v", err, ErrNotInstalled)
+	if _, err := missingGh.Query(context.Background(), "", "", "Q", nil); err != ErrNotInstalled {
+		t.Errorf("Query without gh = %v, want %v", err, ErrNotInstalled)
 	}
 }
 
 func TestParseChanged(t *testing.T) {
+	t.Parallel()
 	out := `{"data":{"repository":{` +
 		`"n12":{"updatedAt":"2026-01-01T00:00:00Z","lastEditedAt":null,"timelineItems":{"updatedAt":"2026-01-03T00:00:00Z"}},` +
 		`"n14":{"updatedAt":"2026-01-02T00:00:00Z","lastEditedAt":null,"timelineItems":{"updatedAt":null}}}}}`
@@ -174,6 +183,7 @@ func TestParseChanged(t *testing.T) {
 }
 
 func TestParseNumbers(t *testing.T) {
+	t.Parallel()
 	// gh prints this, and exits with status 1, when one number names nothing.
 	out := `{"data":{"repository":{"nameWithOwner":"o/app",` +
 		`"n20":{"__typename":"PullRequest","closingIssuesReferences":{"nodes":[{"number":14,"repository":{"nameWithOwner":"o/app"}},{"number":3,"repository":{"nameWithOwner":"o/other"}},{"number":15,"repository":{"nameWithOwner":"O/App"}}]}},` +
@@ -196,6 +206,7 @@ func TestParseNumbers(t *testing.T) {
 }
 
 func TestParseIssueStatesKeepsKnownIssues(t *testing.T) {
+	t.Parallel()
 	// gh prints this, and exits with status 1, when one number names no issue.
 	out := `{"data":{"repository":{"i35":{"state":"OPEN"},"i36":{"state":"CLOSED"},"i99999":null}},"errors":[{"type":"NOT_FOUND","path":["repository","i99999"],"message":"Could not resolve to an Issue with the number of 99999."}]}`
 	got, err := parseIssueStates([]byte(out), []int{35, 36, 99999})
@@ -208,6 +219,7 @@ func TestParseIssueStatesKeepsKnownIssues(t *testing.T) {
 }
 
 func TestParseMergeTargets(t *testing.T) {
+	t.Parallel()
 	// gh prints this, and exits with status 1, when one number names nothing.
 	out := `{"data":{"repository":{"nameWithOwner":"o/app",` +
 		`"n12":{"__typename":"Issue","state":"OPEN","closedByPullRequestsReferences":{"nodes":[` +
@@ -234,6 +246,7 @@ func TestParseMergeTargets(t *testing.T) {
 }
 
 func TestParseBranchPRs(t *testing.T) {
+	t.Parallel()
 	out := `[
 		{"number": 30, "headRepositoryOwner": {"login": "Me"}, "closingIssuesReferences": [
 			{"number": 12, "repository": {"name": "r", "owner": {"login": "o"}}},
@@ -253,37 +266,37 @@ func TestParseBranchPRs(t *testing.T) {
 }
 
 func TestReadJSONQuotesExitStatusAndStderr(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v: %s", err, out)
 	}
-	old := Command
-	t.Cleanup(func() { Command = old })
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	g := GH{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "nosuchref")
 		cmd.Dir = dir
 		return cmd
-	}
+	}}
 	var v []int
-	err := readJSON(dir, "github.com/o/r", &v, "pr", "list")
+	err := g.readJSON(dir, "github.com/o/r", &v, "pr", "list")
 	if want := "gh pr list: exit status 128: fatal: Needed a single revision"; err == nil || err.Error() != want {
 		t.Errorf("readJSON = %v, want %q", err, want)
 	}
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	g.Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "git", "-c", "x.y=[1]", "config", "x.y")
 	}
-	if err := readJSON(dir, "github.com/o/r", &v, "pr", "list"); err != nil || len(v) != 1 || v[0] != 1 {
+	if err := g.readJSON(dir, "github.com/o/r", &v, "pr", "list"); err != nil || len(v) != 1 || v[0] != 1 {
 		t.Errorf("readJSON on success = %v, %v, want [1]", v, err)
 	}
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	g.Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "git", "-c", "x.y=[", "config", "x.y")
 	}
-	if err := readJSON(dir, "github.com/o/r", &v, "pr", "list"); err == nil || err.Error() != "reading the gh pr list output: unexpected end of JSON input" {
+	if err := g.readJSON(dir, "github.com/o/r", &v, "pr", "list"); err == nil || err.Error() != "reading the gh pr list output: unexpected end of JSON input" {
 		t.Errorf("readJSON on bad output = %v, want the reading error", err)
 	}
 }
 
 func TestCreatedIssue(t *testing.T) {
+	t.Parallel()
 	number, url, ok := CreatedIssue([]byte("Creating issue in o/r\n\nhttps://github.com/o/r/issues/42\n"))
 	if !ok || number != "42" || url != "https://github.com/o/r/issues/42" {
 		t.Errorf("CreatedIssue = %q, %q, %v, want 42 and its URL", number, url, ok)
@@ -294,12 +307,14 @@ func TestCreatedIssue(t *testing.T) {
 }
 
 func TestIssueID(t *testing.T) {
+	t.Parallel()
 	if got := IssueID([]byte("1084\n")); got != "1084" {
 		t.Errorf("IssueID = %q, want 1084", got)
 	}
 }
 
 func TestParseClosingIssues(t *testing.T) {
+	t.Parallel()
 	out := []byte(`{"data":{"repository":{"url":"https://github.com/o/r",
 		"p90":{"closingIssuesReferences":{"nodes":[{"number":81,"title":"Close the session","labels":{"nodes":[{"name":"bug"}]}}]}},
 		"p88":{"closingIssuesReferences":{"nodes":[]}},
@@ -318,6 +333,7 @@ func TestParseClosingIssues(t *testing.T) {
 }
 
 func TestParseIssueNumbers(t *testing.T) {
+	t.Parallel()
 	page := func(more bool, numbers ...int) []byte {
 		var nodes []string
 		for _, n := range numbers {
@@ -348,26 +364,26 @@ func TestParseIssueNumbers(t *testing.T) {
 }
 
 func TestIssueNumbers(t *testing.T) {
-	old := GraphQL
-	t.Cleanup(func() { GraphQL = old })
+	t.Parallel()
+	var g GH
 	pages := map[string]string{
 		"":   `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[{"number":12},{"number":9},{"number":7}]}}}}`,
 		"c1": `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":true,"endCursor":"c2"},"nodes":[{"number":6},{"number":3}]}}}}`,
 		"c2": `{"data":{"repository":{"issues":{"pageInfo":{"hasNextPage":true,"endCursor":"c3"},"nodes":[{"number":2},{"number":1}]}}}}`,
 	}
 	var cursors []string
-	GraphQL = func(_ context.Context, _, _, _ string, vars map[string]string) ([]byte, error) {
+	g.GraphQL = func(_ context.Context, _, _, _ string, vars map[string]string) ([]byte, error) {
 		cursors = append(cursors, vars["cursor"])
 		return []byte(pages[vars["cursor"]]), nil
 	}
-	got, err := IssueNumbers(context.Background(), "", "", 5, 10)
+	got, err := g.IssueNumbers(context.Background(), "", "", 5, 10)
 	if err != nil || !slices.Equal(got, []int{6, 7, 9}) || !slices.Equal(cursors, []string{"", "c1", "c2"}) {
 		t.Errorf("IssueNumbers = %v, %v after cursors %q; want [6 7 9] after \"\", \"c1\", \"c2\"", got, err, cursors)
 	}
-	GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
+	g.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
 		return nil, errors.New("HTTP 401")
 	}
-	if _, err := IssueNumbers(context.Background(), "", "", 5, 10); err == nil || err.Error() != "HTTP 401" {
+	if _, err := g.IssueNumbers(context.Background(), "", "", 5, 10); err == nil || err.Error() != "HTTP 401" {
 		t.Errorf("IssueNumbers after a failed call: err = %v", err)
 	}
 }

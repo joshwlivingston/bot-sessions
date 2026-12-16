@@ -22,7 +22,7 @@ func Alive(pid int, started time.Time) bool {
 // for the command that tmux runs in a window, and waits for pid to end.
 // SIGHUP is what closing the window sends. It leaves alone a process that
 // Alive rejects for started. Only Windows uses interrupt.
-func killTree(pid int, started time.Time, interrupt func(pid int) error) error {
+func killTree(pid int, started time.Time, interrupt func(pid int) error, wait time.Duration) error {
 	if !Alive(pid, started) {
 		return nil
 	}
@@ -33,11 +33,11 @@ func killTree(pid int, started time.Time, interrupt func(pid int) error) error {
 	if err := syscall.Kill(target, syscall.SIGHUP); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return &KillError{pid, err, ""}
 	}
-	if WaitDead(pid, started) == nil {
+	if WaitDead(pid, started, wait) == nil {
 		return nil
 	}
 	if err := syscall.Kill(target, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return &KillError{pid, err, ""}
 	}
-	return WaitDead(pid, started)
+	return WaitDead(pid, started, wait)
 }

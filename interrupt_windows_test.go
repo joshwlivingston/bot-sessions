@@ -14,9 +14,8 @@ import (
 const createNoWindow = 0x08000000
 
 func TestEndSendsCtrlCThroughInterruptCommand(t *testing.T) {
-	old := selfPath
-	t.Cleanup(func() { selfPath = old })
-	selfPath = func() (string, error) { return os.Args[0], nil }
+	e := testEnv(t, t.TempDir())
+	e.selfPath = func() (string, error) { return os.Args[0], nil }
 	t.Setenv("BOT_SESSIONS_HELPER", "main")
 	marker := filepath.Join(t.TempDir(), "interrupted")
 	cmd := helperCommand("interruptible")
@@ -35,7 +34,7 @@ func TestEndSendsCtrlCThroughInterruptCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid := cmd.Process.Pid
-	if err := newRunner().End(pid, time.Time{}); err != nil {
+	if err := e.newRunner(e).End(pid, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if runner.Alive(pid, time.Time{}) {

@@ -21,12 +21,11 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/spf13/cobra"
 )
 
-func newStatusCmd() *cobra.Command {
+func newStatusCmd(e *env) *cobra.Command {
 	var opts statusOptions
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
@@ -35,7 +34,7 @@ func newStatusCmd() *cobra.Command {
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
 		opts.intervalSet = cmd.Flags().Changed("interval")
-		return runStatus(opts, args, stdout, stderr)
+		return e.runStatus(opts, args, stdout, stderr)
 	})
 	flags := cmd.Flags()
 	flags.BoolVarP(&opts.md, "md", "M", false, "print the view as Markdown")
@@ -63,7 +62,7 @@ type statusOptions struct {
 	filter    statusFilter
 }
 
-func runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int {
+func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int {
 	if opts.blockedBy != "" {
 		n, err := strconv.Atoi(opts.blockedBy)
 		if err != nil || n < 1 {
@@ -107,15 +106,15 @@ func runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "bot-sessions status: --interval must be more than 0, got %v\n", opts.interval)
 		return 2
 	}
-	if !preflight("status", stderr) {
+	if !e.preflight("status", stderr) {
 		return 1
 	}
 	if opts.watch {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		return watchStatus(ctx, stdout, stderr, opts.interval, opts.filter)
+		return e.watchStatus(ctx, stdout, stderr, opts.interval, opts.filter)
 	}
-	items, err := status(context.Background())
+	items, err := e.status(context.Background())
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions status: %v\n", err)
 		return 1
@@ -126,7 +125,7 @@ func runStatus(opts statusOptions, args []string, stdout, stderr io.Writer) int 
 	if opts.md {
 		writeMarkdown(stdout, items, opts.filter)
 	} else {
-		writeStatus(stdout, items, termWidth(stdout), opts.filter)
+		writeStatus(stdout, items, e.termWidth(stdout), opts.filter)
 	}
 	return 0
 }
@@ -178,10 +177,10 @@ const (
 	wheelOff = "\x1b[?1007l"
 )
 
-// watchKeys turns on raw input and returns the keys that the watch reads, with
+// terminalKeys turns on raw input and returns the keys that the watch reads, with
 // a function that restores the console. The channel is nil when stdin or
-// stdout isn't a terminal. Tests replace it.
-var watchKeys = func() (<-chan keys.Key, func()) {
+// stdout isn't a terminal.
+func terminalKeys() (<-chan keys.Key, func()) {
 	if width, _ := consoleSize(os.Stdout); width == 0 {
 		return nil, func() {}
 	}
@@ -363,21 +362,21 @@ func wrapRows(lines []string, width int) []string {
 // refresh, the last view stays on screen with the error under it. When stdout
 // isn't a terminal, each view follows the one before it as plain text, and a
 // failed refresh adds only its error.
-func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration, f statusFilter) int {
+func (e *env) watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Duration, f statusFilter) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	terminal := isTerminal(stdout)
+	terminal := e.isTerminal(stdout)
 	scr := &screen{
 		w:      stdout,
-		width:  func() int { return termWidth(stdout) },
-		height: func() int { return termHeight(stdout) },
+		width:  func() int { return e.termWidth(stdout) },
+		height: func() int { return e.termHeight(stdout) },
 	}
 	// A file or pipe would keep every spinner frame and erase code.
 	spin := func(string) {}
 	hint := "Press Ctrl+C to stop."
 	if terminal {
 		spin = scr.spin
-		ks, restore := watchKeys()
+		ks, restore := e.watchKeys()
 		// The console leaves raw mode before the shell prompt returns.
 		defer scr.leave()
 		defer restore()
@@ -395,8 +394,8 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 			}()
 		}
 	}
-	start := now()
-	items, err := refresh(ctx, spin)
+	start := e.now()
+	items, err := e.refresh(ctx, spin)
 	// Ctrl+C also stops gh and git, and the error they leave means only that
 	// the watch is ending.
 	if ctx.Err() != nil {
@@ -413,14 +412,14 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	}
 	// The interval runs from the start of each refresh, because a fetch
 	// takes seconds and the header promises the interval.
-	wait := func() bool { return sleep(ctx, interval-now().Sub(start)) }
-	updated := now()
+	wait := func() bool { return e.sleep(ctx, interval-e.now().Sub(start)) }
+	updated := e.now()
 	// draw shows the last view, with note under it when note is set.
 	draw := func(note string) {
 		var frame bytes.Buffer
 		fmt.Fprintf(&frame, "Updated %s. Refreshes every %v. %s\n\n", updated.Format("15:04:05"), interval, hint)
 		// The width is read for each frame, so the view follows a resized window.
-		writeStatus(&frame, items, termWidth(stdout), f)
+		writeStatus(&frame, items, e.termWidth(stdout), f)
 		if note != "" {
 			fmt.Fprintf(&frame, "\n%s\n", note)
 		}
@@ -433,8 +432,8 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 	}
 	draw("")
 	for wait() {
-		start = now()
-		next, err := refresh(ctx, spin)
+		start = e.now()
+		next, err := e.refresh(ctx, spin)
 		if ctx.Err() != nil {
 			return 0
 		}
@@ -447,7 +446,7 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 			}
 			continue
 		}
-		items, updated = next, now()
+		items, updated = next, e.now()
 		if !terminal {
 			fmt.Fprintln(stdout)
 		}
@@ -458,27 +457,27 @@ func watchStatus(ctx context.Context, stdout, stderr io.Writer, interval time.Du
 
 const spinner = `|/-\`
 
-// spinEvery is how often the spinner turns. Tests slow it down.
-var spinEvery = 200 * time.Millisecond
+// spinEvery is how often the spinner turns.
+const spinEvery = 200 * time.Millisecond
 
 // refresh runs status and passes the spinner's text to spin until it ends.
 // A fetch can take longer than the interval, and the screen would otherwise
 // sit unchanged while it runs. refresh gives up on status when ctx ends,
 // because git and gh can take seconds to stop and Ctrl+C would otherwise
 // wait for them.
-func refresh(ctx context.Context, spin func(string)) ([]*item, error) {
+func (e *env) refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 	type result struct {
 		items []*item
 		err   error
 	}
 	done := make(chan result, 1)
 	go func() {
-		items, err := status(ctx)
+		items, err := e.status(ctx)
 		done <- result{items, err}
 	}()
 	spin(fmt.Sprintf("Refreshing %c", spinner[0]))
 	defer spin("")
-	tick := time.NewTicker(spinEvery)
+	tick := time.NewTicker(e.spinEvery)
 	defer tick.Stop()
 	for i := 1; ; i++ {
 		select {
@@ -494,14 +493,14 @@ func refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 
 // status reads the repository's open issues and pull requests from GitHub
 // and its plan files from disk.
-func status(ctx context.Context) ([]*item, error) {
-	worktrees, err := git.WorktreePaths("")
+func (e *env) status(ctx context.Context) ([]*item, error) {
+	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		return nil, err
 	}
 	// Plan files are gitignored, so they live in the main worktree only.
 	root := worktrees[0]
-	repo, err := loadRepo(ctx, root, upstreamRemote(root))
+	repo, err := e.loadRepo(e, ctx, root, e.upstreamRemote(root))
 	if err != nil {
 		return nil, err
 	}
@@ -512,33 +511,29 @@ func status(ctx context.Context) ([]*item, error) {
 		}
 		return info.ModTime(), true
 	}
-	sessions, err := buildSessions(worktrees)
+	sessions, err := e.buildSessions(worktrees)
 	if err != nil {
 		return nil, err
 	}
 	return classify(repo, planSaved, sessions), nil
 }
 
-// loadRepo reads the open issues and pull requests of the remote's
-// repository. Tests replace it.
-var loadRepo = func(ctx context.Context, root, remote string) (gh.Repo, error) {
-	host, repo, err := ghRepo(root, remote)
+// defaultLoadRepo reads the open issues and pull requests of the remote's
+// repository.
+func defaultLoadRepo(e *env, ctx context.Context, root, remote string) (gh.Repo, error) {
+	host, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return gh.Repo{}, err
 	}
-	return gh.OpenWork(ctx, host, repo)
+	return e.gh.OpenWork(ctx, host, repo)
 }
-
-// claudeProjectsDir returns the folder where Claude Code keeps one folder of
-// session transcripts per working directory. Tests replace it.
-var claudeProjectsDir = claude.ProjectsDir
 
 // buildSessions finds the issues for which a Claude Code session started
 // in one of the worktrees with the build prompt. A transcript that fails
 // to read is skipped, because sessions only add to what GitHub shows.
-func buildSessions(worktrees []string) (map[int]bool, error) {
+func (e *env) buildSessions(worktrees []string) (map[int]bool, error) {
 	promptRE := regexp.MustCompile(`^build (\d+)$`)
-	prompts, err := claude.FirstPrompts(claudeProjectsDir(), worktrees)
+	prompts, err := claude.FirstPrompts(e.claudeProjectsDir(), worktrees)
 	if err != nil {
 		return nil, err
 	}
@@ -1015,9 +1010,9 @@ func (e entry) number() string {
 	return "#" + strconv.Itoa(e.Number)
 }
 
-// termWidth returns the width of w's terminal, or 0 when w
-// isn't a terminal. Tests replace it.
-var termWidth = func(w io.Writer) int {
+// terminalWidth returns the width of w's terminal, or 0 when w
+// isn't a terminal.
+func terminalWidth(w io.Writer) int {
 	if f, ok := w.(*os.File); ok {
 		width, _ := consoleSize(f)
 		return width
@@ -1025,9 +1020,9 @@ var termWidth = func(w io.Writer) int {
 	return 0
 }
 
-// termHeight returns the height of w's terminal, or 0 when
-// w isn't a terminal. Tests replace it.
-var termHeight = func(w io.Writer) int {
+// terminalHeight returns the height of w's terminal, or 0 when
+// w isn't a terminal.
+func terminalHeight(w io.Writer) int {
 	if f, ok := w.(*os.File); ok {
 		_, height := consoleSize(f)
 		return height
@@ -1035,8 +1030,8 @@ var termHeight = func(w io.Writer) int {
 	return 0
 }
 
-// isTerminal reports whether w writes to a terminal. Tests replace it.
-var isTerminal = func(w io.Writer) bool {
+// writesToTerminal reports whether w writes to a terminal.
+func writesToTerminal(w io.Writer) bool {
 	if f, ok := w.(*os.File); ok {
 		width, _ := consoleSize(f)
 		return width > 0

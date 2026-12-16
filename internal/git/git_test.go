@@ -27,13 +27,13 @@ func TestRoot(t *testing.T) {
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Root(sub)
+	got, err := (Git{}).Root(sub)
 	if err != nil || !samePath(got, dir) {
 		t.Errorf("Root(%s) = %q, %v, want %q", sub, got, err, dir)
 	}
 	outside := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
-	if got, err := Root(outside); err == nil || err.Error() != "not inside a Git repository" {
+	if got, err := (Git{}).Root(outside); err == nil || err.Error() != "not inside a Git repository" {
 		t.Errorf("Root outside a repository = %q, %v, want error %q", got, err, "not inside a Git repository")
 	}
 }
@@ -48,13 +48,13 @@ func TestCommonDir(t *testing.T) {
 	mustGit(t, dir, "worktree", "add", "-q", "--detach", linked)
 	want := filepath.Join(dir, ".git")
 	for _, in := range []string{sub, linked} {
-		if got, err := CommonDir(in); err != nil || !samePath(got, want) {
+		if got, err := (Git{}).CommonDir(in); err != nil || !samePath(got, want) {
 			t.Errorf("CommonDir(%s) = %q, %v, want %q", in, got, err, want)
 		}
 	}
 	outside := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
-	if got, err := CommonDir(outside); err == nil || err.Error() != "not inside a Git repository" {
+	if got, err := (Git{}).CommonDir(outside); err == nil || err.Error() != "not inside a Git repository" {
 		t.Errorf("CommonDir outside a repository = %q, %v, want error %q", got, err, "not inside a Git repository")
 	}
 }
@@ -66,6 +66,7 @@ func samePath(a, b string) bool {
 }
 
 func TestParseWorktrees(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, out string
 		want      []worktree
@@ -91,38 +92,41 @@ func TestParseWorktrees(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
-	if err := Run(dir, "status", "--porcelain"); err != nil {
+	if err := (Git{}).Run(dir, "status", "--porcelain"); err != nil {
 		t.Errorf("Run(status) = %v, want nil", err)
 	}
-	err := Run(dir, "rev-parse", "--verify", "nosuchref")
+	err := (Git{}).Run(dir, "rev-parse", "--verify", "nosuchref")
 	if err == nil || !strings.HasPrefix(err.Error(), "git rev-parse --verify nosuchref: exit status 128: fatal:") {
 		t.Errorf("Run(rev-parse nosuchref) = %v, want git's output in the error", err)
 	}
 }
 
 func TestOutputLeavesOutStderr(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
-	out, err := Output(dir, "rev-parse", "--git-dir")
+	out, err := (Git{}).Output(dir, "rev-parse", "--git-dir")
 	if err != nil || out != ".git" {
 		t.Errorf("Output(rev-parse --git-dir) = %q, %v, want .git", out, err)
 	}
-	_, err = Output(dir, "rev-parse", "--verify", "nosuchref")
+	_, err = (Git{}).Output(dir, "rev-parse", "--verify", "nosuchref")
 	if err == nil || err.Error() != "exit status 128" {
 		t.Errorf("Output(rev-parse nosuchref) = %v, want exit status 128", err)
 	}
 }
 
 func TestRemoteRepoSkipsSSHConfig(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
 	mustGit(t, dir, "remote", "add", "fork", "git@github-work:me/n.git")
-	if got := RemoteRepo(dir, "fork"); got != "me/n" {
+	if got := (Git{}).RemoteRepo(dir, "fork"); got != "me/n" {
 		t.Errorf("RemoteRepo = %q, want me/n", got)
 	}
-	if got := RemoteRepo(dir, "missing"); got != "" {
+	if got := (Git{}).RemoteRepo(dir, "missing"); got != "" {
 		t.Errorf("RemoteRepo of a missing remote = %q, want empty", got)
 	}
 }
@@ -131,33 +135,32 @@ func TestWorktreeErrors(t *testing.T) {
 	outside := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
 	t.Setenv("LC_ALL", "C")
-	if _, err := AllWorktreePaths(outside); err == nil || err.Error() != "exit status 128" {
+	if _, err := (Git{}).AllWorktreePaths(outside); err == nil || err.Error() != "exit status 128" {
 		t.Errorf("AllWorktreePaths outside a repository = %v, want exit status 128", err)
 	}
-	if _, err := WorktreePaths(outside); err == nil || err.Error() != "not inside a Git repository" {
+	if _, err := (Git{}).WorktreePaths(outside); err == nil || err.Error() != "not inside a Git repository" {
 		t.Errorf("WorktreePaths outside a repository = %v, want %q", err, "not inside a Git repository")
 	}
 }
 
 func TestMissingGit(t *testing.T) {
-	old := Command
-	t.Cleanup(func() { Command = old })
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	t.Parallel()
+	g := Git{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "git-does-not-exist", args...)
-	}
-	if _, err := Output("", "status"); !errors.Is(err, exec.ErrNotFound) {
+	}}
+	if _, err := g.Output("", "status"); !errors.Is(err, exec.ErrNotFound) {
 		t.Errorf("Output without git = %v, want exec's error", err)
 	}
-	if err := Run("", "status"); !errors.Is(err, exec.ErrNotFound) || !strings.HasPrefix(err.Error(), "git status: ") {
+	if err := g.Run("", "status"); !errors.Is(err, exec.ErrNotFound) || !strings.HasPrefix(err.Error(), "git status: ") {
 		t.Errorf("Run without git = %v, want exec's error after git status", err)
 	}
-	if _, err := Root(""); err != ErrNotInstalled {
+	if _, err := g.Root(""); err != ErrNotInstalled {
 		t.Errorf("Root without git = %v, want %v", err, ErrNotInstalled)
 	}
-	if _, err := CommonDir(""); err != ErrNotInstalled {
+	if _, err := g.CommonDir(""); err != ErrNotInstalled {
 		t.Errorf("CommonDir without git = %v, want %v", err, ErrNotInstalled)
 	}
-	if _, err := WorktreePaths(""); err != ErrNotInstalled {
+	if _, err := g.WorktreePaths(""); err != ErrNotInstalled {
 		t.Errorf("WorktreePaths without git = %v, want %v", err, ErrNotInstalled)
 	}
 }
@@ -176,68 +179,71 @@ func commitRepo(t *testing.T) string {
 }
 
 func TestRemoteHeads(t *testing.T) {
+	t.Parallel()
 	dir := commitRepo(t)
 	origin := t.TempDir()
 	mustGit(t, origin, "init", "-q", "--bare", "-b", "main")
 	mustGit(t, dir, "remote", "add", "origin", origin)
-	if got, err := RemoteHeads(dir, "origin"); err != nil || len(got) != 0 {
+	if got, err := (Git{}).RemoteHeads(dir, "origin"); err != nil || len(got) != 0 {
 		t.Errorf("RemoteHeads of a remote without branches = %q, %v, want none", got, err)
 	}
 	mustGit(t, dir, "push", "-q", "origin", "HEAD:refs/heads/main", "HEAD:refs/heads/dev")
-	if got, err := RemoteHeads(dir, "origin"); err != nil || !reflect.DeepEqual(got, []string{"dev", "main"}) {
+	if got, err := (Git{}).RemoteHeads(dir, "origin"); err != nil || !reflect.DeepEqual(got, []string{"dev", "main"}) {
 		t.Errorf("RemoteHeads = %q, %v, want [dev main]", got, err)
 	}
-	if _, err := RemoteHeads(dir, "nosuch"); err == nil || !strings.HasPrefix(err.Error(), "git ls-remote nosuch: exit status 128: ") {
+	if _, err := (Git{}).RemoteHeads(dir, "nosuch"); err == nil || !strings.HasPrefix(err.Error(), "git ls-remote nosuch: exit status 128: ") {
 		t.Errorf("RemoteHeads of a missing remote = %v, want the git ls-remote error", err)
 	}
 }
 
 func TestDirtyAndUnpushed(t *testing.T) {
 	dir := commitRepo(t)
-	if dirty, err := Dirty(dir); err != nil || dirty {
+	if dirty, err := (Git{}).Dirty(dir); err != nil || dirty {
 		t.Errorf("Dirty of a clean tree = %v, %v, want false", dirty, err)
 	}
-	if n, err := Unpushed(dir); err != nil || n != 1 {
+	if n, err := (Git{}).Unpushed(dir); err != nil || n != 1 {
 		t.Errorf("Unpushed without remotes = %d, %v, want 1", n, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if dirty, err := Dirty(dir); err != nil || !dirty {
+	if dirty, err := (Git{}).Dirty(dir); err != nil || !dirty {
 		t.Errorf("Dirty with an untracked file = %v, %v, want true", dirty, err)
 	}
 	origin := t.TempDir()
 	mustGit(t, origin, "init", "-q", "--bare", "-b", "main")
 	mustGit(t, dir, "remote", "add", "origin", origin)
 	mustGit(t, dir, "push", "-q", "origin", "HEAD:refs/heads/main")
-	if n, err := Unpushed(dir); err != nil || n != 0 {
+	if n, err := (Git{}).Unpushed(dir); err != nil || n != 0 {
 		t.Errorf("Unpushed after a push = %d, %v, want 0", n, err)
 	}
 	outside := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
-	if _, err := Dirty(outside); err == nil {
+	if _, err := (Git{}).Dirty(outside); err == nil {
 		t.Error("Dirty outside a repository succeeded")
 	}
 }
 
 func TestRemotes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
-	if got, err := Remotes(dir); err != nil || len(got) != 0 {
+	if got, err := (Git{}).Remotes(dir); err != nil || len(got) != 0 {
 		t.Errorf("Remotes without remotes = %q, %v, want none", got, err)
 	}
 	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/n.git")
 	mustGit(t, dir, "remote", "add", "origin", "https://github.com/me/n.git")
-	if got, err := Remotes(dir); err != nil || !reflect.DeepEqual(got, []string{"origin", "upstream"}) {
+	if got, err := (Git{}).Remotes(dir); err != nil || !reflect.DeepEqual(got, []string{"origin", "upstream"}) {
 		t.Errorf("Remotes = %q, %v, want [origin upstream]", got, err)
 	}
 }
 
 func TestConfigMatches(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
 	pattern := `^remote\..*\.gh-resolved$`
-	if got, _ := ConfigMatches(dir, pattern); len(got) != 0 {
+	if got, _ := (Git{}).ConfigMatches(dir, pattern); len(got) != 0 {
 		t.Errorf("ConfigMatches without a match = %q, want none", got)
 	}
 	mustGit(t, dir, "config", "remote.origin.gh-resolved", "base")
@@ -247,7 +253,7 @@ func TestConfigMatches(t *testing.T) {
 		{Key: "remote.origin.gh-resolved", Value: "base"},
 		{Key: "remote.upstream.gh-resolved", Value: "o/n"},
 	}
-	if got, err := ConfigMatches(dir, pattern); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := (Git{}).ConfigMatches(dir, pattern); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("ConfigMatches = %q, %v, want %q", got, err, want)
 	}
 }
@@ -255,42 +261,40 @@ func TestConfigMatches(t *testing.T) {
 func TestCheckRepo(t *testing.T) {
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q")
-	t.Chdir(dir)
-	if err := CheckRepo(); err != nil {
+	if err := (Git{}).CheckRepo(dir); err != nil {
 		t.Errorf("CheckRepo in a repository = %v, want nil", err)
 	}
 	outside := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
-	t.Chdir(outside)
-	if err := CheckRepo(); !errors.Is(err, ErrNotRepository) {
+	if err := (Git{}).CheckRepo(outside); !errors.Is(err, ErrNotRepository) {
 		t.Errorf("CheckRepo outside a repository = %v, want %v", err, ErrNotRepository)
 	}
 }
 
 func TestSubjects(t *testing.T) {
+	t.Parallel()
 	dir := commitRepo(t)
 	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "feat: second (#12)")
-	if got, err := Subjects(dir, "HEAD"); err != nil || !reflect.DeepEqual(got, []string{"feat: second (#12)", "init"}) {
+	if got, err := (Git{}).Subjects(dir, "HEAD"); err != nil || !reflect.DeepEqual(got, []string{"feat: second (#12)", "init"}) {
 		t.Errorf("Subjects(HEAD) = %q, %v, want both subjects", got, err)
 	}
-	if got, err := Subjects(dir, "HEAD..HEAD"); err != nil || got != nil {
+	if got, err := (Git{}).Subjects(dir, "HEAD..HEAD"); err != nil || got != nil {
 		t.Errorf("Subjects of an empty range = %q, %v, want none", got, err)
 	}
-	if _, err := Subjects(dir, "nosuch"); err == nil || !strings.HasPrefix(err.Error(), "git log --format=%s nosuch: exit status 128: fatal: ") {
+	if _, err := (Git{}).Subjects(dir, "nosuch"); err == nil || !strings.HasPrefix(err.Error(), "git log --format=%s nosuch: exit status 128: fatal: ") {
 		t.Errorf("Subjects of a missing ref = %v, want the git log error", err)
 	}
 }
 
 func TestVersion(t *testing.T) {
-	if info, err := Version(); err != nil || !strings.HasPrefix(info.Line, "git version ") || len(info.Parts) < 2 {
+	t.Parallel()
+	if info, err := (Git{}).Version(); err != nil || !strings.HasPrefix(info.Line, "git version ") || len(info.Parts) < 2 {
 		t.Errorf("Version() = %+v, %v, want git's version line and number", info, err)
 	}
-	old := Command
-	t.Cleanup(func() { Command = old })
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	failing := Git{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "git", "no-such-command")
-	}
-	if info, err := Version(); err == nil || info.Line != "" {
+	}}
+	if info, err := failing.Version(); err == nil || info.Line != "" {
 		t.Errorf("Version() when git fails = %+v, %v, want an error and no line", info, err)
 	}
 }

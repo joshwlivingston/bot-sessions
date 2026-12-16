@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -29,10 +30,15 @@ import (
 const changelogPath = "CHANGELOG.md"
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(".", (gh.GH{}).ClosingIssues, os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+// fetchFunc asks GitHub for the repository's URL and the issues that the pull
+// requests close.
+type fetchFunc func(prs []int) (string, []issue, error)
+
+// run runs the command in the repository at dir. Tests pass their own fetch.
+func run(dir string, fetch fetchFunc, args []string, stdout, stderr io.Writer) int {
 	usage := "usage: changelog cut <heading> [<ref>] | changelog notes <tag>"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
@@ -45,9 +51,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if len(args) == 3 {
 			ref = args[2]
 		}
-		err = cut(args[1], ref)
+		err = cut(dir, fetch, args[1], ref)
 	case args[0] == "notes" && len(args) == 2:
-		err = notes(args[1], stdout)
+		err = notes(dir, args[1], stdout)
 	default:
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -59,11 +65,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func cut(heading, ref string) error {
+func cut(dir string, fetch fetchFunc, heading, ref string) error {
 	logRange := ref
 	// Without a previous tag, git describe fails and the range starts at
 	// the root commit.
-	prev, err := git.Output("", "describe", "--tags", "--abbrev=0", "--exclude", heading, ref)
+	prev, err := (git.Git{}).Output(dir, "describe", "--tags", "--abbrev=0", "--exclude", heading, ref)
 	first := err != nil
 	if !first {
 		logRange = prev + ".." + ref
@@ -74,7 +80,7 @@ func cut(heading, ref string) error {
 			return err
 		}
 	}
-	subjects, err := git.Subjects("", logRange)
+	subjects, err := (git.Git{}).Subjects(dir, logRange)
 	if err != nil {
 		return err
 	}
@@ -82,19 +88,19 @@ func cut(heading, ref string) error {
 	if release && len(prs) == 0 {
 		return fmt.Errorf("no pull requests merged since %s", prev)
 	}
-	repoURL, issues, err := fetchClosingIssues(prs)
+	repoURL, issues, err := fetch(prs)
 	if err != nil {
 		return err
 	}
 	if first {
 		issues = featuresOnly(issues)
 	}
-	old, err := readChangelog()
+	old, err := readChangelog(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	updated := insertSection(old, renderSection(heading, repoURL, issues))
-	return os.WriteFile(changelogPath, []byte(updated), 0o644)
+	return os.WriteFile(filepath.Join(dir, changelogPath), []byte(updated), 0o644)
 }
 
 // nextVersion accepts tag when it follows prev without skipping a version.
@@ -131,8 +137,8 @@ func nextVersion(prev, tag string) error {
 	return fmt.Errorf("%s skips a version after %s", tag, prev)
 }
 
-func notes(tag string, stdout io.Writer) error {
-	text, err := readChangelog()
+func notes(dir, tag string, stdout io.Writer) error {
+	text, err := readChangelog(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -144,8 +150,8 @@ func notes(tag string, stdout io.Writer) error {
 	return err
 }
 
-func readChangelog() (string, error) {
-	b, err := os.ReadFile(changelogPath)
+func readChangelog(dir string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, changelogPath))
 	return strings.ReplaceAll(string(b), "\r\n", "\n"), err
 }
 
@@ -169,10 +175,6 @@ func prNumbers(subjects []string) []int {
 
 // issue is an issue that a released pull request closes.
 type issue = gh.ClosedIssue
-
-// fetchClosingIssues asks GitHub for the repository's URL and the issues the
-// pull requests close. Tests replace it.
-var fetchClosingIssues = gh.ClosingIssues
 
 // groups maps labels to headings, in the order the headings appear.
 var groups = []struct{ label, heading string }{

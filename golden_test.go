@@ -9,14 +9,8 @@ import (
 
 var update = flag.Bool("update", false, "rewrite testdata/*.golden")
 
-// testdataDir is absolute because tests change the working directory.
-var testdataDir = func() string {
-	wd, err := os.Getwd()
-	if err != nil {
-		panic(err)
-	}
-	return filepath.Join(wd, "testdata")
-}()
+// testdataDir holds the golden files, relative to the package.
+const testdataDir = "testdata"
 
 func assertGolden(t *testing.T, name, got string) {
 	t.Helper()

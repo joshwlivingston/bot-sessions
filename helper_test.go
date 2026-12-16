@@ -3,17 +3,13 @@ package main
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
 // TestMain lets tests run the test binary as a helper process, chosen by
@@ -21,13 +17,7 @@ import (
 func TestMain(m *testing.M) {
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
-		// Tests that close sessions would otherwise ask the developer's
-		// roborev daemon for jobs.
-		listReviews = func(string, ...string) ([]roborev.Job, error) { return nil, nil }
-		// The developer's own rules would change what rules prints.
-		userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
-		machineRulesDir = func() string { return filepath.Join(os.TempDir(), "bot-sessions-tests-lack-a-machine-level") }
-		os.Exit(m.Run())
+		os.Exit(runTests(m))
 	case "sleep":
 		time.Sleep(time.Minute)
 	case "spawn":
@@ -65,14 +55,14 @@ func TestMain(m *testing.M) {
 			time.Sleep(time.Minute)
 			os.Exit(0)
 		}
-		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+		os.Exit(runMain())
 	case "claude-copy", "claude-closing", "claude-dirty":
 		os.Exit(fakeClaude(os.Getenv("BOT_SESSIONS_HELPER"), os.Args[1:]))
 	case "claude-handoff":
 		// The wrapper runs Claude Code with --settings first. Any other
 		// call runs bot-sessions, such as the next command.
 		if len(os.Args) < 2 || os.Args[1] != "--settings" {
-			os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+			os.Exit(runMain())
 		}
 		os.Exit(fakeHandOff())
 	case "claude-args":
@@ -128,6 +118,31 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 	}
 	os.Exit(0)
+}
+
+// runTests runs the tests with the fixtures built once in a temporary folder.
+func runTests(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "bot-sessions-fixtures-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	if err := buildFixtures(dir); err != nil {
+		fmt.Fprintln(os.Stderr, "build fixtures:", err)
+		return 1
+	}
+	return m.Run()
+}
+
+// runMain runs bot-sessions in a helper process, as main does.
+func runMain() int {
+	e, err := newEnv()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return e.run(os.Args[1:], os.Stdout, os.Stderr)
 }
 
 func helperCommand(mode string, args ...string) *exec.Cmd {

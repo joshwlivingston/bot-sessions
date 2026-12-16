@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-func runApproveCode(args ...string) (int, string, string) {
+func runApproveCode(e *env, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"approve"}, args...), &stdout, &stderr)
+	code := e.run(append([]string{"approve"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -21,10 +21,11 @@ func runApproveCode(args ...string) (int, string, string) {
 func approveRepo(t *testing.T, plans ...int) string {
 	t.Helper()
 	dir := newStartRepo(t)
-	fakeStart(t, "windows")
-	addRecord(t, sessionRecord{Issue: 12, Mode: "build", Worktree: worktreeOf(t, 12)})
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	addRecord(t, e, sessionRecord{Issue: 12, Mode: "build", Worktree: worktreeOf(t, e, 12)})
 	for _, n := range plans {
-		addRecord(t, sessionRecord{Issue: n, Mode: "plan", Worktree: worktreeOf(t, n)})
+		addRecord(t, e, sessionRecord{Issue: n, Mode: "plan", Worktree: worktreeOf(t, e, n)})
 	}
 	return dir
 }
@@ -52,12 +53,14 @@ func planFiles(t *testing.T, dir string) string {
 }
 
 func TestApprove(t *testing.T) {
+	t.Parallel()
 	dir := approveRepo(t, 14, 16)
+	e := testEnv(t, dir)
 	draft14 := filepath.Join(dir, "plans", "14.draft.md")
 	draft16 := filepath.Join(dir, "plans", "16.draft.md")
 	writeFile(t, draft14, "# Plan\r\n\r\n- Step one\r\n")
 	writeFile(t, draft16, "# Plan\n")
-	code, stdout, stderr := runApproveCode("14", "16")
+	code, stdout, stderr := runApproveCode(e, "14", "16")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -81,10 +84,12 @@ func TestApprove(t *testing.T) {
 }
 
 func TestApproveAll(t *testing.T) {
+	t.Parallel()
 	dir := approveRepo(t, 14)
+	e := testEnv(t, dir)
 	writeFile(t, filepath.Join(dir, "plans", "12.draft.md"), "# Plan\n")
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
-	code, stdout, stderr := runApproveCode("--all")
+	code, stdout, stderr := runApproveCode(e, "--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -97,6 +102,7 @@ func TestApproveAll(t *testing.T) {
 }
 
 func TestApproveLeavesFiles(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		args []string
@@ -114,8 +120,9 @@ func TestApproveLeavesFiles(t *testing.T) {
 			} else {
 				dir = approveRepo(t, 14)
 			}
+			e := testEnv(t, dir)
 			writeFile(t, filepath.Join(dir, "plans", "12.draft.md"), "# Plan\n")
-			code, stdout, stderr := runApproveCode(tt.args...)
+			code, stdout, stderr := runApproveCode(e, tt.args...)
 			if code != 0 || stdout != tt.want {
 				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, tt.want)
 			}
@@ -127,9 +134,11 @@ func TestApproveLeavesFiles(t *testing.T) {
 }
 
 func TestApproveSavedPlan(t *testing.T) {
+	t.Parallel()
 	dir := approveRepo(t, 14)
+	e := testEnv(t, dir)
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
-	code, stdout, stderr := runApproveCode("14")
+	code, stdout, stderr := runApproveCode(e, "14")
 	if want := "#14's plan is already saved in plans/14.md; next: bot-sessions continue 14\n"; code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -139,6 +148,8 @@ func TestApproveSavedPlan(t *testing.T) {
 }
 
 func TestApproveRejectsArguments(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	for args, want := range map[string]string{
 		"":         "bot-sessions approve: name at least one issue number, or use --all\n",
 		"--all 14": "bot-sessions approve: --all can't be used with numbers\n",
@@ -148,7 +159,7 @@ func TestApproveRejectsArguments(t *testing.T) {
 		"395:":     "bot-sessions approve: \"395:\" is not a range FIRST:LAST of two positive issue numbers\nusage: bot-sessions approve (--all | N...)\n",
 		"--mode x": "bot-sessions approve: unknown flag: --mode\nUsage:\n",
 	} {
-		code, _, stderr := runApproveCode(strings.Fields(args)...)
+		code, _, stderr := runApproveCode(e, strings.Fields(args)...)
 		if code != 2 || !strings.HasPrefix(stderr, want) {
 			t.Errorf("approve %s: exit code = %d, stderr = %q, want 2 and %q", args, code, stderr, want)
 		}
@@ -156,7 +167,9 @@ func TestApproveRejectsArguments(t *testing.T) {
 }
 
 func TestApproveHelp(t *testing.T) {
-	code, stdout, stderr := runApproveCode("-h")
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	code, stdout, stderr := runApproveCode(e, "-h")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
@@ -164,6 +177,7 @@ func TestApproveHelp(t *testing.T) {
 }
 
 func TestPlanReady(t *testing.T) {
+	t.Parallel()
 	changed := time.Now().Add(-time.Hour)
 	tests := []struct {
 		name  string

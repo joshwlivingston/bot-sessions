@@ -11,12 +11,11 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
 )
 
-func newReviewGateCmd() *cobra.Command {
+func newReviewGateCmd(e *env) *cobra.Command {
 	var branch bool
 	var skip int
 	cmd := &cobra.Command{
@@ -27,9 +26,9 @@ func newReviewGateCmd() *cobra.Command {
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			// roborev numbers jobs from 1.
 			if skip != 0 {
-				return skipJob("", skip, stdout, stderr)
+				return e.skipJob(e.dir, skip, stdout, stderr)
 			}
-			return runReviewGate(branch, stdout, stderr)
+			return e.runReviewGate(branch, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVar(&branch, "branch", false, "also wait until a branch review of HEAD is done and closed, as a review session does")
@@ -37,42 +36,45 @@ func newReviewGateCmd() *cobra.Command {
 	return cmd
 }
 
-// findJob is a variable so tests can supply a fixed job.
-var findJob = roborev.FindJob
+// defaultFindJob finds job id in roborev list in dir.
+func defaultFindJob(e *env, dir string, id int) (roborev.Job, error) {
+	return e.roborev.FindJob(dir, id)
+}
 
-// listReviews is a variable so tests can supply fixed job lists. args are
-// extra flags for roborev list.
-var listReviews = roborev.List
+// defaultListReviews runs roborev list in dir, with args as extra flags.
+func defaultListReviews(e *env, dir string, args ...string) ([]roborev.Job, error) {
+	return e.roborev.List(dir, args...)
+}
 
 // runReviewGate blocks the end of a turn while a roborev review on the
 // current branch is running or unhandled. With branch, it also blocks until
 // a branch review of HEAD is done and closed. Any failure lets the turn end,
 // so a broken roborev or git can't trap the session.
-func runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
-	cwd, err := claude.ReadStop(stdin)
+func (e *env) runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
+	cwd, err := claude.ReadStop(e.stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: reading the hook input: %v\n", err)
 		return 0
 	}
-	branch, err := git.Output(cwd, "symbolic-ref", "-q", "--short", "HEAD")
+	branch, err := e.git.Output(cwd, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
 		return 0 // detached HEAD
 	}
-	if branch == defaultBranch(cwd) {
+	if branch == e.defaultBranch(cwd) {
 		return 0
 	}
-	jobs, err := listReviews(cwd)
+	jobs, err := e.listReviews(e, cwd)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: roborev list: %v\n", err)
 		return 0
 	}
-	skipped, err := skippedJobs(cwd)
+	skipped, err := e.skippedJobs(cwd)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: reading the skipped jobs: %v\n", err)
 	}
 	reason := gateReason(jobs, skipped)
 	if branchReview {
-		line, err := branchGate(cwd, jobs, skipped)
+		line, err := e.branchGate(cwd, jobs, skipped)
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions review-gate: %v\n", err)
 		}
@@ -142,8 +144,8 @@ func failedJobLine(j roborev.Job) string {
 // skipFile holds the id of each failed job that the maintainer approved
 // skipping, one per line. Job ids are unique across the repository, so
 // every worktree shares the file in the common Git directory.
-func skipFile(dir string) (string, error) {
-	common, err := git.CommonDir(dir)
+func (e *env) skipFile(dir string) (string, error) {
+	common, err := e.git.CommonDir(dir)
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse --git-common-dir: %v", err)
 	}
@@ -151,8 +153,8 @@ func skipFile(dir string) (string, error) {
 }
 
 // skippedJobs reads the ids in the skip file. A missing file skips nothing.
-func skippedJobs(dir string) (map[int]bool, error) {
-	path, err := skipFile(dir)
+func (e *env) skippedJobs(dir string) (map[int]bool, error) {
+	path, err := e.skipFile(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -173,14 +175,14 @@ func skippedJobs(dir string) (map[int]bool, error) {
 }
 
 // skipJob adds a failed job on the current branch to the skip file.
-func skipJob(dir string, id int, stdout, stderr io.Writer) int {
+func (e *env) skipJob(dir string, id int, stdout, stderr io.Writer) int {
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: "+format+"\n", a...)
 		return 1
 	}
-	job, err := findJob(dir, id)
+	job, err := e.findJob(e, dir, id)
 	if errors.Is(err, roborev.ErrJobMissing) {
-		branch, _ := git.Output(dir, "rev-parse", "--abbrev-ref", "HEAD")
+		branch, _ := e.git.Output(dir, "rev-parse", "--abbrev-ref", "HEAD")
 		return fail("job %d is missing from roborev list on branch %s", id, branch)
 	}
 	if err != nil {
@@ -189,12 +191,12 @@ func skipJob(dir string, id int, stdout, stderr io.Writer) int {
 	if job.Status != "failed" {
 		return fail("job %d is %s; --skip skips only a failed job", id, job.Status)
 	}
-	skipped, err := skippedJobs(dir)
+	skipped, err := e.skippedJobs(dir)
 	if err != nil {
 		return fail("reading the skipped jobs: %v", err)
 	}
 	if !skipped[id] {
-		path, _ := skipFile(dir)
+		path, _ := e.skipFile(dir)
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err == nil {
 			_, err = fmt.Fprintln(f, id)
@@ -214,23 +216,23 @@ func skipJob(dir string, id int, stdout, stderr io.Writer) int {
 // for branchGateReason. A record that fails to load is returned as the
 // error next to the reason, and counts as one that restart left unmarked
 // and that never reviewed the branch.
-func branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (string, error) {
-	head, err := git.Output(dir, "rev-parse", "HEAD")
+func (e *env) branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (string, error) {
+	head, err := e.git.Output(dir, "rev-parse", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse HEAD: %v", err)
 	}
-	dirty, err := git.Dirty(dir)
+	dirty, err := e.git.Dirty(dir)
 	if err != nil {
 		return "", fmt.Errorf("git status: %v", err)
 	}
-	rec, recErr := gateRecord(dir)
+	rec, recErr := e.gateRecord(dir)
 	// The new session reviews the branch that this one leaves.
 	if rec != nil && rec.Restarted {
 		return "", recErr
 	}
 	restartCmd := ""
 	if rec != nil && reviewedSince(jobs, rec.Started) {
-		worktrees, err := git.WorktreePaths(dir)
+		worktrees, err := e.git.WorktreePaths(dir)
 		if err != nil {
 			recErr = errors.Join(recErr, err)
 		} else {
@@ -242,12 +244,12 @@ func branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (string, e
 
 // gateRecord returns the record of the session whose worktree holds dir,
 // or nil when no record does.
-func gateRecord(dir string) (*sessionRecord, error) {
-	records, err := loadSessions()
+func (e *env) gateRecord(dir string) (*sessionRecord, error) {
+	records, err := e.loadSessions()
 	if err != nil {
 		return nil, fmt.Errorf("reading the session records: %v", err)
 	}
-	if i := recordIndex(records, dir); i >= 0 {
+	if i := e.recordIndex(records, dir); i >= 0 {
 		return &records[i], nil
 	}
 	return nil, nil
@@ -329,9 +331,9 @@ func joinReasons(reasons ...string) string {
 
 // defaultBranch is the upstream remote's default branch, or main when
 // <remote>/HEAD is unset.
-func defaultBranch(dir string) string {
-	remote := upstreamRemote(dir)
-	if b, ok := remoteDefaultBranch(dir, remote); ok {
+func (e *env) defaultBranch(dir string) string {
+	remote := e.upstreamRemote(dir)
+	if b, ok := e.remoteDefaultBranch(dir, remote); ok {
 		return b
 	}
 	return "main"

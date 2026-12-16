@@ -7,6 +7,7 @@ import (
 )
 
 func TestParseSessionArgs(t *testing.T) {
+	t.Parallel()
 	for _, s := range []session{{issue: 422, mode: "plan"}, {issue: 7, mode: "build", replace: true, fresh: "abc"}, {mode: "draft", promptFile: "p.txt"}} {
 		got, ok := parseSessionArgs(sessionArgs(os.Args[0], s))
 		if want := (sessionProcess{issue: s.issue, mode: s.mode}); !ok || got != want {
@@ -28,11 +29,13 @@ func TestParseSessionArgs(t *testing.T) {
 }
 
 func TestFreshBaseEmptyRemote(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	origin := t.TempDir()
 	mustGit(t, origin, "init", "-q", "--bare", "-b", "main")
 	mustGit(t, dir, "remote", "add", "origin", origin)
-	_, err := freshBase(dir, "origin")
+	_, err := e.freshBase(dir, "origin")
 	want := "origin has no commits; push the first commit to origin before you start a session"
 	if err == nil || err.Error() != want {
 		t.Fatalf("freshBase() error = %v, want %q", err, want)
@@ -43,19 +46,21 @@ func TestFreshBaseEmptyRemote(t *testing.T) {
 }
 
 func TestFreshBaseRemoteWithoutMainOrHead(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	origin := t.TempDir()
 	mustGit(t, origin, "init", "-q", "--bare", "-b", "main")
 	commitAll(t, dir, "init")
 	mustGit(t, dir, "remote", "add", "origin", origin)
 	mustGit(t, dir, "push", "-q", "origin", "HEAD:refs/heads/dev", "HEAD:refs/heads/feature")
-	_, err := freshBase(dir, "origin")
+	_, err := e.freshBase(dir, "origin")
 	want := "origin has neither a default branch nor a main branch; its branches are dev, feature; run: git remote set-head origin <branch>"
 	if err == nil || err.Error() != want {
 		t.Fatalf("freshBase() error = %v, want %q", err, want)
 	}
 	mustGit(t, dir, "remote", "set-head", "origin", "dev")
-	base, err := freshBase(dir, "origin")
+	base, err := e.freshBase(dir, "origin")
 	if want := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD")); err != nil || base != want {
 		t.Errorf("after set-head, freshBase() = %q, %v, want %q", base, err, want)
 	}

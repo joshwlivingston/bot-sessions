@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	// main.go's version variable holds the build's own version.
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -27,26 +26,26 @@ var versionOutputs = map[string]string{
 }
 
 // fakeVersions makes each tool print its real version output.
-func fakeVersions(name string) (vers.Info, error) {
+func fakeVersions(_ *env, name string) (vers.Info, error) {
 	return vers.Parse(versionOutputs[name]), nil
 }
 
-func ghSignedIn() error { return nil }
+func ghSignedIn(*env) error { return nil }
 
-func ghSignedOut() error { return errors.New("exit status 1") }
+func ghSignedOut(*env) error { return errors.New("exit status 1") }
 
-func runDoctorCode(t *testing.T) (int, string, string) {
+func runDoctorCode(t *testing.T, e *env) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"doctor"}, &stdout, &stderr)
+	code := e.run([]string{"doctor"}, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 // withoutRepo replaces the repository's folder in doctor's output with
 // <repo>, so goldens match on every machine.
-func withoutRepo(t *testing.T, out string) string {
+func withoutRepo(t *testing.T, e *env, out string) string {
 	t.Helper()
-	root, err := git.Root("")
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +53,7 @@ func withoutRepo(t *testing.T, out string) string {
 }
 
 func TestDoctorOptIn(t *testing.T) {
+	t.Parallel()
 	outdated := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "bot-sessions guard"}]}]}}`
 	tests := []struct{ name, settings, want string }{
 		{"missing", "", "warn opt-in: bot-sessions hooks not found in .claude/settings.json in <repo>\n     -> bot-sessions opt-in\n"},
@@ -66,17 +66,18 @@ func TestDoctorOptIn(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
+			e := testEnv(t, dir)
 			if tt.settings != "" {
 				os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
 				writeFile(t, filepath.Join(dir, ".claude", "settings.json"), tt.settings)
 			}
-			fakeStart(t, "linux")
-			toolVersion = fakeVersions
-			code, stdout, stderr := runDoctorCode(t)
+			fakeStart(t, e, "linux")
+			e.toolVersion = fakeVersions
+			code, stdout, stderr := runDoctorCode(t, e)
 			if code != 0 || stderr != "" {
 				t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
 			}
-			if got := withoutRepo(t, stdout); !strings.Contains(got, "\n"+tt.want) {
+			if got := withoutRepo(t, e, stdout); !strings.Contains(got, "\n"+tt.want) {
 				t.Errorf("stdout = %q, want it to contain %q", got, tt.want)
 			}
 		})
@@ -84,29 +85,32 @@ func TestDoctorOptIn(t *testing.T) {
 }
 
 func TestDoctorAllTools(t *testing.T) {
+	t.Parallel()
 	for _, system := range []string{"linux", "windows"} {
 		t.Run(system, func(t *testing.T) {
 			dir := newRepo(t)
+			e := testEnv(t, dir)
 			if _, err := writeOptIn(dir); err != nil {
 				t.Fatal(err)
 			}
-			fakeStart(t, system)
-			toolVersion = fakeVersions
-			code, stdout, stderr := runDoctorCode(t)
+			fakeStart(t, e, system)
+			e.toolVersion = fakeVersions
+			code, stdout, stderr := runDoctorCode(t, e)
 			if code != 0 || stderr != "" || strings.Contains(stdout, "->") {
 				t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, no fixes and empty stderr", code, stdout, stderr)
 			}
-			assertGolden(t, "doctor-ok-"+system, withoutRepo(t, stdout))
+			assertGolden(t, "doctor-ok-"+system, withoutRepo(t, e, stdout))
 		})
 	}
 }
 
 func TestDoctorProblems(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "darwin")
-	lookPath = missingTool("claude", "git")
-	ghAuth = ghSignedOut
-	code, stdout, stderr := runDoctorCode(t)
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	fakeStart(t, e, "darwin")
+	e.lookPath = missingTool("claude", "git")
+	e.ghAuth = ghSignedOut
+	code, stdout, stderr := runDoctorCode(t, e)
 	if code != 1 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 1 and empty", code, stderr)
 	}
@@ -114,38 +118,40 @@ func TestDoctorProblems(t *testing.T) {
 }
 
 // fakeOutputs makes each tool print the given version output.
-func fakeOutputs(outputs map[string]string) func(string) (vers.Info, error) {
-	return func(name string) (vers.Info, error) {
+func fakeOutputs(outputs map[string]string) func(*env, string) (vers.Info, error) {
+	return func(_ *env, name string) (vers.Info, error) {
 		return vers.Parse(outputs[name]), nil
 	}
 }
 
 func TestDoctorOldTools(t *testing.T) {
+	t.Parallel()
 	for _, system := range []string{"linux", "windows"} {
 		t.Run(system, func(t *testing.T) {
-			newRepo(t)
-			fakeStart(t, system)
-			toolVersion = fakeOutputs(map[string]string{
+			e := testEnv(t, newRepo(t))
+			fakeStart(t, e, system)
+			e.toolVersion = fakeOutputs(map[string]string{
 				"git":     "git version 2.30.2\n",
 				"gh":      "gh version 2.16.1 (2022-09-28)\n",
 				"roborev": "roborev v0.43.0\n",
 				"claude":  "2.1.331 (Claude Code)\n",
 				"tmux":    "tmux 3.4\n",
 			})
-			code, stdout, stderr := runDoctorCode(t)
+			code, stdout, stderr := runDoctorCode(t, e)
 			if code != 1 || stderr != "" {
 				t.Fatalf("exit code = %d, stderr = %q, want 1 and empty", code, stderr)
 			}
-			assertGolden(t, "doctor-too-old-"+system, withoutRepo(t, stdout))
+			assertGolden(t, "doctor-too-old-"+system, withoutRepo(t, e, stdout))
 		})
 	}
 }
 
 func TestDoctorUnreadableVersion(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "linux")
-	toolVersion = fakeVersionOutput("roborev", "roborev dev\n")
-	code, stdout, _ := runDoctorCode(t)
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	fakeStart(t, e, "linux")
+	e.toolVersion = fakeVersionOutput("roborev", "roborev dev\n")
+	code, stdout, _ := runDoctorCode(t, e)
 	want := "fail roborev: roborev version printed \"roborev dev\", which lacks a version number\n     -> roborev update\n"
 	if code != 1 || !strings.Contains(stdout, want) {
 		t.Errorf("exit code = %d, stdout = %q; want 1 and a line %q", code, stdout, want)
@@ -153,15 +159,16 @@ func TestDoctorUnreadableVersion(t *testing.T) {
 }
 
 func TestDoctorFailedVersionCommand(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "linux")
-	toolVersion = func(name string) (vers.Info, error) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	fakeStart(t, e, "linux")
+	e.toolVersion = func(e *env, name string) (vers.Info, error) {
 		if name == "claude" {
 			return vers.Info{}, errors.New("exit status 1")
 		}
-		return fakeVersions(name)
+		return fakeVersions(e, name)
 	}
-	code, stdout, _ := runDoctorCode(t)
+	code, stdout, _ := runDoctorCode(t, e)
 	want := "\nfail claude: claude --version failed: exit status 1\n     -> claude update\nok   tmux: tmux 3.4\n"
 	if code != 1 || !strings.Contains(stdout, want) {
 		t.Errorf("exit code = %d, stdout = %q; want 1 and %q", code, stdout, want)
@@ -169,34 +176,38 @@ func TestDoctorFailedVersionCommand(t *testing.T) {
 }
 
 func TestDoctorMinimumVersions(t *testing.T) {
-	if _, err := writeOptIn(newRepo(t)); err != nil {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	if _, err := writeOptIn(dir); err != nil {
 		t.Fatal(err)
 	}
-	fakeStart(t, "linux")
+	fakeStart(t, e, "linux")
 	outputs := map[string]string{"tmux": "tmux 3.4\n"}
 	for _, tl := range tools {
 		if tl.minVersion != "" {
 			outputs[tl.name] = tl.name + " " + tl.minVersion + "\n"
 		}
 	}
-	toolVersion = fakeOutputs(outputs)
-	code, stdout, stderr := runDoctorCode(t)
+	e.toolVersion = fakeOutputs(outputs)
+	code, stdout, stderr := runDoctorCode(t, e)
 	if code != 0 || stderr != "" || strings.Contains(stdout, "->") {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0, no fixes and empty stderr", code, stdout, stderr)
 	}
 }
 
 func TestDoctorOutsideRepository(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
-	t.Chdir(dir)
-	fakeStart(t, "linux")
+	e.moveTo(dir)
+	fakeStart(t, e, "linux")
 	// fakeStart writes a hook into .git/hooks, which must not exist here.
-	if err := os.RemoveAll(".git"); err != nil {
+	if err := os.RemoveAll(filepath.Join(e.dir, ".git")); err != nil {
 		t.Fatal(err)
 	}
-	toolVersion = fakeVersions
-	code, stdout, stderr := runDoctorCode(t)
+	e.toolVersion = fakeVersions
+	code, stdout, stderr := runDoctorCode(t, e)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
 	}
@@ -226,6 +237,7 @@ func TestBinariesOnPath(t *testing.T) {
 }
 
 func TestDoctorWarnsAboutSeveralBinaries(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		system, golden string
 		paths          []string
@@ -234,40 +246,41 @@ func TestDoctorWarnsAboutSeveralBinaries(t *testing.T) {
 		{"windows", "doctor-several-binaries-windows", []string{`C:\Users\Jo Smith\go\bin\bot-sessions.exe`, `C:\Users\Jo Smith\.local\bin\bot-sessions.exe`}},
 	} {
 		t.Run(tc.system, func(t *testing.T) {
-			newRepo(t)
-			fakeStart(t, tc.system)
-			toolVersion = fakeVersions
-			pathBinaries = func(string) []string { return tc.paths }
-			code, stdout, stderr := runDoctorCode(t)
+			e := testEnv(t, newRepo(t))
+			fakeStart(t, e, tc.system)
+			e.toolVersion = fakeVersions
+			e.pathBinaries = func(string) []string { return tc.paths }
+			code, stdout, stderr := runDoctorCode(t, e)
 			if code != 0 || stderr != "" {
 				t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
 			}
-			assertGolden(t, tc.golden, withoutRepo(t, stdout))
+			assertGolden(t, tc.golden, withoutRepo(t, e, stdout))
 		})
 	}
 }
 
 func TestRemoveCommand(t *testing.T) {
-	oldGOOS := goos
-	t.Cleanup(func() { goos = oldGOOS })
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct{ system, path, want string }{
 		{"linux", "/home/me/bin/bot-sessions", `rm '/home/me/bin/bot-sessions'`},
 		{"linux", "/home/o'neil/my bin/bot-sessions", `rm '/home/o'\''neil/my bin/bot-sessions'`},
 		{"windows", `C:\bin\bot-sessions.exe`, `Remove-Item 'C:\bin\bot-sessions.exe'`},
 		{"windows", `C:\Users\O'Neil\my bin\bot-sessions.exe`, `Remove-Item 'C:\Users\O''Neil\my bin\bot-sessions.exe'`},
 	} {
-		goos = tc.system
-		if got := removeCommand(tc.path); got != tc.want {
+		e.goos = tc.system
+		if got := e.removeCommand(tc.path); got != tc.want {
 			t.Errorf("removeCommand(%q) on %s = %q, want %q", tc.path, tc.system, got, tc.want)
 		}
 	}
 }
 
 func TestDoctorOneBinary(t *testing.T) {
-	newRepo(t)
-	fakeStart(t, "linux")
-	toolVersion = fakeVersions
-	code, stdout, _ := runDoctorCode(t)
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	fakeStart(t, e, "linux")
+	e.toolVersion = fakeVersions
+	code, stdout, _ := runDoctorCode(t, e)
 	if code != 0 || strings.Contains(stdout, "binaries on PATH") {
 		t.Errorf("exit code = %d, stdout = %q; want 0 and no warning about binaries", code, stdout)
 	}

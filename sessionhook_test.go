@@ -15,16 +15,14 @@ import (
 
 // runSessionHookWith runs session-hook with input as its JSON, and returns
 // its stderr and the records afterward.
-func runSessionHookWith(t *testing.T, input string) (string, []sessionRecord) {
+func runSessionHookWith(t *testing.T, e *env, input string) (string, []sessionRecord) {
 	t.Helper()
-	old := stdin
-	t.Cleanup(func() { stdin = old })
-	stdin = strings.NewReader(input)
+	e.stdin = strings.NewReader(input)
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"session-hook"}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
+	if code := e.run([]string{"session-hook"}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,11 +37,11 @@ func turnInput(event, cwd, last string) string {
 // stopReady adds rec, runs the Stop hook from a subfolder of rec's worktree
 // with last as the turn's last message, and returns whether rec became
 // ready.
-func stopReady(t *testing.T, rec sessionRecord, last string) bool {
+func stopReady(t *testing.T, e *env, rec sessionRecord, last string) bool {
 	t.Helper()
-	setSessionsDir(t)
-	addRecord(t, rec)
-	stderr, records := runSessionHookWith(t, turnInput("Stop", filepath.Join(rec.Worktree, "docs"), last))
+	setSessionsDir(t, e)
+	addRecord(t, e, rec)
+	stderr, records := runSessionHookWith(t, e, turnInput("Stop", filepath.Join(rec.Worktree, "docs"), last))
 	if stderr != "" {
 		t.Errorf("stderr = %q", stderr)
 	}
@@ -51,6 +49,8 @@ func stopReady(t *testing.T, rec sessionRecord, last string) bool {
 }
 
 func TestSessionHookDraft(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	wt := t.TempDir()
 	for _, tc := range []struct {
 		name  string
@@ -66,7 +66,7 @@ func TestSessionHookDraft(t *testing.T) {
 		{"missing message", true, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := stopReady(t, sessionRecord{Mode: "draft", Worktree: wt, Filed: tc.filed}, tc.last); got != tc.want {
+			if got := stopReady(t, e, sessionRecord{Mode: "draft", Worktree: wt, Filed: tc.filed}, tc.last); got != tc.want {
 				t.Errorf("ready = %v, want %v", got, tc.want)
 			}
 		})
@@ -74,7 +74,9 @@ func TestSessionHookDraft(t *testing.T) {
 }
 
 func TestSessionHookPlan(t *testing.T) {
-	root := gateRepo(t, "main")
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	root := gateRepo(t, e, "main")
 	if err := os.MkdirAll(filepath.Join(root, "plans"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -97,13 +99,13 @@ func TestSessionHookPlan(t *testing.T) {
 				t.Fatal(err)
 			}
 			rec := sessionRecord{Issue: 14, Mode: "plan", Worktree: root, Started: started, Prompted: tc.prompted}
-			if got := stopReady(t, rec, "Here is the plan."); got != tc.want {
+			if got := stopReady(t, e, rec, "Here is the plan."); got != tc.want {
 				t.Errorf("ready = %v, want %v", got, tc.want)
 			}
 		})
 	}
 	t.Run("missing plan", func(t *testing.T) {
-		if got := stopReady(t, sessionRecord{Issue: 15, Mode: "plan", Worktree: root, Started: started}, "Done."); got {
+		if got := stopReady(t, e, sessionRecord{Issue: 15, Mode: "plan", Worktree: root, Started: started}, "Done."); got {
 			t.Error("ready = true, want false")
 		}
 	})
@@ -121,7 +123,7 @@ func TestSessionHookPlan(t *testing.T) {
 			if err := os.Chtimes(saved, tc.written, tc.written); err != nil {
 				t.Fatal(err)
 			}
-			if got := stopReady(t, sessionRecord{Issue: 16, Mode: "plan", Worktree: root, Started: started}, "Done."); got != tc.want {
+			if got := stopReady(t, e, sessionRecord{Issue: 16, Mode: "plan", Worktree: root, Started: started}, "Done."); got != tc.want {
 				t.Errorf("ready = %v, want %v", got, tc.want)
 			}
 		})
@@ -129,6 +131,8 @@ func TestSessionHookPlan(t *testing.T) {
 }
 
 func TestSessionHookBuild(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct {
 		name, branch, jobs, skipped string
 		want                        bool
@@ -142,14 +146,12 @@ func TestSessionHookBuild(t *testing.T) {
 		{"default branch", "main", `[{"id":6,"status":"done","closed":true}]`, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := gateRepo(t, tc.branch)
+			dir := gateRepo(t, e, tc.branch)
 			if tc.skipped != "" {
 				writeFile(t, filepath.Join(dir, ".git", "bot-sessions-skipped-jobs"), tc.skipped)
 			}
-			old := listReviews
-			t.Cleanup(func() { listReviews = old })
-			listReviews = func(string, ...string) ([]roborev.Job, error) { return decodeJobs(t, tc.jobs), nil }
-			if got := stopReady(t, sessionRecord{Issue: 14, Mode: "build", Worktree: dir}, "Run bot-sessions review 14."); got != tc.want {
+			e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return decodeJobs(t, tc.jobs), nil }
+			if got := stopReady(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: dir}, "Run bot-sessions review 14."); got != tc.want {
 				t.Errorf("ready = %v, want %v", got, tc.want)
 			}
 		})
@@ -157,6 +159,8 @@ func TestSessionHookBuild(t *testing.T) {
 }
 
 func TestSessionHookReview(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct {
 		name, jobs   string
 		merged       bool
@@ -169,22 +173,20 @@ func TestSessionHookReview(t *testing.T) {
 		{"branch review missing", `[{"id":6,"status":"done","closed":true}]`, true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := gateRepo(t, "feat/x")
+			dir := gateRepo(t, e, "feat/x")
 			jobs := tc.jobs
 			if tc.branchReview {
 				head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 				jobs = strings.Replace(jobs, `"id":6,`, `"id":6,"git_ref":"`+branchReviewRef(head)+`",`, 1)
 			}
-			oldList, oldMerged := listReviews, mergedPR
-			t.Cleanup(func() { listReviews, mergedPR = oldList, oldMerged })
-			listReviews = func(string, ...string) ([]roborev.Job, error) { return decodeJobs(t, jobs), nil }
-			mergedPR = func(_, branch string) (bool, error) {
+			e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return decodeJobs(t, jobs), nil }
+			e.mergedPR = func(_ *env, _, branch string) (bool, error) {
 				if branch != "feat/x" {
-					t.Errorf("mergedPR(%q), want feat/x", branch)
+					t.Errorf("e.mergedPR(e, %q), want feat/x", branch)
 				}
 				return tc.merged, nil
 			}
-			if got := stopReady(t, sessionRecord{Issue: 14, Mode: "review", Worktree: dir}, "#15 is merged."); got != tc.want {
+			if got := stopReady(t, e, sessionRecord{Issue: 14, Mode: "review", Worktree: dir}, "#15 is merged."); got != tc.want {
 				t.Errorf("ready = %v, want %v", got, tc.want)
 			}
 		})
@@ -192,21 +194,23 @@ func TestSessionHookReview(t *testing.T) {
 }
 
 func TestSessionHookPromptClearsReady(t *testing.T) {
-	setSessionsDir(t)
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	setSessionsDir(t, e)
 	at := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	old := now
-	t.Cleanup(func() { now = old })
-	now = func() time.Time { return at }
+	e.now = func() time.Time { return at }
 	wt, other := t.TempDir(), t.TempDir()
-	addRecord(t, sessionRecord{Mode: "draft", Worktree: wt, Ready: true})
-	addRecord(t, sessionRecord{Mode: "draft", Worktree: other, Ready: true})
-	_, records := runSessionHookWith(t, turnInput("UserPromptSubmit", wt, ""))
+	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: wt, Ready: true})
+	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: other, Ready: true})
+	_, records := runSessionHookWith(t, e, turnInput("UserPromptSubmit", wt, ""))
 	if records[0].Ready || !records[0].Prompted.Equal(at) || !records[1].Ready {
 		t.Errorf("records = %+v, want only the first cleared, prompted at %v", records, at)
 	}
 }
 
 func TestSessionHookLeavesRecordsOnFailure(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	wt := t.TempDir()
 	for _, tc := range []struct{ name, input, stderr string }{
 		{"broken input", `{"cwd": `, "bot-sessions session-hook: reading the hook input: "},
@@ -215,10 +219,10 @@ func TestSessionHookLeavesRecordsOnFailure(t *testing.T) {
 		{"no record at stop", turnInput("Stop", t.TempDir(), "Done."), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := setSessionsDir(t)
-			addRecord(t, sessionRecord{Mode: "draft", Worktree: wt, Ready: true})
+			dir := setSessionsDir(t, e)
+			addRecord(t, e, sessionRecord{Mode: "draft", Worktree: wt, Ready: true})
 			before := readFile(t, filepath.Join(dir, sessionsFile))
-			stderr, _ := runSessionHookWith(t, tc.input)
+			stderr, _ := runSessionHookWith(t, e, tc.input)
 			if !strings.HasPrefix(stderr, tc.stderr) || (tc.stderr == "") != (stderr == "") {
 				t.Errorf("stderr = %q, want it to start with %q", stderr, tc.stderr)
 			}
@@ -230,6 +234,8 @@ func TestSessionHookLeavesRecordsOnFailure(t *testing.T) {
 }
 
 func TestSessionHookStopMarksHandOff(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	wt := t.TempDir()
 	for _, tc := range []struct {
 		name  string
@@ -244,9 +250,9 @@ func TestSessionHookStopMarksHandOff(t *testing.T) {
 		{"no next command", true, "Filed #50.", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setSessionsDir(t)
-			addRecord(t, sessionRecord{Mode: "draft", Worktree: wt, Filed: tc.filed, Next: tc.next})
-			_, records := runSessionHookWith(t, turnInput("Stop", wt, tc.last))
+			setSessionsDir(t, e)
+			addRecord(t, e, sessionRecord{Mode: "draft", Worktree: wt, Filed: tc.filed, Next: tc.next})
+			_, records := runSessionHookWith(t, e, turnInput("Stop", wt, tc.last))
 			if got := records[0].HandOff; got != tc.want {
 				t.Errorf("handOff = %v, want %v", got, tc.want)
 			}

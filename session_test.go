@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
@@ -28,16 +27,21 @@ import (
 // claude-closing marks the session as closing, as prune does; claude-dirty
 // leaves an uncommitted file in the worktree.
 func fakeClaude(mode string, args []string) int {
-	wd, _ := os.Getwd()
+	e, err := newEnv()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	wd := e.dir
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		records, err := loadSessions()
+		records, err := e.loadSessions()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
 		for _, r := range records {
-			if samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() {
+			if e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() {
 				if mode == "claude-dirty" {
 					if err := os.WriteFile(filepath.Join(wd, "notes.txt"), []byte("draft\n"), 0o644); err != nil {
 						fmt.Fprintln(os.Stderr, err)
@@ -48,9 +52,9 @@ func fakeClaude(mode string, args []string) int {
 				if mode == "claude-closing" {
 					// The test process stays alive, like a prune that is
 					// still cleaning up.
-					err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+					err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 						for i := range records {
-							if samePath(records[i].Worktree, wd) {
+							if e.samePath(records[i].Worktree, wd) {
 								records[i].ClosingPID, records[i].ClosingStarted = os.Getppid(), time.Now()
 							}
 						}
@@ -81,30 +85,33 @@ func fakeClaude(mode string, args []string) int {
 
 // startedSession runs start for issue 14 and returns its worktree, the
 // working directory that the tab would get.
-func startedSession(t *testing.T) string {
+func startedSession(t *testing.T) (*env, string) {
 	t.Helper()
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	return worktreeOf(t, 14)
+	return e, worktreeOf(t, e, 14)
 }
 
-func runSessionCode(t *testing.T, wt, mode string, args ...string) (int, string, string) {
+func runSessionCode(t *testing.T, e *env, wt, mode string, args ...string) (int, string, string) {
 	t.Helper()
-	t.Chdir(wt)
+	// The session removes wt, and e stays in the main worktree for the
+	// test's later commands.
+	inside := *e
+	inside.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", mode)
 	var stdout, stderr strings.Builder
 	argv := append([]string{"session", "--issue", "14", "--mode", "plan", "--", os.Args[0]}, args...)
-	code := run(argv, &stdout, &stderr)
+	code := inside.run(argv, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 func TestSessionRecordsAndCleansUp(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	copied := filepath.Join(t.TempDir(), "records.json")
-	code, stdout, stderr := runSessionCode(t, wt, "claude-copy", copied)
+	code, stdout, stderr := runSessionCode(t, e, wt, "claude-copy", copied)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -112,7 +119,7 @@ func TestSessionRecordsAndCleansUp(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
 		t.Fatal(err)
 	}
-	if len(during) != 1 || during[0].Issue != 14 || during[0].Mode != "plan" || during[0].WrapperPID != os.Getpid() || during[0].ClaudePID == 0 || !samePath(during[0].Worktree, wt) {
+	if len(during) != 1 || during[0].Issue != 14 || during[0].Mode != "plan" || during[0].WrapperPID != os.Getpid() || during[0].ClaudePID == 0 || !e.samePath(during[0].Worktree, wt) {
 		t.Errorf("records while Claude Code ran = %+v, want issue 14 with both PIDs", during)
 	}
 	if want := "removed " + wt + "\n"; stdout != want {
@@ -121,22 +128,23 @@ func TestSessionRecordsAndCleansUp(t *testing.T) {
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("worktree still exists: %v", err)
 	}
-	if after, err := loadSessions(); err != nil || len(after) != 0 {
+	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
 		t.Errorf("records after = %+v, %v, want none", after, err)
 	}
 }
 
-// markedSession starts a session for issue 14 and returns its worktree and
-// the repository's root. With marked, the root holds the ephemeral marker.
-func markedSession(t *testing.T, marked bool) (wt, root string) {
+// markedSession starts a session for issue 14 and returns its env, its
+// worktree and the repository's root. With marked, the root holds the
+// ephemeral marker.
+func markedSession(t *testing.T, marked bool) (e *env, wt, root string) {
 	t.Helper()
-	wt = startedSession(t)
-	root, err := git.Root("")
+	e, wt = startedSession(t)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if marked {
-		dir, err := sessionsDir()
+		dir, err := e.sessionsDir(e)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,12 +153,12 @@ func markedSession(t *testing.T, marked bool) (wt, root string) {
 		}
 		writeFile(t, filepath.Join(dir, ephemeralMarker), "")
 	}
-	return wt, filepath.FromSlash(root)
+	return e, wt, filepath.FromSlash(root)
 }
 
 func TestSessionRemovesMarkedCloneAfterLastSession(t *testing.T) {
-	wt, root := markedSession(t, true)
-	code, stdout, stderr := runSessionCode(t, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
+	e, wt, root := markedSession(t, true)
+	code, stdout, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -163,8 +171,8 @@ func TestSessionRemovesMarkedCloneAfterLastSession(t *testing.T) {
 }
 
 func TestSessionKeepsUnmarkedRepository(t *testing.T) {
-	wt, root := markedSession(t, false)
-	code, stdout, stderr := runSessionCode(t, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
+	e, wt, root := markedSession(t, false)
+	code, stdout, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" || stdout != "removed "+wt+"\n" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
@@ -174,9 +182,9 @@ func TestSessionKeepsUnmarkedRepository(t *testing.T) {
 }
 
 func TestSessionKeepsMarkedCloneWithAnotherSession(t *testing.T) {
-	wt, root := markedSession(t, true)
-	addRecord(t, sessionRecord{Issue: 15, Mode: "plan", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), Started: time.Now()})
-	code, stdout, stderr := runSessionCode(t, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
+	e, wt, root := markedSession(t, true)
+	addRecord(t, e, sessionRecord{Issue: 15, Mode: "plan", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), Started: time.Now()})
+	code, stdout, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" || stdout != "removed "+wt+"\n" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
@@ -186,9 +194,9 @@ func TestSessionKeepsMarkedCloneWithAnotherSession(t *testing.T) {
 }
 
 func TestSessionRemovesMarkedCloneWithEndedSession(t *testing.T) {
-	wt, root := markedSession(t, true)
-	addRecord(t, sessionRecord{Mode: "draft", Worktree: filepath.Join(root, ".claude", "worktrees", "draft-1"), Started: time.Now(), HandOff: true})
-	code, _, stderr := runSessionCode(t, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
+	e, wt, root := markedSession(t, true)
+	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: filepath.Join(root, ".claude", "worktrees", "draft-1"), Started: time.Now(), HandOff: true})
+	code, _, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -198,11 +206,11 @@ func TestSessionRemovesMarkedCloneWithEndedSession(t *testing.T) {
 }
 
 func TestSessionKeepsMarkedCloneWithStoppedSession(t *testing.T) {
-	wt, root := markedSession(t, true)
+	e, wt, root := markedSession(t, true)
 	// closeSession keeps the record of a worktree with unsaved work, and
 	// its wrapper has exited.
-	addRecord(t, sessionRecord{Issue: 15, Mode: "build", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), WrapperPID: 1 << 30, Started: time.Now().Add(-time.Hour)})
-	code, _, stderr := runSessionCode(t, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
+	addRecord(t, e, sessionRecord{Issue: 15, Mode: "build", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), WrapperPID: 1 << 30, Started: time.Now().Add(-time.Hour)})
+	code, _, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -212,12 +220,10 @@ func TestSessionKeepsMarkedCloneWithStoppedSession(t *testing.T) {
 }
 
 func TestSessionRemovesMarkedCloneAfterHandOff(t *testing.T) {
-	wt, root := markedSession(t, true)
-	oldSelf, oldInterrupt := selfPath, interrupt
-	t.Cleanup(func() { selfPath, interrupt = oldSelf, oldInterrupt })
-	selfPath = func() (string, error) { return os.Args[0], nil }
-	interrupt = func(int) error { return errors.New("tests send no Ctrl+C") }
-	code, _, stderr := runSessionCode(t, wt, "claude-handoff")
+	e, wt, root := markedSession(t, true)
+	e.selfPath = func() (string, error) { return os.Args[0], nil }
+	e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
+	code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -227,9 +233,9 @@ func TestSessionRemovesMarkedCloneAfterHandOff(t *testing.T) {
 }
 
 func TestSessionKeepsUnsavedWorkWithoutAsking(t *testing.T) {
-	wt := startedSession(t)
-	setStdin(t, "y\n")
-	code, stdout, stderr := runSessionCode(t, wt, "claude-dirty")
+	e, wt := startedSession(t)
+	setStdin(e, "y\n")
+	code, stdout, stderr := runSessionCode(t, e, wt, "claude-dirty")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -239,22 +245,22 @@ func TestSessionKeepsUnsavedWorkWithoutAsking(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, "notes.txt")); err != nil {
 		t.Errorf("the work is gone: %v", err)
 	}
-	if after, err := loadSessions(); err != nil || len(after) != 1 || !samePath(after[0].Worktree, wt) || after[0].ClosingPID != 0 {
+	if after, err := e.loadSessions(); err != nil || len(after) != 1 || !e.samePath(after[0].Worktree, wt) || after[0].ClosingPID != 0 {
 		t.Errorf("records after = %+v, %v, want the session's record without a claim", after, err)
 	}
-	if rest, _ := io.ReadAll(stdin); string(rest) != "y\n" {
+	if rest, _ := io.ReadAll(e.stdin); string(rest) != "y\n" {
 		t.Errorf("unread input = %q, want %q", rest, "y\n")
 	}
 
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
-	setStdin(t, "y\n")
-	if code, stdout, stderr := runEndCode(t, "14"); code != 0 {
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
+	setStdin(e, "y\n")
+	if code, stdout, stderr := runEndCode(t, e, "14"); code != 0 {
 		t.Fatalf("end: exit code = %d, stdout = %q, stderr:\n%s", code, stdout, stderr)
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("end: worktree still exists: %v", err)
 	}
-	if after, err := loadSessions(); err != nil || len(after) != 0 {
+	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
 		t.Errorf("end: records after = %+v, %v, want none", after, err)
 	}
 }
@@ -262,15 +268,20 @@ func TestSessionKeepsUnsavedWorkWithoutAsking(t *testing.T) {
 // fakeHandOff stands in for a Claude Code that ran bot-sessions end 14 in
 // its session, and whose turn then ended. It waits to be ended.
 func fakeHandOff() int {
-	wd, _ := os.Getwd()
+	e, err := newEnv()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	wd := e.dir
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		records, err := loadSessions()
+		records, err := e.loadSessions()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		if slices.ContainsFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
+		if slices.ContainsFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -279,7 +290,7 @@ func fakeHandOff() int {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if _, err := updateRecord(wd, func(r *sessionRecord) { r.Next, r.HandOff = []string{"end", "14"}, true }); err != nil {
+	if _, err := e.updateRecord(wd, func(r *sessionRecord) { r.Next, r.HandOff = []string{"end", "14"}, true }); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -288,14 +299,12 @@ func fakeHandOff() int {
 }
 
 func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
-	wt := startedSession(t)
-	oldSelf, oldInterrupt := selfPath, interrupt
-	t.Cleanup(func() { selfPath, interrupt = oldSelf, oldInterrupt })
-	selfPath = func() (string, error) { return os.Args[0], nil }
+	e, wt := startedSession(t)
+	e.selfPath = func() (string, error) { return os.Args[0], nil }
 	// Ctrl+C on the test's console would reach go test too.
-	interrupt = func(int) error { return errors.New("tests send no Ctrl+C") }
+	e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
 	began := time.Now()
-	code, _, stderr := runSessionCode(t, wt, "claude-handoff")
+	code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -305,61 +314,63 @@ func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("worktree still exists after end 14: %v", err)
 	}
-	if after, err := loadSessions(); err != nil || len(after) != 0 {
+	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
 		t.Errorf("records after = %+v, %v, want none", after, err)
 	}
 }
 
 func TestTakeNextLeavesEnclosingFolderRecord(t *testing.T) {
-	setSessionsDir(t)
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	setSessionsDir(t, e)
 	parent := t.TempDir()
 	child := filepath.Join(parent, "sub")
-	addRecord(t, sessionRecord{Issue: 14, Mode: "review", Worktree: parent, WrapperPID: 7, ClaudePID: 8, Next: []string{"end", "14"}, HandOff: true})
-	if next, err := takeNext(child); err != nil || next != nil {
-		t.Errorf("takeNext(child) = %q, %v, want none", next, err)
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "review", Worktree: parent, WrapperPID: 7, ClaudePID: 8, Next: []string{"end", "14"}, HandOff: true})
+	if next, err := e.takeNext(child); err != nil || next != nil {
+		t.Errorf("e.takeNext(child) = %q, %v, want none", next, err)
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r := records[0]; !slices.Equal(r.Next, []string{"end", "14"}) || r.WrapperPID != 7 || r.ClaudePID != 8 {
 		t.Errorf("record = %+v, want it unchanged", r)
 	}
-	if next, err := takeNext(parent); err != nil || !slices.Equal(next, []string{"end", "14"}) {
-		t.Errorf("takeNext(parent) = %q, %v, want end 14", next, err)
+	if next, err := e.takeNext(parent); err != nil || !slices.Equal(next, []string{"end", "14"}) {
+		t.Errorf("e.takeNext(parent) = %q, %v, want end 14", next, err)
 	}
 }
 
 func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
-	wt := startedSession(t)
-	code, stdout, stderr := runSessionCode(t, wt, "claude-closing")
+	e, wt := startedSession(t)
+	code, stdout, stderr := runSessionCode(t, e, wt, "claude-closing")
 	if code != 0 || stdout != "left "+wt+" to the process that is closing it\n" || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	if _, err := os.Stat(wt); err != nil {
 		t.Errorf("worktree removed while another process closes the session: %v", err)
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != os.Getpid() {
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != os.Getpid() {
 		t.Errorf("records = %+v, %v, want one closing record", records, err)
 	}
 }
 
 func TestSessionReplaceEndsOldSession(t *testing.T) {
-	wt := startedSession(t)
-	if code, _, stderr := runPlanCode("16"); code != 0 {
+	e, wt := startedSession(t)
+	if code, _, stderr := runPlanCode(e, "16"); code != 0 {
 		t.Fatalf("plan 16: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	other := worktreeOf(t, 16)
+	other := worktreeOf(t, e, 16)
 	oldWrapper, _ := startHelper(t, "sleep")
 	oldClaude, _ := startHelper(t, "sleep")
 	otherWrapper, _ := startHelper(t, "sleep")
 	started := time.Now()
-	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
 			switch {
-			case samePath(records[i].Worktree, wt):
+			case e.samePath(records[i].Worktree, wt):
 				records[i].WrapperPID, records[i].ClaudePID, records[i].Started = oldWrapper, oldClaude, started
-			case samePath(records[i].Worktree, other):
+			case e.samePath(records[i].Worktree, other):
 				records[i].WrapperPID, records[i].Started = otherWrapper, started
 			}
 		}
@@ -369,11 +380,11 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	copied := filepath.Join(t.TempDir(), "records.json")
-	t.Chdir(wt)
+	e.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
 	var stdout, stderr strings.Builder
 	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--", os.Args[0], copied}
-	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+	if code := e.run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
 	if runner.Alive(oldWrapper, time.Time{}) || runner.Alive(oldClaude, time.Time{}) {
@@ -388,7 +399,7 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 	}
 	var mine []sessionRecord
 	for _, r := range during {
-		if samePath(r.Worktree, wt) {
+		if e.samePath(r.Worktree, wt) {
 			mine = append(mine, r)
 		}
 	}
@@ -398,14 +409,14 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 }
 
 func TestSessionReplaceDropsStoppedSession(t *testing.T) {
-	wt := startedSession(t)
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	e, wt := startedSession(t)
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
 	copied := filepath.Join(t.TempDir(), "records.json")
-	t.Chdir(wt)
+	e.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
 	var stdout, stderr strings.Builder
 	argv := []string{"session", "--issue", "14", "--mode", "build", "--replace", "--", os.Args[0], copied}
-	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+	if code := e.run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
 	var during []sessionRecord
@@ -418,16 +429,16 @@ func TestSessionReplaceDropsStoppedSession(t *testing.T) {
 }
 
 func TestSessionRefusesWhenAnotherWrapperRuns(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	other, _ := startHelper(t, "sleep")
-	setWrapper(t, wt, other, time.Now())
-	before, err := loadSessions()
+	setWrapper(t, e, wt, other, time.Now())
+	before, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	setStdin(t, "\n")
+	setStdin(e, "\n")
 	copied := filepath.Join(t.TempDir(), "records.json")
-	code, stdout, stderr := runSessionCode(t, wt, "claude-copy", copied)
+	code, stdout, stderr := runSessionCode(t, e, wt, "claude-copy", copied)
 	if want := fmt.Sprintf("bot-sessions session: #14 already has a plan session in %s (process %d)\n", wt, other); code != 0 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and %q", code, stderr, want)
 	}
@@ -437,7 +448,7 @@ func TestSessionRefusesWhenAnotherWrapperRuns(t *testing.T) {
 	if _, err := os.Stat(copied); !os.IsNotExist(err) {
 		t.Errorf("Claude Code started: %v", err)
 	}
-	if after, err := loadSessions(); err != nil || !reflect.DeepEqual(after, before) {
+	if after, err := e.loadSessions(); err != nil || !reflect.DeepEqual(after, before) {
 		t.Errorf("records = %+v, %v, want %+v", after, err, before)
 	}
 	if _, err := os.Stat(wt); err != nil {
@@ -446,25 +457,25 @@ func TestSessionRefusesWhenAnotherWrapperRuns(t *testing.T) {
 }
 
 func TestSessionReleasesClaimWhenClaudeFailsToStart(t *testing.T) {
-	wt := startedSession(t)
-	setStdin(t, "\n")
-	t.Chdir(wt)
+	e, wt := startedSession(t)
+	setStdin(e, "\n")
+	e.moveTo(wt)
 	var stdout, stderr strings.Builder
 	missing := filepath.Join(t.TempDir(), "missing-claude")
 	argv := []string{"session", "--issue", "14", "--mode", "plan", "--", missing}
-	if code := run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "missing-claude") {
+	if code := e.run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "missing-claude") {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and the start error", code, stderr.String())
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].ClaudePID != 0 {
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].ClaudePID != 0 {
 		t.Errorf("records = %+v, %v, want the record without a wrapper", records, err)
 	}
 }
 
 func TestSessionReplacesStoppedWrapperRecord(t *testing.T) {
-	wt := startedSession(t)
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	e, wt := startedSession(t)
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
 	copied := filepath.Join(t.TempDir(), "records.json")
-	code, _, stderr := runSessionCode(t, wt, "claude-copy", copied)
+	code, _, stderr := runSessionCode(t, e, wt, "claude-copy", copied)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -478,7 +489,7 @@ func TestSessionReplacesStoppedWrapperRecord(t *testing.T) {
 }
 
 func TestSessionFresh(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
 	base := strings.TrimSpace(mustGit(t, wt, "rev-parse", "origin/main"))
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
@@ -488,12 +499,12 @@ func TestSessionFresh(t *testing.T) {
 	for _, name := range []string{"14.md", "14.draft.md", "14.approved"} {
 		writeFile(t, filepath.Join(root, "plans", name), "x\n")
 	}
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
-	t.Chdir(wt)
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
+	e.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
 	var stdout, stderr strings.Builder
 	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", base, "--", os.Args[0]}
-	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+	if code := e.run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
 	if got := strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD")); got != base {
@@ -516,44 +527,67 @@ func TestSessionFresh(t *testing.T) {
 		t.Errorf("plans/12.md = %q, want another issue's plan kept", got)
 	}
 	mustGit(t, root, "rev-parse", "--verify", "-q", "feat/x")
-	if got := recordedModes(t); got != "14 plan" {
+	if got := recordedModes(t, e); got != "14 plan" {
 		t.Errorf("records = %q, want one plan session", got)
 	}
 }
 
 func TestSessionFreshFailureNamesTheRecovery(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
 	writeFile(t, filepath.Join(root, "plans", "14.md"), "x\n")
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
-	old := stdin
-	t.Cleanup(func() { stdin = old })
-	stdin = strings.NewReader("\n")
-	t.Chdir(wt)
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
+	pause := &folderReader{r: strings.NewReader("\n")}
+	e.stdin = pause
+	inside := *e
+	inside.moveTo(wt)
+	before, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var stdout, stderr strings.Builder
 	missing := strings.Repeat("1", 40)
 	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", missing, "--", os.Args[0]}
-	if code := run(argv, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; run bot-sessions -C "+shellQuote(root)+" start --mode plan 14\n") {
+	if code := inside.run(argv, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; run bot-sessions -C "+shellQuote(root)+" start --mode plan 14\n") {
 		t.Errorf("exit code = %d, stderr = %q, want the command that starts #14 again", code, stderr.String())
 	}
 	if _, err := os.Stat(filepath.Join(root, "plans", "14.md")); !os.IsNotExist(err) {
 		t.Errorf("plans/14.md: %v, want it deleted", err)
 	}
-	if got := recordedModes(t); got != "" {
+	if got := recordedModes(t, e); got != "" {
 		t.Errorf("records = %q, want none", got)
 	}
+	if !e.samePath(pause.folder, root) {
+		t.Errorf("the pause waited in %q, want the main worktree %q", pause.folder, root)
+	}
+	if after, _ := os.Getwd(); after != before {
+		t.Errorf("folder after the session = %q, want %q", after, before)
+	}
+}
+
+// folderReader records the process's folder when the first read starts.
+type folderReader struct {
+	r      io.Reader
+	folder string
+}
+
+func (f *folderReader) Read(p []byte) (int, error) {
+	if f.folder == "" {
+		f.folder, _ = os.Getwd()
+	}
+	return f.r.Read(p)
 }
 
 // sessionArgv runs a session in mode and returns the arguments Claude Code
 // received.
 func sessionArgv(t *testing.T, mode string) []string {
 	t.Helper()
-	return sessionArgvWith(t, mode, func(string) {})
+	return sessionArgvWith(t, mode, func(*env, string) {})
 }
 
-// sessionArgvWith runs setup on the session's worktree before the session
-// starts.
-func sessionArgvWith(t *testing.T, mode string, setup func(wt string)) []string {
+// sessionArgvWith runs setup on the env that runs the session, and on the
+// session's worktree, before the session starts.
+func sessionArgvWith(t *testing.T, mode string, setup func(e *env, wt string)) []string {
 	t.Helper()
 	got, _, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, setup)
 	return got
@@ -563,22 +597,20 @@ func sessionArgvWith(t *testing.T, mode string, setup func(wt string)) []string 
 // arguments Claude Code received, its mode variable and its worktree
 // variable. An outer session's mode variable is set to draft and its
 // worktree variable to elsewhere, which the wrapper must replace.
-func runWrappedSession(t *testing.T, flags []string, setup func(wt string)) ([]string, string, string) {
+func runWrappedSession(t *testing.T, flags []string, setup func(e *env, wt string)) ([]string, string, string) {
 	t.Helper()
-	wt := startedSession(t)
-	setup(wt)
-	t.Chdir(wt)
+	e, wt := startedSession(t)
+	setup(e, wt)
+	e.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-args")
 	t.Setenv(modeEnv, "draft")
 	t.Setenv(worktreeEnv, "elsewhere")
 	file := filepath.Join(t.TempDir(), "args.json")
 	t.Setenv("BOT_SESSIONS_ARGS", file)
-	old := selfPath
-	t.Cleanup(func() { selfPath = old })
-	selfPath = func() (string, error) { return sessionSelf, nil }
+	e.selfPath = func() (string, error) { return sessionSelf, nil }
 	var stdout, stderr strings.Builder
 	argv := append(append([]string{"session"}, flags...), "--", os.Args[0], "--name", "x", "build 14")
-	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+	if code := e.run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
 	var got []string
@@ -591,7 +623,7 @@ func runWrappedSession(t *testing.T, flags []string, setup func(wt string)) ([]s
 func TestSessionSetsModeVariable(t *testing.T) {
 	for _, mode := range []string{"plan", "build"} {
 		t.Run(mode, func(t *testing.T) {
-			if _, got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, func(string) {}); got != mode {
+			if _, got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, func(*env, string) {}); got != mode {
 				t.Errorf("%s = %q, want %q", modeEnv, got, mode)
 			}
 		})
@@ -599,9 +631,10 @@ func TestSessionSetsModeVariable(t *testing.T) {
 }
 
 func TestSessionSetsWorktreeVariable(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	var wt string
-	_, _, got := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(dir string) { wt = dir })
-	if !samePath(got, wt) {
+	_, _, got := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(_ *env, dir string) { wt = dir })
+	if !e.samePath(got, wt) {
 		t.Errorf("%s = %q, want %q", worktreeEnv, got, wt)
 	}
 }
@@ -612,7 +645,7 @@ func draftSession(t *testing.T, prompt string) ([]string, string, string) {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "draft-1.md")
 	writeFile(t, file, prompt)
-	args, mode, _ := runWrappedSession(t, []string{"--mode", "draft", "--prompt-file", file}, func(string) {})
+	args, mode, _ := runWrappedSession(t, []string{"--mode", "draft", "--prompt-file", file}, func(*env, string) {})
 	return args, mode, file
 }
 
@@ -634,7 +667,7 @@ func TestIssueSessionPassesThePromptFileLast(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "restart-14.md")
 	prompt := "plan 14\n\nReason for going back: \"x\""
 	writeFile(t, file, prompt)
-	args, _, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "plan", "--prompt-file", file}, func(string) {})
+	args, _, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "plan", "--prompt-file", file}, func(*env, string) {})
 	if len(args) == 0 || args[len(args)-1] != prompt {
 		t.Errorf("args = %q, want them to end with %q", args, prompt)
 	}
@@ -644,15 +677,14 @@ func TestIssueSessionPassesThePromptFileLast(t *testing.T) {
 }
 
 func TestDraftSessionKeepsThePromptWhenClaudeFailsToStart(t *testing.T) {
-	t.Chdir(startedSession(t))
-	old := stdin
-	t.Cleanup(func() { stdin = old })
-	stdin = strings.NewReader("\n")
+	e, wt := startedSession(t)
+	e.moveTo(wt)
+	e.stdin = strings.NewReader("\n")
 	file := filepath.Join(t.TempDir(), "draft-1.md")
 	writeFile(t, file, "the message")
 	var stdout, stderr strings.Builder
 	argv := []string{"session", "--mode", "draft", "--prompt-file", file, "--", filepath.Join(t.TempDir(), "missing-claude")}
-	if code := run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "; the first prompt stays in "+file+"\n") {
+	if code := e.run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "; the first prompt stays in "+file+"\n") {
 		t.Errorf("exit code = %d, stderr = %q, want the prompt file named", code, stderr.String())
 	}
 	if got := readFile(t, file); got != "the message" {
@@ -661,14 +693,13 @@ func TestDraftSessionKeepsThePromptWhenClaudeFailsToStart(t *testing.T) {
 }
 
 func TestDraftSessionOutsideARepositoryNamesThePrompt(t *testing.T) {
-	t.Chdir(t.TempDir())
-	old := stdin
-	t.Cleanup(func() { stdin = old })
-	stdin = strings.NewReader("\n")
+	e := testEnv(t, t.TempDir())
+	e.moveTo(t.TempDir())
+	e.stdin = strings.NewReader("\n")
 	file := filepath.Join(t.TempDir(), "draft-1.md")
 	writeFile(t, file, "the message")
 	var stdout, stderr strings.Builder
-	if code := run([]string{"session", "--mode", "draft", "--prompt-file", file, "--", "claude"}, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; the first prompt stays in "+file+"\n") {
+	if code := e.run([]string{"session", "--mode", "draft", "--prompt-file", file, "--", "claude"}, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; the first prompt stays in "+file+"\n") {
 		t.Errorf("exit code = %d, stderr = %q, want the prompt file named", code, stderr.String())
 	}
 }
@@ -690,6 +721,8 @@ func TestDraftSessionRunsGuardAndRulesWithoutReviewGate(t *testing.T) {
 }
 
 func TestSessionRefusesMismatchedFlags(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	for name, flags := range map[string][]string{
 		"draft without prompt file": {"--mode", "draft"},
 		"draft with issue":          {"--issue", "14", "--mode", "draft", "--prompt-file", "p.md"},
@@ -699,7 +732,7 @@ func TestSessionRefusesMismatchedFlags(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr strings.Builder
 			argv := append(append([]string{"session"}, flags...), "--", "claude")
-			if code := run(argv, &stdout, &stderr); code != 2 || stderr.String() != "usage: "+sessionSynopsis+"\n" {
+			if code := e.run(argv, &stdout, &stderr); code != 2 || stderr.String() != "usage: "+sessionSynopsis+"\n" {
 				t.Errorf("exit code = %d, stderr = %q, want usage", code, stderr.String())
 			}
 		})
@@ -707,12 +740,13 @@ func TestSessionRefusesMismatchedFlags(t *testing.T) {
 }
 
 func TestSessionRejectsExecuteMode(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	var stdout, stderr strings.Builder
-	code := run([]string{"session", "--issue", "14", "--mode", "execute", "--", "claude"}, &stdout, &stderr)
+	code := e.run([]string{"session", "--issue", "14", "--mode", "execute", "--", "claude"}, &stdout, &stderr)
 	if want := "bot-sessions session: --mode is \"execute\"; use plan, build, review or draft\n"; code != 2 || stderr.String() != want {
 		t.Errorf("exit code = %d, stderr = %q, want %q", code, stderr.String(), want)
 	}
-	if _, got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(string) {}); got != "build" {
+	if _, got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(*env, string) {}); got != "build" {
 		t.Errorf("%s = %q, want build", modeEnv, got)
 	}
 }
@@ -859,10 +893,8 @@ func oldRepoSettings(guard bool, calls ...string) string {
 // onPath.
 func sessionWithRepoSettings(t *testing.T, mode, onPath, settings string) []string {
 	t.Helper()
-	old := lookPath
-	t.Cleanup(func() { lookPath = old })
-	return sessionArgvWith(t, mode, func(wt string) {
-		lookPath = func(file string) (string, error) {
+	return sessionArgvWith(t, mode, func(e *env, wt string) {
+		e.lookPath = func(file string) (string, error) {
 			if file == "bot-sessions" && onPath != "" {
 				return onPath, nil
 			}
@@ -962,6 +994,7 @@ func TestPlanSessionAddsOnlyTurnHooksWhenRepositoryRunsEveryHook(t *testing.T) {
 }
 
 func TestSessionSettingsHoldOnlyHooks(t *testing.T) {
+	t.Parallel()
 	got := claude.WithSettings([]string{"claude"}, claude.Hooks{Shell: "x guard", Start: []string{"x rules tests"}, Stop: []string{"x review-gate"}})[2]
 	var settings map[string]map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(got), &settings); err != nil {
@@ -1049,7 +1082,7 @@ func canSetManaged(t *testing.T) bool {
 // that the hooks wrote.
 func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	t.Helper()
-	repo := gateRepo(t, "feat/x")
+	repo := gateRepo(t, testEnv(t, t.TempDir()), "feat/x")
 	configDir := t.TempDir()
 	copyLogin(t, configDir)
 	marker := filepath.Join(t.TempDir(), "marker")
@@ -1160,16 +1193,16 @@ func levelSettings(level string, managedOnly bool) string {
 }
 
 func TestSessionCommandUsesClaudeAdapter(t *testing.T) {
-	old := claude.Command
-	t.Cleanup(func() { claude.Command = old })
-	claude.Command = func(ctx context.Context, args ...string) *exec.Cmd {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.claude.Command = func(ctx context.Context, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "adapter-claude", args...)
 	}
 	for _, tc := range []struct{ argv, want []string }{
 		{argv: []string{"claude", "--name", "x"}, want: []string{"adapter-claude", "--name", "x"}},
 		{argv: []string{"fake", "--name", "x"}, want: []string{"fake", "--name", "x"}},
 	} {
-		if got := sessionCommand(tc.argv).Args; !slices.Equal(got, tc.want) {
+		if got := e.sessionCommand(tc.argv).Args; !slices.Equal(got, tc.want) {
 			t.Errorf("sessionCommand(%q) args = %q, want %q", tc.argv, got, tc.want)
 		}
 	}
@@ -1178,18 +1211,17 @@ func TestSessionCommandUsesClaudeAdapter(t *testing.T) {
 // readyReviews makes a build or review session in wt ready: its commit
 // review is closed, the branch review of HEAD is done, and its pull request
 // is merged.
-func readyReviews(t *testing.T, wt string) {
+func readyReviews(t *testing.T, e *env, wt string) {
 	t.Helper()
 	head := strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD"))
-	oldList, oldMerged := listReviews, mergedPR
-	t.Cleanup(func() { listReviews, mergedPR = oldList, oldMerged })
-	listReviews = func(string, ...string) ([]roborev.Job, error) {
+	e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) {
 		return []roborev.Job{{ID: 6, Status: "done", Closed: true, GitRef: branchReviewRef(head)}}, nil
 	}
-	mergedPR = func(string, string) (bool, error) { return true, nil }
+	e.mergedPR = func(*env, string, string) (bool, error) { return true, nil }
 }
 
 func TestHandOff(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	wt := t.TempDir()
 	for _, tc := range []struct {
 		name   string
@@ -1206,18 +1238,16 @@ func TestHandOff(t *testing.T) {
 			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs in its tab\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setSessionsDir(t)
-			addRecord(t, tc.rec)
+			setSessionsDir(t, e)
+			addRecord(t, e, tc.rec)
 			t.Setenv(worktreeEnv, tc.env)
-			old := runArgs
-			t.Cleanup(func() { runArgs = old })
-			runArgs = []string{"plan", "51"}
+			e.runArgs = []string{"plan", "51"}
 			var stdout strings.Builder
-			got, err := handOff(&stdout)
+			got, err := e.handOff(&stdout)
 			if err != nil || got != tc.want || stdout.String() != tc.stdout {
 				t.Errorf("handOff = %v, %v, stdout %q, want %v, nil, %q", got, err, stdout.String(), tc.want, tc.stdout)
 			}
-			records, err := loadSessions()
+			records, err := e.loadSessions()
 			if err != nil {
 				t.Fatal(err)
 			}

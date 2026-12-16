@@ -61,9 +61,10 @@ func interruptHelper(pid int) error {
 }
 
 func TestKillTreeInterruptsFirst(t *testing.T) {
+	t.Parallel()
 	pid, marker, _ := startConsoleHelper(t, "interruptible")
 	start := time.Now()
-	if err := killTree(pid, time.Time{}, interruptHelper); err != nil {
+	if err := killTree(pid, time.Time{}, interruptHelper, DefaultKillWait); err != nil {
 		t.Fatal(err)
 	}
 	if Alive(pid, time.Time{}) {
@@ -72,17 +73,15 @@ func TestKillTreeInterruptsFirst(t *testing.T) {
 	if _, err := os.Stat(marker); err != nil {
 		t.Errorf("the process ended without Ctrl+C: %v", err)
 	}
-	if d := time.Since(start); d >= KillWait {
-		t.Errorf("killTree took %s, want less than KillWait %s", d, KillWait)
+	if d := time.Since(start); d >= DefaultKillWait {
+		t.Errorf("killTree took %s, want less than DefaultKillWait %s", d, DefaultKillWait)
 	}
 }
 
 func TestKillTreeForcesAfterInterrupt(t *testing.T) {
-	old := KillWait
-	KillWait = time.Second
-	t.Cleanup(func() { KillWait = old })
+	t.Parallel()
 	pid, marker, _ := startConsoleHelper(t, "deaf")
-	if err := killTree(pid, time.Time{}, interruptHelper); err != nil {
+	if err := killTree(pid, time.Time{}, interruptHelper, time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if Alive(pid, time.Time{}) {
@@ -94,13 +93,14 @@ func TestKillTreeForcesAfterInterrupt(t *testing.T) {
 }
 
 func TestKillTreeEndsChildrenAfterCleanExit(t *testing.T) {
+	t.Parallel()
 	pid, marker, line := startConsoleHelper(t, "deaf-parent")
 	child, err := strconv.Atoi(line)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { force(child, time.Time{}, "/T") })
-	if err := killTree(pid, time.Time{}, interruptHelper); err != nil {
+	if err := killTree(pid, time.Time{}, interruptHelper, DefaultKillWait); err != nil {
 		t.Fatal(err)
 	}
 	if Alive(pid, time.Time{}) {
@@ -130,7 +130,7 @@ func TestKillTreeSkipsInterruptOnOwnConsole(t *testing.T) {
 	if !sharesConsole(pid) {
 		t.Fatal("sharesConsole = false for a helper on the test's console")
 	}
-	if err := killTree(pid, time.Time{}, interrupt); err != nil {
+	if err := killTree(pid, time.Time{}, interrupt, DefaultKillWait); err != nil {
 		t.Fatal(err)
 	}
 	if Alive(pid, time.Time{}) {
@@ -142,6 +142,7 @@ func TestKillTreeSkipsInterruptOnOwnConsole(t *testing.T) {
 }
 
 func TestWalkTreeSkipsOrphansOfReusedPIDs(t *testing.T) {
+	t.Parallel()
 	base := time.Now()
 	at := func(s int) time.Time { return base.Add(time.Duration(s) * time.Second) }
 	// 3 outlived an earlier holder of PID 1, and 4 is its child.

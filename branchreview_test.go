@@ -14,18 +14,18 @@ import (
 // branchReviewRepo is a repository with an origin and the branch feat/x,
 // which adds one file. It returns the repository as git prints it, and
 // HEAD's sha.
-func branchReviewRepo(t *testing.T) (string, string) {
+func branchReviewRepo(t *testing.T) (*env, string, string) {
 	t.Helper()
-	dir := newRepo(t)
-	addOrigin(t, dir)
+	dir, _ := newOriginRepo(t)
+	e := testEnv(t, dir)
 	mustGit(t, dir, "checkout", "-q", "-b", "feat/x")
 	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
 	commitAll(t, dir, "feat: add a")
-	setSessionsDir(t)
+	setSessionsDir(t, e)
 	// Start records the path that git prints, which may differ from the
 	// temporary folder's short or linked form.
 	top := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
-	return top, strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	return e, top, strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 }
 
 type fakeBranchReview struct {
@@ -36,17 +36,15 @@ type fakeBranchReview struct {
 	dir    string
 }
 
-func (f *fakeBranchReview) install(t *testing.T) {
+func (f *fakeBranchReview) install(t *testing.T, e *env) {
 	t.Helper()
-	oldList, oldFetch, oldRun := listBranchPRs, fetchIssueTexts, enqueueRun
-	t.Cleanup(func() { listBranchPRs, fetchIssueTexts, enqueueRun = oldList, oldFetch, oldRun })
-	listBranchPRs = func(_, _, branch string) ([]gh.BranchPR, error) {
+	e.listBranchPRs = func(_ *env, _, _, branch string) ([]gh.BranchPR, error) {
 		if branch != "feat/x" {
 			t.Errorf("branch = %q, want feat/x", branch)
 		}
 		return f.prs, nil
 	}
-	fetchIssueTexts = func(_, _ string, issues []int) ([]gh.IssueThread, error) {
+	e.fetchIssueTexts = func(_ *env, _, _ string, issues []int) ([]gh.IssueThread, error) {
 		f.issues = issues
 		var texts []gh.IssueThread
 		for _, n := range issues {
@@ -54,21 +52,22 @@ func (f *fakeBranchReview) install(t *testing.T) {
 		}
 		return texts, nil
 	}
-	enqueueRun = func(dir, prompt, label string) (int, error) {
+	e.enqueueRun = func(_ *env, dir, prompt, label string) (int, error) {
 		f.dir, f.prompt, f.label = dir, prompt, label
 		return 42, nil
 	}
 }
 
-func runReviewBranchIn(t *testing.T, dir string) (int, string, string) {
+func runReviewBranchIn(t *testing.T, e *env, dir string) (int, string, string) {
 	t.Helper()
-	t.Chdir(dir)
+	e.moveTo(dir)
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"review-branch"}, &stdout, &stderr)
+	code := e.run([]string{"review-branch"}, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 func TestBranchReviewPrompt(t *testing.T) {
+	t.Parallel()
 	withCriteria := gh.IssueThread{Number: 7, Title: "Export to CSV", Body: "Reports export to CSV.\n\n## Acceptance criteria\n\n- [ ] `report --csv` prints CSV.\n"}
 	comment := gh.Comment{Body: "Quote every field."}
 	comment.Author.Login = "octo"
@@ -79,11 +78,12 @@ func TestBranchReviewPrompt(t *testing.T) {
 }
 
 func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
-	dir, head := branchReviewRepo(t)
-	addRecord(t, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
+	t.Parallel()
+	e, dir, head := branchReviewRepo(t)
+	addRecord(t, e, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{12, 14}}}}
-	f.install(t)
-	code, stdout, stderr := runReviewBranchIn(t, dir)
+	f.install(t, e)
+	code, stdout, stderr := runReviewBranchIn(t, e, dir)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -93,7 +93,7 @@ func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 	if f.label != "branch-review:"+head {
 		t.Errorf("label = %q, want branch-review:%s", f.label, head)
 	}
-	if !samePath(f.dir, dir) {
+	if !e.samePath(f.dir, dir) {
 		t.Errorf("roborev ran in %q, want %q", f.dir, dir)
 	}
 	if !strings.Contains(f.prompt, "+a\n") || !strings.Contains(f.prompt, "## Diff from origin/main to "+head) {
@@ -106,15 +106,16 @@ func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 }
 
 func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
-	dir, _ := branchReviewRepo(t)
-	addRecord(t, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	addRecord(t, e, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{}
-	f.install(t)
+	f.install(t, e)
 	sub := filepath.Join(dir, "sub")
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, stderr := runReviewBranchIn(t, sub); code != 0 {
+	if code, _, stderr := runReviewBranchIn(t, e, sub); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if !slices.Equal(f.issues, []int{9}) {
@@ -123,6 +124,7 @@ func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
 }
 
 func TestReviewBranchRefuses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		prepare func(t *testing.T, dir string)
@@ -155,13 +157,13 @@ func TestReviewBranchRefuses(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir, _ := branchReviewRepo(t)
+			e, dir, _ := branchReviewRepo(t)
 			if tc.prepare != nil {
 				tc.prepare(t, dir)
 			}
 			f := &fakeBranchReview{prs: tc.prs}
-			f.install(t)
-			code, stdout, stderr := runReviewBranchIn(t, dir)
+			f.install(t, e)
+			code, stdout, stderr := runReviewBranchIn(t, e, dir)
 			if code != 1 || stdout != "" || !strings.HasSuffix(stderr, tc.want) {
 				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and a stderr ending %q", code, stdout, stderr, tc.want)
 			}

@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newRestartCmd() *cobra.Command {
+func newRestartCmd(e *env) *cobra.Command {
 	var mode, reason string
 	var fresh bool
 	const summary = "open a new session in each issue's worktree and mode, and close the old one"
@@ -24,7 +24,7 @@ func newRestartCmd() *cobra.Command {
 		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before Claude Code starts, so a session can restart itself. Without --fresh, the worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.\n\n" + numbersHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return runRestart(mode, reason, fresh, args, stdout, stderr)
+			return e.runRestart(mode, reason, fresh, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().StringVarP(&mode, "mode", "m", "", "open every new session in this mode instead: plan, build or review")
@@ -37,7 +37,7 @@ const restartSynopsis = "bot-sessions restart [--mode plan|build|review] [--fres
 
 const restartUsage = "usage: " + restartSynopsis + "\n" + numbersHelp
 
-func runRestart(mode, reason string, fresh bool, args []string, stdout, stderr io.Writer) int {
+func (e *env) runRestart(mode, reason string, fresh bool, args []string, stdout, stderr io.Writer) int {
 	if mode != "" && mode != "plan" && mode != "build" && mode != "review" {
 		fmt.Fprintf(stderr, "bot-sessions restart: --mode is %q; use plan, build or review\n", mode)
 		return 2
@@ -47,16 +47,16 @@ func runRestart(mode, reason string, fresh bool, args []string, stdout, stderr i
 		fmt.Fprintf(stderr, "bot-sessions restart: --fresh needs --mode plan\n%s\n", restartUsage)
 		return 2
 	}
-	numbers, code, ok := parseNumberArgs("restart", restartUsage, args, stdout, stderr)
+	numbers, code, ok := e.parseNumberArgs("restart", restartUsage, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	if !preflight("restart", stderr) {
+	if !e.preflight("restart", stderr) {
 		return 1
 	}
-	issues, lookupErr, err := resolveRecorded(numbers, stdout)
+	issues, lookupErr, err := e.resolveRecorded(numbers, stdout)
 	if err == nil {
-		err = restart(issues, mode, reason, fresh, lookupErr, stdout)
+		err = e.restart(issues, mode, reason, fresh, lookupErr, stdout)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions restart: %v\n", err)
@@ -73,12 +73,12 @@ func runRestart(mode, reason string, fresh bool, args []string, stdout, stderr i
 // session's first prompt. With fresh, each new session's wrapper recreates
 // the worktree from the default branch and deletes the plan files. earlier
 // is an error from before restart, which it reports with its own.
-func restart(issues []int, mode, reason string, fresh bool, earlier error, stdout io.Writer) error {
-	root, err := startRoot()
+func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier error, stdout io.Writer) error {
+	root, err := e.startRoot()
 	if err != nil {
 		return errors.Join(earlier, err)
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		return errors.Join(earlier, err)
 	}
@@ -91,31 +91,31 @@ func restart(issues []int, mode, reason string, fresh bool, earlier error, stdou
 				continue
 			}
 			found = true
-			if err := checkRestartable(root, r); err != nil {
+			if err := e.checkRestartable(root, r); err != nil {
 				errs = append(errs, err)
 				continue
 			}
 			targets = append(targets, r)
 		}
 		if !found {
-			errs = append(errs, fmt.Errorf("#%d has no recorded session; run %s", n, selfCommand("start", strconv.Itoa(n))))
+			errs = append(errs, fmt.Errorf("#%d has no recorded session; run %s", n, e.selfCommand("start", strconv.Itoa(n))))
 		}
 	}
 	// Inside a ready session, the session's tab runs the command after the
 	// session's turn ends, so nothing is written before then. An error
 	// keeps the command here, where the session shows it.
 	if len(targets) > 0 && errors.Join(errs...) == nil {
-		if ok, err := handOff(stdout); ok || err != nil {
+		if ok, err := e.handOff(stdout); ok || err != nil {
 			return errors.Join(append(errs, err)...)
 		}
 	}
 	var base string
 	if fresh && len(targets) > 0 {
-		if base, err = freshBase(root, upstreamRemote(root)); err != nil {
+		if base, err = e.freshBase(root, e.upstreamRemote(root)); err != nil {
 			return errors.Join(append(errs, err)...)
 		}
 	}
-	self, err := selfPath()
+	self, err := e.selfPath()
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -127,14 +127,14 @@ func restart(issues []int, mode, reason string, fresh bool, earlier error, stdou
 			m = r.Mode
 		}
 		if m == "build" {
-			if err := saveApproved(root, r.Issue, stdout); err != nil {
+			if err := e.saveApproved(root, r.Issue, stdout); err != nil {
 				errs = append(errs, err)
 				continue
 			}
 		}
 		// A review checks the branch, which a detached worktree lacks.
 		if m == "review" {
-			branch, err := hasBranch(r.Worktree)
+			branch, err := e.hasBranch(r.Worktree)
 			if err == nil && !branch {
 				err = fmt.Errorf("#%d has no branch: %s is detached", r.Issue, r.Worktree)
 			}
@@ -155,7 +155,7 @@ func restart(issues []int, mode, reason string, fresh bool, earlier error, stdou
 			fresh:    base,
 		}
 		if reason != "" {
-			file, err := writeRestartPrompt(r.Issue, s.prompt+"\n\nReason for going back: "+reason)
+			file, err := e.writeRestartPrompt(r.Issue, s.prompt+"\n\nReason for going back: "+reason)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("#%d: %v", r.Issue, err))
 				continue
@@ -171,12 +171,12 @@ func restart(issues []int, mode, reason string, fresh bool, earlier error, stdou
 	// that tab opens last. It stays closed after an error, which then stays
 	// readable in the session.
 	var own []session
-	if i := slices.IndexFunc(sessions, func(s session) bool { return runsIn(s.dir) }); i >= 0 {
+	if i := slices.IndexFunc(sessions, func(s session) bool { return e.runsIn(s.dir) }); i >= 0 {
 		own = sessions[i : i+1]
 		sessions = slices.Delete(slices.Clone(sessions), i, i+1)
 	}
 	if len(sessions) > 0 {
-		errs = append(errs, launch(root, self, "", sessions, stdout))
+		errs = append(errs, e.launch(root, self, "", sessions, stdout))
 	}
 	if len(own) == 0 {
 		return errors.Join(errs...)
@@ -190,7 +190,7 @@ func restart(issues []int, mode, reason string, fresh bool, earlier error, stdou
 	// The new tab's wrapper can end this session before or after its turn
 	// ends, so the mark goes on before the tab opens.
 	mark := func(on bool) error {
-		_, err := updateRecord(own[0].dir, func(r *sessionRecord) { r.Restarted = on })
+		_, err := e.updateRecord(own[0].dir, func(r *sessionRecord) { r.Restarted = on })
 		return err
 	}
 	if err := mark(true); err != nil {
@@ -199,7 +199,7 @@ func restart(issues []int, mode, reason string, fresh bool, earlier error, stdou
 		}
 		return err
 	}
-	if err := launch(root, self, "", own, stdout); err != nil {
+	if err := e.launch(root, self, "", own, stdout); err != nil {
 		return errors.Join(err, mark(false))
 	}
 	return nil
@@ -208,8 +208,8 @@ func restart(issues []int, mode, reason string, fresh bool, earlier error, stdou
 // writeRestartPrompt writes prompt to a new file in the drafts folder, which
 // the session wrapper reads and deletes. A file keeps the reason's newlines
 // and quotes out of the tab's command line.
-func writeRestartPrompt(n int, prompt string) (string, error) {
-	dir, err := sessionsDir()
+func (e *env) writeRestartPrompt(n int, prompt string) (string, error) {
+	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return "", err
 	}
@@ -234,34 +234,34 @@ func writeRestartPrompt(n int, prompt string) (string, error) {
 
 // runsIn reports whether the folder that bot-sessions started in, before
 // any -C, is inside worktree.
-func runsIn(worktree string) bool {
-	wd := callerDir
+func (e *env) runsIn(worktree string) bool {
+	wd := e.callerDir
 	if wd == "" {
-		wd, _ = os.Getwd()
+		wd = e.dir
 	}
-	return wd != "" && within(worktree, wd)
+	return wd != "" && e.within(worktree, wd)
 }
 
 // checkRestartable refuses a session whose worktree is gone or isn't one
 // that git lists, because the new session would open outside the branch.
-func checkRestartable(root string, r sessionRecord) error {
+func (e *env) checkRestartable(root string, r sessionRecord) error {
 	if r.closing() {
 		return fmt.Errorf("another process is closing #%d's session in %s", r.Issue, r.Worktree)
 	}
 	// handOver can't end a wrapper that hasn't recorded its process yet,
 	// and the old session would run next to the new one.
-	if r.WrapperPID == 0 && sessionRunning(r) {
+	if r.WrapperPID == 0 && e.sessionRunning(r) {
 		return fmt.Errorf("#%d's session in %s is still starting; run the command again after its tab opens", r.Issue, r.Worktree)
 	}
 	num := strconv.Itoa(r.Issue)
-	advice := fmt.Sprintf("run %s, then %s", selfCommand("end", num), selfCommand("start", num))
+	advice := fmt.Sprintf("run %s, then %s", e.selfCommand("end", num), e.selfCommand("start", num))
 	if _, err := os.Stat(r.Worktree); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("#%d's worktree %s is missing; %s", r.Issue, r.Worktree, advice)
 	} else if err != nil {
 		return err
 	}
 	// Git in an unlisted folder acts on the main checkout.
-	registered, err := worktreeRegistered(root, r.Worktree)
+	registered, err := e.worktreeRegistered(root, r.Worktree)
 	if err != nil {
 		return err
 	}

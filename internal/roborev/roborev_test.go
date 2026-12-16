@@ -40,31 +40,32 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func stubRoborev(t *testing.T) {
-	t.Helper()
-	old := Command
-	t.Cleanup(func() { Command = old })
-	t.Setenv("ROBOREV_TEST_HELPER", "1")
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+// stubRoborev runs the test binary as roborev, with env added to its
+// environment.
+func stubRoborev(env ...string) Roborev {
+	return Roborev{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, os.Args[0], args...)
 		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), append([]string{"ROBOREV_TEST_HELPER=1"}, env...)...)
 		return cmd
-	}
+	}}
 }
 
 func TestEnqueue(t *testing.T) {
-	stubRoborev(t)
-	id, err := Enqueue("", "seven b", "branch-review")
+	t.Parallel()
+	r := stubRoborev()
+	id, err := r.Enqueue("", "seven b", "branch-review")
 	if err != nil || id != 7 {
 		t.Errorf("Enqueue = %d, %v, want the prompt's length 7", id, err)
 	}
-	_, err = Enqueue("", "x", "fail")
+	_, err = r.Enqueue("", "x", "fail")
 	if want := "roborev run: exit status 1: daemon is not running"; err == nil || err.Error() != want {
 		t.Errorf("Enqueue error = %v, want %q", err, want)
 	}
 }
 
 func TestParseRunReceipt(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, out string
 		id        int
@@ -88,53 +89,56 @@ func TestParseRunReceipt(t *testing.T) {
 }
 
 func TestList(t *testing.T) {
-	stubRoborev(t)
-	jobs, err := List("", "--all-branches")
+	t.Parallel()
+	r := stubRoborev()
+	jobs, err := r.List("", "--all-branches")
 	if want := []Job{{ID: 7, Status: "running", WorktreePath: "/w", GitRef: "abc"}}; err != nil || !slices.Equal(jobs, want) {
 		t.Errorf("List = %+v, %v, want %+v", jobs, err, want)
 	}
-	if _, err := List(""); err == nil || err.Error() != "json: cannot unmarshal object into Go value of type []roborev.Job" {
+	if _, err := r.List(""); err == nil || err.Error() != "json: cannot unmarshal object into Go value of type []roborev.Job" {
 		t.Errorf("List of output that isn't a job list = %v, want the decoder's error", err)
 	}
-	_, err = List("", "fail")
+	_, err = r.List("", "fail")
 	if want := "exit status 1: daemon is not running"; err == nil || err.Error() != want {
 		t.Errorf("List error = %v, want %q", err, want)
 	}
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	missing := Roborev{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "roborev-does-not-exist", args...)
-	}
-	if _, err := List(""); !errors.Is(err, ErrNotInstalled) {
+	}}
+	if _, err := missing.List(""); !errors.Is(err, ErrNotInstalled) {
 		t.Errorf("List without roborev = %v, want %v", err, ErrNotInstalled)
 	}
 }
 
 func TestVersion(t *testing.T) {
-	stubRoborev(t)
-	if info, err := Version(); err != nil || info.Line != "roborev v0.69.0" || info.Number != "0.69.0" {
+	t.Parallel()
+	r := stubRoborev()
+	if info, err := r.Version(); err != nil || info.Line != "roborev v0.69.0" || info.Number != "0.69.0" {
 		t.Errorf("Version() = %+v, %v, want roborev v0.69.0", info, err)
 	}
-	Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, os.Args[0], "fail")
-	}
-	if info, err := Version(); err == nil || err.Error() != "exit status 1" || info.Line != "" {
+	failing := Roborev{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return r.Command(ctx, dir, "fail")
+	}}
+	if info, err := failing.Version(); err == nil || err.Error() != "exit status 1" || info.Line != "" {
 		t.Errorf("Version() when roborev fails = %+v, %v, want exit status 1", info, err)
 	}
 }
 
 func TestFindJob(t *testing.T) {
-	stubRoborev(t)
-	t.Setenv("ROBOREV_TEST_LIST", `[{"id":3,"status":"done","git_ref":"abc"},{"id":4,"status":"failed","git_ref":"def","error":"exit status 1"}]`)
-	job, err := FindJob("", 4)
+	t.Parallel()
+	r := stubRoborev(`ROBOREV_TEST_LIST=[{"id":3,"status":"done","git_ref":"abc"},{"id":4,"status":"failed","git_ref":"def","error":"exit status 1"}]`)
+	job, err := r.FindJob("", 4)
 	if want := (Job{ID: 4, Status: "failed", GitRef: "def", Error: "exit status 1"}); err != nil || job != want {
 		t.Errorf("FindJob = %+v, %v, want %+v", job, err, want)
 	}
-	_, err = FindJob("", 5)
+	_, err = r.FindJob("", 5)
 	if want := "roborev list lacks the job: job 5"; !errors.Is(err, ErrJobMissing) || err.Error() != want {
 		t.Errorf("FindJob error = %v, want %q", err, want)
 	}
 }
 
 func TestErrorLine(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ in, want string }{
 		{"agent: claude exited: exit status 1 (stderr: )", "agent: claude exited: exit status 1 (stderr: )"},
 		{"stream errors: You've hit your 5-hour limit\n: exit status 1\n", "stream errors: You've hit your 5-hour limit : exit status 1"},

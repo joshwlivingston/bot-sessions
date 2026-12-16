@@ -16,13 +16,13 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
-// waitForProcessIn waits until processesIn(dir) lists pid, because a process
+// waitForProcessIn waits until processesIn lists pid, because a process
 // sets its current folder as it starts.
-func waitForProcessIn(t *testing.T, dir string, pid int) []process {
+func waitForProcessIn(t *testing.T, e *env, dir string, pid int) []process {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		found := processesIn(dir)
+		found := e.processesIn(dir)
 		if slices.ContainsFunc(found, func(p process) bool { return p.pid == pid }) || time.Now().After(deadline) {
 			return found
 		}
@@ -31,6 +31,8 @@ func waitForProcessIn(t *testing.T, dir string, pid int) []process {
 }
 
 func TestProcessesIn(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "sub")
 	if err := os.Mkdir(sub, 0o755); err != nil {
@@ -45,7 +47,7 @@ func TestProcessesIn(t *testing.T) {
 	t.Cleanup(func() { inside.Process.Kill(); inside.Wait() })
 	outside, _ := startHelper(t, "sleep")
 
-	found := waitForProcessIn(t, dir, inside.Process.Pid)
+	found := waitForProcessIn(t, e, dir, inside.Process.Pid)
 	self := filepath.Base(os.Args[0])
 	i := slices.IndexFunc(found, func(p process) bool { return p.pid == inside.Process.Pid })
 	if i < 0 {
@@ -68,13 +70,14 @@ func TestProcessesIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-	found = waitForProcessIn(t, dir, cmd.Process.Pid)
+	found = waitForProcessIn(t, e, dir, cmd.Process.Pid)
 	if !slices.ContainsFunc(found, func(p process) bool { return p.pid == cmd.Process.Pid && p.name == "PING.EXE" }) {
 		t.Errorf("processesIn = %v, want it to hold the 32-bit PING.EXE, process %d", found, cmd.Process.Pid)
 	}
 }
 
 func TestProcessTableNamesHost(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
 	table := processTable{
 		entries: map[int]processEntry{
@@ -109,6 +112,7 @@ func TestProcessTableNamesHost(t *testing.T) {
 }
 
 func TestIdleShell(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
 	// tree lists each process as its PID, parent and name. A process
 	// starts one minute after the one before it, unless its start time is
@@ -153,6 +157,8 @@ func TestIdleShell(t *testing.T) {
 }
 
 func TestOtherProcessesAsksTheRunner(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	wrapper := helperCommand("sleep")
 	wrapper.Dir = dir
@@ -161,23 +167,22 @@ func TestOtherProcessesAsksTheRunner(t *testing.T) {
 	}
 	t.Cleanup(func() { wrapper.Process.Kill(); wrapper.Wait() })
 	pid := wrapper.Process.Pid
-	waitForProcessIn(t, dir, pid)
+	waitForProcessIn(t, e, dir, pid)
 	rec := sessionRecord{Worktree: dir, WrapperPID: pid, ClaudePID: pid}
 	listed := func(p process) bool { return p.pid == pid }
 
-	oldRunner := newRunner
-	t.Cleanup(func() { newRunner = oldRunner })
-	newRunner = func() runner.Runner { return &countdownRunner{checks: 1 << 30} }
-	if got := otherProcesses(rec); slices.ContainsFunc(got, listed) {
+	e.newRunner = func(*env) runner.Runner { return &countdownRunner{checks: 1 << 30} }
+	if got := e.otherProcesses(rec); slices.ContainsFunc(got, listed) {
 		t.Errorf("otherProcesses = %v with the wrapper running, want it without %d", got, pid)
 	}
-	newRunner = func() runner.Runner { return &countdownRunner{} }
-	if got := otherProcesses(rec); !slices.ContainsFunc(got, listed) {
+	e.newRunner = func(*env) runner.Runner { return &countdownRunner{} }
+	if got := e.otherProcesses(rec); !slices.ContainsFunc(got, listed) {
 		t.Errorf("otherProcesses = %v with the wrapper ended, want it to hold %d", got, pid)
 	}
 }
 
 func TestUnicodeStringChars(t *testing.T) {
+	t.Parallel()
 	for length, want := range map[uint16]int{0: 0, 1: 0, 3: 1, 8: 4, maxUnicodeStringLength: 32767, maxUnicodeStringLength + 1: 0} {
 		if got := unicodeStringChars(length); got != want {
 			t.Errorf("unicodeStringChars(%d) = %d, want %d", length, got, want)
@@ -186,6 +191,8 @@ func TestUnicodeStringChars(t *testing.T) {
 }
 
 func TestReadCommandLine(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	cmd := helperCommand("sleep", "a b", `c"d`, "")
 	cmd.Dir = dir
@@ -193,7 +200,7 @@ func TestReadCommandLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-	waitForProcessIn(t, dir, cmd.Process.Pid)
+	waitForProcessIn(t, e, dir, cmd.Process.Pid)
 	if got, ok := processArgs(cmd.Process.Pid); !ok || !slices.Equal(got, cmd.Args) {
 		t.Errorf("processArgs = %q, %v, want %q, true", got, ok, cmd.Args)
 	}
@@ -202,7 +209,7 @@ func TestReadCommandLine(t *testing.T) {
 // startWrapper starts a helper whose command line is the wrapper's of a
 // session for issue in mode, and whose child sleeps in dir as the session's
 // Claude Code. It returns both PIDs.
-func startWrapper(t *testing.T, dir string, issue int, mode string) (wrapper, child int) {
+func startWrapper(t *testing.T, e *env, dir string, issue int, mode string) (wrapper, child int) {
 	t.Helper()
 	cmd := helperCommand("wrapper", sessionArgs(os.Args[0], session{issue: issue, mode: mode})[1:]...)
 	cmd.Env = append(cmd.Env, "BOT_SESSIONS_HELPER_DIR="+dir)
@@ -227,13 +234,15 @@ func startWrapper(t *testing.T, dir string, issue int, mode string) (wrapper, ch
 			p.Kill()
 		}
 	})
-	waitForProcessIn(t, dir, child)
+	waitForProcessIn(t, e, dir, child)
 	return cmd.Process.Pid, child
 }
 
 func TestProcessesInNamesSession(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
-	wrapper, child := startWrapper(t, dir, 422, "plan")
+	wrapper, child := startWrapper(t, e, dir, 422, "plan")
 	plain := helperCommand("sleep")
 	plain.Dir = dir
 	if err := plain.Start(); err != nil {
@@ -241,7 +250,7 @@ func TestProcessesInNamesSession(t *testing.T) {
 	}
 	t.Cleanup(func() { plain.Process.Kill(); plain.Wait() })
 
-	found := waitForProcessIn(t, dir, plain.Process.Pid)
+	found := waitForProcessIn(t, e, dir, plain.Process.Pid)
 	want := map[int]sessionProcess{child: {issue: 422, mode: "plan", wrapper: wrapper}, plain.Process.Pid: {}}
 	for pid, s := range want {
 		i := slices.IndexFunc(found, func(p process) bool { return p.pid == pid })
@@ -252,16 +261,18 @@ func TestProcessesInNamesSession(t *testing.T) {
 }
 
 func TestOtherProcessesKeepsAnotherSession(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
-	_, child := startWrapper(t, dir, 14, "plan")
+	_, child := startWrapper(t, e, dir, 14, "plan")
 	recorded, _ := startHelper(t, "sleep")
 	rec := sessionRecord{Worktree: dir, WrapperPID: recorded, Started: time.Now()}
 	listed := func(p process) bool { return p.pid == child }
 
-	if got := otherProcesses(rec); !slices.ContainsFunc(got, listed) {
+	if got := e.otherProcesses(rec); !slices.ContainsFunc(got, listed) {
 		t.Errorf("otherProcesses = %+v, want it to hold the other session's process %d", got, child)
 	}
-	if got := ownProcesses(rec); slices.ContainsFunc(got, listed) {
+	if got := e.ownProcesses(rec); slices.ContainsFunc(got, listed) {
 		t.Errorf("ownProcesses = %+v, want it without the other session's process %d", got, child)
 	}
 }
@@ -276,6 +287,8 @@ func envWithout(mode string) []string {
 }
 
 func TestSessionWorktree(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	start := func(cmd *exec.Cmd) int {
 		t.Helper()
@@ -284,7 +297,7 @@ func TestSessionWorktree(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-		waitForProcessIn(t, dir, cmd.Process.Pid)
+		waitForProcessIn(t, e, dir, cmd.Process.Pid)
 		return cmd.Process.Pid
 	}
 	want := filepath.Join(dir, "issue-14")
@@ -312,6 +325,7 @@ func TestSessionWorktree(t *testing.T) {
 }
 
 func TestEnvValue(t *testing.T) {
+	t.Parallel()
 	block := utf16.Encode([]rune("=C:=C:\\x\x00Path=C:\\bin\x00bot_sessions_worktree=C:\\wt\x00\x00"))
 	if got, ok := envValue(block, worktreeEnv); !ok || got != `C:\wt` {
 		t.Errorf("envValue = %q, %v, want %q, true", got, ok, `C:\wt`)
@@ -325,6 +339,7 @@ func TestEnvValue(t *testing.T) {
 }
 
 func TestEnvironmentChars(t *testing.T) {
+	t.Parallel()
 	for size, want := range map[uint64]int{0: 0, 1: 0, 8: 4, maxEnvironmentSize: maxEnvironmentSize / 2, maxEnvironmentSize + 1: 0, 1 << 40: 0} {
 		if got := environmentChars(size); got != want {
 			t.Errorf("environmentChars(%d) = %d, want %d", size, got, want)
@@ -335,14 +350,15 @@ func TestEnvironmentChars(t *testing.T) {
 // TestEndStopsTheSessionsOwnCommands sits next to the Windows process
 // checks, because git removes a busy worktree elsewhere.
 func TestEndStopsTheSessionsOwnCommands(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	wrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, wt, wrapper, time.Now())
+	setWrapper(t, e, wt, wrapper, time.Now())
 	spawn := helperCommand("spawn")
 	spawn.Dir = wt
 	spawn.Env = append(spawn.Env, worktreeEnv+"="+wt)
@@ -359,9 +375,9 @@ func TestEndStopsTheSessionsOwnCommands(t *testing.T) {
 			p.Kill()
 		}
 	})
-	waitForProcessIn(t, wt, orphan)
+	waitForProcessIn(t, e, wt, orphan)
 
-	code, stdout, stderr := runEndCode(t, "14")
+	code, stdout, stderr := runEndCode(t, e, "14")
 	ended := fmt.Sprintf("ended %s (process %d) in %s\n", filepath.Base(os.Args[0]), orphan, wt)
 	if code != 0 || !strings.Contains(stdout, ended) || !strings.Contains(stdout, "removed "+wt) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and removed %s", code, stdout, stderr, ended, wt)
@@ -399,11 +415,11 @@ func startShell(t *testing.T, dir string, args ...string) int {
 }
 
 // waitForIdleShell waits until pid works in dir as an idle shell.
-func waitForIdleShell(t *testing.T, dir string, pid int) {
+func waitForIdleShell(t *testing.T, e *env, dir string, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		found := otherProcesses(sessionRecord{Worktree: dir})
+		found := e.otherProcesses(sessionRecord{Worktree: dir})
 		if slices.ContainsFunc(found, func(p process) bool { return p.pid == pid && p.idle }) {
 			return
 		}
@@ -416,23 +432,24 @@ func waitForIdleShell(t *testing.T, dir string, pid int) {
 
 // closedPlanSession starts a plan session for #14, whose issue is closed,
 // and returns its worktree.
-func closedPlanSession(t *testing.T) string {
+func closedPlanSession(t *testing.T) (*env, string) {
 	t.Helper()
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	setIssueStates(t, map[int]string{14: "CLOSED"})
-	return worktreeOf(t, 14)
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
+	return e, worktreeOf(t, e, 14)
 }
 
 func TestPruneStopsIdleShell(t *testing.T) {
-	wt := closedPlanSession(t)
+	t.Parallel()
+	e, wt := closedPlanSession(t)
 	shell := startShell(t, wt, "/k")
-	waitForIdleShell(t, wt, shell)
+	waitForIdleShell(t, e, wt, shell)
 
-	code, stdout, stderr := runPruneCode(t)
+	code, stdout, stderr := runPruneCode(t, e)
 	if want := fmt.Sprintf("ended cmd.exe (process %d) in %s\nremoved %s\n", shell, wt, wt); code != 0 || !strings.Contains(stdout, want) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -442,12 +459,13 @@ func TestPruneStopsIdleShell(t *testing.T) {
 }
 
 func TestPruneKeepsShellWithAChild(t *testing.T) {
-	wt := closedPlanSession(t)
+	t.Parallel()
+	e, wt := closedPlanSession(t)
 	shell := startShell(t, wt, "/c", os.Args[0])
 	self := filepath.Base(os.Args[0])
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		found := otherProcesses(sessionRecord{Worktree: wt})
+		found := e.otherProcesses(sessionRecord{Worktree: wt})
 		if slices.ContainsFunc(found, func(p process) bool { return p.name == self }) {
 			break
 		}
@@ -457,7 +475,7 @@ func TestPruneKeepsShellWithAChild(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	code, _, stderr := runPruneCode(t)
+	code, _, stderr := runPruneCode(t, e)
 	shellNamed := fmt.Sprintf("cmd.exe (process %d)", shell)
 	if code != 1 || !strings.Contains(stderr, shellNamed) || !strings.Contains(stderr, self+" (process ") {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and an error that names %s and %s", code, stderr, shellNamed, self)
@@ -471,18 +489,19 @@ func TestPruneKeepsShellWithAChild(t *testing.T) {
 }
 
 func TestEndStopsIdleShell(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	wrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, wt, wrapper, time.Now())
+	setWrapper(t, e, wt, wrapper, time.Now())
 	shell := startShell(t, wt, "/k")
-	waitForIdleShell(t, wt, shell)
+	waitForIdleShell(t, e, wt, shell)
 
-	code, stdout, stderr := runEndCode(t, "14")
+	code, stdout, stderr := runEndCode(t, e, "14")
 	if want := fmt.Sprintf("ended cmd.exe (process %d) in %s\n", shell, wt); code != 0 || !strings.Contains(stdout, want) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -492,18 +511,18 @@ func TestEndStopsIdleShell(t *testing.T) {
 }
 
 func TestSessionFreshStopsIdleShell(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	base := strings.TrimSpace(mustGit(t, wt, "rev-parse", "origin/main"))
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
 	shell := startShell(t, wt, "/k")
-	waitForIdleShell(t, wt, shell)
-	t.Chdir(wt)
+	waitForIdleShell(t, e, wt, shell)
+	e.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
 
 	var stdout, stderr strings.Builder
 	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", base, "--", os.Args[0]}
-	if code := run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
+	if code := e.run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
 	if want := fmt.Sprintf("ended cmd.exe (process %d) in %s\n", shell, wt); !strings.Contains(stdout.String(), want) {
@@ -518,18 +537,19 @@ func TestSessionFreshStopsIdleShell(t *testing.T) {
 }
 
 func TestEndStopsUnrecordedSession(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
-	if err := dropRecord(wt); err != nil {
+	wt := worktreeOf(t, e, 14)
+	if err := e.dropRecord(wt); err != nil {
 		t.Fatal(err)
 	}
-	wrapper, child := startWrapper(t, wt, 14, "plan")
+	wrapper, child := startWrapper(t, e, wt, 14, "plan")
 
-	code, stdout, stderr := runEndCode(t, "14")
+	code, stdout, stderr := runEndCode(t, e, "14")
 	found := fmt.Sprintf("found the plan session for #14 in %s, which lacks a record\n", wt)
 	if code != 0 || !strings.Contains(stdout, found) || !strings.Contains(stdout, "removed "+wt) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and removed %s", code, stdout, stderr, found, wt)
@@ -545,16 +565,17 @@ func TestEndStopsUnrecordedSession(t *testing.T) {
 }
 
 func TestEndStopsSessionWithStaleRecord(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
-	wrapper, child := startWrapper(t, wt, 14, "build")
+	wt := worktreeOf(t, e, 14)
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
+	wrapper, child := startWrapper(t, e, wt, 14, "build")
 
-	code, stdout, stderr := runEndCode(t, "14")
+	code, stdout, stderr := runEndCode(t, e, "14")
 	found := fmt.Sprintf("found the build session for #14 in %s, whose record names a wrapper that has ended\n", wt)
 	if code != 0 || !strings.Contains(stdout, found) || !strings.Contains(stdout, "removed "+wt) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and removed %s", code, stdout, stderr, found, wt)
@@ -570,16 +591,17 @@ func TestEndStopsSessionWithStaleRecord(t *testing.T) {
 }
 
 func TestEndKeepsAnotherIssuesSession(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
-	wrapper, child := startWrapper(t, wt, 15, "plan")
+	wt := worktreeOf(t, e, 14)
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
+	wrapper, child := startWrapper(t, e, wt, 15, "plan")
 
-	code, stdout, stderr := runEndCode(t, "14")
+	code, stdout, stderr := runEndCode(t, e, "14")
 	blocked := wt + " stays, because other programs work in it"
 	if code != 1 || strings.Contains(stdout, "found") || !strings.Contains(stderr, blocked) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, nothing found and %q", code, stdout, stderr, blocked)
@@ -595,18 +617,19 @@ func TestEndKeepsAnotherIssuesSession(t *testing.T) {
 }
 
 func TestEndNamesBlockingSession(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
 	recorded, _ := startHelper(t, "sleep")
-	setWrapper(t, wt, recorded, time.Now())
-	_, child := startWrapper(t, wt, 15, "plan")
+	setWrapper(t, e, wt, recorded, time.Now())
+	_, child := startWrapper(t, e, wt, 15, "plan")
 
-	code, _, stderr := runEndCode(t, "14")
+	code, _, stderr := runEndCode(t, e, "14")
 	want := fmt.Sprintf("bot-sessions end: %s stays, because other programs work in it: %s (process %d), the plan session for #15; run bot-sessions -C %s end 15 to stop the session, then run the command again\n", wt, filepath.Base(os.Args[0]), child, shellQuote(root))
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -617,17 +640,18 @@ func TestEndNamesBlockingSession(t *testing.T) {
 }
 
 func TestEndStopsSecondSessionForIssue(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	recorded, _ := startHelper(t, "sleep")
-	setWrapper(t, wt, recorded, time.Now())
-	wrapper, child := startWrapper(t, wt, 14, "build")
+	setWrapper(t, e, wt, recorded, time.Now())
+	wrapper, child := startWrapper(t, e, wt, 14, "build")
 
-	code, stdout, stderr := runEndCode(t, "14")
+	code, stdout, stderr := runEndCode(t, e, "14")
 	if code != 0 || !strings.Contains(stdout, "removed "+wt) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and removed %s", code, stdout, stderr, wt)
 	}
@@ -639,11 +663,11 @@ func TestEndStopsSecondSessionForIssue(t *testing.T) {
 }
 
 func TestSessionFreshNamesBlockingSession(t *testing.T) {
-	wt := startedSession(t)
+	e, wt := startedSession(t)
 	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
 	base := strings.TrimSpace(mustGit(t, wt, "rev-parse", "origin/main"))
-	setWrapper(t, wt, 999999, time.Now().Add(-time.Hour))
-	setStdin(t, "")
+	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
+	setStdin(e, "")
 	again := "bot-sessions -C " + shellQuote(root) + " start --mode plan 14"
 	for _, tt := range []struct {
 		issue int
@@ -652,11 +676,11 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 		{14, again},
 		{15, fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(wt), again)},
 	} {
-		_, child := startWrapper(t, wt, tt.issue, "plan")
-		t.Chdir(wt)
+		_, child := startWrapper(t, e, wt, tt.issue, "plan")
+		e.moveTo(wt)
 		t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
 		var stdout, errOut strings.Builder
-		code := run([]string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", base, "--", os.Args[0]}, &stdout, &errOut)
+		code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", base, "--", os.Args[0]}, &stdout, &errOut)
 		stderr := errOut.String()
 		want := fmt.Sprintf("bot-sessions session: %s stays, because other programs work in it: %s (process %d), the plan session for #%d; run bot-sessions -C %s end %d to stop the session, then run %s\n", wt, filepath.Base(os.Args[0]), child, tt.issue, shellQuote(root), tt.issue, tt.then)
 		if code != 0 || stderr != want {
@@ -669,10 +693,11 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 }
 
 func TestPruneKeepsSessionForIssue(t *testing.T) {
-	wt := closedPlanSession(t)
-	_, child := startWrapper(t, wt, 14, "plan")
+	t.Parallel()
+	e, wt := closedPlanSession(t)
+	_, child := startWrapper(t, e, wt, 14, "plan")
 
-	code, _, stderr := runPruneCode(t)
+	code, _, stderr := runPruneCode(t, e)
 	if hint := "end 14 to stop the session"; code != 1 || !strings.Contains(stderr, hint) {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, hint)
 	}

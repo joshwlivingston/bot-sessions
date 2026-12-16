@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,11 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
-func newContinueCmd() *cobra.Command {
+func newContinueCmd(e *env) *cobra.Command {
 	var all bool
 	const summary = "open a build session for each plan session whose plan is saved, or for every one with --all"
 	cmd := &cobra.Command{
@@ -27,7 +25,7 @@ func newContinueCmd() *cobra.Command {
 		Long:        summary + "\n\n" + numbersHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return runContinue(all, args, stdout, stderr)
+			return e.runContinue(all, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "continue every recorded plan session whose plan is saved")
@@ -38,7 +36,7 @@ const continueSynopsis = "bot-sessions continue (--all | N...)"
 
 const continueUsage = "usage: " + continueSynopsis + "\n" + numbersHelp
 
-func runContinue(all bool, args []string, stdout, stderr io.Writer) int {
+func (e *env) runContinue(all bool, args []string, stdout, stderr io.Writer) int {
 	if all && len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions continue: --all can't be used with numbers\n%s\n", continueUsage)
 		return 2
@@ -47,7 +45,7 @@ func runContinue(all bool, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions continue: name at least one issue or pull request number, or use --all\n%s\n", continueUsage)
 		return 2
 	}
-	args, code, ok := expandRanges("continue", continueUsage, "issue", args, rangeIssues, stdout, stderr)
+	args, code, ok := e.expandRanges("continue", continueUsage, "issue", args, e.rangeIssues, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -61,21 +59,21 @@ func runContinue(all bool, args []string, stdout, stderr io.Writer) int {
 		}
 		numbers = append(numbers, n)
 	}
-	if !preflight("continue", stderr) {
+	if !e.preflight("continue", stderr) {
 		return 1
 	}
 	var issues []int
 	var lookupErr error
 	if !all {
 		var err error
-		if issues, lookupErr, err = resolveRecorded(numbers, stdout); err != nil {
+		if issues, lookupErr, err = e.resolveRecorded(numbers, stdout); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
 			return 1
 		}
 	}
 	err := lookupErr
 	if all || len(issues) > 0 || lookupErr == nil {
-		err = continueSessions(issues, all, true, lookupErr, stdout)
+		err = e.continueSessions(issues, all, true, lookupErr, stdout)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
@@ -89,8 +87,8 @@ func runContinue(all bool, args []string, stdout, stderr io.Writer) int {
 // number goes to GitHub. When that lookup fails, the recorded issues are
 // returned with lookupErr, so they still continue. A missing config is err,
 // because the caller needs it too.
-func resolveRecorded(numbers []int, stdout io.Writer) (issues []int, lookupErr, err error) {
-	records, err := loadSessions()
+func (e *env) resolveRecorded(numbers []int, stdout io.Writer) (issues []int, lookupErr, err error) {
+	records, err := e.loadSessions()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -102,14 +100,14 @@ func resolveRecorded(numbers []int, stdout io.Writer) (issues []int, lookupErr, 
 			lookup = append(lookup, n)
 		}
 	}
-	root, err := startRoot()
+	root, err := e.startRoot()
 	if err != nil {
 		return nil, nil, err
 	}
-	issues, lookupErr = expandPRs(root, upstreamRemote(root), numbers, lookup, stdout)
+	issues, lookupErr = e.expandPRs(root, e.upstreamRemote(root), numbers, lookup, stdout)
 	if lookupErr != nil {
 		// Without a lookup, expandPRs only drops repeated issues.
-		issues, _ = expandPRs("", "", recorded, nil, io.Discard)
+		issues, _ = e.expandPRs("", "", recorded, nil, io.Discard)
 	}
 	return issues, lookupErr, nil
 }
@@ -119,8 +117,8 @@ func resolveRecorded(numbers []int, stdout io.Writer) (issues []int, lookupErr, 
 // among every recorded plan session. A plan session that another process is
 // closing stays as it is. With ask false, it skips the opt-in question.
 // earlier is an error from before continue, which it reports with its own.
-func continueSessions(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
-	ready, onBranch, err := readyToContinue(issues, all, stdout)
+func (e *env) continueSessions(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
+	ready, onBranch, err := e.readyToContinue(issues, all, stdout)
 	if err != nil {
 		return errors.Join(earlier, err)
 	}
@@ -130,7 +128,7 @@ func continueSessions(issues []int, all, ask bool, earlier error, stdout io.Writ
 	}
 	errs := []error{earlier}
 	if len(ready) > 0 {
-		handedOff, err := openBuildSessions(ready, ask, stdout)
+		handedOff, err := e.openBuildSessions(ready, ask, stdout)
 		// The recorded command does the rest after the session's turn
 		// ends.
 		if handedOff {
@@ -142,19 +140,19 @@ func continueSessions(issues []int, all, ask bool, earlier error, stdout io.Writ
 	// the build work. openBuildSessions would remove that worktree. restart keeps it,
 	// and goes last because it may end the session that continue runs in.
 	if len(onBranch) > 0 {
-		return restart(onBranch, "build", "", false, errors.Join(errs...), stdout)
+		return e.restart(onBranch, "build", "", false, errors.Join(errs...), stdout)
 	}
 	return errors.Join(errs...)
 }
 
 // readyToContinue returns the issues whose plan sessions continue: ready
 // ones in a detached worktree, and onBranch ones in a worktree on a branch.
-func readyToContinue(issues []int, all bool, stdout io.Writer) (ready, onBranch []int, err error) {
-	root, err := startRoot()
+func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, onBranch []int, err error) {
+	root, err := e.startRoot()
 	if err != nil {
 		return nil, nil, err
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -165,8 +163,8 @@ func readyToContinue(issues []int, all bool, stdout io.Writer) (ready, onBranch 
 			return
 		}
 		// start replaces only a plan session in the issue's own worktree.
-		if dir := sessionDir(root, r.Issue); !samePath(r.Worktree, dir) {
-			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run %s\n", r.Issue, r.Worktree, dir, selfCommand("start", strconv.Itoa(r.Issue)))
+		if dir := sessionDir(root, r.Issue); !e.samePath(r.Worktree, dir) {
+			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run %s\n", r.Issue, r.Worktree, dir, e.selfCommand("start", strconv.Itoa(r.Issue)))
 			return
 		}
 		candidates = append(candidates, r.Issue)
@@ -192,16 +190,16 @@ func readyToContinue(issues []int, all bool, stdout io.Writer) (ready, onBranch 
 			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
 		}
 	}
-	planned, current, err := planCurrent(root, candidates, stdout)
+	planned, current, err := e.planCurrent(root, candidates, stdout)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, n := range candidates {
 		branch := false
 		if current[n] {
-			if branch, err = hasBranch(sessionDir(root, n)); err != nil {
+			if branch, err = e.hasBranch(sessionDir(root, n)); err != nil {
 				num := strconv.Itoa(n)
-				fmt.Fprintf(stdout, "#%d stays in planning: %v; run %s, then %s\n", n, err, selfCommand("end", num), selfCommand("start", num))
+				fmt.Fprintf(stdout, "#%d stays in planning: %v; run %s, then %s\n", n, err, e.selfCommand("end", num), e.selfCommand("start", num))
 				continue
 			}
 		}
@@ -223,11 +221,11 @@ func readyToContinue(issues []int, all bool, stdout io.Writer) (ready, onBranch 
 // holds the issues whose plan file exists in root, the main worktree, and
 // current holds those whose plan file was saved after the issue last
 // changed.
-func planCurrent(root string, issues []int, stdout io.Writer) (planned, current map[int]bool, err error) {
+func (e *env) planCurrent(root string, issues []int, stdout io.Writer) (planned, current map[int]bool, err error) {
 	saved := map[int]time.Time{}
 	var withPlan []int
 	for _, n := range issues {
-		if err := saveApproved(root, n, stdout); err != nil {
+		if err := e.saveApproved(root, n, stdout); err != nil {
 			return nil, nil, err
 		}
 		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
@@ -244,7 +242,7 @@ func planCurrent(root string, issues []int, stdout io.Writer) (planned, current 
 	if len(withPlan) == 0 {
 		return planned, current, nil
 	}
-	changed, err := fetchChanged(root, upstreamRemote(root), withPlan)
+	changed, err := e.fetchChanged(e, root, e.upstreamRemote(root), withPlan)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -261,12 +259,12 @@ func planCurrent(root string, issues []int, stdout io.Writer) (planned, current 
 // leaves it running. With ask false, it skips the opt-in question.
 // handedOff is true when openBuildSessions runs inside a ready session,
 // whose tab runs the whole command again after the session's turn ends.
-func openBuildSessions(issues []int, ask bool, stdout io.Writer) (handedOff bool, err error) {
-	root, err := startRoot()
+func (e *env) openBuildSessions(issues []int, ask bool, stdout io.Writer) (handedOff bool, err error) {
+	root, err := e.startRoot()
 	if err != nil {
 		return false, err
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		return false, err
 	}
@@ -274,27 +272,27 @@ func openBuildSessions(issues []int, ask bool, stdout io.Writer) (handedOff bool
 	var plans []sessionRecord
 	for i, n := range issues {
 		sessions[i] = newSession(root, n, "build")
-		if r, ok := planToReplace(sessions[i], records); ok {
+		if r, ok := e.planToReplace(sessions[i], records); ok {
 			plans = append(plans, r)
 			continue
 		}
-		if err := checkWorktreePath(sessions[i], records); err != nil {
+		if err := e.checkWorktreePath(sessions[i], records); err != nil {
 			return false, err
 		}
 	}
-	if ok, err := handOff(stdout); ok || err != nil {
+	if ok, err := e.handOff(stdout); ok || err != nil {
 		return ok, err
 	}
-	if err := checkOutside(plans); err != nil {
+	if err := e.checkOutside(plans); err != nil {
 		return false, err
 	}
-	return false, openNew(root, sessions, ask, func() error { return closePlanSessions(root, plans, stdout) }, stdout)
+	return false, e.openNew(root, sessions, ask, func() error { return e.closePlanSessions(root, plans, stdout) }, stdout)
 }
 
 // hasBranch reports whether worktree has a branch checked out. start
 // creates each worktree detached. Any other git failure is an error, so a
 // worktree that holds build work is never taken for a detached one.
-func hasBranch(worktree string) (bool, error) {
+func (e *env) hasBranch(worktree string) (bool, error) {
 	// start creates a missing worktree again.
 	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -303,7 +301,7 @@ func hasBranch(worktree string) (bool, error) {
 	if _, err := os.Lstat(filepath.Join(worktree, ".git")); err != nil {
 		return false, fmt.Errorf("%s lacks a readable .git entry: %v", worktree, err)
 	}
-	out, err := git.Command(context.Background(), worktree, "symbolic-ref", "-q", "HEAD").CombinedOutput()
+	out, err := e.git.Cmd(worktree, "symbolic-ref", "-q", "HEAD").CombinedOutput()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
@@ -317,9 +315,9 @@ func hasBranch(worktree string) (bool, error) {
 // planToReplace returns the recorded plan session that s replaces. A
 // build session replaces the plan session once the plan file exists,
 // because the plan is done.
-func planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
+func (e *env) planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
 	for _, r := range records {
-		if s.mode == "build" && r.Issue == s.issue && r.Mode == "plan" && samePath(r.Worktree, s.dir) {
+		if s.mode == "build" && r.Issue == s.issue && r.Mode == "plan" && e.samePath(r.Worktree, s.dir) {
 			return r, true
 		}
 	}
@@ -331,20 +329,14 @@ func planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
 // only the working directory that bot-sessions began in. With -C, it runs in
 // another folder, but its process still belongs to the session it began in.
 // The hint names continue, which opens build sessions.
-func checkOutside(plans []sessionRecord) error {
-	wd := callerDir
+func (e *env) checkOutside(plans []sessionRecord) error {
+	wd := e.callerDir
 	if wd == "" {
-		var err error
-		if wd, err = os.Getwd(); err != nil {
-			return err
-		}
+		wd = e.dir
 	}
 	for _, r := range plans {
-		if within(r.Worktree, wd) {
-			hint, err := selfCommandElsewhere("continue")
-			if err != nil {
-				return err
-			}
+		if e.within(r.Worktree, wd) {
+			hint := e.selfCommandElsewhere("continue")
 			return fmt.Errorf("run %s outside %s, because starting the build session for #%d ends the plan session there", hint, r.Worktree, r.Issue)
 		}
 	}
@@ -355,22 +347,22 @@ func checkOutside(plans []sessionRecord) error {
 // It asks about every worktree with unsaved work before it closes any, so a
 // no to those questions leaves every plan session running. Work added after
 // the questions is asked about one session at a time.
-func closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) error {
-	confirm := newConfirm(stdin, stdout)
+func (e *env) closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) error {
+	confirm := newConfirm(e.stdin, stdout)
 	approved := map[string]bool{}
 	for _, r := range plans {
 		if _, err := os.Stat(r.Worktree); err != nil {
 			continue
 		}
 		// Git status in an unregistered folder reports the main checkout.
-		registered, err := worktreeRegistered(root, r.Worktree)
+		registered, err := e.worktreeRegistered(root, r.Worktree)
 		if err != nil {
 			return err
 		}
 		if !registered {
 			continue
 		}
-		work, err := unsavedWork(r.Worktree)
+		work, err := e.unsavedWork(r.Worktree)
 		if err != nil {
 			return err
 		}
@@ -386,7 +378,7 @@ func closePlanSessions(root string, plans []sessionRecord, stdout io.Writer) err
 		fmt.Fprintf(stdout, "closing the plan session for #%d\n", r.Issue)
 		// Claude Code may add work until it ends, which closeSession asks about.
 		answer := func(q string) bool { return approved[r.Worktree] || confirm(q) }
-		if _, err := closeSession(root, r, true, false, answer, stdout); err != nil {
+		if _, err := e.closeSession(root, r, true, false, answer, stdout); err != nil {
 			return err
 		}
 		if _, err := os.Lstat(r.Worktree); !errors.Is(err, fs.ErrNotExist) {

@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 func gitRepo(t *testing.T) (string, func(args ...string) string) {
@@ -30,6 +32,7 @@ func commit(gitRun func(args ...string) string, subject string) (full, short str
 }
 
 func TestSince(t *testing.T) {
+	t.Parallel()
 	dir, gitRun := gitRepo(t)
 	a, _ := commit(gitRun, "feat: first")
 	b, bShort := commit(gitRun, "feat: second (#2)")
@@ -47,7 +50,7 @@ func TestSince(t *testing.T) {
 			"Commits since the last green run:\n" + cShort + " fix: third (#3)\n\nPull requests:\n#3\n",
 		},
 	} {
-		got, err := Since(dir, c, tt.results)
+		got, err := Since(git.Git{}, dir, c, tt.results)
 		if err != nil || got != tt.want {
 			t.Errorf("Since with results %v = %q, %v, want %q", tt.results, got, err, tt.want)
 		}
@@ -55,10 +58,11 @@ func TestSince(t *testing.T) {
 }
 
 func TestSinceWithoutGreenRun(t *testing.T) {
+	t.Parallel()
 	dir, gitRun := gitRepo(t)
 	a, _ := commit(gitRun, "feat: first")
 	c, cShort := commit(gitRun, "fix: second (#2)")
-	got, err := Since(dir, c, map[string]string{c: "failure", a: "failure"})
+	got, err := Since(git.Git{}, dir, c, map[string]string{c: "failure", a: "failure"})
 	want := "No earlier commit passed the tests.\n\nCommits:\n" + cShort + "\n"
 	if err != nil || got != want {
 		t.Errorf("Since = %q, %v, want %q", got, err, want)
@@ -66,9 +70,10 @@ func TestSinceWithoutGreenRun(t *testing.T) {
 }
 
 func TestSinceUnknownCommit(t *testing.T) {
+	t.Parallel()
 	dir, gitRun := gitRepo(t)
 	commit(gitRun, "feat: first")
-	_, err := Since(dir, "0000000000000000000000000000000000000000", nil)
+	_, err := Since(git.Git{}, dir, "0000000000000000000000000000000000000000", nil)
 	if err == nil || !strings.HasPrefix(err.Error(), "git log --first-parent 0000000000000000000000000000000000000000: ") || !strings.Contains(err.Error(), "fatal: ") {
 		t.Errorf("Since on an unknown commit = %v, want a git log error with git's message", err)
 	}

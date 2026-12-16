@@ -10,7 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
@@ -80,10 +79,10 @@ func (r sessionRecord) closing() bool {
 // recordIndex finds the record whose worktree holds dir and returns its
 // index, or -1 when none does. Claude Code can run a command in a
 // subfolder of a worktree.
-func recordIndex(records []sessionRecord, dir string) int {
+func (e *env) recordIndex(records []sessionRecord, dir string) int {
 	for d := filepath.Clean(dir); ; {
 		for i, r := range records {
-			if samePath(r.Worktree, d) {
+			if e.samePath(r.Worktree, d) {
 				return i
 			}
 		}
@@ -97,9 +96,9 @@ func recordIndex(records []sessionRecord, dir string) int {
 
 // updateRecord passes the record whose worktree holds dir to change, and
 // saves it. found is false when dir lies outside every record's worktree.
-func updateRecord(dir string, change func(*sessionRecord)) (found bool, err error) {
-	err = updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
-		i := recordIndex(records, dir)
+func (e *env) updateRecord(dir string, change func(*sessionRecord)) (found bool, err error) {
+	err = e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+		i := e.recordIndex(records, dir)
 		if found = i >= 0; found {
 			change(&records[i])
 		}
@@ -108,10 +107,10 @@ func updateRecord(dir string, change func(*sessionRecord)) (found bool, err erro
 	return found, err
 }
 
-// sessionsDir holds the records in the Git common directory, which every
-// worktree shares and Git never commits. Tests replace it.
-var sessionsDir = func() (string, error) {
-	dir, err := git.CommonDir("")
+// defaultSessionsDir holds the records in the Git common directory, which every
+// worktree shares and Git never commits.
+func defaultSessionsDir(e *env) (string, error) {
+	dir, err := e.git.CommonDir(e.dir)
 	if err != nil {
 		return "", err
 	}
@@ -125,20 +124,20 @@ const (
 
 // lockTimeout is how long a process waits for another one to release the
 // lock. Every holder releases it within milliseconds.
-var lockTimeout = 10 * time.Second
+const lockTimeout = 10 * time.Second
 
 // updateSessions loads the records, passes them to change and saves what
 // change returns. The lock keeps start, the wrappers and prune from
 // overwriting each other's changes.
-func updateSessions(change func([]sessionRecord) ([]sessionRecord, error)) error {
-	dir, err := sessionsDir()
+func (e *env) updateSessions(change func([]sessionRecord) ([]sessionRecord, error)) error {
+	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	unlock, err := lockSessions(dir)
+	unlock, err := e.lockSessions(dir)
 	if err != nil {
 		return err
 	}
@@ -157,15 +156,15 @@ func updateSessions(change func([]sessionRecord) ([]sessionRecord, error)) error
 // loadSessions returns the records. A missing file means there are none.
 // It takes the lock too, because Windows refuses to rename a file over one
 // that another process has open.
-func loadSessions() ([]sessionRecord, error) {
-	dir, err := sessionsDir()
+func (e *env) loadSessions() ([]sessionRecord, error) {
+	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	unlock, err := lockSessions(dir)
+	unlock, err := e.lockSessions(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -176,16 +175,16 @@ func loadSessions() ([]sessionRecord, error) {
 // lockSessions waits for the lock file's lock. The file stays in place, and
 // the system frees the lock when its holder exits, so a crash never leaves
 // the records locked.
-func lockSessions(dir string) (func(), error) {
+func (e *env) lockSessions(dir string) (func(), error) {
 	path := filepath.Join(dir, sessionsLock)
-	deadline := time.Now().Add(lockTimeout)
+	deadline := time.Now().Add(e.lockTimeout)
 	for {
 		unlock, busy, err := tryLock(path)
 		if !busy {
 			return unlock, err
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("%s is still locked after %s by another bot-sessions command", path, lockTimeout)
+			return nil, fmt.Errorf("%s is still locked after %s by another bot-sessions command", path, e.lockTimeout)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

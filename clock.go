@@ -5,11 +5,8 @@ import (
 	"time"
 )
 
-// now lets tests fix the clock.
-var now = time.Now
-
-// sleep waits for d and reports false if ctx ends first. Tests replace it.
-var sleep = func(ctx context.Context, d time.Duration) bool {
+// sleepContext waits for d and reports false if ctx ends first.
+func sleepContext(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {

@@ -15,33 +15,28 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
-func setIssueStates(t *testing.T, states map[int]string) {
+func setIssueStates(t *testing.T, e *env, states map[int]string) {
 	t.Helper()
-	old := fetchIssueStates
-	t.Cleanup(func() { fetchIssueStates = old })
-	fetchIssueStates = func(string, string, []int) (map[int]string, error) { return states, nil }
+	e.fetchIssueStates = func(*env, string, string, []int) (map[int]string, error) { return states, nil }
 }
 
-func setStdin(t *testing.T, input string) {
-	t.Helper()
-	old := stdin
-	t.Cleanup(func() { stdin = old })
-	stdin = strings.NewReader(input)
+func setStdin(e *env, input string) {
+	e.stdin = strings.NewReader(input)
 }
 
-func runPruneCode(t *testing.T) (int, string, string) {
+func runPruneCode(t *testing.T, e *env) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"prune"}, &stdout, &stderr)
+	code := e.run([]string{"prune"}, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 // setWrapper makes pid the recorded wrapper of the session in worktree.
-func setWrapper(t *testing.T, worktree string, pid int, started time.Time) {
+func setWrapper(t *testing.T, e *env, worktree string, pid int, started time.Time) {
 	t.Helper()
-	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
-			if samePath(records[i].Worktree, worktree) {
+			if e.samePath(records[i].Worktree, worktree) {
 				records[i].WrapperPID, records[i].Started = pid, started
 			}
 		}
@@ -53,26 +48,28 @@ func setWrapper(t *testing.T, worktree string, pid int, started time.Time) {
 }
 
 func TestPrune(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("12", "14", "16"); code != 0 {
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "12", "14", "16"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	closedWrapper, _ := startHelper(t, "sleep")
 	openWrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, worktreeOf(t, 12), closedWrapper, time.Now())
-	setWrapper(t, worktreeOf(t, 14), openWrapper, time.Now())
-	setWrapper(t, worktreeOf(t, 16), 0, time.Now().Add(-time.Hour))
-	unrecorded := worktreeOf(t, 20)
+	setWrapper(t, e, worktreeOf(t, e, 12), closedWrapper, time.Now())
+	setWrapper(t, e, worktreeOf(t, e, 14), openWrapper, time.Now())
+	setWrapper(t, e, worktreeOf(t, e, 16), 0, time.Now().Add(-time.Hour))
+	unrecorded := worktreeOf(t, e, 20)
 	mustGit(t, dir, "worktree", "add", "-q", "--detach", unrecorded)
-	setIssueStates(t, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "CLOSED"})
+	setIssueStates(t, e, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "CLOSED"})
 
-	code, stdout, stderr := runPruneCode(t)
+	code, stdout, stderr := runPruneCode(t, e)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	want := "closing the plan session for #12: the issue is closed\nremoved " + worktreeOf(t, 12) + "\n" +
-		"closing the plan session for #16: its process ended\nremoved " + worktreeOf(t, 16) + "\n"
+	want := "closing the plan session for #12: the issue is closed\nremoved " + worktreeOf(t, e, 12) + "\n" +
+		"closing the plan session for #16: its process ended\nremoved " + worktreeOf(t, e, 16) + "\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -83,11 +80,11 @@ func TestPrune(t *testing.T) {
 		t.Error("the open issue's wrapper ended")
 	}
 	for n, exists := range map[int]bool{12: false, 14: true, 16: false, 20: true} {
-		if _, err := os.Stat(worktreeOf(t, n)); (err == nil) != exists {
+		if _, err := os.Stat(worktreeOf(t, e, n)); (err == nil) != exists {
 			t.Errorf("worktree for %d: exists = %v, want %v", n, err == nil, exists)
 		}
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].Issue != 14 {
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].Issue != 14 {
 		t.Errorf("records = %+v, %v, want only issue 14", records, err)
 	}
 }
@@ -95,13 +92,13 @@ func TestPrune(t *testing.T) {
 // A terminal closes a tab on its own only when the tab's program exits with
 // status 0.
 func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, runtime.GOOS)
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, runtime.GOOS)
 	t.Setenv("TMUX", "")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	wrapper := helperCommand("main", "session", "--issue", "14", "--mode", "plan", "--", os.Args[0], "sleep")
 	wrapper.Dir = wt
 	wrapper.SysProcAttr = groupAttr()
@@ -113,7 +110,7 @@ func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
 	go func() { exited <- wrapper.Wait() }()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		records, err := loadSessions()
+		records, err := e.loadSessions()
 		if err == nil && len(records) == 1 && records[0].WrapperPID == wrapper.Process.Pid && records[0].ClaudePID != 0 {
 			break
 		}
@@ -122,9 +119,9 @@ func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 
-	if code, _, stderr := runPruneCode(t); code != 0 {
+	if code, _, stderr := runPruneCode(t, e); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	select {
@@ -141,30 +138,29 @@ func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
 }
 
 func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	wrapper, _ := startHelper(t, "sleep")
 	dead := helperCommand("exit")
 	if err := dead.Run(); err != nil {
 		t.Fatal(err)
 	}
-	err := updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
+	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		records[0].WrapperPID, records[0].ClaudePID, records[0].Started = wrapper, dead.Process.Pid, time.Now()
 		return records, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldWait := runner.KillWait
-	runner.KillWait = 500 * time.Millisecond
-	t.Cleanup(func() { runner.KillWait = oldWait })
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	e.killWait = 500 * time.Millisecond
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 
-	if code, _, stderr := runPruneCode(t); code != 0 {
+	if code, _, stderr := runPruneCode(t, e); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if runner.Alive(wrapper, time.Time{}) {
@@ -176,21 +172,22 @@ func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
 }
 
 func TestPruneAsksBeforeRemovingWork(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	commitAll(t, wt, "local work")
 	writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
 	wrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, wt, wrapper, time.Now())
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	setWrapper(t, e, wt, wrapper, time.Now())
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 	question := "closing the plan session for #14: the issue is closed\n" + wt + " has uncommitted changes and 1 unpushed commit. Remove it anyway? [y/N] "
 
-	setStdin(t, "\n")
-	code, stdout, stderr := runPruneCode(t)
+	setStdin(e, "\n")
+	code, stdout, stderr := runPruneCode(t, e)
 	if want := question + "kept " + wt + ", which has uncommitted changes and 1 unpushed commit\n"; code != 0 || stdout != want {
 		t.Errorf("no: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -200,12 +197,12 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	if !runner.Alive(wrapper, time.Time{}) {
 		t.Error("no: the session was ended")
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
 		t.Errorf("no: records = %+v, %v, want one record that isn't closing", records, err)
 	}
 
-	setStdin(t, "y\n")
-	code, stdout, stderr = runPruneCode(t)
+	setStdin(e, "y\n")
+	code, stdout, stderr = runPruneCode(t, e)
 	if want := question + "removed " + wt + "\n"; code != 0 || stdout != want {
 		t.Errorf("yes: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -215,43 +212,46 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	if runner.Alive(wrapper, time.Time{}) {
 		t.Error("yes: the session still runs")
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 0 {
+	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
 		t.Errorf("yes: records = %+v, %v, want none", records, err)
 	}
 }
 
 func TestPruneContinuesAfterFailure(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("12", "14"); code != 0 {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "12", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	// A file where git expects the worktree's .git file makes the removal fail.
-	broken := worktreeOf(t, 12)
+	broken := worktreeOf(t, e, 12)
 	if err := os.Remove(filepath.Join(broken, ".git")); err != nil {
 		t.Fatal(err)
 	}
-	setIssueStates(t, map[int]string{12: "CLOSED", 14: "CLOSED"})
-	code, _, stderr := runPruneCode(t)
+	setIssueStates(t, e, map[int]string{12: "CLOSED", 14: "CLOSED"})
+	code, _, stderr := runPruneCode(t, e)
 	if code != 1 || !strings.Contains(stderr, broken) {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and an error naming %s", code, stderr, broken)
 	}
-	if _, err := os.Stat(worktreeOf(t, 14)); !os.IsNotExist(err) {
+	if _, err := os.Stat(worktreeOf(t, e, 14)); !os.IsNotExist(err) {
 		t.Errorf("the second worktree stays after the first failed: %v", err)
 	}
 }
 
 func TestPruneNothing(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	setIssueStates(t, nil)
-	code, stdout, stderr := runPruneCode(t)
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setIssueStates(t, e, nil)
+	code, stdout, stderr := runPruneCode(t, e)
 	if code != 0 || stdout != "nothing to prune\n" || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 }
 
 func TestNewConfirm(t *testing.T) {
+	t.Parallel()
 	confirm := newConfirm(strings.NewReader("y\nYES\nn\nmaybe\n"), io.Discard)
 	var got []bool
 	for range 5 {
@@ -263,21 +263,21 @@ func TestNewConfirm(t *testing.T) {
 }
 
 func TestPruneReadsUpstreamRepository(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
 	var remotes []string
-	old := fetchIssueStates
-	t.Cleanup(func() { fetchIssueStates = old })
-	fetchIssueStates = func(_, remote string, _ []int) (map[int]string, error) {
+	e.fetchIssueStates = func(_ *env, _, remote string, _ []int) (map[int]string, error) {
 		remotes = append(remotes, remote)
 		return map[int]string{14: "OPEN"}, nil
 	}
-	setWrapper(t, worktreeOf(t, 14), os.Getpid(), time.Now())
-	if code, _, stderr := runPruneCode(t); code != 0 {
+	setWrapper(t, e, worktreeOf(t, e, 14), os.Getpid(), time.Now())
+	if code, _, stderr := runPruneCode(t, e); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got := strings.Join(remotes, ","); got != "upstream" {
@@ -286,15 +286,17 @@ func TestPruneReadsUpstreamRepository(t *testing.T) {
 }
 
 func TestPruneKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("git removes a worktree that a process works in outside Windows")
 	}
 	dir := newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	sub := filepath.Join(wt, "sub")
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
@@ -302,10 +304,10 @@ func TestPruneKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
 	writeFile(t, filepath.Join(sub, "notes.txt"), "draft\n")
 	commitAll(t, wt, "notes")
 	mustGit(t, wt, "push", "-q", "origin", "HEAD:refs/heads/notes")
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 	holder, releaseHolder := runIn(t, sub)
 
-	code, _, stderr := runPruneCode(t)
+	code, _, stderr := runPruneCode(t, e)
 	if want := "bot-sessions prune: " + otherProgramError(wt, holder); code != 1 || stderr != want {
 		t.Errorf("held: exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -314,21 +316,21 @@ func TestPruneKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
 			t.Errorf("held: %s is gone: %v", f, err)
 		}
 	}
-	if registered, err := worktreeRegistered(dir, wt); err != nil || !registered {
+	if registered, err := e.worktreeRegistered(dir, wt); err != nil || !registered {
 		t.Errorf("held: git lists the worktree = %v, %v, want true", registered, err)
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
 		t.Errorf("held: records = %+v, %v, want one record that isn't closing", records, err)
 	}
 
 	releaseHolder()
-	if code, _, stderr := runPruneCode(t); code != 0 {
+	if code, _, stderr := runPruneCode(t, e); code != 0 {
 		t.Fatalf("released: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("released: worktree still exists: %v", err)
 	}
-	if got := recordedIssues(t); len(got) != 0 {
+	if got := recordedIssues(t, e); len(got) != 0 {
 		t.Errorf("released: recorded issues = %v, want none", got)
 	}
 }
@@ -338,20 +340,20 @@ type readFunc func([]byte) (int, error)
 func (f readFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestPruneKeepsWorktreeThatAProgramEntersDuringTheQuestion(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("git removes a worktree that a process works in outside Windows")
 	}
-	newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 	holder := 0
-	setStdin(t, "")
-	stdin = readFunc(func(p []byte) (int, error) {
+	e.stdin = readFunc(func(p []byte) (int, error) {
 		if holder != 0 {
 			return 0, io.EOF
 		}
@@ -359,14 +361,14 @@ func TestPruneKeepsWorktreeThatAProgramEntersDuringTheQuestion(t *testing.T) {
 		return copy(p, "y\n"), nil
 	})
 
-	code, _, stderr := runPruneCode(t)
+	code, _, stderr := runPruneCode(t, e)
 	if want := "bot-sessions prune: " + otherProgramError(wt, holder); code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	if _, err := os.Stat(filepath.Join(wt, "notes.txt")); err != nil {
 		t.Errorf("the work is gone: %v", err)
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
 		t.Errorf("records = %+v, %v, want one record that isn't closing", records, err)
 	}
 }
@@ -382,29 +384,31 @@ func unregister(t *testing.T, dir, wt string) {
 }
 
 func TestPruneFinishesUnregisteredWorktree(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("12", "14"); code != 0 {
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "12", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	unregister(t, dir, worktreeOf(t, 12))
-	setIssueStates(t, map[int]string{12: "CLOSED", 14: "CLOSED"})
+	unregister(t, dir, worktreeOf(t, e, 12))
+	setIssueStates(t, e, map[int]string{12: "CLOSED", 14: "CLOSED"})
 
-	code, stdout, stderr := runPruneCode(t)
+	code, stdout, stderr := runPruneCode(t, e)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	want := "closing the plan session for #12: the issue is closed\nremoved " + worktreeOf(t, 12) + "\n" +
-		"closing the plan session for #14: the issue is closed\nremoved " + worktreeOf(t, 14) + "\n"
+	want := "closing the plan session for #12: the issue is closed\nremoved " + worktreeOf(t, e, 12) + "\n" +
+		"closing the plan session for #14: the issue is closed\nremoved " + worktreeOf(t, e, 14) + "\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	for _, n := range []int{12, 14} {
-		if _, err := os.Stat(worktreeOf(t, n)); !os.IsNotExist(err) {
+		if _, err := os.Stat(worktreeOf(t, e, n)); !os.IsNotExist(err) {
 			t.Errorf("worktree for %d still exists: %v", n, err)
 		}
 	}
-	if got := recordedIssues(t); len(got) != 0 {
+	if got := recordedIssues(t, e); len(got) != 0 {
 		t.Errorf("recorded issues = %v, want none", got)
 	}
 }
@@ -454,17 +458,19 @@ func holdFolder(t *testing.T, wt string) (int, func()) {
 }
 
 func TestPruneNamesLockedLeftoverFolder(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
-	fakeStart(t, "windows")
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	wt := worktreeOf(t, 14)
+	wt := worktreeOf(t, e, 14)
 	unregister(t, dir, wt)
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 	holder, releaseHold := holdFolder(t, wt)
 
-	code, _, stderr := runPruneCode(t)
+	code, _, stderr := runPruneCode(t, e)
 	want := "remove the leftover folder " + wt + ": "
 	if runtime.GOOS == "windows" {
 		want = otherProgramError(wt, holder)
@@ -472,47 +478,46 @@ func TestPruneNamesLockedLeftoverFolder(t *testing.T) {
 	if code != 1 || !strings.Contains(stderr, want) {
 		t.Errorf("held: exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
 		t.Errorf("held: records = %+v, %v, want one record that isn't closing", records, err)
 	}
 
 	releaseHold()
-	if code, _, stderr := runPruneCode(t); code != 0 {
+	if code, _, stderr := runPruneCode(t, e); code != 0 {
 		t.Fatalf("released: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("released: the folder still exists: %v", err)
 	}
-	if got := recordedIssues(t); len(got) != 0 {
+	if got := recordedIssues(t, e); len(got) != 0 {
 		t.Errorf("released: recorded issues = %v, want none", got)
 	}
 }
 
 func TestPruneClosesEndedDraftSessions(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "windows")
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
 	for range 2 {
-		if code, _, stderr := runDraftCode("x"); code != 0 {
+		if code, _, stderr := runDraftCode(e, "x"); code != 0 {
 			t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 		}
 	}
-	if code, _, stderr := runPlanCode("14"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	drafts := filepath.Dir(worktreeOf(t, 14))
+	drafts := filepath.Dir(worktreeOf(t, e, 14))
 	running, _ := startHelper(t, "sleep")
-	setWrapper(t, filepath.Join(drafts, "draft-1"), running, time.Now())
-	setWrapper(t, filepath.Join(drafts, "draft-2"), 0, time.Now().Add(-time.Hour))
-	setWrapper(t, worktreeOf(t, 14), running, time.Now())
+	setWrapper(t, e, filepath.Join(drafts, "draft-1"), running, time.Now())
+	setWrapper(t, e, filepath.Join(drafts, "draft-2"), 0, time.Now().Add(-time.Hour))
+	setWrapper(t, e, worktreeOf(t, e, 14), running, time.Now())
 	var asked [][]int
-	old := fetchIssueStates
-	t.Cleanup(func() { fetchIssueStates = old })
-	fetchIssueStates = func(_, _ string, numbers []int) (map[int]string, error) {
+	e.fetchIssueStates = func(_ *env, _, _ string, numbers []int) (map[int]string, error) {
 		asked = append(asked, numbers)
 		return map[int]string{14: "OPEN"}, nil
 	}
 
-	code, stdout, stderr := runPruneCode(t)
+	code, stdout, stderr := runPruneCode(t, e)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -522,7 +527,7 @@ func TestPruneClosesEndedDraftSessions(t *testing.T) {
 	if !slices.EqualFunc(asked, [][]int{{14}}, slices.Equal) {
 		t.Errorf("states asked for %v, want only [[14]]", asked)
 	}
-	if records, err := loadSessions(); err != nil || len(records) != 2 {
+	if records, err := e.loadSessions(); err != nil || len(records) != 2 {
 		t.Errorf("records = %+v, %v, want draft-1 and #14", records, err)
 	}
 }

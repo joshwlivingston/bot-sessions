@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-func runGuardCommand(t *testing.T, command string) (int, string) {
+func runGuardCommand(t *testing.T, e *env, command string) (int, string) {
 	t.Helper()
-	return runGuardCommandWith(t, command, "")
+	return runGuardCommandWith(t, e, command, "")
 }
 
 // runGuardCommandWith runs bot-sessions guard with the transcript whose
 // current turn shows chat.
-func runGuardCommandWith(t *testing.T, command, chat string) (int, string) {
+func runGuardCommandWith(t *testing.T, e *env, command, chat string) (int, string) {
 	t.Helper()
 	transcript := filepath.Join(t.TempDir(), "session.jsonl")
 	text, _ := json.Marshal(chat)
@@ -32,29 +32,29 @@ func runGuardCommandWith(t *testing.T, command, chat string) (int, string) {
 		"cwd":             t.TempDir(),
 		"transcript_path": transcript,
 	})
-	old := stdin
-	t.Cleanup(func() { stdin = old })
-	stdin = bytes.NewReader(input)
+	e.stdin = bytes.NewReader(input)
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"guard"}, &stdout, &stderr)
+	code := e.run([]string{"guard"}, &stdout, &stderr)
 	return code, stdout.String()
 }
 
 func TestGuardCommand(t *testing.T) {
-	code, out := runGuardCommand(t, "gh issue close 1 --repo o/r")
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	code, out := runGuardCommand(t, e, "gh issue close 1 --repo o/r")
 	if code != 0 || !strings.Contains(out, `"permissionDecision":"ask"`) || !strings.Contains(out, `"hookEventName":"PreToolUse"`) {
 		t.Errorf("close: code %d, stdout %q, want a PreToolUse ask", code, out)
 	}
 	const comment = "gh issue comment 1 --repo o/r --body hi"
-	code, out = runGuardCommandWith(t, comment, "I'll comment now.")
+	code, out = runGuardCommandWith(t, e, comment, "I'll comment now.")
 	if code != 0 || !strings.Contains(out, `"permissionDecision":"deny"`) {
 		t.Errorf("comment without a draft: code %d, stdout %q, want a deny", code, out)
 	}
-	code, out = runGuardCommandWith(t, comment, "Repository: o/r\n\n```\nhi\n```")
+	code, out = runGuardCommandWith(t, e, comment, "Repository: o/r\n\n```\nhi\n```")
 	if code != 0 || !strings.Contains(out, `"permissionDecision":"ask"`) {
 		t.Errorf("comment with a draft: code %d, stdout %q, want an ask", code, out)
 	}
-	code, out = runGuardCommand(t, "gh issue list")
+	code, out = runGuardCommand(t, e, "gh issue list")
 	if code != 0 || out != "" {
 		t.Errorf("list: code %d, stdout %q, want exit 0 and nothing", code, out)
 	}

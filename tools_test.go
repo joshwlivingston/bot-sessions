@@ -9,10 +9,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
-	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	// main.go's version variable holds the build's own version.
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -37,12 +33,13 @@ func missingTool(names ...string) func(string) (string, error) {
 }
 
 func TestStartReportsMissingGh(t *testing.T) {
+	t.Parallel()
 	for _, system := range []string{"windows", "darwin", "linux"} {
 		t.Run(system, func(t *testing.T) {
-			newStartRepo(t)
-			argvs := fakeStart(t, system)
-			lookPath = missingTool("gh")
-			code, stdout, stderr := runStartCode("12")
+			e := testEnv(t, newStartRepo(t))
+			argvs := fakeStart(t, e, system)
+			e.lookPath = missingTool("gh")
+			code, stdout, stderr := runStartCode(e, "12")
 			if code != 1 {
 				t.Fatalf("exit code = %d, want 1", code)
 			}
@@ -55,14 +52,15 @@ func TestStartReportsMissingGh(t *testing.T) {
 }
 
 func TestStartReportsEveryProblem(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeStart(t, "windows")
-	if err := os.Remove(filepath.Join(".git", "hooks", "post-commit")); err != nil {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
+	if err := os.Remove(filepath.Join(e.dir, ".git", "hooks", "post-commit")); err != nil {
 		t.Fatal(err)
 	}
-	ghAuth = ghSignedOut
-	code, stdout, stderr := runStartCode("12")
-	stderr = withoutRepo(t, stderr)
+	e.ghAuth = ghSignedOut
+	code, stdout, stderr := runStartCode(e, "12")
+	stderr = withoutRepo(t, e, stderr)
 	want := "bot-sessions start: gh is signed out; run: gh auth login\n" +
 		"bot-sessions start: roborev does not review <repo>; run: roborev init\n"
 	if code != 1 || stderr != want {
@@ -74,14 +72,16 @@ func TestStartReportsEveryProblem(t *testing.T) {
 }
 
 func TestRoborevStatusFollowsHooksPath(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	mustGit(t, dir, "config", "core.hooksPath", "custom-hooks")
 	writeRoborevHook(t, filepath.Join(dir, ".git", "hooks"))
 	if err := os.Mkdir(filepath.Join(dir, "custom-hooks"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(dir, "custom-hooks", "post-commit"), "#!/bin/sh\necho committed\n")
-	if _, p := roborevStatus(); p.isZero() {
+	if _, p := e.roborevStatus(); p.isZero() {
 		t.Error("roborevStatus accepted a post-commit hook without roborev")
 	}
 	writeRoborevHook(t, filepath.Join(dir, "custom-hooks"))
@@ -89,13 +89,14 @@ func TestRoborevStatusFollowsHooksPath(t *testing.T) {
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(sub)
-	if status, p := roborevStatus(); withoutRepo(t, status) != "reviews <repo>" || !p.isZero() {
-		t.Errorf("roborevStatus() = %q, %q, want it to find the hook in custom-hooks", status, p)
+	e.moveTo(sub)
+	if status, p := e.roborevStatus(); withoutRepo(t, e, status) != "reviews <repo>" || !p.isZero() {
+		t.Errorf("e.roborevStatus() = %q, %q, want it to find the hook in custom-hooks", status, p)
 	}
 }
 
 func TestVersionAtLeast(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		have, want []int
 		ok         bool
@@ -113,20 +114,21 @@ func TestVersionAtLeast(t *testing.T) {
 }
 
 // fakeVersionOutput is fakeVersions with one tool's version output replaced.
-func fakeVersionOutput(tool, out string) func(string) (vers.Info, error) {
-	return func(name string) (vers.Info, error) {
+func fakeVersionOutput(tool, out string) func(*env, string) (vers.Info, error) {
+	return func(e *env, name string) (vers.Info, error) {
 		if name == tool {
 			return vers.Parse(out), nil
 		}
-		return fakeVersions(name)
+		return fakeVersions(e, name)
 	}
 }
 
 func TestStartReportsOldTool(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeStart(t, "linux")
-	toolVersion = fakeVersionOutput("claude", "2.1.331 (Claude Code)\n")
-	code, stdout, stderr := runStartCode("12")
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "linux")
+	e.toolVersion = fakeVersionOutput("claude", "2.1.331 (Claude Code)\n")
+	code, stdout, stderr := runStartCode(e, "12")
 	want := "bot-sessions start: claude 2.1.331 is older than 2.1.332, the oldest version bot-sessions works with; update it with: claude update\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -137,10 +139,11 @@ func TestStartReportsOldTool(t *testing.T) {
 }
 
 func TestStartSkipsSignInCheckForOldGh(t *testing.T) {
-	newStartRepo(t)
-	fakeStart(t, "linux")
-	toolVersion, ghAuth = fakeVersionOutput("gh", "gh version 2.16.1 (2022-09-28)\n"), ghSignedOut
-	code, _, stderr := runStartCode("12")
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "linux")
+	e.toolVersion, e.ghAuth = fakeVersionOutput("gh", "gh version 2.16.1 (2022-09-28)\n"), ghSignedOut
+	code, _, stderr := runStartCode(e, "12")
 	want := "bot-sessions start: gh 2.16.1 is older than 2.17.0, the oldest version bot-sessions works with; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -148,26 +151,24 @@ func TestStartSkipsSignInCheckForOldGh(t *testing.T) {
 }
 
 func TestToolVersionUsesAdapters(t *testing.T) {
-	oldGit, oldGh, oldRoborev, oldClaude := git.Command, gh.Command, roborev.Command, claude.Command
-	t.Cleanup(func() {
-		git.Command, gh.Command, roborev.Command, claude.Command = oldGit, oldGh, oldRoborev, oldClaude
-	})
+	t.Parallel()
 	adapter := func(label string) func(context.Context, string, ...string) *exec.Cmd {
 		return func(context.Context, string, ...string) *exec.Cmd {
 			return helperCommand("stdout", label, "1.2.3")
 		}
 	}
-	git.Command, gh.Command, roborev.Command = adapter("adapter-git"), adapter("adapter-gh"), adapter("adapter-roborev")
-	claude.Command = func(context.Context, ...string) *exec.Cmd {
+	e := testEnv(t, t.TempDir())
+	e.git.Command, e.gh.Command, e.roborev.Command = adapter("adapter-git"), adapter("adapter-gh"), adapter("adapter-roborev")
+	e.claude.Command = func(context.Context, ...string) *exec.Cmd {
 		return helperCommand("stdout", "adapter-claude", "1.2.3")
 	}
 	for _, name := range []string{"git", "gh", "roborev", "claude"} {
-		info, err := toolVersion(name)
+		info, err := e.toolVersion(e, name)
 		if want := "adapter-" + name + " 1.2.3"; err != nil || info.Line != want || info.Number != "1.2.3" {
 			t.Errorf("toolVersion(%s) = %+v, %v, want %q", name, info, err, want)
 		}
 	}
-	if _, err := toolVersion("wt"); err == nil {
+	if _, err := e.toolVersion(e, "wt"); err == nil {
 		t.Error("toolVersion(wt) succeeded, want an error because wt has no version command")
 	}
 }

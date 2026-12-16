@@ -10,12 +10,10 @@ import (
 
 // setRangeIssues makes rangeIssues list the issues among issues from first
 // to last, and returns the lookups it received.
-func setRangeIssues(t *testing.T, issues ...int) *[][2]int {
+func setRangeIssues(t *testing.T, e *env, issues ...int) *[][2]int {
 	t.Helper()
-	old := rangeIssues
-	t.Cleanup(func() { rangeIssues = old })
 	var lookups [][2]int
-	rangeIssues = func(first, last int) ([]int, error) {
+	e.rangeIssues = func(_ *env, first, last int) ([]int, error) {
 		lookups = append(lookups, [2]int{first, last})
 		var inside []int
 		for _, n := range issues {
@@ -30,15 +28,15 @@ func setRangeIssues(t *testing.T, issues ...int) *[][2]int {
 
 // setRangeAnswer makes stdin a terminal that answers answer, or with an empty
 // answer not a terminal.
-func setRangeAnswer(t *testing.T, answer string) {
+func setRangeAnswer(t *testing.T, e *env, answer string) {
 	t.Helper()
-	oldTerm, oldStdin := stdinIsTerminal, stdin
-	t.Cleanup(func() { stdinIsTerminal, stdin = oldTerm, oldStdin })
-	stdinIsTerminal = func() bool { return answer != "" }
-	stdin = strings.NewReader(answer + "\n")
+	e.stdinIsTerminal = func() bool { return answer != "" }
+	e.stdin = strings.NewReader(answer + "\n")
 }
 
 func TestExpandRanges(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	eleven := []int{20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}
 	words := func(numbers []int) []string {
 		var w []string
@@ -79,10 +77,10 @@ func TestExpandRanges(t *testing.T) {
 			want: words(eleven[:10]), ok: true, wantLookups: [][2]int{{20, 29}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			lookups := setRangeIssues(t, tc.issues...)
-			setRangeAnswer(t, tc.answer)
+			lookups := setRangeIssues(t, e, tc.issues...)
+			setRangeAnswer(t, e, tc.answer)
 			var stdout, stderr bytes.Buffer
-			got, code, ok := expandRanges("start", startUsage, "issue", tc.args, rangeIssues, &stdout, &stderr)
+			got, code, ok := e.expandRanges("start", startUsage, "issue", tc.args, e.rangeIssues, &stdout, &stderr)
 			if !slices.Equal(got, tc.want) || code != tc.code || ok != tc.ok {
 				t.Errorf("expandRanges(%q) = %q, %d, %v; want %q, %d, %v", tc.args, got, code, ok, tc.want, tc.code, tc.ok)
 			}

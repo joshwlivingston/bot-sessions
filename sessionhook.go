@@ -9,12 +9,10 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
-func newSessionHookCmd() *cobra.Command {
+func newSessionHookCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:    "session-hook",
 		Short:  "record whether a session is ready for the next step",
@@ -22,7 +20,7 @@ func newSessionHookCmd() *cobra.Command {
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: runE(func(_ []string, _, stderr io.Writer) int {
-			return runSessionHook(stderr)
+			return e.runSessionHook(stderr)
 		}),
 	}
 }
@@ -31,30 +29,30 @@ func newSessionHookCmd() *cobra.Command {
 // ends with the step's work done, and unready when the maintainer sends a
 // message. Any failure leaves the record as it is and exits 0, so a broken
 // hook never traps a session.
-func runSessionHook(stderr io.Writer) int {
+func (e *env) runSessionHook(stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
 		return 0
 	}
-	ev, err := claude.ReadTurnEvent(stdin)
+	ev, err := claude.ReadTurnEvent(e.stdin)
 	if err != nil {
 		return fail(fmt.Errorf("reading the hook input: %v", err))
 	}
 	var change func(*sessionRecord)
 	switch {
 	case ev.Prompt():
-		at := now()
+		at := e.now()
 		change = func(r *sessionRecord) { r.Ready, r.Prompted = false, at }
 	case ev.Stop():
-		records, err := loadSessions()
+		records, err := e.loadSessions()
 		if err != nil {
 			return fail(err)
 		}
-		i := recordIndex(records, ev.Cwd)
+		i := e.recordIndex(records, ev.Cwd)
 		if i < 0 {
 			return 0
 		}
-		ready := turnEndsDone(ev.LastMessage) && stepDone(records[i], stderr)
+		ready := turnEndsDone(ev.LastMessage) && e.stepDone(records[i], stderr)
 		change = func(r *sessionRecord) {
 			r.Ready = ready
 			// The turn's last message has reached the maintainer, and
@@ -66,15 +64,17 @@ func runSessionHook(stderr io.Writer) int {
 	default:
 		return fail(fmt.Errorf("hook event %q is neither Stop nor UserPromptSubmit", ev.Event))
 	}
-	if _, err := updateRecord(ev.Cwd, change); err != nil {
+	if _, err := e.updateRecord(ev.Cwd, change); err != nil {
 		return fail(err)
 	}
 	return 0
 }
 
-// mergedPR reports whether a merged pull request has the branch as its
-// head. Tests replace it.
-var mergedPR = gh.MergedPR
+// defaultMergedPR reports whether a merged pull request has the branch as
+// its head.
+func defaultMergedPR(e *env, dir, branch string) (bool, error) {
+	return e.gh.MergedPR(dir, branch)
+}
 
 // turnEndsDone reports whether the turn's last message hands the session
 // back without a question. A missing message counts as unknown, so the
@@ -87,7 +87,7 @@ func turnEndsDone(last string) bool {
 
 // stepDone reports whether rec's session finished its step's work. A
 // failure counts as unfinished.
-func stepDone(rec sessionRecord, stderr io.Writer) bool {
+func (e *env) stepDone(rec sessionRecord, stderr io.Writer) bool {
 	dir := rec.Worktree
 	warn := func(err error) bool {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
@@ -97,7 +97,7 @@ func stepDone(rec sessionRecord, stderr io.Writer) bool {
 	case "draft":
 		return rec.Filed
 	case "plan":
-		worktrees, err := git.WorktreePaths(dir)
+		worktrees, err := e.git.WorktreePaths(dir)
 		if err != nil {
 			return warn(err)
 		}
@@ -116,17 +116,17 @@ func stepDone(rec sessionRecord, stderr io.Writer) bool {
 		}
 		return false
 	case "build", "review":
-		branch, err := git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
-		if err != nil || branch == defaultBranch(dir) {
+		branch, err := e.git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
+		if err != nil || branch == e.defaultBranch(dir) {
 			return false
 		}
 		// The review-gate hook can keep the turn going, so its checks
 		// come first.
-		jobs, err := listReviews(dir)
+		jobs, err := e.listReviews(e, dir)
 		if err != nil {
 			return warn(fmt.Errorf("roborev list: %v", err))
 		}
-		skipped, err := skippedJobs(dir)
+		skipped, err := e.skippedJobs(dir)
 		if err != nil {
 			return warn(fmt.Errorf("reading the skipped jobs: %v", err))
 		}
@@ -136,14 +136,14 @@ func stepDone(rec sessionRecord, stderr io.Writer) bool {
 		if rec.Mode == "build" {
 			return true
 		}
-		reason, err := branchGate(dir, jobs, skipped)
+		reason, err := e.branchGate(dir, jobs, skipped)
 		if err != nil {
 			return warn(err)
 		}
 		if reason != "" {
 			return false
 		}
-		merged, err := mergedPR(dir, branch)
+		merged, err := e.mergedPR(e, dir, branch)
 		if err != nil {
 			return warn(fmt.Errorf("gh pr list: %v", err))
 		}

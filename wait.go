@@ -18,7 +18,7 @@ import (
 
 const waitSynopsis = "bot-sessions wait [--all] [--timeout DURATION] [N|draft-K]..."
 
-func newWaitCmd() *cobra.Command {
+func newWaitCmd(e *env) *cobra.Command {
 	var opts waitOptions
 	const summary = "wait until a session is ready for the next step"
 	cmd := &cobra.Command{
@@ -40,7 +40,7 @@ A session stays ready until it gets another message. wait sends no notifications
 wait exits 0 when the sessions are ready. It exits 1 on a usage error, a named session that isn't running, a timeout, Ctrl+C, or a session that ended before it became ready.`,
 		Annotations: map[string]string{usageExitAnnotation: "1"},
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return runWait(opts, args, stdout, stderr)
+			return e.runWait(opts, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVarP(&opts.all, "all", "a", false, "wait until every named session is ready")
@@ -57,8 +57,8 @@ type waitOptions struct {
 // usage errors, in place of 2.
 const usageExitAnnotation = "usageExit"
 
-// waitInterval is how often wait reads the records. Tests shorten it.
-var waitInterval = time.Second
+// waitInterval is how often wait reads the records.
+const waitInterval = time.Second
 
 var draftLabel = regexp.MustCompile(`^draft-[1-9][0-9]*$`)
 
@@ -68,7 +68,7 @@ type waited struct {
 	printed               bool
 }
 
-func runWait(opts waitOptions, args []string, stdout, stderr io.Writer) int {
+func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer) int {
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "bot-sessions wait: "+format+"\n", a...)
 		return 1
@@ -78,7 +78,7 @@ func runWait(opts waitOptions, args []string, stdout, stderr io.Writer) int {
 	}
 	// wait's exit code 0 means a session is ready, so a declined range
 	// exits 1 too.
-	args, _, ok := expandRanges("wait", "usage: "+waitSynopsis, "recorded session", args, recordedRangeIssues, stdout, stderr)
+	args, _, ok := e.expandRanges("wait", "usage: "+waitSynopsis, "recorded session", args, (*env).recordedRangeIssues, stdout, stderr)
 	if !ok {
 		return 1
 	}
@@ -87,13 +87,13 @@ func runWait(opts waitOptions, args []string, stdout, stderr io.Writer) int {
 			return fail("%q is neither an issue number nor a draft label such as draft-1\nusage: %s", a, waitSynopsis)
 		}
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		return fail("%v", err)
 	}
 	var sessions []*waited
 	add := func(r sessionRecord) {
-		if !slices.ContainsFunc(sessions, func(s *waited) bool { return samePath(s.worktree, r.Worktree) }) {
+		if !slices.ContainsFunc(sessions, func(s *waited) bool { return e.samePath(s.worktree, r.Worktree) }) {
 			sessions = append(sessions, &waited{worktree: r.Worktree, label: r.label(), mode: r.Mode})
 		}
 	}
@@ -108,7 +108,7 @@ func runWait(opts waitOptions, args []string, stdout, stderr io.Writer) int {
 		if i < 0 {
 			return fail("%s has no recorded session", label)
 		}
-		if !records[i].Ready && !sessionRunning(records[i]) {
+		if !records[i].Ready && !e.sessionRunning(records[i]) {
 			return fail("%s has no running session", label)
 		}
 		add(records[i])
@@ -131,16 +131,16 @@ func runWait(opts waitOptions, args []string, stdout, stderr io.Writer) int {
 		ctx, cancel = context.WithTimeout(ctx, opts.timeout)
 		defer cancel()
 	}
-	tick := time.NewTicker(waitInterval)
+	tick := time.NewTicker(e.waitInterval)
 	defer tick.Stop()
 	for {
-		records, err := loadSessions()
+		records, err := e.loadSessions()
 		if err != nil {
 			return fail("%v", err)
 		}
 		printed, done, ended := 0, 0, 0
 		for _, s := range sessions {
-			i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, s.worktree) })
+			i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, s.worktree) })
 			// A worktree's next session, such as a build session after
 			// its plan session, replaces the record.
 			if i >= 0 {
@@ -154,7 +154,7 @@ func runWait(opts waitOptions, args []string, stdout, stderr io.Writer) int {
 				s.printed = true
 				printed++
 				done++
-			case i < 0 || !sessionRunning(records[i]):
+			case i < 0 || !e.sessionRunning(records[i]):
 				if opts.all {
 					return fail("%s %s session ended before it became ready", s.label, s.mode)
 				}

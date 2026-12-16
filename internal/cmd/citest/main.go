@@ -25,20 +25,22 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/changes"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(run(".", os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// run runs the command in the repository at dir.
+func run(dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	usage := "usage: citest pick | citest changes <sha>"
 	var err error
 	switch {
 	case len(args) == 1 && args[0] == "pick":
-		err = pick(results(stdin), stdout)
+		err = pick(dir, results(stdin), stdout)
 	case len(args) == 2 && args[0] == "changes":
-		err = printChanges(args[1], results(stdin), stdout)
+		err = printChanges(dir, args[1], results(stdin), stdout)
 	default:
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -74,8 +76,8 @@ func results(runs io.Reader) map[string]string {
 	return result
 }
 
-func pick(result map[string]string, stdout io.Writer) error {
-	out, err := git("rev-parse", "HEAD")
+func pick(dir string, result map[string]string, stdout io.Writer) error {
+	out, err := gitOutput(dir, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
@@ -85,8 +87,8 @@ func pick(result map[string]string, stdout io.Writer) error {
 	return nil
 }
 
-func printChanges(sha string, result map[string]string, stdout io.Writer) error {
-	text, err := changes.Since("", sha, result)
+func printChanges(dir, sha string, result map[string]string, stdout io.Writer) error {
+	text, err := changes.Since(git.Git{}, dir, sha, result)
 	if err != nil {
 		return err
 	}
@@ -94,8 +96,9 @@ func printChanges(sha string, result map[string]string, stdout io.Writer) error 
 	return err
 }
 
-func git(args ...string) (string, error) {
+func gitOutput(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

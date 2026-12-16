@@ -17,8 +17,10 @@ import (
 )
 
 func TestRunWithoutArgsPrintsUsage(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
-	if code := run(nil, &stdout, &stderr); code != 0 {
+	if code := e.run(nil, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	assertGolden(t, "usage", stdout.String())
@@ -28,9 +30,11 @@ func TestRunWithoutArgsPrintsUsage(t *testing.T) {
 }
 
 func TestRunHelp(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	for _, flag := range []string{"-h", "--help"} {
 		var stdout, stderr bytes.Buffer
-		if code := run([]string{flag}, &stdout, &stderr); code != 0 {
+		if code := e.run([]string{flag}, &stdout, &stderr); code != 0 {
 			t.Fatalf("%s: exit code = %d, want 0", flag, code)
 		}
 		assertGolden(t, "usage", stdout.String())
@@ -41,12 +45,14 @@ func TestRunHelp(t *testing.T) {
 }
 
 func TestUsageLeavesOutHiddenCommands(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"-h"}, &stdout, &stderr); code != 0 {
+	if code := e.run([]string{"-h"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	var hidden int
-	for _, c := range newRootCmd(io.Discard, io.Discard).Commands() {
+	for _, c := range newRootCmd(&env{}, io.Discard, io.Discard).Commands() {
 		listed := strings.Contains(stdout.String(), "\n  "+c.Name()+" ")
 		if c.Hidden {
 			hidden++
@@ -61,14 +67,16 @@ func TestUsageLeavesOutHiddenCommands(t *testing.T) {
 }
 
 func TestFlagBeforeCommand(t *testing.T) {
-	calls := fakeGh(t, nil, nil)
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	calls := fakeGh(t, e, nil, nil)
 	for _, args := range [][]string{
 		{"--title", "T", "--body-file", "b.md", "issue"},
 		{"--title=T", "--body-file=b.md", "issue"},
 		{"-h", "issue"},
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := run(args, &stdout, &stderr); code != 2 {
+		if code := e.run(args, &stdout, &stderr); code != 2 {
 			t.Errorf("%v: exit code = %d, want 2", args, code)
 		}
 		want := "bot-sessions: " + args[0] + " comes before the command; name the command first\n"
@@ -82,8 +90,10 @@ func TestFlagBeforeCommand(t *testing.T) {
 }
 
 func TestCompletion(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"completion", "powershell"}, &stdout, &stderr); code != 0 {
+	if code := e.run([]string{"completion", "powershell"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "Register-ArgumentCompleter") {
@@ -92,10 +102,11 @@ func TestCompletion(t *testing.T) {
 }
 
 func TestCompleteWritesNothingToStderr(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	for _, cmd := range []string{"__complete", "__completeNoDesc"} {
 		t.Run(cmd, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			if code := run([]string{cmd, "st"}, &stdout, &stderr); code != 0 {
+			if code := e.run([]string{cmd, "st"}, &stdout, &stderr); code != 0 {
 				t.Fatalf("exit code = %d", code)
 			}
 			if stderr.Len() != 0 {
@@ -115,6 +126,7 @@ func TestCompleteWritesNothingToStderr(t *testing.T) {
 }
 
 func TestCompleteFlagErrorWritesNothingToStderr(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	for _, cmd := range []string{"__complete", "__completeNoDesc"} {
 		t.Run(cmd, func(t *testing.T) {
 			f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
@@ -126,7 +138,7 @@ func TestCompleteFlagErrorWritesNothingToStderr(t *testing.T) {
 			os.Stderr = f
 			t.Cleanup(func() { os.Stderr = saved })
 			var stdout, stderr bytes.Buffer
-			if code := run([]string{cmd, "start", "-version", ""}, &stdout, &stderr); code != 0 {
+			if code := e.run([]string{cmd, "start", "-version", ""}, &stdout, &stderr); code != 0 {
 				t.Fatalf("exit code = %d", code)
 			}
 			os.Stderr = saved
@@ -148,8 +160,10 @@ func TestCompleteFlagErrorWritesNothingToStderr(t *testing.T) {
 }
 
 func TestRunUnknownCommand(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"x"}, &stdout, &stderr); code != 2 {
+	if code := e.run([]string{"x"}, &stdout, &stderr); code != 2 {
 		t.Fatalf("exit code = %d, want 2", code)
 	}
 	assertGolden(t, "unknown-command", stderr.String())
@@ -159,6 +173,7 @@ func TestRunUnknownCommand(t *testing.T) {
 }
 
 func TestVersionFrom(t *testing.T) {
+	t.Parallel()
 	withVersion := func(v string) *debug.BuildInfo {
 		return &debug.BuildInfo{Main: debug.Module{Version: v}}
 	}
@@ -183,11 +198,11 @@ func TestVersionFrom(t *testing.T) {
 }
 
 func TestRunVersion(t *testing.T) {
-	old := version
-	version = "v1.2.3"
-	t.Cleanup(func() { version = old })
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.version = "v1.2.3"
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"--version"}, &stdout, &stderr); code != 0 {
+	if code := e.run([]string{"--version"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	if got := stdout.String(); got != "v1.2.3\n" {
@@ -197,14 +212,14 @@ func TestRunVersion(t *testing.T) {
 		t.Errorf("stderr = %q, want empty", stderr.String())
 	}
 	stdout.Reset()
-	if code := run([]string{"-v"}, &stdout, &stderr); code != 0 {
+	if code := e.run([]string{"-v"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("-v: exit code = %d, want 0", code)
 	}
 	if got := stdout.String(); got != "v1.2.3\n" {
 		t.Errorf("-v: stdout = %q, want %q", got, "v1.2.3\n")
 	}
 	stdout.Reset()
-	if code := run([]string{"-version"}, &stdout, &stderr); code != 2 {
+	if code := e.run([]string{"-version"}, &stdout, &stderr); code != 2 {
 		t.Errorf("-version: exit code = %d, want 2", code)
 	}
 	if !strings.Contains(stderr.String(), "-version") {
@@ -216,13 +231,15 @@ func TestRunVersion(t *testing.T) {
 }
 
 func TestFlagBeforeSubcommand(t *testing.T) {
-	calls := fakeGh(t, nil, nil)
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	calls := fakeGh(t, e, nil, nil)
 	for _, args := range [][]string{
 		{"issue", "--title", "T", "create", "--body-file", "b.md"},
 		{"issue", "--title=T", "create", "--body-file", "b.md"},
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := run(args, &stdout, &stderr); code != 2 {
+		if code := e.run(args, &stdout, &stderr); code != 2 {
 			t.Errorf("%v: exit code = %d, want 2", args, code)
 		}
 		want := "bot-sessions issue: " + args[1] + " comes before the subcommand; name the subcommand first\n"
@@ -249,18 +266,17 @@ func (r failingReader) Read([]byte) (int, error) {
 }
 
 func TestCommandHelp(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	// Starting any program fails, and nothing may change in the folder.
 	t.Setenv("PATH", t.TempDir())
 	dir := t.TempDir()
-	t.Chdir(dir)
-	old := stdin
-	t.Cleanup(func() { stdin = old })
-	stdin = failingReader{t}
-	for _, c := range allCommands(newRootCmd(io.Discard, io.Discard)) {
+	e.moveTo(dir)
+	e.stdin = failingReader{t}
+	for _, c := range allCommands(newRootCmd(&env{}, io.Discard, io.Discard)) {
 		name := commandArgs(c)
 		for _, flag := range []string{"-h", "--help"} {
 			var stdout, stderr bytes.Buffer
-			if code := run(append(name, flag), &stdout, &stderr); code != 0 {
+			if code := e.run(append(name, flag), &stdout, &stderr); code != 0 {
 				t.Errorf("%v %s: exit code = %d, want 0", name, flag, code)
 			}
 			assertGolden(t, "help-"+strings.Join(name, "-"), stdout.String())
@@ -278,36 +294,49 @@ func TestCommandHelp(t *testing.T) {
 	}
 }
 
-// runFrom runs bot-sessions from the folder dir and checks that run leaves the
-// working directory as it was.
-func runFrom(t *testing.T, dir string, args ...string) (int, string, string) {
+// runFrom runs bot-sessions from the folder dir and checks that run leaves e
+// in dir.
+func runFrom(t *testing.T, e *env, dir string, args ...string) (int, string, string) {
 	t.Helper()
-	t.Chdir(dir)
+	e.moveTo(dir)
 	var stdout, stderr bytes.Buffer
-	code := run(args, &stdout, &stderr)
-	if wd, err := os.Getwd(); err != nil || !samePath(wd, dir) {
-		t.Errorf("working directory after run = %q, %v, want %q", wd, err, dir)
+	code := e.run(args, &stdout, &stderr)
+	if !e.samePath(e.dir, dir) {
+		t.Errorf("e.dir after run = %q, want %q", e.dir, dir)
 	}
 	return code, stdout.String(), stderr.String()
 }
 
 func TestDashCStatus(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	fixture, err := os.ReadFile(filepath.Join(testdataDir, "status-states.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	setPages(t, fixture, fixture, fixture, fixture)
-	control := runStatusOK(t)
-	other := t.TempDir()
 	parent, name := filepath.Dir(dir), filepath.Base(dir)
-	for _, args := range [][]string{
+	cases := [][]string{
 		{"-C", dir, "status"},
 		{"-C", parent, "-C", name, "status"},
 		// A root-relative path, which Windows resolves against the current drive.
 		{"-C", strings.TrimPrefix(dir, filepath.VolumeName(dir)), "status"},
-	} {
-		code, stdout, stderr := runFrom(t, other, args...)
+	}
+	if vol := filepath.VolumeName(dir); vol != "" {
+		// A drive-relative path, which starts at the folder that the -C
+		// before it names.
+		cases = append(cases, []string{"-C", parent, "-C", vol + name, "status"})
+	}
+	// The control and each case read one page.
+	pages := make([][]byte, len(cases)+1)
+	for i := range pages {
+		pages[i] = fixture
+	}
+	setPages(t, e, pages...)
+	control := runStatusOK(t, e)
+	other := t.TempDir()
+	for _, args := range cases {
+		code, stdout, stderr := runFrom(t, e, other, args...)
 		if code != 0 || stdout != control {
 			t.Errorf("%q: exit code = %d, stdout =\n%s\nstderr = %q, want the output from inside the repository:\n%s", args, code, stdout, stderr, control)
 		}
@@ -315,17 +344,20 @@ func TestDashCStatus(t *testing.T) {
 }
 
 func TestDashCPlan(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
-	argvs := fakeStart(t, "windows")
-	code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "plan", "12", "14")
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "plan", "12", "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	t.Chdir(dir)
-	assertGolden(t, "plan-wt", formatArgvs(t, *argvs))
+	e.moveTo(dir)
+	assertGolden(t, "plan-wt", formatArgvs(t, e, *argvs))
 }
 
 func TestDashCApproveThenContinue(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		edit    bool
@@ -338,11 +370,11 @@ func TestDashCApproveThenContinue(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir, pids, argvs := continuePlans(t, []int{14}, nil)
+			e, dir, pids, argvs := continuePlans(t, []int{14}, nil)
 			draft := filepath.Join(dir, "plans", "14.draft.md")
 			writeFile(t, draft, "# Plan\n")
 			other := t.TempDir()
-			code, stdout, stderr := runFrom(t, other, "-C", dir, "approve", "14")
+			code, stdout, stderr := runFrom(t, e, other, "-C", dir, "approve", "14")
 			if code != 0 {
 				t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 			}
@@ -352,7 +384,7 @@ func TestDashCApproveThenContinue(t *testing.T) {
 			if tt.edit {
 				writeFile(t, draft, "# Plan, revised\n")
 			}
-			code, stdout, stderr = runFrom(t, other, "-C", dir, "continue", "14")
+			code, stdout, stderr = runFrom(t, e, other, "-C", dir, "continue", "14")
 			if code != 0 {
 				t.Fatalf("continue: exit code = %d, stderr:\n%s", code, stderr)
 			}
@@ -373,6 +405,7 @@ func TestDashCApproveThenContinue(t *testing.T) {
 }
 
 func TestContinueApproveAgainHint(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		dash bool
@@ -384,8 +417,9 @@ func TestContinueApproveAgainHint(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newStartRepo(t)
-			argvs := fakeStart(t, "windows")
-			if code, _, stderr := runPlanCode("14"); code != 0 {
+			e := testEnv(t, dir)
+			argvs := fakeStart(t, e, "windows")
+			if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 				t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 			}
 			*argvs = nil
@@ -395,7 +429,7 @@ func TestContinueApproveAgainHint(t *testing.T) {
 			if tt.dash {
 				from, args = t.TempDir(), append([]string{"-C", dir}, args...)
 			}
-			code, stdout, stderr := runFrom(t, from, args...)
+			code, stdout, stderr := runFrom(t, e, from, args...)
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
@@ -410,7 +444,8 @@ func TestContinueApproveAgainHint(t *testing.T) {
 }
 
 func TestSelfCommand(t *testing.T) {
-	t.Cleanup(func() { callerDirs = nil })
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct {
 		dirs []string
 		want string
@@ -422,20 +457,21 @@ func TestSelfCommand(t *testing.T) {
 		{[]string{`C:\My projects\`}, `bot-sessions -C "C:\My projects\\" continue 14`},
 		{[]string{"../app"}, "bot-sessions -C ../app continue 14"},
 	} {
-		callerDirs = tc.dirs
-		if got := selfCommand("continue", "14"); got != tc.want {
+		e.callerDirs = tc.dirs
+		if got := e.selfCommand("continue", "14"); got != tc.want {
 			t.Errorf("%q: selfCommand = %q, want %q", tc.dirs, got, tc.want)
 		}
 	}
 }
 
 func TestDashCApproveFromFolderWithSpace(t *testing.T) {
-	dir, _, _ := continuePlans(t, []int{14}, nil)
+	t.Parallel()
+	e, dir, _, _ := continuePlans(t, []int{14}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	if err := os.Mkdir(filepath.Join(dir, "sub dir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr := runFrom(t, t.TempDir(), "-C", dir, "-C", "sub dir", "approve", "14")
+	code, stdout, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "-C", "sub dir", "approve", "14")
 	want := "approved #14; next: bot-sessions -C " + shellQuote(dir) + ` -C "sub dir" continue 14` + "\n"
 	if code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
@@ -443,11 +479,13 @@ func TestDashCApproveFromFolderWithSpace(t *testing.T) {
 }
 
 func TestDashCContinueSkipsPlanSessionElsewhere(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
-	fakeStart(t, "windows")
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
 	elsewhere := t.TempDir()
-	addRecord(t, sessionRecord{Issue: 12, Mode: "plan", Worktree: elsewhere})
-	code, stdout, stderr := runFrom(t, t.TempDir(), "-C", dir, "continue", "--all")
+	addRecord(t, e, sessionRecord{Issue: 12, Mode: "plan", Worktree: elsewhere})
+	code, stdout, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "continue", "--all")
 	want := "; end it, then run bot-sessions -C " + shellQuote(dir) + " start 12\n"
 	if code != 0 || !strings.Contains(stdout, want) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
@@ -455,9 +493,10 @@ func TestDashCContinueSkipsPlanSessionElsewhere(t *testing.T) {
 }
 
 func TestDashCBuild(t *testing.T) {
-	dir, _, argvs := continuePlans(t, []int{14}, nil)
+	t.Parallel()
+	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
-	if code, _, stderr := runFrom(t, t.TempDir(), "-C", dir, "build", "14"); code != 0 {
+	if code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "build", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := prompts(*argvs), "build 14"; got != want {
@@ -469,22 +508,25 @@ func TestDashCBuild(t *testing.T) {
 }
 
 func TestDashCIssueDraftReadsFileFromDir(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
-	argvs := fakeStart(t, "windows")
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
 	writeFile(t, filepath.Join(dir, "finding.md"), "The README skips install.\nIt needs a section.\n")
 	other := t.TempDir()
 	writeFile(t, filepath.Join(other, "finding.md"), "The wrong finding.\n")
-	code, _, stderr := runFrom(t, other, "-C", dir, "draft", "--file", "finding.md")
+	code, _, stderr := runFrom(t, e, other, "-C", dir, "draft", "--file", "finding.md")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	t.Chdir(dir)
-	assertGolden(t, "issue-draft-wt", strings.ReplaceAll(formatArgvs(t, *argvs), `\`, "/"))
+	e.moveTo(dir)
+	assertGolden(t, "issue-draft-wt", strings.ReplaceAll(formatArgvs(t, e, *argvs), `\`, "/"))
 	assertGolden(t, "issue-draft-prompt", readFile(t, draftPromptFile(dir, 1)))
 }
 
 func TestDashCErrors(t *testing.T) {
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	other := t.TempDir()
 	missing := filepath.Join(other, "missing")
 	file := filepath.Join(other, "file.txt")
@@ -499,7 +541,7 @@ func TestDashCErrors(t *testing.T) {
 		{[]string{"status", "-C", dir}, "bot-sessions status: -C comes before the command\n"},
 		{[]string{"-C" + dir, "status"}, "bot-sessions: -C" + dir + " comes before the command"},
 	} {
-		code, stdout, stderr := runFrom(t, other, tc.args...)
+		code, stdout, stderr := runFrom(t, e, other, tc.args...)
 		if code != 2 || stdout != "" || !strings.HasPrefix(stderr, tc.want) {
 			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q, want 2 and %q", tc.args, code, stdout, stderr, tc.want)
 		}
@@ -512,14 +554,14 @@ func TestDashCErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("PATH", bin)
-		code, _, stderr := runFrom(t, other, "-C", dir, "status")
+		code, _, stderr := runFrom(t, e, other, "-C", dir, "status")
 		if want := "bot-sessions: -C " + dir + ": git rev-parse: fatal: unsafe repository\n"; code != 2 || stderr != want {
 			t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, want)
 		}
 	})
 	t.Run("git missing", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
-		code, _, stderr := runFrom(t, other, "-C", dir, "status")
+		code, _, stderr := runFrom(t, e, other, "-C", dir, "status")
 		if want := "bot-sessions: -C " + dir + ": exec: "; code != 2 || !strings.HasPrefix(stderr, want) || !strings.Contains(stderr, "git") {
 			t.Errorf("exit code = %d, stderr = %q, want 2 and %q naming git", code, stderr, want)
 		}
@@ -527,12 +569,14 @@ func TestDashCErrors(t *testing.T) {
 }
 
 func TestHelpAfterFlag(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	for name, args := range map[string][]string{
 		"status":       {"status", "--md", "-h"},
 		"issue-create": {"issue", "create", "--title", "x", "-h"},
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := run(args, &stdout, &stderr); code != 0 {
+		if code := e.run(args, &stdout, &stderr); code != 0 {
 			t.Fatalf("%v: exit code = %d, want 0", args, code)
 		}
 		assertGolden(t, "help-"+name, stdout.String())
@@ -543,9 +587,11 @@ func TestHelpAfterFlag(t *testing.T) {
 }
 
 func TestUnknownFlagPrintsUsageToStderr(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	for _, name := range []string{"status", "issue create"} {
 		var stdout, stderr bytes.Buffer
-		if code := run(append(strings.Fields(name), "--x"), &stdout, &stderr); code != 2 {
+		if code := e.run(append(strings.Fields(name), "--x"), &stdout, &stderr); code != 2 {
 			t.Fatalf("%s: exit code = %d, want 2", name, code)
 		}
 		assertGolden(t, strings.ReplaceAll(name, " ", "-")+"-unknown-flag", stderr.String())
@@ -556,8 +602,10 @@ func TestUnknownFlagPrintsUsageToStderr(t *testing.T) {
 }
 
 func TestMissingFlagValuePrintsUsageToStderr(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"start", "--mode"}, &stdout, &stderr); code != 2 {
+	if code := e.run([]string{"start", "--mode"}, &stdout, &stderr); code != 2 {
 		t.Fatalf("exit code = %d, want 2", code)
 	}
 	want := "bot-sessions start: flag needs an argument: --mode\n"
@@ -570,6 +618,8 @@ func TestMissingFlagValuePrintsUsageToStderr(t *testing.T) {
 }
 
 func TestSingleDashLongFlag(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	tests := []struct {
 		args []string
 		want string
@@ -587,7 +637,7 @@ func TestSingleDashLongFlag(t *testing.T) {
 	}
 	for _, tt := range tests {
 		var stdout, stderr bytes.Buffer
-		if code := run(tt.args, &stdout, &stderr); code != 2 {
+		if code := e.run(tt.args, &stdout, &stderr); code != 2 {
 			t.Errorf("%v: exit code = %d, want 2", tt.args, code)
 		}
 		if got := stderr.String(); !strings.HasPrefix(got, tt.want) {
@@ -610,7 +660,8 @@ var sampleValues = map[string]string{
 }
 
 func TestLongFlagForms(t *testing.T) {
-	for _, c := range allCommands(newRootCmd(io.Discard, io.Discard)) {
+	t.Parallel()
+	for _, c := range allCommands(newRootCmd(&env{}, io.Discard, io.Discard)) {
 		name := strings.Join(commandArgs(c), " ")
 		c.Flags().VisitAll(func(f *pflag.Flag) {
 			if f.Name == "help" {
@@ -638,7 +689,7 @@ func TestLongFlagForms(t *testing.T) {
 // "issue create". A new tree for each parse keeps values from carrying over.
 func parseFresh(t *testing.T, name string, args ...string) *pflag.FlagSet {
 	t.Helper()
-	cmd, _, err := newRootCmd(io.Discard, io.Discard).Find(strings.Fields(name))
+	cmd, _, err := newRootCmd(&env{}, io.Discard, io.Discard).Find(strings.Fields(name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -649,8 +700,9 @@ func parseFresh(t *testing.T, name string, args ...string) *pflag.FlagSet {
 }
 
 func TestShortFlagForms(t *testing.T) {
+	t.Parallel()
 	shorthands := map[string]string{}
-	for _, c := range allCommands(newRootCmd(io.Discard, io.Discard)) {
+	for _, c := range allCommands(newRootCmd(&env{}, io.Discard, io.Discard)) {
 		name := strings.Join(commandArgs(c), " ")
 		c.Flags().VisitAll(func(f *pflag.Flag) {
 			if f.Shorthand == "" || f.Name == "help" {
@@ -715,7 +767,7 @@ func TestShortFlagForms(t *testing.T) {
 			}
 		}
 	}
-	if f := newRootCmd(io.Discard, io.Discard).Flags().Lookup("version"); f.Shorthand != "v" {
+	if f := newRootCmd(&env{}, io.Discard, io.Discard).Flags().Lookup("version"); f.Shorthand != "v" {
 		t.Errorf("--version shorthand = %q, want v", f.Shorthand)
 	}
 }

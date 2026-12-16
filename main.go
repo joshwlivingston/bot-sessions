@@ -2,17 +2,28 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/keys"
+	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/singledash"
+	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 	"github.com/spf13/cobra"
 )
 
@@ -33,17 +44,262 @@ func versionFrom(set string, info *debug.BuildInfo, ok bool) string {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	e, err := newEnv()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bot-sessions: %v\n", err)
+		os.Exit(1)
+	}
+	os.Exit(e.run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// env is what one run reads from its process: the folder it runs in, its
+// standard input and its arguments. Tests build their own env, so that tests
+// in one process run in parallel without changing the process's folder.
+type env struct {
+	// dir is the folder that the commands run in, after the -C options. It
+	// is absolute.
+	dir string
+	// callerDir is the folder bot-sessions started in, before any -C option.
+	callerDir string
+	// callerDirs holds the -C values as typed, so that a printed command
+	// runs from the same folder as the command that printed it.
+	callerDirs []string
+	// runArgs holds this run's arguments after the -C options, so that a
+	// session's wrapper can run the command again after the session ends.
+	runArgs []string
+	// stdin is the input that commands read, such as the answers to
+	// cleanup's questions and guard's hook input.
+	stdin io.Reader
+	// git runs git. A test sets its Command to stub git.
+	git git.Git
+	// gh runs gh. A test sets its Command or GraphQL to stub gh.
+	gh gh.GH
+	// claude runs Claude Code. A test sets its Command to stub Claude Code.
+	claude claude.Claude
+	// roborev runs roborev. A test sets its Command to stub roborev.
+	roborev roborev.Roborev
+
+	// The fields that follow reach the system and GitHub. Tests replace
+	// them. A function that takes an env gets the env it runs in, because
+	// run copies its env.
+
+	// goos is the operating system.
+	goos string
+	// lookPath finds a program on PATH.
+	lookPath func(file string) (string, error)
+	// selfPath is the bot-sessions program that each tab runs.
+	selfPath func() (string, error)
+	// pathBinaries lists each executable named name on PATH.
+	pathBinaries func(name string) []string
+	// toolVersion runs the named tool's version command.
+	toolVersion func(e *env, name string) (vers.Info, error)
+	// ghAuth fails when gh is signed out.
+	ghAuth func(e *env) error
+	// newRunner opens, finds and ends sessions.
+	newRunner func(e *env) runner.Runner
+	// interrupt sends Ctrl+C to a process's console. It is nil outside
+	// Windows.
+	interrupt func(e *env, pid int) error
+	// killWait is how long ending a session waits for a process to end.
+	killWait time.Duration
+	// fetchNumbers asks GitHub which numbers name pull requests, and
+	// returns each one's closing issues.
+	fetchNumbers func(e *env, root, remote string, numbers []int) (map[int][]int, error)
+	// fetchChanged asks GitHub when each issue last changed.
+	fetchChanged func(e *env, root, remote string, issues []int) (map[int]time.Time, error)
+	// askOptIn asks whether to opt the repository in.
+	askOptIn func(e *env, root string, stdout io.Writer) error
+	// runCommand runs one command that start prints. With ask false, plan
+	// and build skip the opt-in question.
+	runCommand func(e *env, args []string, ask bool, stdout, stderr io.Writer) error
+	// now is the clock.
+	now func() time.Time
+	// sleep waits for d and reports false if ctx ends first.
+	sleep func(ctx context.Context, d time.Duration) bool
+	// ghRepo is the host and the HOST/OWNER/NAME of a remote's repository.
+	ghRepo func(e *env, root, remote string) (host, repo string, err error)
+	// loadRepo reads the open issues and pull requests of a remote's
+	// repository.
+	loadRepo func(e *env, ctx context.Context, root, remote string) (gh.Repo, error)
+	// rangeIssues lists, sorted, the issues numbered from first to last.
+	rangeIssues func(e *env, first, last int) ([]int, error)
+	// stdinIsTerminal reports whether a person can answer a question on
+	// stdin.
+	stdinIsTerminal func() bool
+	// watchKeys turns on raw input and returns the keys that the status
+	// watch reads, with a function that restores the console.
+	watchKeys func() (<-chan keys.Key, func())
+	// claudeProjectsDir is the folder where Claude Code keeps its
+	// transcripts.
+	claudeProjectsDir func() string
+	// termWidth and termHeight are the size of w's terminal, or 0 when w
+	// isn't a terminal.
+	termWidth, termHeight func(w io.Writer) int
+	// isTerminal reports whether w writes to a terminal.
+	isTerminal func(w io.Writer) bool
+	// spinEvery is how often the status watch's spinner turns.
+	spinEvery time.Duration
+	// listBranchPRs returns the open pull requests whose head is branch.
+	listBranchPRs func(e *env, root, remote, branch string) ([]gh.BranchPR, error)
+	// fetchIssueTexts reads each issue's title, body and comments.
+	fetchIssueTexts func(e *env, root, remote string, issues []int) ([]gh.IssueThread, error)
+	// enqueueRun queues prompt as a roborev task and returns the job's id.
+	enqueueRun func(e *env, dir, prompt, label string) (int, error)
+	// branchReviewPassed reports whether pull request pr's head has a
+	// branch review that is done and closed.
+	branchReviewPassed func(e *env, root, remote string, pr int) bool
+	// fetchMergeTargets asks GitHub for each issue's merge target.
+	fetchMergeTargets func(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error)
+	// mergePR squash-merges pull request pr if its head is still head.
+	mergePR func(e *env, root, remote string, pr int, head string, stdout, stderr io.Writer) error
+	// fetchPRHead asks GitHub for pull request pr's head.
+	fetchPRHead func(e *env, root, remote string, pr int) (gh.Head, error)
+	// pushRepository is the push remote and its repository as OWNER/NAME.
+	pushRepository func(e *env, root string) (remote, repo string, err error)
+	// findJob finds a roborev job by its id.
+	findJob func(e *env, dir string, id int) (roborev.Job, error)
+	// listReviews runs roborev list in dir, with args as extra flags.
+	listReviews func(e *env, dir string, args ...string) ([]roborev.Job, error)
+	// waitReviews returns when roborev's jobs finish or the timeout passes.
+	waitReviews func(e *env, dir string, ids []int, timeout time.Duration)
+	// fetchIssueStates asks GitHub for the issues' states.
+	fetchIssueStates func(e *env, root, remote string, numbers []int) (map[int]string, error)
+	// mergedPR reports whether a merged pull request has branch as its head.
+	mergedPR func(e *env, dir, branch string) (bool, error)
+	// sessionsDir is the folder that holds the session records.
+	sessionsDir func(e *env) (string, error)
+	// lockTimeout is how long a process waits for the records' lock.
+	lockTimeout time.Duration
+	// handOffPoll is how often the wrapper checks its record for a
+	// hand-off.
+	handOffPoll time.Duration
+	// waitInterval is how often wait reads the records.
+	waitInterval time.Duration
+	// runGh runs gh and returns its output, or an error that holds what gh
+	// printed to stderr.
+	runGh func(e *env, args ...string) ([]byte, error)
+	// sshHostname is the host that ssh connects to for alias.
+	sshHostname func(alias string) string
+	// userRulesDir is the user level's rules folder.
+	userRulesDir func() (string, error)
+	// machineRulesDir is the machine level's rules folder.
+	machineRulesDir func() string
+	// testContext ends when the test command stops, on Ctrl+C or SIGTERM.
+	testContext func() (context.Context, context.CancelFunc)
+	// after waits between the test command's polls.
+	after func(d time.Duration) <-chan time.Time
+	// startDraft runs bot-sessions draft in dir with message.
+	startDraft func(e *env, dir, message string, stdout, stderr io.Writer) error
+	// version is the version that the build set, or "dev".
+	version string
+}
+
+// newEnv is the env of this process.
+func newEnv() (*env, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	return newEnvIn(wd, os.Stdin), nil
+}
+
+// newEnvIn is an env that runs in dir and reads stdin, with every field
+// that reaches the system set to its real function.
+func newEnvIn(dir string, stdin io.Reader) *env {
+	return &env{
+		dir:                dir,
+		callerDir:          dir,
+		stdin:              stdin,
+		goos:               runtime.GOOS,
+		lookPath:           exec.LookPath,
+		selfPath:           os.Executable,
+		pathBinaries:       binariesOnPath,
+		toolVersion:        defaultToolVersion,
+		ghAuth:             defaultGhAuth,
+		newRunner:          defaultNewRunner,
+		interrupt:          systemInterrupt(),
+		killWait:           runner.DefaultKillWait,
+		fetchNumbers:       defaultFetchNumbers,
+		fetchChanged:       defaultFetchChanged,
+		askOptIn:           (*env).offerOptIn,
+		runCommand:         (*env).runStartCommand,
+		now:                time.Now,
+		sleep:              sleepContext,
+		ghRepo:             defaultGhRepo,
+		loadRepo:           defaultLoadRepo,
+		rangeIssues:        defaultRangeIssues,
+		stdinIsTerminal:    stdinTerminal,
+		watchKeys:          terminalKeys,
+		claudeProjectsDir:  claude.ProjectsDir,
+		termWidth:          terminalWidth,
+		termHeight:         terminalHeight,
+		isTerminal:         writesToTerminal,
+		spinEvery:          spinEvery,
+		listBranchPRs:      defaultListBranchPRs,
+		fetchIssueTexts:    defaultFetchIssueTexts,
+		enqueueRun:         defaultEnqueueRun,
+		branchReviewPassed: defaultBranchReviewPassed,
+		fetchMergeTargets:  defaultFetchMergeTargets,
+		mergePR:            defaultMergePR,
+		fetchPRHead:        defaultFetchPRHead,
+		pushRepository:     defaultPushRepository,
+		findJob:            defaultFindJob,
+		listReviews:        defaultListReviews,
+		waitReviews:        defaultWaitReviews,
+		fetchIssueStates:   defaultFetchIssueStates,
+		mergedPR:           defaultMergedPR,
+		sessionsDir:        defaultSessionsDir,
+		lockTimeout:        lockTimeout,
+		handOffPoll:        handOffPoll,
+		waitInterval:       waitInterval,
+		runGh:              defaultRunGh,
+		sshHostname:        defaultSSHHostname,
+		userRulesDir:       defaultUserRulesDir,
+		machineRulesDir:    defaultMachineRulesDir,
+		testContext:        signalContext,
+		after:              time.After,
+		startDraft:         defaultStartDraft,
+		version:            version,
+	}
+}
+
+// path resolves p against e.dir, as the system resolves a path against the
+// working directory.
+func (e *env) path(p string) string {
+	return resolvePath(e.dir, p)
+}
+
+// resolvePath resolves p against dir. On Windows, a path such as
+// \projects\app starts at dir's drive, which filepath.IsAbs calls relative.
+func resolvePath(dir, p string) string {
+	switch {
+	case filepath.IsAbs(p):
+		return filepath.Clean(p)
+	case filepath.VolumeName(p) != "":
+		// A drive-relative path, such as C:app, starts at dir when dir is on
+		// that drive. On another drive, it starts at the drive's own folder,
+		// which only the system knows.
+		if vol := filepath.VolumeName(p); strings.EqualFold(vol, filepath.VolumeName(dir)) {
+			return filepath.Join(dir, p[len(vol):])
+		}
+		if abs, err := filepath.Abs(p); err == nil {
+			return abs
+		}
+		return filepath.Clean(p)
+	case p != "" && os.IsPathSeparator(p[0]):
+		return filepath.Join(filepath.VolumeName(dir)+string(filepath.Separator), p)
+	}
+	return filepath.Join(dir, p)
 }
 
 // newRootCmd builds the command tree. Each call builds a new tree, so the
 // parsed flags of one run never reach the next.
-func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
+func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 	info, ok := debug.ReadBuildInfo()
 	root := &cobra.Command{
 		Use:           "bot-sessions",
 		Short:         "set up repositories for issue, plan and build sessions",
-		Version:       versionFrom(version, info, ok),
+		Version:       versionFrom(e.version, info, ok),
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
@@ -67,31 +323,31 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	// for an unknown command would leave it out.
 	root.InitDefaultHelpFlag()
 	root.AddCommand(
-		newApproveCmd(),
-		newBuildCmd(),
-		newContinueCmd(),
-		newDoctorCmd(),
-		newDraftCmd(),
-		newEndCmd(),
-		newGuardCmd(),
-		newInterruptCmd(),
-		newIssueCmd(),
-		newMergeCmd(),
-		newOptInCmd(),
-		newPlanCmd(),
-		newPruneCmd(),
-		newRestartCmd(),
-		newReviewCmd(),
-		newReviewBranchCmd(),
-		newReviewGateCmd(),
-		newRulesCmd(),
-		newSessionCmd(),
-		newSessionHookCmd(),
-		newSessionsCmd(),
-		newStartCmd(),
-		newStatusCmd(),
-		newTestCmd(),
-		newWaitCmd(),
+		newApproveCmd(e),
+		newBuildCmd(e),
+		newContinueCmd(e),
+		newDoctorCmd(e),
+		newDraftCmd(e),
+		newEndCmd(e),
+		newGuardCmd(e),
+		newInterruptCmd(e),
+		newIssueCmd(e),
+		newMergeCmd(e),
+		newOptInCmd(e),
+		newPlanCmd(e),
+		newPruneCmd(e),
+		newRestartCmd(e),
+		newReviewCmd(e),
+		newReviewBranchCmd(e),
+		newReviewGateCmd(e),
+		newRulesCmd(e),
+		newSessionCmd(e),
+		newSessionHookCmd(e),
+		newSessionsCmd(e),
+		newStartCmd(e),
+		newStatusCmd(e),
+		newTestCmd(e),
+		newWaitCmd(e),
 	)
 	for _, c := range allCommands(root) {
 		// Each Use line already names the command's flags.
@@ -106,22 +362,11 @@ func init() {
 	})
 }
 
-// callerDir is the folder bot-sessions started in, before any -C option.
-var callerDir string
-
-// callerDirs holds the -C values as typed, so that a printed command runs
-// from the same folder as the command that printed it.
-var callerDirs []string
-
-// runArgs holds this run's arguments after the -C options, so that a
-// session's wrapper can run the command again after the session ends.
-var runArgs []string
-
 // selfCommand returns the bot-sessions command line that runs args with the
 // same -C options as this run.
-func selfCommand(args ...string) string {
+func (e *env) selfCommand(args ...string) string {
 	words := []string{"bot-sessions"}
-	for _, d := range callerDirs {
+	for _, d := range e.callerDirs {
 		words = append(words, "-C", shellQuote(d))
 	}
 	return strings.Join(append(words, args...), " ")
@@ -131,15 +376,11 @@ func selfCommand(args ...string) string {
 // in this run's folder, for a hint that tells the caller to change folders
 // first. A relative -C value would resolve against the new folder, so the
 // line names the folder that the -C options led to.
-func selfCommandElsewhere(args ...string) (string, error) {
-	if len(callerDirs) == 0 {
-		return selfCommand(args...), nil
+func (e *env) selfCommandElsewhere(args ...string) string {
+	if len(e.callerDirs) == 0 {
+		return e.selfCommand(args...)
 	}
-	wd, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	return strings.Join(append([]string{"bot-sessions", "-C", shellQuote(wd)}, args...), " "), nil
+	return strings.Join(append([]string{"bot-sessions", "-C", shellQuote(e.dir)}, args...), " ")
 }
 
 // shellQuote wraps s in double quotes when a shell would split it or read a
@@ -165,58 +406,49 @@ func cutDirs(args []string) (dirs, rest []string) {
 	return dirs, args
 }
 
-// enterDir changes into each folder that dirs name in turn, as git -C does.
-// Changing folder one at a time lets the system resolve paths such as
-// \projects\app on Windows, which filepath.IsAbs calls relative. The last
-// folder must be inside a Git repository. On an error, the working directory
-// stays callerDir.
-func enterDir(dirs []string) error {
+// enterDir resolves each folder that dirs name in turn against the one
+// before, starting at from, as git -C does. The last folder must be inside a
+// Git repository.
+func (e *env) enterDir(from string, dirs []string) (string, error) {
+	dir := from
 	for _, d := range dirs {
-		if err := os.Chdir(d); err != nil {
-			// Windows says "The directory name is invalid." for a file.
-			info, statErr := os.Stat(d)
-			os.Chdir(callerDir)
-			if statErr == nil && !info.IsDir() {
-				return fmt.Errorf("-C %s: the path is a file, not a folder", d)
-			}
+		dir = resolvePath(dir, d)
+		info, err := os.Stat(dir)
+		if err != nil {
 			var pathErr *fs.PathError
 			if errors.As(err, &pathErr) {
 				err = pathErr.Err
 			}
-			return fmt.Errorf("-C %s: %v", d, err)
+			return "", fmt.Errorf("-C %s: %v", d, err)
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("-C %s: the path is a file, not a folder", d)
 		}
 	}
-	named := dirs[len(dirs)-1]
-	err := git.CheckRepo()
-	if err == nil {
-		return nil
+	if err := e.git.CheckRepo(dir); err != nil {
+		return "", fmt.Errorf("-C %s: %v", dirs[len(dirs)-1], err)
 	}
-	os.Chdir(callerDir)
-	return fmt.Errorf("-C %s: %v", named, err)
+	return dir, nil
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
-	root := newRootCmd(stdout, stderr)
-	wd, err := os.Getwd()
-	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
-		return 1
-	}
-	callerDir = wd
-	defer func() { callerDir = "" }()
+// run runs one bot-sessions command line. It reads the -C options into a
+// copy of e, so that e stays as it is.
+func (e *env) run(args []string, stdout, stderr io.Writer) int {
+	e2 := *e
+	e = &e2
+	e.callerDir = e.dir
 	dirs, args := cutDirs(args)
-	callerDirs = dirs
-	defer func() { callerDirs = nil }()
-	runArgs = args
-	defer func() { runArgs = nil }()
+	e.callerDirs = dirs
+	e.runArgs = args
 	if len(dirs) > 0 {
-		if err := enterDir(dirs); err != nil {
+		dir, err := e.enterDir(e.dir, dirs)
+		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
 			return 2
 		}
-		// Tests call run in one process, and the next test starts in wd.
-		defer os.Chdir(wd)
+		e.dir = dir
 	}
+	root := newRootCmd(e, stdout, stderr)
 	// Cobra finds a command after flags, as in bot-sessions --title T issue.
 	// Guard reads the command from the first word, so the command must come
 	// first.
@@ -315,7 +547,7 @@ func commandTools(cmd *cobra.Command) []string {
 
 // findCommand returns the command at path, such as "issue create".
 func findCommand(path string) *cobra.Command {
-	cmd, _, err := newRootCmd(io.Discard, io.Discard).Find(strings.Fields(path))
+	cmd, _, err := newRootCmd(&env{}, io.Discard, io.Discard).Find(strings.Fields(path))
 	if err != nil || cmd.CommandPath() != "bot-sessions "+path {
 		panic("bot-sessions: no command named " + path)
 	}

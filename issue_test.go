@@ -13,13 +13,11 @@ import (
 
 // fakeGh makes runGh answer each call from replies, keyed by the call's
 // arguments joined with spaces, and returns the calls it saw.
-func fakeGh(t *testing.T, replies map[string]string, failures map[string]string) *[]string {
+func fakeGh(t *testing.T, e *env, replies map[string]string, failures map[string]string) *[]string {
 	t.Helper()
-	fakeStatusTools(t)
-	old := runGh
-	t.Cleanup(func() { runGh = old })
+	fakeStatusTools(t, e)
 	var calls []string
-	runGh = func(args ...string) ([]byte, error) {
+	e.runGh = func(_ *env, args ...string) ([]byte, error) {
 		call := strings.Join(args, " ")
 		calls = append(calls, call)
 		if msg, ok := failures[call]; ok {
@@ -30,23 +28,25 @@ func fakeGh(t *testing.T, replies map[string]string, failures map[string]string)
 	return &calls
 }
 
-func runIssueArgs(args ...string) (int, string, string) {
+func runIssueArgs(e *env, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"issue", "create"}, args...), &stdout, &stderr)
+	code := e.run(append([]string{"issue", "create"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 var issueArgs = []string{"--repo", "o/r", "--title", "Fix it", "--body-file", "body.md", "--label", "bug", "--label", "docs", "--blocked-by", "84", "--blocked-by", "a/b#12", "--parent", "135"}
 
 func TestIssueFilesAndLinks(t *testing.T) {
-	calls := fakeGh(t, map[string]string{
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	calls := fakeGh(t, e, map[string]string{
 		"api repos/o/r/issues/84 --jq .id":                                                    "1084\n",
 		"api repos/a/b/issues/12 --jq .id":                                                    "2012\n",
 		"api repos/o/r/issues/135 --jq .number":                                               "135\n",
 		"issue create --repo o/r --title Fix it --body-file body.md --label bug --label docs": "https://github.com/o/r/issues/140\n",
 		"api repos/o/r/issues/140 --jq .id":                                                   "1140\n",
 	}, nil)
-	code, stdout, stderr := runIssueArgs(issueArgs...)
+	code, stdout, stderr := runIssueArgs(e, issueArgs...)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
@@ -69,11 +69,13 @@ func TestIssueFilesAndLinks(t *testing.T) {
 }
 
 func TestIssueWithoutRepoUsesGhDefault(t *testing.T) {
-	calls := fakeGh(t, map[string]string{
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	calls := fakeGh(t, e, map[string]string{
 		"api repos/{owner}/{repo}/issues/84 --jq .id": "1084\n",
 		"issue create --title T --body-file b.md":     "https://github.com/o/r/issues/7\n",
 	}, nil)
-	if code, _, stderr := runIssueArgs("--title", "T", "--body-file", "b.md", "--blocked-by", "84"); code != 0 {
+	if code, _, stderr := runIssueArgs(e, "--title", "T", "--body-file", "b.md", "--blocked-by", "84"); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
 	if want := "api --method POST repos/{owner}/{repo}/issues/7/dependencies/blocked_by -F issue_id=1084"; (*calls)[len(*calls)-1] != want {
@@ -82,9 +84,11 @@ func TestIssueWithoutRepoUsesGhDefault(t *testing.T) {
 }
 
 func TestIssueMissingBlockerFilesNothing(t *testing.T) {
-	calls := fakeGh(t, map[string]string{"api repos/o/r/issues/84 --jq .id": "1084\n"},
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	calls := fakeGh(t, e, map[string]string{"api repos/o/r/issues/84 --jq .id": "1084\n"},
 		map[string]string{"api repos/a/b/issues/12 --jq .id": "gh: Not Found (HTTP 404)"})
-	code, stdout, stderr := runIssueArgs(issueArgs...)
+	code, stdout, stderr := runIssueArgs(e, issueArgs...)
 	if code != 1 || stdout != "" {
 		t.Fatalf("exit code = %d, stdout = %q", code, stdout)
 	}
@@ -97,7 +101,9 @@ func TestIssueMissingBlockerFilesNothing(t *testing.T) {
 }
 
 func TestIssueLinkFailureNamesTheLink(t *testing.T) {
-	calls := fakeGh(t, map[string]string{
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	calls := fakeGh(t, e, map[string]string{
 		"api repos/o/r/issues/84 --jq .id":                                                    "1084\n",
 		"api repos/a/b/issues/12 --jq .id":                                                    "2012\n",
 		"api repos/o/r/issues/135 --jq .number":                                               "135\n",
@@ -106,7 +112,7 @@ func TestIssueLinkFailureNamesTheLink(t *testing.T) {
 	}, map[string]string{
 		"api --method POST repos/o/r/issues/140/dependencies/blocked_by -F issue_id=1084": "gh: Validation Failed (HTTP 422)",
 	})
-	code, stdout, stderr := runIssueArgs(issueArgs...)
+	code, stdout, stderr := runIssueArgs(e, issueArgs...)
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
@@ -122,6 +128,8 @@ func TestIssueLinkFailureNamesTheLink(t *testing.T) {
 }
 
 func TestIssueUsageErrors(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -135,8 +143,8 @@ func TestIssueUsageErrors(t *testing.T) {
 		{"extra argument", []string{"--title", "T", "--body-file", "b.md", "extra"}, "bot-sessions issue create: unexpected argument \"extra\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			calls := fakeGh(t, nil, nil)
-			code, _, stderr := runIssueArgs(tc.args...)
+			calls := fakeGh(t, e, nil, nil)
+			code, _, stderr := runIssueArgs(e, tc.args...)
 			if code != 2 || !strings.Contains(stderr, tc.want) {
 				t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, tc.want)
 			}
@@ -148,9 +156,11 @@ func TestIssueUsageErrors(t *testing.T) {
 }
 
 func TestIssueWithoutSubcommandFilesNothing(t *testing.T) {
-	calls := fakeGh(t, nil, nil)
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	calls := fakeGh(t, e, nil, nil)
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"issue", "--title", "T", "--body-file", "b.md"}, &stdout, &stderr)
+	code := e.run([]string{"issue", "--title", "T", "--body-file", "b.md"}, &stdout, &stderr)
 	want := "bot-sessions issue: name a subcommand before its flags, as in bot-sessions issue create --title ...\n"
 	if code != 2 || !strings.HasPrefix(stderr.String(), want) {
 		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr.String(), want)
@@ -161,16 +171,18 @@ func TestIssueWithoutSubcommandFilesNothing(t *testing.T) {
 }
 
 func TestIssueAlonePrintsHelp(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"issue"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+	if code := e.run([]string{"issue"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
 	}
 	assertGolden(t, "help-issue", stdout.String())
 }
 
-func runDraftCode(args ...string) (int, string, string) {
+func runDraftCode(e *env, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"draft"}, args...), &stdout, &stderr)
+	code := e.run(append([]string{"draft"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -180,6 +192,7 @@ func draftPromptFile(root string, n int) string {
 }
 
 func TestIssueDraftOpensASession(t *testing.T) {
+	t.Parallel()
 	message := "The README skips install.\nIt needs a section."
 	for name, args := range map[string]func(t *testing.T) []string{
 		"message": func(*testing.T) []string { return []string{message} },
@@ -191,8 +204,9 @@ func TestIssueDraftOpensASession(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := newStartRepo(t)
-			argvs := fakeStart(t, "windows")
-			code, stdout, stderr := runDraftCode(args(t)...)
+			e := testEnv(t, dir)
+			argvs := fakeStart(t, e, "windows")
+			code, stdout, stderr := runDraftCode(e, args(t)...)
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
@@ -201,9 +215,9 @@ func TestIssueDraftOpensASession(t *testing.T) {
 			}
 			// The prompt file sits outside the worktrees folder, so its separators
 			// vary by system.
-			assertGolden(t, "issue-draft-wt", strings.ReplaceAll(formatArgvs(t, *argvs), `\`, "/"))
+			assertGolden(t, "issue-draft-wt", strings.ReplaceAll(formatArgvs(t, e, *argvs), `\`, "/"))
 			assertGolden(t, "issue-draft-prompt", readFile(t, draftPromptFile(dir, 1)))
-			records, err := loadSessions()
+			records, err := e.loadSessions()
 			if err != nil || len(records) != 1 || records[0].Issue != 0 || records[0].Mode != "draft" || filepath.Base(records[0].Worktree) != "draft-1" {
 				t.Errorf("records = %+v, %v, want one draft record in draft-1", records, err)
 			}
@@ -212,12 +226,14 @@ func TestIssueDraftOpensASession(t *testing.T) {
 }
 
 func TestIssueDraftRunsAsDraft(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"issue", "draft", "x"}, {"draft", "x"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			dir := newStartRepo(t)
-			argvs := fakeStart(t, "windows")
+			e := testEnv(t, dir)
+			argvs := fakeStart(t, e, "windows")
 			var stdout, stderr bytes.Buffer
-			if code := run(args, &stdout, &stderr); code != 0 {
+			if code := e.run(args, &stdout, &stderr); code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 			}
 			if len(*argvs) != 1 {
@@ -231,31 +247,32 @@ func TestIssueDraftRunsAsDraft(t *testing.T) {
 }
 
 func TestIssueDraftInsideFiledDraftSessionOpensAtOnce(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeStart(t, "windows")
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
 	wt := t.TempDir()
-	addRecord(t, sessionRecord{Mode: "draft", Worktree: wt, Filed: true, Ready: true})
+	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: wt, Filed: true, Ready: true})
 	t.Setenv(worktreeEnv, wt)
-	if code, _, stderr := runDraftCode("x"); code != 0 {
+	if code, _, stderr := runDraftCode(e, "x"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if len(*argvs) != 1 {
 		t.Errorf("commands = %q, want one tab", *argvs)
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, wt) }); i < 0 || len(records[i].Next) != 0 {
+	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, wt) }); i < 0 || len(records[i].Next) != 0 {
 		t.Errorf("records = %+v, want the filed draft session without a next command", records)
 	}
 }
 
 func TestIssueDraftTakesTheNextFreeNumber(t *testing.T) {
-	newStartRepo(t)
-	argvs := fakeStart(t, "windows")
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
 	for _, want := range []string{"draft-1", "draft-2"} {
-		if code, stdout, stderr := runDraftCode("x"); code != 0 || !strings.Contains(stdout, "/"+want+" (draft)") {
+		if code, stdout, stderr := runDraftCode(e, "x"); code != 0 || !strings.Contains(stdout, "/"+want+" (draft)") {
 			t.Fatalf("exit code = %d, stdout = %q, stderr:\n%s", code, stdout, stderr)
 		}
 	}
@@ -265,14 +282,16 @@ func TestIssueDraftTakesTheNextFreeNumber(t *testing.T) {
 }
 
 func TestIssueDraftKeepsAPromptFileLeftFromAFailedStart(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
-	argvs := fakeStart(t, "windows")
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
 	kept := draftPromptFile(dir, 1)
 	if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, kept, "kept message")
-	if code, _, stderr := runDraftCode("x"); code != 0 {
+	if code, _, stderr := runDraftCode(e, "x"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got := readFile(t, kept); got != "kept message" {
@@ -284,6 +303,7 @@ func TestIssueDraftKeepsAPromptFileLeftFromAFailedStart(t *testing.T) {
 }
 
 func TestIssueDraftRefusesBadArguments(t *testing.T) {
+	t.Parallel()
 	const usage = "usage: bot-sessions draft \"MESSAGE\"\n       bot-sessions draft --file PATH\n"
 	empty := filepath.Join(t.TempDir(), "empty.md")
 	writeFile(t, empty, " \n")
@@ -298,9 +318,9 @@ func TestIssueDraftRefusesBadArguments(t *testing.T) {
 		"empty file": {[]string{"--file", empty}, "the message is empty"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			newStartRepo(t)
-			argvs := fakeStart(t, "windows")
-			code, _, stderr := runDraftCode(c.args...)
+			e := testEnv(t, newStartRepo(t))
+			argvs := fakeStart(t, e, "windows")
+			code, _, stderr := runDraftCode(e, c.args...)
 			if want := "bot-sessions draft: " + c.msg + "\n" + usage; code != 2 || stderr != want {
 				t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, want)
 			}
@@ -310,9 +330,9 @@ func TestIssueDraftRefusesBadArguments(t *testing.T) {
 		})
 	}
 	t.Run("missing file", func(t *testing.T) {
-		newStartRepo(t)
-		argvs := fakeStart(t, "windows")
-		code, _, stderr := runDraftCode("--file", filepath.Join(t.TempDir(), "missing.md"))
+		e := testEnv(t, newStartRepo(t))
+		argvs := fakeStart(t, e, "windows")
+		code, _, stderr := runDraftCode(e, "--file", filepath.Join(t.TempDir(), "missing.md"))
 		if code != 1 || !strings.Contains(stderr, "missing.md") || len(*argvs) != 0 {
 			t.Errorf("exit code = %d, stderr = %q, ran %q", code, stderr, *argvs)
 		}
@@ -320,10 +340,12 @@ func TestIssueDraftRefusesBadArguments(t *testing.T) {
 }
 
 func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
-	fakeStart(t, "windows")
-	fakeRunnerOf(t).fail = func([]string) error { return errors.New("exit status 1") }
-	if code, _, stderr := runDraftCode("x"); code != 1 || stderr != "bot-sessions draft: wt: exit status 1\n" {
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	fakeRunnerOf(t, e).fail = func([]string) error { return errors.New("exit status 1") }
+	if code, _, stderr := runDraftCode(e, "x"); code != 1 || stderr != "bot-sessions draft: wt: exit status 1\n" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
 	for _, path := range []string{draftPromptFile(dir, 1), filepath.Join(dir, ".claude", "worktrees", "draft-1")} {
@@ -335,42 +357,47 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 
 // fileFrom files an issue from folder sub of one of two draft sessions'
 // worktrees, with mode in the mode variable and extra arguments before the
-// command, and returns the records and stderr afterward.
-func fileFrom(t *testing.T, mode, sub string, before ...string) ([]sessionRecord, string) {
+// command, and returns the records and stderr afterward. With stubRepo,
+// every remote names github.com/o/r.
+func fileFrom(t *testing.T, stubRepo bool, mode, sub string, before ...string) ([]sessionRecord, string) {
 	t.Helper()
-	return fileFromURL(t, "https://github.com/o/r/issues/7", mode, sub, before...)
+	_, records, stderr := fileFromURL(t, stubRepo, "https://github.com/o/r/issues/7", mode, sub, before...)
+	return records, stderr
 }
 
 // fileFromURL is fileFrom with gh printing url for the created issue.
-func fileFromURL(t *testing.T, url, mode, sub string, before ...string) ([]sessionRecord, string) {
+func fileFromURL(t *testing.T, stubRepo bool, url, mode, sub string, before ...string) (*env, []sessionRecord, string) {
 	t.Helper()
-	setSessionsDir(t)
 	root := newRepo(t)
+	e := testEnv(t, root)
+	setSessionsDir(t, e)
+	if stubRepo {
+		stubGhRepo(t, e)
+	}
 	here, other := filepath.Join(root, "draft-1"), filepath.Join(root, "draft-2")
-	addRecord(t, sessionRecord{Mode: "draft", Worktree: here})
-	addRecord(t, sessionRecord{Mode: "draft", Worktree: other})
+	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: here})
+	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: other})
 	dir := filepath.Join(root, sub)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(dir)
+	e.moveTo(dir)
 	t.Setenv(modeEnv, mode)
-	fakeGh(t, map[string]string{"issue create --title T --body-file b.md": url + "\n"}, nil)
+	fakeGh(t, e, map[string]string{"issue create --title T --body-file b.md": url + "\n"}, nil)
 	var stdout, stderr bytes.Buffer
 	args := append(before, "issue", "create", "--title", "T", "--body-file", "b.md")
-	if code := run(args, &stdout, &stderr); code != 0 {
+	if code := e.run(args, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
 	}
-	records, err := loadSessions()
+	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return records, stderr.String()
+	return e, records, stderr.String()
 }
 
 func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
-	stubGhRepo(t)
-	records, stderr := fileFrom(t, "draft", filepath.Join("draft-1", "docs"), "-C", filepath.Join("..", ".."))
+	records, stderr := fileFrom(t, true, "draft", filepath.Join("draft-1", "docs"), "-C", filepath.Join("..", ".."))
 	if len(records) != 2 || !records[0].Filed || records[1].Filed || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want only draft-1 filed", records, stderr)
 	}
@@ -380,8 +407,7 @@ func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
 }
 
 func TestIssueInDraftSessionLeavesOutIssueInAnotherRepository(t *testing.T) {
-	stubGhRepo(t)
-	records, stderr := fileFromURL(t, "https://github.com/o/other/issues/7", "draft", "draft-1")
+	_, records, stderr := fileFromURL(t, true, "https://github.com/o/other/issues/7", "draft", "draft-1")
 	if len(records) != 2 || !records[0].Filed || records[0].FiledIssues != nil || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want draft-1 filed without a number", records, stderr)
 	}
@@ -389,7 +415,7 @@ func TestIssueInDraftSessionLeavesOutIssueInAnotherRepository(t *testing.T) {
 
 func TestIssueInDraftSessionWarnsWhenRepositoryCheckFails(t *testing.T) {
 	// The repository has no remote, so the check fails.
-	records, stderr := fileFrom(t, "draft", "draft-1")
+	records, stderr := fileFrom(t, false, "draft", "draft-1")
 	if want := "bot-sessions issue create: warning: checking #7's repository for bot-sessions start: "; !strings.HasPrefix(stderr, want) {
 		t.Errorf("stderr = %q, want it to start with %q", stderr, want)
 	}
@@ -399,15 +425,14 @@ func TestIssueInDraftSessionWarnsWhenRepositoryCheckFails(t *testing.T) {
 }
 
 func TestIssueOutsideDraftSessionLeavesRecords(t *testing.T) {
-	records, stderr := fileFrom(t, "", "draft-1")
+	records, stderr := fileFrom(t, false, "", "draft-1")
 	if len(records) != 2 || records[0].Filed || records[1].Filed || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want neither filed", records, stderr)
 	}
 }
 
 func TestIssueOutsideDraftWorktreeWarns(t *testing.T) {
-	stubGhRepo(t)
-	records, stderr := fileFrom(t, "draft", "elsewhere")
+	records, stderr := fileFrom(t, true, "draft", "elsewhere")
 	if len(records) != 2 || records[0].Filed || records[1].Filed {
 		t.Errorf("records = %+v, want neither filed", records)
 	}
@@ -417,16 +442,17 @@ func TestIssueOutsideDraftWorktreeWarns(t *testing.T) {
 }
 
 func TestFiledHere(t *testing.T) {
-	newRepo(t)
-	stubGhRepo(t)
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	stubGhRepo(t, e)
 	for url, want := range map[string]bool{
 		"https://github.com/o/r/issues/7":     true,
 		"https://github.com/O/R/issues/7":     true,
 		"https://github.com/o/other/issues/7": false,
 		"https://github.com/o/r2/issues/7":    false,
 	} {
-		if got, err := filedHere(url); err != nil || got != want {
-			t.Errorf("filedHere(%q) = %v, %v, want %v", url, got, err, want)
+		if got, err := e.filedHere(url); err != nil || got != want {
+			t.Errorf("e.filedHere(%q) = %v, %v, want %v", url, got, err, want)
 		}
 	}
 }

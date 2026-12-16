@@ -17,14 +17,13 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/changes"
-	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
 const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft]"
 
-func newTestCmd() *cobra.Command {
+func newTestCmd(e *env) *cobra.Command {
 	var opts testOptions
 	const summary = "run a repository's tests on a branch or commit"
 	cmd := &cobra.Command{
@@ -53,7 +52,7 @@ With --draft, each failed commit starts one bot-sessions draft session. Its mess
 			fmt.Fprintf(stderr, "bot-sessions test: --interval is %s; give a positive duration\nusage: %s\n", opts.interval, testSynopsis)
 			return 2
 		}
-		return runTest(opts, args, stdout, stderr)
+		return e.runTest(opts, stdout, stderr)
 	})
 	cmd.Flags().StringVar(&opts.repo, "repo", "", "clone `OWNER/REPO` from GitHub and test it")
 	cmd.Flags().StringVar(&opts.ref, "ref", "main", "test `REF`, a branch on the remote or a commit hash")
@@ -70,47 +69,40 @@ type testOptions struct {
 	draft     bool
 }
 
-// testContext ends on Ctrl+C or SIGTERM. Tests replace it.
-var testContext = func() (context.Context, context.CancelFunc) {
+// signalContext ends on Ctrl+C or SIGTERM.
+func signalContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 }
 
-// after waits between polls. Tests replace it to drive the polls.
-var after = time.After
-
-// cloneRepo clones repo into dir. Tests replace it to clone a local
-// repository.
-var cloneRepo = gh.Clone
-
-func runTest(opts testOptions, _ []string, stdout, stderr io.Writer) int {
+func (e *env) runTest(opts testOptions, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions test: %v\n", err)
 		return 1
 	}
-	if !preflight("test", stderr) {
+	if !e.preflight("test", stderr) {
 		return 1
 	}
-	if opts.repo != "" && !checkTools("test", toolsNamed("gh"), stderr) {
+	if opts.repo != "" && !e.checkTools("test", e.toolsNamed("gh"), stderr) {
 		return 1
 	}
-	if opts.draft && !checkTools("test", toolsFor("draft"), stderr) {
+	if opts.draft && !e.checkTools("test", e.toolsFor("draft"), stderr) {
 		return 1
 	}
-	if _, err := lookPath("go"); err != nil {
+	if _, err := e.lookPath("go"); err != nil {
 		return fail(errors.New("go is not installed or not on PATH; install it from https://go.dev/dl/"))
 	}
-	ctx, stop := testContext()
+	ctx, stop := e.testContext()
 	defer stop()
 	var ws *workspace
 	var root string
 	var err error
 	if opts.repo != "" {
-		ws, err = newCloneWorkspace(opts.repo)
+		ws, err = e.newCloneWorkspace(opts.repo)
 	} else {
-		root, err = git.Root("")
+		root, err = e.git.Root(e.dir)
 		if err == nil {
 			root = filepath.FromSlash(root)
-			ws, err = newLocalWorkspace(root)
+			ws, err = e.newLocalWorkspace(root)
 		}
 	}
 	if err != nil {
@@ -120,11 +112,11 @@ func runTest(opts testOptions, _ []string, stdout, stderr io.Writer) int {
 	var onFailure func(sha, output string, results map[string]string)
 	if opts.draft {
 		onFailure = func(sha, output string, results map[string]string) {
-			draftFailure(opts, root, ws, sha, output, results, stdout, stderr)
+			e.draftFailure(opts, root, ws, sha, output, results, stdout, stderr)
 		}
 	}
 	if opts.watch {
-		if err := watch(ctx, ws, opts.ref, opts.interval, onFailure, stdout, stderr); err != nil {
+		if err := e.watch(ctx, ws, opts.ref, opts.interval, onFailure, stdout, stderr); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -146,14 +138,14 @@ func runTest(opts testOptions, _ []string, stdout, stderr io.Writer) int {
 // --repo, the session opens in the repository at root. With --repo, it
 // opens in a new clone that the session wrapper removes after the last
 // session in it ends. A failure is printed, and the caller goes on.
-func draftFailure(opts testOptions, root string, ws *workspace, sha, output string, results map[string]string, stdout, stderr io.Writer) {
-	text, err := changes.Since(ws.dir, sha, results)
+func (e *env) draftFailure(opts testOptions, root string, ws *workspace, sha, output string, results map[string]string, stdout, stderr io.Writer) {
+	text, err := changes.Since(ws.git, ws.dir, sha, results)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions test: %v\n", err)
 	}
 	repo := opts.repo
 	if repo == "" {
-		repo = git.RemoteRepo(root, ws.remote)
+		repo = e.git.RemoteRepo(root, ws.remote)
 	}
 	if repo == "" {
 		repo = root
@@ -161,13 +153,13 @@ func draftFailure(opts testOptions, root string, ws *workspace, sha, output stri
 	message := draftMessage(repo, opts.ref, sha, output, text)
 	dir := root
 	if opts.repo != "" {
-		dir, err = newDraftClone(opts.repo)
+		dir, err = e.newDraftClone(opts.repo)
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions test: the draft for %s: %v\n", sha, err)
 			return
 		}
 	}
-	if err := startDraft(dir, message, stdout, stderr); err != nil {
+	if err := e.startDraft(e, dir, message, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions test: the draft for %s: %v\n", sha, err)
 		if opts.repo != "" {
 			os.RemoveAll(dir)
@@ -184,16 +176,16 @@ func draftMessage(repo, ref, sha, output, changesText string) string {
 
 // newDraftClone clones repo into a temporary folder and marks it for
 // removal after its last session ends.
-func newDraftClone(repo string) (string, error) {
+func (e *env) newDraftClone(repo string) (string, error) {
 	dir, err := os.MkdirTemp("", "bot-sessions-draft-")
 	if err != nil {
 		return "", err
 	}
-	if err := cloneRepo(repo, dir); err != nil {
+	if err := e.gh.Clone(repo, dir); err != nil {
 		os.RemoveAll(dir)
 		return "", err
 	}
-	common, err := git.CommonDir(dir)
+	common, err := e.git.CommonDir(dir)
 	if err == nil {
 		marker := filepath.Join(filepath.FromSlash(common), "bot-sessions")
 		if err = os.MkdirAll(marker, 0o755); err == nil {
@@ -207,9 +199,9 @@ func newDraftClone(repo string) (string, error) {
 	return dir, nil
 }
 
-// startDraft runs bot-sessions draft in dir with message. Tests replace it.
-var startDraft = func(dir, message string, stdout, stderr io.Writer) error {
-	self, err := selfPath()
+// defaultStartDraft runs bot-sessions draft in dir with message.
+func defaultStartDraft(e *env, dir, message string, stdout, stderr io.Writer) error {
+	self, err := e.selfPath()
 	if err != nil {
 		return err
 	}
@@ -239,45 +231,47 @@ var startDraft = func(dir, message string, stdout, stderr io.Writer) error {
 }
 
 // workspace is a folder that test checks commits out in. remote is the
-// remote that it fetches.
+// remote that it fetches, and git runs git there.
 type workspace struct {
 	dir, remote string
+	git         git.Git
 	cleanup     func()
 }
 
 // newLocalWorkspace adds a detached worktree of the repository at root in a
 // temporary folder, so the tests leave root's checkout as it is.
-func newLocalWorkspace(root string) (*workspace, error) {
+func (e *env) newLocalWorkspace(root string) (*workspace, error) {
 	dir, err := os.MkdirTemp("", "bot-sessions-test-")
 	if err != nil {
 		return nil, err
 	}
-	if err := git.Run(root, "worktree", "add", "--detach", dir); err != nil {
+	if err := e.git.Run(root, "worktree", "add", "--detach", dir); err != nil {
 		os.RemoveAll(dir)
 		return nil, err
 	}
 	return &workspace{
 		dir:    dir,
-		remote: upstreamRemote(root),
+		remote: e.upstreamRemote(root),
+		git:    e.git,
 		cleanup: func() {
-			git.Run(root, "worktree", "remove", "--force", dir)
+			e.git.Run(root, "worktree", "remove", "--force", dir)
 			os.RemoveAll(dir)
-			git.Run(root, "worktree", "prune")
+			e.git.Run(root, "worktree", "prune")
 		},
 	}, nil
 }
 
 // newCloneWorkspace clones repo into a temporary folder.
-func newCloneWorkspace(repo string) (*workspace, error) {
+func (e *env) newCloneWorkspace(repo string) (*workspace, error) {
 	dir, err := os.MkdirTemp("", "bot-sessions-test-")
 	if err != nil {
 		return nil, err
 	}
-	if err := cloneRepo(repo, dir); err != nil {
+	if err := e.gh.Clone(repo, dir); err != nil {
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	return &workspace{dir: dir, remote: "origin", cleanup: func() { os.RemoveAll(dir) }}, nil
+	return &workspace{dir: dir, remote: "origin", git: e.git, cleanup: func() { os.RemoveAll(dir) }}, nil
 }
 
 // unknownRefError is checkout's error for a ref that names nothing.
@@ -292,24 +286,24 @@ func (e unknownRefError) Error() string {
 // stands in for a remote one.
 func (ws *workspace) checkout(ref string) (string, error) {
 	var sha string
-	if err := git.Run(ws.dir, "fetch", "--quiet", ws.remote, "refs/heads/"+ref); err == nil {
-		sha, err = git.Output(ws.dir, "rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}")
+	if err := ws.git.Run(ws.dir, "fetch", "--quiet", ws.remote, "refs/heads/"+ref); err == nil {
+		sha, err = ws.git.Output(ws.dir, "rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}")
 		if err != nil {
 			return "", fmt.Errorf("git rev-parse FETCH_HEAD after fetching %s: %v", ref, err)
 		}
 	} else {
 		// The branch is missing, or the remote is unreachable.
-		if err := git.Run(ws.dir, "fetch", "--quiet", ws.remote); err != nil {
+		if err := ws.git.Run(ws.dir, "fetch", "--quiet", ws.remote); err != nil {
 			return "", err
 		}
 		if !commitHash.MatchString(ref) {
 			return "", unknownRefError{ref, ws.remote}
 		}
-		if sha, err = git.Output(ws.dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+		if sha, err = ws.git.Output(ws.dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
 			return "", unknownRefError{ref, ws.remote}
 		}
 	}
-	if err := git.Run(ws.dir, "checkout", "--quiet", "--force", "--detach", sha); err != nil {
+	if err := ws.git.Run(ws.dir, "checkout", "--quiet", "--force", "--detach", sha); err != nil {
 		return "", err
 	}
 	return sha, nil
@@ -318,8 +312,8 @@ func (ws *workspace) checkout(ref string) (string, error) {
 // commitHash matches a full or abbreviated commit hash.
 var commitHash = regexp.MustCompile(`^[0-9a-fA-F]{4,64}$`)
 
-// goTest builds the go test command. Tests replace it.
-var goTest = func(ctx context.Context, dir string) *exec.Cmd {
+// goTest builds the go test command.
+func goTest(ctx context.Context, dir string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "go", "test", "./...")
 	cmd.Dir = dir
 	return cmd
@@ -375,7 +369,7 @@ func (e errInterrupted) Error() string { return "the tests of " + e.sha + " were
 // printed, and the next poll tries again. watch returns nil when ctx ends.
 // It returns an error when a commit's tests cannot run, or when ref names
 // nothing before any commit has a result.
-func watch(ctx context.Context, ws *workspace, ref string, interval time.Duration, onFailure func(sha, output string, results map[string]string), stdout, stderr io.Writer) error {
+func (e *env) watch(ctx context.Context, ws *workspace, ref string, interval time.Duration, onFailure func(sha, output string, results map[string]string), stdout, stderr io.Writer) error {
 	results := map[string]string{}
 	for {
 		sha, err := ws.checkout(ref)
@@ -407,7 +401,7 @@ func watch(ctx context.Context, ws *workspace, ref string, interval time.Duratio
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-after(interval):
+		case <-e.after(interval):
 		}
 	}
 }

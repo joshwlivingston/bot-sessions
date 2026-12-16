@@ -16,44 +16,37 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 )
 
 // fakeStatusTools makes every tool look installed and gh signed in.
-func fakeStatusTools(t *testing.T) {
+func fakeStatusTools(t *testing.T, e *env) {
 	t.Helper()
-	oldLookPath, oldVersion, oldAuth := lookPath, toolVersion, ghAuth
-	t.Cleanup(func() { lookPath, toolVersion, ghAuth = oldLookPath, oldVersion, oldAuth })
-	lookPath = func(file string) (string, error) { return file, nil }
-	toolVersion, ghAuth = fakeVersions, ghSignedIn
+	e.lookPath = func(file string) (string, error) { return file, nil }
+	e.toolVersion, e.ghAuth = fakeVersions, ghSignedIn
 }
 
-// setPages makes gh.GraphQL return one page per call, in order.
-func setPages(t *testing.T, pages ...[]byte) {
+// setPages makes e's gh.GraphQL return one page per call, in order.
+func setPages(t *testing.T, e *env, pages ...[]byte) {
 	t.Helper()
-	fakeStatusTools(t)
-	stubGhRepo(t)
-	old := gh.GraphQL
+	fakeStatusTools(t, e)
+	stubGhRepo(t, e)
 	calls := 0
-	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		calls++
 		if calls > len(pages) {
-			t.Fatalf("gh.GraphQL called %d times, want %d", calls, len(pages))
+			t.Fatalf("GraphQL called %d times, want %d", calls, len(pages))
 		}
 		return pages[calls-1], nil
 	}
-	t.Cleanup(func() { gh.GraphQL = old })
-	setProjects(t, t.TempDir())
+	setProjects(t, e, t.TempDir())
 }
 
 // stubGhRepo makes every remote name github.com/o/r, because a test remote
 // is a local folder or missing.
-func stubGhRepo(t *testing.T) {
+func stubGhRepo(t *testing.T, e *env) {
 	t.Helper()
-	old := ghRepo
-	ghRepo = func(root, remote string) (string, string, error) { return "github.com", "github.com/o/r", nil }
-	t.Cleanup(func() { ghRepo = old })
+	e.ghRepo = func(_ *env, root, remote string) (string, string, error) { return "github.com", "github.com/o/r", nil }
 }
 
 // repoResponse is one page of the output that gh.OpenWork reads.
@@ -75,11 +68,9 @@ type repoResponse struct {
 	} `json:"data"`
 }
 
-func setProjects(t *testing.T, dir string) {
+func setProjects(t *testing.T, e *env, dir string) {
 	t.Helper()
-	old := claudeProjectsDir
-	claudeProjectsDir = func() string { return dir }
-	t.Cleanup(func() { claudeProjectsDir = old })
+	e.claudeProjectsDir = func() string { return dir }
 }
 
 // writeTranscript writes a Claude Code transcript with one line per message.
@@ -105,36 +96,37 @@ func userMessage(cwd string, content any) map[string]any {
 }
 
 func TestStatusBuildSessions(t *testing.T) {
+	t.Parallel()
 	meta := userMessage("", "<command-name>/clear</command-name>")
 	meta["isMeta"] = true
 	tests := []struct {
 		name string
 		// write adds transcripts for the repository at root with the
 		// worktree at wt.
-		write func(t *testing.T, projects, root, wt string)
+		write func(t *testing.T, e *env, projects, root, wt string)
 		want  string
 	}{
-		{"build prompt", func(t *testing.T, p, root, wt string) {
+		{"build prompt", func(t *testing.T, e *env, p, root, wt string) {
 			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "build 9"))
 		}, "session"},
-		{"execute prompt", func(t *testing.T, p, root, wt string) {
+		{"execute prompt", func(t *testing.T, e *env, p, root, wt string) {
 			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "execute 9"))
 		}, "unplanned"},
-		{"plan prompt", func(t *testing.T, p, root, wt string) {
+		{"plan prompt", func(t *testing.T, e *env, p, root, wt string) {
 			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "plan 9"))
 		}, "unplanned"},
-		{"meta message first", func(t *testing.T, p, root, wt string) {
+		{"meta message first", func(t *testing.T, e *env, p, root, wt string) {
 			writeTranscript(t, p, claude.ProjectSlug(root), meta, userMessage(root, []any{map[string]any{"type": "text", "text": "build 9"}}))
 		}, "session"},
-		{"other repository", func(t *testing.T, p, root, wt string) {
+		{"other repository", func(t *testing.T, e *env, p, root, wt string) {
 			writeTranscript(t, p, claude.ProjectSlug(root)+"-other", userMessage(root+"-other", "build 9"))
 		}, "unplanned"},
-		{"worktree", func(t *testing.T, p, root, wt string) {
+		{"worktree", func(t *testing.T, e *env, p, root, wt string) {
 			writeTranscript(t, p, claude.ProjectSlug(wt), userMessage(wt, "build 9"))
 		}, "session"},
-		{"worktree outside the main folder", func(t *testing.T, p, root, wt string) {
+		{"worktree outside the main folder", func(t *testing.T, e *env, p, root, wt string) {
 			mustGit(t, root, "worktree", "add", "-q", filepath.Join(t.TempDir(), "outside"))
-			worktrees, err := git.WorktreePaths("")
+			worktrees, err := e.git.WorktreePaths(e.dir)
 			if err != nil || len(worktrees) != 3 {
 				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 			}
@@ -144,32 +136,33 @@ func TestStatusBuildSessions(t *testing.T) {
 				}
 			}
 		}, "session"},
-		{"other prompt", func(t *testing.T, p, root, wt string) {
+		{"other prompt", func(t *testing.T, e *env, p, root, wt string) {
 			writeTranscript(t, p, claude.ProjectSlug(root), userMessage(root, "go 9"))
 		}, "unplanned"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
+			e := testEnv(t, dir)
 			mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
 			mustGit(t, dir, "worktree", "add", "-q", filepath.Join(dir, "wt"))
-			worktrees, err := git.WorktreePaths("")
+			worktrees, err := e.git.WorktreePaths(e.dir)
 			if err != nil || len(worktrees) != 2 {
 				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 			}
-			setRepo(t, []gh.Issue{issue(9)}, nil)
+			setRepo(t, e, []gh.Issue{issue(9)}, nil)
 			projects := t.TempDir()
-			setProjects(t, projects)
-			tt.write(t, projects, worktrees[0], worktrees[1])
-			if got, want := statusLine(t, runStatusOK(t), 9), "#9 "+tt.want+" Issue 9"; got != want {
+			setProjects(t, e, projects)
+			tt.write(t, e, projects, worktrees[0], worktrees[1])
+			if got, want := statusLine(t, runStatusOK(t, e), 9), "#9 "+tt.want+" Issue 9"; got != want {
 				t.Errorf("row = %q, want %q", got, want)
 			}
 		})
 	}
 }
 
-// setRepo makes gh.GraphQL return the issues and pull requests of repository o/r.
-func setRepo(t *testing.T, issues []gh.Issue, prs []gh.PR) {
+// setRepo makes e's gh.GraphQL return the issues and pull requests of repository o/r.
+func setRepo(t *testing.T, e *env, issues []gh.Issue, prs []gh.PR) {
 	t.Helper()
 	var resp repoResponse
 	resp.Data.Repository.NameWithOwner = "o/r"
@@ -179,7 +172,7 @@ func setRepo(t *testing.T, issues []gh.Issue, prs []gh.PR) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setPages(t, b)
+	setPages(t, e, b)
 }
 
 func ref(n int, state string) gh.IssueRef {
@@ -235,10 +228,10 @@ func writeNested(t *testing.T, path, data string) {
 	writeFile(t, path, data)
 }
 
-func runStatusOK(t *testing.T, args ...string) string {
+func runStatusOK(t *testing.T, e *env, args ...string) string {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	if code := run(append([]string{"status"}, args...), &stdout, &stderr); code != 0 {
+	if code := e.run(append([]string{"status"}, args...), &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
 	return stdout.String()
@@ -261,15 +254,17 @@ func statusLine(t *testing.T, out string, n int) string {
 }
 
 func TestStatusStates(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	writeNested(t, filepath.Join(dir, "plans", "4.md"), "plan\n")
 	planSavedAt(t, dir, 7, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	fixture, err := os.ReadFile(filepath.Join(testdataDir, "status-states.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	setPages(t, fixture)
-	out := runStatusOK(t)
+	setPages(t, e, fixture)
+	out := runStatusOK(t, e)
 	assertGolden(t, "status-states", out)
 	for _, n := range []int{2, 3, 4, 5, 7} {
 		statusLine(t, out, n)
@@ -277,6 +272,7 @@ func TestStatusStates(t *testing.T) {
 }
 
 func TestStatusStalePlan(t *testing.T) {
+	t.Parallel()
 	saved := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	before, after := saved.Add(-time.Hour), saved.Add(time.Hour)
 	tests := []struct {
@@ -294,9 +290,10 @@ func TestStatusStalePlan(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newRepo(t)
+			e := testEnv(t, dir)
 			planSavedAt(t, dir, 2, saved)
-			setRepo(t, []gh.Issue{issue(2, func(is *gh.Issue) { is.ChangeTimes = tt.changes })}, nil)
-			if got := statusLine(t, runStatusOK(t), 2); got != tt.want {
+			setRepo(t, e, []gh.Issue{issue(2, func(is *gh.Issue) { is.ChangeTimes = tt.changes })}, nil)
+			if got := statusLine(t, runStatusOK(t, e), 2); got != tt.want {
 				t.Errorf("row = %q, want %q", got, tt.want)
 			}
 		})
@@ -320,12 +317,13 @@ func planSavedAt(t *testing.T, dir string, n int, saved time.Time) {
 }
 
 func TestStatusClosedBlockerLeavesIssueReady(t *testing.T) {
-	newRepo(t)
-	setRepo(t, []gh.Issue{
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{
 		issue(2, blockedBy(ref(1, "CLOSED"))),
 		issue(3, blockedBy(ref(2, "OPEN"))),
 	}, nil)
-	out := runStatusOK(t)
+	out := runStatusOK(t, e)
 	if got, want := statusLine(t, out, 2), "#2 unplanned Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
@@ -335,13 +333,14 @@ func TestStatusClosedBlockerLeavesIssueReady(t *testing.T) {
 }
 
 func TestStatusParentBlockerBlocksChild(t *testing.T) {
-	newRepo(t)
-	setRepo(t, []gh.Issue{
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{
 		issue(1, blockedBy(ref(4, "OPEN")), subIssues(ref(2, "OPEN"))),
 		issue(2, parentOf(1)),
 		issue(4),
 	}, nil)
-	out := runStatusOK(t)
+	out := runStatusOK(t, e)
 	if got, want := statusLine(t, out, 2), "#2 #4 Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
@@ -351,15 +350,16 @@ func TestStatusParentBlockerBlocksChild(t *testing.T) {
 }
 
 func TestStatusIgnoresParentsInOtherRepositories(t *testing.T) {
-	newRepo(t)
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
 	foreign := refIn("x/y", 1, "OPEN")
-	setRepo(t, []gh.Issue{
+	setRepo(t, e, []gh.Issue{
 		issue(1, blockedBy(ref(4, "OPEN"))),
 		issue(2, func(is *gh.Issue) { is.Parent = &foreign }),
 		issue(3, subIssues(refIn("x/y", 7, "OPEN"))),
 		issue(4),
 	}, nil)
-	out := runStatusOK(t)
+	out := runStatusOK(t, e)
 	if got, want := statusLine(t, out, 2), "#2 unplanned Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
@@ -369,13 +369,14 @@ func TestStatusIgnoresParentsInOtherRepositories(t *testing.T) {
 }
 
 func TestStatusIgnoresBodyReference(t *testing.T) {
-	newRepo(t)
-	setPages(t, []byte(`{"data":{"repository":{"nameWithOwner":"o/r","issues":{"nodes":[
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, []byte(`{"data":{"repository":{"nameWithOwner":"o/r","issues":{"nodes":[
 		{"number":2,"title":"Issue 2"},
 		{"number":3,"title":"Issue 3","body":"Depends on #2."},
 		{"number":4,"title":"Issue 4","blockedBy":{"nodes":[{"number":2,"state":"OPEN","repository":{"nameWithOwner":"o/r"}}]}}
 	]}}}}`))
-	out := runStatusOK(t)
+	out := runStatusOK(t, e)
 	if got, want := statusLine(t, out, 3), "#3 unplanned Issue 3"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
@@ -385,10 +386,11 @@ func TestStatusIgnoresBodyReference(t *testing.T) {
 }
 
 func TestStatusBareRepository(t *testing.T) {
-	mainWT, _, _ := newBareLayout(t)
+	t.Parallel()
+	e, mainWT, _, _ := newBareLayout(t)
 	writeNested(t, filepath.Join(mainWT, "plans", "2.md"), "plan\n")
-	setRepo(t, []gh.Issue{issue(2), issue(3)}, nil)
-	out := runStatusOK(t)
+	setRepo(t, e, []gh.Issue{issue(2), issue(3)}, nil)
+	out := runStatusOK(t, e)
 	if got, want := statusLine(t, out, 2), "#2 planned Issue 2"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
@@ -398,18 +400,20 @@ func TestStatusBareRepository(t *testing.T) {
 }
 
 func TestStatusGroups(t *testing.T) {
-	setGroupsRepo(t)
-	assertGolden(t, "status-groups", runStatusOK(t))
+	t.Parallel()
+	e := setGroupsRepo(t)
+	assertGolden(t, "status-groups", runStatusOK(t, e))
 }
 
 func TestStatusMarkdown(t *testing.T) {
-	setGroupsRepo(t)
-	assertGolden(t, "status-groups.md", runStatusOK(t, "--md"))
+	t.Parallel()
+	e := setGroupsRepo(t)
+	assertGolden(t, "status-groups.md", runStatusOK(t, e, "--md"))
 }
 
-func setSearchRepo(t *testing.T) {
-	newRepo(t)
-	setRepo(t, []gh.Issue{
+func setSearchRepo(t *testing.T) *env {
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{
 		issue(1, titled("Prune old worktrees")),
 		// #2 matches, and its blocker #3 doesn't.
 		issue(2, titled("prune asks first"), blockedBy(ref(3, "OPEN"))),
@@ -428,42 +432,47 @@ func setSearchRepo(t *testing.T) {
 		issue(25, titled("Prune docs"), subIssues(ref(26, "OPEN"))),
 		issue(26, titled("Prune the README"), parentOf(25)),
 	}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(6, "OPEN")}}}})
+	return e
 }
 
 func TestStatusSearch(t *testing.T) {
-	setSearchRepo(t)
-	assertGolden(t, "status-search", runStatusOK(t, "--search", "prune"))
+	t.Parallel()
+	e := setSearchRepo(t)
+	assertGolden(t, "status-search", runStatusOK(t, e, "--search", "prune"))
 }
 
 func TestStatusSearchMarkdown(t *testing.T) {
-	setSearchRepo(t)
-	assertGolden(t, "status-search.md", runStatusOK(t, "--search", "prune", "--md"))
+	t.Parallel()
+	e := setSearchRepo(t)
+	assertGolden(t, "status-search.md", runStatusOK(t, e, "--search", "prune", "--md"))
 }
 
 func TestStatusSearchWatch(t *testing.T) {
-	newRepo(t)
-	setPages(t,
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e,
 		repoPage(t, issue(1, titled("Prune old worktrees")), issue(2, titled("Fix the guard"))),
 		repoPage(t, issue(1, titled("Prune old worktrees")), issue(2, titled("Prune the guard")), issue(3, titled("Other work"))))
-	setWatchClock(t, 1)
-	assertGolden(t, "status-search-watch", runStatusOK(t, "--watch", "--search", "prune"))
+	setWatchClock(t, e, 1)
+	assertGolden(t, "status-search-watch", runStatusOK(t, e, "--watch", "--search", "prune"))
 }
 
 func TestStatusSearchNoMatch(t *testing.T) {
+	t.Parallel()
 	const want = "No open issue has a title that contains \"zzz\".\n"
 	for _, args := range [][]string{nil, {"--md"}, {"--watch"}} {
-		newRepo(t)
-		setPages(t, repoPage(t, issue(1, titled("Prune old worktrees"))))
-		setWatchClock(t, 0)
-		if got := strings.TrimSuffix(runStatusOK(t, append(args, "--search", "zzz")...), leaveAltScreen); !strings.HasSuffix(got, want) {
+		e := testEnv(t, newRepo(t))
+		setPages(t, e, repoPage(t, issue(1, titled("Prune old worktrees"))))
+		setWatchClock(t, e, 0)
+		if got := strings.TrimSuffix(runStatusOK(t, e, append(args, "--search", "zzz")...), leaveAltScreen); !strings.HasSuffix(got, want) {
 			t.Errorf("status %v output = %q, want it to end with %q", args, got, want)
 		}
 	}
 }
 
-func setLabelRepo(t *testing.T) {
-	newRepo(t)
-	setRepo(t, []gh.Issue{
+func setLabelRepo(t *testing.T) *env {
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{
 		issue(1, labeled("bug")),
 		// #2 matches, and its blocker #3 doesn't.
 		issue(2, labeled("Bug"), blockedBy(ref(3, "OPEN"))),
@@ -481,47 +490,53 @@ func setLabelRepo(t *testing.T) {
 		issue(21, parentOf(20)),
 		issue(22, labeled("feat"), parentOf(20)),
 	}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(6, "OPEN")}}}})
+	return e
 }
 
 func TestStatusLabel(t *testing.T) {
-	setLabelRepo(t)
-	assertGolden(t, "status-label", runStatusOK(t, "--label", "bug"))
+	t.Parallel()
+	e := setLabelRepo(t)
+	assertGolden(t, "status-label", runStatusOK(t, e, "--label", "bug"))
 }
 
 func TestStatusLabelMarkdown(t *testing.T) {
-	setLabelRepo(t)
-	assertGolden(t, "status-label.md", runStatusOK(t, "--label", "bug", "--md"))
+	t.Parallel()
+	e := setLabelRepo(t)
+	assertGolden(t, "status-label.md", runStatusOK(t, e, "--label", "bug", "--md"))
 }
 
 func TestStatusLabelWatch(t *testing.T) {
-	newRepo(t)
-	setPages(t,
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e,
 		repoPage(t, issue(1, labeled("bug")), issue(2, labeled("feat"))),
 		repoPage(t, issue(1, labeled("bug")), issue(2, labeled("feat", "bug")), issue(3, labeled("docs"))))
-	setWatchClock(t, 1)
-	assertGolden(t, "status-label-watch", runStatusOK(t, "--watch", "--label", "bug"))
+	setWatchClock(t, e, 1)
+	assertGolden(t, "status-label-watch", runStatusOK(t, e, "--watch", "--label", "bug"))
 }
 
 func TestStatusLabelAndSearch(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{"--label", "bug", "--search", "prune"},
 		{"-l", "bug", "-S", "prune"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			newRepo(t)
-			setRepo(t, []gh.Issue{
+			e := testEnv(t, newRepo(t))
+			setRepo(t, e, []gh.Issue{
 				issue(1, titled("Prune old worktrees"), labeled("bug")),
 				// #2 has only the label, and #3 has only the title.
 				issue(2, titled("Fix the guard"), labeled("bug")),
 				issue(3, titled("Prune closed sessions"), labeled("feat")),
 				issue(4, titled("PRUNE asks first"), labeled("BUG")),
 			}, nil)
-			assertGolden(t, "status-label-search", runStatusOK(t, args...))
+			assertGolden(t, "status-label-search", runStatusOK(t, e, args...))
 		})
 	}
 }
 
 func TestStatusLabelNoMatch(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		flags []string
 		want  string
@@ -531,10 +546,10 @@ func TestStatusLabelNoMatch(t *testing.T) {
 	}
 	for _, c := range cases {
 		for _, args := range [][]string{nil, {"--md"}, {"--watch"}} {
-			newRepo(t)
-			setPages(t, repoPage(t, issue(1, titled("Prune old worktrees"), labeled("bug"))))
-			setWatchClock(t, 0)
-			if got := strings.TrimSuffix(runStatusOK(t, append(args, c.flags...)...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
+			e := testEnv(t, newRepo(t))
+			setPages(t, e, repoPage(t, issue(1, titled("Prune old worktrees"), labeled("bug"))))
+			setWatchClock(t, e, 0)
+			if got := strings.TrimSuffix(runStatusOK(t, e, append(args, c.flags...)...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
 				t.Errorf("status %v %v output = %q, want it to end with %q", args, c.flags, got, c.want)
 			}
 		}
@@ -542,22 +557,25 @@ func TestStatusLabelNoMatch(t *testing.T) {
 }
 
 func TestStatusNoOpenIssues(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t))
-	if got, want := runStatusOK(t), "This repository has no open issues.\n"; got != want {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t))
+	if got, want := runStatusOK(t, e), "This repository has no open issues.\n"; got != want {
 		t.Errorf("output = %q, want %q", got, want)
 	}
 }
 
 func TestStatusMarkdownNoOpenIssues(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t))
-	if got, want := runStatusOK(t, "--md"), "This repository has no open issues.\n"; got != want {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t))
+	if got, want := runStatusOK(t, e, "--md"), "This repository has no open issues.\n"; got != want {
 		t.Errorf("output = %q, want %q", got, want)
 	}
 }
 
 func TestTermWidthWithoutTerminal(t *testing.T) {
+	t.Parallel()
 	r, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -570,13 +588,14 @@ func TestTermWidthWithoutTerminal(t *testing.T) {
 	}
 	defer file.Close()
 	for name, w := range map[string]io.Writer{"pipe": pw, "file": file, "buffer": &bytes.Buffer{}} {
-		if got := termWidth(w); got != 0 {
-			t.Errorf("termWidth(%s) = %d, want 0", name, got)
+		if got := terminalWidth(w); got != 0 {
+			t.Errorf("terminalWidth(%s) = %d, want 0", name, got)
 		}
 	}
 }
 
 func TestIsTerminalWithoutTerminal(t *testing.T) {
+	t.Parallel()
 	r, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -589,71 +608,73 @@ func TestIsTerminalWithoutTerminal(t *testing.T) {
 	}
 	defer file.Close()
 	for name, w := range map[string]io.Writer{"pipe": pw, "file": file, "buffer": &bytes.Buffer{}} {
-		if isTerminal(w) {
-			t.Errorf("isTerminal(%s) = true, want false", name)
+		if writesToTerminal(w) {
+			t.Errorf("writesToTerminal(%s) = true, want false", name)
 		}
 	}
 }
 
-func setTerminal(t *testing.T, terminal bool) {
+func setTerminal(t *testing.T, e *env, terminal bool) {
 	t.Helper()
-	old := isTerminal
-	isTerminal = func(io.Writer) bool { return terminal }
-	t.Cleanup(func() { isTerminal = old })
+	e.isTerminal = func(io.Writer) bool { return terminal }
 }
 
-func setTermWidth(t *testing.T, width int) {
+func setTermWidth(t *testing.T, e *env, width int) {
 	t.Helper()
-	old := termWidth
-	termWidth = func(io.Writer) int { return width }
-	t.Cleanup(func() { termWidth = old })
+	e.termWidth = func(io.Writer) int { return width }
 }
 
 // setWrapRepo leaves a 20-column title column at width 40.
-func setWrapRepo(t *testing.T) {
+func setWrapRepo(t *testing.T) *env {
 	t.Helper()
-	newRepo(t)
+	e := testEnv(t, newRepo(t))
 	long := issue(1)
 	long.Title = "Wrap titles at words in https://example.com/a-very-long-link for status"
 	parent := issue(2, subIssues(ref(3, "OPEN")))
 	parent.Title = "Parent heading with a long title"
 	child := issue(3, parentOf(2))
 	child.Title = "Nested sub-issue with a title that wraps"
-	setRepo(t, []gh.Issue{long, parent, child}, nil)
+	setRepo(t, e, []gh.Issue{long, parent, child}, nil)
+	return e
 }
 
 func TestStatusWrapsLongTitles(t *testing.T) {
-	setWrapRepo(t)
-	setTermWidth(t, 40)
-	assertGolden(t, "status-wrapped", runStatusOK(t))
+	t.Parallel()
+	e := setWrapRepo(t)
+	setTermWidth(t, e, 40)
+	assertGolden(t, "status-wrapped", runStatusOK(t, e))
 }
 
 func TestStatusWideTerminalKeepsRowsWhole(t *testing.T) {
-	setWrapRepo(t)
-	setTermWidth(t, 200)
-	assertGolden(t, "status-wrapped-wide", runStatusOK(t))
+	t.Parallel()
+	e := setWrapRepo(t)
+	setTermWidth(t, e, 200)
+	assertGolden(t, "status-wrapped-wide", runStatusOK(t, e))
 }
 
 // setLongStateRepo gives #9 a 29-column state, 29 columns of labels and an
 // 82-column title.
-func setLongStateRepo(t *testing.T) {
+func setLongStateRepo(t *testing.T) *env {
 	t.Helper()
-	newRepo(t)
+	e := testEnv(t, newRepo(t))
 	blocked := issue(9, blockedBy(ref(1, "OPEN"), ref(2, "OPEN"), ref(3, "OPEN"), ref(4, "OPEN"), ref(5, "OPEN")), labeled("enhancement", "good first issue"))
 	blocked.Title = "Run each session detached in a terminal multiplexer and read session state from it"
-	setRepo(t, []gh.Issue{issue(1), issue(2), issue(3), issue(4), issue(5), blocked}, nil)
+	setRepo(t, e, []gh.Issue{issue(1), issue(2), issue(3), issue(4), issue(5), blocked}, nil)
+	return e
 }
 
 func TestStatusWrapsLongStates(t *testing.T) {
-	setLongStateRepo(t)
-	setTermWidth(t, 100)
-	assertGolden(t, "status-wrapped-state", runStatusOK(t))
+	t.Parallel()
+	e := setLongStateRepo(t)
+	setTermWidth(t, e, 100)
+	assertGolden(t, "status-wrapped-state", runStatusOK(t, e))
 }
 
 func TestStatusKeepsLongStateWholeWhenRowsFit(t *testing.T) {
-	setLongStateRepo(t)
-	setTermWidth(t, 152)
-	out := runStatusOK(t)
+	t.Parallel()
+	e := setLongStateRepo(t)
+	setTermWidth(t, e, 152)
+	out := runStatusOK(t, e)
 	if got, want := statusLine(t, out, 9), "#9 #1, #2, #3, #4, #5 enhancement, good first issue Run each session detached in a terminal multiplexer and read session state from it"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
@@ -663,18 +684,20 @@ func TestStatusKeepsLongStateWholeWhenRowsFit(t *testing.T) {
 }
 
 func TestStatusWithoutLabelsLeavesColumnOut(t *testing.T) {
-	newRepo(t)
-	setRepo(t, []gh.Issue{issue(1)}, nil)
-	out := runStatusOK(t)
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{issue(1)}, nil)
+	out := runStatusOK(t, e)
 	if want := "  #1  unplanned  Issue 1\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
 }
 
 func TestStatusNarrowTerminalKeepsTitleOnOneRow(t *testing.T) {
-	setWrapRepo(t)
-	setTermWidth(t, 39)
-	out := runStatusOK(t)
+	t.Parallel()
+	e := setWrapRepo(t)
+	setTermWidth(t, e, 39)
+	out := runStatusOK(t, e)
 	if got, want := statusLine(t, out, 1), "#1 unplanned Wrap titles at words in https://example.com/a-very-long-link for status"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
@@ -684,11 +707,12 @@ func TestStatusNarrowTerminalKeepsTitleOnOneRow(t *testing.T) {
 }
 
 func TestStatusMarkdownShowsFullTitles(t *testing.T) {
-	newRepo(t)
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
 	is := issue(2)
 	is.Title = "Show what is planned, building and ready next in a repository"
-	setRepo(t, []gh.Issue{is, issue(3), issue(4, labeled("bug", "good first issue"))}, nil)
-	out := runStatusOK(t, "--md")
+	setRepo(t, e, []gh.Issue{is, issue(3), issue(4, labeled("bug", "good first issue"))}, nil)
+	out := runStatusOK(t, e, "--md")
 	if want := "- #4 Issue 4 `bug` `good first issue` (unplanned)\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
@@ -701,11 +725,12 @@ func TestStatusMarkdownShowsFullTitles(t *testing.T) {
 }
 
 func TestStatusMarkdownEscapesTitles(t *testing.T) {
-	newRepo(t)
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
 	is := issue(2)
 	is.Title = "Fix *glob* <details> in [docs] for `run_all`"
-	setRepo(t, []gh.Issue{is, issue(3)}, nil)
-	out := runStatusOK(t, "--md")
+	setRepo(t, e, []gh.Issue{is, issue(3)}, nil)
+	out := runStatusOK(t, e, "--md")
 	if want := "- #2 Fix \\*glob\\* \\<details\\> in \\[docs\\] for `run_all` (unplanned)\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
@@ -715,11 +740,12 @@ func TestStatusMarkdownEscapesTitles(t *testing.T) {
 }
 
 func TestStatusMarkdownEscapesUnpairedBacktick(t *testing.T) {
-	newRepo(t)
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
 	is := issue(2, labeled("bug"))
 	is.Title = "Fix ` parsing"
-	setRepo(t, []gh.Issue{is, issue(3, labeled("bug"))}, nil)
-	out := runStatusOK(t, "--md")
+	setRepo(t, e, []gh.Issue{is, issue(3, labeled("bug"))}, nil)
+	out := runStatusOK(t, e, "--md")
 	if want := "- #2 Fix \\` parsing `bug` (unplanned)\n"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
@@ -729,8 +755,10 @@ func TestStatusMarkdownEscapesUnpairedBacktick(t *testing.T) {
 }
 
 func TestStatusUnknownFlag(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"status", "--x"}, &stdout, &stderr); code != 2 {
+	if code := e.run([]string{"status", "--x"}, &stdout, &stderr); code != 2 {
 		t.Fatalf("exit code = %d, want 2", code)
 	}
 	if got := stderr.String(); !strings.HasPrefix(got, "bot-sessions status: unknown flag: --x\n") {
@@ -738,11 +766,12 @@ func TestStatusUnknownFlag(t *testing.T) {
 	}
 }
 
-func setGroupsRepo(t *testing.T) {
+func setGroupsRepo(t *testing.T) *env {
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	saved := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	planSavedAt(t, dir, 7, saved)
-	setRepo(t, []gh.Issue{
+	setRepo(t, e, []gh.Issue{
 		// A chain: #1, then #2, then #3.
 		issue(1, labeled("bug", "docs")),
 		issue(2, blockedBy(ref(1, "OPEN"))),
@@ -778,9 +807,11 @@ func setGroupsRepo(t *testing.T) {
 		{Number: 31, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(8, "OPEN")}}},
 		{Number: 32, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(18, "OPEN")}}},
 	})
+	return e
 }
 
 func TestStatusBuildingNote(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		it   item
 		want string
@@ -795,7 +826,8 @@ func TestStatusBuildingNote(t *testing.T) {
 }
 
 func TestStatusReadsEveryPage(t *testing.T) {
-	newRepo(t)
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
 	page := func(n int, next bool) []byte {
 		var resp repoResponse
 		resp.Data.Repository.NameWithOwner = "o/r"
@@ -805,14 +837,14 @@ func TestStatusReadsEveryPage(t *testing.T) {
 		b, _ := json.Marshal(resp)
 		return b
 	}
-	setPages(t, page(1, true), page(2, false))
+	setPages(t, e, page(1, true), page(2, false))
 	var cursors []string
-	inner := gh.GraphQL
-	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	inner := e.gh.GraphQL
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		cursors = append(cursors, vars["cursor"])
 		return inner(ctx, host, repo, query, vars)
 	}
-	out := runStatusOK(t)
+	out := runStatusOK(t, e)
 	statusLine(t, out, 1)
 	statusLine(t, out, 2)
 	if got := strings.Join(cursors, ","); got != ",after-1" {
@@ -821,9 +853,9 @@ func TestStatusReadsEveryPage(t *testing.T) {
 }
 
 // setNumbersRepo names #1, #6, #10 and #21 in the tests that use it.
-func setNumbersRepo(t *testing.T) {
-	newRepo(t)
-	setRepo(t, []gh.Issue{
+func setNumbersRepo(t *testing.T) *env {
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{
 		// Named #1 is blocked by #2, which isn't named.
 		issue(1, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(2, "OPEN"))),
 		issue(2),
@@ -844,41 +876,48 @@ func setNumbersRepo(t *testing.T) {
 		{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(6, "OPEN")}}},
 		{Number: 31, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(7, "OPEN")}}},
 	})
+	return e
 }
 
 func TestStatusNumbers(t *testing.T) {
-	setNumbersRepo(t)
-	assertGolden(t, "status-numbers", runStatusOK(t, "21", "10", "1", "6", "1"))
+	t.Parallel()
+	e := setNumbersRepo(t)
+	assertGolden(t, "status-numbers", runStatusOK(t, e, "21", "10", "1", "6", "1"))
 }
 
 func TestStatusNumbersMarkdown(t *testing.T) {
-	setNumbersRepo(t)
-	assertGolden(t, "status-numbers.md", runStatusOK(t, "--md", "1", "6", "10", "21"))
+	t.Parallel()
+	e := setNumbersRepo(t)
+	assertGolden(t, "status-numbers.md", runStatusOK(t, e, "--md", "1", "6", "10", "21"))
 }
 
 func TestStatusNumbersLabelAndSearch(t *testing.T) {
-	setNumbersRepo(t)
-	assertGolden(t, "status-numbers-label-search", runStatusOK(t, "--label", "bug", "--search", "prune", "1", "6", "10", "21"))
+	t.Parallel()
+	e := setNumbersRepo(t)
+	assertGolden(t, "status-numbers-label-search", runStatusOK(t, e, "--label", "bug", "--search", "prune", "1", "6", "10", "21"))
 }
 
 func TestStatusNumbersExpand(t *testing.T) {
-	setNumbersRepo(t)
-	assertGolden(t, "status-numbers-expand", runStatusOK(t, "--expand", "1", "6", "10", "21"))
+	t.Parallel()
+	e := setNumbersRepo(t)
+	assertGolden(t, "status-numbers-expand", runStatusOK(t, e, "--expand", "1", "6", "10", "21"))
 }
 
 func TestStatusNumbersExpandMarkdown(t *testing.T) {
-	setNumbersRepo(t)
-	assertGolden(t, "status-numbers-expand.md", runStatusOK(t, "--md", "--expand", "1", "6", "10", "21"))
+	t.Parallel()
+	e := setNumbersRepo(t)
+	assertGolden(t, "status-numbers-expand.md", runStatusOK(t, e, "--md", "--expand", "1", "6", "10", "21"))
 }
 
 func TestStatusNumbersExpandSearch(t *testing.T) {
-	setNumbersRepo(t)
-	assertGolden(t, "status-numbers-expand-search", runStatusOK(t, "--expand", "--search", "issue 10", "10"))
+	t.Parallel()
+	e := setNumbersRepo(t)
+	assertGolden(t, "status-numbers-expand-search", runStatusOK(t, e, "--expand", "--search", "issue 10", "10"))
 }
 
-func setChainRepo(t *testing.T) {
-	newRepo(t)
-	setRepo(t, []gh.Issue{
+func setChainRepo(t *testing.T) *env {
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{
 		// Three levels: #1 waits on #2, #2 on #3, and #3 on another repository.
 		issue(1, blockedBy(ref(2, "OPEN"))),
 		issue(2, parentOf(20), blockedBy(ref(3, "OPEN"))),
@@ -894,35 +933,40 @@ func setChainRepo(t *testing.T) {
 		issue(33),
 		issue(5),
 	}, nil)
+	return e
 }
 
 func TestStatusChain(t *testing.T) {
-	setChainRepo(t)
-	assertGolden(t, "status-chain", runStatusOK(t, "--chain", "1", "4"))
+	t.Parallel()
+	e := setChainRepo(t)
+	assertGolden(t, "status-chain", runStatusOK(t, e, "--chain", "1", "4"))
 }
 
 func TestStatusChainMarkdown(t *testing.T) {
-	setChainRepo(t)
-	assertGolden(t, "status-chain.md", runStatusOK(t, "--md", "--chain", "1", "4"))
+	t.Parallel()
+	e := setChainRepo(t)
+	assertGolden(t, "status-chain.md", runStatusOK(t, e, "--md", "--chain", "1", "4"))
 }
 
 func TestStatusChainSearch(t *testing.T) {
-	setChainRepo(t)
-	assertGolden(t, "status-chain-search", runStatusOK(t, "--chain", "--search", "prune", "1"))
+	t.Parallel()
+	e := setChainRepo(t)
+	assertGolden(t, "status-chain-search", runStatusOK(t, e, "--chain", "--search", "prune", "1"))
 }
 
 func TestStatusChainWatch(t *testing.T) {
-	newRepo(t)
-	setPages(t,
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e,
 		repoPage(t, issue(1, blockedBy(ref(2, "OPEN"))), issue(2, blockedBy(ref(3, "OPEN"))), issue(3), issue(5)),
 		repoPage(t, issue(1, blockedBy(ref(2, "OPEN"))), issue(2), issue(5)))
-	setWatchClock(t, 1)
-	assertGolden(t, "status-chain-watch", runStatusOK(t, "--watch", "--chain", "1"))
+	setWatchClock(t, e, 1)
+	assertGolden(t, "status-chain-watch", runStatusOK(t, e, "--watch", "--chain", "1"))
 }
 
-func setAroundRepo(t *testing.T) {
-	newRepo(t)
-	setRepo(t, []gh.Issue{
+func setAroundRepo(t *testing.T) *env {
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{
 		issue(2, blockedBy(ref(3, "OPEN"))),
 		issue(3, blockedBy(ref(4, "OPEN"))),
 		issue(4),
@@ -935,42 +979,47 @@ func setAroundRepo(t *testing.T) {
 		issue(9),
 		issue(10, subIssues(ref(7, "OPEN"))),
 	}, nil)
+	return e
 }
 
 func TestStatusAround(t *testing.T) {
+	t.Parallel()
 	for _, flag := range []string{"--around", "-a"} {
 		t.Run(flag, func(t *testing.T) {
-			setAroundRepo(t)
-			assertGolden(t, "status-around", runStatusOK(t, flag, "2"))
+			e := setAroundRepo(t)
+			assertGolden(t, "status-around", runStatusOK(t, e, flag, "2"))
 		})
 	}
 }
 
 func TestStatusAroundOnlyBlocks(t *testing.T) {
-	setAroundRepo(t)
-	got := runStatusOK(t, "--around", "4")
+	t.Parallel()
+	e := setAroundRepo(t)
+	got := runStatusOK(t, e, "--around", "4")
 	if want := "Ready now\n  #4  unplanned  Issue 4\nBlocked\n  #3  #4         Issue 3\n"; got != want {
 		t.Errorf("output = %q, want %q", got, want)
 	}
 }
 
 func TestStatusAroundMarkdown(t *testing.T) {
-	setAroundRepo(t)
-	assertGolden(t, "status-around.md", runStatusOK(t, "--md", "--around", "2"))
+	t.Parallel()
+	e := setAroundRepo(t)
+	assertGolden(t, "status-around.md", runStatusOK(t, e, "--md", "--around", "2"))
 }
 
 func TestStatusAroundWatch(t *testing.T) {
-	newRepo(t)
-	setPages(t,
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e,
 		repoPage(t, issue(1, blockedBy(ref(2, "OPEN"))), issue(2), issue(3), issue(4)),
 		repoPage(t, issue(1, blockedBy(ref(2, "OPEN"))), issue(2), issue(3, blockedBy(ref(1, "OPEN"))), issue(4)))
-	setWatchClock(t, 1)
-	assertGolden(t, "status-around-watch", runStatusOK(t, "--watch", "--around", "1"))
+	setWatchClock(t, e, 1)
+	assertGolden(t, "status-around-watch", runStatusOK(t, e, "--watch", "--around", "1"))
 }
 
-func setBlockedByRepo(t *testing.T) {
-	newRepo(t)
-	setRepo(t, []gh.Issue{
+func setBlockedByRepo(t *testing.T) *env {
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{
 		issue(1),
 		issue(2, blockedBy(ref(1, "OPEN"))),
 		// #3 keeps its whole blocker note.
@@ -989,34 +1038,38 @@ func setBlockedByRepo(t *testing.T) {
 		issue(21, parentOf(20)),
 		issue(22, parentOf(20)),
 	}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(6, "OPEN")}}}})
+	return e
 }
 
 func TestStatusBlockedBy(t *testing.T) {
+	t.Parallel()
 	for _, flag := range []string{"--blocked-by", "-B"} {
 		t.Run(flag, func(t *testing.T) {
-			setBlockedByRepo(t)
-			assertGolden(t, "status-blocked-by", runStatusOK(t, flag, "1"))
+			e := setBlockedByRepo(t)
+			assertGolden(t, "status-blocked-by", runStatusOK(t, e, flag, "1"))
 		})
 	}
 }
 
 func TestStatusBlockedByMarkdown(t *testing.T) {
-	setBlockedByRepo(t)
-	assertGolden(t, "status-blocked-by.md", runStatusOK(t, "--blocked-by", "1", "--md"))
+	t.Parallel()
+	e := setBlockedByRepo(t)
+	assertGolden(t, "status-blocked-by.md", runStatusOK(t, e, "--blocked-by", "1", "--md"))
 }
 
 func TestStatusBlockedByWatch(t *testing.T) {
-	newRepo(t)
-	setPages(t,
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e,
 		repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN"))), issue(3)),
 		repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN"))), issue(3, blockedBy(ref(1, "OPEN")))))
-	setWatchClock(t, 1)
-	assertGolden(t, "status-blocked-by-watch", runStatusOK(t, "--watch", "--blocked-by", "1"))
+	setWatchClock(t, e, 1)
+	assertGolden(t, "status-blocked-by-watch", runStatusOK(t, e, "--watch", "--blocked-by", "1"))
 }
 
-func setBlockedBySearchRepo(t *testing.T) {
-	newRepo(t)
-	setRepo(t, []gh.Issue{
+func setBlockedBySearchRepo(t *testing.T) *env {
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{
 		issue(1),
 		issue(2, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
 		// #3 lacks the label, #4 the title and #5 the blocker.
@@ -1026,19 +1079,22 @@ func setBlockedBySearchRepo(t *testing.T) {
 		issue(6, titled("Prune branches"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
 		issue(9),
 	}, nil)
+	return e
 }
 
 func TestStatusBlockedByLabelAndSearch(t *testing.T) {
-	setBlockedBySearchRepo(t)
-	assertGolden(t, "status-blocked-by-label-search", runStatusOK(t, "--blocked-by", "1", "--label", "bug", "--search", "prune"))
-	setBlockedBySearchRepo(t)
-	got := runStatusOK(t, "--blocked-by", "1", "--label", "bug", "--search", "prune", "2", "5")
+	t.Parallel()
+	e := setBlockedBySearchRepo(t)
+	assertGolden(t, "status-blocked-by-label-search", runStatusOK(t, e, "--blocked-by", "1", "--label", "bug", "--search", "prune"))
+	e = setBlockedBySearchRepo(t)
+	got := runStatusOK(t, e, "--blocked-by", "1", "--label", "bug", "--search", "prune", "2", "5")
 	if want := "Blocked\n  #2  #1  bug  Prune old worktrees\n"; got != want {
 		t.Errorf("output = %q, want %q", got, want)
 	}
 }
 
 func TestStatusBlockedByNoMatch(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		flags []string
 		want  string
@@ -1051,13 +1107,13 @@ func TestStatusBlockedByNoMatch(t *testing.T) {
 	}
 	for _, c := range cases {
 		for _, args := range [][]string{nil, {"--md"}, {"--watch"}} {
-			newRepo(t)
-			setPages(t, repoPage(t,
+			e := testEnv(t, newRepo(t))
+			setPages(t, e, repoPage(t,
 				issue(1),
 				issue(2, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
 				issue(3, blockedBy(ref(4, "CLOSED")))))
-			setWatchClock(t, 0)
-			if got := strings.TrimSuffix(runStatusOK(t, append(args, c.flags...)...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
+			setWatchClock(t, e, 0)
+			if got := strings.TrimSuffix(runStatusOK(t, e, append(args, c.flags...)...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
 				t.Errorf("status %v %v output = %q, want it to end with %q", args, c.flags, got, c.want)
 			}
 		}
@@ -1065,15 +1121,17 @@ func TestStatusBlockedByNoMatch(t *testing.T) {
 }
 
 func TestStatusNumbersWatch(t *testing.T) {
-	newRepo(t)
-	setPages(t,
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e,
 		repoPage(t, issue(1), issue(2)),
 		repoPage(t, issue(1), issue(2), issue(3)))
-	setWatchClock(t, 1)
-	assertGolden(t, "status-numbers-watch", runStatusOK(t, "--watch", "1"))
+	setWatchClock(t, e, 1)
+	assertGolden(t, "status-numbers-watch", runStatusOK(t, e, "--watch", "1"))
 }
 
 func TestStatusNumbersNoMatch(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		flags []string
 		want  string
@@ -1084,10 +1142,10 @@ func TestStatusNumbersNoMatch(t *testing.T) {
 	}
 	for _, c := range cases {
 		for _, args := range [][]string{nil, {"--md"}, {"--watch"}} {
-			newRepo(t)
-			setPages(t, repoPage(t, issue(1, titled("Prune old worktrees"), labeled("bug")), issue(2, titled("zzz"), labeled("zzz"))))
-			setWatchClock(t, 0)
-			if got := strings.TrimSuffix(runStatusOK(t, append(append(args, c.flags...), "1")...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
+			e := testEnv(t, newRepo(t))
+			setPages(t, e, repoPage(t, issue(1, titled("Prune old worktrees"), labeled("bug")), issue(2, titled("zzz"), labeled("zzz"))))
+			setWatchClock(t, e, 0)
+			if got := strings.TrimSuffix(runStatusOK(t, e, append(append(args, c.flags...), "1")...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
 				t.Errorf("status %v %v 1 output = %q, want it to end with %q", args, c.flags, got, c.want)
 			}
 		}
@@ -1095,24 +1153,26 @@ func TestStatusNumbersNoMatch(t *testing.T) {
 }
 
 func TestStatusNumbersWatchIssueCloses(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t, issue(1), issue(2)), repoPage(t, issue(2)))
-	setWatchClock(t, 1)
-	if got, want := runStatusOK(t, "--watch", "1"), "No named issue is open.\n"+leaveAltScreen; !strings.HasSuffix(got, want) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1), issue(2)), repoPage(t, issue(2)))
+	setWatchClock(t, e, 1)
+	if got, want := runStatusOK(t, e, "--watch", "1"), "No named issue is open.\n"+leaveAltScreen; !strings.HasSuffix(got, want) {
 		t.Errorf("output = %q, want it to end with %q", got, want)
 	}
 }
 
 func TestStatusNumbersNotOpen(t *testing.T) {
+	t.Parallel()
 	const want = "bot-sessions status: #2 is not an open issue in this repository\n" +
 		"bot-sessions status: #9 is not an open issue in this repository\n"
 	for _, args := range [][]string{nil, {"--watch"}} {
-		newRepo(t)
-		setRepo(t, []gh.Issue{issue(1, subIssues(ref(2, "CLOSED")))}, nil)
-		setWatchClock(t, 0)
-		setTerminal(t, false)
+		e := testEnv(t, newRepo(t))
+		setRepo(t, e, []gh.Issue{issue(1, subIssues(ref(2, "CLOSED")))}, nil)
+		setWatchClock(t, e, 0)
+		setTerminal(t, e, false)
 		var stdout, stderr bytes.Buffer
-		if code := run(append(append([]string{"status"}, args...), "2", "1", "9"), &stdout, &stderr); code != 2 {
+		if code := e.run(append(append([]string{"status"}, args...), "2", "1", "9"), &stdout, &stderr); code != 2 {
 			t.Fatalf("status %v exit code = %d, want 2", args, code)
 		}
 		if got := stderr.String(); got != want {
@@ -1122,12 +1182,14 @@ func TestStatusNumbersNotOpen(t *testing.T) {
 			t.Errorf("status %v stdout = %q, want it empty", args, stdout.String())
 		}
 	}
-	newRepo(t)
-	setRepo(t, []gh.Issue{issue(1)}, nil)
-	statusLine(t, runStatusOK(t, "1"), 1)
+	e := testEnv(t, newRepo(t))
+	setRepo(t, e, []gh.Issue{issue(1)}, nil)
+	statusLine(t, runStatusOK(t, e, "1"), 1)
 }
 
 func TestStatusArgumentErrors(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
 	tests := []struct {
 		args []string
 		want string
@@ -1144,7 +1206,7 @@ func TestStatusArgumentErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			if code := run(append([]string{"status"}, tt.args...), &stdout, &stderr); code != 2 {
+			if code := e.run(append([]string{"status"}, tt.args...), &stdout, &stderr); code != 2 {
 				t.Fatalf("exit code = %d, want 2", code)
 			}
 			if got := stderr.String(); got != tt.want {
@@ -1153,33 +1215,31 @@ func TestStatusArgumentErrors(t *testing.T) {
 		})
 	}
 	t.Run("--md 142", func(t *testing.T) {
-		newRepo(t)
-		setRepo(t, []gh.Issue{issue(142)}, nil)
-		if got, want := runStatusOK(t, "--md", "142"), "## Ready now\n\n- #142 Issue 142 (unplanned)\n"; got != want {
+		e := testEnv(t, newRepo(t))
+		setRepo(t, e, []gh.Issue{issue(142)}, nil)
+		if got, want := runStatusOK(t, e, "--md", "142"), "## Ready now\n\n- #142 Issue 142 (unplanned)\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
 	})
 	t.Run("--blocked-by 1", func(t *testing.T) {
-		newRepo(t)
-		setRepo(t, []gh.Issue{issue(1), issue(2, blockedBy(ref(1, "OPEN")))}, nil)
-		if got, want := runStatusOK(t, "--blocked-by", "1"), "Blocked\n  #2  #1  Issue 2\n"; got != want {
+		e := testEnv(t, newRepo(t))
+		setRepo(t, e, []gh.Issue{issue(1), issue(2, blockedBy(ref(1, "OPEN")))}, nil)
+		if got, want := runStatusOK(t, e, "--blocked-by", "1"), "Blocked\n  #2  #1  Issue 2\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
 	})
 	t.Run("--expand 10", func(t *testing.T) {
-		newRepo(t)
-		setRepo(t, []gh.Issue{issue(10)}, nil)
-		if got, want := runStatusOK(t, "--expand", "10"), "Ready now\n  #10  unplanned  Issue 10\n"; got != want {
+		e := testEnv(t, newRepo(t))
+		setRepo(t, e, []gh.Issue{issue(10)}, nil)
+		if got, want := runStatusOK(t, e, "--expand", "10"), "Ready now\n  #10  unplanned  Issue 10\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
 	})
 }
 
-func setWatchKeys(t *testing.T, ks <-chan keys.Key, restore func()) {
+func setWatchKeys(t *testing.T, e *env, ks <-chan keys.Key, restore func()) {
 	t.Helper()
-	old := watchKeys
-	watchKeys = func() (<-chan keys.Key, func()) { return ks, restore }
-	t.Cleanup(func() { watchKeys = old })
+	e.watchKeys = func() (<-chan keys.Key, func()) { return ks, restore }
 }
 
 // spun is the spinner's output during a refresh that ends before it turns.
@@ -1187,17 +1247,14 @@ const spun = "Refreshing |\r\x1b[K"
 
 // setWatchClock fixes now at 15:04:05, keeps the spinner still, treats stdout
 // as a terminal and lets the watch loop refresh the given number of times.
-func setWatchClock(t *testing.T, refreshes int) {
+func setWatchClock(t *testing.T, e *env, refreshes int) {
 	t.Helper()
-	setTerminal(t, true)
-	setWatchKeys(t, nil, func() {})
-	oldSpin := spinEvery
-	spinEvery = time.Hour
-	t.Cleanup(func() { spinEvery = oldSpin })
-	oldNow, oldSleep := now, sleep
+	setTerminal(t, e, true)
+	setWatchKeys(t, e, nil, func() {})
+	e.spinEvery = time.Hour
 	clock := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
-	now = func() time.Time { return clock }
-	sleep = func(ctx context.Context, d time.Duration) bool {
+	e.now = func() time.Time { return clock }
+	e.sleep = func(ctx context.Context, d time.Duration) bool {
 		if refreshes == 0 {
 			return false
 		}
@@ -1205,7 +1262,6 @@ func setWatchClock(t *testing.T, refreshes int) {
 		clock = clock.Add(d)
 		return true
 	}
-	t.Cleanup(func() { now, sleep = oldNow, oldSleep })
 }
 
 func repoPage(t *testing.T, issues ...gh.Issue) []byte {
@@ -1221,18 +1277,20 @@ func repoPage(t *testing.T, issues ...gh.Issue) []byte {
 }
 
 func TestStatusWatchRefreshes(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN")))), repoPage(t, issue(2)))
-	setWatchClock(t, 1)
-	assertGolden(t, "status-watch", runStatusOK(t, "--watch"))
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN")))), repoPage(t, issue(2)))
+	setWatchClock(t, e, 1)
+	assertGolden(t, "status-watch", runStatusOK(t, e, "--watch"))
 }
 
 func TestStatusWatchPlainRefreshes(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN")))), repoPage(t, issue(2)))
-	setWatchClock(t, 1)
-	setTerminal(t, false)
-	out := runStatusOK(t, "--watch")
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1), issue(2, blockedBy(ref(1, "OPEN")))), repoPage(t, issue(2)))
+	setWatchClock(t, e, 1)
+	setTerminal(t, e, false)
+	out := runStatusOK(t, e, "--watch")
 	assertGolden(t, "status-watch-plain", out)
 	if strings.ContainsAny(out, "\x1b\r") {
 		t.Errorf("output = %q, want it without escape codes or carriage returns", out)
@@ -1240,20 +1298,21 @@ func TestStatusWatchPlainRefreshes(t *testing.T) {
 }
 
 func TestStatusWatchPlainFailedRefresh(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t, issue(1)))
-	inner := gh.GraphQL
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1)))
+	inner := e.gh.GraphQL
 	calls := 0
-	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		calls++
 		if calls == 2 {
 			return nil, errors.New("gh api graphql: exit status 1: rate limited")
 		}
 		return inner(ctx, host, repo, query, vars)
 	}
-	setWatchClock(t, 1)
-	setTerminal(t, false)
-	out := runStatusOK(t, "--watch", "--interval", "10s")
+	setWatchClock(t, e, 1)
+	setTerminal(t, e, false)
+	out := runStatusOK(t, e, "--watch", "--interval", "10s")
 	want := "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
 		"Ready now\n  #1  unplanned  Issue 1\n" +
 		"\nRefresh at 15:04:15 failed: gh api graphql: exit status 1: rate limited\n"
@@ -1263,17 +1322,18 @@ func TestStatusWatchPlainFailedRefresh(t *testing.T) {
 }
 
 func TestStatusWatchPlainHidesSpinner(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t, issue(1)))
-	setWatchClock(t, 0)
-	setTerminal(t, false)
-	spinEvery = time.Millisecond
-	inner := gh.GraphQL
-	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1)))
+	setWatchClock(t, e, 0)
+	setTerminal(t, e, false)
+	e.spinEvery = time.Millisecond
+	inner := e.gh.GraphQL
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		time.Sleep(50 * time.Millisecond)
 		return inner(ctx, host, repo, query, vars)
 	}
-	out := runStatusOK(t, "--watch")
+	out := runStatusOK(t, e, "--watch")
 	want := "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\nReady now\n  #1  unplanned  Issue 1\n"
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
@@ -1281,50 +1341,51 @@ func TestStatusWatchPlainHidesSpinner(t *testing.T) {
 }
 
 func TestStatusWatchNoOpenIssues(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t))
-	setWatchClock(t, 0)
-	assertGolden(t, "status-watch-empty", runStatusOK(t, "--watch"))
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t))
+	setWatchClock(t, e, 0)
+	assertGolden(t, "status-watch-empty", runStatusOK(t, e, "--watch"))
 }
 
 func TestStatusWatchIntervalIncludesFetchTime(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t, issue(1)), repoPage(t, issue(1)))
-	oldNow, oldSleep := now, sleep
-	t.Cleanup(func() { now, sleep = oldNow, oldSleep })
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1)), repoPage(t, issue(1)))
 	clock := time.Date(2026, 1, 2, 15, 4, 5, 0, time.Local)
-	now = func() time.Time { return clock }
-	inner := gh.GraphQL
-	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.now = func() time.Time { return clock }
+	inner := e.gh.GraphQL
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		clock = clock.Add(3 * time.Second)
 		return inner(ctx, host, repo, query, vars)
 	}
 	var waits []time.Duration
-	sleep = func(ctx context.Context, d time.Duration) bool {
+	e.sleep = func(ctx context.Context, d time.Duration) bool {
 		waits = append(waits, d)
 		clock = clock.Add(d)
 		return len(waits) < 2
 	}
-	runStatusOK(t, "--watch")
+	runStatusOK(t, e, "--watch")
 	if got, want := fmt.Sprint(waits), "[27s 27s]"; got != want {
 		t.Errorf("waits = %s, want %s", got, want)
 	}
 }
 
 func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t, issue(1)))
-	inner := gh.GraphQL
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1)))
+	inner := e.gh.GraphQL
 	calls := 0
-	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		calls++
 		if calls == 2 {
 			return nil, errors.New("gh api graphql: exit status 1: rate limited")
 		}
 		return inner(ctx, host, repo, query, vars)
 	}
-	setWatchClock(t, 1)
-	out := runStatusOK(t, "--watch", "--interval", "10s")
+	setWatchClock(t, e, 1)
+	out := runStatusOK(t, e, "--watch", "--interval", "10s")
 	frame := clearScreen + "Updated 15:04:05. Refreshes every 10s. Press Ctrl+C to stop.\n\n" +
 		"Ready now\n  #1  unplanned  Issue 1\n"
 	want := spun + enterAltScreen + frame + "\n" + spun +
@@ -1335,13 +1396,14 @@ func TestStatusWatchKeepsViewAfterFailedRefresh(t *testing.T) {
 }
 
 func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t, issue(1)))
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1)))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	inner := gh.GraphQL
+	inner := e.gh.GraphQL
 	calls := 0
-	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		calls++
 		if calls == 2 {
 			cancel()
@@ -1349,9 +1411,9 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 		}
 		return inner(ctx, host, repo, query, vars)
 	}
-	setWatchClock(t, 1)
+	setWatchClock(t, e, 1)
 	var stdout, stderr bytes.Buffer
-	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
+	if code := e.watchStatus(ctx, &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	want := spun + enterAltScreen + clearScreen + "Updated 15:04:05. Refreshes every 30s. Press Ctrl+C to stop.\n\n" +
@@ -1363,14 +1425,15 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringRefresh(t *testing.T) {
 }
 
 func TestStatusWatchStopsWithoutWaitingForAHungRefresh(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t, issue(1)))
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1)))
 	ctx, cancel := context.WithCancel(context.Background())
 	release := make(chan struct{})
 	defer close(release)
-	inner := gh.GraphQL
+	inner := e.gh.GraphQL
 	calls := 0
-	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		calls++
 		if calls == 2 {
 			cancel()
@@ -1379,9 +1442,9 @@ func TestStatusWatchStopsWithoutWaitingForAHungRefresh(t *testing.T) {
 		}
 		return inner(ctx, host, repo, query, vars)
 	}
-	setWatchClock(t, 1)
+	setWatchClock(t, e, 1)
 	code := make(chan int, 1)
-	go func() { code <- watchStatus(ctx, io.Discard, io.Discard, 30*time.Second, statusFilter{}) }()
+	go func() { code <- e.watchStatus(ctx, io.Discard, io.Discard, 30*time.Second, statusFilter{}) }()
 	select {
 	case c := <-code:
 		if c != 0 {
@@ -1393,20 +1456,19 @@ func TestStatusWatchStopsWithoutWaitingForAHungRefresh(t *testing.T) {
 }
 
 func TestStatusWatchStopsQuietlyWhenInterruptedDuringFirstFetch(t *testing.T) {
-	newRepo(t)
-	setProjects(t, t.TempDir())
-	stubGhRepo(t)
-	old := gh.GraphQL
-	t.Cleanup(func() { gh.GraphQL = old })
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setProjects(t, e, t.TempDir())
+	stubGhRepo(t, e)
 	ctx, cancel := context.WithCancel(context.Background())
-	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		cancel()
 		<-ctx.Done()
 		return nil, errors.New("gh api graphql: exit status 1: interrupted")
 	}
-	setWatchClock(t, 0)
+	setWatchClock(t, e, 0)
 	var stdout, stderr bytes.Buffer
-	if code := watchStatus(ctx, &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
+	if code := e.watchStatus(ctx, &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	if stdout.String() != spun || stderr.Len() != 0 {
@@ -1415,34 +1477,34 @@ func TestStatusWatchStopsQuietlyWhenInterruptedDuringFirstFetch(t *testing.T) {
 }
 
 func TestStatusWatchSpinnerTurnsDuringASlowRefresh(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t, issue(1)))
-	setWatchClock(t, 0)
-	spinEvery = time.Millisecond
-	inner := gh.GraphQL
-	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1)))
+	setWatchClock(t, e, 0)
+	e.spinEvery = time.Millisecond
+	inner := e.gh.GraphQL
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		time.Sleep(50 * time.Millisecond)
 		return inner(ctx, host, repo, query, vars)
 	}
-	out := runStatusOK(t, "--watch")
+	out := runStatusOK(t, e, "--watch")
 	if want := "Refreshing |\rRefreshing /\rRefreshing -\rRefreshing \\"; !strings.HasPrefix(out, want) {
 		t.Errorf("output = %q, want it to start with %q", out, want)
 	}
 }
 
 func TestStatusWatchFirstFetchFails(t *testing.T) {
-	newRepo(t)
-	fakeStatusTools(t)
-	stubGhRepo(t)
-	old := gh.GraphQL
-	gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	fakeStatusTools(t, e)
+	stubGhRepo(t, e)
+	e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
 		return nil, gh.ErrNotInstalled
 	}
-	t.Cleanup(func() { gh.GraphQL = old })
-	setProjects(t, t.TempDir())
-	setWatchClock(t, 0)
+	setProjects(t, e, t.TempDir())
+	setWatchClock(t, e, 0)
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"status", "--watch"}, &stdout, &stderr); code != 1 {
+	if code := e.run([]string{"status", "--watch"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
 	if got, want := stderr.String(), "bot-sessions status: gh is not installed or not on PATH\n"; got != want {
@@ -1496,6 +1558,7 @@ func (l *screenLog) keys(ks ...keys.Key) {
 }
 
 func TestScreenScroll(t *testing.T) {
+	t.Parallel()
 	l := newScreenLog()
 	l.step("show 12 lines", func() { l.scr.show(numberedLines(12)) })
 	l.keys(keys.Down, keys.Up, keys.Up, keys.PageDown, keys.PageDown, keys.Down, keys.PageUp, keys.Home, keys.End)
@@ -1504,6 +1567,7 @@ func TestScreenScroll(t *testing.T) {
 }
 
 func TestScreenShortFrameStaysPut(t *testing.T) {
+	t.Parallel()
 	l := newScreenLog()
 	l.step("show 3 lines", func() { l.scr.show(numberedLines(3)) })
 	l.keys(keys.Down, keys.PageDown, keys.End, keys.Up, keys.Home)
@@ -1511,6 +1575,7 @@ func TestScreenShortFrameStaysPut(t *testing.T) {
 }
 
 func TestScreenSpinnerOnLastRow(t *testing.T) {
+	t.Parallel()
 	l := newScreenLog()
 	l.step("show 12 lines", func() { l.scr.show(numberedLines(12)) })
 	l.step("spin", func() { l.scr.spin("Refreshing |") })
@@ -1520,6 +1585,7 @@ func TestScreenSpinnerOnLastRow(t *testing.T) {
 }
 
 func TestScreenRefreshKeepsPosition(t *testing.T) {
+	t.Parallel()
 	l := newScreenLog()
 	l.scr.show(numberedLines(12))
 	l.scr.scroll(keys.Down)
@@ -1532,6 +1598,7 @@ func TestScreenRefreshKeepsPosition(t *testing.T) {
 }
 
 func TestScreenWrapsWideLines(t *testing.T) {
+	t.Parallel()
 	l := newScreenLogWidth(10)
 	l.step("show a 25-character line", func() { l.scr.show("first\n" + strings.Repeat("abcde", 5) + "\nlast 1\nlast 2\nlast 3\n") })
 	l.keys(keys.End, keys.Up)
@@ -1539,22 +1606,21 @@ func TestScreenWrapsWideLines(t *testing.T) {
 }
 
 func TestStatusWatchScrollRedraws(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t, issue(1), issue(2), issue(3), issue(4)))
-	setWatchClock(t, 0)
-	oldHeight := termHeight
-	termHeight = func(io.Writer) int { return 4 }
-	t.Cleanup(func() { termHeight = oldHeight })
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1), issue(2), issue(3), issue(4)))
+	setWatchClock(t, e, 0)
+	e.termHeight = func(io.Writer) int { return 4 }
 	ks := make(chan keys.Key)
-	setWatchKeys(t, ks, func() {})
+	setWatchKeys(t, e, ks, func() {})
 	var stdout bytes.Buffer
-	sleep = func(ctx context.Context, d time.Duration) bool {
+	e.sleep = func(ctx context.Context, d time.Duration) bool {
 		ks <- keys.Down
 		ks <- keys.Quit
 		<-ctx.Done()
 		return false
 	}
-	if code := watchStatus(context.Background(), &stdout, io.Discard, 30*time.Second, statusFilter{}); code != 0 {
+	if code := e.watchStatus(context.Background(), &stdout, io.Discard, 30*time.Second, statusFilter{}); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	header := "Updated 15:04:05. Refreshes every 30s. Scroll with the arrow keys. Press q to stop."
@@ -1568,20 +1634,21 @@ func TestStatusWatchScrollRedraws(t *testing.T) {
 }
 
 func TestStatusWatchQuit(t *testing.T) {
-	newRepo(t)
-	setPages(t, repoPage(t, issue(1)))
-	setWatchClock(t, 0)
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e, repoPage(t, issue(1)))
+	setWatchClock(t, e, 0)
 	ks := make(chan keys.Key, 1)
 	var stdout bytes.Buffer
 	var atRestore string
-	setWatchKeys(t, ks, func() { atRestore = stdout.String() })
-	sleep = func(ctx context.Context, d time.Duration) bool {
+	setWatchKeys(t, e, ks, func() { atRestore = stdout.String() })
+	e.sleep = func(ctx context.Context, d time.Duration) bool {
 		ks <- keys.Quit
 		<-ctx.Done()
 		return false
 	}
 	var stderr bytes.Buffer
-	if code := watchStatus(context.Background(), &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
+	if code := e.watchStatus(context.Background(), &stdout, &stderr, 30*time.Second, statusFilter{}); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	want := spun + enterAltScreen + wheelOn + clearScreen + "Updated 15:04:05. Refreshes every 30s. Scroll with the arrow keys. Press q to stop.\n\n" +
@@ -1595,6 +1662,7 @@ func TestStatusWatchQuit(t *testing.T) {
 }
 
 func TestStatusWatchFlagErrors(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		args []string
 		want string
@@ -1605,11 +1673,11 @@ func TestStatusWatchFlagErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
-			newRepo(t)
-			setRepo(t, []gh.Issue{issue(1)}, nil)
-			setWatchClock(t, 0)
+			e := testEnv(t, newRepo(t))
+			setRepo(t, e, []gh.Issue{issue(1)}, nil)
+			setWatchClock(t, e, 0)
 			var stdout, stderr bytes.Buffer
-			if code := run(append([]string{"status"}, tt.args...), &stdout, &stderr); code != 2 {
+			if code := e.run(append([]string{"status"}, tt.args...), &stdout, &stderr); code != 2 {
 				t.Fatalf("exit code = %d, want 2", code)
 			}
 			if got := stderr.String(); got != tt.want {
@@ -1618,24 +1686,23 @@ func TestStatusWatchFlagErrors(t *testing.T) {
 		})
 	}
 	t.Run("--watch", func(t *testing.T) {
-		newRepo(t)
-		setRepo(t, []gh.Issue{issue(1)}, nil)
-		setWatchClock(t, 0)
-		if out := runStatusOK(t, "--watch"); !strings.HasPrefix(out, spun+enterAltScreen+clearScreen+"Updated 15:04:05. Refreshes every 30s.") || !strings.HasSuffix(out, leaveAltScreen) {
+		e := testEnv(t, newRepo(t))
+		setRepo(t, e, []gh.Issue{issue(1)}, nil)
+		setWatchClock(t, e, 0)
+		if out := runStatusOK(t, e, "--watch"); !strings.HasPrefix(out, spun+enterAltScreen+clearScreen+"Updated 15:04:05. Refreshes every 30s.") || !strings.HasSuffix(out, leaveAltScreen) {
 			t.Errorf("output = %q", out)
 		}
 	})
 }
 
 func TestStatusReportsMissingGh(t *testing.T) {
-	newRepo(t)
-	setPages(t)
-	oldGOOS := goos
-	t.Cleanup(func() { goos = oldGOOS })
-	goos = "linux"
-	lookPath = missingTool("gh")
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e)
+	e.goos = "linux"
+	e.lookPath = missingTool("gh")
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
+	if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
 	want := "bot-sessions status: gh is not installed; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
@@ -1648,14 +1715,13 @@ func TestStatusReportsMissingGh(t *testing.T) {
 }
 
 func TestStatusReportsUnreadableVersion(t *testing.T) {
-	newRepo(t)
-	setPages(t)
-	oldGOOS := goos
-	t.Cleanup(func() { goos = oldGOOS })
-	goos = "darwin"
-	toolVersion = fakeVersionOutput("gh", "gh dev\n")
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e)
+	e.goos = "darwin"
+	e.toolVersion = fakeVersionOutput("gh", "gh dev\n")
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
+	if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
 	if got, want := stderr.String(), "bot-sessions status: gh --version printed \"gh dev\", which lacks a version number; update it with: brew upgrade gh\n"; got != want {
@@ -1667,11 +1733,12 @@ func TestStatusReportsUnreadableVersion(t *testing.T) {
 }
 
 func TestStatusReportsSignedOutGh(t *testing.T) {
-	newRepo(t)
-	setPages(t)
-	ghAuth = ghSignedOut
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e)
+	e.ghAuth = ghSignedOut
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"status"}, &stdout, &stderr); code != 1 {
+	if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
 	if got, want := stderr.String(), "bot-sessions status: gh is signed out; run: gh auth login\n"; got != want {
@@ -1683,27 +1750,29 @@ func TestStatusReportsSignedOutGh(t *testing.T) {
 }
 
 func TestStatusReadsUpstreamRepository(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
-	realGhRepo := ghRepo
-	setPages(t, repoPage(t, issue(1)))
-	ghRepo = realGhRepo
+	setPages(t, e, repoPage(t, issue(1)))
+	e.ghRepo = defaultGhRepo
 	var repos []string
-	inner := gh.GraphQL
-	gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	inner := e.gh.GraphQL
+	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
 		repos = append(repos, repo)
 		return inner(ctx, host, repo, query, vars)
 	}
-	runStatusOK(t)
+	runStatusOK(t, e)
 	if got := strings.Join(repos, ","); got != "github.com/o/u" {
 		t.Errorf("repositories = %q, want github.com/o/u", got)
 	}
 }
 
-func setUnblockedRepo(t *testing.T) {
+func setUnblockedRepo(t *testing.T) *env {
 	dir := newRepo(t)
+	e := testEnv(t, dir)
 	writeNested(t, filepath.Join(dir, "plans", "5.md"), "plan\n")
-	setRepo(t, []gh.Issue{
+	setRepo(t, e, []gh.Issue{
 		issue(1, blockedBy(ref(90, "CLOSED"), ref(91, "CLOSED"))),
 		// #2 still waits on #92.
 		issue(2, blockedBy(ref(90, "CLOSED"), ref(92, "OPEN"))),
@@ -1719,32 +1788,37 @@ func setUnblockedRepo(t *testing.T) {
 		issue(21, blockedBy(ref(92, "OPEN")), subIssues(ref(20, "OPEN"))),
 		issue(92),
 	}, nil)
+	return e
 }
 
 func TestStatusUnblocked(t *testing.T) {
+	t.Parallel()
 	for _, flag := range []string{"--unblocked-by", "-u"} {
 		t.Run(flag, func(t *testing.T) {
-			setUnblockedRepo(t)
-			assertGolden(t, "status-unblocked", runStatusOK(t, flag))
+			e := setUnblockedRepo(t)
+			assertGolden(t, "status-unblocked", runStatusOK(t, e, flag))
 		})
 	}
 }
 
 func TestStatusUnblockedMarkdown(t *testing.T) {
-	setUnblockedRepo(t)
-	assertGolden(t, "status-unblocked.md", runStatusOK(t, "--unblocked-by", "--md"))
+	t.Parallel()
+	e := setUnblockedRepo(t)
+	assertGolden(t, "status-unblocked.md", runStatusOK(t, e, "--unblocked-by", "--md"))
 }
 
 func TestStatusUnblockedWatch(t *testing.T) {
-	newRepo(t)
-	setPages(t,
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	setPages(t, e,
 		repoPage(t, issue(1, blockedBy(ref(3, "CLOSED"))), issue(2, blockedBy(ref(3, "CLOSED"), ref(4, "OPEN"))), issue(4)),
 		repoPage(t, issue(1, blockedBy(ref(3, "CLOSED"))), issue(2, blockedBy(ref(3, "CLOSED"), ref(4, "CLOSED")))))
-	setWatchClock(t, 1)
-	assertGolden(t, "status-unblocked-watch", runStatusOK(t, "--watch", "--unblocked-by"))
+	setWatchClock(t, e, 1)
+	assertGolden(t, "status-unblocked-watch", runStatusOK(t, e, "--watch", "--unblocked-by"))
 }
 
 func TestStatusUnblockedWithFilters(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		flags []string
 		want  string
@@ -1755,15 +1829,15 @@ func TestStatusUnblockedWithFilters(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(strings.Join(c.flags, " "), func(t *testing.T) {
-			newRepo(t)
-			setRepo(t, []gh.Issue{
+			e := testEnv(t, newRepo(t))
+			setRepo(t, e, []gh.Issue{
 				issue(1, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(9, "CLOSED"))),
 				// #2 fails --label, #3 fails --search and #4 fails --unblocked-by.
 				issue(2, titled("Prune closed sessions"), labeled("feat"), blockedBy(ref(9, "CLOSED"))),
 				issue(3, titled("Fix the guard"), labeled("bug"), blockedBy(ref(9, "CLOSED"))),
 				issue(4, titled("Prune plans"), labeled("bug")),
 			}, nil)
-			if got := runStatusOK(t, append([]string{"--unblocked-by"}, c.flags...)...); got != c.want {
+			if got := runStatusOK(t, e, append([]string{"--unblocked-by"}, c.flags...)...); got != c.want {
 				t.Errorf("output = %q, want %q", got, c.want)
 			}
 		})
@@ -1771,6 +1845,7 @@ func TestStatusUnblockedWithFilters(t *testing.T) {
 }
 
 func TestStatusUnblockedNoMatch(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		flags []string
 		want  string
@@ -1781,12 +1856,12 @@ func TestStatusUnblockedNoMatch(t *testing.T) {
 	}
 	for _, c := range cases {
 		for _, args := range [][]string{nil, {"--md"}, {"--watch"}} {
-			newRepo(t)
-			setPages(t, repoPage(t,
+			e := testEnv(t, newRepo(t))
+			setPages(t, e, repoPage(t,
 				issue(1, labeled("bug")),
 				issue(2, labeled("bug"), blockedBy(ref(1, "OPEN"), ref(3, "CLOSED")))))
-			setWatchClock(t, 0)
-			if got := strings.TrimSuffix(runStatusOK(t, append(args, c.flags...)...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
+			setWatchClock(t, e, 0)
+			if got := strings.TrimSuffix(runStatusOK(t, e, append(args, c.flags...)...), leaveAltScreen); !strings.HasSuffix(got, c.want) {
 				t.Errorf("status %v %v output = %q, want it to end with %q", args, c.flags, got, c.want)
 			}
 		}

@@ -1,5 +1,5 @@
-// Package gh runs the GitHub CLI. Every gh command starts through Command,
-// and every run goes through run.
+// Package gh runs the GitHub CLI. Every gh command starts through a GH
+// value, and every run goes through its run method.
 package gh
 
 import (
@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -17,9 +16,23 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
-// Command builds a gh command that runs in dir, or in the current folder
-// when dir is empty. Tests replace it to stub gh.
-var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+// GH runs gh. Its zero value runs the gh on PATH.
+type GH struct {
+	// Command builds a gh command that runs in dir, or in the current
+	// folder when dir is empty. A test sets it to stub gh. When it is nil,
+	// the command runs the gh on PATH.
+	Command func(ctx context.Context, dir string, args ...string) *exec.Cmd
+	// GraphQL replaces the gh api graphql run in Query. A test sets it to
+	// stub GitHub's answers.
+	GraphQL func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error)
+}
+
+// command builds a gh command through g.Command, or else through gh on
+// PATH.
+func (g GH) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	if g.Command != nil {
+		return g.Command(ctx, dir, args...)
+	}
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = dir
 	return cmd
@@ -49,10 +62,11 @@ func (e *Error) Unwrap() error { return e.Err }
 // stderr is captured: run returns stdout, and puts stderr in the *Error.
 // It returns stdout with the error too, because a GraphQL query whose
 // number names nothing fails yet prints the other results.
-func run(ctx context.Context, dir string, env []string, stdout, stderr io.Writer, args ...string) ([]byte, error) {
-	cmd := Command(ctx, dir, args...)
+func (g GH) run(ctx context.Context, dir string, env []string, stdout, stderr io.Writer, args ...string) ([]byte, error) {
+	cmd := g.command(ctx, dir, args...)
 	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
+		// cmd.Environ keeps the environment that g.Command set.
+		cmd.Env = append(cmd.Environ(), env...)
 	}
 	var outBuf, errBuf bytes.Buffer
 	if stdout == nil {
@@ -74,38 +88,42 @@ func run(ctx context.Context, dir string, env []string, stdout, stderr io.Writer
 
 // Output runs gh in dir with env added to the environment, and returns its
 // output. A failure other than a missing gh is an *Error.
-func Output(dir string, env []string, args ...string) ([]byte, error) {
-	return run(context.Background(), dir, env, nil, nil, args...)
+func (g GH) Output(dir string, env []string, args ...string) ([]byte, error) {
+	return g.run(context.Background(), dir, env, nil, nil, args...)
 }
 
 // Version runs gh --version and reads its output.
-func Version() (version.Info, error) {
-	out, err := Output("", nil, "--version")
+func (g GH) Version() (version.Info, error) {
+	out, err := g.Output("", nil, "--version")
 	return version.Parse(string(out)), err
 }
 
 // Stream runs gh in dir with env added to the environment, and sends its
 // output to stdout and stderr.
-func Stream(dir string, env []string, stdout, stderr io.Writer, args ...string) error {
-	_, err := run(context.Background(), dir, env, stdout, stderr, args...)
+func (g GH) Stream(dir string, env []string, stdout, stderr io.Writer, args ...string) error {
+	_, err := g.run(context.Background(), dir, env, stdout, stderr, args...)
 	return err
 }
 
 // Clone runs gh repo clone, which clones repo, as OWNER/NAME, into dir.
-func Clone(repo, dir string) error {
+func (g GH) Clone(repo, dir string) error {
 	args := []string{"repo", "clone", repo, dir}
-	_, err := Output("", nil, args...)
+	_, err := g.Output("", nil, args...)
 	return wrap(args, err)
 }
 
-// GraphQL runs query with gh api graphql against repo, in the
+// Query runs query with gh api graphql against repo, in the
 // HOST/OWNER/NAME form, and fills in $owner and $name from it. Without
 // GH_REPO, gh picks a repository with its own rules, which can pick a fork.
 // gh api sends the request to its default host unless --hostname names one,
 // so a GitHub Enterprise repository needs both. An empty host and repo
 // leave the choice to gh. vars holds the other variables. It returns the
-// output with the error, as run does. Tests replace it.
-var GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+// output with the error, as run does. When g.GraphQL is set, Query returns
+// its answer instead.
+func (g GH) Query(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
+	if g.GraphQL != nil {
+		return g.GraphQL(ctx, host, repo, query, vars)
+	}
 	args := []string{"api"}
 	if host != "" {
 		args = append(args, "--hostname", host)
@@ -118,7 +136,7 @@ var GraphQL = func(ctx context.Context, host, repo, query string, vars map[strin
 	for _, k := range slices.Sorted(maps.Keys(vars)) {
 		args = append(args, "-f", k+"="+vars[k])
 	}
-	out, err := run(ctx, "", env, nil, nil, args...)
+	out, err := g.run(ctx, "", env, nil, nil, args...)
 	return out, wrap([]string{"api", "graphql"}, err)
 }
 

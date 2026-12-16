@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,10 +48,10 @@ func goModule(test string) map[string]string {
 	return map[string]string{"go.mod": "module example.com/fixture\n\ngo 1.21\n", "fixture_test.go": test}
 }
 
-func runTestCmd(t *testing.T, args ...string) (int, string, string) {
+func runTestCmd(t *testing.T, e *env, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"test"}, args...), &stdout, &stderr)
+	code := e.run(append([]string{"test"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -68,9 +69,10 @@ func worktreeCount(t *testing.T, dir string) int {
 }
 
 func TestTestPasses(t *testing.T) {
+	t.Parallel()
 	dir, _ := testFixture(t, goModule(passingTest))
 	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
-	code, stdout, stderr := runTestCmd(t)
+	code, stdout, stderr := runTestCmd(t, testEnv(t, dir))
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
 	}
@@ -81,9 +83,10 @@ func TestTestPasses(t *testing.T) {
 }
 
 func TestTestFails(t *testing.T) {
+	t.Parallel()
 	dir, _ := testFixture(t, goModule(failingTest))
 	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
-	code, stdout, _ := runTestCmd(t)
+	code, stdout, _ := runTestCmd(t, testEnv(t, dir))
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
 	}
@@ -97,9 +100,10 @@ func TestTestFails(t *testing.T) {
 }
 
 func TestTestWithoutGoModule(t *testing.T) {
+	t.Parallel()
 	dir, _ := testFixture(t, map[string]string{"README.md": "x\n"})
 	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
-	code, _, stderr := runTestCmd(t)
+	code, _, stderr := runTestCmd(t, testEnv(t, dir))
 	want := "bot-sessions test: " + sha + " has no go.mod at the repository root; Go is the only supported language\n"
 	if code != 1 || stderr != want {
 		t.Errorf("test = %d %q, want 1 %q", code, stderr, want)
@@ -107,7 +111,9 @@ func TestTestWithoutGoModule(t *testing.T) {
 }
 
 func TestTestRef(t *testing.T) {
+	t.Parallel()
 	dir, _ := testFixture(t, goModule(passingTest))
+	e := testEnv(t, dir)
 	first := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 	mustGit(t, dir, "checkout", "-q", "-b", "broken")
 	broken := commitFiles(t, dir, goModule(failingTest))
@@ -115,83 +121,86 @@ func TestTestRef(t *testing.T) {
 	// The local branch moves on, and test reads the remote's.
 	commitFiles(t, dir, goModule(passingTest))
 
-	code, stdout, _ := runTestCmd(t, "--ref", "broken")
+	code, stdout, _ := runTestCmd(t, e, "--ref", "broken")
 	if code != 1 {
 		t.Errorf("--ref broken: exit code = %d, want 1", code)
 	}
 	assertTestOutput(t, stdout, broken, "broken", "failed")
 
-	code, stdout, _ = runTestCmd(t, "--ref", first)
+	code, stdout, _ = runTestCmd(t, e, "--ref", first)
 	if code != 0 {
 		t.Errorf("--ref %s: exit code = %d, want 0", first, code)
 	}
 	assertTestOutput(t, stdout, first, first, "passed")
 
-	code, _, stderr := runTestCmd(t, "--ref", "missing")
+	code, _, stderr := runTestCmd(t, e, "--ref", "missing")
 	if want := "bot-sessions test: missing names neither a branch on origin nor a commit hash\n"; code != 1 || stderr != want {
 		t.Errorf("--ref missing = %d %q, want 1 %q", code, stderr, want)
 	}
 }
 
+// stubClone makes e's gh clone origin with git in place of gh repo clone,
+// and returns the folders that it cloned into. A repository other than
+// owner/repo fails the test.
+func stubClone(t *testing.T, e *env, origin string) *[]string {
+	t.Helper()
+	var cloned []string
+	e.gh.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+		if len(args) != 4 || args[0] != "repo" || args[1] != "clone" {
+			return helperCommand("stderr", "unexpected gh "+strings.Join(args, " "))
+		}
+		if args[2] != "owner/repo" {
+			t.Errorf("cloned %q, want owner/repo", args[2])
+		}
+		cloned = append(cloned, args[3])
+		return exec.Command("git", "clone", "-q", origin, args[3])
+	}
+	return &cloned
+}
+
 func TestTestRepo(t *testing.T) {
+	t.Parallel()
 	dir, origin := testFixture(t, goModule(passingTest))
 	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
-	t.Chdir(t.TempDir())
-	var cloned []string
-	old := cloneRepo
-	t.Cleanup(func() { cloneRepo = old })
-	cloneRepo = func(repo, into string) error {
-		if repo != "owner/repo" {
-			t.Errorf("cloned %q, want owner/repo", repo)
-		}
-		cloned = append(cloned, into)
-		mustGit(t, "", "clone", "-q", origin, into)
-		return nil
-	}
-	oldLook := lookPath
-	t.Cleanup(func() { lookPath = oldLook })
+	e := testEnv(t, t.TempDir())
+	cloned := stubClone(t, e, origin)
 	checked := map[string]bool{}
-	lookPath = func(name string) (string, error) {
+	e.lookPath = func(name string) (string, error) {
 		checked[name] = true
-		return oldLook(name)
+		return exec.LookPath(name)
 	}
-	oldAuth := ghAuth
-	t.Cleanup(func() { ghAuth = oldAuth })
-	ghAuth = func() error { return nil }
-	oldVersion := toolVersion
-	t.Cleanup(func() { toolVersion = oldVersion })
-	toolVersion = func(name string) (vers.Info, error) {
+	e.ghAuth = ghSignedIn
+	e.toolVersion = func(e *env, name string) (vers.Info, error) {
 		if name == "gh" {
 			return vers.Parse("gh version 2.60.0"), nil
 		}
-		return oldVersion(name)
+		return defaultToolVersion(e, name)
 	}
 
-	code, stdout, stderr := runTestCmd(t, "--repo", "owner/repo")
+	code, stdout, stderr := runTestCmd(t, e, "--repo", "owner/repo")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
 	}
 	assertTestOutput(t, stdout, sha, "main", "passed")
-	if len(cloned) != 1 {
-		t.Fatalf("clones = %q, want one", cloned)
+	if len(*cloned) != 1 {
+		t.Fatalf("clones = %q, want one", *cloned)
 	}
-	if _, err := os.Stat(cloned[0]); !os.IsNotExist(err) {
-		t.Errorf("the clone %s is still there: %v", cloned[0], err)
+	if _, err := os.Stat((*cloned)[0]); !os.IsNotExist(err) {
+		t.Errorf("the clone %s is still there: %v", (*cloned)[0], err)
 	}
 	if !checked["gh"] {
 		t.Error("test --repo skipped the gh check, want a check")
 	}
 }
 
-// watchPolls replaces testContext and after. Before each wait between
+// watchPolls replaces e's testContext and after. Before each wait between
 // polls, the next hook runs. After the last hook, the watch stops.
-func watchPolls(t *testing.T, hooks ...func()) {
+func watchPolls(t *testing.T, e *env, hooks ...func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	oldContext, oldAfter := testContext, after
-	t.Cleanup(func() { testContext, after = oldContext, oldAfter; cancel() })
-	testContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
-	after = func(time.Duration) <-chan time.Time {
+	t.Cleanup(cancel)
+	e.testContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	e.after = func(time.Duration) <-chan time.Time {
 		if len(hooks) == 0 {
 			cancel()
 			return nil
@@ -215,10 +224,12 @@ func testedCommits(stdout string) []string {
 }
 
 func TestTestWatchTestsEachNewHeadOnce(t *testing.T) {
+	t.Parallel()
 	dir, _ := testFixture(t, goModule(passingTest))
+	e := testEnv(t, dir)
 	first := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 	var newest string
-	watchPolls(t,
+	watchPolls(t, e,
 		func() {},
 		func() {
 			commitFiles(t, dir, goModule(failingTest))
@@ -227,7 +238,7 @@ func TestTestWatchTestsEachNewHeadOnce(t *testing.T) {
 		},
 		func() {},
 	)
-	code, stdout, stderr := runTestCmd(t, "--watch")
+	code, stdout, stderr := runTestCmd(t, e, "--watch")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
 	}
@@ -240,11 +251,13 @@ func TestTestWatchTestsEachNewHeadOnce(t *testing.T) {
 }
 
 func TestTestWatchKeepsPollingAfterFailedFetch(t *testing.T) {
+	t.Parallel()
 	dir, origin := testFixture(t, goModule(passingTest))
+	e := testEnv(t, dir)
 	first := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 	moved := origin + "-moved"
 	var second string
-	watchPolls(t,
+	watchPolls(t, e,
 		func() {
 			if err := os.Rename(origin, moved); err != nil {
 				t.Fatal(err)
@@ -258,7 +271,7 @@ func TestTestWatchKeepsPollingAfterFailedFetch(t *testing.T) {
 			mustGit(t, dir, "push", "-q", "origin", "main")
 		},
 	)
-	code, stdout, stderr := runTestCmd(t, "--watch")
+	code, stdout, stderr := runTestCmd(t, e, "--watch")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
 	}
@@ -271,8 +284,8 @@ func TestTestWatchKeepsPollingAfterFailedFetch(t *testing.T) {
 }
 
 func TestTestIntervalNeedsWatch(t *testing.T) {
-	newRepo(t)
-	code, _, stderr := runTestCmd(t, "--interval", "1m")
+	t.Parallel()
+	code, _, stderr := runTestCmd(t, testEnv(t, newRepo(t)), "--interval", "1m")
 	want := "bot-sessions test: --interval needs --watch\nusage: " + testSynopsis + "\n"
 	if code != 2 || stderr != want {
 		t.Errorf("test --interval 1m = %d %q, want 2 %q", code, stderr, want)
@@ -280,17 +293,19 @@ func TestTestIntervalNeedsWatch(t *testing.T) {
 }
 
 func TestTestWatchStopsOnUnknownRef(t *testing.T) {
-	testFixture(t, goModule(passingTest))
-	watchPolls(t, func() { t.Error("watch polled again after an unknown ref") })
-	code, _, stderr := runTestCmd(t, "--watch", "--ref", "mian")
+	t.Parallel()
+	dir, _ := testFixture(t, goModule(passingTest))
+	e := testEnv(t, dir)
+	watchPolls(t, e, func() { t.Error("watch polled again after an unknown ref") })
+	code, _, stderr := runTestCmd(t, e, "--watch", "--ref", "mian")
 	if want := "bot-sessions test: mian names neither a branch on origin nor a commit hash\n"; code != 1 || stderr != want {
 		t.Errorf("test --watch --ref mian = %d %q, want 1 %q", code, stderr, want)
 	}
 }
 
 func TestTestRejectsNonPositiveInterval(t *testing.T) {
-	newRepo(t)
-	code, _, stderr := runTestCmd(t, "--watch", "--interval", "0")
+	t.Parallel()
+	code, _, stderr := runTestCmd(t, testEnv(t, newRepo(t)), "--watch", "--interval", "0")
 	want := "bot-sessions test: --interval is 0s; give a positive duration\nusage: " + testSynopsis + "\n"
 	if code != 2 || stderr != want {
 		t.Errorf("test --watch --interval 0 = %d %q, want 2 %q", code, stderr, want)
@@ -298,7 +313,9 @@ func TestTestRejectsNonPositiveInterval(t *testing.T) {
 }
 
 func TestTestWatchKeepsPollingAfterRefGoesAway(t *testing.T) {
+	t.Parallel()
 	dir, _ := testFixture(t, goModule(passingTest))
+	e := testEnv(t, dir)
 	mustGit(t, dir, "push", "-q", "origin", "main:topic")
 	first := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 	// A local branch of the same name stays untested.
@@ -306,14 +323,14 @@ func TestTestWatchKeepsPollingAfterRefGoesAway(t *testing.T) {
 	commitFiles(t, dir, goModule(failingTest))
 	mustGit(t, dir, "checkout", "-q", "main")
 	var second string
-	watchPolls(t,
+	watchPolls(t, e,
 		func() { mustGit(t, dir, "push", "-q", "origin", "--delete", "topic") },
 		func() {
 			second = commitFiles(t, dir, goModule(passingTest))
 			mustGit(t, dir, "push", "-q", "origin", "main:topic")
 		},
 	)
-	code, stdout, stderr := runTestCmd(t, "--watch", "--ref", "topic")
+	code, stdout, stderr := runTestCmd(t, e, "--watch", "--ref", "topic")
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
 	}
@@ -329,14 +346,11 @@ type draftCall struct{ dir, message string }
 
 // recordDrafts fakes the tools that --draft checks and records each draft
 // instead of starting it.
-func recordDrafts(t *testing.T) *[]draftCall {
-	t.Helper()
-	oldLook, oldVersion, oldAuth, oldStart := lookPath, toolVersion, ghAuth, startDraft
-	t.Cleanup(func() { lookPath, toolVersion, ghAuth, startDraft = oldLook, oldVersion, oldAuth, oldStart })
-	lookPath = func(file string) (string, error) { return file, nil }
-	toolVersion, ghAuth = fakeVersions, ghSignedIn
+func recordDrafts(e *env) *[]draftCall {
+	e.lookPath = func(file string) (string, error) { return file, nil }
+	e.toolVersion, e.ghAuth = fakeVersions, ghSignedIn
 	var drafts []draftCall
-	startDraft = func(dir, message string, _, _ io.Writer) error {
+	e.startDraft = func(_ *env, dir, message string, _, _ io.Writer) error {
 		drafts = append(drafts, draftCall{dir, message})
 		return nil
 	}
@@ -344,6 +358,7 @@ func recordDrafts(t *testing.T) *[]draftCall {
 }
 
 func TestDraftMessage(t *testing.T) {
+	t.Parallel()
 	got := draftMessage("owner/repo", "main", "0123456789abcdef0123456789abcdef01234567",
 		"--- FAIL: TestBad (0.00s)\n    fixture_test.go:5: broken\nFAIL\n",
 		"Commits since the last green run:\n0123456 fix: break the fixture (#7)\n\nPull requests:\n#7\n")
@@ -351,18 +366,20 @@ func TestDraftMessage(t *testing.T) {
 }
 
 func TestTestDraftForFailedRun(t *testing.T) {
+	t.Parallel()
 	dir, _ := testFixture(t, goModule(failingTest))
+	e := testEnv(t, dir)
 	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 	short := strings.TrimSpace(mustGit(t, dir, "rev-parse", "--short", "HEAD"))
-	drafts := recordDrafts(t)
-	if code, _, stderr := runTestCmd(t, "--draft"); code != 1 {
+	drafts := recordDrafts(e)
+	if code, _, stderr := runTestCmd(t, e, "--draft"); code != 1 {
 		t.Fatalf("exit code = %d, want 1; stderr %q", code, stderr)
 	}
 	if len(*drafts) != 1 {
 		t.Fatalf("drafts = %+v, want one", *drafts)
 	}
 	d := (*drafts)[0]
-	if !samePath(d.dir, dir) {
+	if !e.samePath(d.dir, dir) {
 		t.Errorf("draft dir = %s, want %s", d.dir, dir)
 	}
 	prefix := "The tests failed on " + sha + " of "
@@ -373,9 +390,11 @@ func TestTestDraftForFailedRun(t *testing.T) {
 }
 
 func TestTestDraftSkipsGreenRun(t *testing.T) {
-	testFixture(t, goModule(passingTest))
-	drafts := recordDrafts(t)
-	if code, _, stderr := runTestCmd(t, "--draft"); code != 0 {
+	t.Parallel()
+	dir, _ := testFixture(t, goModule(passingTest))
+	e := testEnv(t, dir)
+	drafts := recordDrafts(e)
+	if code, _, stderr := runTestCmd(t, e, "--draft"); code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
 	}
 	if len(*drafts) != 0 {
@@ -384,10 +403,12 @@ func TestTestDraftSkipsGreenRun(t *testing.T) {
 }
 
 func TestTestWatchDraftsEachFailedCommitOnce(t *testing.T) {
+	t.Parallel()
 	dir, _ := testFixture(t, goModule(passingTest))
-	drafts := recordDrafts(t)
+	e := testEnv(t, dir)
+	drafts := recordDrafts(e)
 	var broken string
-	watchPolls(t,
+	watchPolls(t, e,
 		func() {
 			for name, data := range goModule(failingTest) {
 				writeFile(t, filepath.Join(dir, name), data)
@@ -398,7 +419,7 @@ func TestTestWatchDraftsEachFailedCommitOnce(t *testing.T) {
 		},
 		func() {},
 	)
-	if code, _, stderr := runTestCmd(t, "--watch", "--draft"); code != 0 {
+	if code, _, stderr := runTestCmd(t, e, "--watch", "--draft"); code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
 	}
 	if len(*drafts) != 1 {
@@ -411,16 +432,12 @@ func TestTestWatchDraftsEachFailedCommitOnce(t *testing.T) {
 }
 
 func TestTestRepoDraftKeepsMarkedClone(t *testing.T) {
+	t.Parallel()
 	_, origin := testFixture(t, goModule(failingTest))
-	t.Chdir(t.TempDir())
-	drafts := recordDrafts(t)
-	old := cloneRepo
-	t.Cleanup(func() { cloneRepo = old })
-	cloneRepo = func(_, into string) error {
-		mustGit(t, "", "clone", "-q", origin, into)
-		return nil
-	}
-	if code, _, stderr := runTestCmd(t, "--repo", "owner/repo", "--draft"); code != 1 {
+	e := testEnv(t, t.TempDir())
+	drafts := recordDrafts(e)
+	stubClone(t, e, origin)
+	if code, _, stderr := runTestCmd(t, e, "--repo", "owner/repo", "--draft"); code != 1 {
 		t.Fatalf("exit code = %d, want 1; stderr %q", code, stderr)
 	}
 	if len(*drafts) != 1 {
@@ -443,10 +460,9 @@ func TestStartDraftRunsDraftWithoutSessionVariables(t *testing.T) {
 	t.Setenv("BOT_SESSIONS_ARGS", file)
 	t.Setenv(modeEnv, "build")
 	t.Setenv(worktreeEnv, "elsewhere")
-	old := selfPath
-	t.Cleanup(func() { selfPath = old })
-	selfPath = func() (string, error) { return os.Args[0], nil }
-	if err := startDraft(dir, "the tests failed", io.Discard, io.Discard); err != nil {
+	e := testEnv(t, t.TempDir())
+	e.selfPath = func() (string, error) { return os.Args[0], nil }
+	if err := defaultStartDraft(e, dir, "the tests failed", io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
@@ -465,22 +481,18 @@ func TestStartDraftRunsDraftWithoutSessionVariables(t *testing.T) {
 }
 
 func TestTestRepoDraftRemovesCloneWhenDraftFails(t *testing.T) {
+	t.Parallel()
 	dir, origin := testFixture(t, goModule(failingTest))
 	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
-	t.Chdir(t.TempDir())
-	recordDrafts(t)
+	e := testEnv(t, t.TempDir())
+	recordDrafts(e)
 	var tried []string
-	startDraft = func(dir, _ string, _, _ io.Writer) error {
+	e.startDraft = func(_ *env, dir, _ string, _, _ io.Writer) error {
 		tried = append(tried, dir)
 		return errors.New("no terminal")
 	}
-	old := cloneRepo
-	t.Cleanup(func() { cloneRepo = old })
-	cloneRepo = func(_, into string) error {
-		mustGit(t, "", "clone", "-q", origin, into)
-		return nil
-	}
-	code, _, stderr := runTestCmd(t, "--repo", "owner/repo", "--draft")
+	stubClone(t, e, origin)
+	code, _, stderr := runTestCmd(t, e, "--repo", "owner/repo", "--draft")
 	if want := "bot-sessions test: the draft for " + sha + ": no terminal\n"; code != 1 || !strings.Contains(stderr, want) {
 		t.Errorf("test = %d %q, want 1 and %q", code, stderr, want)
 	}

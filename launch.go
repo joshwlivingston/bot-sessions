@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
@@ -16,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
@@ -57,23 +55,23 @@ func newSession(root string, n int, mode string) session {
 // openNew opens each session in a new worktree from the default branch.
 // With ask, it asks the opt-in question first. before runs after every
 // check, just before the worktrees are created, and may be nil.
-func openNew(root string, sessions []session, ask bool, before func() error, stdout io.Writer) error {
+func (e *env) openNew(root string, sessions []session, ask bool, before func() error, stdout io.Writer) error {
 	if ask {
-		if err := askOptIn(root, stdout); err != nil {
+		if err := e.askOptIn(e, root, stdout); err != nil {
 			return err
 		}
 	}
-	if err := ensurePlanFolder(root, planDir, stdout); err != nil {
+	if err := e.ensurePlanFolder(root, planDir, stdout); err != nil {
 		return err
 	}
-	if err := ensureIgnored(root, worktreesFolder, stdout); err != nil {
+	if err := e.ensureIgnored(root, worktreesFolder, stdout); err != nil {
 		return err
 	}
-	self, err := selfPath()
+	self, err := e.selfPath()
 	if err != nil {
 		return err
 	}
-	base, err := freshBase(root, upstreamRemote(root))
+	base, err := e.freshBase(root, e.upstreamRemote(root))
 	if err != nil {
 		return err
 	}
@@ -82,14 +80,14 @@ func openNew(root string, sessions []session, ask bool, before func() error, std
 			return err
 		}
 	}
-	return launch(root, self, base, sessions, stdout)
+	return e.launch(root, self, base, sessions, stdout)
 }
 
 // launch creates each session's worktree from base, or records the session
 // in its existing worktree, and opens its tab or window. When a tab fails to
 // open, it removes the worktrees, records and prompt files of the sessions
 // that never opened. An existing worktree stays.
-func launch(root, self, base string, sessions []session, stdout io.Writer) (err error) {
+func (e *env) launch(root, self, base string, sessions []session, stdout io.Writer) (err error) {
 	created, launched := 0, 0
 	defer func() {
 		for _, s := range sessions[launched:] {
@@ -103,13 +101,13 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 				continue
 			}
 			if s.existing {
-				if derr := dropRecord(s.dir); derr != nil {
+				if derr := e.dropRecord(s.dir); derr != nil {
 					err = errors.Join(err, derr)
 				}
 				continue
 			}
 			// closeSession says why a worktree stays.
-			if _, cerr := closeSession(root, sessionRecord{Worktree: s.dir}, false, false, func(string) bool { return false }, stdout); cerr != nil {
+			if _, cerr := e.closeSession(root, sessionRecord{Worktree: s.dir}, false, false, func(string) bool { return false }, stdout); cerr != nil {
 				err = errors.Join(err, fmt.Errorf("removing %s: %v", s.dir, cerr))
 			}
 		}
@@ -119,11 +117,11 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 		case s.replace:
 			err = nil
 		case s.existing:
-			err = updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
-				return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
+			err = e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+				return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: e.now()}), nil
 			})
 		default:
-			err = addWorktree(root, s, base)
+			err = e.addWorktree(root, s, base)
 		}
 		if err != nil {
 			return err
@@ -135,7 +133,7 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 	for i, s := range sessions {
 		windows[i] = runner.Window{Name: s.name, Dir: s.dir, Argv: sessionArgs(self, s)}
 	}
-	attach, err := newRunner().Open(windows, func(i int) {
+	attach, err := e.newRunner(e).Open(windows, func(i int) {
 		launched++
 		if sessions[i].prompt == "" {
 			fmt.Fprintf(stdout, "started %s\n", sessions[i].name)
@@ -153,9 +151,9 @@ func launch(root, self, base string, sessions []session, stdout io.Writer) (err 
 }
 
 // within reports whether path is dir or inside it.
-func within(dir, path string) bool {
+func (e *env) within(dir, path string) bool {
 	rel, err := filepath.Rel(dir, path)
-	if goos == "windows" {
+	if e.goos == "windows" {
 		rel, err = filepath.Rel(strings.ToLower(dir), strings.ToLower(path))
 	}
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
@@ -167,10 +165,10 @@ const worktreesFolder = ".claude/worktrees"
 
 // checkWorktreePath refuses a session whose worktree path is taken, because
 // a worktree left over from an earlier session may be built on an old main.
-func checkWorktreePath(s session, records []sessionRecord) error {
+func (e *env) checkWorktreePath(s session, records []sessionRecord) error {
 	for _, r := range records {
-		if r.known() && samePath(r.Worktree, s.dir) {
-			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.dir, selfCommand("prune"))
+		if r.known() && e.samePath(r.Worktree, s.dir) {
+			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.dir, e.selfCommand("prune"))
 		}
 	}
 	if _, err := os.Lstat(s.dir); !errors.Is(err, fs.ErrNotExist) {
@@ -182,8 +180,8 @@ func checkWorktreePath(s session, records []sessionRecord) error {
 	return nil
 }
 
-func samePath(a, b string) bool {
-	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) && (goos == "windows" || filepath.Clean(a) == filepath.Clean(b))
+func (e *env) samePath(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) && (e.goos == "windows" || filepath.Clean(a) == filepath.Clean(b))
 }
 
 // freshBase fetches remote and returns the commit that new worktrees start
@@ -191,18 +189,18 @@ func samePath(a, b string) bool {
 // unset. A remote without branches, such as a new GitHub repository, gets
 // its own error, because git remote set-head fails there too. Otherwise the
 // error lists the remote's branches for git remote set-head.
-func freshBase(root, remote string) (string, error) {
-	if out, err := git.Command(context.Background(), root, "fetch", "-q", remote).CombinedOutput(); err != nil {
+func (e *env) freshBase(root, remote string) (string, error) {
+	if out, err := e.git.Cmd(root, "fetch", "-q", remote).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
 	for _, ref := range []string{"refs/remotes/" + remote + "/HEAD", "refs/remotes/" + remote + "/main"} {
-		if commit, err := git.Output(root, "rev-parse", "--verify", "-q", ref+"^{commit}"); err == nil {
+		if commit, err := e.git.Output(root, "rev-parse", "--verify", "-q", ref+"^{commit}"); err == nil {
 			return commit, nil
 		}
 	}
 	// ls-remote asks the remote itself: a fetch without --prune keeps stale
 	// tracking refs of branches the remote has deleted.
-	branches, err := git.RemoteHeads(root, remote)
+	branches, err := e.git.RemoteHeads(root, remote)
 	if err != nil {
 		return "", err
 	}
@@ -216,26 +214,26 @@ func freshBase(root, remote string) (string, error) {
 
 // addWorktree creates the session's worktree, detached at base, and records
 // the session.
-func addWorktree(root string, s session, base string) error {
+func (e *env) addWorktree(root string, s session, base string) error {
 	// The check runs again under the lock, because another start for the
 	// same issue can pass the first check while this one fetches.
-	err := updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
-		if err := checkWorktreePath(s, r); err != nil {
+	err := e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
+		if err := e.checkWorktreePath(s, r); err != nil {
 			return nil, err
 		}
 		// checkWorktreePath let only a record with an unknown mode through.
 		// Left in place, it would share the path, and prune or end would
 		// remove the new session's worktree with it.
-		r = slices.DeleteFunc(r, func(old sessionRecord) bool { return samePath(old.Worktree, s.dir) })
-		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
+		r = slices.DeleteFunc(r, func(old sessionRecord) bool { return e.samePath(old.Worktree, s.dir) })
+		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: e.now()}), nil
 	})
 	if err != nil {
 		return err
 	}
-	if out, err := git.Command(context.Background(), root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
+	if out, err := e.git.Cmd(root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
 		err = fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
 		// A record without a worktree would block the next start.
-		return errors.Join(err, dropRecord(s.dir))
+		return errors.Join(err, e.dropRecord(s.dir))
 	}
 	return nil
 }
@@ -352,7 +350,7 @@ func blobHash(path string) (string, error) {
 
 // ensurePlanFolder creates a missing plan folder and gitignores it, because
 // plan files stay out of Git.
-func ensurePlanFolder(root, folder string, stdout io.Writer) error {
+func (e *env) ensurePlanFolder(root, folder string, stdout io.Writer) error {
 	abs := filepath.Join(root, filepath.FromSlash(folder))
 	if _, err := os.Stat(abs); errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(abs, 0o755); err != nil {
@@ -362,12 +360,12 @@ func ensurePlanFolder(root, folder string, stdout io.Writer) error {
 	} else if err != nil {
 		return err
 	}
-	return ensureIgnored(root, folder, stdout)
+	return e.ensureIgnored(root, folder, stdout)
 }
 
 // ensureIgnored gitignores folder unless Git already ignores it.
-func ensureIgnored(root, folder string, stdout io.Writer) error {
-	written, err := ignoreFolder(root, folder)
+func (e *env) ensureIgnored(root, folder string, stdout io.Writer) error {
+	written, err := e.ignoreFolder(root, folder)
 	if err == nil && written != "" {
 		fmt.Fprintf(stdout, "created %s\n", written)
 	}
@@ -379,11 +377,11 @@ func ensureIgnored(root, folder string, stdout io.Writer) error {
 // The file ignores itself as well, so the root .gitignore and every tracked
 // file stay as they are. A .gitignore already in folder stays as it is, and
 // when it leaves the folder's files unignored, ignoreFolder fails.
-func ignoreFolder(root, folder string) (string, error) {
+func (e *env) ignoreFolder(root, folder string) (string, error) {
 	// Git reports a tracked file as unignored, so it checks a sample
 	// file instead of the .gitignore itself.
 	sample := folder + "/x"
-	err := git.Command(context.Background(), root, "check-ignore", "-q", sample).Run()
+	err := e.git.Cmd(root, "check-ignore", "-q", sample).Run()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
@@ -424,11 +422,11 @@ const optInDeclined = "opt-in-declined"
 // .claude/settings.json. A yes writes them, and an empty line or any other
 // answer records a no. When input ends before an answer, as in a script,
 // nothing is written or recorded, so the question comes back in a terminal.
-func offerOptIn(root string, stdout io.Writer) error {
+func (e *env) offerOptIn(root string, stdout io.Writer) error {
 	if hasManagedHooks(root) {
 		return nil
 	}
-	dir, err := sessionsDir()
+	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return err
 	}
@@ -437,7 +435,7 @@ func offerOptIn(root string, stdout io.Writer) error {
 		return nil
 	}
 	fmt.Fprint(stdout, "Cover every Claude session in this repo? This writes .claude/settings.json. [y/N] ")
-	answer, ok := readLine(stdin)
+	answer, ok := readLine(e.stdin)
 	if !ok {
 		fmt.Fprintln(stdout)
 		return nil

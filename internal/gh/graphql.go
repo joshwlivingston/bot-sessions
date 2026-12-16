@@ -135,7 +135,7 @@ type repoResponse struct {
 
 // OpenWork reads repo's open issues, page by page, and its open pull
 // requests.
-func OpenWork(ctx context.Context, host, repo string) (Repo, error) {
+func (g GH) OpenWork(ctx context.Context, host, repo string) (Repo, error) {
 	var r Repo
 	cursor := ""
 	for {
@@ -143,7 +143,7 @@ func OpenWork(ctx context.Context, host, repo string) (Repo, error) {
 		if cursor != "" {
 			vars = map[string]string{"cursor": cursor}
 		}
-		out, err := GraphQL(ctx, host, repo, repoQuery, vars)
+		out, err := g.Query(ctx, host, repo, repoQuery, vars)
 		if err != nil {
 			return Repo{}, err
 		}
@@ -170,11 +170,11 @@ func repositoryQuery(fields string) string {
 	return `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {` + fields + ` } }`
 }
 
-// partial runs query and parses its output. A number that names nothing
+// partial runs query through g and parses its output. A number that names nothing
 // fails the command, but gh still prints the results for the others, so
 // output that parses wins over the error.
-func partial[T any](ctx context.Context, host, repo, query string, parse func([]byte) (T, error)) (T, error) {
-	out, err := GraphQL(ctx, host, repo, query, nil)
+func partial[T any](ctx context.Context, g GH, host, repo, query string, parse func([]byte) (T, error)) (T, error) {
+	out, err := g.Query(ctx, host, repo, query, nil)
 	if errors.Is(err, ErrNotInstalled) {
 		return *new(T), err
 	}
@@ -191,12 +191,12 @@ func partial[T any](ctx context.Context, host, repo, query string, parse func([]
 
 // IssueStates returns OPEN or CLOSED for each of the numbers that names an
 // issue in repo.
-func IssueStates(ctx context.Context, host, repo string, numbers []int) (map[int]string, error) {
+func (g GH) IssueStates(ctx context.Context, host, repo string, numbers []int) (map[int]string, error) {
 	var fields strings.Builder
 	for _, n := range numbers {
 		fmt.Fprintf(&fields, " i%d: issue(number: %d) { state }", n, n)
 	}
-	return partial(ctx, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int]string, error) {
+	return partial(ctx, g, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int]string, error) {
 		return parseIssueStates(out, numbers)
 	})
 }
@@ -227,13 +227,13 @@ func parseIssueStates(out []byte, numbers []int) (map[int]string, error) {
 // PullRequestClosings finds which of the numbers name pull requests in
 // repo, and returns each pull request's closing issues in repo. A number
 // that names an issue, or nothing, is left out.
-func PullRequestClosings(ctx context.Context, host, repo string, numbers []int) (map[int][]int, error) {
+func (g GH) PullRequestClosings(ctx context.Context, host, repo string, numbers []int) (map[int][]int, error) {
 	var fields strings.Builder
 	fields.WriteString(" nameWithOwner")
 	for _, n := range numbers {
 		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } } } }", n, n)
 	}
-	return partial(ctx, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int][]int, error) {
+	return partial(ctx, g, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int][]int, error) {
 		return parseNumbers(out, numbers)
 	})
 }
@@ -310,12 +310,12 @@ func parseNumbers(out []byte, numbers []int) (map[int][]int, error) {
 }
 
 // Changed returns when each issue in repo last changed.
-func Changed(ctx context.Context, host, repo string, issues []int) (map[int]time.Time, error) {
+func (g GH) Changed(ctx context.Context, host, repo string, issues []int) (map[int]time.Time, error) {
 	var fields strings.Builder
 	for _, n := range issues {
 		fmt.Fprintf(&fields, " n%d: issue(number: %d) { %s }", n, n, changeFields)
 	}
-	out, err := GraphQL(ctx, host, repo, repositoryQuery(fields.String()), nil)
+	out, err := g.Query(ctx, host, repo, repositoryQuery(fields.String()), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -344,13 +344,13 @@ func parseChanged(out []byte, issues []int) (map[int]time.Time, error) {
 
 // MergeTargets finds what each number names in repo. A number that names
 // nothing is left out.
-func MergeTargets(ctx context.Context, host, repo string, numbers []int) (map[int]MergeTarget, error) {
+func (g GH) MergeTargets(ctx context.Context, host, repo string, numbers []int) (map[int]MergeTarget, error) {
 	var fields strings.Builder
 	fields.WriteString(" nameWithOwner")
 	for _, n := range numbers {
 		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { state } ... on Issue { state closedByPullRequestsReferences(first: 50, includeClosedPrs: false) { nodes { number state repository { nameWithOwner } } } } }", n, n)
 	}
-	return partial(ctx, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int]MergeTarget, error) {
+	return partial(ctx, g, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int]MergeTarget, error) {
 		return parseMergeTargets(out, numbers)
 	})
 }
@@ -409,13 +409,13 @@ type ClosedIssue struct {
 // ClosingIssues asks GitHub, for the repository that gh picks in the
 // current folder, for the repository's URL and the issues that the pull
 // requests prs close.
-func ClosingIssues(prs []int) (string, []ClosedIssue, error) {
+func (g GH) ClosingIssues(prs []int) (string, []ClosedIssue, error) {
 	var fields strings.Builder
 	fields.WriteString(" url")
 	for _, n := range prs {
 		fmt.Fprintf(&fields, " p%d: pullRequest(number: %d) { closingIssuesReferences(first: 50) { nodes { number title labels(first: 20) { nodes { name } } } } }", n, n)
 	}
-	out, err := GraphQL(context.Background(), "", "", repositoryQuery(fields.String()), nil)
+	out, err := g.Query(context.Background(), "", "", repositoryQuery(fields.String()), nil)
 	if err != nil {
 		return "", nil, err
 	}
@@ -493,7 +493,7 @@ const issueNumbersQuery = `query($owner: String!, $name: String!, $cursor: Strin
 // first page whose every number is below first, which relies on numbers
 // rising with creation time. An issue transferred from another repository
 // can break that order.
-func IssueNumbers(ctx context.Context, host, repo string, first, last int) ([]int, error) {
+func (g GH) IssueNumbers(ctx context.Context, host, repo string, first, last int) ([]int, error) {
 	var numbers []int
 	cursor := ""
 	for {
@@ -501,7 +501,7 @@ func IssueNumbers(ctx context.Context, host, repo string, first, last int) ([]in
 		if cursor != "" {
 			vars = map[string]string{"cursor": cursor}
 		}
-		out, err := GraphQL(ctx, host, repo, issueNumbersQuery, vars)
+		out, err := g.Query(ctx, host, repo, issueNumbersQuery, vars)
 		if err != nil {
 			return nil, err
 		}

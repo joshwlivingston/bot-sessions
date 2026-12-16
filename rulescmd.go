@@ -12,41 +12,40 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
-func newRulesCmd() *cobra.Command {
+func newRulesCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "rules TOPIC",
 		Short:       "print one topic of the shared rules, filled in for the current repository",
 		Long:        "print one topic of the shared rules, filled in for the current repository\n\n" + rulesNotes(),
 		Annotations: toolsAnnotation("git"),
-		RunE:        runE(runRules),
+		RunE:        runE(e.runRules),
 	}
-	cmd.AddCommand(newRulesAddedCmd(), newRulesExportCmd(), newRulesListCmd())
+	cmd.AddCommand(newRulesAddedCmd(e), newRulesExportCmd(e), newRulesListCmd(e))
 	return cmd
 }
 
-func newRulesListCmd() *cobra.Command {
+func newRulesListCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:         "list",
 		Short:       "list each rules topic and where its text comes from",
 		Long:        "list each rules topic and where its text comes from\n\nKIND is built-in or added. FROM is the level whose file wins, or default for the built-in text. STATE is \"loaded\", \"off\" for an empty file, or \"not loaded\" for an added topic past the 10th.",
 		Annotations: toolsAnnotation("git"),
-		RunE:        runE(runRulesList),
+		RunE:        runE(e.runRulesList),
 	}
 }
 
-func runRulesList(args []string, stdout, stderr io.Writer) int {
+func (e *env) runRulesList(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 0 {
 		fmt.Fprintln(stderr, "usage: bot-sessions rules list")
 		return 2
 	}
-	if !preflight("rules list", stderr) {
+	if !e.preflight("rules list", stderr) {
 		return 1
 	}
-	root, err := git.Root("")
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules list: %v\n", err)
 		return 1
@@ -55,14 +54,14 @@ func runRulesList(args []string, stdout, stderr io.Writer) int {
 	tw := tabwriter.NewWriter(&table, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "TOPIC\tKIND\tFROM\tSTATE\tFILE")
 	for _, topic := range ruleTopics {
-		text, src, err := resolveTopic(root, topic)
+		text, src, err := e.resolveTopic(root, topic)
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions rules list: %v\n", err)
 			return 1
 		}
 		fmt.Fprintf(tw, "%s\tbuilt-in\t%s\t%s\t%s\n", topic, src.level, topicState(text, true), src.path)
 	}
-	added, err := addedTopicFiles(root)
+	added, err := e.addedTopicFiles(root)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules list: %v\n", err)
 		return 1
@@ -95,21 +94,21 @@ func topicState(text string, inSlot bool) string {
 
 const rulesExportUsage = "usage: bot-sessions rules export TOPIC --level repo|user|machine"
 
-func newRulesExportCmd() *cobra.Command {
+func newRulesExportCmd(e *env) *cobra.Command {
 	var level string
 	cmd := &cobra.Command{
 		Use:   "export TOPIC --level repo|user|machine",
 		Short: "write a built-in topic to a level's override folder, to edit it there",
 		Long:  "write a built-in topic to a level's override folder, to edit it there\n\nThe file is override/TOPIC.md in the level's folder. Its first line holds the built-in topic's sha256 hash, and bot-sessions rules leaves that line out of what it prints. An existing file stays as it is.",
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return runRulesExport(level, args, stdout, stderr)
+			return e.runRulesExport(level, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().StringVar(&level, "level", "", "the level to write to: repo, user or machine")
 	return cmd
 }
 
-func runRulesExport(level string, args []string, stdout, stderr io.Writer) int {
+func (e *env) runRulesExport(level string, args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || level == "" {
 		fmt.Fprintln(stderr, rulesExportUsage)
 		return 2
@@ -126,13 +125,13 @@ func runRulesExport(level string, args []string, stdout, stderr io.Writer) int {
 	root := ""
 	if level == "repo" {
 		var err error
-		if root, err = git.Root(""); err != nil {
+		if root, err = e.git.Root(e.dir); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions rules export: %v\n", err)
 			return 1
 		}
 	}
 	var dir string
-	for _, l := range ruleLevels(root) {
+	for _, l := range e.ruleLevels(root) {
 		if l.name == level {
 			dir = l.dir
 		}
@@ -176,13 +175,13 @@ func writeNewFile(path, data string) error {
 	return err
 }
 
-func newRulesAddedCmd() *cobra.Command {
+func newRulesAddedCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:         "added N",
 		Short:       "print the Nth added topic, filled in for the current repository",
 		Long:        "print the Nth added topic, filled in for the current repository\n\n" + addedNotes,
 		Annotations: toolsAnnotation("git"),
-		RunE:        runE(runRulesAdded),
+		RunE:        runE(e.runRulesAdded),
 	}
 }
 
@@ -200,7 +199,7 @@ A file at one of three levels replaces a topic. The first level that holds overr
 An empty file turns the topic off. Placeholders such as {upstreamRepo} are filled in for override and added topics. Adding or removing a topic leaves .claude/settings.json as it is.`
 }
 
-func runRules(args []string, stdout, stderr io.Writer) int {
+func (e *env) runRules(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
 		fmt.Fprintf(stderr, "usage: bot-sessions rules TOPIC\n%s\n", rulesNotes())
 		return 2
@@ -209,24 +208,24 @@ func runRules(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions rules: topic %q is unknown\n%s\n", args[0], rulesNotes())
 		return 2
 	}
-	if !preflight("rules", stderr) {
+	if !e.preflight("rules", stderr) {
 		return 1
 	}
-	root, err := git.Root("")
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules: %v\n", err)
 		return 1
 	}
-	text, _, err := resolveTopic(root, args[0])
+	text, _, err := e.resolveTopic(root, args[0])
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules: %v\n", err)
 		return 1
 	}
-	printRules(stdout, text, root)
+	e.printRules(stdout, text, root)
 	return 0
 }
 
-func runRulesAdded(args []string, stdout, stderr io.Writer) int {
+func (e *env) runRulesAdded(args []string, stdout, stderr io.Writer) int {
 	n, err := 0, error(nil)
 	if len(args) == 1 {
 		n, err = strconv.Atoi(args[0])
@@ -235,30 +234,30 @@ func runRulesAdded(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "usage: bot-sessions rules added N, where N is from 1 to %d\n", addedSlots)
 		return 2
 	}
-	if !preflight("rules added", stderr) {
+	if !e.preflight("rules added", stderr) {
 		return 1
 	}
-	root, err := git.Root("")
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules added: %v\n", err)
 		return 1
 	}
-	topics, err := addedTopics(root)
+	topics, err := e.addedTopics(root)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules added: %v\n", err)
 		return 1
 	}
 	if n <= len(topics) {
-		printRules(stdout, topics[n-1].text, root)
+		e.printRules(stdout, topics[n-1].text, root)
 	}
 	return 0
 }
 
 // printRules prints text rendered for the repository at root. Text that
 // holds only white space turns the topic off and prints nothing.
-func printRules(stdout io.Writer, text, root string) {
+func (e *env) printRules(stdout io.Writer, text, root string) {
 	if isOff(text) {
 		return
 	}
-	fmt.Fprintln(stdout, normalizeRules(renderRules(text, rulesParamsFor(root, "main"))))
+	fmt.Fprintln(stdout, normalizeRules(renderRules(text, e.rulesParamsFor(root, "main"))))
 }

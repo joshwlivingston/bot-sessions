@@ -1,5 +1,5 @@
 // Package roborev runs roborev, the tool that reviews each commit. Every
-// roborev command starts through Command.
+// roborev command starts through a Roborev value.
 package roborev
 
 import (
@@ -15,9 +15,20 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
-// Command builds a roborev command that runs in dir, or in the current
-// folder when dir is empty. Tests replace it to stub roborev.
-var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+// Roborev runs roborev. Its zero value runs the roborev on PATH.
+type Roborev struct {
+	// Command builds a roborev command that runs in dir, or in the current
+	// folder when dir is empty. A test sets it to stub roborev. When it is
+	// nil, the command runs the roborev on PATH.
+	Command func(ctx context.Context, dir string, args ...string) *exec.Cmd
+}
+
+// command builds a roborev command through r.Command, or else through
+// roborev on PATH.
+func (r Roborev) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	if r.Command != nil {
+		return r.Command(ctx, dir, args...)
+	}
 	cmd := exec.CommandContext(ctx, "roborev", args...)
 	cmd.Dir = dir
 	return cmd
@@ -28,8 +39,8 @@ var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
 var ErrNotInstalled = errors.New("roborev is not installed or not on PATH")
 
 // Version runs roborev version and reads its output. The error is exec's.
-func Version() (version.Info, error) {
-	out, err := Command(context.Background(), "", "version").Output()
+func (r Roborev) Version() (version.Info, error) {
+	out, err := r.command(context.Background(), "", "version").Output()
 	return version.Parse(string(out)), err
 }
 
@@ -48,8 +59,8 @@ type Job struct {
 // List runs roborev list --json in dir, with args as extra flags, and
 // returns the jobs. The error quotes roborev's stderr, or is the JSON
 // decoder's error when the output fails to decode.
-func List(dir string, args ...string) ([]Job, error) {
-	cmd := Command(context.Background(), dir, append([]string{"list", "--json", "--limit", "1000"}, args...)...)
+func (r Roborev) List(dir string, args ...string) ([]Job, error) {
+	cmd := r.command(context.Background(), dir, append([]string{"list", "--json", "--limit", "1000"}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -71,8 +82,8 @@ var ErrJobMissing = errors.New("roborev list lacks the job")
 
 // FindJob returns the job with id from roborev list in dir, or an error
 // that wraps ErrJobMissing when the list lacks it.
-func FindJob(dir string, id int) (Job, error) {
-	jobs, err := List(dir)
+func (r Roborev) FindJob(dir string, id int) (Job, error) {
+	jobs, err := r.List(dir)
 	if err != nil {
 		return Job{}, fmt.Errorf("roborev list: %w", err)
 	}
@@ -100,18 +111,18 @@ func ErrorLine(s string) string {
 // Wait runs roborev wait in dir until each job in ids finishes or ctx ends.
 // roborev wait also exits 1 on a FAIL verdict, so its status says nothing
 // about whether the jobs finished, and Wait ignores it.
-func Wait(ctx context.Context, dir string, ids []int) {
+func (r Roborev) Wait(ctx context.Context, dir string, ids []int) {
 	args := []string{"wait", "--job"}
 	for _, id := range ids {
 		args = append(args, fmt.Sprint(id))
 	}
-	Command(ctx, dir, args...).Run()
+	r.command(ctx, dir, args...).Run()
 }
 
 // Enqueue queues prompt as a roborev task labeled label, from dir, and
 // returns the job's id.
-func Enqueue(dir, prompt, label string) (int, error) {
-	cmd := Command(context.Background(), dir, "run", "--json", "--label", label)
+func (r Roborev) Enqueue(dir, prompt, label string) (int, error) {
+	cmd := r.command(context.Background(), dir, "run", "--json", "--label", label)
 	cmd.Stdin = strings.NewReader(prompt)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
