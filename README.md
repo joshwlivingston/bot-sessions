@@ -21,7 +21,7 @@ flowchart BT
     build["Build"] == "submit N" ==> pr
     pr([PR]) == "review N" ==> review
     review["Review"] == "merge N" ==> main
-    draft["Draft"] == "issue create" ==> plan
+    draft["Draft"] == "plan" ==> plan
     workflow -. "draft" .-> draft
     plan -. "restart N" .-> plan
     build -. "restart N" .-> build
