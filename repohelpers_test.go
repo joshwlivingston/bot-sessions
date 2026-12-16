@@ -23,6 +23,8 @@ type originFixture struct{ repo, origin string }
 var fixtures struct {
 	// empty is an empty repository on main.
 	empty string
+	// committed is a repository with one empty commit on main.
+	committed string
 	// pushed is an empty repository after addOrigin.
 	pushed originFixture
 	// start is the repository that newStartRepo returns.
@@ -32,9 +34,16 @@ var fixtures struct {
 // buildFixtures builds the fixtures in dir.
 func buildFixtures(dir string) error {
 	fixtures.empty = filepath.Join(dir, "empty")
+	fixtures.committed = filepath.Join(dir, "committed")
 	fixtures.pushed = originFixture{filepath.Join(dir, "pushed"), filepath.Join(dir, "pushed-origin")}
 	fixtures.start = originFixture{filepath.Join(dir, "start"), filepath.Join(dir, "start-origin")}
 	if err := fixtureGit(dir, "init", "-q", "-b", "main", fixtures.empty); err != nil {
+		return err
+	}
+	if err := fixtureGit(dir, "init", "-q", "-b", "main", fixtures.committed); err != nil {
+		return err
+	}
+	if err := fixtureGit(fixtures.committed, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"); err != nil {
 		return err
 	}
 	if err := buildOriginFixture(fixtures.pushed, nil); err != nil {

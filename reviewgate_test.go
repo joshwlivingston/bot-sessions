@@ -20,8 +20,7 @@ func gateRepo(t *testing.T, e *env, branch string) string {
 	t.Helper()
 	setSessionsDir(t, e)
 	dir := t.TempDir()
-	mustGit(t, dir, "init", "-q", "-b", "main")
-	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
+	copyFixture(t, fixtures.committed, dir)
 	if branch != "main" {
 		mustGit(t, dir, "checkout", "-q", "-b", branch)
 	}
