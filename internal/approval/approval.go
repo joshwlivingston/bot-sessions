@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
@@ -68,192 +69,14 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	if reason == "" {
 		return 0
 	}
-	if len(drafts) > 0 {
-		if in.TranscriptPath == "" {
-			return ask(in, noChatWarning+"\n\n"+reason, stdout, stderr)
-		}
-		missing, unread, unknown, err := chatMissing(in.TranscriptPath, drafts, chatWait)
-		if err != nil {
-			return ask(in, noChatWarning+"\n\n"+reason, stdout, stderr)
-		}
-		if unknown {
-			msg := denyUnknown
-			if unread {
-				msg += " " + denyUnread
-			}
-			return deny(in, msg+"\n\n"+missing, stdout, stderr)
-		}
-		if missing != "" {
-			return ask(in, unshownWarning+"\n\n"+missing+"\n\n"+reason, stdout, stderr)
-		}
+	text, denied := chatcheck.Check(in.TranscriptPath, drafts)
+	if denied {
+		return deny(in, text, stdout, stderr)
+	}
+	if text != "" {
+		reason = text + "\n\n" + reason
 	}
 	return ask(in, reason, stdout, stderr)
-}
-
-// noChatWarning starts the prompt when the hook can't read the transcript.
-const noChatWarning = "Warning: bot-sessions can't read the session's chat, so it didn't check that the draft was shown"
-
-// unshownWarning starts the prompt when the chat in the current turn lacks a
-// write's title or body that the hook can read. The permission prompt can cut
-// off a long body, so the chat is where the maintainer usually reads it.
-const unshownWarning = "Warning: the chat in this turn lacks this write's exact title or body. Read the full text in this prompt before you approve."
-
-// denyUnknown is the hook's message when a write's title or body is one that
-// the hook can't read, so neither the chat nor the prompt can show it.
-const denyUnknown = "bot-sessions approval blocked this write, because it can't read the write's title or body, and the permission prompt must show the full text. A Missing entry with a which clause names text that bot-sessions can't read."
-
-// denyUnread follows denyUnknown when the hook can't read a title or body, so
-// no chat can show it.
-const denyUnread = "bot-sessions approval can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
-
-// chatWait is how long the hook waits for the transcript to show a draft.
-// Claude Code can write a text block that the chat showed to the transcript
-// seconds after the next tool's hook starts.
-var chatWait = 5 * time.Second
-
-// chatMissing reads the current turn's chat from the transcript at path and
-// describes each draft it lacks, as unshown does. While a draft that the hook
-// can read is missing, it reads the transcript again every 100 ms until wait
-// has passed.
-func chatMissing(path string, drafts []draft, wait time.Duration) (missing string, unread, unknown bool, err error) {
-	deadline := time.Now().Add(wait)
-	for {
-		chat, err := claude.TurnTexts(path)
-		if err != nil {
-			return "", false, false, err
-		}
-		missing, unread, unknown = unshown(drafts, chat)
-		if missing == "" || unknown || !time.Now().Before(deadline) {
-			return missing, unread, unknown, nil
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-// draft is the text that one bot-sessions command sends to GitHub, which the chat must show
-// before the write runs.
-type draft struct {
-	action, repo string
-	titles       []draftText
-	bodies       []draftText
-}
-
-type draftText struct {
-	text string
-	// known is false when the hook can't read the text, such as a variable,
-	// unknown standard input or a missing file.
-	known bool
-	// source names where an unknown text comes from when the shell isn't the
-	// cause, such as a draft that the hook can't find.
-	source string
-}
-
-// unshown describes each draft whose title or body chat's messages lack, or
-// returns "" when they show them all. A title counts anywhere in a message. A
-// body counts only inside one fenced code block, because chat renders prose
-// as markdown, which hides link targets and HTML comments. unknown reports
-// whether the hook couldn't read a title or body, and unread whether the shell,
-// standard input or a missing file is the cause.
-func unshown(drafts []draft, chat []string) (missing string, unread, unknown bool) {
-	var blocks []string
-	for i, message := range chat {
-		chat[i] = strings.ReplaceAll(message, "\r\n", "\n")
-		blocks = append(blocks, codeBlocks(chat[i])...)
-	}
-	check := func(label string, texts []draftText, places []string) string {
-		for _, t := range texts {
-			if !t.known {
-				unknown = true
-			}
-			if !t.known && t.source != "" {
-				return label + ", which " + t.source
-			}
-			if !t.known {
-				unread = true
-				return label + ", which bot-sessions can't read"
-			}
-		}
-		for _, t := range texts {
-			text := strings.TrimSpace(strings.ReplaceAll(t.text, "\r\n", "\n"))
-			if !slices.ContainsFunc(places, func(p string) bool { return strings.Contains(p, text) }) {
-				return label
-			}
-		}
-		return ""
-	}
-	if len(blocks) == 0 {
-		// An empty body needs no block to show it.
-		blocks = []string{""}
-	}
-	var parts []string
-	for _, d := range drafts {
-		var lacks []string
-		for _, m := range []string{check("title", d.titles, chat), check("body", d.bodies, blocks)} {
-			if m != "" {
-				lacks = append(lacks, m)
-			}
-		}
-		if len(lacks) > 0 {
-			parts = append(parts, "Action: "+d.action+"\nRepository: "+d.repo+"\nMissing: "+strings.Join(lacks, "; "))
-		}
-	}
-	return strings.Join(parts, "\n\n"), unread, unknown
-}
-
-// codeBlocks returns the content of each fenced code block in markdown, by
-// the CommonMark fence rules. A fence may sit indented under a list item, so
-// any indent of spaces opens one, and each content line loses up to as many
-// leading spaces as its opening fence had. A fence left open runs to the end
-// of markdown. An HTML comment that starts a line runs through the line that
-// holds -->, and chat hides it, so a fence inside it counts as none.
-func codeBlocks(markdown string) []string {
-	var blocks []string
-	var content []string
-	var fence string // the opening fence's characters, or "" outside a block
-	indent := 0
-	comment := false
-	for _, line := range strings.Split(markdown, "\n") {
-		trimmed := strings.TrimLeft(line, " ")
-		if comment {
-			comment = !strings.Contains(line, "-->")
-			continue
-		}
-		if fence == "" {
-			if strings.HasPrefix(trimmed, "<!--") {
-				comment = !strings.Contains(trimmed[len("<!--"):], "-->")
-				continue
-			}
-			if f := openingFence(trimmed); f != "" {
-				fence, indent, content = f, len(line)-len(trimmed), nil
-			}
-			continue
-		}
-		if strings.HasPrefix(trimmed, fence) && strings.Trim(strings.TrimLeft(trimmed, fence[:1]), " \t") == "" {
-			blocks = append(blocks, strings.Join(content, "\n"))
-			fence = ""
-			continue
-		}
-		lead := len(line) - len(trimmed)
-		content = append(content, line[min(lead, indent):])
-	}
-	if fence != "" {
-		blocks = append(blocks, strings.Join(content, "\n"))
-	}
-	return blocks
-}
-
-// openingFence returns the run of three or more backticks or tildes that
-// opens a code block at the start of line, or "" when line opens none. A
-// backtick fence's info string can't hold a backtick.
-func openingFence(line string) string {
-	if line == "" || (line[0] != '`' && line[0] != '~') {
-		return ""
-	}
-	n := len(line) - len(strings.TrimLeft(line, line[:1]))
-	if n < 3 || (line[0] == '`' && strings.Contains(line[n:], "`")) {
-		return ""
-	}
-	return line[:n]
 }
 
 // deny writes a deny as the hook's output. A skill's shell command is
@@ -334,7 +157,7 @@ func splitsQuotes(psExe string) bool {
 // returns "" when command runs none. psExe is the PowerShell program that runs command, or
 // "" for a POSIX shell. drafts holds the text that each write sends, and
 // creates reports whether command files an issue.
-func lineReason(command, psExe, cwd string) (reason string, drafts []draft, creates bool) {
+func lineReason(command, psExe, cwd string) (reason string, drafts []chatcheck.Draft, creates bool) {
 	parts, drafts, creates := walkLine(command, psExe, cwd, 0)
 	return strings.Join(parts, "\n\n"), drafts, creates
 }
@@ -346,7 +169,7 @@ const maxNesting = 4
 // walkLine describes each bot-sessions command in command that asks, one
 // prompt text per command. creates reports whether a bot-sessions issue
 // create in command, or in a script it runs, files an issue.
-func walkLine(command, psExe, cwd string, depth int) (parts []string, drafts []draft, creates bool) {
+func walkLine(command, psExe, cwd string, depth int) (parts []string, drafts []chatcheck.Draft, creates bool) {
 	powershell := psExe != ""
 	line, err := splitCommands(command, powershell)
 	if err != nil {
@@ -383,7 +206,7 @@ func walkLine(command, psExe, cwd string, depth int) (parts []string, drafts []d
 				case "restart":
 					text = restartPrompt(c, call)
 				case "submit":
-					var ds []draft
+					var ds []chatcheck.Draft
 					text, ds = g.submitPrompt(c, call)
 					drafts = append(drafts, ds...)
 				default:
@@ -1170,18 +993,18 @@ func defaultRepo(dir string) string {
 // flagTexts returns each named flag's values, in the --flag value,
 // --flag=value and -fvalue forms. A value is known when expands shows that
 // the shell leaves its word as written.
-func flagTexts(args []string, expands []bool, names ...string) []draftText {
-	var values []draftText
+func flagTexts(args []string, expands []bool, names ...string) []chatcheck.Text {
+	var values []chatcheck.Text
 	for i := 0; i < len(args); i++ {
 		for _, n := range names {
 			switch {
 			case args[i] == n && i+1 < len(args):
-				values = append(values, draftText{text: args[i+1], known: !expands[i+1]})
+				values = append(values, chatcheck.Text{Text: args[i+1], Known: !expands[i+1]})
 				i++
 			case strings.HasPrefix(n, "--") && strings.HasPrefix(args[i], n+"="):
-				values = append(values, draftText{text: args[i][len(n)+1:], known: !expands[i]})
+				values = append(values, chatcheck.Text{Text: args[i][len(n)+1:], Known: !expands[i]})
 			case !strings.HasPrefix(n, "--") && strings.HasPrefix(args[i], n) && len(args[i]) > len(n):
-				values = append(values, draftText{text: args[i][len(n):], known: !expands[i]})
+				values = append(values, chatcheck.Text{Text: args[i][len(n):], Known: !expands[i]})
 			default:
 				continue
 			}
@@ -1191,8 +1014,8 @@ func flagTexts(args []string, expands []bool, names ...string) []draftText {
 	return values
 }
 
-func allKnown(texts []draftText) bool {
-	return !slices.ContainsFunc(texts, func(t draftText) bool { return !t.known })
+func allKnown(texts []chatcheck.Text) bool {
+	return !slices.ContainsFunc(texts, func(t chatcheck.Text) bool { return !t.Known })
 }
 
 // positionals returns the arguments after the subcommand that aren't flags
@@ -1324,7 +1147,7 @@ func botSessionsIssueArgs(c shellCommand, dir string, posix bool) (botIssueCall,
 // labels, body, blockers and parent that it files, and its draft. It returns
 // "" for --help, which files nothing. The draft is nil when the arguments
 // don't parse.
-func (g *lineWalk) issuePrompt(c shellCommand, call botIssueCall) (string, *draft) {
+func (g *lineWalk) issuePrompt(c shellCommand, call botIssueCall) (string, *chatcheck.Draft) {
 	p := &promptLines{}
 	p.add("Action", "bot-sessions issue create")
 	args := c.words[call.first:]
@@ -1362,8 +1185,8 @@ func (g *lineWalk) issuePrompt(c shellCommand, call botIssueCall) (string, *draf
 	text, known := g.fileBody(c, req.BodyFile, dir)
 	p.addText("Body (from "+req.BodyFile+")", text)
 	argExpands := c.expands[call.first:]
-	title := draftText{text: req.Title, known: allKnown(flagTexts(args, argExpands, "--title", "-t"))}
-	body := draftText{text: text, known: known && !slices.Contains(c.expands[call.start:call.sub], true) && allKnown(flagTexts(args, argExpands, "--body-file", "-F"))}
+	title := chatcheck.Text{Text: req.Title, Known: allKnown(flagTexts(args, argExpands, "--title", "-t"))}
+	body := chatcheck.Text{Text: text, Known: known && !slices.Contains(c.expands[call.start:call.sub], true) && allKnown(flagTexts(args, argExpands, "--body-file", "-F"))}
 	if len(req.Blockers) > 0 {
 		var refs []string
 		for _, b := range req.Blockers {
@@ -1374,7 +1197,7 @@ func (g *lineWalk) issuePrompt(c shellCommand, call botIssueCall) (string, *draf
 	if req.Parent != "" {
 		p.add("Parent", "#"+req.Parent)
 	}
-	return p.String(), &draft{action: "bot-sessions issue create", repo: repo, titles: []draftText{title}, bodies: []draftText{body}}
+	return p.String(), &chatcheck.Draft{Action: "bot-sessions issue create", Repo: repo, Titles: []chatcheck.Text{title}, Bodies: []chatcheck.Text{body}}
 }
 
 // findJob is a variable so tests can supply a fixed job.
@@ -1553,7 +1376,7 @@ func addArguments(p *promptLines, args []string) {
 // and body from the issue's draft. drafts holds each title and body for the
 // chat check. A draft that the hook can't find is unknown, so the hook denies the
 // call. It returns "" for --help, which submits nothing.
-func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, []draft) {
+func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, []chatcheck.Draft) {
 	args := c.words[call.first:]
 	expanded := c.changesFrom(call.start)
 	// Cobra parses the command's flags with pflag too.
@@ -1577,8 +1400,8 @@ func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, [
 	repo := upstreamRepo(dir)
 	p.add("Repository", repo)
 	addArguments(p, args)
-	unknown := func(source string) (string, []draft) {
-		return p.String(), []draft{{action: "bot-sessions submit", repo: repo, titles: []draftText{{source: source}}}}
+	unknown := func(source string) (string, []chatcheck.Draft) {
+		return p.String(), []chatcheck.Draft{{Action: "bot-sessions submit", Repo: repo, Titles: []chatcheck.Text{{Source: source}}}}
 	}
 	switch {
 	case err != nil:
@@ -1629,7 +1452,7 @@ func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, [
 	if r := (git.Git{}).RemoteRepo(dir, pushRemote); r != "" {
 		pushRemote += " (" + r + ")"
 	}
-	var drafts []draft
+	var drafts []chatcheck.Draft
 	for _, n := range numbers {
 		p.add("Issue", fmt.Sprintf("#%d", n))
 		branch := "(git lists no worktree for #" + strconv.Itoa(n) + ", so submit stops for it)"
@@ -1647,7 +1470,7 @@ func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, [
 			p.add("Draft", "("+problem+")")
 			// A number without a draft can name a pull request, whose issues'
 			// drafts the hook can't find.
-			drafts = append(drafts, draft{action: "bot-sessions submit", repo: repo, titles: []draftText{{source: "comes from " + path + ", which bot-sessions can't read: " + problem}}})
+			drafts = append(drafts, chatcheck.Draft{Action: "bot-sessions submit", Repo: repo, Titles: []chatcheck.Text{{Source: "comes from " + path + ", which bot-sessions can't read: " + problem}}})
 			continue
 		}
 		title, body, err := prdraft.Parse([]byte(text))
@@ -1657,7 +1480,7 @@ func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, [
 		}
 		p.add("Title", title)
 		p.addText("Body", body)
-		drafts = append(drafts, draft{action: "bot-sessions submit", repo: repo, titles: []draftText{{text: title, known: true}}, bodies: []draftText{{text: body, known: true}}})
+		drafts = append(drafts, chatcheck.Draft{Action: "bot-sessions submit", Repo: repo, Titles: []chatcheck.Text{{Text: title, Known: true}}, Bodies: []chatcheck.Text{{Text: body, Known: true}}})
 	}
 	return p.String(), drafts
 }

@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 	os.Setenv(session.ModeEnv, "draft")
 	findPwsh = func() bool { return true }
 	psArgumentPassing = func() (string, error) { return "Standard\n", nil }
-	chatWait = 0
+	chatcheck.Wait = 0
 	os.Exit(m.Run())
 }
 
@@ -116,15 +116,15 @@ func hookInput(t *testing.T, event, tool, command, cwd string) string {
 	_, drafts, _ := lineReason(command, psExe, cwd)
 	var shown []string
 	for _, d := range drafts {
-		for _, title := range d.titles {
-			shown = append(shown, title.text)
+		for _, title := range d.Titles {
+			shown = append(shown, title.Text)
 		}
-		for _, body := range d.bodies {
+		for _, body := range d.Bodies {
 			fence := "```"
-			for strings.Contains(body.text, fence) {
+			for strings.Contains(body.Text, fence) {
 				fence += "`"
 			}
-			shown = append(shown, fence+"\n"+body.text+"\n"+fence)
+			shown = append(shown, fence+"\n"+body.Text+"\n"+fence)
 		}
 	}
 	return hookInputWith(event, tool, command, cwd, chatTranscript(t, strings.Join(shown, "\n\n")))
@@ -281,7 +281,7 @@ func decision(t *testing.T, event, tool, command, dir string) string {
 func unshownReason(t *testing.T, stdout string) string {
 	t.Helper()
 	reason := askReason(t, stdout)
-	if !strings.HasPrefix(reason, unshownWarning+"\n\n") {
+	if !strings.HasPrefix(reason, chatcheck.UnshownWarning+"\n\n") {
 		t.Errorf("reason = %q, want it to start with the unshown draft warning", reason)
 	}
 	return reason
@@ -1061,7 +1061,7 @@ func TestRequiresShownDraft(t *testing.T) {
 		t.Run("unread "+tc.command, func(t *testing.T) {
 			chat := chatTranscript(t, "Fix the approval hook\n$(cat t.txt)\n$env:TITLE\n```\nBody text.\n```")
 			_, stdout, _ := runInput(t, hookInputWith("PreToolUse", tc.tool, tc.command, dir, chat))
-			if reason := denyReason(t, stdout); !strings.Contains(reason, denyUnread) || !strings.Contains(reason, "which bot-sessions can't read") {
+			if reason := denyReason(t, stdout); !strings.Contains(reason, chatcheck.DenyUnread) || !strings.Contains(reason, "which bot-sessions can't read") {
 				t.Errorf("reason = %q, want the unread deny", reason)
 			}
 		})
@@ -1077,7 +1077,7 @@ func TestRequiresShownDraft(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			writeFile(t, filepath.Join(dir, "fenced.md"), tc.body)
 			_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue create --repo o/r -t "Fix the approval hook" -F fenced.md`, chatTranscript(t, tc.chat))
-			if reason := askReason(t, stdout); strings.HasPrefix(reason, unshownWarning) {
+			if reason := askReason(t, stdout); strings.HasPrefix(reason, chatcheck.UnshownWarning) {
 				t.Errorf("reason = %q, want it without the unshown draft warning", reason)
 			}
 		})
@@ -1109,7 +1109,7 @@ func TestRequiresShownDraft(t *testing.T) {
 			t.Errorf("reason = %q, want Missing: body", reason)
 		}
 		_, stdout, _ = decide(t, "PreToolUse", create, writeJSONL(t, prompt, say("Fix the approval hook\n\nDraft:"), say("```\nBody text.\n```")))
-		if reason := askReason(t, stdout); strings.HasPrefix(reason, unshownWarning) {
+		if reason := askReason(t, stdout); strings.HasPrefix(reason, chatcheck.UnshownWarning) {
 			t.Errorf("reason = %q, want it without the unshown draft warning", reason)
 		}
 	})
@@ -1125,66 +1125,18 @@ func TestRequiresShownDraft(t *testing.T) {
 	})
 	t.Run("skill", func(t *testing.T) {
 		code, stdout, stderr := decide(t, "PreSkillShellCommand", create, unshownChat)
-		if code != 2 || stdout != "" || !strings.Contains(stderr, unshownWarning) {
+		if code != 2 || stdout != "" || !strings.Contains(stderr, chatcheck.UnshownWarning) {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want the unshown draft warning", code, stdout, stderr)
 		}
 	})
 	for name, transcript := range map[string]string{"no transcript path": "", "missing transcript": filepath.Join(dir, "missing.jsonl")} {
 		t.Run(name, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", create, transcript)
-			if reason, want := askReason(t, stdout), noChatWarning+"\n\nAction: bot-sessions issue create\n"; !strings.HasPrefix(reason, want) {
+			if reason, want := askReason(t, stdout), chatcheck.NoChatWarning+"\n\nAction: bot-sessions issue create\n"; !strings.HasPrefix(reason, want) {
 				t.Errorf("reason = %q, want it to start with %q", reason, want)
 			}
 		})
 	}
-}
-
-func TestChatMissingWaitsForLateText(t *testing.T) {
-	t.Parallel()
-	drafts := []draft{{
-		action: "bot-sessions issue create",
-		repo:   "o/r",
-		titles: []draftText{{text: "Fix the approval hook", known: true}},
-		bodies: []draftText{{text: "Body text.", known: true}},
-	}}
-	t.Run("late text", func(t *testing.T) {
-		path := chatTranscript(t, "Filing it.")
-		late, err := json.Marshal(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{
-			map[string]any{"type": "text", "text": "Title: Fix the approval hook\n\n```\nBody text.\n```"},
-		}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		done := make(chan error, 1)
-		go func() {
-			time.Sleep(200 * time.Millisecond)
-			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-			if err == nil {
-				_, err = f.Write(append(late, '\n'))
-				f.Close()
-			}
-			done <- err
-		}()
-		missing, _, _, err := chatMissing(path, drafts, 5*time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-		if missing != "" {
-			t.Errorf("missing = %q, want none", missing)
-		}
-	})
-	t.Run("never shown", func(t *testing.T) {
-		missing, _, _, err := chatMissing(chatTranscript(t, "Filing it."), drafts, 300*time.Millisecond)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := "Action: bot-sessions issue create\nRepository: o/r\nMissing: title; body"; missing != want {
-			t.Errorf("missing = %q, want %q", missing, want)
-		}
-	})
 }
 
 // writeJSONL writes messages as a transcript and returns its path.

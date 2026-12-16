@@ -240,6 +240,8 @@ var serialTests = map[string]string{
 	"internal/approval/approval_test.go:TestSessionCommandPrompt":          "swaps the package's goos and cygpath",
 	"internal/approval/approval_test.go:TestWithoutCygpath":                "swaps the package's goos and cygpath",
 	"internal/approval/approval_test.go:TestReviewGatePrompt":              "swaps the package's findJob",
+	"internal/chatcheck/chatcheck_test.go:TestCheck":                       "swaps the package's Wait",
+	"internal/chatcheck/chatcheck_test.go:TestCheckWaitsForLateText":       "swaps the package's Wait",
 	"session_test.go:TestSessionReleasesClaimWhenClaudeFailsToStart":       "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestSessionFreshFailureNamesTheRecovery":              "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestDraftSessionKeepsThePromptWhenClaudeFailsToStart": "runs the session wrapper in the test process, which changes its folder",
