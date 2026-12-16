@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 )
 
 // hookOutputLimit is the size at which Claude Code shows a SessionStart
@@ -79,11 +81,11 @@ func TestRulePartsHoldKeptSections(t *testing.T) {
 	}
 }
 
-func TestRulesOpenThePullRequestOnce(t *testing.T) {
+func TestRulesSubmitThePullRequest(t *testing.T) {
 	t.Parallel()
 	all := allRules()
-	if n := strings.Count(all, "gh pr create --repo"); n != 1 {
-		t.Errorf("the rules name the gh pr create command %d times, want 1", n)
+	if strings.Contains(all, "gh pr create --repo") {
+		t.Errorf("the rules still tell the session to run gh pr create")
 	}
 	const heading = "## Branch review"
 	start := strings.Index(all, heading)
@@ -94,8 +96,10 @@ func TestRulesOpenThePullRequestOnce(t *testing.T) {
 	if end := regexp.MustCompile(`(?m)^#+ `).FindStringIndex(section); end != nil {
 		section = section[:end[0]]
 	}
-	if !strings.Contains(section, "gh pr create --repo") {
-		t.Errorf("the Branch review section lacks the gh pr create command")
+	for _, want := range []string{"`" + prdraft.Dir + "/N.pr.md`", `bot-sessions -C C:\projects\app submit 60`} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the Branch review section lacks %s", want)
+		}
 	}
 	if strings.Contains(all, "The last step opens the PR") {
 		t.Errorf("the rules still tell the plan to open the PR")
