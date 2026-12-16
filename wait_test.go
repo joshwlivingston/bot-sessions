@@ -115,6 +115,13 @@ func TestWaitAllWatchesEverySession(t *testing.T) {
 	checkWait(t, e, []string{"-a"}, 0, "#75 plan session is ready\ndraft-1 draft session is ready\n", "")
 }
 
+func TestWaitAllSkipsStoppedSessions(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	waitRecords(t, e, sessionRecord{Issue: 75, Mode: "plan", Started: time.Now().Add(-time.Hour)}, sessionRecord{Issue: 76, Mode: "build", Ready: true})
+	checkWait(t, e, []string{"--all", "--any"}, 0, "#76 build session is ready\n", "")
+}
+
 func TestWaitPicker(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())

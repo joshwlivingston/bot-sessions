@@ -79,7 +79,9 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 		name: "wait", usage: "usage: " + waitSynopsis, labels: true, what: "recorded session",
 		lookup: (*env).recordedRangeIssues, kinds: opts.kinds, recorded: true,
 		candidates: func(e *env) ([]candidate, error) {
-			return recordCandidates(e, func(sessionRecord) bool { return true })
+			// A stopped session that never became ready has nothing to
+			// wait for.
+			return recordCandidates(e, func(r sessionRecord) bool { return r.Ready || e.sessionRunning(r) })
 		},
 	}
 	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
