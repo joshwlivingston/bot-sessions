@@ -715,3 +715,25 @@ func TestStartHelp(t *testing.T) {
 	}
 	assertGolden(t, "help-start", stdout)
 }
+
+func TestStartPicker(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	setStartAll(t, e, dir)
+	ran := recordCommands(t, e)
+	// Down, then Space checks #14, and Enter confirms.
+	setPicker(e, "\x1b[B \r")
+	code, stdout, stderr := runStartCode(e)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	list := "> [ ] #12  bot-sessions plan 12\n  [x] #14  bot-sessions merge 14\n  [ ] #16  bot-sessions review 16\n  [ ] #20  bot-sessions end 20\n  [ ] #41  bot-sessions plan 41"
+	if !strings.Contains(stdout, list) {
+		t.Errorf("stdout = %q, want the list %q", stdout, list)
+	}
+	if !slices.Equal(*ran, []string{"merge 14"}) {
+		t.Errorf("commands = %q, want merge 14", *ran)
+	}
+}

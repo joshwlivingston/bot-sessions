@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"slices"
 
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
@@ -133,10 +134,28 @@ func (e *env) pickSelection(s selector, stdout, stderr io.Writer) (selection, in
 	if err != nil {
 		return fail(err)
 	}
+	cleanup := func() {
+		fmt.Fprint(stdout, leaveAltScreen)
+		restore()
+	}
+	// Raw input leaves Ctrl+C on, and the picker's blocked read can't be
+	// stopped, so an interrupt restores the console and exits.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	picking := make(chan struct{})
+	go func() {
+		select {
+		case <-interrupts:
+			cleanup()
+			os.Exit(130)
+		case <-picking:
+		}
+	}()
 	fmt.Fprint(stdout, enterAltScreen)
 	picked, err := picker.Pick(in, stdout, e.termWidth(stdout), e.termHeight(stdout), "Check the issues for bot-sessions "+s.name, choices)
-	fmt.Fprint(stdout, leaveAltScreen)
-	restore()
+	signal.Stop(interrupts)
+	close(picking)
+	cleanup()
 	if err != nil {
 		return fail(err)
 	}
