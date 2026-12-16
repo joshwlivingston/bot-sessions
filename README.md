@@ -22,9 +22,9 @@ flowchart TD
     issue(["Issue N"]) == "plan N" ==> plan
     draft["Draft"] == "issue create" ==> issue
     plan["Plan"] == "build N" ==> build
-    build["Build"] == "review N" ==> review
-    review["Review"] == "submit N" ==> pr([PR])
-    pr == "merge N" ==> main
+    build["Build"] == "submit N" ==> pr
+    pr([PR]) == "review N" ==> review
+    review["Review"] == "merge N" ==> main
     workflow -. "draft" .-> draft
     plan -. "restart N" .-> plan
     build -. "restart N" .-> build
