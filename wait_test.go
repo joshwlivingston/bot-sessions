@@ -11,7 +11,7 @@ import (
 // time and a short poll interval.
 func waitRecords(t *testing.T, e *env, recs ...sessionRecord) string {
 	t.Helper()
-	setSessionsDir(t)
+	setSessionsDir(t, e)
 	old := waitInterval
 	t.Cleanup(func() { waitInterval = old })
 	waitInterval = 10 * time.Millisecond

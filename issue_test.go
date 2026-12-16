@@ -357,9 +357,9 @@ func fileFrom(t *testing.T, stubRepo bool, mode, sub string, before ...string) (
 // fileFromURL is fileFrom with gh printing url for the created issue.
 func fileFromURL(t *testing.T, stubRepo bool, url, mode, sub string, before ...string) (*env, []sessionRecord, string) {
 	t.Helper()
-	setSessionsDir(t)
 	root := newRepo(t)
 	e := testEnv(t, root)
+	setSessionsDir(t, e)
 	if stubRepo {
 		stubGhRepo(t, e)
 	}

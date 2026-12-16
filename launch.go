@@ -426,7 +426,7 @@ func (e *env) offerOptIn(root string, stdout io.Writer) error {
 	if hasManagedHooks(root) {
 		return nil
 	}
-	dir, err := sessionsDir(e)
+	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return err
 	}

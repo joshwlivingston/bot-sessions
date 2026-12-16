@@ -209,7 +209,7 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 // the session wrapper reads and deletes. A file keeps the reason's newlines
 // and quotes out of the tab's command line.
 func (e *env) writeRestartPrompt(n int, prompt string) (string, error) {
-	dir, err := sessionsDir(e)
+	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return "", err
 	}

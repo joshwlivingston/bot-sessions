@@ -90,11 +90,11 @@ func (e *env) issueStates(root string, records []sessionRecord) (map[int]string,
 	if len(numbers) == 0 {
 		return map[int]string{}, nil
 	}
-	return fetchIssueStates(e, root, e.upstreamRemote(root), numbers)
+	return e.fetchIssueStates(e, root, e.upstreamRemote(root), numbers)
 }
 
-// fetchIssueStates asks GitHub for the issues' states. Tests replace it.
-var fetchIssueStates = func(e *env, root, remote string, numbers []int) (map[int]string, error) {
+// defaultFetchIssueStates asks GitHub for the issues' states.
+func defaultFetchIssueStates(e *env, root, remote string, numbers []int) (map[int]string, error) {
 	host, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return nil, err

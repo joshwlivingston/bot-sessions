@@ -126,7 +126,7 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	dir, err := sessionsDir(e)
+	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return err
 	}

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
@@ -505,12 +504,11 @@ func (e *env) unsavedWork(worktree string) (string, error) {
 // reviewWait is how long closeSession waits for a worktree's reviews.
 const reviewWait = 5 * time.Minute
 
-// waitReviews is a variable so tests can finish jobs without roborev. It
-// returns when the jobs finish or the timeout passes.
-var waitReviews = func(dir string, ids []int, timeout time.Duration) {
+// defaultWaitReviews returns when the jobs finish or the timeout passes.
+func defaultWaitReviews(e *env, dir string, ids []int, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	(roborev.Roborev{}).Wait(ctx, dir, ids)
+	e.roborev.Wait(ctx, dir, ids)
 }
 
 // worktreeReviews returns the queued or running roborev jobs' ids for
@@ -539,7 +537,7 @@ func (e *env) awaitReviews(root, worktree string, stdout io.Writer) error {
 		return nil
 	}
 	fmt.Fprintf(stdout, "waiting for roborev review %s in %s\n", joinIDs(ids), worktree)
-	waitReviews(root, ids, reviewWait)
+	e.waitReviews(e, root, ids, reviewWait)
 	if ids, err = e.worktreeReviews(root, worktree); err != nil || len(ids) == 0 {
 		return nil
 	}

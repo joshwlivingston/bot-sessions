@@ -218,8 +218,9 @@ func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
 }
 
 func TestTakeNextLeavesEnclosingFolderRecord(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	setSessionsDir(t)
+	setSessionsDir(t, e)
 	parent := t.TempDir()
 	child := filepath.Join(parent, "sub")
 	addRecord(t, e, sessionRecord{Issue: 14, Mode: "review", Worktree: parent, WrapperPID: 7, ClaudePID: 8, Next: []string{"end", "14"}, HandOff: true})
@@ -889,6 +890,7 @@ func TestPlanSessionAddsOnlyTurnHooksWhenRepositoryRunsEveryHook(t *testing.T) {
 }
 
 func TestSessionSettingsHoldOnlyHooks(t *testing.T) {
+	t.Parallel()
 	got := claude.WithSettings([]string{"claude"}, claude.Hooks{Shell: "x guard", Start: []string{"x rules tests"}, Stop: []string{"x review-gate"}})[2]
 	var settings map[string]map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(got), &settings); err != nil {
@@ -976,7 +978,7 @@ func canSetManaged(t *testing.T) bool {
 // that the hooks wrote.
 func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	t.Helper()
-	repo := gateRepo(t, "feat/x")
+	repo := gateRepo(t, testEnv(t, t.TempDir()), "feat/x")
 	configDir := t.TempDir()
 	copyLogin(t, configDir)
 	marker := filepath.Join(t.TempDir(), "marker")
@@ -1108,12 +1110,10 @@ func TestSessionCommandUsesClaudeAdapter(t *testing.T) {
 func readyReviews(t *testing.T, e *env, wt string) {
 	t.Helper()
 	head := strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD"))
-	oldMerged := mergedPR
-	t.Cleanup(func() { mergedPR = oldMerged })
 	e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) {
 		return []roborev.Job{{ID: 6, Status: "done", Closed: true, GitRef: branchReviewRef(head)}}, nil
 	}
-	mergedPR = func(*env, string, string) (bool, error) { return true, nil }
+	e.mergedPR = func(*env, string, string) (bool, error) { return true, nil }
 }
 
 func TestHandOff(t *testing.T) {
@@ -1134,7 +1134,7 @@ func TestHandOff(t *testing.T) {
 			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs in its tab\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setSessionsDir(t)
+			setSessionsDir(t, e)
 			addRecord(t, e, tc.rec)
 			t.Setenv(worktreeEnv, tc.env)
 			e.runArgs = []string{"plan", "51"}

@@ -21,6 +21,7 @@ func runEndCode(t *testing.T, e *env, args ...string) (int, string, string) {
 }
 
 func TestEnd(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	if code, _, stderr := runPlanCode(e, "12", "14"); code != 0 {
@@ -177,6 +178,7 @@ func recordedIssues(t *testing.T, e *env) []int {
 }
 
 func TestEndByPullRequest(t *testing.T) {
+	t.Parallel()
 	e, _ := startPlans(t)
 	calls := setPRs(t, e, map[int][]int{20: {14, 15}, 21: {}}, nil)
 	code, stdout, stderr := runEndCode(t, e, "16", "20", "21", "14")
@@ -199,6 +201,7 @@ func TestEndByPullRequest(t *testing.T) {
 }
 
 func TestEndSkipsLookupForRecordedIssues(t *testing.T) {
+	t.Parallel()
 	e, _ := startPlans(t)
 	calls := setPRs(t, e, nil, errors.New("unexpected lookup"))
 	if code, _, stderr := runEndCode(t, e, "14", "14"); code != 0 {
@@ -213,6 +216,7 @@ func TestEndSkipsLookupForRecordedIssues(t *testing.T) {
 }
 
 func TestEndLookupFails(t *testing.T) {
+	t.Parallel()
 	e, _ := startPlans(t)
 	setPRs(t, e, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
 	code, stdout, stderr := runEndCode(t, e, "20", "14")
@@ -228,6 +232,7 @@ func TestEndLookupFails(t *testing.T) {
 }
 
 func TestEndRejectsArguments(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for args, want := range map[string]string{
 		"":        "bot-sessions end: name at least one issue or pull request number\n" + endUsage + "\n",
@@ -246,6 +251,7 @@ func TestEndRejectsArguments(t *testing.T) {
 }
 
 func TestEndFinishesUnregisteredWorktree(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -270,6 +276,7 @@ func TestEndFinishesUnregisteredWorktree(t *testing.T) {
 }
 
 func TestEndEndsSessionInUnregisteredWorktree(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -296,6 +303,7 @@ func TestEndEndsSessionInUnregisteredWorktree(t *testing.T) {
 }
 
 func TestEndKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("git removes a worktree that a process works in outside Windows")
 	}
@@ -333,6 +341,7 @@ func TestEndKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
 }
 
 func TestEndKeepsUnlistedFolderWithGitEntry(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")

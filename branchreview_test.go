@@ -21,7 +21,7 @@ func branchReviewRepo(t *testing.T) (*env, string, string) {
 	mustGit(t, dir, "checkout", "-q", "-b", "feat/x")
 	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
 	commitAll(t, dir, "feat: add a")
-	setSessionsDir(t)
+	setSessionsDir(t, e)
 	// Start records the path that git prints, which may differ from the
 	// temporary folder's short or linked form.
 	top := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))

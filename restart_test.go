@@ -395,7 +395,7 @@ func TestRestartInsideWorktreeKeepsSessionAfterError(t *testing.T) {
 	if got := len(*argvs); got != 1 || !slices.Contains((*argvs)[0], "16") {
 		t.Errorf("tabs = %q, want only #16's", *argvs)
 	}
-	sessions, err := sessionsDir(e)
+	sessions, err := e.sessionsDir(e)
 	if err != nil {
 		t.Fatal(err)
 	}

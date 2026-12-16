@@ -18,6 +18,7 @@ func runSessionsCode(t *testing.T, e *env) (int, string, string) {
 }
 
 func TestSessionsCommand(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "windows")
 	running, _ := startHelper(t, "sleep")
@@ -38,7 +39,7 @@ func TestSessionsCommand(t *testing.T) {
 	addRecord(t, e, sessionRecord{Issue: 20, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: elsewhere})
 	addRecord(t, e, sessionRecord{Issue: 22, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: worktreeOf(t, e, 22), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
 	addRecord(t, e, sessionRecord{Mode: "draft", WrapperPID: running, Started: time.Now(), Worktree: filepath.Join(filepath.Dir(worktreeOf(t, e, 12)), "draft-1")})
-	setIssueStates(t, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "OPEN", 22: "CLOSED"})
+	setIssueStates(t, e, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "OPEN", 22: "CLOSED"})
 	code, stdout, stderr := runSessionsCode(t, e)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -47,12 +48,11 @@ func TestSessionsCommand(t *testing.T) {
 }
 
 func TestSessionsCommandWithoutGitHub(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "windows")
 	addRecord(t, e, sessionRecord{Issue: 12, Mode: "plan", Started: time.Now().Add(-time.Hour), Worktree: worktreeOf(t, e, 12)})
-	old := fetchIssueStates
-	t.Cleanup(func() { fetchIssueStates = old })
-	fetchIssueStates = func(*env, string, string, []int) (map[int]string, error) {
+	e.fetchIssueStates = func(*env, string, string, []int) (map[int]string, error) {
 		return nil, errors.New("gh api graphql: offline")
 	}
 	code, stdout, stderr := runSessionsCode(t, e)
@@ -62,6 +62,7 @@ func TestSessionsCommandWithoutGitHub(t *testing.T) {
 }
 
 func TestSessionsCommandWithoutRecords(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "windows")
 	code, stdout, stderr := runSessionsCode(t, e)

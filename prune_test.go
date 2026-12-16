@@ -15,11 +15,9 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
-func setIssueStates(t *testing.T, states map[int]string) {
+func setIssueStates(t *testing.T, e *env, states map[int]string) {
 	t.Helper()
-	old := fetchIssueStates
-	t.Cleanup(func() { fetchIssueStates = old })
-	fetchIssueStates = func(*env, string, string, []int) (map[int]string, error) { return states, nil }
+	e.fetchIssueStates = func(*env, string, string, []int) (map[int]string, error) { return states, nil }
 }
 
 func setStdin(e *env, input string) {
@@ -50,6 +48,7 @@ func setWrapper(t *testing.T, e *env, worktree string, pid int, started time.Tim
 }
 
 func TestPrune(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -63,7 +62,7 @@ func TestPrune(t *testing.T) {
 	setWrapper(t, e, worktreeOf(t, e, 16), 0, time.Now().Add(-time.Hour))
 	unrecorded := worktreeOf(t, e, 20)
 	mustGit(t, dir, "worktree", "add", "-q", "--detach", unrecorded)
-	setIssueStates(t, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "CLOSED"})
+	setIssueStates(t, e, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "CLOSED"})
 
 	code, stdout, stderr := runPruneCode(t, e)
 	if code != 0 {
@@ -120,7 +119,7 @@ func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 
 	if code, _, stderr := runPruneCode(t, e); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -139,6 +138,7 @@ func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
 }
 
 func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
@@ -158,7 +158,7 @@ func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.killWait = 500 * time.Millisecond
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 
 	if code, _, stderr := runPruneCode(t, e); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -172,6 +172,7 @@ func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
 }
 
 func TestPruneAsksBeforeRemovingWork(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
@@ -182,7 +183,7 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
 	wrapper, _ := startHelper(t, "sleep")
 	setWrapper(t, e, wt, wrapper, time.Now())
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 	question := "closing the plan session for #14: the issue is closed\n" + wt + " has uncommitted changes and 1 unpushed commit. Remove it anyway? [y/N] "
 
 	setStdin(e, "\n")
@@ -217,6 +218,7 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 }
 
 func TestPruneContinuesAfterFailure(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	if code, _, stderr := runPlanCode(e, "12", "14"); code != 0 {
@@ -227,7 +229,7 @@ func TestPruneContinuesAfterFailure(t *testing.T) {
 	if err := os.Remove(filepath.Join(broken, ".git")); err != nil {
 		t.Fatal(err)
 	}
-	setIssueStates(t, map[int]string{12: "CLOSED", 14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{12: "CLOSED", 14: "CLOSED"})
 	code, _, stderr := runPruneCode(t, e)
 	if code != 1 || !strings.Contains(stderr, broken) {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and an error naming %s", code, stderr, broken)
@@ -238,9 +240,10 @@ func TestPruneContinuesAfterFailure(t *testing.T) {
 }
 
 func TestPruneNothing(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
-	setIssueStates(t, nil)
+	setIssueStates(t, e, nil)
 	code, stdout, stderr := runPruneCode(t, e)
 	if code != 0 || stdout != "nothing to prune\n" || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
@@ -248,6 +251,7 @@ func TestPruneNothing(t *testing.T) {
 }
 
 func TestNewConfirm(t *testing.T) {
+	t.Parallel()
 	confirm := newConfirm(strings.NewReader("y\nYES\nn\nmaybe\n"), io.Discard)
 	var got []bool
 	for range 5 {
@@ -259,6 +263,7 @@ func TestNewConfirm(t *testing.T) {
 }
 
 func TestPruneReadsUpstreamRepository(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -267,9 +272,7 @@ func TestPruneReadsUpstreamRepository(t *testing.T) {
 	}
 	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/u.git")
 	var remotes []string
-	old := fetchIssueStates
-	t.Cleanup(func() { fetchIssueStates = old })
-	fetchIssueStates = func(_ *env, _, remote string, _ []int) (map[int]string, error) {
+	e.fetchIssueStates = func(_ *env, _, remote string, _ []int) (map[int]string, error) {
 		remotes = append(remotes, remote)
 		return map[int]string{14: "OPEN"}, nil
 	}
@@ -283,6 +286,7 @@ func TestPruneReadsUpstreamRepository(t *testing.T) {
 }
 
 func TestPruneKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("git removes a worktree that a process works in outside Windows")
 	}
@@ -300,7 +304,7 @@ func TestPruneKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
 	writeFile(t, filepath.Join(sub, "notes.txt"), "draft\n")
 	commitAll(t, wt, "notes")
 	mustGit(t, wt, "push", "-q", "origin", "HEAD:refs/heads/notes")
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 	holder, releaseHolder := runIn(t, sub)
 
 	code, _, stderr := runPruneCode(t, e)
@@ -336,6 +340,7 @@ type readFunc func([]byte) (int, error)
 func (f readFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestPruneKeepsWorktreeThatAProgramEntersDuringTheQuestion(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("git removes a worktree that a process works in outside Windows")
 	}
@@ -346,7 +351,7 @@ func TestPruneKeepsWorktreeThatAProgramEntersDuringTheQuestion(t *testing.T) {
 	}
 	wt := worktreeOf(t, e, 14)
 	writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 	holder := 0
 	e.stdin = readFunc(func(p []byte) (int, error) {
 		if holder != 0 {
@@ -379,6 +384,7 @@ func unregister(t *testing.T, dir, wt string) {
 }
 
 func TestPruneFinishesUnregisteredWorktree(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -386,7 +392,7 @@ func TestPruneFinishesUnregisteredWorktree(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	unregister(t, dir, worktreeOf(t, e, 12))
-	setIssueStates(t, map[int]string{12: "CLOSED", 14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{12: "CLOSED", 14: "CLOSED"})
 
 	code, stdout, stderr := runPruneCode(t, e)
 	if code != 0 {
@@ -452,6 +458,7 @@ func holdFolder(t *testing.T, wt string) (int, func()) {
 }
 
 func TestPruneNamesLockedLeftoverFolder(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -460,7 +467,7 @@ func TestPruneNamesLockedLeftoverFolder(t *testing.T) {
 	}
 	wt := worktreeOf(t, e, 14)
 	unregister(t, dir, wt)
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 	holder, releaseHold := holdFolder(t, wt)
 
 	code, _, stderr := runPruneCode(t, e)
@@ -488,6 +495,7 @@ func TestPruneNamesLockedLeftoverFolder(t *testing.T) {
 }
 
 func TestPruneClosesEndedDraftSessions(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	for range 2 {
@@ -504,9 +512,7 @@ func TestPruneClosesEndedDraftSessions(t *testing.T) {
 	setWrapper(t, e, filepath.Join(drafts, "draft-2"), 0, time.Now().Add(-time.Hour))
 	setWrapper(t, e, worktreeOf(t, e, 14), running, time.Now())
 	var asked [][]int
-	old := fetchIssueStates
-	t.Cleanup(func() { fetchIssueStates = old })
-	fetchIssueStates = func(_ *env, _, _ string, numbers []int) (map[int]string, error) {
+	e.fetchIssueStates = func(_ *env, _, _ string, numbers []int) (map[int]string, error) {
 		asked = append(asked, numbers)
 		return map[int]string{14: "OPEN"}, nil
 	}

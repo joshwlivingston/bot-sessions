@@ -10,12 +10,10 @@ import (
 	"time"
 )
 
-func setSessionsDir(t *testing.T) string {
+func setSessionsDir(t *testing.T, e *env) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "bot-sessions")
-	old := sessionsDir
-	t.Cleanup(func() { sessionsDir = old })
-	sessionsDir = func(*env) (string, error) { return dir, nil }
+	e.sessionsDir = func(*env) (string, error) { return dir, nil }
 	return dir
 }
 
@@ -30,8 +28,9 @@ func addRecord(t *testing.T, e *env, rec sessionRecord) {
 }
 
 func TestSessionsRoundTrip(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	dir := setSessionsDir(t)
+	dir := setSessionsDir(t, e)
 	want := sessionRecord{
 		Issue:          12,
 		Mode:           "plan",
@@ -54,8 +53,9 @@ func TestSessionsRoundTrip(t *testing.T) {
 }
 
 func TestSessionsMissingFile(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	dir := setSessionsDir(t)
+	dir := setSessionsDir(t, e)
 	got, err := e.loadSessions()
 	if err != nil || len(got) != 0 {
 		t.Errorf("records = %+v, err = %v, want none", got, err)
@@ -66,8 +66,9 @@ func TestSessionsMissingFile(t *testing.T) {
 }
 
 func TestSessionsConcurrentWriters(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	setSessionsDir(t)
+	setSessionsDir(t, e)
 	const writers, each = 2, 20
 	var wg sync.WaitGroup
 	errs := make(chan error, writers*each)

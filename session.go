@@ -211,12 +211,12 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 }
 
 // handOffPoll is how often the wrapper checks its record for a hand-off.
-var handOffPoll = time.Second
+const handOffPoll = time.Second
 
 // watchHandOff ends rec's Claude Code once its record says the turn that
 // recorded a next command has ended. It returns when exited closes.
 func (e *env) watchHandOff(rec sessionRecord, exited <-chan struct{}, stderr io.Writer) {
-	tick := time.NewTicker(handOffPoll)
+	tick := time.NewTicker(e.handOffPoll)
 	defer tick.Stop()
 	for {
 		select {

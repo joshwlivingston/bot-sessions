@@ -7,19 +7,18 @@ import (
 	"time"
 )
 
-func shortLockTimeout(t *testing.T) {
+func shortLockTimeout(t *testing.T, e *env) {
 	t.Helper()
-	old := lockTimeout
-	lockTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { lockTimeout = old })
+	e.lockTimeout = 50 * time.Millisecond
 }
 
 func TestSessionsLockTimeout(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	dir := setSessionsDir(t)
-	shortLockTimeout(t)
+	dir := setSessionsDir(t, e)
+	shortLockTimeout(t, e)
 	addRecord(t, e, sessionRecord{Issue: 1})
-	unlock, err := lockSessions(dir)
+	unlock, err := e.lockSessions(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,9 +31,10 @@ func TestSessionsLockTimeout(t *testing.T) {
 }
 
 func TestSessionsLockFreedWhenHolderDies(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	dir := setSessionsDir(t)
-	shortLockTimeout(t)
+	dir := setSessionsDir(t, e)
+	shortLockTimeout(t, e)
 	addRecord(t, e, sessionRecord{Issue: 1})
 	holder := helperCommand("lock", filepath.Join(dir, sessionsLock))
 	out, err := holder.StdoutPipe()

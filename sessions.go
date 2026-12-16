@@ -107,9 +107,9 @@ func (e *env) updateRecord(dir string, change func(*sessionRecord)) (found bool,
 	return found, err
 }
 
-// sessionsDir holds the records in the Git common directory, which every
+// defaultSessionsDir holds the records in the Git common directory, which every
 // worktree shares and Git never commits. Tests replace it.
-var sessionsDir = func(e *env) (string, error) {
+func defaultSessionsDir(e *env) (string, error) {
 	dir, err := e.git.CommonDir(e.dir)
 	if err != nil {
 		return "", err
@@ -124,20 +124,20 @@ const (
 
 // lockTimeout is how long a process waits for another one to release the
 // lock. Every holder releases it within milliseconds.
-var lockTimeout = 10 * time.Second
+const lockTimeout = 10 * time.Second
 
 // updateSessions loads the records, passes them to change and saves what
 // change returns. The lock keeps start, the wrappers and prune from
 // overwriting each other's changes.
 func (e *env) updateSessions(change func([]sessionRecord) ([]sessionRecord, error)) error {
-	dir, err := sessionsDir(e)
+	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	unlock, err := lockSessions(dir)
+	unlock, err := e.lockSessions(dir)
 	if err != nil {
 		return err
 	}
@@ -157,14 +157,14 @@ func (e *env) updateSessions(change func([]sessionRecord) ([]sessionRecord, erro
 // It takes the lock too, because Windows refuses to rename a file over one
 // that another process has open.
 func (e *env) loadSessions() ([]sessionRecord, error) {
-	dir, err := sessionsDir(e)
+	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	unlock, err := lockSessions(dir)
+	unlock, err := e.lockSessions(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -175,9 +175,9 @@ func (e *env) loadSessions() ([]sessionRecord, error) {
 // lockSessions waits for the lock file's lock. The file stays in place, and
 // the system frees the lock when its holder exits, so a crash never leaves
 // the records locked.
-func lockSessions(dir string) (func(), error) {
+func (e *env) lockSessions(dir string) (func(), error) {
 	path := filepath.Join(dir, sessionsLock)
-	deadline := time.Now().Add(lockTimeout)
+	deadline := time.Now().Add(e.lockTimeout)
 	for {
 		unlock, busy, err := tryLock(path)
 		if !busy {

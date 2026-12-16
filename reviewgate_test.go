@@ -16,9 +16,9 @@ import (
 
 // gateRepo makes a repository with one commit on main and checks out
 // branch.
-func gateRepo(t *testing.T, branch string) string {
+func gateRepo(t *testing.T, e *env, branch string) string {
 	t.Helper()
-	setSessionsDir(t)
+	setSessionsDir(t, e)
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q", "-b", "main")
 	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
@@ -62,7 +62,7 @@ func decodeJobs(t *testing.T, jobs string) []roborev.Job {
 
 func TestReviewGateBlocks(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	dir := gateRepo(t, "feat/x")
+	dir := gateRepo(t, e, "feat/x")
 	for _, tc := range []struct{ name, jobs string }{
 		{"running", `[{"id":7,"status":"running","closed":false},{"id":6,"status":"done","closed":true}]`},
 		{"queued", `[{"id":8,"status":"queued"}]`},
@@ -92,13 +92,13 @@ func TestReviewGateAllows(t *testing.T) {
 	closed := `[{"id":6,"status":"done","closed":true},{"id":3,"status":"failed","closed":true}]`
 	reviewedAgain := `[{"id":5,"status":"done","closed":true,"git_ref":"abc"},{"id":4,"status":"failed","closed":false,"git_ref":"abc"}]`
 	open := `[{"id":5,"status":"done","closed":false}]`
-	detached := gateRepo(t, "main")
+	detached := gateRepo(t, e, "main")
 	mustGit(t, detached, "checkout", "-q", "--detach")
 	for _, tc := range []struct{ name, dir, jobs string }{
-		{"every job closed", gateRepo(t, "feat/x"), closed},
-		{"no jobs", gateRepo(t, "feat/x"), `[]`},
-		{"failed job reviewed again", gateRepo(t, "feat/x"), reviewedAgain},
-		{"default branch", gateRepo(t, "main"), open},
+		{"every job closed", gateRepo(t, e, "feat/x"), closed},
+		{"no jobs", gateRepo(t, e, "feat/x"), `[]`},
+		{"failed job reviewed again", gateRepo(t, e, "feat/x"), reviewedAgain},
+		{"default branch", gateRepo(t, e, "main"), open},
 		{"detached HEAD", detached, open},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,7 +112,7 @@ func TestReviewGateAllows(t *testing.T) {
 
 func TestReviewGateKeepsFailedJobs(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	dir := gateRepo(t, "feat/x")
+	dir := gateRepo(t, e, "feat/x")
 	withRef := `{"id":4,"status":"failed","closed":false,"git_ref":"abc"}`
 	retry := "- Job 4 failed without a review. Run `roborev review abc`, then `roborev wait --job <id>` with the new job's id. If the new review fails too, run `bot-sessions review-gate --skip 4`, which asks the maintainer to approve the skip."
 	for _, tc := range []struct{ name, failed, later, want string }{
@@ -155,7 +155,7 @@ func runSkip(t *testing.T, e *env, dir string) (int, string, string) {
 
 func TestReviewGateSkip(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	dir := gateRepo(t, "feat/x")
+	dir := gateRepo(t, e, "feat/x")
 	jobs := `[{"id":4,"status":"failed","closed":false,"git_ref":"abc"}]`
 	stubFindJob(t, e, roborev.Job{ID: 4, Status: "failed", GitRef: "abc"})
 	if stdout, _ := runGate(t, e, dir, jobs); !strings.Contains(stdout, `"block"`) {
@@ -178,7 +178,7 @@ func TestReviewGateSkip(t *testing.T) {
 
 func TestReviewGateSkipRefuses(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	dir := gateRepo(t, "feat/x")
+	dir := gateRepo(t, e, "feat/x")
 	for _, tc := range []struct {
 		name string
 		job  roborev.Job
@@ -203,7 +203,7 @@ func TestReviewGateSkipRefuses(t *testing.T) {
 
 func TestReviewGateAllowsWhenRoborevFails(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	stdout, stderr := runGate(t, e, gateRepo(t, "feat/x"), "")
+	stdout, stderr := runGate(t, e, gateRepo(t, e, "feat/x"), "")
 	if stdout != "" {
 		t.Errorf("stdout = %q, want empty", stdout)
 	}
@@ -215,7 +215,7 @@ func TestReviewGateAllowsWhenRoborevFails(t *testing.T) {
 
 func TestReviewGateUsesOriginDefaultBranch(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	dir := gateRepo(t, "trunk")
+	dir := gateRepo(t, e, "trunk")
 	mustGit(t, dir, "update-ref", "refs/remotes/origin/trunk", "HEAD")
 	mustGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
 	if stdout, _ := runGate(t, e, dir, `[{"id":5,"status":"done","closed":false}]`); stdout != "" {
@@ -229,7 +229,7 @@ func TestReviewGateUsesOriginDefaultBranch(t *testing.T) {
 
 func TestReviewGateUsesUpstreamDefaultBranch(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	dir := gateRepo(t, "trunk")
+	dir := gateRepo(t, e, "trunk")
 	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/o/r.git")
 	mustGit(t, dir, "update-ref", "refs/remotes/upstream/trunk", "HEAD")
 	mustGit(t, dir, "symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/trunk")
@@ -289,7 +289,7 @@ func TestReviewGateBranchBlocks(t *testing.T) {
 		{"fixed", `[{"id":4,"status":"done","closed":true,"git_ref":"branch-review:0123","enqueued_at":"` + reviewed + `"}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := gateRepo(t, "feat/x")
+			dir := gateRepo(t, e, "feat/x")
 			head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 			if tc.name == "dirty" {
 				writeFile(t, dir+"/a.txt", "a\n")
@@ -331,7 +331,7 @@ func TestReviewGateBranchAllowsRestartedSession(t *testing.T) {
 		{"not restarted", false, `[]`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := gateRepo(t, "feat/x")
+			dir := gateRepo(t, e, "feat/x")
 			addRecord(t, e, sessionRecord{Issue: 14, Mode: "review", Worktree: dir, Started: time.Now(), Restarted: tc.restarted})
 			stdout, stderr := runGate(t, e, dir, tc.jobs, "--branch")
 			if stderr != "" {
@@ -349,7 +349,7 @@ func TestReviewGateBranchAllowsRestartedSession(t *testing.T) {
 
 func TestReviewGateBranchAllowsClosedReviewOfHead(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	dir := gateRepo(t, "feat/x")
+	dir := gateRepo(t, e, "feat/x")
 	head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 	jobs := `[{"id":5,"status":"done","closed":true,"git_ref":"branch-review:` + head + `"},{"id":4,"status":"done","closed":true}]`
 	if stdout, stderr := runGate(t, e, dir, jobs, "--branch"); stdout != "" || stderr != "" {
@@ -362,7 +362,7 @@ func TestReviewGateBranchAllowsClosedReviewOfHead(t *testing.T) {
 
 func TestReviewGateBranchAllowsSkippedReviewOfHead(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	dir := gateRepo(t, "feat/x")
+	dir := gateRepo(t, e, "feat/x")
 	head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 	jobs := `[{"id":5,"status":"failed","closed":false,"git_ref":"branch-review:` + head + `"}]`
 	if stdout, _ := runGate(t, e, dir, jobs, "--branch"); !strings.Contains(stdout, `"block"`) {

@@ -27,6 +27,7 @@ func (c *countdownRunner) Running(int, time.Time) bool {
 }
 
 func TestDescribeProcesses(t *testing.T) {
+	t.Parallel()
 	started := time.Date(2026, 12, 13, 16, 59, 30, 0, time.Local)
 	tests := []struct {
 		name   string
@@ -48,6 +49,7 @@ func TestDescribeProcesses(t *testing.T) {
 }
 
 func TestStopHint(t *testing.T) {
+	t.Parallel()
 	root := `C:\My repo`
 	plan := process{pid: 2, name: "claude.exe", session: sessionProcess{issue: 422, mode: "plan", wrapper: 1}}
 	wrapper := process{pid: 1, name: "bot-sessions.exe", session: sessionProcess{issue: 422, mode: "plan", wrapper: 1}}
@@ -74,6 +76,7 @@ func TestStopHint(t *testing.T) {
 }
 
 func TestWaitEndedAsksTheRunner(t *testing.T) {
+	t.Parallel()
 	r := &countdownRunner{checks: 2}
 	if !waitEnded(r, 1, time.Time{}, time.Minute) {
 		t.Error("waitEnded = false for a process that ended, want true")
@@ -102,6 +105,7 @@ func setCloser(t *testing.T, e *env, worktree string, pid int, claimed time.Time
 }
 
 func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
+	t.Parallel()
 	e, wt := startedSession(t)
 	if err := e.updateSessions(func([]sessionRecord) ([]sessionRecord, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
@@ -131,6 +135,7 @@ func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 }
 
 func TestCloseSessionClaim(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name        string
 		closerEnded bool
@@ -175,8 +180,6 @@ func TestCloseSessionClaim(t *testing.T) {
 // nil.
 func fakeReviews(t *testing.T, e *env, jobs *[]roborev.Job, listErr error, finish func(ids []int)) {
 	t.Helper()
-	oldWait := waitReviews
-	t.Cleanup(func() { waitReviews = oldWait })
 	e.listReviews = func(_ *env, _ string, args ...string) ([]roborev.Job, error) {
 		if !slices.Contains(args, "--all-branches") {
 			t.Errorf("roborev list args = %q, want --all-branches", args)
@@ -186,7 +189,7 @@ func fakeReviews(t *testing.T, e *env, jobs *[]roborev.Job, listErr error, finis
 		}
 		return *jobs, nil
 	}
-	waitReviews = func(_ string, ids []int, timeout time.Duration) {
+	e.waitReviews = func(_ *env, _ string, ids []int, timeout time.Duration) {
 		if finish == nil {
 			t.Errorf("roborev wait ran for %v", ids)
 			return
@@ -210,6 +213,7 @@ func closeStarted(t *testing.T, e *env, wt string) (bool, string, error) {
 }
 
 func TestCloseSessionWaitsForReviews(t *testing.T) {
+	t.Parallel()
 	e, wt := startedSession(t)
 	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}}
 	var waited []int
@@ -236,6 +240,7 @@ func TestCloseSessionWaitsForReviews(t *testing.T) {
 }
 
 func TestCloseSessionWaitsForReviewThatWorksInTheWorktree(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("git removes a worktree that a process works in outside Windows")
 	}
@@ -259,6 +264,7 @@ func TestCloseSessionWaitsForReviewThatWorksInTheWorktree(t *testing.T) {
 }
 
 func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
+	t.Parallel()
 	e, wt := startedSession(t)
 	writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
 	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}}
@@ -281,6 +287,7 @@ func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
 }
 
 func TestCloseSessionReportsRunningReview(t *testing.T) {
+	t.Parallel()
 	e, wt := startedSession(t)
 	jobs := []roborev.Job{{ID: 7, Status: "running", WorktreePath: wt}, {ID: 8, Status: "queued", WorktreePath: wt}}
 	fakeReviews(t, e, &jobs, nil, func([]int) { jobs[1].Status = "running" })
@@ -298,6 +305,7 @@ func TestCloseSessionReportsRunningReview(t *testing.T) {
 }
 
 func TestCloseSessionIgnoresOtherReviews(t *testing.T) {
+	t.Parallel()
 	e, wt := startedSession(t)
 	jobs := []roborev.Job{
 		{ID: 5, Status: "running", WorktreePath: t.TempDir()},
@@ -313,6 +321,7 @@ func TestCloseSessionIgnoresOtherReviews(t *testing.T) {
 }
 
 func TestCloseSessionRemovesWithoutRoborev(t *testing.T) {
+	t.Parallel()
 	e, wt := startedSession(t)
 	fakeReviews(t, e, nil, errors.New("exec: \"roborev\": executable file not found"), nil)
 	removed, stdout, err := closeStarted(t, e, wt)

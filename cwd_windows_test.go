@@ -427,7 +427,7 @@ func closedPlanSession(t *testing.T) (*env, string) {
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	setIssueStates(t, map[int]string{14: "CLOSED"})
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 	return e, worktreeOf(t, e, 14)
 }
 

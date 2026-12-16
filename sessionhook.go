@@ -70,9 +70,9 @@ func (e *env) runSessionHook(stderr io.Writer) int {
 	return 0
 }
 
-// mergedPR reports whether a merged pull request has the branch as its
-// head. Tests replace it.
-var mergedPR = func(e *env, dir, branch string) (bool, error) {
+// defaultMergedPR reports whether a merged pull request has the branch as
+// its head.
+func defaultMergedPR(e *env, dir, branch string) (bool, error) {
 	return e.gh.MergedPR(dir, branch)
 }
 
@@ -143,7 +143,7 @@ func (e *env) stepDone(rec sessionRecord, stderr io.Writer) bool {
 		if reason != "" {
 			return false
 		}
-		merged, err := mergedPR(e, dir, branch)
+		merged, err := e.mergedPR(e, dir, branch)
 		if err != nil {
 			return warn(fmt.Errorf("gh pr list: %v", err))
 		}

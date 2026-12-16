@@ -160,6 +160,19 @@ type env struct {
 	findJob func(e *env, dir string, id int) (roborev.Job, error)
 	// listReviews runs roborev list in dir, with args as extra flags.
 	listReviews func(e *env, dir string, args ...string) ([]roborev.Job, error)
+	// waitReviews returns when roborev's jobs finish or the timeout passes.
+	waitReviews func(e *env, dir string, ids []int, timeout time.Duration)
+	// fetchIssueStates asks GitHub for the issues' states.
+	fetchIssueStates func(e *env, root, remote string, numbers []int) (map[int]string, error)
+	// mergedPR reports whether a merged pull request has branch as its head.
+	mergedPR func(e *env, dir, branch string) (bool, error)
+	// sessionsDir is the folder that holds the session records.
+	sessionsDir func(e *env) (string, error)
+	// lockTimeout is how long a process waits for the records' lock.
+	lockTimeout time.Duration
+	// handOffPoll is how often the wrapper checks its record for a
+	// hand-off.
+	handOffPoll time.Duration
 }
 
 // newEnv is the env of this process.
@@ -213,6 +226,12 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		pushRepository:     defaultPushRepository,
 		findJob:            defaultFindJob,
 		listReviews:        defaultListReviews,
+		waitReviews:        defaultWaitReviews,
+		fetchIssueStates:   defaultFetchIssueStates,
+		mergedPR:           defaultMergedPR,
+		sessionsDir:        defaultSessionsDir,
+		lockTimeout:        lockTimeout,
+		handOffPoll:        handOffPoll,
 	}
 }
 
