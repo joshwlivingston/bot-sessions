@@ -15,10 +15,8 @@ flowchart BT
     draft
     subgraph workflow[" "]
     plan
-    subgraph builder[" "]
     build
     review
-    end
     end
     end
     plan["Plan"] == "save N" ==> plan_
@@ -33,7 +31,7 @@ flowchart BT
     build -. "restart N" .-> build
     review -. "restart N" .-> review
     review -. "restart -m build N" .-> build
-    builder -. "restart -m plan N" .-> plan
+    build & review -. "restart -m plan N" .-> plan
     main([main]) -. "test --draft" .-> draft
     main == "draft" ==> draft
 ```
