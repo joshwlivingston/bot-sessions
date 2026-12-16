@@ -894,6 +894,10 @@ func TestGuardRestartPrompt(t *testing.T) {
 			t.Errorf("%s: the prompt describes the restart %d times, want once", command, n)
 		}
 	}
+	_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "PowerShell", "& 'C:/bin/bot-sessions.exe' restart 14", repo))
+	if got := askReason(t, stdout); strings.Count(got, "Action: bot-sessions restart") != 1 || !strings.Contains(got, "Numbers: #14\n") {
+		t.Errorf("PowerShell: reason = %q, want one restart with Numbers: #14", got)
+	}
 	got = prompt("bot-sessions restart 14 16")
 	if want := "Numbers: #14, #16\nMode: each session's current mode"; !strings.Contains(got, want) || strings.Contains(got, "Fresh") || strings.Contains(got, "Reason") {
 		t.Errorf("reason = %q, want it to contain %q, without Fresh or Reason", got, want)
