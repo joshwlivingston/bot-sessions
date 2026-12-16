@@ -399,8 +399,8 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, drafts []
 				}
 			}
 		}
-		// An assignment before a program lasts for that command only.
-		if !runsProgram(c.words) && setsGhRepo(c.words) {
+		// An assignment before gh lasts for that command only.
+		if !runsGh(c.words) && setsGhRepo(c.words) {
 			g.ghRepoSet = true
 		}
 		script, inner, ok, err := innerScript(c.words, psExe)
@@ -429,10 +429,10 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, drafts []
 	return parts, drafts, creates
 }
 
-// runsProgram reports whether words run gh or bot-sessions, which read a
-// GH_REPO assignment before them for that command only.
-func runsProgram(words []string) bool {
-	return slices.ContainsFunc(words, func(w string) bool { return isProgram(w, "gh") || isProgram(w, "bot-sessions") })
+// runsGh reports whether words run gh, which reads a GH_REPO assignment
+// before it for that command only.
+func runsGh(words []string) bool {
+	return slices.ContainsFunc(words, func(w string) bool { return isProgram(w, "gh") })
 }
 
 // setsGhRepo reports whether words may set GH_REPO for the line's later

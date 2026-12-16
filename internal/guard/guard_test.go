@@ -636,6 +636,7 @@ func TestGuardIssueRepo(t *testing.T) {
 		{"origin remote", "Bash", create, repo, "Repository: own/app (from the origin remote)\n"},
 		{"upstream before origin", "Bash", create, fork, "Repository: them/app (from the upstream remote)\n"},
 		{"unknown repository", "Bash", create, dir, "Repository: unknown; gh picks it from the folder " + dir + "\n"},
+		{"GH_REPO assignment before bot-sessions", "Bash", "GH_REPO=o/x " + create + "; " + create, repo, "Repository: unknown; an earlier command in the line sets GH_REPO\n"},
 		{"bare GH_REPO assignment", "Bash", "GH_REPO=o/x; " + create, repo, "Repository: unknown; an earlier command in the line sets GH_REPO\n"},
 		{"GH_REPO set in eval", "Bash", "eval 'export GH_REPO=o/x'; " + create, repo, "Repository: unknown; an earlier command in the line sets GH_REPO\n"},
 		{"export GH_REPO", "Bash", "export GH_REPO=o/x; " + create, repo, "Repository: unknown; an earlier command in the line sets GH_REPO\n"},
