@@ -238,6 +238,8 @@ var serialTests = map[string]string{
 	"session_test.go:TestDraftSessionKeepsThePromptWhenClaudeFailsToStart": "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestDraftSessionOutsideARepositoryNamesThePrompt":     "runs the session wrapper in the test process, which changes its folder",
 	"wait_unix_test.go:TestWaitStopsOnInterrupt":                           "sends SIGINT, which reaches every test that waits for it",
+	"main_test.go:TestCompleteWritesNothingToStderr":                       "a completion request points os.Stderr at the null device",
+	"main_test.go:TestCompleteFlagErrorWritesNothingToStderr":              "a completion request points os.Stderr at the null device",
 }
 
 // TestTestsRunInParallel fails on each t.Chdir call in this package's test

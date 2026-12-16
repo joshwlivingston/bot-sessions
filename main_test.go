@@ -102,7 +102,6 @@ func TestCompletion(t *testing.T) {
 }
 
 func TestCompleteWritesNothingToStderr(t *testing.T) {
-	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for _, cmd := range []string{"__complete", "__completeNoDesc"} {
 		t.Run(cmd, func(t *testing.T) {
@@ -127,7 +126,6 @@ func TestCompleteWritesNothingToStderr(t *testing.T) {
 }
 
 func TestCompleteFlagErrorWritesNothingToStderr(t *testing.T) {
-	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for _, cmd := range []string{"__complete", "__completeNoDesc"} {
 		t.Run(cmd, func(t *testing.T) {
