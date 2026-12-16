@@ -315,7 +315,7 @@ func parseSessionArgs(argv []string) (sessionProcess, bool) {
 }
 
 // planDir is the folder in the main worktree that holds the plan files.
-const planDir = "plans"
+const planDir = prdraft.Dir
 
 // planFile is issue n's plan file, relative to the main worktree.
 func planFile(n int) string {
