@@ -20,8 +20,7 @@ flowchart TD
 
     issue(["Issue N"]) ==> plan
     plan["Plan"] ==> build
-    build["Build"] ==> pr
-    pr([PR]) ==> review
+    build["Build"] ==> review
     review["Review"] ==> main
     main([main]) ==> draft
     draft["Draft"] ==> issue
