@@ -22,8 +22,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"regexp"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/changes"
+	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 func main() {
@@ -38,7 +40,7 @@ func run(dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	case len(args) == 1 && args[0] == "pick":
 		err = pick(dir, results(stdin), stdout)
 	case len(args) == 2 && args[0] == "changes":
-		err = changes(dir, args[1], results(stdin), stdout)
+		err = printChanges(dir, args[1], results(stdin), stdout)
 	default:
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -75,7 +77,7 @@ func results(runs io.Reader) map[string]string {
 }
 
 func pick(dir string, result map[string]string, stdout io.Writer) error {
-	out, err := git(dir, "rev-parse", "HEAD")
+	out, err := gitOutput(dir, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
@@ -85,43 +87,16 @@ func pick(dir string, result map[string]string, stdout io.Writer) error {
 	return nil
 }
 
-var prSuffix = regexp.MustCompile(`\(#(\d+)\)$`)
-
-func changes(dir, sha string, result map[string]string, stdout io.Writer) error {
-	out, err := git(dir, "log", "--first-parent", "--format=%H %h %s", sha)
+func printChanges(dir, sha string, result map[string]string, stdout io.Writer) error {
+	text, err := changes.Since(git.Git{}, dir, sha, result)
 	if err != nil {
 		return err
 	}
-	var commits, prs []string
-	green := false
-	for i, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		full, rest, _ := strings.Cut(line, " ")
-		if i > 0 && result[full] == "success" {
-			green = true
-			break
-		}
-		commits = append(commits, rest)
-		if m := prSuffix.FindStringSubmatch(rest); m != nil {
-			prs = append(prs, "#"+m[1])
-		}
-	}
-	if !green {
-		short, _, _ := strings.Cut(commits[0], " ")
-		fmt.Fprintf(stdout, "No earlier commit passed the scheduled tests.\n\nCommits:\n%s\n", short)
-		return nil
-	}
-	fmt.Fprintln(stdout, "Commits since the last green run:")
-	for _, c := range commits {
-		fmt.Fprintln(stdout, c)
-	}
-	fmt.Fprintln(stdout, "\nPull requests:")
-	for _, pr := range prs {
-		fmt.Fprintln(stdout, pr)
-	}
-	return nil
+	_, err = io.WriteString(stdout, text)
+	return err
 }
 
-func git(dir string, args ...string) (string, error) {
+func gitOutput(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	var stderr bytes.Buffer

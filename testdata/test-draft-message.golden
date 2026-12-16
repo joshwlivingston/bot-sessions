@@ -1,0 +1,15 @@
+The tests failed on 0123456789abcdef0123456789abcdef01234567 of owner/repo at main, in bot-sessions test.
+
+Output:
+
+```
+--- FAIL: TestBad (0.00s)
+    fixture_test.go:5: broken
+FAIL
+```
+
+Commits since the last green run:
+0123456 fix: break the fixture (#7)
+
+Pull requests:
+#7

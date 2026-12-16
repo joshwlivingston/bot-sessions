@@ -105,6 +105,13 @@ func (g GH) Stream(dir string, env []string, stdout, stderr io.Writer, args ...s
 	return err
 }
 
+// Clone runs gh repo clone, which clones repo, as OWNER/NAME, into dir.
+func (g GH) Clone(repo, dir string) error {
+	args := []string{"repo", "clone", repo, dir}
+	_, err := g.Output("", nil, args...)
+	return wrap(args, err)
+}
+
 // Query runs query with gh api graphql against repo, in the
 // HOST/OWNER/NAME form, and fills in $owner and $name from it. Without
 // GH_REPO, gh picks a repository with its own rules, which can pick a fork.

@@ -236,7 +236,11 @@ func (t tool) versionCheck(e *env) (vers.Info, problem) {
 
 // toolsFor returns the tools that the named command uses on this system.
 func (e *env) toolsFor(name string) []tool {
-	names := commandTools(findCommand(name))
+	return e.toolsNamed(commandTools(findCommand(name))...)
+}
+
+// toolsNamed returns the tools with these names that run on this system.
+func (e *env) toolsNamed(names ...string) []tool {
 	var found []tool
 	for _, t := range tools {
 		for _, n := range names {
@@ -251,8 +255,14 @@ func (e *env) toolsFor(name string) []tool {
 // preflight prints one line per problem with the tools that the named
 // command uses. It returns false when there is any problem.
 func (e *env) preflight(name string, stderr io.Writer) bool {
+	return e.checkTools(name, e.toolsFor(name), stderr)
+}
+
+// checkTools prints one line per problem with each tool, after the named
+// command. It returns false when there is any problem.
+func (e *env) checkTools(name string, found []tool, stderr io.Writer) bool {
 	ok := true
-	for _, t := range e.toolsFor(name) {
+	for _, t := range found {
 		var p problem
 		if _, err := e.lookPath(t.name); err != nil {
 			p = t.missing(e)

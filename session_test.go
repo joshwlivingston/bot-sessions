@@ -133,6 +133,105 @@ func TestSessionRecordsAndCleansUp(t *testing.T) {
 	}
 }
 
+// markedSession starts a session for issue 14 and returns its env, its
+// worktree and the repository's root. With marked, the root holds the
+// ephemeral marker.
+func markedSession(t *testing.T, marked bool) (e *env, wt, root string) {
+	t.Helper()
+	e, wt = startedSession(t)
+	root, err := e.git.Root(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if marked {
+		dir, err := e.sessionsDir(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dir, ephemeralMarker), "")
+	}
+	return e, wt, filepath.FromSlash(root)
+}
+
+func TestSessionRemovesMarkedCloneAfterLastSession(t *testing.T) {
+	e, wt, root := markedSession(t, true)
+	code, stdout, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "removed " + wt + "\nremoved " + root + "\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Errorf("the marked clone %s is still there: %v", root, err)
+	}
+}
+
+func TestSessionKeepsUnmarkedRepository(t *testing.T) {
+	e, wt, root := markedSession(t, false)
+	code, stdout, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
+	if code != 0 || stderr != "" || stdout != "removed "+wt+"\n" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Errorf("the unmarked repository was removed: %v", err)
+	}
+}
+
+func TestSessionKeepsMarkedCloneWithAnotherSession(t *testing.T) {
+	e, wt, root := markedSession(t, true)
+	addRecord(t, e, sessionRecord{Issue: 15, Mode: "plan", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), Started: time.Now()})
+	code, stdout, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
+	if code != 0 || stderr != "" || stdout != "removed "+wt+"\n" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Errorf("the marked clone was removed while another session is recorded: %v", err)
+	}
+}
+
+func TestSessionRemovesMarkedCloneWithEndedSession(t *testing.T) {
+	e, wt, root := markedSession(t, true)
+	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: filepath.Join(root, ".claude", "worktrees", "draft-1"), Started: time.Now(), HandOff: true})
+	code, _, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Errorf("the marked clone %s is still there after its last running session: %v", root, err)
+	}
+}
+
+func TestSessionKeepsMarkedCloneWithStoppedSession(t *testing.T) {
+	e, wt, root := markedSession(t, true)
+	// closeSession keeps the record of a worktree with unsaved work, and
+	// its wrapper has exited.
+	addRecord(t, e, sessionRecord{Issue: 15, Mode: "build", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), WrapperPID: 1 << 30, Started: time.Now().Add(-time.Hour)})
+	code, _, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Errorf("the marked clone was removed while a stopped session's record remains: %v", err)
+	}
+}
+
+func TestSessionRemovesMarkedCloneAfterHandOff(t *testing.T) {
+	e, wt, root := markedSession(t, true)
+	e.selfPath = func() (string, error) { return os.Args[0], nil }
+	e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
+	code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Errorf("the marked clone %s is still there after the hand-off: %v", root, err)
+	}
+}
+
 func TestSessionKeepsUnsavedWorkWithoutAsking(t *testing.T) {
 	e, wt := startedSession(t)
 	setStdin(e, "y\n")

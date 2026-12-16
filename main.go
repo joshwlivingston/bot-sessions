@@ -184,6 +184,12 @@ type env struct {
 	userRulesDir func() (string, error)
 	// machineRulesDir is the machine level's rules folder.
 	machineRulesDir func() string
+	// testContext ends when the test command stops, on Ctrl+C or SIGTERM.
+	testContext func() (context.Context, context.CancelFunc)
+	// after waits between the test command's polls.
+	after func(d time.Duration) <-chan time.Time
+	// startDraft runs bot-sessions draft in dir with message.
+	startDraft func(e *env, dir, message string, stdout, stderr io.Writer) error
 	// version is the version that the build set, or "dev".
 	version string
 }
@@ -250,6 +256,9 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		sshHostname:        defaultSSHHostname,
 		userRulesDir:       defaultUserRulesDir,
 		machineRulesDir:    defaultMachineRulesDir,
+		testContext:        signalContext,
+		after:              time.After,
+		startDraft:         defaultStartDraft,
 		version:            version,
 	}
 }
@@ -337,6 +346,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newSessionsCmd(e),
 		newStartCmd(e),
 		newStatusCmd(e),
+		newTestCmd(e),
 		newWaitCmd(e),
 	)
 	for _, c := range allCommands(root) {
