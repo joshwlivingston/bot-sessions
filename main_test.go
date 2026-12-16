@@ -317,7 +317,9 @@ func TestDashCStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setPages(t, e, fixture, fixture, fixture, fixture)
+	// The control and each case below read one page. Windows adds the
+	// drive-relative case.
+	setPages(t, e, fixture, fixture, fixture, fixture, fixture)
 	control := runStatusOK(t, e)
 	other := t.TempDir()
 	parent, name := filepath.Dir(dir), filepath.Base(dir)
