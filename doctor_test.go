@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	// main.go's version variable holds the build's own version.
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -115,6 +116,35 @@ func TestDoctorProblems(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr = %q, want 1 and empty", code, stderr)
 	}
 	assertGolden(t, "doctor-problems", stdout)
+}
+
+func TestDoctorToken(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		remotes []string
+	}{
+		{"doctor-token-set", []string{"origin", "https://github.com/o/r.git"}},
+		{"doctor-token-ssh", []string{"origin", "git@github.com:me/r.git", "upstream", "https://github.com/o/r.git", "fork", "ssh://git@ghe.example.com/me/r.git"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(gh.TokenEnv, "bot")
+			dir := newRepo(t)
+			for i := 0; i < len(tc.remotes); i += 2 {
+				mustGit(t, dir, "remote", "add", tc.remotes[i], tc.remotes[i+1])
+			}
+			e := testEnv(t, dir)
+			if _, err := writeOptIn(dir); err != nil {
+				t.Fatal(err)
+			}
+			fakeStart(t, e, "linux")
+			e.toolVersion = fakeVersions
+			if _, stdout, stderr := runDoctorCode(t, e); stderr != "" {
+				t.Fatalf("stderr = %q, want empty", stderr)
+			} else {
+				assertGolden(t, tc.name, withoutRepo(t, e, stdout))
+			}
+		})
+	}
 }
 
 // fakeOutputs makes each tool print the given version output.

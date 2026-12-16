@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/spf13/cobra"
 )
 
@@ -43,6 +44,7 @@ func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 			report(e.toolCheck(t))
 		}
 	}
+	report(e.tokenCheck())
 	if c, ok := e.optInCheck(); ok {
 		report(c)
 	}
@@ -69,6 +71,38 @@ func failed(name, text string, p problem) doctorCheck {
 	c := doctorCheck{mark: markFail, name: name, text: text + p.msg}
 	if p.fix != "" {
 		c.fixes = []string{p.fix}
+	}
+	return c
+}
+
+// tokenCheck reports whether gh.TokenEnv is set. bot-sessions passes the
+// token to git only over HTTPS, so it warns when the variable is set and the
+// upstream, origin or fork remote uses SSH, which signs in with an SSH key.
+func (e *env) tokenCheck() doctorCheck {
+	const name = "token"
+	if os.Getenv(gh.TokenEnv) == "" {
+		return doctorCheck{mark: markOK, name: name, text: gh.TokenEnv + " is unset, and bot-sessions uses the gh login"}
+	}
+	c := doctorCheck{mark: markOK, name: name, text: gh.TokenEnv + " is set, and bot-sessions uses it for gh and git"}
+	if _, err := e.lookPath("git"); err != nil {
+		return c
+	}
+	var ssh []string
+	for _, remote := range []string{"upstream", "origin", "fork"} {
+		host, nwo, isSSH, err := e.git.ReadRemote(e.dir, remote)
+		if err != nil || !isSSH {
+			continue
+		}
+		ssh = append(ssh, remote)
+		c.fixes = append(c.fixes, "git remote set-url "+remote+" https://"+host+"/"+nwo+".git")
+	}
+	if len(ssh) > 0 {
+		c.mark = markWarn
+		remotes := ssh[0] + " remote"
+		if len(ssh) > 1 {
+			remotes = strings.Join(ssh[:len(ssh)-1], ", ") + " and " + ssh[len(ssh)-1] + " remotes"
+		}
+		c.text = gh.TokenEnv + " is set, but git signs in to the " + remotes + " with an SSH key instead of the token"
 	}
 	return c
 }
