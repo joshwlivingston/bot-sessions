@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -124,11 +126,14 @@ func testEnv(t *testing.T, dir string) *env {
 	return e
 }
 
-// stubRemotes makes e's git answer git remote get-url from urls, which
-// maps each remote to its URL. A remote that urls lacks, and every other git
-// command, fails.
+// stubRemotes makes e's git answer git remote and git remote get-url from
+// urls, which maps each remote to its URL. A remote that urls lacks, and every
+// other git command, fails.
 func stubRemotes(e *env, urls map[string]string) {
 	e.git.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+		if len(args) == 1 && args[0] == "remote" {
+			return helperCommand("stdout", slices.Sorted(maps.Keys(urls))...)
+		}
 		if len(args) == 3 && args[0] == "remote" && args[1] == "get-url" {
 			if url, ok := urls[args[2]]; ok {
 				return helperCommand("stdout", url)

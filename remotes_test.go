@@ -56,37 +56,41 @@ func TestGhRepo(t *testing.T) {
 
 func TestRemoteNames(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	e := testEnv(t, dir)
-	mustGit(t, dir, "init", "-q")
-	if up, push := e.upstreamRemote(dir), e.pushRemote(dir); up != "origin" || push != "origin" {
-		t.Errorf("without remotes: upstream %q, push %q, want origin and origin", up, push)
-	}
-	mustGit(t, dir, "remote", "add", "origin", "git@github.com:me/n.git")
-	mustGit(t, dir, "remote", "add", "upstreams", "git@github.com:o/x.git")
-	mustGit(t, dir, "remote", "add", "forked", "git@github.com:me/x.git")
-	if up, push := e.upstreamRemote(dir), e.pushRemote(dir); up != "origin" || push != "origin" {
-		t.Errorf("with origin only: upstream %q, push %q, want origin and origin", up, push)
-	}
-	mustGit(t, dir, "remote", "add", "upstream", "git@github.com:o/n.git")
-	mustGit(t, dir, "remote", "add", "fork", "git@github.com:bot/n.git")
-	if up, push := e.upstreamRemote(dir), e.pushRemote(dir); up != "upstream" || push != "fork" {
-		t.Errorf("with upstream and fork: upstream %q, push %q, want upstream and fork", up, push)
+	e := testEnv(t, t.TempDir())
+	for _, tc := range []struct {
+		name     string
+		urls     map[string]string
+		up, push string
+	}{
+		{"without remotes", nil, "origin", "origin"},
+		{"with origin only", map[string]string{
+			"origin":    "git@github.com:me/n.git",
+			"upstreams": "git@github.com:o/x.git",
+			"forked":    "git@github.com:me/x.git",
+		}, "origin", "origin"},
+		{"with upstream and fork", map[string]string{
+			"origin":   "git@github.com:me/n.git",
+			"upstream": "git@github.com:o/n.git",
+			"fork":     "git@github.com:bot/n.git",
+		}, "upstream", "fork"},
+	} {
+		stubRemotes(e, tc.urls)
+		if up, push := e.upstreamRemote(e.dir), e.pushRemote(e.dir); up != tc.up || push != tc.push {
+			t.Errorf("%s: upstream %q, push %q, want %s and %s", tc.name, up, push, tc.up, tc.push)
+		}
 	}
 }
 
 func TestGraphQLTargetsUpstreamHost(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	e := testEnv(t, dir)
-	mustGit(t, dir, "init", "-q")
-	mustGit(t, dir, "remote", "add", "upstream", "https://ghe.example.com/o/n.git")
+	e := testEnv(t, t.TempDir())
+	stubRemotes(e, map[string]string{"upstream": "https://ghe.example.com/o/n.git"})
 	var gotHost, gotRepo string
 	e.gh.GraphQL = func(_ context.Context, host, repo, _ string, _ map[string]string) ([]byte, error) {
 		gotHost, gotRepo = host, repo
 		return nil, errors.New("stop")
 	}
-	e.fetchChanged(e, dir, "upstream", []int{1})
+	e.fetchChanged(e, e.dir, "upstream", []int{1})
 	if gotHost != "ghe.example.com" || gotRepo != "ghe.example.com/o/n" {
 		t.Errorf("host, repo = %q, %q, want ghe.example.com and ghe.example.com/o/n", gotHost, gotRepo)
 	}
