@@ -76,6 +76,19 @@ func addClaudeArgsFlag(cmd *cobra.Command, e *env) {
 	}
 }
 
+// addRoborevArgsFlag adds --roborev-args to a command that queues a
+// roborev review. The value is split before the command runs, so a bad
+// value fails before the review is queued.
+func addRoborevArgsFlag(cmd *cobra.Command, e *env) {
+	var text string
+	cmd.Flags().StringVar(&text, "roborev-args", "", `pass these flags to roborev run, such as "--agent codex --model gpt-5", as one quoted argument`)
+	cmd.PreRunE = func(*cobra.Command, []string) error {
+		var err error
+		e.roborevArgs, err = splitWords("--roborev-args", text)
+		return err
+	}
+}
+
 // withClaudeArgs adds this run's --claude-args to args, the command that a
 // session's tab runs later in place of this run, so that the command opens
 // its session with the same flags. A command that opens no Claude Code

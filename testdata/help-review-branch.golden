@@ -6,7 +6,8 @@ Usage:
   bot-sessions review-branch
 
 Flags:
-  -h, --help   help for review-branch
+  -h, --help                  help for review-branch
+      --roborev-args string   pass these flags to roborev run, such as "--agent codex --model gpt-5", as one quoted argument
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

@@ -34,6 +34,9 @@ type fakeBranchReview struct {
 	prompt string
 	label  string
 	dir    string
+	// roborevArgs holds the flags for roborev run.
+	roborevArgs []string
+	queued      bool
 }
 
 func (f *fakeBranchReview) install(t *testing.T, e *env) {
@@ -52,17 +55,17 @@ func (f *fakeBranchReview) install(t *testing.T, e *env) {
 		}
 		return texts, nil
 	}
-	e.enqueueRun = func(_ *env, dir, prompt, label string) (int, error) {
-		f.dir, f.prompt, f.label = dir, prompt, label
+	e.enqueueRun = func(e *env, dir, prompt, label string) (int, error) {
+		f.dir, f.prompt, f.label, f.roborevArgs, f.queued = dir, prompt, label, e.roborevArgs, true
 		return 42, nil
 	}
 }
 
-func runReviewBranchIn(t *testing.T, e *env, dir string) (int, string, string) {
+func runReviewBranchIn(t *testing.T, e *env, dir string, args ...string) (int, string, string) {
 	t.Helper()
 	e.moveTo(dir)
 	var stdout, stderr bytes.Buffer
-	code := e.run([]string{"review-branch"}, &stdout, &stderr)
+	code := e.run(append([]string{"review-branch"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -120,6 +123,38 @@ func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
 	}
 	if !slices.Equal(f.issues, []int{9}) {
 		t.Errorf("issues = %v, want [9]", f.issues)
+	}
+}
+
+func TestReviewBranchRoborevArgs(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	addRecord(t, e, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
+	f := &fakeBranchReview{}
+	f.install(t, e)
+	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 || len(f.roborevArgs) != 0 {
+		t.Fatalf("without the flag: exit code = %d, flags = %q, stderr:\n%s", code, f.roborevArgs, stderr)
+	}
+	if code, _, stderr := runReviewBranchIn(t, e, dir, "--roborev-args", "--agent codex"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := []string{"--agent", "codex"}; !slices.Equal(f.roborevArgs, want) {
+		t.Errorf("flags = %q, want %q", f.roborevArgs, want)
+	}
+}
+
+func TestReviewBranchRoborevArgsUnclosedQuote(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	addRecord(t, e, sessionRecord{Issue: 9, Mode: "build", Worktree: dir})
+	f := &fakeBranchReview{}
+	f.install(t, e)
+	code, _, stderr := runReviewBranchIn(t, e, dir, "--roborev-args", `--agent "codex`)
+	if want := "bot-sessions review-branch: --roborev-args has an unclosed \" quote\n"; code != 2 || !strings.HasPrefix(stderr, want) {
+		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, want)
+	}
+	if f.queued {
+		t.Error("the review was queued")
 	}
 }
 

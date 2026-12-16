@@ -120,9 +120,10 @@ func (r Roborev) Wait(ctx context.Context, dir string, ids []int) {
 }
 
 // Enqueue queues prompt as a roborev task labeled label, from dir, and
-// returns the job's id.
-func (r Roborev) Enqueue(dir, prompt, label string) (int, error) {
-	cmd := r.command(context.Background(), dir, "run", "--json", "--label", label)
+// returns the job's id. extra holds more flags for roborev run.
+func (r Roborev) Enqueue(dir, prompt, label string, extra ...string) (int, error) {
+	args := append(append([]string{"run"}, extra...), "--json", "--label", label)
+	cmd := r.command(context.Background(), dir, args...)
 	cmd.Stdin = strings.NewReader(prompt)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

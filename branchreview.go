@@ -13,7 +13,7 @@ import (
 
 func newReviewBranchCmd(e *env) *cobra.Command {
 	const summary = "queue a roborev review of the current branch against its issues"
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:         "review-branch",
 		Short:       summary,
 		Long:        summary + "\n\nA review session runs this command in the issue's worktree. roborev reviews the diff from the upstream remote's default branch to HEAD. The review checks the diff against each issue's body and comments, for every issue that the branch's pull request closes. When the branch lacks a pull request, the review uses the session's issue.",
@@ -21,6 +21,8 @@ func newReviewBranchCmd(e *env) *cobra.Command {
 		Annotations: toolsAnnotation("git", "gh", "roborev"),
 		RunE:        runE(e.runReviewBranch),
 	}
+	addRoborevArgsFlag(cmd, e)
+	return cmd
 }
 
 // branchReviewPrefix starts the label of every branch review. roborev stores
@@ -63,7 +65,7 @@ func defaultFetchIssueTexts(e *env, root, remote string, issues []int) ([]gh.Iss
 // defaultEnqueueRun queues prompt as a roborev task labeled label, from dir,
 // and returns the job's id.
 func defaultEnqueueRun(e *env, dir, prompt, label string) (int, error) {
-	return e.roborev.Enqueue(dir, prompt, label)
+	return e.roborev.Enqueue(dir, prompt, label, e.roborevArgs...)
 }
 
 func (e *env) runReviewBranch(args []string, stdout, stderr io.Writer) int {

@@ -71,6 +71,9 @@ type env struct {
 	// value as typed.
 	claudeArgs     []string
 	claudeArgsText string
+	// roborevArgs holds the words of this run's --roborev-args, which the
+	// roborev review that the run queues gets.
+	roborevArgs []string
 	// stdin is the input that commands read, such as the answers to
 	// cleanup's questions and guard's hook input.
 	stdin io.Reader
