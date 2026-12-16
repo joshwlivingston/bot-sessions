@@ -779,7 +779,7 @@ func TestGuardSessionCommandPrompt(t *testing.T) {
 	mustGit(t, fork, "remote", "add", "upstream", "https://github.com/them/r.git")
 	_, stdout, _ := runGuardInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions -C "+filepath.ToSlash(fork)+" build 3", repo))
 	assertGolden(t, "guard-bot-sessions-build", askReason(t, stdout))
-	for _, sub := range []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "start"} {
+	for _, sub := range []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "review", "start"} {
 		for _, tc := range []struct{ tool, command string }{
 			{"Bash", "bot-sessions " + sub + " 3"},
 			{"PowerShell", "& 'C:/bin/bot-sessions.exe' " + sub + " 3"},
@@ -887,6 +887,11 @@ func TestGuardRestartPrompt(t *testing.T) {
 	for _, want := range []string{"Action: bot-sessions restart\n", "Folder: " + filepath.Clean(other) + "\n", "Numbers: #14\n", "Mode: plan\n", "Fresh: yes", "Reason:\nThe plan misses Windows."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason = %q, want it to contain %q", got, want)
+		}
+	}
+	for _, command := range []string{"bot-sessions restart 14 --mode", "bot-sessions restart 14 16"} {
+		if n := strings.Count(prompt(command), "Action: bot-sessions restart"); n != 1 {
+			t.Errorf("%s: the prompt describes the restart %d times, want once", command, n)
 		}
 	}
 	got = prompt("bot-sessions restart 14 16")
