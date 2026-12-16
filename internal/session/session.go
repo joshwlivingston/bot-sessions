@@ -209,6 +209,15 @@ func (s Session) Label() string {
 	return fmt.Sprintf("#%d", s.Issue)
 }
 
+// Describe names the session, such as the plan session for #422. A mode
+// from an older release keeps the name that it had in that release.
+func (s Session) Describe() string {
+	if st := s.Step(); st != nil {
+		return st.Describe()
+	}
+	return fmt.Sprintf("the %s session for #%d", s.Mode, s.Issue)
+}
+
 // Closing reports whether a running process is cleaning up the session.
 func (s Session) Closing() bool {
 	return s.ClosingPID != 0 && runner.Alive(s.ClosingPID, s.ClosingStarted)

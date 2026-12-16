@@ -381,11 +381,10 @@ func parseSessionArgs(argv []string) (*session.Session, bool) {
 			s.Mode = value
 		}
 	}
-	st, ok := session.Lookup(s.Mode)
-	if !ok {
+	if s.Mode == "" {
 		return nil, false
 	}
-	if st.HasIssue() {
+	if s.HasIssue() {
 		n, err := strconv.Atoi(issue)
 		if err != nil || n < 1 {
 			return nil, false

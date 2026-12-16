@@ -280,7 +280,7 @@ type process struct {
 // sessionIssue is the issue of the session that p belongs to, or 0 when p
 // belongs to no session or to one without an issue.
 func (p process) sessionIssue() int {
-	if p.session == nil || !p.session.Step().HasIssue() {
+	if p.session == nil || !p.session.HasIssue() {
 		return 0
 	}
 	return p.session.Issue
@@ -340,7 +340,7 @@ func describeProcesses(others []process) string {
 	for i, p := range others {
 		names[i] = fmt.Sprintf("%s (process %d)", p.name, p.pid)
 		if p.session != nil {
-			names[i] += ", " + p.session.Step().Describe()
+			names[i] += ", " + p.session.Describe()
 			continue
 		}
 		if p.host != "" {

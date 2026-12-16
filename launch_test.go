@@ -24,11 +24,14 @@ func TestParseSessionArgs(t *testing.T) {
 	if got, ok := parseSessionArgs([]string{os.Args[0], "session", "--issue=7", "--mode=review", "--", "claude"}); !ok || got.Issue != 7 || got.Mode != "review" {
 		t.Errorf("parseSessionArgs with --issue=7 = %+v, %v, want #7 in review, true", got, ok)
 	}
+	got, ok := parseSessionArgs([]string{os.Args[0], "session", "--issue", "7", "--mode", "execute"})
+	if !ok || got.Issue != 7 || got.Describe() != "the execute session for #7" {
+		t.Errorf("parseSessionArgs in an older release's mode = %+v, %v, want the execute session for #7", got, ok)
+	}
 	for _, argv := range [][]string{
 		{"claude.exe", "session", "--issue", "7", "--mode", "plan"},
 		{os.Args[0], "end", "--issue", "7", "--mode", "plan"},
 		{os.Args[0], "session", "--mode", "plan", "--", "--issue", "7"},
-		{os.Args[0], "session", "--issue", "7", "--mode", "start"},
 	} {
 		if got, ok := parseSessionArgs(argv); ok {
 			t.Errorf("parseSessionArgs(%q) = %+v, true, want false", argv, got)

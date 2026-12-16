@@ -141,7 +141,7 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error {
 		if i >= 0 {
 			why = "whose record names a wrapper that has ended"
 		}
-		fmt.Fprintf(stdout, "found %s in %s, %s\n", p.session.Step().Describe(), dir, why)
+		fmt.Fprintf(stdout, "found %s in %s, %s\n", p.session.Describe(), dir, why)
 	}
 	return nil
 }
