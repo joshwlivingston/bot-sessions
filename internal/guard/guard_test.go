@@ -645,12 +645,6 @@ func TestGuardBodyFileSource(t *testing.T) {
 		}
 	}
 	mustGit(t, dir, "init", "-q")
-	// git rev-parse names the worktree in its long form, which the whole-worktree cases compare with.
-	top, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir = filepath.FromSlash(strings.TrimSpace(string(top)))
 	oldGoos, oldCygpath := goos, cygpath
 	t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })
 	goos = "windows"

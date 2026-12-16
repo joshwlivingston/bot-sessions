@@ -2716,8 +2716,9 @@ func gitPaths(sub string, args []string) (paths []string, whole bool) {
 }
 
 // gitChanges marks the files that git checkout, restore or switch changes.
-// A change that guard can't narrow covers the folder git runs in and its
-// worktree, which may be another form of the same path.
+// A change that guard can't narrow covers the worktree. --show-cdup names
+// the worktree relative to git's folder, so the mark keeps the form of the
+// line's paths, where --show-toplevel may give a long or resolved form.
 func (g *lineGuard) gitChanges(c shellCommand, dir string) {
 	gitDir, sub, args, ok := gitArgs(c.words, dir, !g.ps)
 	if !ok || (sub != "checkout" && sub != "restore" && sub != "switch") {
@@ -2736,8 +2737,8 @@ func (g *lineGuard) gitChanges(c shellCommand, dir string) {
 		return
 	}
 	g.markChanged(gitDir, ".")
-	if root, err := (git.Git{}).Root(gitDir); err == nil {
-		g.markChanged(gitDir, filepath.Clean(filepath.FromSlash(root)))
+	if up, err := (git.Git{}).Output(gitDir, "rev-parse", "--show-cdup"); err == nil && up != "" {
+		g.markChanged(gitDir, filepath.FromSlash(up))
 	}
 }
 
