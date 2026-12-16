@@ -2724,6 +2724,11 @@ func (g *lineGuard) gitChanges(c shellCommand, dir string) {
 		return
 	}
 	paths, whole := gitPaths(sub, args)
+	// Git expands globs and pathspec magic, such as :/, which guard can't
+	// resolve to files.
+	whole = whole || slices.ContainsFunc(paths, func(p string) bool {
+		return strings.ContainsAny(p, "*?[") || strings.HasPrefix(p, ":")
+	})
 	if !whole {
 		for _, p := range paths {
 			g.markChanged(gitDir, p)
