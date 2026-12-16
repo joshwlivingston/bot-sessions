@@ -7,12 +7,12 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/spf13/cobra"
 )
 
@@ -60,8 +60,6 @@ const usageExitAnnotation = "usageExit"
 // waitInterval is how often wait reads the records.
 const waitInterval = time.Second
 
-var draftLabel = regexp.MustCompile(`^draft-[1-9][0-9]*$`)
-
 // waited is a session that wait watches, found by its worktree.
 type waited struct {
 	worktree, label, mode string
@@ -83,7 +81,7 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 		return 1
 	}
 	for _, a := range args {
-		if n, err := strconv.Atoi(a); (err != nil || n < 1) && !draftLabel.MatchString(a) {
+		if n, err := strconv.Atoi(a); (err != nil || n < 1) && !issuerange.IsDraftLabel(a) {
 			return fail("%q is neither an issue number nor a draft label such as draft-1\nusage: %s", a, waitSynopsis)
 		}
 	}
@@ -102,7 +100,7 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 			return r.known() && (r.label() == a || r.label() == "#"+a)
 		})
 		label := a
-		if !draftLabel.MatchString(a) {
+		if !issuerange.IsDraftLabel(a) {
 			label = "#" + a
 		}
 		if i < 0 {

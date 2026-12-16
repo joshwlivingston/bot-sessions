@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/spf13/cobra"
 )
 
@@ -95,7 +96,7 @@ func (e *env) runStart(opts startOptions, args []string, stdout, stderr io.Write
 	for _, a := range args {
 		n, err := strconv.Atoi(a)
 		switch {
-		case draftLabel.MatchString(a):
+		case issuerange.IsDraftLabel(a):
 			if !slices.Contains(labels, a) {
 				labels = append(labels, a)
 			}
