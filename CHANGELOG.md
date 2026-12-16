@@ -4,10 +4,10 @@
 
 ### Features
 
-- `bot-sessions prune`, `end` and `start` stop each idle shell in a worktree before they remove it. The error for a process that still blocks the removal names its program, its ID, the program that hosts it and its start time ([#337](https://github.com/joshwlivingston/bot-sessions/issues/337)).
+- On Windows, `bot-sessions prune`, `end` and `start` stop each idle shell in a worktree before they remove it. The error for a process that still blocks the removal names its program, its ID, the program that hosts it and its start time ([#337](https://github.com/joshwlivingston/bot-sessions/issues/337)).
 - `bot-sessions draft "<finding>"` opens a draft session, and `bot-sessions issue draft` still works ([#401](https://github.com/joshwlivingston/bot-sessions/issues/401)).
 - Commands that take issue numbers accept a range such as `395:400`, alone or next to single numbers ([#402](https://github.com/joshwlivingston/bot-sessions/issues/402)).
-- When a bot-sessions session blocks a worktree's removal, the error names the session's issue and mode and names `bot-sessions end N`. `end` stops a session that lacks a record ([#435](https://github.com/joshwlivingston/bot-sessions/issues/435)).
+- On Windows, when a bot-sessions session blocks a worktree's removal, the error names the session's issue and mode and names `bot-sessions end N`. `end` stops a session that lacks a record ([#435](https://github.com/joshwlivingston/bot-sessions/issues/435)).
 - A session closes after its turn only when it is ready and guard marked the approved command as a hand-off. The hand-off commands are `plan`, `start`, `build`, `continue`, `review`, `restart` and `end` ([#441](https://github.com/joshwlivingston/bot-sessions/issues/441)).
 - `bot-sessions test` runs a repository's Go tests. `--watch` tests each new commit on a ref, and `--draft` opens a draft session for each failed run ([#454](https://github.com/joshwlivingston/bot-sessions/issues/454)).
 
@@ -52,7 +52,7 @@
 ### CI
 
 - Tests share Git fixtures that are built once, and the tests in each package run in parallel ([#309](https://github.com/joshwlivingston/bot-sessions/issues/309)).
-- `gh workflow run test.yml` starts a test run on `main`'s HEAD ([#390](https://github.com/joshwlivingston/bot-sessions/issues/390)).
+- `gh workflow run test.yml` starts a test run on `main`, and the run tests HEAD when HEAD lacks a result ([#390](https://github.com/joshwlivingston/bot-sessions/issues/390)).
 
 ## v0.4.0-alpha
 
