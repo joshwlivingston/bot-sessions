@@ -511,8 +511,9 @@ func (e *env) handOff(stdout io.Writer) (bool, error) {
 	}
 	rec := records[i]
 	next := slices.Clone(e.runArgs)
-	// build has already approved the plan and saved it as the plan file,
-	// so approving it again would find no draft.
+	// build approves the draft that the plan session shows now. build again
+	// would approve a draft that the session writes after this point, where
+	// continue builds only from a plan whose approval matches its draft.
 	if len(next) > 0 && next[0] == "build" {
 		next[0] = "continue"
 	}
