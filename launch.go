@@ -228,7 +228,7 @@ func (e *env) waitStarted(sessions []session, opened time.Time) error {
 		time.Sleep(launchPoll)
 	}
 	for _, s := range pending {
-		reason := fmt.Sprintf("its tab opened, but the session didn't start within %s", e.launchWait)
+		reason := fmt.Sprintf("its tab opened, but the session didn't start within %s; the tab may show why", e.launchWait)
 		if err := e.failRecord(s.dir, 0, reason); err != nil {
 			errs = append(errs, err)
 		}

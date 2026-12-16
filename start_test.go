@@ -808,7 +808,7 @@ func TestLaunchRecordsATabWhoseWrapperNeverStarts(t *testing.T) {
 	fakeStart(t, e, "windows")
 	wrapperRun(t, e, 10*time.Millisecond, nil)
 	code, _, stderr := runPlanCode(e, "14")
-	reason := "its tab opened, but the session didn't start within 10ms"
+	reason := "its tab opened, but the session didn't start within 10ms; the tab may show why"
 	if want := "bot-sessions plan: #14's plan session failed to start: " + reason + "\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -832,10 +832,22 @@ func TestLaunchKeepsTheRunningSessionThatItFailedToReplace(t *testing.T) {
 	}
 	wrapperRun(t, e, 10*time.Millisecond, nil)
 	code, _, stderr := runRestartCode(e, "14")
-	if want := "bot-sessions restart: #14's build session failed to start: its tab opened, but the session didn't start within 10ms\n"; code != 1 || stderr != want {
+	if want := "bot-sessions restart: #14's build session failed to start: its tab opened, but the session didn't start within 10ms; the tab may show why\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	if after, err := e.loadSessions(); err != nil || !reflect.DeepEqual(after, before) {
 		t.Errorf("records = %+v, %v, want %+v", after, err, before)
+	}
+}
+
+func TestLaunchCountsAReplacingWrapperThatEndsTheOldSessionAsStarted(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "build", "feat/x")
+	wrapperRun(t, e, time.Minute, func(r *sessionRecord) { r.ClosingPID, r.ClosingStarted = os.Getpid(), time.Now() })
+	if code, _, stderr := runRestartCode(e, "14"); code != 0 || stderr != "" {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
 }
