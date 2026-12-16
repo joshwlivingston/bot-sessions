@@ -489,7 +489,7 @@ func setSearchRepo(t *testing.T) *env {
 		issue(1, titled("Prune old worktrees")),
 		// #2 matches, and its blocker #3 doesn't.
 		issue(2, titled("prune asks first"), blockedBy(ref(3, "OPEN"))),
-		issue(3, titled("Fix the guard")),
+		issue(3, titled("Fix the approval hook")),
 		// #6 is the only building issue, and it doesn't match.
 		issue(6, titled("Other work")),
 		// The parent doesn't match, and only one of its sub-issues does.
@@ -523,8 +523,8 @@ func TestStatusSearchWatch(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	setPages(t, e,
-		repoPage(t, issue(1, titled("Prune old worktrees")), issue(2, titled("Fix the guard"))),
-		repoPage(t, issue(1, titled("Prune old worktrees")), issue(2, titled("Prune the guard")), issue(3, titled("Other work"))))
+		repoPage(t, issue(1, titled("Prune old worktrees")), issue(2, titled("Fix the approval hook"))),
+		repoPage(t, issue(1, titled("Prune old worktrees")), issue(2, titled("Prune the approval hook")), issue(3, titled("Other work"))))
 	setWatchClock(t, e, 1)
 	assertGolden(t, "status-search-watch", runStatusOK(t, e, "--watch", "--search", "prune"))
 }
@@ -598,7 +598,7 @@ func TestStatusLabelAndSearch(t *testing.T) {
 			setRepo(t, e, []gh.Issue{
 				issue(1, titled("Prune old worktrees"), labeled("bug")),
 				// #2 has only the label, and #3 has only the title.
-				issue(2, titled("Fix the guard"), labeled("bug")),
+				issue(2, titled("Fix the approval hook"), labeled("bug")),
 				issue(3, titled("Prune closed sessions"), labeled("feat")),
 				issue(4, titled("PRUNE asks first"), labeled("BUG")),
 			}, nil)
@@ -1154,7 +1154,7 @@ func setBlockedBySearchRepo(t *testing.T) *env {
 		issue(2, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
 		// #3 lacks the label, #4 the title and #5 the blocker.
 		issue(3, titled("Prune closed sessions"), labeled("feat"), blockedBy(ref(1, "OPEN"))),
-		issue(4, titled("Fix the guard"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
+		issue(4, titled("Fix the approval hook"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
 		issue(5, titled("Prune plans"), labeled("bug"), blockedBy(ref(9, "OPEN"))),
 		issue(6, titled("Prune branches"), labeled("bug"), blockedBy(ref(1, "OPEN"))),
 		issue(9),
@@ -1970,9 +1970,9 @@ func TestStatusUnblockedWithFilters(t *testing.T) {
 		flags []string
 		want  string
 	}{
-		{[]string{"--label", "bug"}, "Ready now\n  #1  unplanned  bug  Prune old worktrees\n  #3  unplanned  bug  Fix the guard\n"},
+		{[]string{"--label", "bug"}, "Ready now\n  #1  unplanned  bug  Prune old worktrees\n  #3  unplanned  bug  Fix the approval hook\n"},
 		{[]string{"--search", "prune"}, "Ready now\n  #1  unplanned  bug   Prune old worktrees\n  #2  unplanned  feat  Prune closed sessions\n"},
-		{[]string{"1", "3", "4"}, "Ready now\n  #1  unplanned  bug  Prune old worktrees\n  #3  unplanned  bug  Fix the guard\n"},
+		{[]string{"1", "3", "4"}, "Ready now\n  #1  unplanned  bug  Prune old worktrees\n  #3  unplanned  bug  Fix the approval hook\n"},
 	}
 	for _, c := range cases {
 		t.Run(strings.Join(c.flags, " "), func(t *testing.T) {
@@ -1981,7 +1981,7 @@ func TestStatusUnblockedWithFilters(t *testing.T) {
 				issue(1, titled("Prune old worktrees"), labeled("bug"), blockedBy(ref(9, "CLOSED"))),
 				// #2 fails --label, #3 fails --search and #4 fails --unblocked-by.
 				issue(2, titled("Prune closed sessions"), labeled("feat"), blockedBy(ref(9, "CLOSED"))),
-				issue(3, titled("Fix the guard"), labeled("bug"), blockedBy(ref(9, "CLOSED"))),
+				issue(3, titled("Fix the approval hook"), labeled("bug"), blockedBy(ref(9, "CLOSED"))),
 				issue(4, titled("Prune plans"), labeled("bug")),
 			}, nil)
 			if got := runStatusOK(t, e, append([]string{"--unblocked-by"}, c.flags...)...); got != c.want {

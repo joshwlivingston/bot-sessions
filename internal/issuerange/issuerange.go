@@ -1,6 +1,6 @@
 // Package issuerange reads the arguments that name issues: numbers, ranges
 // written as FIRST:LAST, such as 395:400, and draft session labels. The
-// commands and the guard both read ranges, and the guard can't import
+// commands and the approval hook both read ranges, and the hook can't import
 // package main.
 package issuerange
 

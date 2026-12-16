@@ -46,7 +46,7 @@ func newSessionCmd(e *env) *cobra.Command {
 
 const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH) -- claude ARGS..."
 
-// modeEnv holds the session's mode, which guard reads.
+// modeEnv holds the session's mode, which the approval hook reads.
 const modeEnv = session.ModeEnv
 
 // worktreeEnv holds the session's worktree. Every process that Claude Code
@@ -145,8 +145,8 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err != nil {
 		return err
 	}
-	repoGuard, repoRules := e.repoHooks(worktree, self)
-	argv = withSessionSettings(argv, self, opts.Step(), repoGuard, repoRules)
+	repoApproval, repoRules := e.repoHooks(worktree, self)
+	argv = withSessionSettings(argv, self, opts.Step(), repoApproval, repoRules)
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
@@ -402,18 +402,18 @@ func (e *env) sessionCommand(argv []string) *exec.Cmd {
 	return exec.Command(argv[0], argv[1:]...)
 }
 
-// withSessionSettings adds the session's hooks to argv: guard, one
+// withSessionSettings adds the session's hooks to argv: the approval hook, one
 // SessionStart hook per rules call, in a build session the review-gate Stop
 // hook, which a review session runs with --branch, and the session-hook
 // Stop and UserPromptSubmit hooks. When the
-// repository's settings already run guard or a rules call, the session
+// repository's settings already run the approval hook or a rules call, the session
 // leaves out its own, so each runs once. The wrapper adds the settings,
 // instead of claudeArgs, so the JSON skips the quoting that wt and tmux do.
-func withSessionSettings(argv []string, self string, st session.Step, repoGuard bool, repoRules map[string]bool) []string {
+func withSessionSettings(argv []string, self string, st session.Step, repoApproval bool, repoRules map[string]bool) []string {
 	program := fmt.Sprintf("%q", filepath.ToSlash(self))
 	var h claude.Hooks
-	if !repoGuard {
-		h.Shell = program + " guard"
+	if !repoApproval {
+		h.Shell = program + " approval"
 	}
 	for _, call := range rulesCalls() {
 		if !repoRules[call] {

@@ -1,0 +1,5 @@
+bot-sessions approval blocked this write, because it can't read the write's title or body, and the permission prompt must show the full text. A Missing entry with a which clause names text that bot-sessions can't read. bot-sessions approval can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content.
+
+Action: bot-sessions issue create
+Repository: o/r
+Missing: body, which bot-sessions can't read

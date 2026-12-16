@@ -1,6 +1,6 @@
 // Package prdraft reads the pull request draft that issue N's review session
-// writes. bot-sessions submit sends the draft, and the guard shows it, and
-// the guard can't import package main.
+// writes. bot-sessions submit sends the draft, and the approval hook shows
+// it, and the hook can't import package main.
 package prdraft
 
 import (

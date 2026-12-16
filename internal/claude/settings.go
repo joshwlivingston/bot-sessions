@@ -45,7 +45,7 @@ func (h Hooks) events() map[string]any {
 	hooks := map[string]any{}
 	if h.Shell != "" {
 		// The hooks run on every shell command, because an if filter misses
-		// forms that guard reads, such as git -C dir push and bash -c "gh ...".
+		// forms that the approval hook reads, such as git -C dir push and bash -c "gh ...".
 		for event, matcher := range shellMatchers {
 			hooks[event] = []any{map[string]any{"matcher": matcher, "hooks": []any{bashHandler(h.Shell)}}}
 		}
@@ -260,7 +260,7 @@ func ReadProjectHooks(dir string, calls func(command string) []string) (shell, s
 			}
 			for _, h := range g.Hooks {
 				m, _ := h.(map[string]any)
-				// An if filter skips commands that guard reads.
+				// An if filter skips commands that the approval hook reads.
 				if _, filtered := m["if"]; filtered {
 					continue
 				}

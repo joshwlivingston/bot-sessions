@@ -55,6 +55,8 @@ func TestCodeSpans(t *testing.T) {
 		"Run `bot-sessions start -all` after bot-sessions init":  "Run `bot-sessions start -all` after `bot-sessions init`",
 		"Install bot-sessions.exe and the bot-sessions-hook":     "Install bot-sessions.exe and the bot-sessions-hook",
 		"Fork owner/bot-sessions":                                "Fork owner/bot-sessions",
+		"bot-sessions approval asks before a merge":              "`bot-sessions approval` asks before a merge",
+		"bot-sessions guard asks before a merge":                 "`bot-sessions guard` asks before a merge",
 		"Start a session for every ready issue with one command": "Start a session for every ready issue with one command",
 	}
 	for in, want := range tests {

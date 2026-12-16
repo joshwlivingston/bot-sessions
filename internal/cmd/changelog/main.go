@@ -220,8 +220,8 @@ func featuresOnly(issues []issue) []issue {
 
 // command matches bot-sessions and its subcommands as a whole word. The
 // subcommands copy the commands registered in the root package's main.go,
-// plus launch, which older issue titles name.
-var command = regexp.MustCompile(`(^|[^\w./-])(bot-sessions(?: (?:add-ci|add-hook|check|doctor|end|guard|init|interrupt|launch|prune|review-gate|sessions|session|start|status|sync)\b)?)($|[^\w./-])`)
+// plus launch and guard, which older issue titles name.
+var command = regexp.MustCompile(`(^|[^\w./-])(bot-sessions(?: (?:add-ci|add-hook|approval|check|doctor|end|guard|init|interrupt|launch|prune|review-gate|sessions|session|start|status|sync)\b)?)($|[^\w./-])`)
 
 // codeSpans wraps the commands in an issue's title in backticks. Text that
 // is already in a code span stays as it is.

@@ -1,6 +1,6 @@
 open a session that drafts an issue, or a set of linked issues, from a message and files them
 
-The session opens in a new tab and worktree, as bot-sessions plan does. Guard lets only a session that bot-sessions draft opened file an issue.
+The session opens in a new tab and worktree, as bot-sessions plan does. bot-sessions approval lets only a session that bot-sessions draft opened file an issue.
 
 Usage:
   bot-sessions issue draft ("MESSAGE" | --file PATH)

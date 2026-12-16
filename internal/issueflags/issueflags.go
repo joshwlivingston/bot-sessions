@@ -12,7 +12,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// Request is what bot-sessions issue create files. The guard parses these
+// Request is what bot-sessions issue create files. The approval hook parses these
 // flags with Parse to show the request in the permission prompt.
 type Request struct {
 	Repo     string

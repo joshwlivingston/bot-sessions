@@ -9,7 +9,7 @@ import (
 )
 
 // ModeEnv names the environment variable that holds the session's mode.
-// The session wrapper sets it on Claude Code, and guard reads it. Hooks
+// The session wrapper sets it on Claude Code, and the approval hook reads it. Hooks
 // inherit Claude Code's environment, which the agent's shell can't change.
 const ModeEnv = "BOT_SESSIONS_MODE"
 
@@ -116,6 +116,17 @@ func (s *Session) Step() Step {
 func Lookup(mode string) (Step, bool) {
 	st := (&Session{Mode: mode}).Step()
 	return st, st != nil
+}
+
+// DenyIssueCreate returns the denial for bot-sessions issue create in a
+// session whose mode is mode, or "" when that session may file issues. Only
+// a draft session files issues. Every other step, and a shell outside a
+// session, sends its findings to a draft session instead.
+func DenyIssueCreate(mode string) string {
+	if st, ok := Lookup(mode); ok && st.FilesIssues() {
+		return ""
+	}
+	return `Only a session that bot-sessions draft opens can file an issue. Run bot-sessions draft "<the finding>", or bot-sessions draft --file <path>, and keep working.`
 }
 
 // IssueDir is issue n's worktree under root, the main worktree.

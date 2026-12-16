@@ -75,7 +75,7 @@ type env struct {
 	// roborev review that the run queues gets.
 	roborevArgs []string
 	// stdin is the input that commands read, such as the answers to
-	// cleanup's questions and guard's hook input.
+	// cleanup's questions and the approval hook's input.
 	stdin io.Reader
 	// git runs git. A test sets its Command to stub git.
 	git git.Git
@@ -362,7 +362,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newDoctorCmd(e),
 		newDraftCmd(e),
 		newEndCmd(e),
-		newGuardCmd(e),
+		newApprovalCmd(e),
 		newInterruptCmd(e),
 		newIssueCmd(e),
 		newMergeCmd(e),
@@ -501,14 +501,14 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 	}
 	root := newRootCmd(e, stdout, stderr)
 	// Cobra finds a command after flags, as in bot-sessions --title T issue.
-	// Guard reads the command from the first word, so the command must come
+	// The approval hook reads the command from the first word, so the command must come
 	// first.
 	if len(args) > 1 && strings.HasPrefix(args[0], "-") {
 		fmt.Fprintf(stderr, "bot-sessions: %s comes before the command; name the command first\n%s", args[0], root.UsageString())
 		return 2
 	}
 	// Cobra also finds a subcommand after flags, as in bot-sessions issue
-	// --title T create. Guard reads the subcommand from the word after its
+	// --title T create. The approval hook reads the subcommand from the word after its
 	// parent.
 	if cmd, _, err := root.Find(args); err == nil {
 		var path []*cobra.Command
