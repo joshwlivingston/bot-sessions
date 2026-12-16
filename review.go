@@ -68,10 +68,10 @@ func (e *env) runReview(all bool, kinds kindFlags, args []string, stdout, stderr
 	if !ok {
 		return code
 	}
-	err := e.reviewIssues(sel.issues, sel.fromPR, stdout)
-	if len(sel.issues) == 0 {
-		// resolvePRs has printed each pull request that lacks a closing issue.
-		err = errors.New("found no issue to review")
+	// resolvePRs has printed each pull request that lacks a closing issue.
+	err := errors.New("found no issue to review")
+	if len(sel.issues) > 0 {
+		err = e.reviewIssues(sel.issues, sel.fromPR, stdout)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review: %v\n", err)
@@ -118,8 +118,8 @@ func (e *env) reviewIssues(issues []int, fromPR map[int]int, stdout io.Writer) e
 // instead, after the session's turn ends.
 func (e *env) review(root string, issue, pr int, handOff bool, stdout io.Writer) error {
 	remote := e.upstreamRemote(root)
+	var err error
 	if pr == 0 {
-		var err error
 		if pr, err = e.openPR(root, remote, issue); err != nil {
 			return err
 		}

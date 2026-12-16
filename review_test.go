@@ -471,3 +471,54 @@ func TestReviewAll(t *testing.T) {
 		t.Errorf("records = %q, want %q", got, want)
 	}
 }
+
+func TestReviewInsideBuildSessionGoesLast(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		other    bool
+		stdout   string
+		stderr   string
+		wantNext []string
+	}{
+		{name: "other issue opens first", other: true,
+			stdout:   "started REPO/16 (review): review 16\nthe build session for #14 closes after this turn when it is ready, and then bot-sessions review 14 runs in its tab\n",
+			wantNext: []string{"review", "14"}},
+		{name: "other issue fails",
+			stderr: "bot-sessions review: #16 has no branch: WT16 is missing, and no open pull request closes the issue\n#14's session stays open, so these errors stay readable; run the command again for #14\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			e := testEnv(t, dir)
+			fakeReview(t, e, nil, nil, nil)
+			wt := branchWorktree(t, e, dir, 14, "feat/x")
+			if tc.other {
+				branchWorktree(t, e, dir, 16, "feat/y")
+			}
+			wrapper, _ := startHelper(t, "sleep")
+			claude, _ := startHelper(t, "sleep")
+			addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+			readyReviews(t, e, wt)
+			t.Setenv(worktreeEnv, wt)
+			code, stdout, stderr := runReviewCode(e, "14", "16")
+			replace := strings.NewReplacer("REPO", filepath.Base(dir), "WT16", worktreeOf(t, e, 16))
+			wantCode := 0
+			if tc.stderr != "" {
+				wantCode = 1
+			}
+			if code != wantCode || stdout != replace.Replace(tc.stdout) || stderr != replace.Replace(tc.stderr) {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q; want %d, %q and %q", code, stdout, stderr, wantCode, replace.Replace(tc.stdout), replace.Replace(tc.stderr))
+			}
+			records, err := e.loadSessions()
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(records, func(r sessionRecord) bool { return r.Issue == 14 && r.Mode == "build" })
+			if i < 0 || !slices.Equal(records[i].Next, tc.wantNext) {
+				t.Errorf("records = %+v, want #14's build session with next command %q", records, tc.wantNext)
+			}
+			if !runner.Alive(wrapper, time.Time{}) {
+				t.Error("the build session was ended")
+			}
+		})
+	}
+}

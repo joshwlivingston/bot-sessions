@@ -237,10 +237,11 @@ func (e *env) resolvePRs(s selector, sel selection, stdout, stderr io.Writer) (s
 			fmt.Fprintf(stdout, "PR #%d closes no issue in this repository\n", n)
 		default:
 			fmt.Fprintf(stdout, "PR #%d closes %s\n", n, refs(closes))
-			// An issue keeps the first source that named it.
+			// An issue keeps the first pull request that named it, also
+			// when its own number came first.
 			for _, c := range closes {
-				if !slices.Contains(out.issues, c) {
-					out.issues = append(out.issues, c)
+				add(c)
+				if _, found := out.fromPR[c]; !found {
 					out.fromPR[c] = n
 				}
 			}
