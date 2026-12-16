@@ -11,7 +11,7 @@ bot-sessions is a command-line program for coding with Claude Code. Each change 
 
 ```mermaid
 flowchart TD
-    subgraph any
+    subgraph any[" "]
     plan
     build
     review
