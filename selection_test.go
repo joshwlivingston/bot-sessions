@@ -121,6 +121,7 @@ var selectingCommands = map[string]string{
 	"merge":    mergeUsage,
 	"end":      endUsage,
 	"review":   reviewUsage,
+	"wait":     "usage: " + waitSynopsis,
 }
 
 func TestSelectionUsageErrors(t *testing.T) {
