@@ -645,6 +645,12 @@ func TestGuardBodyFileSource(t *testing.T) {
 		}
 	}
 	mustGit(t, dir, "init", "-q")
+	// git rev-parse names the worktree in its long form, which the whole-worktree cases compare with.
+	top, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.FromSlash(strings.TrimSpace(string(top)))
 	oldGoos, oldCygpath := goos, cygpath
 	t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })
 	goos = "windows"
@@ -707,6 +713,7 @@ func TestGuardBodyFileSource(t *testing.T) {
 		{"git -C restore", "Bash", "git -C sub restore body.md && gh issue create -t T -F sub/body.md", "an earlier command in the line writes"},
 		{"git checkout a branch", "Bash", "git checkout main && gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"git switch", "Bash", "git switch main && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"git switch in a subfolder", "Bash", "git -C sub switch main && gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"git restore glob", "Bash", "git restore '*.md' && gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"git checkout of another file", "Bash", "git checkout -- notes.md && gh issue create -t T -F body.md", "Body (from body.md):\nold body"},
 	} {
