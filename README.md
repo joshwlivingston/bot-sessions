@@ -13,9 +13,9 @@ bot-sessions is a command-line program for coding with Claude Code. Each change 
 flowchart TD
     subgraph sessions[" "]
     draft
-    review
-    build
     plan
+    build
+    review
     end
 
     issue(["Issue N"]) ==> plan
