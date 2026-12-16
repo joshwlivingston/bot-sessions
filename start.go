@@ -270,6 +270,12 @@ func (e *env) nextSteps(root string, records []sessionRecord) (steps []step, iss
 // startCandidates lists each issue for which start --all finds a command,
 // with the command. A ready draft session's issues are among them.
 func (e *env) startCandidates() ([]candidate, error) {
+	return e.stepCandidates(func(step) bool { return true })
+}
+
+// stepCandidates lists each issue whose next step runs a command that keep
+// accepts, with the command.
+func (e *env) stepCandidates(keep func(step) bool) ([]candidate, error) {
 	root, err := e.startRoot()
 	if err != nil {
 		return nil, err
@@ -284,7 +290,7 @@ func (e *env) startCandidates() ([]candidate, error) {
 	}
 	var cands []candidate
 	for i, s := range steps {
-		if s.note == "" {
+		if s.note == "" && keep(s) {
 			cands = append(cands, candidate{issue: issues[i], text: e.selfCommand(s.args...)})
 		}
 	}
@@ -468,7 +474,7 @@ func (e *env) runStartCommand(args []string, ask bool, stdout, stderr io.Writer)
 		}
 		return nil
 	case "end":
-		return e.end(numbers, stdout)
+		return e.end(issueTargets(numbers), stdout)
 	case "restart":
 		return e.restart(numbers, mode, "", false, nil, stdout)
 	}

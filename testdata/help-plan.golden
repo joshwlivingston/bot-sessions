@@ -1,12 +1,15 @@
 open a plan session for each issue, or for the issues a pull request closes
 
-Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes. A range FIRST:LAST, such as 395:400, names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts, when stdin is a terminal.
+Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. A pull request number names the issues in this repository that the pull request closes. --all names each issue under Ready now in bot-sessions status that lacks a recorded session and is unplanned or has a stale plan.
 
 Usage:
-  bot-sessions plan N...
+  bot-sessions plan (--all | N...)
 
 Flags:
-  -h, --help   help for plan
+  -a, --all           plan every issue that is ready now, lacks a recorded session, and is unplanned or has a stale plan
+  -h, --help          help for plan
+      --issues-only   leave pull requests out of the numbers and ranges
+      --prs-only      leave issues out of the numbers and ranges
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

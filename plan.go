@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"slices"
@@ -10,52 +11,73 @@ import (
 )
 
 func newPlanCmd(e *env) *cobra.Command {
+	var all bool
+	var kinds kindFlags
 	const summary = "open a plan session for each issue, or for the issues a pull request closes"
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(planSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + numbersHelp,
+		Long:        summary + "\n\n" + planHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
-		RunE:        runE(e.runPlan),
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return e.runPlan(all, kinds, args, stdout, stderr)
+		}),
 	}
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "plan every issue that is ready now, lacks a recorded session, and is unplanned or has a stale plan")
+	addKindFlags(cmd.Flags(), &kinds)
+	return cmd
 }
 
-const planSynopsis = "bot-sessions plan N..."
+const planSynopsis = "bot-sessions plan (--all | N...)"
 
-const planUsage = "usage: " + planSynopsis + "\n" + numbersHelp
+const planUsage = "usage: " + planSynopsis
 
-func (e *env) runPlan(args []string, stdout, stderr io.Writer) int {
-	numbers, code, ok := e.parseNumberArgs("plan", planUsage, args, stdout, stderr)
+const planHelp = selectionHelp + " " + prClosesHelp + " --all names each issue under Ready now in bot-sessions status that lacks a recorded session and is unplanned or has a stale plan."
+
+func (e *env) runPlan(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
+	s := selector{name: "plan", usage: planUsage, kinds: kinds, candidates: (*env).planCandidates}
+	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	var issues []int
-	for _, n := range numbers {
-		if !slices.Contains(issues, n) {
-			issues = append(issues, n)
-		}
-	}
-	if !e.preflight("plan", stderr) {
-		return 1
-	}
-	if err := e.planSessions(issues, true, stdout); err != nil {
+	if err := e.planSessions(sel.issues, true, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions plan: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-// planSessions opens a plan session for each issue that the numbers name. A
-// pull request number names the issues that the pull request closes. With
-// ask false, it skips the opt-in question. Inside a ready session, it
-// records the command for the session's tab instead.
-func (e *env) planSessions(numbers []int, ask bool, stdout io.Writer) error {
+// planCandidates lists each issue under Ready now in bot-sessions status
+// that lacks a recorded session and is unplanned or has a stale plan.
+func (e *env) planCandidates() ([]candidate, error) {
+	records, err := e.loadSessions()
+	if err != nil {
+		return nil, err
+	}
+	items, err := e.status(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	var cands []candidate
+	for _, it := range items {
+		recorded := slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == it.Number })
+		if !it.parent && !recorded && (it.state == stateUnplanned || it.state == stateStale) {
+			cands = append(cands, candidate{issue: it.Number, text: it.Title})
+		}
+	}
+	slices.SortFunc(cands, func(a, b candidate) int { return a.issue - b.issue })
+	return cands, nil
+}
+
+// planSessions opens a plan session for each issue. With ask false, it
+// skips the opt-in question. Inside a ready session, it records the
+// command for the session's tab instead.
+func (e *env) planSessions(issues []int, ask bool, stdout io.Writer) error {
+	if len(issues) == 0 {
+		return nil
+	}
 	root, err := e.startRoot()
 	if err != nil {
-		return err
-	}
-	issues, err := e.expandPRs(root, e.upstreamRemote(root), numbers, numbers, stdout)
-	if err != nil || len(issues) == 0 {
 		return err
 	}
 	records, err := e.loadSessions()

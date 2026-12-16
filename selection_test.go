@@ -114,6 +114,10 @@ var selectingCommands = map[string]string{
 	"build":    buildUsage,
 	"continue": continueUsage,
 	"start":    startUsage,
+	"plan":     planUsage,
+	"restart":  restartUsage,
+	"merge":    mergeUsage,
+	"end":      endUsage,
 }
 
 func TestSelectionUsageErrors(t *testing.T) {

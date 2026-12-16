@@ -235,10 +235,7 @@ func TestEndRejectsArguments(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for args, want := range map[string]string{
-		"":        "bot-sessions end: name at least one issue or pull request number\n" + endUsage + "\n",
-		"abc":     "bot-sessions end: \"abc\" is not an issue or pull request number\n",
-		"400:395": "bot-sessions end: \"400:395\" is a range whose FIRST is greater than its LAST\n" + endUsage + "\n",
-		"395:":    "bot-sessions end: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + endUsage + "\n",
+		"395:": "bot-sessions end: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + endUsage + "\n",
 	} {
 		var argv []string
 		if args != "" {
@@ -361,5 +358,66 @@ func TestEndKeepsUnlistedFolderWithGitEntry(t *testing.T) {
 	}
 	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
 		t.Errorf("records = %+v, %v, want one record that isn't closing", records, err)
+	}
+}
+
+func TestEndAll(t *testing.T) {
+	t.Parallel()
+	e, pids := startPlans(t)
+	newer := filepath.Join(t.TempDir(), "issue-14")
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "build", Worktree: newer, Started: time.Now().Add(time.Hour)})
+	e.fetchIssueStates = func(_ *env, _, _ string, numbers []int) (map[int]string, error) {
+		return map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN"}, nil
+	}
+	code, stdout, stderr := runEndCode(t, e, "--all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := "closing the plan session for #12\nremoved " + worktreeOf(t, e, 12) + "\n" +
+		"closing the plan session for #14\nremoved " + worktreeOf(t, e, 14) + "\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if !runner.Alive(pids[16], time.Time{}) {
+		t.Error("the session for 16 ended")
+	}
+	if got := recordedIssues(t, e); !slices.Equal(got, []int{16, 14}) {
+		t.Errorf("recorded issues = %v, want [16 14]", got)
+	}
+}
+
+func TestEndCandidates(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	root := t.TempDir()
+	now := time.Now()
+	for _, r := range []sessionRecord{
+		{Issue: 12, Mode: "plan", Worktree: filepath.Join(root, "issue-12"), Started: now},
+		{Issue: 12, Mode: "review", Worktree: filepath.Join(root, "issue-12-review"), Started: now},
+		{Issue: 14, Mode: "plan", Worktree: filepath.Join(root, "issue-14"), Started: now},
+		{Issue: 14, Mode: "build", Worktree: filepath.Join(root, "issue-14-build"), Started: now.Add(time.Hour)},
+		{Issue: 16, Mode: "plan", Worktree: filepath.Join(root, "issue-16"), Started: now},
+		{Mode: "draft", Worktree: filepath.Join(root, "draft-1"), Filed: true, FiledIssues: []int{16, 20}},
+		{Mode: "draft", Worktree: filepath.Join(root, "draft-2"), Filed: true, FiledIssues: []int{16, 22}},
+		{Mode: "draft", Worktree: filepath.Join(root, "draft-3")},
+	} {
+		addRecord(t, e, r)
+	}
+	var asked []int
+	e.fetchIssueStates = func(_ *env, _, _ string, numbers []int) (map[int]string, error) {
+		asked = numbers
+		return map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "CLOSED", 22: "OPEN"}, nil
+	}
+	got, err := e.endCandidates()
+	want := []candidate{
+		{issue: 12, text: "the issue is closed"},
+		{issue: 14, worktree: filepath.Join(root, "issue-14"), text: "plan session in " + filepath.Join(root, "issue-14") + "; a later session runs in another worktree"},
+		{label: "draft-1", text: "draft session; each filed issue has a session or is closed"},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("endCandidates = %+v, %v; want %+v", got, err, want)
+	}
+	if !slices.Equal(asked, []int{12, 14, 16, 20, 22}) {
+		t.Errorf("states asked for %v, want [12 14 16 20 22]", asked)
 	}
 }

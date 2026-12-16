@@ -247,10 +247,30 @@ func TestMergeRejectsWord(t *testing.T) {
 	t.Parallel()
 	e, merged := setMerge(t, nil)
 	code, _, stderr := runMergeCode(e, "12", "x")
-	if want := "bot-sessions merge: \"x\" is not an issue or pull request number\n"; code != 2 || stderr != want {
+	if want := "bot-sessions merge: \"x\" is neither an issue number nor a range FIRST:LAST\n" + mergeUsage + "\n"; code != 2 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, want)
 	}
 	if len(*merged) != 0 {
 		t.Errorf("merged = %v, want none", *merged)
+	}
+}
+
+func TestMergeAll(t *testing.T) {
+	t.Parallel()
+	targets := map[int]gh.MergeTarget{
+		12: {State: "OPEN", OpenPRs: []int{20}},
+		14: {State: "OPEN", OpenPRs: []int{21}},
+		20: {IsPR: true, State: "OPEN"},
+		21: {IsPR: true, State: "OPEN"},
+	}
+	e, merged := setMerge(t, targets)
+	// Only #20's branch review passed, so #14 waits for its review.
+	setStages(t, e, targets, []gh.Issue{issue(12), issue(14)}, 20)
+	code, stdout, stderr := runMergeCode(e, "--all")
+	if want := "PR #20 closes #12\nmerging PR #20\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and %q", code, stdout, stderr, want)
+	}
+	if !slices.Equal(*merged, []int{20}) {
+		t.Errorf("merged = %v, want [20]", *merged)
 	}
 }

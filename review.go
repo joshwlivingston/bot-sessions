@@ -7,9 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/spf13/cobra"
 )
 
@@ -243,4 +245,34 @@ func (e *env) restoreWorktree(root string, issue, pr int, head gh.Head, dir stri
 		return err
 	}
 	return e.git.Run(dir, "branch", "-q", "--set-upstream-to="+upstream)
+}
+
+// parseNumberArgs reads the issue and pull request numbers that the named
+// command takes. When ok is false, it has printed the problem, and the
+// command returns code.
+func (e *env) parseNumberArgs(name, usage string, args []string, stdout, stderr io.Writer) (numbers []int, code int, ok bool) {
+	if len(args) == 0 {
+		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue or pull request number\n%s\n", name, usage)
+		return nil, 2, false
+	}
+	var items issuerange.Selection
+	for _, a := range args {
+		r, isRange, err := issuerange.Parse(a)
+		n, numErr := strconv.Atoi(a)
+		switch {
+		case err != nil:
+			fmt.Fprintf(stderr, "bot-sessions %s: %v\n%s\n", name, err, usage)
+			return nil, 2, false
+		case isRange:
+			items = append(items, issuerange.Item{Range: r})
+		case numErr != nil || n < 1:
+			fmt.Fprintf(stderr, "bot-sessions %s: %q is not an issue or pull request number\n", name, a)
+			return nil, 2, false
+		default:
+			items = append(items, issuerange.Item{Number: n})
+		}
+	}
+	s := selector{name: name, usage: usage, kinds: kindFlags{issuesOnly: true}}
+	sel, code, ok := e.expandRanges(s, items, stdout, stderr)
+	return sel.issues, code, ok
 }

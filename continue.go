@@ -57,36 +57,6 @@ func (e *env) runContinue(all bool, kinds kindFlags, args []string, stdout, stde
 	return 0
 }
 
-// resolveRecorded resolves numbers to issues. A recorded number is an issue,
-// because issues and pull requests share one sequence of numbers. Every other
-// number goes to GitHub. When that lookup fails, the recorded issues are
-// returned with lookupErr, so they still continue. A missing config is err,
-// because the caller needs it too.
-func (e *env) resolveRecorded(numbers []int, stdout io.Writer) (issues []int, lookupErr, err error) {
-	records, err := e.loadSessions()
-	if err != nil {
-		return nil, nil, err
-	}
-	var recorded, lookup []int
-	for _, n := range numbers {
-		if slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n }) {
-			recorded = append(recorded, n)
-		} else {
-			lookup = append(lookup, n)
-		}
-	}
-	root, err := e.startRoot()
-	if err != nil {
-		return nil, nil, err
-	}
-	issues, lookupErr = e.expandPRs(root, e.upstreamRemote(root), numbers, lookup, stdout)
-	if lookupErr != nil {
-		// Without a lookup, expandPRs only drops repeated issues.
-		issues, _ = e.expandPRs("", "", recorded, nil, io.Discard)
-	}
-	return issues, lookupErr, nil
-}
-
 // continueSessions opens a build session for each recorded plan session
 // whose plan file is saved and current, among the named issues or, with all,
 // among every recorded plan session. A plan session that another process is

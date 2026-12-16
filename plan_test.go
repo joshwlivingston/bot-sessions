@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 func runPlanCode(e *env, args ...string) (int, string, string) {
@@ -136,16 +138,12 @@ func TestPlanRecordedSession(t *testing.T) {
 func TestPlanRejectsArguments(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	const usage = "usage: bot-sessions plan N...\n" + numbersHelp + "\n"
+	const usage = planUsage + "\n"
 	tests := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"no numbers", nil, "bot-sessions plan: name at least one issue or pull request number\n" + usage},
-		{"word", []string{"abc"}, "bot-sessions plan: \"abc\" is not an issue or pull request number\n"},
-		{"zero", []string{"0"}, "bot-sessions plan: \"0\" is not an issue or pull request number\n"},
-		{"reversed range", []string{"400:395"}, "bot-sessions plan: \"400:395\" is a range whose FIRST is greater than its LAST\n" + usage},
 		{"range without LAST", []string{"395:"}, "bot-sessions plan: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + usage},
 	}
 	for _, tt := range tests {
@@ -564,5 +562,32 @@ func TestPlanSkipsOptInQuestionWhenOptedIn(t *testing.T) {
 	}
 	if stdout := planAsking(t, e, "14", ""); strings.Contains(stdout, optInQuestion) {
 		t.Errorf("stdout = %q, want no question", stdout)
+	}
+}
+
+func TestPlanAll(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	setProjects(t, e, t.TempDir())
+	// #12 is unplanned, #14 has a session, #16 is planned, #18 is blocked,
+	// and #20 is a parent.
+	e.loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
+		return gh.Repo{Name: "o/r", Issues: []gh.Issue{issue(12), issue(14), issue(16), issue(18, blockedBy(ref(12, "OPEN"))), issue(20, func(is *gh.Issue) {
+			is.SubIssues.Nodes = []gh.IssueRef{ref(18, "OPEN")}
+		})}}, nil
+	}
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: filepath.Join(t.TempDir(), "issue-14")})
+	writeFile(t, filepath.Join(dir, "plans", "16.md"), "# Plan\n")
+	code, stdout, stderr := runPlanCode(e, "--all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "started " + filepath.Base(dir) + "/12 (plan): plan 12\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if got, want := prompts(*argvs), "plan 12"; got != want {
+		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }

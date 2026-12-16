@@ -84,6 +84,8 @@ type candidate struct {
 	issue int
 	label string
 	text  string
+	// worktree names one session of the issue, for end.
+	worktree string
 }
 
 // selection is what a command acts on.
@@ -103,6 +105,8 @@ type selection struct {
 	// ranged maps each number that a range named to whether it is a pull
 	// request.
 	ranged map[int]bool
+	// picked holds the candidates that --all or the picker selected.
+	picked []candidate
 }
 
 // selectIssues reads a command's --all and arguments, and checks the
@@ -242,11 +246,12 @@ func (e *env) resolvePRs(s selector, sel selection, stdout, stderr io.Writer) (s
 
 // candidateSelection selects every candidate in cands.
 func candidateSelection(all bool, cands []candidate) selection {
-	sel := selection{all: all}
+	sel := selection{all: all, picked: cands}
 	for _, c := range cands {
-		if c.label != "" {
+		switch {
+		case c.label != "":
 			sel.labels = append(sel.labels, c.label)
-		} else {
+		case !slices.Contains(sel.issues, c.issue):
 			sel.issues = append(sel.issues, c.issue)
 		}
 	}

@@ -7,115 +7,161 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
-	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/spf13/cobra"
 )
 
 func newEndCmd(e *env) *cobra.Command {
-	return &cobra.Command{
+	var all bool
+	var kinds kindFlags
+	const summary = "close each issue's sessions and remove their worktrees"
+	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(endSynopsis, "bot-sessions "),
-		Short:       "close each issue's sessions and remove their worktrees",
-		Long:        "close each issue's sessions and remove their worktrees\n\n" + numbersHelp + " " + endInsideHelp,
+		Short:       summary,
+		Long:        summary + "\n\n" + endHelp + " " + endInsideHelp,
 		Annotations: toolsAnnotation("git"),
-		RunE:        runE(e.runEnd),
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return e.runEnd(all, kinds, args, stdout, stderr)
+		}),
 	}
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "close every session whose work is over, as the help describes")
+	addKindFlags(cmd.Flags(), &kinds)
+	return cmd
 }
 
-const endSynopsis = "bot-sessions end N..."
+const endSynopsis = "bot-sessions end (--all | N...)"
 
 // endInsideHelp explains end inside one of the sessions that it closes.
 const endInsideHelp = "Run inside a session whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. Inside a named session whose step isn't done, end refuses."
 
-const endUsage = "usage: " + endSynopsis + "\n" + numbersHelp
+const endUsage = "usage: " + endSynopsis
 
-// numbersHelp explains the numbers that plan, end and restart accept.
-const numbersHelp = "Each N is an issue number or a pull request number. A pull request number names the issues in this repository that the pull request closes. " + rangeHelp
-
-// rangeHelp explains the range that each command accepts in place of N.
-const rangeHelp = "A range FIRST:LAST, such as 395:400, names every issue numbered from FIRST to LAST. A range of more than 10 issues asks before the command acts, when stdin is a terminal."
+const endHelp = selectionHelp + " " + prClosesHelp + " N may also be a draft session's label, such as draft-1. --all names each recorded session whose issue is closed, each session of an open issue that has a session started later in another worktree, and each draft session whose filed issues all have a recorded session or are closed."
 
 // runEnd closes sessions on request. Claude Code records nothing when a
 // session is archived, so after an archive you run end.
-func (e *env) runEnd(args []string, stdout, stderr io.Writer) int {
-	numbers, code, ok := e.parseNumberArgs("end", endUsage, args, stdout, stderr)
+func (e *env) runEnd(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
+	s := selector{name: "end", usage: endUsage, labels: true, kinds: kinds, recorded: true, candidates: (*env).endCandidates}
+	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	if !e.preflight("end", stderr) {
-		return 1
-	}
-	records, err := e.loadSessions()
-	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions end: %v\n", err)
-		return 1
-	}
-	// Sessions are recorded by issue, and issues and pull requests share
-	// one sequence of numbers, so a recorded number is an issue.
-	var recorded, lookup []int
-	for _, n := range numbers {
-		if slices.ContainsFunc(records, func(r sessionRecord) bool { return r.Issue == n }) {
-			recorded = append(recorded, n)
-		} else {
-			lookup = append(lookup, n)
+	var targets []endTarget
+	if sel.picked != nil {
+		for _, c := range sel.picked {
+			targets = append(targets, endTarget{issue: c.issue, worktree: c.worktree, label: c.label})
+		}
+	} else {
+		targets = issueTargets(sel.issues)
+		for _, l := range sel.labels {
+			targets = append(targets, endTarget{label: l})
 		}
 	}
-	// The config matters only for a lookup, so a broken config leaves
-	// recorded issues to end.
-	var root, remote string
-	var lookupErr error
-	if len(lookup) > 0 {
-		root, remote, lookupErr = e.endRemote()
-	}
-	var issues []int
-	if lookupErr == nil {
-		issues, lookupErr = e.expandPRs(root, remote, numbers, lookup, stdout)
-	}
-	if lookupErr != nil {
-		// Without a lookup, expandPRs only drops repeated issues.
-		issues, _ = e.expandPRs("", "", recorded, nil, io.Discard)
-	}
-	if err := e.end(issues, stdout); err != nil {
+	if err := e.end(targets, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions end: %v\n", err)
 		return 1
 	}
-	if lookupErr != nil {
-		fmt.Fprintf(stderr, "bot-sessions end: %v\n", lookupErr)
+	if sel.lookupErr != nil {
+		fmt.Fprintf(stderr, "bot-sessions end: %v\n", sel.lookupErr)
 		return 1
 	}
 	return 0
 }
 
-// parseNumberArgs reads the issue and pull request numbers that the named
-// command takes. When ok is false, it has printed the problem, and the
-// command returns code.
-func (e *env) parseNumberArgs(name, usage string, args []string, stdout, stderr io.Writer) (numbers []int, code int, ok bool) {
-	if len(args) == 0 {
-		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue or pull request number\n%s\n", name, usage)
-		return nil, 2, false
+// endTarget names the sessions that end closes: every session of an issue,
+// the one session of an issue in a worktree, or a draft session by its
+// label.
+type endTarget struct {
+	issue           int
+	worktree, label string
+}
+
+// issueTargets names every session of each issue.
+func issueTargets(issues []int) []endTarget {
+	targets := make([]endTarget, len(issues))
+	for i, n := range issues {
+		targets[i] = endTarget{issue: n}
 	}
-	var items issuerange.Selection
-	for _, a := range args {
-		r, isRange, err := issuerange.Parse(a)
-		n, numErr := strconv.Atoi(a)
-		switch {
-		case err != nil:
-			fmt.Fprintf(stderr, "bot-sessions %s: %v\n%s\n", name, err, usage)
-			return nil, 2, false
-		case isRange:
-			items = append(items, issuerange.Item{Range: r})
-		case numErr != nil || n < 1:
-			fmt.Fprintf(stderr, "bot-sessions %s: %q is not an issue or pull request number\n", name, a)
-			return nil, 2, false
-		default:
-			items = append(items, issuerange.Item{Number: n})
+	return targets
+}
+
+// matches reports whether t names the session that r records.
+func (e *env) matches(t endTarget, r sessionRecord) bool {
+	switch {
+	case t.label != "":
+		return r.Mode == "draft" && r.label() == t.label
+	case t.worktree != "":
+		return r.Issue == t.issue && e.samePath(r.Worktree, t.worktree)
+	}
+	return r.Issue == t.issue
+}
+
+// name is the target as #N or a draft label.
+func (t endTarget) name() string {
+	if t.label != "" {
+		return t.label
+	}
+	return fmt.Sprintf("#%d", t.issue)
+}
+
+// endCandidates lists the sessions whose work is over: each session of a
+// closed issue, each session of an open issue that has a session started
+// later in another worktree, and each draft session whose filed issues all
+// have a recorded session or are closed.
+func (e *env) endCandidates() ([]candidate, error) {
+	records, err := e.loadSessions()
+	if err != nil {
+		return nil, err
+	}
+	root, remote, err := e.endRemote()
+	if err != nil {
+		return nil, err
+	}
+	var numbers []int
+	for _, r := range records {
+		numbers = append(numbers, r.Issue)
+		numbers = append(numbers, r.FiledIssues...)
+	}
+	// A draft session's record has issue 0.
+	numbers = slices.DeleteFunc(numbers, func(n int) bool { return n < 1 })
+	slices.Sort(numbers)
+	numbers = slices.Compact(numbers)
+	states := map[int]string{}
+	if len(numbers) > 0 {
+		if states, err = e.fetchIssueStates(e, root, remote, numbers); err != nil {
+			return nil, err
 		}
 	}
-	s := selector{name: name, usage: usage, kinds: kindFlags{issuesOnly: true}}
-	sel, code, ok := e.expandRanges(s, items, stdout, stderr)
-	return sel.issues, code, ok
+	closed := func(n int) bool { return states[n] == "CLOSED" }
+	hasSession := func(n int) bool {
+		return slices.ContainsFunc(records, func(r sessionRecord) bool { return r.known() && r.Mode != "draft" && r.Issue == n })
+	}
+	var cands []candidate
+	add := func(c candidate) {
+		if !slices.Contains(cands, c) {
+			cands = append(cands, c)
+		}
+	}
+	for _, r := range records {
+		if !r.known() {
+			continue
+		}
+		newer := func(o sessionRecord) bool {
+			return o.known() && o.Mode != "draft" && o.Issue == r.Issue && !e.samePath(o.Worktree, r.Worktree) && o.Started.After(r.Started)
+		}
+		switch {
+		case r.Mode == "draft":
+			if r.Filed && len(r.FiledIssues) > 0 && !slices.ContainsFunc(r.FiledIssues, func(n int) bool { return !hasSession(n) && !closed(n) }) {
+				add(candidate{label: r.label(), text: "draft session; each filed issue has a session or is closed"})
+			}
+		case closed(r.Issue):
+			add(candidate{issue: r.Issue, text: "the issue is closed"})
+		case slices.ContainsFunc(records, newer):
+			add(candidate{issue: r.Issue, worktree: r.Worktree, text: fmt.Sprintf("%s session in %s; a later session runs in another worktree", r.Mode, r.Worktree)})
+		}
+	}
+	return cands, nil
 }
 
 // endRemote is the main worktree and its upstream remote, which the pull
@@ -129,16 +175,23 @@ func (e *env) endRemote() (root, remote string, err error) {
 	return root, e.upstreamRemote(root), nil
 }
 
-func (e *env) end(issues []int, stdout io.Writer) error {
+// end closes the sessions that the targets name.
+func (e *env) end(targets []endTarget, stdout io.Writer) error {
 	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		return err
 	}
 	root := filepath.FromSlash(worktrees[0])
-	for _, n := range issues {
-		if err := e.adoptSessions(root, n, stdout); err != nil {
+	for _, t := range targets {
+		if t.label != "" {
+			continue
+		}
+		if err := e.adoptSessions(root, t.issue, stdout); err != nil {
 			return err
 		}
+	}
+	named := func(r sessionRecord) bool {
+		return slices.ContainsFunc(targets, func(t endTarget) bool { return e.matches(t, r) })
 	}
 	records, err := e.loadSessions()
 	if err != nil {
@@ -152,7 +205,7 @@ func (e *env) end(issues []int, stdout io.Writer) error {
 	// Closing the session that end runs in would end end too.
 	if wt := os.Getenv(worktreeEnv); wt != "" {
 		for _, r := range records {
-			if !slices.Contains(issues, r.Issue) || !e.samePath(r.Worktree, wt) {
+			if !named(r) || !e.samePath(r.Worktree, wt) {
 				continue
 			}
 			if len(r.Next) > 0 {
@@ -163,20 +216,26 @@ func (e *env) end(issues []int, stdout io.Writer) error {
 	}
 	confirm := newConfirm(e.stdin, stdout)
 	var errs []error
-	for _, n := range issues {
+	closing := make([]bool, len(records))
+	for _, t := range targets {
 		found := false
-		for _, r := range records {
-			if r.Issue != n {
+		for i, r := range records {
+			if !e.matches(t, r) {
 				continue
 			}
 			found = true
-			fmt.Fprintf(stdout, "closing the %s session for #%d\n", r.Mode, r.Issue)
+			// Two targets can name one session.
+			if closing[i] {
+				continue
+			}
+			closing[i] = true
+			fmt.Fprintf(stdout, "closing the %s session for %s\n", r.Mode, r.label())
 			if _, err := e.closeSession(root, r, true, true, confirm, stdout); err != nil {
 				errs = append(errs, err)
 			}
 		}
 		if !found {
-			fmt.Fprintf(stdout, "#%d has no recorded session\n", n)
+			fmt.Fprintf(stdout, "%s has no recorded session\n", t.name())
 		}
 	}
 	return errors.Join(errs...)

@@ -507,3 +507,23 @@ func TestRestartModeReviewRefusesDetachedWorktree(t *testing.T) {
 		t.Errorf("commands = %q, want none", *argvs)
 	}
 }
+
+func TestRestartAll(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+	writeFile(t, filepath.Join(dir, "plans", "16.md"), "# Plan\n")
+	runningSession(t, e, dir, 14, "plan", "feat/x")
+	runningSession(t, e, dir, 16, "build", "feat/y")
+	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, "draft-1")})
+	code, _, stderr := runRestartCode(e, "--all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := []string{"--issue 14 --mode plan --replace plan 14", "--issue 16 --mode build --replace build 16"}
+	if got := tabs(*argvs); !slices.Equal(got, want) {
+		t.Errorf("tabs = %q, want %q", got, want)
+	}
+}
