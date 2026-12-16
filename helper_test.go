@@ -63,9 +63,10 @@ func TestMain(m *testing.M) {
 		// The wrapper runs Claude Code with --settings first. Any other
 		// call runs bot-sessions, such as the next command.
 		if len(os.Args) < 2 || os.Args[1] != "--settings" {
-			// fail-next stands in for a next command that fails before
-			// its tab opens.
+			// fail-next stands in for a next command that warns, then
+			// fails before its tab opens.
 			if slices.Contains(os.Args, "fail-next") {
+				fmt.Fprintln(os.Stderr, "bot-sessions session: a warning")
 				fmt.Fprintln(os.Stderr, "bot-sessions review: the terminal refused the tab")
 				os.Exit(1)
 			}

@@ -201,7 +201,11 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 	if next != nil {
 		if err := runNext(self, root, next); err != nil {
 			// Only this tab shows the error otherwise, and nobody may be
-			// at it.
+			// at it. end opens no session, so its failure is no failed
+			// start.
+			if next[0] == "end" {
+				return err
+			}
 			return errors.Join(err, e.failHandOff(rec, err.Error()))
 		}
 		return e.removeEphemeral(root, stdout)
@@ -307,11 +311,11 @@ func runNext(self, root string, args []string) error {
 	var errOut strings.Builder
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, io.MultiWriter(os.Stderr, &errOut)
 	if err := cmd.Run(); err != nil {
-		// The command's own message says why, where the exit status
-		// only says that it failed.
+		// The command's last line says why, where the exit status only
+		// says that it failed. Earlier lines can be warnings.
 		lines := strings.FieldsFunc(errOut.String(), func(r rune) bool { return r == '\r' || r == '\n' })
 		if len(lines) > 0 {
-			return errors.New(strings.Join(lines, "; "))
+			return errors.New(strings.TrimSpace(lines[len(lines)-1]))
 		}
 		return fmt.Errorf("bot-sessions %s: %v", strings.Join(args, " "), err)
 	}

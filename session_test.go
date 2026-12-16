@@ -324,22 +324,30 @@ func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
 }
 
 func TestSessionRecordsTheErrorOfAFailedNextCommand(t *testing.T) {
-	e, wt := startedSession(t)
-	e.selfPath = func() (string, error) { return os.Args[0], nil }
-	e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
-	setStdin(e, "\n")
-	t.Setenv("BOT_SESSIONS_NEXT", "fail-next")
-	const want = "bot-sessions review: the terminal refused the tab"
-	code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
-	if code != 0 || !strings.Contains(stderr, want) {
-		t.Errorf("exit code = %d, stderr:\n%s\nwant the next command's error", code, stderr)
-	}
-	records, err := e.loadSessions()
-	if err != nil || len(records) != 1 {
-		t.Fatalf("records = %+v, %v, want one", records, err)
-	}
-	if r := records[0]; r.Error != want || r.WrapperPID != 0 || r.ClaudePID != 0 {
-		t.Errorf("record = %+v, want it failed with %q", r, want)
+	const refused = "bot-sessions review: the terminal refused the tab"
+	for _, tc := range []struct{ next, want string }{
+		{"fail-next", refused},
+		// end opens no session.
+		{"end fail-next", ""},
+	} {
+		t.Run(tc.next, func(t *testing.T) {
+			e, wt := startedSession(t)
+			e.selfPath = func() (string, error) { return os.Args[0], nil }
+			e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
+			setStdin(e, "\n")
+			t.Setenv("BOT_SESSIONS_NEXT", tc.next)
+			code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
+			if code != 0 || !strings.Contains(stderr, refused) {
+				t.Errorf("exit code = %d, stderr:\n%s\nwant the next command's error", code, stderr)
+			}
+			records, err := e.loadSessions()
+			if err != nil || len(records) != 1 {
+				t.Fatalf("records = %+v, %v, want one", records, err)
+			}
+			if r := records[0]; r.Error != tc.want || r.WrapperPID != 0 || r.ClaudePID != 0 {
+				t.Errorf("record = %+v, want error %q", r, tc.want)
+			}
+		})
 	}
 }
 
