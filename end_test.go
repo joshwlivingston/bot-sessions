@@ -33,7 +33,8 @@ func TestEnd(t *testing.T) {
 	setWrapper(t, e, worktreeOf(t, e, 14), ended, time.Now())
 	setWrapper(t, e, worktreeOf(t, e, 12), kept, time.Now())
 
-	code, stdout, stderr := runEndCode(t, e, "14", "16", "14")
+	setRangeIssues(t, e, 12, 14)
+	code, stdout, stderr := runEndCode(t, e, "13:14", "16", "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}

@@ -435,7 +435,8 @@ func TestReviewSeveralIssues(t *testing.T) {
 	argvs := fakeReview(t, e, nil, nil, nil)
 	branchWorktree(t, e, dir, 14, "feat/x")
 	branchWorktree(t, e, dir, 16, "feat/y")
-	code, stdout, stderr := runReviewCode(e, "14", "18", "16")
+	setRangeIssues(t, e, 14, 16, 18)
+	code, stdout, stderr := runReviewCode(e, "14", "18", "15:16")
 	repo := filepath.Base(dir)
 	if want := "started " + repo + "/14 (review): review 14\nstarted " + repo + "/16 (review): review 16\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)

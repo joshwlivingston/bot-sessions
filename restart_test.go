@@ -218,6 +218,23 @@ func TestRestartPullRequestAndSeveralIssues(t *testing.T) {
 	}
 }
 
+func TestRestartRange(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "build", "feat/x")
+	runningSession(t, e, dir, 16, "review", "feat/y")
+	setRangeIssues(t, e, 14, 16)
+	if code, _, stderr := runRestartCode(e, "13:16", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	want := []string{"--issue 14 --mode build --replace build 14", "--issue 16 --mode review --replace review 16"}
+	if got := tabs(*argvs); !slices.Equal(got, want) {
+		t.Errorf("tabs = %q, want %q", got, want)
+	}
+}
+
 func TestRestartRefusesUnrecordedIssue(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)

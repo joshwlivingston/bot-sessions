@@ -26,7 +26,8 @@ func TestPlan(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeStart(t, e, "windows")
-	code, stdout, stderr := runPlanCode(e, "12", "14", "12")
+	setRangeIssues(t, e, 12, 14)
+	code, stdout, stderr := runPlanCode(e, "12", "13:14", "12")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}

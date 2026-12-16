@@ -26,7 +26,8 @@ func TestBuild(t *testing.T) {
 	for n, body := range drafts {
 		writeFile(t, filepath.Join(dir, "plans", n+".draft.md"), body)
 	}
-	code, stdout, stderr := runBuildCode(e, "14", "16")
+	setRangeIssues(t, e, 14, 16)
+	code, stdout, stderr := runBuildCode(e, "14", "15:16")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}

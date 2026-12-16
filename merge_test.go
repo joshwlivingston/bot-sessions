@@ -71,9 +71,11 @@ func TestMerge(t *testing.T) {
 		{"issue", []string{"12"}, "PR #20 closes #12\nmerging PR #20\n", []int{20}},
 		{"pull request", []string{"22"}, "merging PR #22\n", []int{22}},
 		{"issue and its pull request", []string{"12", "20", "14"}, "PR #20 closes #12\nPR #21 closes #14\nmerging PR #20\nmerging PR #21\n", []int{20, 21}},
+		{"range", []string{"11:14", "12"}, "PR #20 closes #12\nPR #21 closes #14\nmerging PR #20\nmerging PR #21\n", []int{20, 21}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, merged := setMerge(t, targets)
+			setRangeIssues(t, e, 12, 14)
 			code, stdout, stderr := runMergeCode(e, tc.args...)
 			if code != 0 || stderr != "" {
 				t.Fatalf("exit code = %d, stderr = %q", code, stderr)
