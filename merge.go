@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -46,18 +45,13 @@ func (e *env) runMerge(all bool, kinds kindFlags, args []string, stdout, stderr 
 	if !ok {
 		return code
 	}
-	// merge needs the pull request that a pull request number named, and
-	// finds the open pull request of each issue named by its own number.
-	var numbers []int
-	for _, n := range sel.issues {
-		if pr, found := sel.fromPR[n]; found {
-			n = pr
-		}
-		if !slices.Contains(numbers, n) {
-			numbers = append(numbers, n)
-		}
+	// merge finds each issue's open pull request itself, so it takes the
+	// numbers as named, and the issues that --all or the picker named.
+	numbers := sel.named
+	if numbers == nil {
+		numbers = sel.issues
 	}
-	return e.merge(append(numbers, sel.lonePRs...), stdout, stderr)
+	return e.merge(numbers, stdout, stderr)
 }
 
 // merge squash-merges each pull request that the numbers name, and returns

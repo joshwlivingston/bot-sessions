@@ -95,10 +95,10 @@ type selection struct {
 	issues []int
 	labels []string
 	// fromPR maps each issue that a pull request number named to that pull
-	// request. lonePRs are the pull requests that close no issue in this
-	// repository.
-	fromPR  map[int]int
-	lonePRs []int
+	// request. named holds the issue and pull request numbers as the
+	// arguments named them, after the ranges.
+	fromPR map[int]int
+	named  []int
 	// lookupErr is the failed pull request lookup, when the selector's
 	// recorded issues stayed selected without it.
 	lookupErr error
@@ -215,6 +215,11 @@ func (e *env) resolvePRs(s selector, sel selection, stdout, stderr io.Writer) (s
 		}
 	}
 	out := selection{all: sel.all, labels: sel.labels, lookupErr: lookupErr, fromPR: map[int]int{}}
+	for _, n := range sel.issues {
+		if lookupErr == nil || !slices.Contains(lookup, n) {
+			out.named = append(out.named, n)
+		}
+	}
 	add := func(n int) {
 		if !slices.Contains(out.issues, n) {
 			out.issues = append(out.issues, n)
@@ -230,7 +235,6 @@ func (e *env) resolvePRs(s selector, sel selection, stdout, stderr io.Writer) (s
 			add(n)
 		case len(closes) == 0:
 			fmt.Fprintf(stdout, "PR #%d closes no issue in this repository\n", n)
-			out.lonePRs = append(out.lonePRs, n)
 		default:
 			fmt.Fprintf(stdout, "PR #%d closes %s\n", n, refs(closes))
 			// An issue keeps the first source that named it.

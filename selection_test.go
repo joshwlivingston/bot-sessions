@@ -296,8 +296,8 @@ func TestResolvePRs(t *testing.T) {
 	if want := []int{12, 14, 15, 16}; !ok || code != 0 || !slices.Equal(sel.issues, want) {
 		t.Errorf("issues = %v, %d, %v; want %v, 0, true", sel.issues, code, ok, want)
 	}
-	if want := map[int]int{14: 20, 15: 20}; !maps.Equal(sel.fromPR, want) || !slices.Equal(sel.lonePRs, []int{21}) {
-		t.Errorf("fromPR = %v, lonePRs = %v; want %v and [21]", sel.fromPR, sel.lonePRs, want)
+	if want := map[int]int{14: 20, 15: 20}; !maps.Equal(sel.fromPR, want) || !slices.Equal(sel.named, []int{12, 20, 21, 22, 16}) {
+		t.Errorf("fromPR = %v, named = %v; want %v and [12 20 21 22 16]", sel.fromPR, sel.named, want)
 	}
 	if want := "PR #20 closes #14, #15\nPR #21 closes no issue in this repository\nPR #22 closes #12, #15\n"; stdout.String() != want || stderr.Len() != 0 {
 		t.Errorf("stdout = %q, stderr = %q; want %q and none", stdout.String(), stderr.String(), want)

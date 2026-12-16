@@ -274,3 +274,19 @@ func TestMergeAll(t *testing.T) {
 		t.Errorf("merged = %v, want [20]", *merged)
 	}
 }
+
+func TestMergeTwoPullRequestsOfOneIssue(t *testing.T) {
+	t.Parallel()
+	e, merged := setMerge(t, map[int]gh.MergeTarget{
+		20: {IsPR: true, State: "OPEN"},
+		21: {IsPR: true, State: "OPEN"},
+	})
+	setPRs(t, e, map[int][]int{20: {12}, 21: {12}}, nil)
+	code, stdout, stderr := runMergeCode(e, "20", "21")
+	if want := "PR #20 closes #12\nPR #21 closes #12\nmerging PR #20\nmerging PR #21\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and %q", code, stdout, stderr, want)
+	}
+	if !slices.Equal(*merged, []int{20, 21}) {
+		t.Errorf("merged = %v, want [20 21]", *merged)
+	}
+}
