@@ -12,7 +12,7 @@ A review session checks the branch against #N and every issue that its PR closes
 4. Submit the PR when the review passed, or when each finding was declined without a new commit. The step is the same when the branch already has an open PR.
     - Run `roborev list --open`, and resolve or close everything on the branch. Run the [Before opening a PR](#checklists) checklist.
     - Write the PR's final title and body from [Pull requests](#pull-requests). Save them in `plans/N.pr.md` in the main worktree: the title on the first line, a blank line, then the body.
-    - Show the draft in chat as [Who does what](#who-does-what) describes, with the base branch `{baseBranch}`.
+    - Show the draft in chat with the items that [Who does what](#who-does-what) lists, with the base branch `{baseBranch}`. Leave out the PR number when the branch lacks an open PR.
     - End the turn with the submit command in a fenced code block, such as `bot-sessions -C C:\projects\app submit 60`, with the main worktree's full path. Don't run it. [Who does what](#who-does-what) names who runs it.
 5. After the maintainer merges the PR, check with `gh pr view` and `gh issue view` that the PR is merged and each issue it closes is closed. Then send the session's last message:
     - The first line names the merged PR and each closed issue, e.g. `#17 is merged, and #16 is closed.`
