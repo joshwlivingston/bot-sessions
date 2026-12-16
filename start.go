@@ -33,6 +33,7 @@ func newStartCmd(e *env) *cobra.Command {
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, run the commands without asking, and skip the opt-in question")
 	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that start would run, and run none of them")
 	addKindFlags(flags, &opts.kinds)
+	addClaudeArgsFlag(cmd, e)
 	return cmd
 }
 
@@ -221,7 +222,7 @@ func (e *env) startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 		return 0
 	}
 	for _, s := range steps {
-		fmt.Fprintln(stdout, e.selfCommand(s.args...))
+		fmt.Fprintln(stdout, e.stepCommand(s.args))
 	}
 	if dryRun {
 		return 0
@@ -291,7 +292,7 @@ func (e *env) stepCandidates(keep func(step) bool) ([]candidate, error) {
 	var cands []candidate
 	for i, s := range steps {
 		if s.note == "" && keep(s) {
-			cands = append(cands, candidate{issue: issues[i], text: e.selfCommand(s.args...)})
+			cands = append(cands, candidate{issue: issues[i], text: e.stepCommand(s.args)})
 		}
 	}
 	return cands, nil
@@ -446,7 +447,7 @@ func (e *env) runStartCommand(args []string, ask bool, stdout, stderr io.Writer)
 	// turn ends. start's own command line would take the step again from
 	// the beginning, and build would then find no draft to approve.
 	old := e.runArgs
-	e.runArgs = args
+	e.runArgs = e.withClaudeArgs(args)
 	defer func() { e.runArgs = old }()
 	words, mode := args[1:], ""
 	if args[0] == "restart" {
@@ -491,7 +492,7 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 			fmt.Fprintln(stdout, s.note)
 			continue
 		}
-		fmt.Fprintln(stdout, e.selfCommand(s.args...))
+		fmt.Fprintln(stdout, e.stepCommand(s.args))
 		if dryRun {
 			continue
 		}

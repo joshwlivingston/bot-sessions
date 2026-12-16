@@ -53,6 +53,7 @@ func newDraftCmd(e *env) *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "read the message from this file")
+	addClaudeArgsFlag(cmd, e)
 	return cmd
 }
 

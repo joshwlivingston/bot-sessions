@@ -6,8 +6,9 @@ Usage:
   bot-sessions draft ("MESSAGE" | --file PATH)
 
 Flags:
-      --file string   read the message from this file
-  -h, --help          help for draft
+      --claude-args string   pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument
+      --file string          read the message from this file
+  -h, --help                 help for draft
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

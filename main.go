@@ -66,6 +66,14 @@ type env struct {
 	// runArgs holds this run's arguments after the -C options, so that a
 	// session's wrapper can run the command again after the session ends.
 	runArgs []string
+	// claudeArgs holds the words of this run's --claude-args, which each
+	// Claude Code session that the run opens gets. claudeArgsText is the
+	// value as typed.
+	claudeArgs     []string
+	claudeArgsText string
+	// roborevArgs holds the words of this run's --roborev-args, which the
+	// roborev review that the run queues gets.
+	roborevArgs []string
 	// stdin is the input that commands read, such as the answers to
 	// cleanup's questions and guard's hook input.
 	stdin io.Reader
@@ -406,6 +414,23 @@ func shellQuote(s string) string {
 	// "C:\My dir\". Doubling the trailing backslashes keeps the quote.
 	trimmed := strings.TrimRight(s, `\`)
 	return `"` + trimmed + strings.Repeat(`\\`, len(s)-len(trimmed)) + `"`
+}
+
+// quoteWords joins words into a command line, with each word quoted as
+// shellQuote quotes it. A word with a double quote and without a single
+// quote goes in single quotes instead, such as a --claude-args value that
+// quotes a phrase. Single quotes keep a double quote as written in
+// PowerShell and POSIX shells.
+func quoteWords(words []string) string {
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		if strings.Contains(w, `"`) && !strings.Contains(w, "'") {
+			quoted[i] = "'" + w + "'"
+		} else {
+			quoted[i] = shellQuote(w)
+		}
+	}
+	return strings.Join(quoted, " ")
 }
 
 // cutDirs removes the -C DIR pairs that come before the command.

@@ -277,7 +277,7 @@ func (e *env) watchHandOff(rec sessionRecord, exited <-chan struct{}, stderr io.
 			continue
 		}
 		if err := e.endClaude(rec); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions session: %v; bot-sessions %s runs after Claude Code exits\n", err, strings.Join(records[i].Next, " "))
+			fmt.Fprintf(stderr, "bot-sessions session: %v; %s runs after Claude Code exits\n", err, quoteWords(append([]string{"bot-sessions"}, records[i].Next...)))
 		}
 		return
 	}
@@ -511,6 +511,6 @@ func (e *env) handOff(stdout io.Writer) (bool, error) {
 	}); err != nil || !recorded {
 		return false, err
 	}
-	fmt.Fprintf(stdout, "the %s session for %s closes after this turn when it is ready, and then %s runs in its tab\n", rec.Mode, rec.label(), strings.Join(append([]string{"bot-sessions"}, next...), " "))
+	fmt.Fprintf(stdout, "the %s session for %s closes after this turn when it is ready, and then %s runs in its tab\n", rec.Mode, rec.label(), quoteWords(append([]string{"bot-sessions"}, next...)))
 	return true, nil
 }

@@ -601,6 +601,23 @@ func TestUnknownFlagPrintsUsageToStderr(t *testing.T) {
 	}
 }
 
+func TestToolArgsFlagsOnlyWhereToolStarts(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	for _, args := range [][]string{
+		{"end", "1", "--claude-args", "x"},
+		{"status", "--claude-args", "x"},
+		{"review-branch", "--claude-args", "x"},
+		{"plan", "1", "--roborev-args", "x"},
+	} {
+		var stdout, stderr bytes.Buffer
+		want := "bot-sessions " + args[0] + ": unknown flag: " + args[len(args)-2] + "\n"
+		if code := e.run(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), want) {
+			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q, want 2, empty and %q", args, code, stdout.String(), stderr.String(), want)
+		}
+	}
+}
+
 func TestMissingFlagValuePrintsUsageToStderr(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())

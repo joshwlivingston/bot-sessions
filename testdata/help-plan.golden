@@ -6,10 +6,11 @@ Usage:
   bot-sessions plan (--all | N...)
 
 Flags:
-  -a, --all           plan every issue that is ready now, lacks a recorded session, and is unplanned or has a stale plan
-  -h, --help          help for plan
-      --issues-only   leave pull requests out of the numbers and ranges
-      --prs-only      leave issues out of the numbers and ranges
+  -a, --all                  plan every issue that is ready now, lacks a recorded session, and is unplanned or has a stale plan
+      --claude-args string   pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument
+  -h, --help                 help for plan
+      --issues-only          leave pull requests out of the numbers and ranges
+      --prs-only             leave issues out of the numbers and ranges
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

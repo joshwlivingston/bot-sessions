@@ -39,10 +39,12 @@ func (c Claude) Version() (version.Info, error) {
 }
 
 // Args is the command line that starts a named Claude Code session with an
-// optional first prompt. It uses --remote-control=name because the flag's
-// value is optional and would otherwise take the prompt.
-func Args(name, prompt string) []string {
-	argv := []string{Program, "--remote-control=" + name, "--name", name}
+// optional first prompt. extra comes right after the program, so that a
+// flag in extra whose value is optional can't take the prompt. It uses
+// --remote-control=name for the same reason.
+func Args(name, prompt string, extra ...string) []string {
+	argv := append([]string{Program}, extra...)
+	argv = append(argv, "--remote-control="+name, "--name", name)
 	if prompt != "" {
 		argv = append(argv, prompt)
 	}

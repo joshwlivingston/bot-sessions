@@ -6,10 +6,11 @@ Usage:
   bot-sessions review (--all | N...)
 
 Flags:
-  -a, --all           review every issue whose recorded build session is ready
-  -h, --help          help for review
-      --issues-only   leave pull requests out of the numbers and ranges
-      --prs-only      leave issues out of the numbers and ranges
+  -a, --all                  review every issue whose recorded build session is ready
+      --claude-args string   pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument
+  -h, --help                 help for review
+      --issues-only          leave pull requests out of the numbers and ranges
+      --prs-only             leave issues out of the numbers and ranges
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

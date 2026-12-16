@@ -25,6 +25,7 @@ func newBuildCmd(e *env) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "approve and continue every recorded plan session")
 	addKindFlags(cmd.Flags(), &kinds)
+	addClaudeArgsFlag(cmd, e)
 	return cmd
 }
 

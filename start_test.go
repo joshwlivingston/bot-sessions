@@ -472,6 +472,57 @@ func TestStartHandsOffInsidePlanSession(t *testing.T) {
 	}
 }
 
+func TestStartClaudeArgs(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	if code, _, stderr := runStartCode(e, "--claude-args", "--model opus", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if len(*argvs) != 1 || prompts(*argvs) != "plan 14" {
+		t.Fatalf("commands = %q, want the plan 14 tab", *argvs)
+	}
+	if got, want := claudeFlags((*argvs)[0]), "--model opus"; got != want {
+		t.Errorf("flags = %q, want %q", got, want)
+	}
+}
+
+func TestStartHandOffKeepsClaudeArgs(t *testing.T) {
+	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	writeApprovedDraft(t, dir, 14)
+	wt := worktreeOf(t, e, 14)
+	t.Setenv(worktreeEnv, wt)
+	code, stdout, stderr := runStartCode(e, "--claude-args", "--model opus", "14")
+	if want := `then bot-sessions continue 14 --claude-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"continue", "14", "--claude-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next, want) {
+		t.Fatalf("records = %+v, want the plan session with next command %q", records, want)
+	}
+
+	os.Unsetenv(worktreeEnv)
+	if _, err := e.updateRecord(wt, func(r *sessionRecord) { r.HandOff = true }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := e.run(next, &out, &errOut); code != 0 {
+		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
+	}
+	if len(*argvs) != 1 || prompts(*argvs) != "build 14" || claudeFlags((*argvs)[0]) != "--model opus" {
+		t.Errorf("commands = %q, want the build 14 tab with --model opus", *argvs)
+	}
+}
+
 func TestStartDryRun(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
@@ -486,6 +537,21 @@ func TestStartDryRun(t *testing.T) {
 	}
 	if len(*ran) != 0 {
 		t.Errorf("commands = %q, want none", *ran)
+	}
+}
+
+func TestStartDryRunPrintsClaudeArgs(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
+	code, stdout, stderr := runStartCode(e, "--dry-run", "--claude-args", "--model opus", "12")
+	if want := `bot-sessions review 12 --claude-args "--model opus"` + "\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	code, stdout, stderr = runStartCode(e, "--dry-run", "--claude-args", `--append-system-prompt "be brief"`, "12")
+	if want := `bot-sessions review 12 --claude-args '--append-system-prompt "be brief"'` + "\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 }
 

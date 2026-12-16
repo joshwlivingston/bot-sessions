@@ -20,6 +20,9 @@ func TestArgs(t *testing.T) {
 	if got, want := Args("x", ""), []string{"claude", "--remote-control=x", "--name", "x"}; !slices.Equal(got, want) {
 		t.Errorf("Args without a prompt = %q, want %q", got, want)
 	}
+	if got, want := Args("x", "plan 1", "--model", "opus"), []string{"claude", "--model", "opus", "--remote-control=x", "--name", "x", "plan 1"}; !slices.Equal(got, want) {
+		t.Errorf("Args with extra flags = %q, want %q", got, want)
+	}
 }
 
 func TestProjectsDir(t *testing.T) {

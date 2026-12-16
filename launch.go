@@ -156,7 +156,7 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 
 	windows := make([]runner.Window, len(sessions))
 	for i, s := range sessions {
-		windows[i] = runner.Window{Name: s.name, Dir: s.dir, Argv: sessionArgs(self, s)}
+		windows[i] = runner.Window{Name: s.name, Dir: s.dir, Argv: sessionArgs(self, s, e.claudeArgs...)}
 	}
 	opened := e.now()
 	opening = true
@@ -330,14 +330,15 @@ func sessionDir(root string, n int) string {
 	return filepath.Join(root, filepath.FromSlash(worktreesFolder), "issue-"+strconv.Itoa(n))
 }
 
-// claudeArgs is the command line that starts Claude Code for session s.
-func claudeArgs(s session) []string {
-	return claude.Args(s.name, s.prompt)
+// claudeArgs is the command line that starts Claude Code for session s,
+// with extra flags for Claude Code.
+func claudeArgs(s session, extra []string) []string {
+	return claude.Args(s.name, s.prompt, extra...)
 }
 
 // sessionArgs runs Claude Code through the session wrapper, which records
-// the session and cleans up after it.
-func sessionArgs(self string, s session) []string {
+// the session and cleans up after it. extra holds flags for Claude Code.
+func sessionArgs(self string, s session, extra ...string) []string {
 	argv := []string{self, "session"}
 	if s.mode != "draft" {
 		argv = append(argv, "--issue", strconv.Itoa(s.issue))
@@ -353,7 +354,7 @@ func sessionArgs(self string, s session) []string {
 		argv = append(argv, "--fresh", s.fresh)
 	}
 	argv = append(argv, "--")
-	return append(argv, claudeArgs(s)...)
+	return append(argv, claudeArgs(s, extra)...)
 }
 
 // parseSessionArgs reads the issue and mode from a session wrapper's

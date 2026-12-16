@@ -64,6 +64,22 @@ func TestEnqueue(t *testing.T) {
 	}
 }
 
+func TestEnqueuePassesExtraFlags(t *testing.T) {
+	t.Parallel()
+	var got []string
+	stub := stubRoborev()
+	r := Roborev{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		got = args
+		return stub.Command(ctx, dir, args...)
+	}}
+	if _, err := r.Enqueue("", "x", "branch-review", "--agent", "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"run", "--agent", "codex", "--json", "--label", "branch-review"}; !slices.Equal(got, want) {
+		t.Errorf("args = %q, want %q", got, want)
+	}
+}
+
 func TestParseRunReceipt(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
