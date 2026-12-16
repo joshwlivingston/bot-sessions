@@ -79,7 +79,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 			return guardAsk(in, noChatWarning+"\n\n"+reason, stdout, stderr)
 		}
 		if unknown {
-			msg := denyUnshown
+			msg := denyUnknown
 			if unread {
 				msg += " " + denyUnread
 			}
@@ -100,11 +100,11 @@ const noChatWarning = "Warning: guard can't read the session's chat, so it didn'
 // off a long body, so the chat is where the maintainer usually reads it.
 const unshownWarning = "Warning: the chat in this turn lacks this write's exact title or body. Read the full text in this prompt before you approve."
 
-// denyUnshown is guard's message when a write's title or body is one that
+// denyUnknown is guard's message when a write's title or body is one that
 // guard can't read, so neither the chat nor the prompt can show it.
-const denyUnshown = "bot-sessions guard blocked this write, because the chat in this turn doesn't show its exact title and body. Show the draft as the rules describe: the repository, the title on its own line, and the body in a fenced code block. Then run the command again in the same turn."
+const denyUnknown = "bot-sessions guard blocked this write, because it can't read the write's title or body, and the permission prompt must show the full text. Each Missing line names the text."
 
-// denyUnread follows denyUnshown when guard can't read a title or body, so
+// denyUnread follows denyUnknown when guard can't read a title or body, so
 // no chat can show it.
 const denyUnread = "bot-sessions guard can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
 
