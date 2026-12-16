@@ -1,0 +1,11 @@
+Warning: the chat in this turn lacks this write's exact title or body. Read the full text in this prompt before you approve.
+
+Action: gh issue create
+Repository: o/r
+Missing: body
+
+Action: gh issue create
+Repository: o/r
+Title: Fix the guard
+Body (from body.md):
+Body text.
