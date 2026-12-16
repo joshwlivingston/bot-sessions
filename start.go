@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/spf13/cobra"
 )
 
@@ -83,14 +84,13 @@ func (e *env) runStart(opts startOptions, args []string, stdout, stderr io.Write
 		return usage("--all can't be used with --mode")
 	case opts.yes && !opts.all:
 		return usage("--yes needs --all")
+	case opts.mode != "" && slices.ContainsFunc(args, issuerange.IsDraftLabel):
+		return usage("--mode can't be used with a draft label")
 	}
 	s := selector{name: "start", usage: startUsage, labels: true, ownAll: true, candidates: (*env).startCandidates, kinds: opts.kinds}
 	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
 	if !ok {
 		return code
-	}
-	if opts.mode != "" && len(sel.labels) > 0 {
-		return usage("--mode can't be used with a draft label")
 	}
 	if sel.all {
 		return e.startAll(opts.yes, opts.dryRun, stdout, stderr)

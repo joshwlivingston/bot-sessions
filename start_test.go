@@ -151,9 +151,14 @@ func TestStartMissingSetup(t *testing.T) {
 			}
 			return file, nil
 		}
-		code, _, stderr := runStartCode(e, "12")
-		if want := "bot-sessions start: wt is not installed; install it with: winget install --id Microsoft.WindowsTerminal -e\n"; code != 1 || stderr != want {
-			t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+		// The tools are checked before GitHub is asked about the numbers.
+		e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) {
+			t.Error("start asked GitHub before it checked the tools")
+			return nil, nil
+		}
+		code, stdout, stderr := runStartCode(e, "12")
+		if want := "bot-sessions start: wt is not installed; install it with: winget install --id Microsoft.WindowsTerminal -e\n"; code != 1 || stderr != want || stdout != "" {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 		}
 		if len(*argvs) != 0 {
 			t.Errorf("commands = %q, want none", *argvs)
