@@ -108,18 +108,21 @@ func parseInterval(s string, def time.Duration) time.Duration {
 }
 
 // pollerState is the poller's process. Checked is when the poller last
-// began a check.
+// began a check. Interval is the wait that the poller started last.
 type pollerState struct {
-	PID     int       `json:"pid"`
-	Started time.Time `json:"started"`
-	Checked time.Time `json:"checked"`
+	PID      int       `json:"pid"`
+	Started  time.Time `json:"started"`
+	Checked  time.Time `json:"checked"`
+	Interval string    `json:"interval,omitempty"`
 }
 
 // pollerRunning reports whether p's process runs and has checked the queue
 // recently. The check's age catches a process id that the system reused
-// after a restart, which runner.Alive misses outside Windows.
+// after a restart, which runner.Alive misses outside Windows. The age is
+// measured against the poller's own wait, because a saved interval that
+// shrinks during a long wait would make a running poller look stale.
 func (e *env) pollerRunning(p *pollerState) bool {
-	return p != nil && runner.Alive(p.PID, p.Started) && e.now().Sub(p.Checked) < 3*e.queueInterval
+	return p != nil && runner.Alive(p.PID, p.Started) && e.now().Sub(p.Checked) < 3*parseInterval(p.Interval, e.queueInterval)
 }
 
 func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Writer) int {
@@ -530,7 +533,7 @@ func (e *env) ensurePoller(root string, stdout, stderr io.Writer) int {
 			startErr = err
 			return
 		}
-		started = &pollerState{PID: pid, Started: at, Checked: at}
+		started = &pollerState{PID: pid, Started: at, Checked: at, Interval: q.interval(e.queueInterval).String()}
 		q.Poller = started
 	})
 	if err == nil && startErr != nil {
@@ -599,6 +602,7 @@ func (e *env) poll(stdout, stderr io.Writer) int {
 		return 1
 	}
 	pid := os.Getpid()
+	wait := e.queueInterval
 	for {
 		issues, done, err := e.beginCheck(pid)
 		switch {
@@ -610,7 +614,12 @@ func (e *env) poll(stdout, stderr io.Writer) int {
 		default:
 			e.checkQueue(root, pid, issues, false, stdout, stderr)
 		}
-		if !e.sleep(context.Background(), e.queueInterval) {
+		if w, err := e.pollerWait(pid); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		} else {
+			wait = w
+		}
+		if !e.sleep(context.Background(), wait) {
 			return 0
 		}
 	}
@@ -635,6 +644,19 @@ func (e *env) beginCheck(pid int) (issues []int, done string, err error) {
 		}
 	})
 	return issues, done, err
+}
+
+// pollerWait reads the saved interval and records it in pid's entry as the
+// wait that the poller starts.
+func (e *env) pollerWait(pid int) (time.Duration, error) {
+	var wait time.Duration
+	err := e.updateQueue(func(q *queueState) {
+		wait = q.interval(e.queueInterval)
+		if q.Poller != nil && q.Poller.PID == pid {
+			q.Poller.Interval = wait.String()
+		}
+	})
+	return wait, err
 }
 
 // checkQueue runs continue's next step for each queued issue whose
