@@ -99,6 +99,13 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 		// A worktree whose tab never opened would block the next start.
 		for _, s := range sessions[launched:created] {
 			if s.replace {
+				// The failed session that the tab would have replaced
+				// stays failed.
+				if err != nil {
+					if ferr := e.failRecord(s.dir, 0, err.Error()); ferr != nil {
+						err = errors.Join(err, ferr)
+					}
+				}
 				continue
 			}
 			if s.existing {
@@ -116,7 +123,14 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 	for _, s := range sessions {
 		switch {
 		case s.replace:
-			err = nil
+			// A failed record lets every command replace the session.
+			// Cleared, it counts as starting until the new wrapper claims
+			// it.
+			_, err = e.updateRecord(s.dir, func(r *sessionRecord) {
+				if e.samePath(r.Worktree, s.dir) && r.Error != "" {
+					r.Error, r.Started = "", e.now()
+				}
+			})
 		case s.existing:
 			err = e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
 				return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: e.now()}), nil

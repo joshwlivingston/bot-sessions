@@ -488,6 +488,26 @@ func TestRestartReplacesFailedSession(t *testing.T) {
 	if got, want := tabs(*argvs), []string{"--issue 14 --mode plan --replace plan 14"}; !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
 	}
+	code, _, stderr := runRestartCode(e, "14")
+	if want := "bot-sessions restart: #14's session in " + wt + " is still starting; run the command again after its tab opens\n"; code != 1 || stderr != want {
+		t.Errorf("second restart: exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+}
+
+func TestRestartKeepsFailedSessionWhenTabFailsToOpen(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeReview(t, e, nil, nil, nil)
+	e.newRunner(e).(*fakeRunner).fail = func([]string) error { return errors.New("no terminal") }
+	wt := branchWorktree(t, e, dir, 14, "feat/x")
+	addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: wt, Started: time.Now(), Error: "boom"})
+	if code, _, stderr := runRestartCode(e, "14"); code != 1 || !strings.Contains(stderr, "no terminal") {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and the open error", code, stderr)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || !strings.Contains(records[0].Error, "no terminal") {
+		t.Errorf("records = %+v, %v, want #14's record with the open error", records, err)
+	}
 }
 
 func TestRestartRefusesMissingWorktree(t *testing.T) {
