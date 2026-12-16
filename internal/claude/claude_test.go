@@ -73,23 +73,23 @@ func TestWithSettings(t *testing.T) {
 
 func TestMergeProjectSettings(t *testing.T) {
 	t.Parallel()
-	owned := func(command string) bool { return strings.HasSuffix(command, " guard") }
-	h := Hooks{Shell: "new guard"}
+	owned := func(command string) bool { return strings.HasSuffix(command, " approval") }
+	h := Hooks{Shell: "new approval"}
 	old := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
 		{"type": "command", "command": "lint"},
-		{"type": "command", "command": "old guard"}
+		{"type": "command", "command": "old approval"}
 	]}]}}`
 	got, changed, err := MergeProjectSettings([]byte(old), h, owned)
 	if err != nil || !changed {
 		t.Fatalf("MergeProjectSettings = changed %v, error %v, want a change", changed, err)
 	}
-	guard := `{"type": "command", "command": "new guard", "shell": "bash"}`
+	approval := `{"type": "command", "command": "new approval", "shell": "bash"}`
 	want := `{"hooks": {
 		"PreToolUse": [
 			{"matcher": "Bash", "hooks": [{"type": "command", "command": "lint"}]},
-			{"matcher": "Bash|PowerShell|Monitor", "hooks": [` + guard + `]}
+			{"matcher": "Bash|PowerShell|Monitor", "hooks": [` + approval + `]}
 		],
-		"PreSkillShellCommand": [{"matcher": "Bash|PowerShell", "hooks": [` + guard + `]}]
+		"PreSkillShellCommand": [{"matcher": "Bash|PowerShell", "hooks": [` + approval + `]}]
 	}}`
 	if !sameJSON(got, []byte(want)) {
 		t.Errorf("settings =\n%s\nwant\n%s", got, want)

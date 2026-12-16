@@ -47,7 +47,7 @@ func newDraftCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         `draft ("MESSAGE" | --file PATH)`,
 		Short:       "open a session that drafts an issue, or a set of linked issues, from a message and files them",
-		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions plan does. Guard lets only a session that bot-sessions draft opened file an issue.",
+		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions plan does. bot-sessions approval lets only a session that bot-sessions draft opened file an issue.",
 		Annotations: toolsAnnotation("git", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runDraft(file, args, stdout, stderr)
@@ -184,7 +184,7 @@ func newIssueCreateCmd(e *env) *cobra.Command {
 		Short:       "file an issue with its labels, blockers and parent",
 		Annotations: toolsAnnotation("gh"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Guard also runs Validate, so the prompt shows what the
+			// The approval hook also runs Validate, so the prompt shows what the
 			// command files.
 			if err := issueflags.Validate(&req, args); err != nil {
 				return err
@@ -205,7 +205,7 @@ func defaultRunGh(e *env, args ...string) ([]byte, error) {
 }
 
 // runIssue files an issue, then links each blocker and the parent. The gh
-// calls it makes never reach guard, so the maintainer approves the whole
+// calls it makes never reach the approval hook, so the maintainer approves the whole
 // issue in the prompt for this one command.
 func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	if !e.preflight("issue create", stderr) {

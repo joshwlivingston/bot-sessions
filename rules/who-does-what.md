@@ -2,7 +2,7 @@
 
 A session's `gh` and `git` writes run on the session's token, without a prompt from bot-sessions. The token decides which writes GitHub accepts. When GitHub refuses a write, hand the exact command to the maintainer. A `gh` or `git` write that these rules say needs approval runs after its draft is shown in chat.
 
-Guard asks before each bot-sessions command that acts for the maintainer, and that permission prompt is the approval for the command. Run each such command without asking for `approve` in chat. When `bot-sessions` is on the PATH, the prompt names the action and the repository. The prompt for `bot-sessions issue create` shows the title and body that the command sends. The prompt starts with a warning when the current turn's chat lacks that title or body, and guard denies the command when it can't read the title or body. A `bot-sessions issue create` prompt also lists the labels, each blocker and the parent. One approval covers one command.
+`bot-sessions approval` asks before each bot-sessions command that acts for the maintainer, and that permission prompt is the approval for the command. Run each such command without asking for `approve` in chat. When `bot-sessions` is on the PATH, the prompt names the action and the repository. The prompt for `bot-sessions issue create` shows the title and body that the command sends. The prompt starts with a warning when the current turn's chat lacks that title or body, and `bot-sessions approval` denies the command when it can't read the title or body. A `bot-sessions issue create` prompt also lists the labels, each blocker and the parent. One approval covers one command.
 
 Send each set of related writes as one command, joined with `&&`.
 
@@ -26,7 +26,7 @@ Every `gh issue` and `gh pr` command names the repository with `--repo {upstream
 The agent writes issues and pull requests. The maintainer pushes and merges.
 
 - The agent may run read-only commands, such as `gh issue view` and `gh api --method GET`, at any time. A `gh api` call with `-f` or `-F` and without a method is a POST.
-- With approval, the agent may run `gh issue edit`, `gh issue comment`, `gh issue close`, `gh pr create`, `gh pr edit` and `gh pr comment`. In a session that `bot-sessions draft` opened, it may also run `bot-sessions issue create`. Guard blocks `bot-sessions issue create` in every other session.
+- With approval, the agent may run `gh issue edit`, `gh issue comment`, `gh issue close`, `gh pr create`, `gh pr edit` and `gh pr comment`. In a session that `bot-sessions draft` opened, it may also run `bot-sessions issue create`. `bot-sessions approval` blocks `bot-sessions issue create` in every other session.
     - Keep the approved body in a file outside the repository.
     - Show a comment's exact text first. Show a revised comment's diff too.
     - Before closing an issue, name it and the reason.

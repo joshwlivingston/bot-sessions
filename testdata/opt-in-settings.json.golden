@@ -4,7 +4,7 @@
       {
         "hooks": [
           {
-            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions guard; fi",
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi",
             "shell": "bash",
             "type": "command"
           }
@@ -16,7 +16,7 @@
       {
         "hooks": [
           {
-            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions guard; fi",
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi",
             "shell": "bash",
             "type": "command"
           }

@@ -211,7 +211,7 @@ func TestRepoHooksFindsOptInHooks(t *testing.T) {
 		}
 		return "", errors.New("not found")
 	}
-	if guard, rules := e.repoHooks(dir, self); !guard || len(rules) != len(rulesCalls()) {
-		t.Errorf("repoHooks = %v, %v, want true and every rules call", guard, rules)
+	if approval, rules := e.repoHooks(dir, self); !approval || len(rules) != len(rulesCalls()) {
+		t.Errorf("repoHooks = %v, %v, want true and every rules call", approval, rules)
 	}
 }

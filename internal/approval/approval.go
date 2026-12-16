@@ -1,4 +1,4 @@
-package guard
+package approval
 
 import (
 	"context"
@@ -31,7 +31,7 @@ import (
 // goos is runtime.GOOS. Tests replace it to act as Windows.
 var goos = runtime.GOOS
 
-// denyCreate is guard's message when a session other than a draft session
+// denyCreate is the hook's message when a session other than a draft session
 // tries to file an issue.
 const denyCreate = `Only a session that bot-sessions draft opens can file an issue. Run bot-sessions draft "<the finding>", or bot-sessions draft --file <path>, and keep working.`
 
@@ -42,77 +42,77 @@ const denyCreate = `Only a session that bot-sessions draft opens can file an iss
 // permission prompt is the only approval. When the current turn's chat
 // lacks a title or body that bot-sessions issue create or submit sends, the
 // prompt starts with a warning, and a body counts only inside a fenced code
-// block. Guard denies such a command when it can't read the title or body,
+// block. The hook denies such a command when it can't read the title or body,
 // because the prompt can't show it. A skill's shell command can't ask, so
-// guard blocks it.
-// Any input guard can't read asks too, because a bot-sessions command must
+// the hook blocks it.
+// Any input the hook can't read asks too, because a bot-sessions command must
 // never pass unseen.
 //
 // Run reads the hook input from stdin and returns the exit code.
 func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	in, err := claude.ReadToolUse(stdin)
 	if err != nil {
-		return guardAsk(in, fmt.Sprintf("bot-sessions guard couldn't read the hook input (%v), so it asks for every command.", err), stdout, stderr)
+		return ask(in, fmt.Sprintf("bot-sessions approval couldn't read the hook input (%v), so it asks for every command.", err), stdout, stderr)
 	}
 	if !in.HasCommand {
-		return guardAsk(in, "bot-sessions guard found no command in the tool input, so it asks.\n\nTool input:\n"+in.ToolInput, stdout, stderr)
+		return ask(in, "bot-sessions approval found no command in the tool input, so it asks.\n\nTool input:\n"+in.ToolInput, stdout, stderr)
 	}
 	psExe := ""
 	if in.Tool == "PowerShell" {
 		psExe = toolPowerShell()
 	}
-	reason, drafts, creates := guardReason(in.Command, psExe, in.Cwd)
+	reason, drafts, creates := lineReason(in.Command, psExe, in.Cwd)
 	if st, ok := session.Lookup(os.Getenv(session.ModeEnv)); creates && !(ok && st.FilesIssues()) {
-		return guardDeny(in, denyCreate, stdout, stderr)
+		return deny(in, denyCreate, stdout, stderr)
 	}
 	if reason == "" {
 		return 0
 	}
 	if len(drafts) > 0 {
 		if in.TranscriptPath == "" {
-			return guardAsk(in, noChatWarning+"\n\n"+reason, stdout, stderr)
+			return ask(in, noChatWarning+"\n\n"+reason, stdout, stderr)
 		}
 		missing, unread, unknown, err := chatMissing(in.TranscriptPath, drafts, chatWait)
 		if err != nil {
-			return guardAsk(in, noChatWarning+"\n\n"+reason, stdout, stderr)
+			return ask(in, noChatWarning+"\n\n"+reason, stdout, stderr)
 		}
 		if unknown {
 			msg := denyUnknown
 			if unread {
 				msg += " " + denyUnread
 			}
-			return guardDeny(in, msg+"\n\n"+missing, stdout, stderr)
+			return deny(in, msg+"\n\n"+missing, stdout, stderr)
 		}
 		if missing != "" {
-			return guardAsk(in, unshownWarning+"\n\n"+missing+"\n\n"+reason, stdout, stderr)
+			return ask(in, unshownWarning+"\n\n"+missing+"\n\n"+reason, stdout, stderr)
 		}
 	}
-	return guardAsk(in, reason, stdout, stderr)
+	return ask(in, reason, stdout, stderr)
 }
 
-// noChatWarning starts the prompt when guard can't read the transcript.
-const noChatWarning = "Warning: guard can't read the session's chat, so it didn't check that the draft was shown"
+// noChatWarning starts the prompt when the hook can't read the transcript.
+const noChatWarning = "Warning: bot-sessions can't read the session's chat, so it didn't check that the draft was shown"
 
 // unshownWarning starts the prompt when the chat in the current turn lacks a
-// write's title or body that guard can read. The permission prompt can cut
+// write's title or body that the hook can read. The permission prompt can cut
 // off a long body, so the chat is where the maintainer usually reads it.
 const unshownWarning = "Warning: the chat in this turn lacks this write's exact title or body. Read the full text in this prompt before you approve."
 
-// denyUnknown is guard's message when a write's title or body is one that
-// guard can't read, so neither the chat nor the prompt can show it.
-const denyUnknown = "bot-sessions guard blocked this write, because it can't read the write's title or body, and the permission prompt must show the full text. A Missing entry with a which clause names text that guard can't read."
+// denyUnknown is the hook's message when a write's title or body is one that
+// the hook can't read, so neither the chat nor the prompt can show it.
+const denyUnknown = "bot-sessions approval blocked this write, because it can't read the write's title or body, and the permission prompt must show the full text. A Missing entry with a which clause names text that bot-sessions can't read."
 
-// denyUnread follows denyUnknown when guard can't read a title or body, so
+// denyUnread follows denyUnknown when the hook can't read a title or body, so
 // no chat can show it.
-const denyUnread = "bot-sessions guard can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
+const denyUnread = "bot-sessions approval can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
 
-// chatWait is how long guard waits for the transcript to show a draft.
+// chatWait is how long the hook waits for the transcript to show a draft.
 // Claude Code can write a text block that the chat showed to the transcript
 // seconds after the next tool's hook starts.
 var chatWait = 5 * time.Second
 
 // chatMissing reads the current turn's chat from the transcript at path and
-// describes each draft it lacks, as unshown does. While a draft that guard
+// describes each draft it lacks, as unshown does. While a draft that the hook
 // can read is missing, it reads the transcript again every 100 ms until wait
 // has passed.
 func chatMissing(path string, drafts []draft, wait time.Duration) (missing string, unread, unknown bool, err error) {
@@ -140,11 +140,11 @@ type draft struct {
 
 type draftText struct {
 	text string
-	// known is false when guard can't read the text, such as a variable,
+	// known is false when the hook can't read the text, such as a variable,
 	// unknown standard input or a missing file.
 	known bool
 	// source names where an unknown text comes from when the shell isn't the
-	// cause, such as a draft that guard can't find.
+	// cause, such as a draft that the hook can't find.
 	source string
 }
 
@@ -152,7 +152,7 @@ type draftText struct {
 // returns "" when they show them all. A title counts anywhere in a message. A
 // body counts only inside one fenced code block, because chat renders prose
 // as markdown, which hides link targets and HTML comments. unknown reports
-// whether guard couldn't read a title or body, and unread whether the shell,
+// whether the hook couldn't read a title or body, and unread whether the shell,
 // standard input or a missing file is the cause.
 func unshown(drafts []draft, chat []string) (missing string, unread, unknown bool) {
 	var blocks []string
@@ -170,7 +170,7 @@ func unshown(drafts []draft, chat []string) (missing string, unread, unknown boo
 			}
 			if !t.known {
 				unread = true
-				return label + ", which guard can't read"
+				return label + ", which bot-sessions can't read"
 			}
 		}
 		for _, t := range texts {
@@ -256,22 +256,22 @@ func openingFence(line string) string {
 	return line[:n]
 }
 
-// guardDeny writes a deny as the hook's output. A skill's shell command is
+// deny writes a deny as the hook's output. A skill's shell command is
 // blocked, and reason goes to stderr.
-func guardDeny(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
+func deny(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
 	if in.FromSkill() {
-		fmt.Fprintln(stderr, "bot-sessions guard blocked this command. "+reason)
+		fmt.Fprintln(stderr, "bot-sessions approval blocked this command. "+reason)
 		return claude.BlockStatus
 	}
 	claude.WriteDecision(stdout, "deny", reason)
 	return 0
 }
 
-// guardAsk writes an ask as the hook's output. A skill's shell command
+// ask writes an ask as the hook's output. A skill's shell command
 // is blocked instead.
-func guardAsk(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
+func ask(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
 	if in.FromSkill() {
-		fmt.Fprintln(stderr, "A skill's shell command can't ask for approval, so bot-sessions guard blocked it. Run the command in the Bash or PowerShell tool instead.\n\n"+reason)
+		fmt.Fprintln(stderr, "A skill's shell command can't ask for approval, so bot-sessions approval blocked it. Run the command in the Bash or PowerShell tool instead.\n\n"+reason)
 		return claude.BlockStatus
 	}
 	claude.WriteDecision(stdout, "ask", reason)
@@ -312,7 +312,7 @@ var psArgumentPassing = func() (string, error) {
 // and pwsh before 7.3 lack $PSNativeCommandArgumentPassing and split it. In
 // pwsh 7.3 and later, Standard and Windows pass the argument whole, and
 // Legacy splits it. Windows mode still splits it for a .cmd or .bat program,
-// which guard leaves unchecked, because bot-sessions installs as an .exe
+// which the hook leaves unchecked, because bot-sessions installs as an .exe
 // file.
 func splitsQuotes(psExe string) bool {
 	switch psExe {
@@ -330,32 +330,32 @@ func splitsQuotes(psExe string) bool {
 	return true
 }
 
-// guardReason describes each bot-sessions command in command that asks, or
+// lineReason describes each bot-sessions command in command that asks, or
 // returns "" when command runs none. psExe is the PowerShell program that runs command, or
 // "" for a POSIX shell. drafts holds the text that each write sends, and
 // creates reports whether command files an issue.
-func guardReason(command, psExe, cwd string) (reason string, drafts []draft, creates bool) {
-	parts, drafts, creates := guardLine(command, psExe, cwd, 0)
+func lineReason(command, psExe, cwd string) (reason string, drafts []draft, creates bool) {
+	parts, drafts, creates := walkLine(command, psExe, cwd, 0)
 	return strings.Join(parts, "\n\n"), drafts, creates
 }
 
-// maxNesting limits how deep guard follows scripts inside scripts, such as
+// maxNesting limits how deep the hook follows scripts inside scripts, such as
 // bash -c "eval '...'".
 const maxNesting = 4
 
-// guardLine describes each bot-sessions command in command that asks, one
+// walkLine describes each bot-sessions command in command that asks, one
 // prompt text per command. creates reports whether a bot-sessions issue
 // create in command, or in a script it runs, files an issue.
-func guardLine(command, psExe, cwd string, depth int) (parts []string, drafts []draft, creates bool) {
+func walkLine(command, psExe, cwd string, depth int) (parts []string, drafts []draft, creates bool) {
 	powershell := psExe != ""
 	line, err := splitCommands(command, powershell)
 	if err != nil {
 		if mayAsk(command) {
-			return []string{fmt.Sprintf("bot-sessions guard couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)}, nil, mayCreate(command)
+			return []string{fmt.Sprintf("bot-sessions approval couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)}, nil, mayCreate(command)
 		}
 		return nil, nil, mayCreate(command)
 	}
-	g := &lineGuard{ps: powershell, psExe: psExe, command: command, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
+	g := &lineWalk{ps: powershell, psExe: psExe, command: command, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
 	for _, c := range line.cmds {
 		c.splitsQuotes = g.splitsQuotes
 		if g.changeDir(c) {
@@ -404,11 +404,11 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, drafts []
 		}
 		switch {
 		case err != nil:
-			parts = append(parts, fmt.Sprintf("bot-sessions guard can't read the script that this command runs (%v):\n\n%s", err, c.text))
+			parts = append(parts, fmt.Sprintf("bot-sessions approval can't read the script that this command runs (%v):\n\n%s", err, c.text))
 		case ok && depth >= maxNesting:
-			parts = append(parts, "bot-sessions guard stops reading scripts nested this deep:\n\n"+c.text)
+			parts = append(parts, "bot-sessions approval stops reading scripts nested this deep:\n\n"+c.text)
 		case ok:
-			inParts, inDrafts, inCreates := guardLine(script, inner, dir, depth+1)
+			inParts, inDrafts, inCreates := walkLine(script, inner, dir, depth+1)
 			parts = append(parts, inParts...)
 			drafts = append(drafts, inDrafts...)
 			creates = creates || inCreates
@@ -418,7 +418,7 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, drafts []
 	for _, text := range line.unparsed {
 		creates = creates || mayCreate(text)
 		if mayAsk(text) {
-			parts = append(parts, "bot-sessions guard doesn't read the commands that the shell expands in this text, and it may write to GitHub:\n\n"+text)
+			parts = append(parts, "bot-sessions approval doesn't read the commands that the shell expands in this text, and it may write to GitHub:\n\n"+text)
 		}
 	}
 	return parts, drafts, creates
@@ -436,8 +436,8 @@ func setsGhRepo(words []string) bool {
 	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(strings.ToUpper(w), "GH_REPO") })
 }
 
-// lineGuard holds what guard learns while it walks one command line.
-type lineGuard struct {
+// lineWalk holds what the hook learns while it walks one command line.
+type lineWalk struct {
 	ps bool
 	// psExe is the PowerShell program that runs the line, or "" for a POSIX
 	// shell.
@@ -457,14 +457,14 @@ type lineGuard struct {
 	// its text.
 	written map[string]writtenFile
 	// changed holds each path that an earlier command in the line changes
-	// without a text that guard can read, such as a copy's target. A path
+	// without a text that the hook can read, such as a copy's target. A path
 	// covers the files under it, because a target may be a folder.
 	changed []string
 }
 
 type writtenFile struct {
 	text string
-	// known is false when guard can't tell the text.
+	// known is false when the hook can't tell the text.
 	known bool
 }
 
@@ -472,7 +472,7 @@ type writtenFile struct {
 // a ". It asks PowerShell at most once per line. A line that names
 // $PSNativeCommandArgumentPassing may set it to Legacy before bot-sessions runs, so it
 // splits.
-func (g *lineGuard) splitsQuotes() bool {
+func (g *lineWalk) splitsQuotes() bool {
 	if g.splits == nil {
 		s := g.psExe != "" && strings.Contains(strings.ToLower(g.command), "psnativecommandargumentpassing") || splitsQuotes(g.psExe)
 		g.splits = &s
@@ -483,7 +483,7 @@ func (g *lineGuard) splitsQuotes() bool {
 // scopeOf is the scope whose directory c changes and uses. PowerShell
 // keeps one location for the whole line, so a block's Set-Location lasts
 // after the block.
-func (g *lineGuard) scopeOf(c shellCommand) int {
+func (g *lineWalk) scopeOf(c shellCommand) int {
 	if g.ps {
 		return 0
 	}
@@ -493,7 +493,7 @@ func (g *lineGuard) scopeOf(c shellCommand) int {
 // shellInput finds the script that bash or sh reads without -c: its
 // standard input, or a script file written earlier in the line. A script
 // file from elsewhere stays unread.
-func (g *lineGuard) shellInput(c shellCommand, dir string) (string, bool, error) {
+func (g *lineWalk) shellInput(c shellCommand, dir string) (string, bool, error) {
 	for i, w := range c.words {
 		if !isShell(w) {
 			continue
@@ -507,7 +507,7 @@ func (g *lineGuard) shellInput(c shellCommand, dir string) (string, bool, error)
 		case c.hasStdin:
 			return c.stdin, true, nil
 		case c.piped:
-			return "", false, errors.New("the shell reads its script from a pipe that guard can't follow")
+			return "", false, errors.New("the shell reads its script from a pipe that bot-sessions can't follow")
 		}
 		return "", false, nil
 	}
@@ -541,14 +541,14 @@ func shellOperands(args []string) (script string, readsStdin bool) {
 
 // writtenScript is the text of a script file that an earlier command in
 // the line writes. Other script files stay unread.
-func (g *lineGuard) writtenScript(dir, file string) (string, bool, error) {
+func (g *lineWalk) writtenScript(dir, file string) (string, bool, error) {
 	path, ok := resolvePath(dir, file, !g.ps)
 	f, found := g.writtenAt(path)
 	switch {
 	case !ok || !found:
 		return "", false, nil
 	case !f.known:
-		return "", false, fmt.Errorf("an earlier command in the line writes %s, and guard can't tell what it writes", path)
+		return "", false, fmt.Errorf("an earlier command in the line writes %s, and bot-sessions can't tell what it writes", path)
 	}
 	return f.text, true, nil
 }
@@ -564,7 +564,7 @@ func isShell(w string) bool {
 
 // dir is where a command in scope runs: the innermost directory set in the
 // scope or a scope around it, or the hook's cwd.
-func (g *lineGuard) dir(scope int) string {
+func (g *lineWalk) dir(scope int) string {
 	for s := scope; s >= 0; s = g.line.parents[s] {
 		if st := g.dirs[s]; len(st) > 0 {
 			return st[len(st)-1]
@@ -576,7 +576,7 @@ func (g *lineGuard) dir(scope int) string {
 // changeDir follows cd, Set-Location, pushd and popd, so a relative
 // --body-file resolves where the command runs. It ignores conditions, so in
 // a || b only the order counts.
-func (g *lineGuard) changeDir(c shellCommand) bool {
+func (g *lineWalk) changeDir(c shellCommand) bool {
 	if len(c.words) == 0 {
 		return false
 	}
@@ -618,7 +618,7 @@ func (g *lineGuard) changeDir(c shellCommand) bool {
 // PowerShell's Set-Content, Out-File, Add-Content and Tee-Object. It marks
 // the files that cp, mv, install, ln, Copy-Item, Move-Item, sed -i and git
 // checkout, restore and switch change.
-func (g *lineGuard) recordWrites(c shellCommand, dir string) {
+func (g *lineWalk) recordWrites(c shellCommand, dir string) {
 	if len(c.words) == 0 {
 		return
 	}
@@ -813,7 +813,7 @@ func sedInPlace(args []string) []string {
 
 // psCopy marks the files that PowerShell's Copy-Item or Move-Item, or one
 // of their aliases, changes. A move's source disappears, so it changes too.
-func (g *lineGuard) psCopy(name string, args []string, dir string) {
+func (g *lineWalk) psCopy(name string, args []string, dir string) {
 	named, pos := psParams(args, "-recurse", "-force", "-container", "-passthru", "-whatif", "-confirm")
 	var source, dest string
 	if len(pos) > 0 {
@@ -842,9 +842,9 @@ func (g *lineGuard) psCopy(name string, args []string, dir string) {
 }
 
 // markChanged notes that an earlier command in the line changes path, or
-// the files under it, with a text that guard can't read. A later write to
+// the files under it, with a text that the hook can't read. A later write to
 // one of those files sets its text again.
-func (g *lineGuard) markChanged(dir, path string) {
+func (g *lineWalk) markChanged(dir, path string) {
 	p, ok := resolvePath(dir, path, !g.ps)
 	if !ok {
 		return
@@ -860,7 +860,7 @@ func (g *lineGuard) markChanged(dir, path string) {
 // writtenAt is the file at path as an earlier command in the line leaves
 // it. A file under a changed path has an unknown text. found is false when
 // the line leaves the file as it is on disk.
-func (g *lineGuard) writtenAt(path string) (w writtenFile, found bool) {
+func (g *lineWalk) writtenAt(path string) (w writtenFile, found bool) {
 	if w, ok := g.written[path]; ok {
 		return w, true
 	}
@@ -878,16 +878,16 @@ func covers(root, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func (g *lineGuard) record(dir, path string, w writtenFile) {
+func (g *lineWalk) record(dir, path string, w writtenFile) {
 	if p, ok := resolvePath(dir, path, !g.ps); ok {
 		g.written[p] = w
 	}
 }
 
 // appendTo adds w to a file whose text an earlier command in the line
-// wrote. Guard reads files on disk only when the line leaves them as they
+// wrote. The hook reads files on disk only when the line leaves them as they
 // are, so an append to any other file leaves its text unknown.
-func (g *lineGuard) appendTo(dir, path string, w writtenFile) {
+func (g *lineWalk) appendTo(dir, path string, w writtenFile) {
 	p, ok := resolvePath(dir, path, !g.ps)
 	if !ok {
 		return
@@ -899,7 +899,7 @@ func (g *lineGuard) appendTo(dir, path string, w writtenFile) {
 // stdinText is c's standard input as a file's text. Only a quoted
 // here-document is sure to be literal. Other input may hold variables that
 // the parser left unexpanded.
-func (g *lineGuard) stdinText(c shellCommand) writtenFile {
+func (g *lineWalk) stdinText(c shellCommand) writtenFile {
 	switch {
 	case c.stdinLiteral:
 		return writtenFile{c.stdin, true}
@@ -911,7 +911,7 @@ func (g *lineGuard) stdinText(c shellCommand) writtenFile {
 
 // literal is text that came from command words. The parser leaves variables
 // and substitutions unexpanded, so text with $ is unknown.
-func (g *lineGuard) literal(text string) writtenFile {
+func (g *lineWalk) literal(text string) writtenFile {
 	return writtenFile{text, !strings.Contains(text, "$") && (g.ps || !strings.Contains(text, "`"))}
 }
 
@@ -1067,12 +1067,12 @@ var (
 // so text that only mentions issue creation stays unmatched.
 var createCall = regexp.MustCompile(`\bbot-sessions(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+issue\s+create\b`)
 
-// mayCreate guesses whether text that guard can't parse files an issue.
+// mayCreate guesses whether text that the hook can't parse files an issue.
 func mayCreate(text string) bool {
 	return createCall.MatchString(text)
 }
 
-// mayAsk guesses whether text that guard can't parse files an issue, skips a
+// mayAsk guesses whether text that the hook can't parse files an issue, skips a
 // failed review, or runs one of sessionCommands.
 func mayAsk(text string) bool {
 	return botIssue.MatchString(text) || botSkip.MatchString(text) || botSession.MatchString(text)
@@ -1127,7 +1127,7 @@ func mayTakeValue(word string, boolFlags []string) bool {
 // without a network call. The repository comes from, in order: repo from
 // --repo or a GH_REPO assignment, the GH_REPO environment variable, and the
 // remotes in dir. ghRepoSet means an earlier command in the line sets
-// GH_REPO, which guard can't follow.
+// GH_REPO, which the hook can't follow.
 func issueRepo(repo string, ghRepoSet bool, dir string) string {
 	switch {
 	case repo != "":
@@ -1221,7 +1221,7 @@ func positionals(args []string, boolFlags ...string) []string {
 // effect says what the command may do instead.
 func argWarnings(p *promptLines, c shellCommand, first int, effect string) {
 	if c.expandsFrom(first) {
-		p.add("Warning", "the shell expands some of the arguments, and guard shows them unexpanded, so the command may "+effect)
+		p.add("Warning", "the shell expands some of the arguments, and bot-sessions shows them unexpanded, so the command may "+effect)
 	}
 	if c.splitsFrom(first) {
 		p.add("Warning", "PowerShell splits an argument that holds a double quote, so the command may "+effect)
@@ -1324,7 +1324,7 @@ func botSessionsIssueArgs(c shellCommand, dir string, posix bool) (botIssueCall,
 // labels, body, blockers and parent that it files, and its draft. It returns
 // "" for --help, which files nothing. The draft is nil when the arguments
 // don't parse.
-func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) (string, *draft) {
+func (g *lineWalk) issuePrompt(c shellCommand, call botIssueCall) (string, *draft) {
 	p := &promptLines{}
 	p.add("Action", "bot-sessions issue create")
 	args := c.words[call.first:]
@@ -1333,7 +1333,7 @@ func (g *lineGuard) issuePrompt(c shellCommand, call botIssueCall) (string, *dra
 	expanded := c.changesFrom(call.start)
 	argWarnings(p, c, call.start, "file something other than this prompt shows")
 	if call.unresolved != "" {
-		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the repository and body may differ from this prompt", call.unresolved))
+		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository and body may differ from this prompt", call.unresolved))
 	}
 	req, err := issueflags.Parse(args)
 	switch {
@@ -1425,7 +1425,7 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 	p.add("Action", "bot-sessions review-gate --skip")
 	argWarnings(p, c, call.start, "skip a job other than this prompt shows")
 	if call.unresolved != "" {
-		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the job may differ from this prompt", call.unresolved))
+		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the job may differ from this prompt", call.unresolved))
 	}
 	switch {
 	case err != nil && expanded:
@@ -1441,7 +1441,7 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 	p.add("Job", fmt.Sprint(*skip))
 	job, err := findJob(call.dir, *skip)
 	if err != nil {
-		p.add("Problem", fmt.Sprintf("guard can't look the job up (%v)", err))
+		p.add("Problem", fmt.Sprintf("bot-sessions can't look the job up (%v)", err))
 		return p.String()
 	}
 	p.add("Ref", job.GitRef)
@@ -1451,7 +1451,7 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 
 // sessionCommands are the bot-sessions commands that push a branch, open,
 // edit or merge a pull request, approve a plan, or open or close a session.
-// A session that runs one acts for the maintainer, so guard asks first.
+// A session that runs one acts for the maintainer, so the hook asks first.
 var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "submit"}
 
 // addHandOff says when a session that runs bot-sessions sub hands its tab
@@ -1474,7 +1474,7 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 	expanded := c.changesFrom(call.start)
 	argWarnings(p, c, call.start, "act on something other than this prompt shows")
 	if call.unresolved != "" {
-		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
+		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
 	}
 	// Cobra parses the help flag with pflag too.
 	flags := pflag.NewFlagSet(sub, pflag.ContinueOnError)
@@ -1489,11 +1489,11 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 	return p.String()
 }
 
-// draftFile is the text of the draft at path, or else problem says why guard
+// draftFile is the text of the draft at path, or else problem says why the hook
 // can't read it. A draft that an earlier command in the line writes has the
 // text that command writes. A written file with the draft's name, under
 // another form of its path, leaves the text unknown.
-func (g *lineGuard) draftFile(path string) (text, problem string) {
+func (g *lineWalk) draftFile(path string) (text, problem string) {
 	if w, ok := g.writtenAt(path); ok {
 		if w.known {
 			return w.text, ""
@@ -1551,9 +1551,9 @@ func addArguments(p *promptLines, args []string) {
 // submitPrompt describes bot-sessions submit: the repository, and for each
 // issue the branch, the remote it is pushed to, and the pull request title
 // and body from the issue's draft. drafts holds each title and body for the
-// chat check. A draft that guard can't find is unknown, so guard denies the
+// chat check. A draft that the hook can't find is unknown, so the hook denies the
 // call. It returns "" for --help, which submits nothing.
-func (g *lineGuard) submitPrompt(c shellCommand, call botSessionsCall) (string, []draft) {
+func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, []draft) {
 	args := c.words[call.first:]
 	expanded := c.changesFrom(call.start)
 	// Cobra parses the command's flags with pflag too.
@@ -1572,7 +1572,7 @@ func (g *lineGuard) submitPrompt(c shellCommand, call botSessionsCall) (string, 
 	p.add("Action", "bot-sessions submit")
 	argWarnings(p, c, call.start, "submit something other than this prompt shows")
 	if call.unresolved != "" {
-		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
+		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
 	}
 	repo := upstreamRepo(dir)
 	p.add("Repository", repo)
@@ -1589,8 +1589,8 @@ func (g *lineGuard) submitPrompt(c shellCommand, call botSessionsCall) (string, 
 	}
 	paths, err := (git.Git{}).WorktreePaths(dir)
 	if err != nil {
-		p.add("Problem", fmt.Sprintf("guard can't find the main worktree (%v)", err))
-		return unknown("comes from a main worktree that guard can't find")
+		p.add("Problem", fmt.Sprintf("bot-sessions can't find the main worktree (%v)", err))
+		return unknown("comes from a main worktree that bot-sessions can't find")
 	}
 	root := filepath.FromSlash(paths[0])
 	// bot-sessions opens issue n's worktree in this folder. Git in a folder
@@ -1618,7 +1618,7 @@ func (g *lineGuard) submitPrompt(c shellCommand, call botSessionsCall) (string, 
 	for _, a := range flags.Args() {
 		n, err := strconv.Atoi(a)
 		if !isDigits(a) || err != nil {
-			return unknown("comes from a range, whose issues guard can't list without GitHub")
+			return unknown("comes from a range, whose issues bot-sessions can't list without GitHub")
 		}
 		numbers = append(numbers, n)
 	}
@@ -1646,8 +1646,8 @@ func (g *lineGuard) submitPrompt(c shellCommand, call botSessionsCall) (string, 
 		if problem != "" {
 			p.add("Draft", "("+problem+")")
 			// A number without a draft can name a pull request, whose issues'
-			// drafts guard can't find.
-			drafts = append(drafts, draft{action: "bot-sessions submit", repo: repo, titles: []draftText{{source: "comes from " + path + ", which guard can't read: " + problem}}})
+			// drafts the hook can't find.
+			drafts = append(drafts, draft{action: "bot-sessions submit", repo: repo, titles: []draftText{{source: "comes from " + path + ", which bot-sessions can't read: " + problem}}})
 			continue
 		}
 		title, body, err := prdraft.Parse([]byte(text))
@@ -1663,7 +1663,7 @@ func (g *lineGuard) submitPrompt(c shellCommand, call botSessionsCall) (string, 
 }
 
 // issueRef shows an issue number as #N, and a range FIRST:LAST by its ends.
-// guard can't tell which numbers inside a range name issues without asking
+// The hook can't tell which numbers inside a range name issues without asking
 // GitHub. A malformed range shows as written, because the command rejects it.
 func issueRef(arg string) string {
 	if isDigits(arg) {
@@ -1697,7 +1697,7 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	p.add("Action", "bot-sessions restart")
 	argWarnings(p, c, call.start, "restart something other than this prompt shows")
 	if call.unresolved != "" {
-		p.add("Warning", fmt.Sprintf("guard can't find the folder -C %s, because cygpath couldn't convert the path", call.unresolved))
+		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path", call.unresolved))
 	}
 	p.add("Folder", call.dir)
 	if err != nil {
@@ -1729,8 +1729,8 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 }
 
 // fileBody is the text that bot-sessions issue create reads from file, or a line that says why the
-// prompt can't show it. known reports whether guard read the text.
-func (g *lineGuard) fileBody(c shellCommand, file, dir string) (text string, known bool) {
+// prompt can't show it. known reports whether the hook read the text.
+func (g *lineWalk) fileBody(c shellCommand, file, dir string) (text string, known bool) {
 	if file == "-" {
 		if c.hasStdin {
 			return c.stdin, true
@@ -1739,7 +1739,7 @@ func (g *lineGuard) fileBody(c shellCommand, file, dir string) (text string, kno
 	}
 	path, ok := resolvePath(dir, file, !g.ps)
 	if !ok {
-		return fmt.Sprintf("(guard can't find %s, because cygpath couldn't convert the path)", file), false
+		return fmt.Sprintf("(bot-sessions can't find %s, because cygpath couldn't convert the path)", file), false
 	}
 	if w, ok := g.writtenAt(path); ok {
 		if w.known {
@@ -1783,7 +1783,7 @@ func gitArgs(words []string, dir string, posix bool) (gitDir, sub string, args [
 }
 
 // gitPaths returns the paths, relative to git's folder, that git checkout,
-// restore or switch may change. whole is set when guard can't tell which
+// restore or switch may change. whole is set when the hook can't tell which
 // files change, such as when git checkout may name a branch or a path.
 func gitPaths(sub string, args []string) (paths []string, whole bool) {
 	switch sub {
@@ -1815,16 +1815,16 @@ func gitPaths(sub string, args []string) (paths []string, whole bool) {
 }
 
 // gitChanges marks the files that git checkout, restore or switch changes.
-// A change that guard can't narrow covers the worktree. --show-cdup names
+// A change that the hook can't narrow covers the worktree. --show-cdup names
 // the worktree relative to git's folder, so the mark keeps the form of the
 // line's paths, where --show-toplevel may give a long or resolved form.
-func (g *lineGuard) gitChanges(c shellCommand, dir string) {
+func (g *lineWalk) gitChanges(c shellCommand, dir string) {
 	gitDir, sub, args, ok := gitArgs(c.words, dir, !g.ps)
 	if !ok || (sub != "checkout" && sub != "restore" && sub != "switch") {
 		return
 	}
 	paths, whole := gitPaths(sub, args)
-	// Git expands globs and pathspec magic, such as :/, which guard can't
+	// Git expands globs and pathspec magic, such as :/, which the hook can't
 	// resolve to files.
 	whole = whole || slices.ContainsFunc(paths, func(p string) bool {
 		return strings.ContainsAny(p, "*?[") || strings.HasPrefix(p, ":")

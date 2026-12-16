@@ -1,8 +1,0 @@
-Action: bot-sessions issue create
-Warning: the shell expands some of the arguments, and guard shows them unexpanded, so the command may file something other than this prompt shows
-Repository: $R
-Title: T
-Body (from body.md):
-Line one.
-
-- item

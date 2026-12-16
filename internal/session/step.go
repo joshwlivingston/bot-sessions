@@ -9,7 +9,7 @@ import (
 )
 
 // ModeEnv names the environment variable that holds the session's mode.
-// The session wrapper sets it on Claude Code, and guard reads it. Hooks
+// The session wrapper sets it on Claude Code, and the approval hook reads it. Hooks
 // inherit Claude Code's environment, which the agent's shell can't change.
 const ModeEnv = "BOT_SESSIONS_MODE"
 

@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-func runGuardCommand(t *testing.T, e *env, command string) (int, string) {
+func runApprovalCommand(t *testing.T, e *env, command string) (int, string) {
 	t.Helper()
-	return runGuardCommandWith(t, e, command, "")
+	return runApprovalCommandWith(t, e, command, "")
 }
 
-// runGuardCommandWith runs bot-sessions guard with the transcript whose
+// runApprovalCommandWith runs bot-sessions approval with the transcript whose
 // current turn shows chat.
-func runGuardCommandWith(t *testing.T, e *env, command, chat string) (int, string) {
+func runApprovalCommandWith(t *testing.T, e *env, command, chat string) (int, string) {
 	t.Helper()
 	transcript := filepath.Join(t.TempDir(), "session.jsonl")
 	text, _ := json.Marshal(chat)
@@ -34,13 +34,13 @@ func runGuardCommandWith(t *testing.T, e *env, command, chat string) (int, strin
 	})
 	e.stdin = bytes.NewReader(input)
 	var stdout, stderr bytes.Buffer
-	code := e.run([]string{"guard"}, &stdout, &stderr)
+	code := e.run([]string{"approval"}, &stdout, &stderr)
 	return code, stdout.String()
 }
 
-// guardDecision returns the permission decision and its reason from guard's
+// hookDecision returns the permission decision and its reason from the approval hook's
 // stdout.
-func guardDecision(t *testing.T, stdout string) (decision, reason string) {
+func hookDecision(t *testing.T, stdout string) (decision, reason string) {
 	t.Helper()
 	var out struct {
 		HookSpecificOutput struct {
@@ -54,20 +54,20 @@ func guardDecision(t *testing.T, stdout string) (decision, reason string) {
 	return out.HookSpecificOutput.PermissionDecision, out.HookSpecificOutput.PermissionDecisionReason
 }
 
-func TestGuardCommand(t *testing.T) {
+func TestApprovalCommand(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	code, out := runGuardCommand(t, e, "bot-sessions merge 3")
+	code, out := runApprovalCommand(t, e, "bot-sessions merge 3")
 	if code != 0 || !strings.Contains(out, `"permissionDecision":"ask"`) || !strings.Contains(out, `"hookEventName":"PreToolUse"`) {
 		t.Errorf("merge: code %d, stdout %q, want a PreToolUse ask", code, out)
 	}
-	// Tests run outside a draft session, where guard denies filing an issue.
-	code, out = runGuardCommand(t, e, "bot-sessions issue create --repo o/r --title T --body-file b.md")
-	if decision, reason := guardDecision(t, out); code != 0 || decision != "deny" || !strings.Contains(reason, "bot-sessions draft") {
+	// Tests run outside a draft session, where the approval hook denies filing an issue.
+	code, out = runApprovalCommand(t, e, "bot-sessions issue create --repo o/r --title T --body-file b.md")
+	if decision, reason := hookDecision(t, out); code != 0 || decision != "deny" || !strings.Contains(reason, "bot-sessions draft") {
 		t.Errorf("issue create: code %d, stdout %q, want a deny that names bot-sessions draft", code, out)
 	}
 	for _, command := range []string{"gh issue list", "gh issue close 1 --repo o/r", "git push origin feat/x"} {
-		code, out = runGuardCommand(t, e, command)
+		code, out = runApprovalCommand(t, e, command)
 		if code != 0 || out != "" {
 			t.Errorf("%s: code %d, stdout %q, want exit 0 and nothing", command, code, out)
 		}

@@ -62,6 +62,7 @@ func TestDoctorOptIn(t *testing.T) {
 		{"outdated", outdated, "warn opt-in: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions opt-in\n"},
 		{"without added topics", oldRepoSettings(true, builtInRulesCalls()...), "warn opt-in: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions opt-in\n"},
 		{"broken", `{"hooks": [`, "warn opt-in: .claude/settings.json: unexpected EOF; fix the file in <repo>\n"},
+		{"retired guard", strings.ReplaceAll(string(claude.ProjectSettings(optInHooks())), "bot-sessions approval", "bot-sessions guard"), "warn opt-in: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions opt-in\n"},
 		{"current", string(claude.ProjectSettings(optInHooks())), "ok   opt-in: .claude/settings.json in <repo> is current\n"},
 	}
 	for _, tt := range tests {

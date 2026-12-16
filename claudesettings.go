@@ -9,10 +9,11 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
 
-// repoGuardCommand runs guard when bot-sessions is on the PATH. Without it,
+// repoApprovalCommand runs bot-sessions approval when bot-sessions is on
+// the PATH. Without it,
 // the hook does nothing, so people who lack bot-sessions can still work in
 // an opted-in repository.
-const repoGuardCommand = "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions guard; fi"
+const repoApprovalCommand = "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi"
 
 // repoRulesCommand runs call, one of rulesCalls, when bot-sessions is on
 // the PATH.
@@ -35,37 +36,37 @@ func rulesCalls() []string {
 }
 
 // optInHooks returns the hooks that bot-sessions opt-in writes into the
-// repository's settings: guard on every shell command and one SessionStart
+// repository's settings: the approval hook on every shell command and one SessionStart
 // hook per rules call.
 func optInHooks() claude.Hooks {
-	h := claude.Hooks{Shell: repoGuardCommand}
+	h := claude.Hooks{Shell: repoApprovalCommand}
 	for _, call := range rulesCalls() {
 		h.Start = append(h.Start, repoRulesCommand(call))
 	}
 	return h
 }
 
-// repoHooks reports whether dir's .claude/settings.json runs guard on every
+// repoHooks reports whether dir's .claude/settings.json runs the approval hook on every
 // shell command, and which of rulesCalls it runs. The repository's hooks
-// run only the bot-sessions on the PATH. guard is false when that is a
-// different build, because a second guard run costs little. rules holds a
+// run only the bot-sessions on the PATH. approval is false when that is a
+// different build, because a second approval run costs little. rules holds a
 // call with any build, because rules printed twice fill the context twice.
 // Git Bash puts its own folders first, so a different build there can still
 // run in place of self.
-func (e *env) repoHooks(dir, self string) (guard bool, rules map[string]bool) {
+func (e *env) repoHooks(dir, self string) (approval bool, rules map[string]bool) {
 	rules = map[string]bool{}
 	onPath, err := e.lookPath("bot-sessions")
 	if err != nil {
 		return false, rules
 	}
 	shell, start := claude.ReadProjectHooks(dir, managedCalls)
-	guard = e.samePrograms(onPath, self) && shell["guard"]
+	approval = e.samePrograms(onPath, self) && shell["approval"]
 	for _, call := range rulesCalls() {
 		if start[call] {
 			rules[call] = true
 		}
 	}
-	return guard, rules
+	return approval, rules
 }
 
 // samePrograms reports whether onPath and self name the same file.
@@ -78,13 +79,14 @@ func (e *env) samePrograms(onPath, self string) bool {
 	return errA == nil && errB == nil && os.SameFile(a, b)
 }
 
-// managedCall matches bot-sessions guard, bot-sessions rules TOPIC and
-// bot-sessions rules added N, with bot-sessions named by any path and quoted
-// or bare.
-var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(guard\b|rules\b(\s+added\s+\d+\b|\s+[\w-]+)?)`)
+// managedCall matches bot-sessions approval, the retired bot-sessions guard,
+// bot-sessions rules TOPIC and bot-sessions rules added N, with bot-sessions
+// named by any path and quoted or bare. Matching guard lets opt-in replace
+// an old handler and doctor report it.
+var managedCall = regexp.MustCompile(`bot-sessions(\.exe)?["']?\s+(approval\b|guard\b|rules\b(\s+added\s+\d+\b|\s+[\w-]+)?)`)
 
 // managedCalls lists the bot-sessions calls that command makes, such as
-// "guard" and "rules tests".
+// "approval" and "rules tests".
 func managedCalls(command string) []string {
 	var calls []string
 	for _, call := range managedCall.FindAllStringSubmatch(command, -1) {
@@ -94,7 +96,8 @@ func managedCalls(command string) []string {
 }
 
 // isManagedHandler reports whether a hook handler's command runs
-// bot-sessions guard or bot-sessions rules, in any version of the command.
+// bot-sessions approval, bot-sessions guard or bot-sessions rules, in any
+// version of the command.
 func isManagedHandler(command string) bool {
 	return managedCall.MatchString(command)
 }
