@@ -33,6 +33,7 @@ var adapterAllowlist = map[string]string{
 	"session.go:sessionCommand":          "sends claude.Program to e.claude.Cmd first",
 	"interrupt_windows.go:sendInterrupt": "runs bot-sessions itself",
 	"session.go:runNext":                 "runs bot-sessions itself",
+	"testrun.go:defaultStartDraft":       "runs bot-sessions itself",
 }
 
 // TestAdapters fails when code outside an adapter starts git, gh, claude,
