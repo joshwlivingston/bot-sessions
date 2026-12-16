@@ -211,6 +211,11 @@ type env struct {
 	after func(d time.Duration) <-chan time.Time
 	// startDraft runs bot-sessions draft in dir with message.
 	startDraft func(e *env, dir, message string, stdout, stderr io.Writer) error
+	// startPoller starts the queue's poller in root as a background
+	// process, and returns its process id and a time after it started.
+	startPoller func(e *env, root string) (pid int, started time.Time, err error)
+	// queueInterval is how long the poller waits between checks.
+	queueInterval time.Duration
 	// version is the version that the build set, or "dev".
 	version string
 }
@@ -285,6 +290,8 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		testContext:        signalContext,
 		after:              time.After,
 		startDraft:         defaultStartDraft,
+		startPoller:        defaultStartPoller,
+		queueInterval:      queueInterval,
 		version:            version,
 	}
 }

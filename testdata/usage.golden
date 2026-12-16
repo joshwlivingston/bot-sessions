@@ -17,7 +17,7 @@ Available Commands:
   opt-in        write the hooks that load the rules and the guard into every Claude session in this repository
   plan          open a plan session for each issue, or for the issues a pull request closes
   prune         close each closed issue's sessions and remove their worktrees
-  queue         keep a list of blocked issues
+  queue         keep a list of blocked issues, and run each one's next step when its blockers close
   restart       open a new session in each issue's worktree and mode, and close the old one
   review        open a review session that checks each issue's branch against the issue
   rules         print one topic of the shared rules, filled in for the current repository

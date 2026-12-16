@@ -8,11 +8,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 )
 
@@ -31,35 +34,65 @@ func newQueueCmd(e *env) *cobra.Command {
 	flags.BoolVarP(&opts.all, "all", "a", false, "queue every open issue without a recorded session that continue --all skips as blocked; with --remove, empty the queue")
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, queue the issues without asking")
 	flags.BoolVar(&opts.remove, "remove", false, "take the named issues off the queue")
+	flags.BoolVar(&opts.stop, "stop", false, "stop the poller, and leave the queue as it is")
+	// The process that queue starts runs the poller with --poll.
+	flags.BoolVar(&opts.poll, "poll", false, "run the poller")
+	flags.MarkHidden("poll")
 	return cmd
 }
 
-const queueSummary = "keep a list of blocked issues"
+const queueSummary = "keep a list of blocked issues, and run each one's next step when its blockers close"
 
 const queueHelp = `Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. ` + prClosesHelp + `
 
-queue N... adds the issues to the queue and prints each one's open blockers and open sub-issues.
+queue N... adds the issues to the queue, prints each one's open blockers and open sub-issues, and starts the poller when it is not running.
 
-Without N, queue lists each queued issue with its open blockers and open sub-issues.
+The poller is a background process. Every 5 minutes, it reads each queued issue's blockers and sub-issues from GitHub. When they have all closed, the poller takes the issue off the queue and runs bot-sessions continue N without its questions. The poller exits when the queue is empty. It writes its output and errors to queue.log, in the folder that holds the session records.
 
-With --all, queue lists every open issue without a recorded session that bot-sessions continue --all skips as blocked, then asks once before it queues them. --yes skips the question.
+Without N, queue lists each queued issue with its open blockers and open sub-issues. It names the poller's process id, or says that the poller is not running.
 
-With --remove, queue takes the named issues off the queue without asking. Each N is an issue number or a range, and a range takes off every queued issue in it. --remove --all empties the queue.`
+With --all, queue lists every open issue without a recorded session that bot-sessions continue --all skips as blocked, then asks once before it queues them and starts the poller. --yes skips the question.
 
-const queueSynopsis = "bot-sessions queue [N... | --all [--yes] | --remove (N... | --all)]"
+With --remove, queue takes the named issues off the queue without asking. Each N is an issue number or a range, and a range takes off every queued issue in it. --remove --all empties the queue.
+
+With --stop, queue stops the poller, and the queue stays as it is. Only queue N... and queue --all start the poller. After the computer restarts, run queue N... to start the poller again.`
+
+const queueSynopsis = "bot-sessions queue [N... | --all [--yes] | --remove (N... | --all) | --stop]"
 
 const queueUsage = "usage: " + queueSynopsis
 
-const queueFile = "queue.json"
+const (
+	queueFile = "queue.json"
+	queueLog  = "queue.log"
+)
+
+// queueInterval is how long the poller waits between its checks.
+const queueInterval = 5 * time.Minute
 
 type queueOptions struct {
-	all, yes, remove bool
+	all, yes, remove, stop, poll bool
 }
 
 // queueState is what queue.json holds.
 type queueState struct {
 	// Issues are the queued issues, sorted.
-	Issues []int `json:"issues"`
+	Issues []int        `json:"issues"`
+	Poller *pollerState `json:"poller,omitempty"`
+}
+
+// pollerState is the poller's process. Checked is when the poller last
+// began a check.
+type pollerState struct {
+	PID     int       `json:"pid"`
+	Started time.Time `json:"started"`
+	Checked time.Time `json:"checked"`
+}
+
+// pollerRunning reports whether p's process runs and has checked the queue
+// recently. The check's age catches a process id that the system reused
+// after a restart, which runner.Alive misses outside Windows.
+func (e *env) pollerRunning(p *pollerState) bool {
+	return p != nil && runner.Alive(p.PID, p.Started) && e.now().Sub(p.Checked) < 3*e.queueInterval
 }
 
 func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Writer) int {
@@ -68,6 +101,10 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 		return 2
 	}
 	switch {
+	case opts.poll && (opts.all || opts.yes || opts.remove || opts.stop || len(args) > 0):
+		return usage("--poll can't be used with other flags or numbers")
+	case opts.stop && (opts.all || opts.yes || opts.remove || len(args) > 0):
+		return usage("--stop can't be used with other flags or numbers")
 	case opts.yes && !opts.all:
 		return usage("--yes needs --all")
 	case opts.yes && opts.remove:
@@ -76,6 +113,12 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 		return usage("--all can't be used with numbers")
 	case opts.remove && !opts.all && len(args) == 0:
 		return usage("--remove needs at least one number or range, or --all")
+	}
+	if opts.poll {
+		return e.poll(stdout, stderr)
+	}
+	if opts.stop {
+		return e.stopPoller(stdout, stderr)
 	}
 	if opts.remove {
 		items, err := issuerange.ParseArgs(args, false)
@@ -136,6 +179,9 @@ func (e *env) enqueue(issues []int, stdout, stderr io.Writer) int {
 	for _, n := range added {
 		fmt.Fprintln(stdout, queueLine(n, facts[n]))
 	}
+	if e.ensurePoller(root, stdout, stderr) != 0 {
+		return 1
+	}
 	return code
 }
 
@@ -188,7 +234,7 @@ func (e *env) queueAll(yes bool, stdout, stderr io.Writer) int {
 	if err := e.addToQueue(issues); err != nil {
 		return fail(err)
 	}
-	return 0
+	return e.ensurePoller(root, stdout, stderr)
 }
 
 // listQueue prints each queued issue's line.
@@ -203,7 +249,7 @@ func (e *env) listQueue(stdout, stderr io.Writer) int {
 	}
 	if len(q.Issues) == 0 {
 		fmt.Fprintln(stdout, "the queue is empty")
-		return 0
+		return e.printPoller(q.Poller, stdout, stderr)
 	}
 	root, err := e.startRoot()
 	if err != nil {
@@ -224,7 +270,7 @@ func (e *env) listQueue(stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, queueLine(n, facts[n]))
 	}
-	return 0
+	return e.printPoller(q.Poller, stdout, stderr)
 }
 
 // dequeue takes the issues that items name off the queue, or every issue
@@ -349,4 +395,269 @@ func readQueue(dir string) (queueState, error) {
 		return queueState{}, fmt.Errorf("%s: %v", path, err)
 	}
 	return q, nil
+}
+
+// queueLogPath is the poller's log.
+func (e *env) queueLogPath() (string, error) {
+	dir, err := e.sessionsDir(e)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, queueLog), nil
+}
+
+// printPoller prints the poller's process id, or that it is not running,
+// and its log.
+func (e *env) printPoller(p *pollerState, stdout, stderr io.Writer) int {
+	log, err := e.queueLogPath()
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return 1
+	}
+	if e.pollerRunning(p) {
+		fmt.Fprintf(stdout, "the poller runs as process %d; its log is %s\n", p.PID, log)
+	} else {
+		fmt.Fprintf(stdout, "the poller is not running; its log is %s\n", log)
+	}
+	return 0
+}
+
+// ensurePoller starts the poller when none runs. The lock keeps two queue
+// commands from starting two pollers.
+func (e *env) ensurePoller(root string, stdout, stderr io.Writer) int {
+	log, err := e.queueLogPath()
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return 1
+	}
+	var running, started *pollerState
+	var startErr error
+	err = e.updateQueue(func(q *queueState) {
+		if e.pollerRunning(q.Poller) {
+			running = q.Poller
+			return
+		}
+		pid, at, err := e.startPoller(e, root)
+		if err != nil {
+			startErr = err
+			return
+		}
+		started = &pollerState{PID: pid, Started: at, Checked: at}
+		q.Poller = started
+	})
+	if err == nil && startErr != nil {
+		err = fmt.Errorf("can't start the poller: %v", startErr)
+	}
+	switch {
+	case err != nil:
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return 1
+	case running != nil:
+		fmt.Fprintf(stdout, "the poller runs as process %d; its log is %s\n", running.PID, log)
+	default:
+		fmt.Fprintf(stdout, "started the poller as process %d; its log is %s\n", started.PID, log)
+	}
+	return 0
+}
+
+// stopPoller ends the poller's process and clears its entry. It ends the
+// process under the lock, so that the poller can't take the queue again
+// first.
+func (e *env) stopPoller(stdout, stderr io.Writer) int {
+	var stopped *pollerState
+	var killErr error
+	err := e.updateQueue(func(q *queueState) {
+		p := q.Poller
+		q.Poller = nil
+		if p == nil || !runner.Alive(p.PID, p.Started) {
+			return
+		}
+		proc, err := os.FindProcess(p.PID)
+		if err == nil {
+			err = proc.Kill()
+		}
+		if err != nil {
+			q.Poller, killErr = p, err
+			return
+		}
+		stopped = p
+	})
+	if err == nil {
+		err = killErr
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return 1
+	}
+	if stopped == nil {
+		fmt.Fprintln(stdout, "the poller is not running")
+	} else {
+		fmt.Fprintf(stdout, "stopped the poller, process %d\n", stopped.PID)
+	}
+	return 0
+}
+
+// poll is the poller. Each check reads the queued issues' blockers and
+// sub-issues from GitHub. It takes each issue whose blockers and
+// sub-issues have all closed off the queue, then runs continue's next step
+// for it without questions. poll exits when the queue is empty or another
+// poller runs.
+func (e *env) poll(stdout, stderr io.Writer) int {
+	stdout = &timeWriter{w: stdout, now: e.now}
+	stderr = &timeWriter{w: stderr, now: e.now}
+	root, err := e.startRoot()
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return 1
+	}
+	pid := os.Getpid()
+	for {
+		issues, done, err := e.beginCheck(pid)
+		switch {
+		case err != nil:
+			fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		case done != "":
+			fmt.Fprintln(stdout, done)
+			return 0
+		default:
+			e.checkQueue(root, issues, stdout, stderr)
+		}
+		if !e.sleep(context.Background(), e.queueInterval) {
+			return 0
+		}
+	}
+}
+
+// beginCheck records the check's time and returns the queued issues. done
+// says why the poller exits instead.
+func (e *env) beginCheck(pid int) (issues []int, done string, err error) {
+	err = e.updateQueue(func(q *queueState) {
+		switch {
+		case q.Poller != nil && q.Poller.PID != pid && e.pollerRunning(q.Poller):
+			done = fmt.Sprintf("the poller in process %d runs; this poller exits", q.Poller.PID)
+			return
+		case len(q.Issues) == 0:
+			q.Poller = nil
+			done = "the queue is empty; the poller exits"
+			return
+		case q.Poller == nil || q.Poller.PID != pid:
+			q.Poller = &pollerState{PID: pid, Started: e.now()}
+		}
+		q.Poller.Checked = e.now()
+		issues = slices.Clone(q.Issues)
+	})
+	return issues, done, err
+}
+
+// checkQueue runs continue's next step for each queued issue whose
+// blockers and sub-issues have all closed. A GitHub error keeps every issue
+// on the queue until the next check.
+func (e *env) checkQueue(root string, issues []int, stdout, stderr io.Writer) {
+	records, err := e.loadSessions()
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return
+	}
+	facts, missing, repo, err := e.loadStageFacts(root, issues, records, nil)
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return
+	}
+	var ready, dropped []int
+	for _, n := range issues {
+		f := facts[n]
+		switch {
+		case slices.Contains(missing, n):
+			fmt.Fprintf(stderr, "bot-sessions queue: #%d isn't an issue in %s; the poller takes it off the queue\n", n, repo)
+			dropped = append(dropped, n)
+		case f.open && (len(f.blockers) > 0 || len(f.subs) > 0):
+		default:
+			ready = append(ready, n)
+		}
+	}
+	if len(ready) == 0 && len(dropped) == 0 {
+		return
+	}
+	// The issues leave the queue before continue runs, so that a failed
+	// step never runs again on the next check.
+	err = e.updateQueue(func(q *queueState) {
+		q.Issues = slices.DeleteFunc(q.Issues, func(n int) bool { return slices.Contains(ready, n) || slices.Contains(dropped, n) })
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return
+	}
+	if len(ready) == 0 {
+		return
+	}
+	fmt.Fprintf(stdout, "took %s off the queue\n", refs(ready))
+	steps, ok := e.continueSteps(ready, nil, "", stderr)
+	if !ok {
+		return
+	}
+	// Every question that a step asks reads no.
+	run := *e
+	run.stdin = strings.NewReader("")
+	run.runSteps(steps, false, false, stdout, stderr)
+}
+
+// timeWriter starts each line with the time, for the poller's log.
+type timeWriter struct {
+	w   io.Writer
+	now func() time.Time
+	mid bool
+}
+
+func (t *timeWriter) Write(p []byte) (int, error) {
+	var b []byte
+	for _, c := range p {
+		if !t.mid {
+			b = append(b, t.now().Format(time.RFC3339)+" "...)
+			t.mid = true
+		}
+		b = append(b, c)
+		if c == '\n' {
+			t.mid = false
+		}
+	}
+	if _, err := t.w.Write(b); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// defaultStartPoller starts bot-sessions queue --poll in root as a process
+// that outlives this one. Its output goes to the poller's log.
+func defaultStartPoller(e *env, root string) (int, time.Time, error) {
+	self, err := e.selfPath()
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	path, err := e.queueLogPath()
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	log, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	defer log.Close()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	defer null.Close()
+	cmd, err := startDetached(func() *exec.Cmd {
+		cmd := exec.Command(self, "-C", root, "queue", "--poll")
+		cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = root, null, log, log
+		return cmd
+	})
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	// runner.Alive on Windows rejects a process created after started.
+	started := time.Now()
+	pid := cmd.Process.Pid
+	cmd.Process.Release()
+	return pid, started, nil
 }

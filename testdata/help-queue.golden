@@ -1,22 +1,27 @@
-keep a list of blocked issues
+keep a list of blocked issues, and run each one's next step when its blockers close
 
 Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A pull request number names the issues in this repository that the pull request closes.
 
-queue N... adds the issues to the queue and prints each one's open blockers and open sub-issues.
+queue N... adds the issues to the queue, prints each one's open blockers and open sub-issues, and starts the poller when it is not running.
 
-Without N, queue lists each queued issue with its open blockers and open sub-issues.
+The poller is a background process. Every 5 minutes, it reads each queued issue's blockers and sub-issues from GitHub. When they have all closed, the poller takes the issue off the queue and runs bot-sessions continue N without its questions. The poller exits when the queue is empty. It writes its output and errors to queue.log, in the folder that holds the session records.
 
-With --all, queue lists every open issue without a recorded session that bot-sessions continue --all skips as blocked, then asks once before it queues them. --yes skips the question.
+Without N, queue lists each queued issue with its open blockers and open sub-issues. It names the poller's process id, or says that the poller is not running.
+
+With --all, queue lists every open issue without a recorded session that bot-sessions continue --all skips as blocked, then asks once before it queues them and starts the poller. --yes skips the question.
 
 With --remove, queue takes the named issues off the queue without asking. Each N is an issue number or a range, and a range takes off every queued issue in it. --remove --all empties the queue.
 
+With --stop, queue stops the poller, and the queue stays as it is. Only queue N... and queue --all start the poller. After the computer restarts, run queue N... to start the poller again.
+
 Usage:
-  bot-sessions queue [N... | --all [--yes] | --remove (N... | --all)]
+  bot-sessions queue [N... | --all [--yes] | --remove (N... | --all) | --stop]
 
 Flags:
   -a, --all      queue every open issue without a recorded session that continue --all skips as blocked; with --remove, empty the queue
   -h, --help     help for queue
       --remove   take the named issues off the queue
+      --stop     stop the poller, and leave the queue as it is
   -y, --yes      with --all, queue the issues without asking
 
 Global Flags:
