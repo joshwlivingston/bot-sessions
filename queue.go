@@ -585,7 +585,8 @@ func (e *env) beginCheck(pid int) (issues []int, done string, err error) {
 // pid, checkQueue is the poller's check: it runs a step only for an issue
 // that is still queued while pid is still the recorded poller. With pid 0,
 // it is queue --refresh, and leaves the poller's entry as it is. lines
-// prints each queued issue's line first.
+// prints each queued issue's line first, except for a number that isn't an
+// issue.
 func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
@@ -603,11 +604,8 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 	for _, n := range issues {
 		f := facts[n]
 		isMissing := slices.Contains(missing, n)
-		switch {
-		case !lines:
-		case isMissing:
-			fmt.Fprintf(stdout, "#%d isn't an issue in %s\n", n, repo)
-		default:
+		// A missing issue gets its message after it leaves the queue.
+		if lines && !isMissing {
 			fmt.Fprintln(stdout, queueLine(n, f))
 		}
 		switch {

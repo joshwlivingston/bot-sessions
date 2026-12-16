@@ -608,3 +608,20 @@ func TestQueueRefreshKeepsIssuesAfterGitHubError(t *testing.T) {
 		t.Errorf("queue = %v, commands = %q, want %v and none", got, *ran, want)
 	}
 }
+
+func TestQueueRefreshTakesOffNumbersThatArentIssues(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	ran := recordCommands(t, e)
+	setQueue(t, e, 40, 99)
+	code, stdout, stderr := runQueueCode(e, "--refresh")
+	if want := "bot-sessions queue: #99 isn't an issue in o/r; took it off the queue\n"; code != 0 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and %q", code, stderr, want)
+	}
+	if want := "#40 is blocked by #38\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if got, want := queuedIssues(t, e), []int{40}; !slices.Equal(got, want) || len(*ran) != 0 {
+		t.Errorf("queue = %v, commands = %q, want %v and none", got, *ran, want)
+	}
+}
