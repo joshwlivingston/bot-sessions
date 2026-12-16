@@ -761,6 +761,8 @@ func TestShortFlagForms(t *testing.T) {
 		"continue --yes":            "y",
 		"continue --dry-run":        "n",
 		"plan --all":                "a",
+		"queue --all":               "a",
+		"queue --yes":               "y",
 		"restart --all":             "a",
 		"merge --all":               "a",
 		"end --all":                 "a",

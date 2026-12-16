@@ -176,6 +176,12 @@ func (e *env) nextStep(n int, f stageFacts) step {
 	return step{args: []string{"plan", num}}
 }
 
+// waiting reports whether nextStep stops at the issue's open blockers or
+// open sub-issues.
+func waiting(f stageFacts) bool {
+	return f.open && len(f.records) == 0 && len(f.handOffs) == 0 && len(f.openPRs) == 0 && (len(f.blockers) > 0 || len(f.subs) > 0)
+}
+
 // draftIssues returns the issues that draft session r filed, or the note
 // that says why continue can't plan them yet.
 func (e *env) draftIssues(r sessionRecord) (filed []int, note string) {

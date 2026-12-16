@@ -224,17 +224,21 @@ func readSessions(dir string) ([]sessionRecord, error) {
 	return records, nil
 }
 
-// writeSessions renames a temporary file into place, so a reader never sees
-// half a file.
-func writeSessions(dir string, records []sessionRecord) (err error) {
+func writeSessions(dir string, records []sessionRecord) error {
 	if records == nil {
 		records = []sessionRecord{}
 	}
-	data, err := json.MarshalIndent(records, "", "  ")
+	return writeJSONFile(dir, sessionsFile, records)
+}
+
+// writeJSONFile renames a temporary file into place, so a reader never sees
+// half a file.
+func writeJSONFile(dir, name string, v any) (err error) {
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, sessionsFile+"-*.tmp")
+	f, err := os.CreateTemp(dir, name+"-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -253,5 +257,5 @@ func writeSessions(dir string, records []sessionRecord) (err error) {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(dir, sessionsFile))
+	return os.Rename(f.Name(), filepath.Join(dir, name))
 }
