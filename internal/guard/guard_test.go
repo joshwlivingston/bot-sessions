@@ -699,6 +699,8 @@ func TestGuardBodyFileSource(t *testing.T) {
 		{"sed -i", "Bash", "sed -i 's/a/b/' body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"sed -i with a suffix and -e", "Bash", "sed -i.bak -e s/a/b/ body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"sed -ni", "Bash", "sed -ni p body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"sed --in-place", "Bash", "sed --in-place=.bak s/a/b/ body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"sed -i -f", "Bash", "sed -i -f script.sed body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"sed that reads the body", "Bash", "sed 's/a/b/' body.md > /tmp/y && gh issue create -t T -F body.md", "Body (from body.md):\nold body"},
 		{"git checkout --", "Bash", "git checkout -- body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"git restore", "Bash", "git restore body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
