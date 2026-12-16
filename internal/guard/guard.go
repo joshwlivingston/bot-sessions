@@ -71,11 +71,13 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if len(drafts) > 0 {
-		chat, err := claude.TurnTexts(in.TranscriptPath)
-		if in.TranscriptPath == "" || err != nil {
+		if in.TranscriptPath == "" {
 			return guardAsk(in, noChatWarning+"\n\n"+reason, stdout, stderr)
 		}
-		missing, unread, unknown := unshown(drafts, chat)
+		missing, unread, unknown, err := chatMissing(in.TranscriptPath, drafts, chatWait)
+		if err != nil {
+			return guardAsk(in, noChatWarning+"\n\n"+reason, stdout, stderr)
+		}
 		if unknown {
 			msg := denyUnshown
 			if unread {
@@ -105,6 +107,30 @@ const denyUnshown = "bot-sessions guard blocked this write, because the chat in 
 // denyUnread follows denyUnshown when guard can't read a title or body, so
 // no chat can show it.
 const denyUnread = "bot-sessions guard can't read a title or body that the shell expands, that comes from standard input, or that comes from a file it can't read. Pass each one as quoted text, or write the body to a file first: in Bash with a quoted here-document, or in PowerShell with an @'...'@ here-string piped to Set-Content."
+
+// chatWait is how long guard waits for the transcript to show a draft.
+// Claude Code can write a text block that the chat showed to the transcript
+// seconds after the next tool's hook starts.
+var chatWait = 5 * time.Second
+
+// chatMissing reads the current turn's chat from the transcript at path and
+// describes each draft it lacks, as unshown does. While a draft that guard
+// can read is missing, it reads the transcript again every 100 ms until wait
+// has passed.
+func chatMissing(path string, drafts []draft, wait time.Duration) (missing string, unread, unknown bool, err error) {
+	deadline := time.Now().Add(wait)
+	for {
+		chat, err := claude.TurnTexts(path)
+		if err != nil {
+			return "", false, false, err
+		}
+		missing, unread, unknown = unshown(drafts, chat)
+		if missing == "" || unknown || !time.Now().Before(deadline) {
+			return missing, unread, unknown, nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
 
 // draft is the text that one GitHub write sends, which the chat must show
 // before the write runs.

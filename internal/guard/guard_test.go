@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
@@ -26,6 +27,7 @@ func TestMain(m *testing.M) {
 	os.Setenv(ModeEnv, "draft")
 	findPwsh = func() bool { return true }
 	psArgumentPassing = func() (string, error) { return "Standard\n", nil }
+	chatWait = 0
 	os.Exit(m.Run())
 }
 
@@ -1350,6 +1352,53 @@ func TestGuardRequiresShownDraft(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestChatMissingWaitsForLateText(t *testing.T) {
+	drafts := []draft{{
+		action: "gh issue create",
+		repo:   "o/r",
+		titles: []draftText{{text: "Fix the guard", known: true}},
+		bodies: []draftText{{text: "Body text.", known: true}},
+	}}
+	t.Run("late text", func(t *testing.T) {
+		path := chatTranscript(t, "Filing it.")
+		late, err := json.Marshal(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{
+			map[string]any{"type": "text", "text": "Title: Fix the guard\n\n```\nBody text.\n```"},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+			if err == nil {
+				_, err = f.Write(append(late, '\n'))
+				f.Close()
+			}
+			done <- err
+		}()
+		missing, _, _, err := chatMissing(path, drafts, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if missing != "" {
+			t.Errorf("missing = %q, want none", missing)
+		}
+	})
+	t.Run("never shown", func(t *testing.T) {
+		missing, _, _, err := chatMissing(chatTranscript(t, "Filing it."), drafts, 300*time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "Action: gh issue create\nRepository: o/r\nMissing: title; body"; missing != want {
+			t.Errorf("missing = %q, want %q", missing, want)
+		}
+	})
 }
 
 // writeJSONL writes messages as a transcript and returns its path.
