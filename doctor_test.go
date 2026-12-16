@@ -71,7 +71,7 @@ func TestDoctorOptIn(t *testing.T) {
 				writeFile(t, filepath.Join(dir, ".claude", "settings.json"), tt.settings)
 			}
 			fakeStart(t, e, "linux")
-			toolVersion = fakeVersions
+			e.toolVersion = fakeVersions
 			code, stdout, stderr := runDoctorCode(t, e)
 			if code != 0 || stderr != "" {
 				t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
@@ -92,7 +92,7 @@ func TestDoctorAllTools(t *testing.T) {
 				t.Fatal(err)
 			}
 			fakeStart(t, e, system)
-			toolVersion = fakeVersions
+			e.toolVersion = fakeVersions
 			code, stdout, stderr := runDoctorCode(t, e)
 			if code != 0 || stderr != "" || strings.Contains(stdout, "->") {
 				t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, no fixes and empty stderr", code, stdout, stderr)
@@ -105,8 +105,8 @@ func TestDoctorAllTools(t *testing.T) {
 func TestDoctorProblems(t *testing.T) {
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "darwin")
-	lookPath = missingTool("claude", "git")
-	ghAuth = ghSignedOut
+	e.lookPath = missingTool("claude", "git")
+	e.ghAuth = ghSignedOut
 	code, stdout, stderr := runDoctorCode(t, e)
 	if code != 1 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 1 and empty", code, stderr)
@@ -126,7 +126,7 @@ func TestDoctorOldTools(t *testing.T) {
 		t.Run(system, func(t *testing.T) {
 			e := testEnv(t, newRepo(t))
 			fakeStart(t, e, system)
-			toolVersion = fakeOutputs(map[string]string{
+			e.toolVersion = fakeOutputs(map[string]string{
 				"git":     "git version 2.30.2\n",
 				"gh":      "gh version 2.16.1 (2022-09-28)\n",
 				"roborev": "roborev v0.43.0\n",
@@ -145,7 +145,7 @@ func TestDoctorOldTools(t *testing.T) {
 func TestDoctorUnreadableVersion(t *testing.T) {
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "linux")
-	toolVersion = fakeVersionOutput("roborev", "roborev dev\n")
+	e.toolVersion = fakeVersionOutput("roborev", "roborev dev\n")
 	code, stdout, _ := runDoctorCode(t, e)
 	want := "fail roborev: roborev version printed \"roborev dev\", which lacks a version number\n     -> roborev update\n"
 	if code != 1 || !strings.Contains(stdout, want) {
@@ -156,7 +156,7 @@ func TestDoctorUnreadableVersion(t *testing.T) {
 func TestDoctorFailedVersionCommand(t *testing.T) {
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "linux")
-	toolVersion = func(e *env, name string) (vers.Info, error) {
+	e.toolVersion = func(e *env, name string) (vers.Info, error) {
 		if name == "claude" {
 			return vers.Info{}, errors.New("exit status 1")
 		}
@@ -182,7 +182,7 @@ func TestDoctorMinimumVersions(t *testing.T) {
 			outputs[tl.name] = tl.name + " " + tl.minVersion + "\n"
 		}
 	}
-	toolVersion = fakeOutputs(outputs)
+	e.toolVersion = fakeOutputs(outputs)
 	code, stdout, stderr := runDoctorCode(t, e)
 	if code != 0 || stderr != "" || strings.Contains(stdout, "->") {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0, no fixes and empty stderr", code, stdout, stderr)
@@ -199,7 +199,7 @@ func TestDoctorOutsideRepository(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(e.dir, ".git")); err != nil {
 		t.Fatal(err)
 	}
-	toolVersion = fakeVersions
+	e.toolVersion = fakeVersions
 	code, stdout, stderr := runDoctorCode(t, e)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
@@ -240,8 +240,8 @@ func TestDoctorWarnsAboutSeveralBinaries(t *testing.T) {
 		t.Run(tc.system, func(t *testing.T) {
 			e := testEnv(t, newRepo(t))
 			fakeStart(t, e, tc.system)
-			toolVersion = fakeVersions
-			pathBinaries = func(string) []string { return tc.paths }
+			e.toolVersion = fakeVersions
+			e.pathBinaries = func(string) []string { return tc.paths }
 			code, stdout, stderr := runDoctorCode(t, e)
 			if code != 0 || stderr != "" {
 				t.Fatalf("exit code = %d, stderr = %q, want 0 and empty", code, stderr)
@@ -252,16 +252,15 @@ func TestDoctorWarnsAboutSeveralBinaries(t *testing.T) {
 }
 
 func TestRemoveCommand(t *testing.T) {
-	oldGOOS := goos
-	t.Cleanup(func() { goos = oldGOOS })
+	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct{ system, path, want string }{
 		{"linux", "/home/me/bin/bot-sessions", `rm '/home/me/bin/bot-sessions'`},
 		{"linux", "/home/o'neil/my bin/bot-sessions", `rm '/home/o'\''neil/my bin/bot-sessions'`},
 		{"windows", `C:\bin\bot-sessions.exe`, `Remove-Item 'C:\bin\bot-sessions.exe'`},
 		{"windows", `C:\Users\O'Neil\my bin\bot-sessions.exe`, `Remove-Item 'C:\Users\O''Neil\my bin\bot-sessions.exe'`},
 	} {
-		goos = tc.system
-		if got := removeCommand(tc.path); got != tc.want {
+		e.goos = tc.system
+		if got := e.removeCommand(tc.path); got != tc.want {
 			t.Errorf("removeCommand(%q) on %s = %q, want %q", tc.path, tc.system, got, tc.want)
 		}
 	}
@@ -270,7 +269,7 @@ func TestRemoveCommand(t *testing.T) {
 func TestDoctorOneBinary(t *testing.T) {
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "linux")
-	toolVersion = fakeVersions
+	e.toolVersion = fakeVersions
 	code, stdout, _ := runDoctorCode(t, e)
 	if code != 0 || strings.Contains(stdout, "binaries on PATH") {
 		t.Errorf("exit code = %d, stdout = %q; want 0 and no warning about binaries", code, stdout)

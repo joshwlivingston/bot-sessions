@@ -2,5 +2,7 @@
 
 package main
 
-// interrupt is nil, because only Windows ends a session with Ctrl+C.
-var interrupt func(pid int) error
+// systemInterrupt is nil, because only Windows ends a session with Ctrl+C.
+func systemInterrupt() func(e *env, pid int) error {
+	return nil
+}

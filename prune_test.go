@@ -38,7 +38,7 @@ func setWrapper(t *testing.T, e *env, worktree string, pid int, started time.Tim
 	t.Helper()
 	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
-			if samePath(records[i].Worktree, worktree) {
+			if e.samePath(records[i].Worktree, worktree) {
 				records[i].WrapperPID, records[i].Started = pid, started
 			}
 		}

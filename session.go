@@ -149,7 +149,7 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 	defer func() {
 		if !started {
 			e.updateRecord(worktree, func(r *sessionRecord) {
-				if samePath(r.Worktree, worktree) && r.WrapperPID == rec.WrapperPID {
+				if e.samePath(r.Worktree, worktree) && r.WrapperPID == rec.WrapperPID {
 					r.WrapperPID = 0
 				}
 			})
@@ -160,11 +160,11 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 	// child's handling as it is.
 	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 
-	self, err := selfPath()
+	self, err := e.selfPath()
 	if err != nil {
 		return err
 	}
-	repoGuard, repoRules := repoHooks(worktree, self)
+	repoGuard, repoRules := e.repoHooks(worktree, self)
 	argv = withSessionSettings(argv, self, opts.mode, repoGuard, repoRules)
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
@@ -228,11 +228,11 @@ func (e *env) watchHandOff(rec sessionRecord, exited <-chan struct{}, stderr io.
 		if err != nil {
 			continue
 		}
-		i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, rec.Worktree) })
+		i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, rec.Worktree) })
 		if i < 0 || !records[i].HandOff || len(records[i].Next) == 0 || records[i].closing() {
 			continue
 		}
-		if err := endClaude(rec); err != nil {
+		if err := e.endClaude(rec); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions session: %v; bot-sessions %s runs after Claude Code exits\n", err, strings.Join(records[i].Next, " "))
 		}
 		return
@@ -247,7 +247,7 @@ func (e *env) takeNext(worktree string) ([]string, error) {
 	var next []string
 	_, err := e.updateRecord(worktree, func(r *sessionRecord) {
 		// updateRecord also matches a record of an enclosing folder.
-		if !samePath(r.Worktree, worktree) || !r.HandOff || len(r.Next) == 0 || r.closing() {
+		if !e.samePath(r.Worktree, worktree) || !r.HandOff || len(r.Next) == 0 || r.closing() {
 			return
 		}
 		next = r.Next
@@ -278,11 +278,11 @@ func (e *env) takeOver(worktree string) error {
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, worktree) })
+	i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, worktree) })
 	if i < 0 {
 		return nil
 	}
-	if r := records[i]; r.WrapperPID > 0 && sessionRunning(r) {
+	if r := records[i]; r.WrapperPID > 0 && e.sessionRunning(r) {
 		return e.handOver(r)
 	}
 	return e.dropRecord(worktree)
@@ -303,10 +303,10 @@ func (e *env) startOver(root string, n int, mode, worktree, base string, stdout 
 	removeAgain := fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(worktree), again)
 	// On Windows, git worktree remove deletes the files of a worktree that
 	// another program works in, and then fails on the folder.
-	if err := endIdleShells(sessionRecord{Worktree: worktree}, stdout); err != nil {
+	if err := e.endIdleShells(sessionRecord{Worktree: worktree}, stdout); err != nil {
 		return fmt.Errorf("%v; then run %s", err, removeAgain)
 	}
-	if others := otherProcesses(sessionRecord{Worktree: worktree}); len(others) > 0 {
+	if others := e.otherProcesses(sessionRecord{Worktree: worktree}); len(others) > 0 {
 		then := removeAgain
 		// bot-sessions end n removes the worktree after it stops the
 		// session.
@@ -371,10 +371,10 @@ func withSessionSettings(argv []string, self, mode string, repoGuard bool, repoR
 func (e *env) claim(rec sessionRecord) error {
 	return e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i, r := range records {
-			if !samePath(r.Worktree, rec.Worktree) {
+			if !e.samePath(r.Worktree, rec.Worktree) {
 				continue
 			}
-			if r.WrapperPID > 0 && r.WrapperPID != os.Getpid() && sessionRunning(r) {
+			if r.WrapperPID > 0 && r.WrapperPID != os.Getpid() && e.sessionRunning(r) {
 				return nil, fmt.Errorf("%s already has a %s session in %s (process %d)", r.label(), r.Mode, r.Worktree, r.WrapperPID)
 			}
 			records[i] = rec
@@ -389,7 +389,7 @@ func (e *env) claim(rec sessionRecord) error {
 func (e *env) register(rec sessionRecord) error {
 	return e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
-			if samePath(records[i].Worktree, rec.Worktree) {
+			if e.samePath(records[i].Worktree, rec.Worktree) {
 				records[i] = rec
 				return records, nil
 			}
@@ -420,7 +420,7 @@ func (e *env) handOff(stdout io.Writer) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, wt) })
+	i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, wt) })
 	// The Stop hook reports the step's failures.
 	if i < 0 || len(records[i].Next) > 0 || !e.stepDone(records[i], io.Discard) {
 		return false, nil
@@ -435,7 +435,7 @@ func (e *env) handOff(stdout io.Writer) (bool, error) {
 	recorded := false
 	if _, err := e.updateRecord(wt, func(r *sessionRecord) {
 		// Another command may have recorded its own since the check.
-		if !samePath(r.Worktree, wt) || len(r.Next) > 0 {
+		if !e.samePath(r.Worktree, wt) || len(r.Next) > 0 {
 			return
 		}
 		r.Next, r.HandOff = next, false

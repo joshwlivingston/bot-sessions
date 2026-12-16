@@ -65,7 +65,7 @@ func TestUsageLeavesOutHiddenCommands(t *testing.T) {
 
 func TestFlagBeforeCommand(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	calls := fakeGh(t, nil, nil)
+	calls := fakeGh(t, e, nil, nil)
 	for _, args := range [][]string{
 		{"--title", "T", "--body-file", "b.md", "issue"},
 		{"--title=T", "--body-file=b.md", "issue"},
@@ -226,7 +226,7 @@ func TestRunVersion(t *testing.T) {
 
 func TestFlagBeforeSubcommand(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	calls := fakeGh(t, nil, nil)
+	calls := fakeGh(t, e, nil, nil)
 	for _, args := range [][]string{
 		{"issue", "--title", "T", "create", "--body-file", "b.md"},
 		{"issue", "--title=T", "create", "--body-file", "b.md"},
@@ -294,7 +294,7 @@ func runFrom(t *testing.T, e *env, dir string, args ...string) (int, string, str
 	e.moveTo(dir)
 	var stdout, stderr bytes.Buffer
 	code := e.run(args, &stdout, &stderr)
-	if !samePath(e.dir, dir) {
+	if !e.samePath(e.dir, dir) {
 		t.Errorf("e.dir after run = %q, want %q", e.dir, dir)
 	}
 	return code, stdout.String(), stderr.String()

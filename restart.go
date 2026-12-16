@@ -115,7 +115,7 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 			return errors.Join(append(errs, err)...)
 		}
 	}
-	self, err := selfPath()
+	self, err := e.selfPath()
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -239,7 +239,7 @@ func (e *env) runsIn(worktree string) bool {
 	if wd == "" {
 		wd = e.dir
 	}
-	return wd != "" && within(worktree, wd)
+	return wd != "" && e.within(worktree, wd)
 }
 
 // checkRestartable refuses a session whose worktree is gone or isn't one
@@ -250,7 +250,7 @@ func (e *env) checkRestartable(root string, r sessionRecord) error {
 	}
 	// handOver can't end a wrapper that hasn't recorded its process yet,
 	// and the old session would run next to the new one.
-	if r.WrapperPID == 0 && sessionRunning(r) {
+	if r.WrapperPID == 0 && e.sessionRunning(r) {
 		return fmt.Errorf("#%d's session in %s is still starting; run the command again after its tab opens", r.Issue, r.Worktree)
 	}
 	num := strconv.Itoa(r.Issue)

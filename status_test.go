@@ -20,18 +20,16 @@ import (
 )
 
 // fakeStatusTools makes every tool look installed and gh signed in.
-func fakeStatusTools(t *testing.T) {
+func fakeStatusTools(t *testing.T, e *env) {
 	t.Helper()
-	oldLookPath, oldVersion, oldAuth := lookPath, toolVersion, ghAuth
-	t.Cleanup(func() { lookPath, toolVersion, ghAuth = oldLookPath, oldVersion, oldAuth })
-	lookPath = func(file string) (string, error) { return file, nil }
-	toolVersion, ghAuth = fakeVersions, ghSignedIn
+	e.lookPath = func(file string) (string, error) { return file, nil }
+	e.toolVersion, e.ghAuth = fakeVersions, ghSignedIn
 }
 
 // setPages makes e's gh.GraphQL return one page per call, in order.
 func setPages(t *testing.T, e *env, pages ...[]byte) {
 	t.Helper()
-	fakeStatusTools(t)
+	fakeStatusTools(t, e)
 	stubGhRepo(t)
 	calls := 0
 	e.gh.GraphQL = func(ctx context.Context, host, repo, query string, vars map[string]string) ([]byte, error) {
@@ -1443,7 +1441,7 @@ func TestStatusWatchSpinnerTurnsDuringASlowRefresh(t *testing.T) {
 
 func TestStatusWatchFirstFetchFails(t *testing.T) {
 	e := testEnv(t, newRepo(t))
-	fakeStatusTools(t)
+	fakeStatusTools(t, e)
 	stubGhRepo(t)
 	e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
 		return nil, gh.ErrNotInstalled
@@ -1639,10 +1637,8 @@ func TestStatusWatchFlagErrors(t *testing.T) {
 func TestStatusReportsMissingGh(t *testing.T) {
 	e := testEnv(t, newRepo(t))
 	setPages(t, e)
-	oldGOOS := goos
-	t.Cleanup(func() { goos = oldGOOS })
-	goos = "linux"
-	lookPath = missingTool("gh")
+	e.goos = "linux"
+	e.lookPath = missingTool("gh")
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
@@ -1659,10 +1655,8 @@ func TestStatusReportsMissingGh(t *testing.T) {
 func TestStatusReportsUnreadableVersion(t *testing.T) {
 	e := testEnv(t, newRepo(t))
 	setPages(t, e)
-	oldGOOS := goos
-	t.Cleanup(func() { goos = oldGOOS })
-	goos = "darwin"
-	toolVersion = fakeVersionOutput("gh", "gh dev\n")
+	e.goos = "darwin"
+	e.toolVersion = fakeVersionOutput("gh", "gh dev\n")
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
@@ -1678,7 +1672,7 @@ func TestStatusReportsUnreadableVersion(t *testing.T) {
 func TestStatusReportsSignedOutGh(t *testing.T) {
 	e := testEnv(t, newRepo(t))
 	setPages(t, e)
-	ghAuth = ghSignedOut
+	e.ghAuth = ghSignedOut
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"status"}, &stdout, &stderr); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)

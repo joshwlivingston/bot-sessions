@@ -39,14 +39,14 @@ func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	for _, t := range tools {
-		if t.onThisSystem() && toolUsed(t.name) {
+		if t.onThisSystem(e) && toolUsed(t.name) {
 			report(e.toolCheck(t))
 		}
 	}
 	if c, ok := e.optInCheck(); ok {
 		report(c)
 	}
-	if c, ok := binariesCheck(); ok {
+	if c, ok := e.binariesCheck(); ok {
 		report(c)
 	}
 	return code
@@ -78,7 +78,7 @@ func failed(name, text string, p problem) doctorCheck {
 // when git is missing, because the git line already names the fix.
 func (e *env) optInCheck() (doctorCheck, bool) {
 	const name = "opt-in"
-	if _, err := lookPath("git"); err != nil {
+	if _, err := e.lookPath("git"); err != nil {
 		return doctorCheck{}, false
 	}
 	root, err := e.git.Root(e.dir)
@@ -107,8 +107,8 @@ func (e *env) optInCheck() (doctorCheck, bool) {
 
 // binariesCheck warns when PATH holds several bot-sessions binaries. A
 // binary after the first never runs, so each fix removes one of those.
-func binariesCheck() (doctorCheck, bool) {
-	paths := pathBinaries("bot-sessions")
+func (e *env) binariesCheck() (doctorCheck, bool) {
+	paths := e.pathBinaries("bot-sessions")
 	if len(paths) < 2 {
 		return doctorCheck{}, false
 	}
@@ -118,7 +118,7 @@ func binariesCheck() (doctorCheck, bool) {
 		text: fmt.Sprintf("%d binaries on PATH, and %s runs", len(paths), paths[0]),
 	}
 	for _, p := range paths[1:] {
-		c.fixes = append(c.fixes, removeCommand(p))
+		c.fixes = append(c.fixes, e.removeCommand(p))
 	}
 	return c, true
 }
@@ -126,15 +126,12 @@ func binariesCheck() (doctorCheck, bool) {
 // removeCommand returns the shell command that deletes path: PowerShell on
 // Windows and sh elsewhere. The path is single-quoted, so neither shell
 // expands anything in it.
-func removeCommand(path string) string {
-	if goos == "windows" {
+func (e *env) removeCommand(path string) string {
+	if e.goos == "windows" {
 		return "Remove-Item '" + strings.ReplaceAll(path, "'", "''") + "'"
 	}
 	return "rm '" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
-
-// pathBinaries is a variable so tests can fake what PATH holds.
-var pathBinaries = binariesOnPath
 
 // binariesOnPath returns each distinct executable named name on PATH, in PATH
 // order. The first one is the one a command runs. A folder listed twice, or a
@@ -167,8 +164,8 @@ func toolUsed(name string) bool {
 }
 
 func (e *env) toolCheck(t tool) doctorCheck {
-	if _, err := lookPath(t.name); err != nil {
-		return failed(t.name, "", t.missing())
+	if _, err := e.lookPath(t.name); err != nil {
+		return failed(t.name, "", t.missing(e))
 	}
 	version := "installed"
 	if t.minVersion != "" {
@@ -181,7 +178,7 @@ func (e *env) toolCheck(t tool) doctorCheck {
 		}
 		version = info.Line
 	} else if t.versionArgs != nil {
-		if info, err := toolVersion(e, t.name); err == nil && info.Line != "" {
+		if info, err := e.toolVersion(e, t.name); err == nil && info.Line != "" {
 			version = info.Line
 		}
 	}

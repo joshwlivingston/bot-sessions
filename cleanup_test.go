@@ -90,7 +90,7 @@ func setCloser(t *testing.T, e *env, worktree string, pid int, claimed time.Time
 	t.Helper()
 	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
-			if samePath(records[i].Worktree, worktree) {
+			if e.samePath(records[i].Worktree, worktree) {
 				records[i].ClosingPID, records[i].ClosingStarted = pid, claimed
 			}
 		}

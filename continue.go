@@ -163,7 +163,7 @@ func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, 
 			return
 		}
 		// start replaces only a plan session in the issue's own worktree.
-		if dir := sessionDir(root, r.Issue); !samePath(r.Worktree, dir) {
+		if dir := sessionDir(root, r.Issue); !e.samePath(r.Worktree, dir) {
 			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run %s\n", r.Issue, r.Worktree, dir, e.selfCommand("start", strconv.Itoa(r.Issue)))
 			return
 		}
@@ -242,7 +242,7 @@ func (e *env) planCurrent(root string, issues []int, stdout io.Writer) (planned,
 	if len(withPlan) == 0 {
 		return planned, current, nil
 	}
-	changed, err := fetchChanged(e, root, e.upstreamRemote(root), withPlan)
+	changed, err := e.fetchChanged(e, root, e.upstreamRemote(root), withPlan)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -272,7 +272,7 @@ func (e *env) openBuildSessions(issues []int, ask bool, stdout io.Writer) (hande
 	var plans []sessionRecord
 	for i, n := range issues {
 		sessions[i] = newSession(root, n, "build")
-		if r, ok := planToReplace(sessions[i], records); ok {
+		if r, ok := e.planToReplace(sessions[i], records); ok {
 			plans = append(plans, r)
 			continue
 		}
@@ -315,9 +315,9 @@ func (e *env) hasBranch(worktree string) (bool, error) {
 // planToReplace returns the recorded plan session that s replaces. A
 // build session replaces the plan session once the plan file exists,
 // because the plan is done.
-func planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
+func (e *env) planToReplace(s session, records []sessionRecord) (sessionRecord, bool) {
 	for _, r := range records {
-		if s.mode == "build" && r.Issue == s.issue && r.Mode == "plan" && samePath(r.Worktree, s.dir) {
+		if s.mode == "build" && r.Issue == s.issue && r.Mode == "plan" && e.samePath(r.Worktree, s.dir) {
 			return r, true
 		}
 	}
@@ -335,7 +335,7 @@ func (e *env) checkOutside(plans []sessionRecord) error {
 		wd = e.dir
 	}
 	for _, r := range plans {
-		if within(r.Worktree, wd) {
+		if e.within(r.Worktree, wd) {
 			hint := e.selfCommandElsewhere("continue")
 			return fmt.Errorf("run %s outside %s, because starting the build session for #%d ends the plan session there", hint, r.Worktree, r.Issue)
 		}

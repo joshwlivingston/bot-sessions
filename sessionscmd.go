@@ -50,11 +50,11 @@ func (e *env) showSessions(stdout, stderr io.Writer) error {
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions sessions: issue states are unknown: %v\n", err)
 	}
-	writeSessionsTable(stdout, filepath.FromSlash(worktrees[0]), records, states)
+	e.writeSessionsTable(stdout, filepath.FromSlash(worktrees[0]), records, states)
 	return nil
 }
 
-func writeSessionsTable(w io.Writer, root string, records []sessionRecord, states map[int]string) {
+func (e *env) writeSessionsTable(w io.Writer, root string, records []sessionRecord, states map[int]string) {
 	if len(records) == 0 {
 		fmt.Fprintln(w, "no recorded sessions")
 		return
@@ -75,18 +75,18 @@ func writeSessionsTable(w io.Writer, root string, records []sessionRecord, state
 		case state == "":
 			state = "unknown"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.label(), r.Mode, state, processState(r), displayPath(root, r.Worktree))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.label(), r.Mode, state, e.processState(r), displayPath(root, r.Worktree))
 	}
 	tw.Flush()
 }
 
-func processState(r sessionRecord) string {
+func (e *env) processState(r sessionRecord) string {
 	switch {
 	case r.closing():
 		return "closing"
 	case r.WrapperPID == 0 && time.Since(r.Started) < startGrace:
 		return "starting"
-	case sessionRunning(r):
+	case e.sessionRunning(r):
 		return "running"
 	default:
 		return "ended"

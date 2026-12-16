@@ -412,7 +412,7 @@ func TestRestartInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
-	fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return nil, errors.New("gh is offline") }
+	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return nil, errors.New("gh is offline") }
 	wt, _, _ := runningSession(t, e, dir, 14, "build", "feat/x")
 	e.moveTo(wt)
 	code, _, stderr := runRestartCode(e, "14", "99")

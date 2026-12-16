@@ -48,7 +48,7 @@ func (e *env) runSessionHook(stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		i := recordIndex(records, ev.Cwd)
+		i := e.recordIndex(records, ev.Cwd)
 		if i < 0 {
 			return 0
 		}

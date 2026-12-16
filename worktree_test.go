@@ -25,6 +25,7 @@ func worktreeOf(t *testing.T, e *env, issue int) string {
 }
 
 func TestPlanCreatesWorktreeOnFreshMain(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	origin := strings.TrimSpace(mustGit(t, dir, "remote", "get-url", "origin"))
@@ -54,6 +55,7 @@ func TestPlanCreatesWorktreeOnFreshMain(t *testing.T) {
 }
 
 func TestPlanCreatesWorktreeOnUpstreamMain(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	upstream := t.TempDir()
@@ -77,6 +79,7 @@ func TestPlanCreatesWorktreeOnUpstreamMain(t *testing.T) {
 }
 
 func TestPlanRefusesTakenWorktreePath(t *testing.T) {
+	t.Parallel()
 	t.Run("unrecorded", func(t *testing.T) {
 		e := testEnv(t, newStartRepo(t))
 		wt := worktreeOf(t, e, 14)
@@ -136,6 +139,7 @@ func TestPlanRefusesTakenWorktreePath(t *testing.T) {
 }
 
 func TestAddWorktreeRefusesRecordedPath(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -158,6 +162,7 @@ func TestAddWorktreeRefusesRecordedPath(t *testing.T) {
 }
 
 func TestAddWorktreeDropsRecordWhenGitFails(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -177,6 +182,7 @@ func TestAddWorktreeDropsRecordWhenGitFails(t *testing.T) {
 }
 
 func TestContinueClosesPlanSession(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -209,6 +215,7 @@ func TestContinueClosesPlanSession(t *testing.T) {
 }
 
 func TestContinueKeepsPlanSessionOnFailure(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		args    []string
@@ -272,6 +279,7 @@ func TestContinueKeepsPlanSessionOnFailure(t *testing.T) {
 }
 
 func TestContinueKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -303,6 +311,7 @@ func TestContinueKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T) {
 }
 
 func TestContinueAsksOnceBeforeClosingPlanSessions(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
@@ -337,6 +346,7 @@ func TestContinueAsksOnceBeforeClosingPlanSessions(t *testing.T) {
 }
 
 func TestPlanWithoutOrigin(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	commitAll(t, dir, "init")

@@ -37,7 +37,7 @@ func TestStartReportsMissingGh(t *testing.T) {
 		t.Run(system, func(t *testing.T) {
 			e := testEnv(t, newStartRepo(t))
 			argvs := fakeStart(t, e, system)
-			lookPath = missingTool("gh")
+			e.lookPath = missingTool("gh")
 			code, stdout, stderr := runStartCode(e, "12")
 			if code != 1 {
 				t.Fatalf("exit code = %d, want 1", code)
@@ -56,7 +56,7 @@ func TestStartReportsEveryProblem(t *testing.T) {
 	if err := os.Remove(filepath.Join(e.dir, ".git", "hooks", "post-commit")); err != nil {
 		t.Fatal(err)
 	}
-	ghAuth = ghSignedOut
+	e.ghAuth = ghSignedOut
 	code, stdout, stderr := runStartCode(e, "12")
 	stderr = withoutRepo(t, e, stderr)
 	want := "bot-sessions start: gh is signed out; run: gh auth login\n" +
@@ -122,7 +122,7 @@ func fakeVersionOutput(tool, out string) func(*env, string) (vers.Info, error) {
 func TestStartReportsOldTool(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "linux")
-	toolVersion = fakeVersionOutput("claude", "2.1.331 (Claude Code)\n")
+	e.toolVersion = fakeVersionOutput("claude", "2.1.331 (Claude Code)\n")
 	code, stdout, stderr := runStartCode(e, "12")
 	want := "bot-sessions start: claude 2.1.331 is older than 2.1.332, the oldest version bot-sessions works with; update it with: claude update\n"
 	if code != 1 || stderr != want {
@@ -136,7 +136,7 @@ func TestStartReportsOldTool(t *testing.T) {
 func TestStartSkipsSignInCheckForOldGh(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "linux")
-	toolVersion, ghAuth = fakeVersionOutput("gh", "gh version 2.16.1 (2022-09-28)\n"), ghSignedOut
+	e.toolVersion, e.ghAuth = fakeVersionOutput("gh", "gh version 2.16.1 (2022-09-28)\n"), ghSignedOut
 	code, _, stderr := runStartCode(e, "12")
 	want := "bot-sessions start: gh 2.16.1 is older than 2.17.0, the oldest version bot-sessions works with; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
 	if code != 1 || stderr != want {
@@ -157,12 +157,12 @@ func TestToolVersionUsesAdapters(t *testing.T) {
 		return helperCommand("stdout", "adapter-claude", "1.2.3")
 	}
 	for _, name := range []string{"git", "gh", "roborev", "claude"} {
-		info, err := toolVersion(e, name)
+		info, err := e.toolVersion(e, name)
 		if want := "adapter-" + name + " 1.2.3"; err != nil || info.Line != want || info.Number != "1.2.3" {
 			t.Errorf("toolVersion(%s) = %+v, %v, want %q", name, info, err, want)
 		}
 	}
-	if _, err := toolVersion(e, "wt"); err == nil {
+	if _, err := e.toolVersion(e, "wt"); err == nil {
 		t.Error("toolVersion(wt) succeeded, want an error because wt has no version command")
 	}
 }

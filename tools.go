@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -147,51 +146,48 @@ var tools = []tool{
 	},
 }
 
-// These are variables so tests can fake the tools.
-var (
-	lookPath = exec.LookPath
-	// toolVersion runs the named tool's version command through its
-	// adapter.
-	toolVersion = func(e *env, name string) (vers.Info, error) {
-		switch name {
-		case "git":
-			return e.git.Version()
-		case "gh":
-			return e.gh.Version()
-		case "roborev":
-			return e.roborev.Version()
-		case claude.Program:
-			return e.claude.Version()
-		case "tmux":
-			out, err := runner.Tmux(context.Background(), "-V").Output()
-			return vers.Parse(string(out)), err
-		}
-		return vers.Info{}, fmt.Errorf("bot-sessions runs no version command for %s", name)
+// defaultToolVersion runs the named tool's version command through its
+// adapter.
+func defaultToolVersion(e *env, name string) (vers.Info, error) {
+	switch name {
+	case "git":
+		return e.git.Version()
+	case "gh":
+		return e.gh.Version()
+	case "roborev":
+		return e.roborev.Version()
+	case claude.Program:
+		return e.claude.Version()
+	case "tmux":
+		out, err := runner.Tmux(context.Background(), "-V").Output()
+		return vers.Parse(string(out)), err
 	}
-	// ghAuth runs gh auth token, which fails when gh is signed out.
-	ghAuth = func(e *env) error {
-		_, err := e.gh.Output(e.dir, nil, "auth", "token")
-		return err
-	}
-)
+	return vers.Info{}, fmt.Errorf("bot-sessions runs no version command for %s", name)
+}
 
-func (t tool) onThisSystem() bool {
+// defaultGhAuth runs gh auth token, which fails when gh is signed out.
+func defaultGhAuth(e *env) error {
+	_, err := e.gh.Output(e.dir, nil, "auth", "token")
+	return err
+}
+
+func (t tool) onThisSystem(e *env) bool {
 	if not, ok := strings.CutPrefix(t.system, "!"); ok {
-		return goos != not
+		return e.goos != not
 	}
-	return t.system == "" || goos == t.system
+	return t.system == "" || e.goos == t.system
 }
 
 // fixFor returns this system's entry in a fix or update map.
-func fixFor(m map[string]string) string {
-	if fix, ok := m[goos]; ok {
+func (e *env) fixFor(m map[string]string) string {
+	if fix, ok := m[e.goos]; ok {
 		return fix
 	}
 	return m["linux"]
 }
 
-func (t tool) missing() problem {
-	return problem{msg: t.name + " is not installed", fix: fixFor(t.fix), verb: "install"}
+func (t tool) missing(e *env) problem {
+	return problem{msg: t.name + " is not installed", fix: e.fixFor(t.fix), verb: "install"}
 }
 
 // versionAtLeast compares one part at a time. A missing part counts as 0.
@@ -215,15 +211,15 @@ func versionAtLeast(have, want []int) bool {
 // output, and a problem when the version is unreadable or older than
 // minVersion.
 func (t tool) versionCheck(e *env) (vers.Info, problem) {
-	info, err := toolVersion(e, t.name)
+	info, err := e.toolVersion(e, t.name)
 	command := t.name + " " + strings.Join(t.versionArgs, " ")
 	if err != nil && info.Line == "" {
-		return vers.Info{}, problem{msg: fmt.Sprintf("%s failed: %v", command, err), fix: fixFor(t.update), verb: "update"}
+		return vers.Info{}, problem{msg: fmt.Sprintf("%s failed: %v", command, err), fix: e.fixFor(t.update), verb: "update"}
 	}
 	if info.Number == "" {
 		return info, problem{
 			msg:  fmt.Sprintf("%s printed %q, which lacks a version number", command, info.Output),
-			fix:  fixFor(t.update),
+			fix:  e.fixFor(t.update),
 			verb: "update",
 		}
 	}
@@ -231,7 +227,7 @@ func (t tool) versionCheck(e *env) (vers.Info, problem) {
 		return info, problem{
 			msg: fmt.Sprintf("%s %s is older than %s, the oldest version bot-sessions works with",
 				t.name, info.Number, t.minVersion),
-			fix:  fixFor(t.update),
+			fix:  e.fixFor(t.update),
 			verb: "update",
 		}
 	}
@@ -239,12 +235,12 @@ func (t tool) versionCheck(e *env) (vers.Info, problem) {
 }
 
 // toolsFor returns the tools that the named command uses on this system.
-func toolsFor(name string) []tool {
+func (e *env) toolsFor(name string) []tool {
 	names := commandTools(findCommand(name))
 	var found []tool
 	for _, t := range tools {
 		for _, n := range names {
-			if t.name == n && t.onThisSystem() {
+			if t.name == n && t.onThisSystem(e) {
 				found = append(found, t)
 			}
 		}
@@ -256,10 +252,10 @@ func toolsFor(name string) []tool {
 // command uses. It returns false when there is any problem.
 func (e *env) preflight(name string, stderr io.Writer) bool {
 	ok := true
-	for _, t := range toolsFor(name) {
+	for _, t := range e.toolsFor(name) {
 		var p problem
-		if _, err := lookPath(t.name); err != nil {
-			p = t.missing()
+		if _, err := e.lookPath(t.name); err != nil {
+			p = t.missing(e)
 		} else if t.minVersion != "" {
 			_, p = t.versionCheck(e)
 		}
@@ -278,7 +274,7 @@ func (e *env) preflight(name string, stderr io.Writer) bool {
 // ghStatus uses gh auth token because it works offline. The token is
 // never printed.
 func (e *env) ghStatus() (string, problem) {
-	if err := ghAuth(e); err != nil {
+	if err := e.ghAuth(e); err != nil {
 		return "", problem{msg: "gh is signed out", fix: "gh auth login", verb: "run"}
 	}
 	return "signed in", problem{}
@@ -289,7 +285,7 @@ func (e *env) ghStatus() (string, problem) {
 // itself.
 func (e *env) roborevStatus() (string, problem) {
 	// The git line already names the fix.
-	if _, err := lookPath("git"); err != nil {
+	if _, err := e.lookPath("git"); err != nil {
 		return "repository not checked because git is not installed", problem{}
 	}
 	// Outside a work tree, as in a bare repository or a .git folder, there

@@ -246,7 +246,7 @@ func (e *env) gateRecord(dir string) (*sessionRecord, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading the session records: %v", err)
 	}
-	if i := recordIndex(records, dir); i >= 0 {
+	if i := e.recordIndex(records, dir); i >= 0 {
 		return &records[i], nil
 	}
 	return nil, nil

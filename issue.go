@@ -114,7 +114,7 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err := e.ensureIgnored(root, worktreesFolder, stdout); err != nil {
 		return err
 	}
-	self, err := selfPath()
+	self, err := e.selfPath()
 	if err != nil {
 		return err
 	}
@@ -134,7 +134,7 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err := os.MkdirAll(prompts, 0o755); err != nil {
 		return err
 	}
-	n, err := reserveDraft(root, prompts, records, draftPrompt(message))
+	n, err := e.reserveDraft(root, prompts, records, draftPrompt(message))
 	if err != nil {
 		return err
 	}
@@ -153,11 +153,11 @@ func (e *env) draft(message string, stdout io.Writer) error {
 // folder and prompt file are missing and it lacks a record. The file is
 // created only when missing, so two drafts at once get different numbers,
 // and a prompt kept from a failed start stays as it is.
-func reserveDraft(root, prompts string, records []sessionRecord, prompt string) (int, error) {
+func (e *env) reserveDraft(root, prompts string, records []sessionRecord, prompt string) (int, error) {
 	for n := 1; ; n++ {
 		name := "draft-" + strconv.Itoa(n)
 		dir := filepath.Join(root, filepath.FromSlash(worktreesFolder), name)
-		if slices.ContainsFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, dir) }) {
+		if slices.ContainsFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, dir) }) {
 			continue
 		}
 		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {

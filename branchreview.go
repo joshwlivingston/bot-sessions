@@ -162,7 +162,7 @@ func (e *env) reviewIssues(root, remote, branch, worktree string) ([]int, error)
 		return nil, err
 	}
 	for _, r := range records {
-		if r.Issue > 0 && samePath(r.Worktree, worktree) {
+		if r.Issue > 0 && e.samePath(r.Worktree, worktree) {
 			return []int{r.Issue}, nil
 		}
 	}

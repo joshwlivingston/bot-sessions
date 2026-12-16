@@ -97,7 +97,7 @@ func (e *env) review(n int, stdout io.Writer) error {
 	} else if err := e.restoreWorktree(root, issue, pr, head, dir); err != nil {
 		return err
 	}
-	self, err := selfPath()
+	self, err := e.selfPath()
 	if err != nil {
 		return err
 	}
@@ -166,11 +166,11 @@ func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir stri
 		return false, err
 	}
 	for _, r := range records {
-		if !samePath(r.Worktree, dir) {
+		if !e.samePath(r.Worktree, dir) {
 			continue
 		}
 		switch {
-		case !sessionRunning(r):
+		case !e.sessionRunning(r):
 			if err := e.dropRecord(r.Worktree); err != nil {
 				return false, err
 			}
@@ -197,7 +197,7 @@ func (e *env) checkOutsideSession(r sessionRecord, command, reason string) error
 	if wd == "" {
 		wd = e.dir
 	}
-	if within(r.Worktree, wd) {
+	if e.within(r.Worktree, wd) {
 		hint := e.selfCommandElsewhere(command)
 		return fmt.Errorf("run %s outside %s, because %s", hint, r.Worktree, reason)
 	}

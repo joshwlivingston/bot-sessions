@@ -41,7 +41,7 @@ func fakeClaude(mode string, args []string) int {
 			return 1
 		}
 		for _, r := range records {
-			if samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() {
+			if e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() {
 				if mode == "claude-dirty" {
 					if err := os.WriteFile(filepath.Join(wd, "notes.txt"), []byte("draft\n"), 0o644); err != nil {
 						fmt.Fprintln(os.Stderr, err)
@@ -54,7 +54,7 @@ func fakeClaude(mode string, args []string) int {
 					// still cleaning up.
 					err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 						for i := range records {
-							if samePath(records[i].Worktree, wd) {
+							if e.samePath(records[i].Worktree, wd) {
 								records[i].ClosingPID, records[i].ClosingStarted = os.Getppid(), time.Now()
 							}
 						}
@@ -116,7 +116,7 @@ func TestSessionRecordsAndCleansUp(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
 		t.Fatal(err)
 	}
-	if len(during) != 1 || during[0].Issue != 14 || during[0].Mode != "plan" || during[0].WrapperPID != os.Getpid() || during[0].ClaudePID == 0 || !samePath(during[0].Worktree, wt) {
+	if len(during) != 1 || during[0].Issue != 14 || during[0].Mode != "plan" || during[0].WrapperPID != os.Getpid() || during[0].ClaudePID == 0 || !e.samePath(during[0].Worktree, wt) {
 		t.Errorf("records while Claude Code ran = %+v, want issue 14 with both PIDs", during)
 	}
 	if want := "removed " + wt + "\n"; stdout != want {
@@ -143,7 +143,7 @@ func TestSessionKeepsUnsavedWorkWithoutAsking(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, "notes.txt")); err != nil {
 		t.Errorf("the work is gone: %v", err)
 	}
-	if after, err := e.loadSessions(); err != nil || len(after) != 1 || !samePath(after[0].Worktree, wt) || after[0].ClosingPID != 0 {
+	if after, err := e.loadSessions(); err != nil || len(after) != 1 || !e.samePath(after[0].Worktree, wt) || after[0].ClosingPID != 0 {
 		t.Errorf("records after = %+v, %v, want the session's record without a claim", after, err)
 	}
 	if rest, _ := io.ReadAll(e.stdin); string(rest) != "y\n" {
@@ -179,7 +179,7 @@ func fakeHandOff() int {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		if slices.ContainsFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
+		if slices.ContainsFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -198,11 +198,9 @@ func fakeHandOff() int {
 
 func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
 	e, wt := startedSession(t)
-	oldSelf, oldInterrupt := selfPath, interrupt
-	t.Cleanup(func() { selfPath, interrupt = oldSelf, oldInterrupt })
-	selfPath = func() (string, error) { return os.Args[0], nil }
+	e.selfPath = func() (string, error) { return os.Args[0], nil }
 	// Ctrl+C on the test's console would reach go test too.
-	interrupt = func(int) error { return errors.New("tests send no Ctrl+C") }
+	e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
 	began := time.Now()
 	code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
 	if code != 0 || stderr != "" {
@@ -267,9 +265,9 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 	err := e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
 		for i := range records {
 			switch {
-			case samePath(records[i].Worktree, wt):
+			case e.samePath(records[i].Worktree, wt):
 				records[i].WrapperPID, records[i].ClaudePID, records[i].Started = oldWrapper, oldClaude, started
-			case samePath(records[i].Worktree, other):
+			case e.samePath(records[i].Worktree, other):
 				records[i].WrapperPID, records[i].Started = otherWrapper, started
 			}
 		}
@@ -298,7 +296,7 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 	}
 	var mine []sessionRecord
 	for _, r := range during {
-		if samePath(r.Worktree, wt) {
+		if e.samePath(r.Worktree, wt) {
 			mine = append(mine, r)
 		}
 	}
@@ -455,7 +453,7 @@ func TestSessionFreshFailureNamesTheRecovery(t *testing.T) {
 	if got := recordedModes(t, e); got != "" {
 		t.Errorf("records = %q, want none", got)
 	}
-	if !samePath(pause.folder, root) {
+	if !e.samePath(pause.folder, root) {
 		t.Errorf("the pause waited in %q, want the main worktree %q", pause.folder, root)
 	}
 	if after, _ := os.Getwd(); after != before {
@@ -505,9 +503,7 @@ func runWrappedSession(t *testing.T, e *env, flags []string, setup func(wt strin
 	t.Setenv(worktreeEnv, "elsewhere")
 	file := filepath.Join(t.TempDir(), "args.json")
 	t.Setenv("BOT_SESSIONS_ARGS", file)
-	old := selfPath
-	t.Cleanup(func() { selfPath = old })
-	selfPath = func() (string, error) { return sessionSelf, nil }
+	e.selfPath = func() (string, error) { return sessionSelf, nil }
 	var stdout, stderr strings.Builder
 	argv := append(append([]string{"session"}, flags...), "--", os.Args[0], "--name", "x", "build 14")
 	if code := e.run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
@@ -535,7 +531,7 @@ func TestSessionSetsWorktreeVariable(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	var wt string
 	_, _, got := runWrappedSession(t, e, []string{"--issue", "14", "--mode", "build"}, func(dir string) { wt = dir })
-	if !samePath(got, wt) {
+	if !e.samePath(got, wt) {
 		t.Errorf("%s = %q, want %q", worktreeEnv, got, wt)
 	}
 }
@@ -799,10 +795,8 @@ func oldRepoSettings(guard bool, calls ...string) string {
 // onPath.
 func sessionWithRepoSettings(t *testing.T, e *env, mode, onPath, settings string) []string {
 	t.Helper()
-	old := lookPath
-	t.Cleanup(func() { lookPath = old })
 	return sessionArgvWith(t, e, mode, func(wt string) {
-		lookPath = func(file string) (string, error) {
+		e.lookPath = func(file string) (string, error) {
 			if file == "bot-sessions" && onPath != "" {
 				return onPath, nil
 			}

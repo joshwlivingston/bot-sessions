@@ -6,7 +6,7 @@ import "io"
 
 // otherProcesses returns nil, because git removes a worktree that a
 // process works in on Linux and macOS.
-func otherProcesses(rec sessionRecord) []process { return nil }
+func (e *env) otherProcesses(rec sessionRecord) []process { return nil }
 
 // adoptSessions returns nil, because only Windows lists the processes that
 // work in a folder.
@@ -14,8 +14,8 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error { return
 
 // endLeftovers returns nil, because git removes a worktree that a process
 // works in on Linux and macOS.
-func endLeftovers(rec sessionRecord, stdout io.Writer) error { return nil }
+func (e *env) endLeftovers(rec sessionRecord, stdout io.Writer) error { return nil }
 
 // endIdleShells returns nil, because git removes a worktree that a process
 // works in on Linux and macOS.
-func endIdleShells(rec sessionRecord, stdout io.Writer) error { return nil }
+func (e *env) endIdleShells(rec sessionRecord, stdout io.Writer) error { return nil }

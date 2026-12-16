@@ -93,7 +93,7 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 	}
 	var sessions []*waited
 	add := func(r sessionRecord) {
-		if !slices.ContainsFunc(sessions, func(s *waited) bool { return samePath(s.worktree, r.Worktree) }) {
+		if !slices.ContainsFunc(sessions, func(s *waited) bool { return e.samePath(s.worktree, r.Worktree) }) {
 			sessions = append(sessions, &waited{worktree: r.Worktree, label: r.label(), mode: r.Mode})
 		}
 	}
@@ -108,7 +108,7 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 		if i < 0 {
 			return fail("%s has no recorded session", label)
 		}
-		if !records[i].Ready && !sessionRunning(records[i]) {
+		if !records[i].Ready && !e.sessionRunning(records[i]) {
 			return fail("%s has no running session", label)
 		}
 		add(records[i])
@@ -140,7 +140,7 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 		}
 		printed, done, ended := 0, 0, 0
 		for _, s := range sessions {
-			i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, s.worktree) })
+			i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, s.worktree) })
 			// A worktree's next session, such as a build session after
 			// its plan session, replaces the record.
 			if i >= 0 {
@@ -154,7 +154,7 @@ func (e *env) runWait(opts waitOptions, args []string, stdout, stderr io.Writer)
 				s.printed = true
 				printed++
 				done++
-			case i < 0 || !sessionRunning(records[i]):
+			case i < 0 || !e.sessionRunning(records[i]):
 				if opts.all {
 					return fail("%s %s session ended before it became ready", s.label, s.mode)
 				}

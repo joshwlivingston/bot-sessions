@@ -58,7 +58,7 @@ func (e *env) prune(stdout io.Writer) error {
 		switch {
 		case states[r.Issue] == "CLOSED":
 			reason = "the issue is closed"
-		case !sessionRunning(r):
+		case !e.sessionRunning(r):
 			reason = "its process ended"
 		default:
 			continue

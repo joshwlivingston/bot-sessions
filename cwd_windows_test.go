@@ -16,13 +16,13 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
-// waitForProcessIn waits until processesIn(dir) lists pid, because a process
+// waitForProcessIn waits until processesIn lists pid, because a process
 // sets its current folder as it starts.
-func waitForProcessIn(t *testing.T, dir string, pid int) []process {
+func waitForProcessIn(t *testing.T, e *env, dir string, pid int) []process {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		found := processesIn(dir)
+		found := e.processesIn(dir)
 		if slices.ContainsFunc(found, func(p process) bool { return p.pid == pid }) || time.Now().After(deadline) {
 			return found
 		}
@@ -31,6 +31,7 @@ func waitForProcessIn(t *testing.T, dir string, pid int) []process {
 }
 
 func TestProcessesIn(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "sub")
 	if err := os.Mkdir(sub, 0o755); err != nil {
@@ -45,7 +46,7 @@ func TestProcessesIn(t *testing.T) {
 	t.Cleanup(func() { inside.Process.Kill(); inside.Wait() })
 	outside, _ := startHelper(t, "sleep")
 
-	found := waitForProcessIn(t, dir, inside.Process.Pid)
+	found := waitForProcessIn(t, e, dir, inside.Process.Pid)
 	self := filepath.Base(os.Args[0])
 	i := slices.IndexFunc(found, func(p process) bool { return p.pid == inside.Process.Pid })
 	if i < 0 {
@@ -68,7 +69,7 @@ func TestProcessesIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-	found = waitForProcessIn(t, dir, cmd.Process.Pid)
+	found = waitForProcessIn(t, e, dir, cmd.Process.Pid)
 	if !slices.ContainsFunc(found, func(p process) bool { return p.pid == cmd.Process.Pid && p.name == "PING.EXE" }) {
 		t.Errorf("processesIn = %v, want it to hold the 32-bit PING.EXE, process %d", found, cmd.Process.Pid)
 	}
@@ -153,6 +154,7 @@ func TestIdleShell(t *testing.T) {
 }
 
 func TestOtherProcessesAsksTheRunner(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	wrapper := helperCommand("sleep")
 	wrapper.Dir = dir
@@ -161,18 +163,16 @@ func TestOtherProcessesAsksTheRunner(t *testing.T) {
 	}
 	t.Cleanup(func() { wrapper.Process.Kill(); wrapper.Wait() })
 	pid := wrapper.Process.Pid
-	waitForProcessIn(t, dir, pid)
+	waitForProcessIn(t, e, dir, pid)
 	rec := sessionRecord{Worktree: dir, WrapperPID: pid, ClaudePID: pid}
 	listed := func(p process) bool { return p.pid == pid }
 
-	oldRunner := newRunner
-	t.Cleanup(func() { newRunner = oldRunner })
-	newRunner = func() runner.Runner { return &countdownRunner{checks: 1 << 30} }
-	if got := otherProcesses(rec); slices.ContainsFunc(got, listed) {
+	e.newRunner = func(*env) runner.Runner { return &countdownRunner{checks: 1 << 30} }
+	if got := e.otherProcesses(rec); slices.ContainsFunc(got, listed) {
 		t.Errorf("otherProcesses = %v with the wrapper running, want it without %d", got, pid)
 	}
-	newRunner = func() runner.Runner { return &countdownRunner{} }
-	if got := otherProcesses(rec); !slices.ContainsFunc(got, listed) {
+	e.newRunner = func(*env) runner.Runner { return &countdownRunner{} }
+	if got := e.otherProcesses(rec); !slices.ContainsFunc(got, listed) {
 		t.Errorf("otherProcesses = %v with the wrapper ended, want it to hold %d", got, pid)
 	}
 }
@@ -186,6 +186,7 @@ func TestUnicodeStringChars(t *testing.T) {
 }
 
 func TestReadCommandLine(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	cmd := helperCommand("sleep", "a b", `c"d`, "")
 	cmd.Dir = dir
@@ -193,7 +194,7 @@ func TestReadCommandLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-	waitForProcessIn(t, dir, cmd.Process.Pid)
+	waitForProcessIn(t, e, dir, cmd.Process.Pid)
 	if got, ok := processArgs(cmd.Process.Pid); !ok || !slices.Equal(got, cmd.Args) {
 		t.Errorf("processArgs = %q, %v, want %q, true", got, ok, cmd.Args)
 	}
@@ -202,7 +203,7 @@ func TestReadCommandLine(t *testing.T) {
 // startWrapper starts a helper whose command line is the wrapper's of a
 // session for issue in mode, and whose child sleeps in dir as the session's
 // Claude Code. It returns both PIDs.
-func startWrapper(t *testing.T, dir string, issue int, mode string) (wrapper, child int) {
+func startWrapper(t *testing.T, e *env, dir string, issue int, mode string) (wrapper, child int) {
 	t.Helper()
 	cmd := helperCommand("wrapper", sessionArgs(os.Args[0], session{issue: issue, mode: mode})[1:]...)
 	cmd.Env = append(cmd.Env, "BOT_SESSIONS_HELPER_DIR="+dir)
@@ -227,13 +228,14 @@ func startWrapper(t *testing.T, dir string, issue int, mode string) (wrapper, ch
 			p.Kill()
 		}
 	})
-	waitForProcessIn(t, dir, child)
+	waitForProcessIn(t, e, dir, child)
 	return cmd.Process.Pid, child
 }
 
 func TestProcessesInNamesSession(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
-	wrapper, child := startWrapper(t, dir, 422, "plan")
+	wrapper, child := startWrapper(t, e, dir, 422, "plan")
 	plain := helperCommand("sleep")
 	plain.Dir = dir
 	if err := plain.Start(); err != nil {
@@ -241,7 +243,7 @@ func TestProcessesInNamesSession(t *testing.T) {
 	}
 	t.Cleanup(func() { plain.Process.Kill(); plain.Wait() })
 
-	found := waitForProcessIn(t, dir, plain.Process.Pid)
+	found := waitForProcessIn(t, e, dir, plain.Process.Pid)
 	want := map[int]sessionProcess{child: {issue: 422, mode: "plan", wrapper: wrapper}, plain.Process.Pid: {}}
 	for pid, s := range want {
 		i := slices.IndexFunc(found, func(p process) bool { return p.pid == pid })
@@ -252,16 +254,17 @@ func TestProcessesInNamesSession(t *testing.T) {
 }
 
 func TestOtherProcessesKeepsAnotherSession(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
-	_, child := startWrapper(t, dir, 14, "plan")
+	_, child := startWrapper(t, e, dir, 14, "plan")
 	recorded, _ := startHelper(t, "sleep")
 	rec := sessionRecord{Worktree: dir, WrapperPID: recorded, Started: time.Now()}
 	listed := func(p process) bool { return p.pid == child }
 
-	if got := otherProcesses(rec); !slices.ContainsFunc(got, listed) {
+	if got := e.otherProcesses(rec); !slices.ContainsFunc(got, listed) {
 		t.Errorf("otherProcesses = %+v, want it to hold the other session's process %d", got, child)
 	}
-	if got := ownProcesses(rec); slices.ContainsFunc(got, listed) {
+	if got := e.ownProcesses(rec); slices.ContainsFunc(got, listed) {
 		t.Errorf("ownProcesses = %+v, want it without the other session's process %d", got, child)
 	}
 }
@@ -276,6 +279,7 @@ func envWithout(mode string) []string {
 }
 
 func TestSessionWorktree(t *testing.T) {
+	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	start := func(cmd *exec.Cmd) int {
 		t.Helper()
@@ -284,7 +288,7 @@ func TestSessionWorktree(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-		waitForProcessIn(t, dir, cmd.Process.Pid)
+		waitForProcessIn(t, e, dir, cmd.Process.Pid)
 		return cmd.Process.Pid
 	}
 	want := filepath.Join(dir, "issue-14")
@@ -359,7 +363,7 @@ func TestEndStopsTheSessionsOwnCommands(t *testing.T) {
 			p.Kill()
 		}
 	})
-	waitForProcessIn(t, wt, orphan)
+	waitForProcessIn(t, e, wt, orphan)
 
 	code, stdout, stderr := runEndCode(t, e, "14")
 	ended := fmt.Sprintf("ended %s (process %d) in %s\n", filepath.Base(os.Args[0]), orphan, wt)
@@ -399,11 +403,11 @@ func startShell(t *testing.T, dir string, args ...string) int {
 }
 
 // waitForIdleShell waits until pid works in dir as an idle shell.
-func waitForIdleShell(t *testing.T, dir string, pid int) {
+func waitForIdleShell(t *testing.T, e *env, dir string, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		found := otherProcesses(sessionRecord{Worktree: dir})
+		found := e.otherProcesses(sessionRecord{Worktree: dir})
 		if slices.ContainsFunc(found, func(p process) bool { return p.pid == pid && p.idle }) {
 			return
 		}
@@ -430,7 +434,7 @@ func closedPlanSession(t *testing.T) (*env, string) {
 func TestPruneStopsIdleShell(t *testing.T) {
 	e, wt := closedPlanSession(t)
 	shell := startShell(t, wt, "/k")
-	waitForIdleShell(t, wt, shell)
+	waitForIdleShell(t, e, wt, shell)
 
 	code, stdout, stderr := runPruneCode(t, e)
 	if want := fmt.Sprintf("ended cmd.exe (process %d) in %s\nremoved %s\n", shell, wt, wt); code != 0 || !strings.Contains(stdout, want) {
@@ -447,7 +451,7 @@ func TestPruneKeepsShellWithAChild(t *testing.T) {
 	self := filepath.Base(os.Args[0])
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		found := otherProcesses(sessionRecord{Worktree: wt})
+		found := e.otherProcesses(sessionRecord{Worktree: wt})
 		if slices.ContainsFunc(found, func(p process) bool { return p.name == self }) {
 			break
 		}
@@ -480,7 +484,7 @@ func TestEndStopsIdleShell(t *testing.T) {
 	wrapper, _ := startHelper(t, "sleep")
 	setWrapper(t, e, wt, wrapper, time.Now())
 	shell := startShell(t, wt, "/k")
-	waitForIdleShell(t, wt, shell)
+	waitForIdleShell(t, e, wt, shell)
 
 	code, stdout, stderr := runEndCode(t, e, "14")
 	if want := fmt.Sprintf("ended cmd.exe (process %d) in %s\n", shell, wt); code != 0 || !strings.Contains(stdout, want) {
@@ -497,7 +501,7 @@ func TestSessionFreshStopsIdleShell(t *testing.T) {
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
 	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
 	shell := startShell(t, wt, "/k")
-	waitForIdleShell(t, wt, shell)
+	waitForIdleShell(t, e, wt, shell)
 	e.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
 
@@ -527,7 +531,7 @@ func TestEndStopsUnrecordedSession(t *testing.T) {
 	if err := e.dropRecord(wt); err != nil {
 		t.Fatal(err)
 	}
-	wrapper, child := startWrapper(t, wt, 14, "plan")
+	wrapper, child := startWrapper(t, e, wt, 14, "plan")
 
 	code, stdout, stderr := runEndCode(t, e, "14")
 	found := fmt.Sprintf("found the plan session for #14 in %s, which lacks a record\n", wt)
@@ -552,7 +556,7 @@ func TestEndStopsSessionWithStaleRecord(t *testing.T) {
 	}
 	wt := worktreeOf(t, e, 14)
 	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
-	wrapper, child := startWrapper(t, wt, 14, "build")
+	wrapper, child := startWrapper(t, e, wt, 14, "build")
 
 	code, stdout, stderr := runEndCode(t, e, "14")
 	found := fmt.Sprintf("found the build session for #14 in %s, whose record names a wrapper that has ended\n", wt)
@@ -577,7 +581,7 @@ func TestEndKeepsAnotherIssuesSession(t *testing.T) {
 	}
 	wt := worktreeOf(t, e, 14)
 	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
-	wrapper, child := startWrapper(t, wt, 15, "plan")
+	wrapper, child := startWrapper(t, e, wt, 15, "plan")
 
 	code, stdout, stderr := runEndCode(t, e, "14")
 	blocked := wt + " stays, because other programs work in it"
@@ -604,7 +608,7 @@ func TestEndNamesBlockingSession(t *testing.T) {
 	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
 	recorded, _ := startHelper(t, "sleep")
 	setWrapper(t, e, wt, recorded, time.Now())
-	_, child := startWrapper(t, wt, 15, "plan")
+	_, child := startWrapper(t, e, wt, 15, "plan")
 
 	code, _, stderr := runEndCode(t, e, "14")
 	want := fmt.Sprintf("bot-sessions end: %s stays, because other programs work in it: %s (process %d), the plan session for #15; run bot-sessions -C %s end 15 to stop the session, then run the command again\n", wt, filepath.Base(os.Args[0]), child, shellQuote(root))
@@ -625,7 +629,7 @@ func TestEndStopsSecondSessionForIssue(t *testing.T) {
 	wt := worktreeOf(t, e, 14)
 	recorded, _ := startHelper(t, "sleep")
 	setWrapper(t, e, wt, recorded, time.Now())
-	wrapper, child := startWrapper(t, wt, 14, "build")
+	wrapper, child := startWrapper(t, e, wt, 14, "build")
 
 	code, stdout, stderr := runEndCode(t, e, "14")
 	if code != 0 || !strings.Contains(stdout, "removed "+wt) {
@@ -652,7 +656,7 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 		{14, again},
 		{15, fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(wt), again)},
 	} {
-		_, child := startWrapper(t, wt, tt.issue, "plan")
+		_, child := startWrapper(t, e, wt, tt.issue, "plan")
 		e.moveTo(wt)
 		t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
 		var stdout, errOut strings.Builder
@@ -670,7 +674,7 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 
 func TestPruneKeepsSessionForIssue(t *testing.T) {
 	e, wt := closedPlanSession(t)
-	_, child := startWrapper(t, wt, 14, "plan")
+	_, child := startWrapper(t, e, wt, 14, "plan")
 
 	code, _, stderr := runPruneCode(t, e)
 	if hint := "end 14 to stop the session"; code != 1 || !strings.Contains(stderr, hint) {

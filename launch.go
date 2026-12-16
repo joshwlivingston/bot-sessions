@@ -57,7 +57,7 @@ func newSession(root string, n int, mode string) session {
 // check, just before the worktrees are created, and may be nil.
 func (e *env) openNew(root string, sessions []session, ask bool, before func() error, stdout io.Writer) error {
 	if ask {
-		if err := askOptIn(e, root, stdout); err != nil {
+		if err := e.askOptIn(e, root, stdout); err != nil {
 			return err
 		}
 	}
@@ -67,7 +67,7 @@ func (e *env) openNew(root string, sessions []session, ask bool, before func() e
 	if err := e.ensureIgnored(root, worktreesFolder, stdout); err != nil {
 		return err
 	}
-	self, err := selfPath()
+	self, err := e.selfPath()
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 	for i, s := range sessions {
 		windows[i] = runner.Window{Name: s.name, Dir: s.dir, Argv: sessionArgs(self, s)}
 	}
-	attach, err := newRunner().Open(windows, func(i int) {
+	attach, err := e.newRunner(e).Open(windows, func(i int) {
 		launched++
 		if sessions[i].prompt == "" {
 			fmt.Fprintf(stdout, "started %s\n", sessions[i].name)
@@ -151,9 +151,9 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 }
 
 // within reports whether path is dir or inside it.
-func within(dir, path string) bool {
+func (e *env) within(dir, path string) bool {
 	rel, err := filepath.Rel(dir, path)
-	if goos == "windows" {
+	if e.goos == "windows" {
 		rel, err = filepath.Rel(strings.ToLower(dir), strings.ToLower(path))
 	}
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
@@ -167,7 +167,7 @@ const worktreesFolder = ".claude/worktrees"
 // a worktree left over from an earlier session may be built on an old main.
 func (e *env) checkWorktreePath(s session, records []sessionRecord) error {
 	for _, r := range records {
-		if r.known() && samePath(r.Worktree, s.dir) {
+		if r.known() && e.samePath(r.Worktree, s.dir) {
 			return fmt.Errorf("issue %d already has a %s session in %s; end it or run %s", r.Issue, r.Mode, s.dir, e.selfCommand("prune"))
 		}
 	}
@@ -180,8 +180,8 @@ func (e *env) checkWorktreePath(s session, records []sessionRecord) error {
 	return nil
 }
 
-func samePath(a, b string) bool {
-	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) && (goos == "windows" || filepath.Clean(a) == filepath.Clean(b))
+func (e *env) samePath(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) && (e.goos == "windows" || filepath.Clean(a) == filepath.Clean(b))
 }
 
 // freshBase fetches remote and returns the commit that new worktrees start
@@ -224,7 +224,7 @@ func (e *env) addWorktree(root string, s session, base string) error {
 		// checkWorktreePath let only a record with an unknown mode through.
 		// Left in place, it would share the path, and prune or end would
 		// remove the new session's worktree with it.
-		r = slices.DeleteFunc(r, func(old sessionRecord) bool { return samePath(old.Worktree, s.dir) })
+		r = slices.DeleteFunc(r, func(old sessionRecord) bool { return e.samePath(old.Worktree, s.dir) })
 		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
 	})
 	if err != nil {

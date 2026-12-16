@@ -23,7 +23,7 @@ func fakeReview(t *testing.T, e *env, prs map[int][]int, openPRs map[int][]int, 
 	argvs := fakeStart(t, e, "windows")
 	oldTargets, oldHead, oldPush := fetchMergeTargets, fetchPRHead, pushRepository
 	t.Cleanup(func() { fetchMergeTargets, fetchPRHead, pushRepository = oldTargets, oldHead, oldPush })
-	fetchNumbers = func(_ *env, _, _ string, numbers []int) (map[int][]int, error) {
+	e.fetchNumbers = func(_ *env, _, _ string, numbers []int) (map[int][]int, error) {
 		out := map[int][]int{}
 		for _, n := range numbers {
 			if closes, ok := prs[n]; ok {
@@ -71,7 +71,7 @@ func assertReviewSession(t *testing.T, e *env, argvs [][]string, wt string, issu
 		t.Errorf("tab command = %q, want one with %q that ends with the prompt review %d", argv, want, issue)
 	}
 	records, err := e.loadSessions()
-	if err != nil || len(records) != 1 || records[0].Mode != "review" || records[0].Issue != issue || !samePath(records[0].Worktree, wt) {
+	if err != nil || len(records) != 1 || records[0].Mode != "review" || records[0].Issue != issue || !e.samePath(records[0].Worktree, wt) {
 		t.Errorf("records = %+v, %v, want one review session for #%d in %s", records, err, issue, wt)
 	}
 }

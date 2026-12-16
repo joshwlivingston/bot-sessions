@@ -34,10 +34,6 @@ func newStartCmd(e *env) *cobra.Command {
 	return cmd
 }
 
-// askOptIn would print its question in every test of start. Tests replace
-// it.
-var askOptIn = (*env).offerOptIn
-
 const startSummary = "run the next workflow step for each issue"
 
 const startHelp = `Each N is an issue number, or a draft session's label, such as draft-1. ` + rangeHelp + ` For each issue, start uses the first rule that matches:
@@ -421,15 +417,6 @@ func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord
 // errReported is a command's failure that the command already printed.
 var errReported = errors.New("the command failed")
 
-// runCommand runs one command that start prints. With ask false, plan and
-// build skip the opt-in question. Tests replace it.
-var runCommand func(e *env, args []string, ask bool, stdout, stderr io.Writer) error
-
-func init() {
-	// An initializer would make runCommand depend on every command.
-	runCommand = (*env).runStartCommand
-}
-
 // runStartCommand runs the bot-sessions command args in this process,
 // which keeps the -C options and the working directory.
 func (e *env) runStartCommand(args []string, ask bool, stdout, stderr io.Writer) error {
@@ -486,7 +473,7 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		if dryRun {
 			continue
 		}
-		if err := runCommand(e, s.args, ask, stdout, stderr); err != nil {
+		if err := e.runCommand(e, s.args, ask, stdout, stderr); err != nil {
 			if !errors.Is(err, errReported) {
 				fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.args[0], err)
 			}

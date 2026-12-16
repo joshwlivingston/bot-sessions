@@ -52,14 +52,14 @@ func optInHooks() claude.Hooks {
 // call with any build, because rules printed twice fill the context twice.
 // Git Bash puts its own folders first, so a different build there can still
 // run in place of self.
-func repoHooks(dir, self string) (guard bool, rules map[string]bool) {
+func (e *env) repoHooks(dir, self string) (guard bool, rules map[string]bool) {
 	rules = map[string]bool{}
-	onPath, err := lookPath("bot-sessions")
+	onPath, err := e.lookPath("bot-sessions")
 	if err != nil {
 		return false, rules
 	}
 	shell, start := claude.ReadProjectHooks(dir, managedCalls)
-	guard = samePrograms(onPath, self) && shell["guard"]
+	guard = e.samePrograms(onPath, self) && shell["guard"]
 	for _, call := range rulesCalls() {
 		if start[call] {
 			rules[call] = true
@@ -69,8 +69,8 @@ func repoHooks(dir, self string) (guard bool, rules map[string]bool) {
 }
 
 // samePrograms reports whether onPath and self name the same file.
-func samePrograms(onPath, self string) bool {
-	if samePath(onPath, self) {
+func (e *env) samePrograms(onPath, self string) bool {
+	if e.samePath(onPath, self) {
 		return true
 	}
 	a, errA := os.Stat(onPath)

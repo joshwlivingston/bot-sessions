@@ -13,9 +13,9 @@ import (
 
 // fakeGh makes runGh answer each call from replies, keyed by the call's
 // arguments joined with spaces, and returns the calls it saw.
-func fakeGh(t *testing.T, replies map[string]string, failures map[string]string) *[]string {
+func fakeGh(t *testing.T, e *env, replies map[string]string, failures map[string]string) *[]string {
 	t.Helper()
-	fakeStatusTools(t)
+	fakeStatusTools(t, e)
 	old := runGh
 	t.Cleanup(func() { runGh = old })
 	var calls []string
@@ -40,7 +40,7 @@ var issueArgs = []string{"--repo", "o/r", "--title", "Fix it", "--body-file", "b
 
 func TestIssueFilesAndLinks(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	calls := fakeGh(t, map[string]string{
+	calls := fakeGh(t, e, map[string]string{
 		"api repos/o/r/issues/84 --jq .id":                                                    "1084\n",
 		"api repos/a/b/issues/12 --jq .id":                                                    "2012\n",
 		"api repos/o/r/issues/135 --jq .number":                                               "135\n",
@@ -71,7 +71,7 @@ func TestIssueFilesAndLinks(t *testing.T) {
 
 func TestIssueWithoutRepoUsesGhDefault(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	calls := fakeGh(t, map[string]string{
+	calls := fakeGh(t, e, map[string]string{
 		"api repos/{owner}/{repo}/issues/84 --jq .id": "1084\n",
 		"issue create --title T --body-file b.md":     "https://github.com/o/r/issues/7\n",
 	}, nil)
@@ -85,7 +85,7 @@ func TestIssueWithoutRepoUsesGhDefault(t *testing.T) {
 
 func TestIssueMissingBlockerFilesNothing(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	calls := fakeGh(t, map[string]string{"api repos/o/r/issues/84 --jq .id": "1084\n"},
+	calls := fakeGh(t, e, map[string]string{"api repos/o/r/issues/84 --jq .id": "1084\n"},
 		map[string]string{"api repos/a/b/issues/12 --jq .id": "gh: Not Found (HTTP 404)"})
 	code, stdout, stderr := runIssueArgs(e, issueArgs...)
 	if code != 1 || stdout != "" {
@@ -101,7 +101,7 @@ func TestIssueMissingBlockerFilesNothing(t *testing.T) {
 
 func TestIssueLinkFailureNamesTheLink(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	calls := fakeGh(t, map[string]string{
+	calls := fakeGh(t, e, map[string]string{
 		"api repos/o/r/issues/84 --jq .id":                                                    "1084\n",
 		"api repos/a/b/issues/12 --jq .id":                                                    "2012\n",
 		"api repos/o/r/issues/135 --jq .number":                                               "135\n",
@@ -140,7 +140,7 @@ func TestIssueUsageErrors(t *testing.T) {
 		{"extra argument", []string{"--title", "T", "--body-file", "b.md", "extra"}, "bot-sessions issue create: unexpected argument \"extra\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			calls := fakeGh(t, nil, nil)
+			calls := fakeGh(t, e, nil, nil)
 			code, _, stderr := runIssueArgs(e, tc.args...)
 			if code != 2 || !strings.Contains(stderr, tc.want) {
 				t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, tc.want)
@@ -154,7 +154,7 @@ func TestIssueUsageErrors(t *testing.T) {
 
 func TestIssueWithoutSubcommandFilesNothing(t *testing.T) {
 	e := testEnv(t, t.TempDir())
-	calls := fakeGh(t, nil, nil)
+	calls := fakeGh(t, e, nil, nil)
 	var stdout, stderr bytes.Buffer
 	code := e.run([]string{"issue", "--title", "T", "--body-file", "b.md"}, &stdout, &stderr)
 	want := "bot-sessions issue: name a subcommand before its flags, as in bot-sessions issue create --title ...\n"
@@ -255,7 +255,7 @@ func TestIssueDraftInsideFiledDraftSessionOpensAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return samePath(r.Worktree, wt) }); i < 0 || len(records[i].Next) != 0 {
+	if i := slices.IndexFunc(records, func(r sessionRecord) bool { return e.samePath(r.Worktree, wt) }); i < 0 || len(records[i].Next) != 0 {
 		t.Errorf("records = %+v, want the filed draft session without a next command", records)
 	}
 }
@@ -333,7 +333,7 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
-	fakeRunnerOf(t).fail = func([]string) error { return errors.New("exit status 1") }
+	fakeRunnerOf(t, e).fail = func([]string) error { return errors.New("exit status 1") }
 	if code, _, stderr := runDraftCode(e, "x"); code != 1 || stderr != "bot-sessions draft: wt: exit status 1\n" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
@@ -368,7 +368,7 @@ func fileFromURL(t *testing.T, url, mode, sub string, before ...string) (*env, [
 	}
 	e.moveTo(dir)
 	t.Setenv(modeEnv, mode)
-	fakeGh(t, map[string]string{"issue create --title T --body-file b.md": url + "\n"}, nil)
+	fakeGh(t, e, map[string]string{"issue create --title T --body-file b.md": url + "\n"}, nil)
 	var stdout, stderr bytes.Buffer
 	args := append(before, "issue", "create", "--title", "T", "--body-file", "b.md")
 	if code := e.run(args, &stdout, &stderr); code != 0 {

@@ -7,16 +7,21 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/singledash"
+	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 	"github.com/spf13/cobra"
 )
 
@@ -71,6 +76,38 @@ type env struct {
 	claude claude.Claude
 	// roborev runs roborev. A test sets its Command to stub roborev.
 	roborev roborev.Roborev
+
+	// The fields that follow reach the system and GitHub. Tests replace
+	// them. A function that takes an env gets the env it runs in, because
+	// run copies its env.
+
+	// goos is the operating system.
+	goos string
+	// lookPath finds a program on PATH.
+	lookPath func(file string) (string, error)
+	// selfPath is the bot-sessions program that each tab runs.
+	selfPath func() (string, error)
+	// pathBinaries lists each executable named name on PATH.
+	pathBinaries func(name string) []string
+	// toolVersion runs the named tool's version command.
+	toolVersion func(e *env, name string) (vers.Info, error)
+	// ghAuth fails when gh is signed out.
+	ghAuth func(e *env) error
+	// newRunner opens, finds and ends sessions.
+	newRunner func(e *env) runner.Runner
+	// interrupt sends Ctrl+C to a process's console. It is nil outside
+	// Windows.
+	interrupt func(e *env, pid int) error
+	// fetchNumbers asks GitHub which numbers name pull requests, and
+	// returns each one's closing issues.
+	fetchNumbers func(e *env, root, remote string, numbers []int) (map[int][]int, error)
+	// fetchChanged asks GitHub when each issue last changed.
+	fetchChanged func(e *env, root, remote string, issues []int) (map[int]time.Time, error)
+	// askOptIn asks whether to opt the repository in.
+	askOptIn func(e *env, root string, stdout io.Writer) error
+	// runCommand runs one command that start prints. With ask false, plan
+	// and build skip the opt-in question.
+	runCommand func(e *env, args []string, ask bool, stdout, stderr io.Writer) error
 }
 
 // newEnv is the env of this process.
@@ -79,7 +116,29 @@ func newEnv() (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &env{dir: wd, callerDir: wd, stdin: os.Stdin}, nil
+	return newEnvIn(wd, os.Stdin), nil
+}
+
+// newEnvIn is an env that runs in dir and reads stdin, with every field
+// that reaches the system set to its real function.
+func newEnvIn(dir string, stdin io.Reader) *env {
+	return &env{
+		dir:          dir,
+		callerDir:    dir,
+		stdin:        stdin,
+		goos:         runtime.GOOS,
+		lookPath:     exec.LookPath,
+		selfPath:     os.Executable,
+		pathBinaries: binariesOnPath,
+		toolVersion:  defaultToolVersion,
+		ghAuth:       defaultGhAuth,
+		newRunner:    defaultNewRunner,
+		interrupt:    systemInterrupt(),
+		fetchNumbers: defaultFetchNumbers,
+		fetchChanged: defaultFetchChanged,
+		askOptIn:     (*env).offerOptIn,
+		runCommand:   (*env).runStartCommand,
+	}
 }
 
 // path resolves p against e.dir, as the system resolves a path against the

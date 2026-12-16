@@ -53,6 +53,7 @@ func planFiles(t *testing.T, dir string) string {
 }
 
 func TestApprove(t *testing.T) {
+	t.Parallel()
 	dir := approveRepo(t, 14, 16)
 	e := testEnv(t, dir)
 	draft14 := filepath.Join(dir, "plans", "14.draft.md")
@@ -83,6 +84,7 @@ func TestApprove(t *testing.T) {
 }
 
 func TestApproveAll(t *testing.T) {
+	t.Parallel()
 	dir := approveRepo(t, 14)
 	e := testEnv(t, dir)
 	writeFile(t, filepath.Join(dir, "plans", "12.draft.md"), "# Plan\n")
@@ -100,6 +102,7 @@ func TestApproveAll(t *testing.T) {
 }
 
 func TestApproveLeavesFiles(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		args []string
@@ -131,6 +134,7 @@ func TestApproveLeavesFiles(t *testing.T) {
 }
 
 func TestApproveSavedPlan(t *testing.T) {
+	t.Parallel()
 	dir := approveRepo(t, 14)
 	e := testEnv(t, dir)
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
@@ -144,6 +148,7 @@ func TestApproveSavedPlan(t *testing.T) {
 }
 
 func TestApproveRejectsArguments(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for args, want := range map[string]string{
 		"":         "bot-sessions approve: name at least one issue number, or use --all\n",
@@ -162,6 +167,7 @@ func TestApproveRejectsArguments(t *testing.T) {
 }
 
 func TestApproveHelp(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	code, stdout, stderr := runApproveCode(e, "-h")
 	if code != 0 || stderr != "" {
@@ -171,6 +177,7 @@ func TestApproveHelp(t *testing.T) {
 }
 
 func TestPlanReady(t *testing.T) {
+	t.Parallel()
 	changed := time.Now().Add(-time.Hour)
 	tests := []struct {
 		name  string

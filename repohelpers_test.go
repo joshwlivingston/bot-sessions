@@ -111,7 +111,7 @@ func copyOriginFixture(t *testing.T, f originFixture, repo string) string {
 // testEnv is an env that runs in dir, with empty standard input.
 func testEnv(t *testing.T, dir string) *env {
 	t.Helper()
-	return &env{dir: dir, callerDir: dir, stdin: strings.NewReader("")}
+	return newEnvIn(dir, strings.NewReader(""))
 }
 
 // stubRemotes makes e's git answer git remote get-url from urls, which

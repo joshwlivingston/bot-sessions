@@ -178,7 +178,7 @@ func recordedIssues(t *testing.T, e *env) []int {
 
 func TestEndByPullRequest(t *testing.T) {
 	e, _ := startPlans(t)
-	calls := setPRs(t, map[int][]int{20: {14, 15}, 21: {}}, nil)
+	calls := setPRs(t, e, map[int][]int{20: {14, 15}, 21: {}}, nil)
 	code, stdout, stderr := runEndCode(t, e, "16", "20", "21", "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -200,7 +200,7 @@ func TestEndByPullRequest(t *testing.T) {
 
 func TestEndSkipsLookupForRecordedIssues(t *testing.T) {
 	e, _ := startPlans(t)
-	calls := setPRs(t, nil, errors.New("unexpected lookup"))
+	calls := setPRs(t, e, nil, errors.New("unexpected lookup"))
 	if code, _, stderr := runEndCode(t, e, "14", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -214,7 +214,7 @@ func TestEndSkipsLookupForRecordedIssues(t *testing.T) {
 
 func TestEndLookupFails(t *testing.T) {
 	e, _ := startPlans(t)
-	setPRs(t, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
+	setPRs(t, e, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
 	code, stdout, stderr := runEndCode(t, e, "20", "14")
 	if want := "bot-sessions end: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)

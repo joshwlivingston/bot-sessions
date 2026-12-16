@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// fetchNumbers asks GitHub which of the numbers name pull requests, and
+// defaultFetchNumbers asks GitHub which of the numbers name pull requests, and
 // returns each pull request's closing issues in this repository. A number
-// that names an issue, or nothing, is left out. Tests replace it.
-var fetchNumbers = func(e *env, root, remote string, numbers []int) (map[int][]int, error) {
+// that names an issue, or nothing, is left out.
+func defaultFetchNumbers(e *env, root, remote string, numbers []int) (map[int][]int, error) {
 	host, repo, err := ghRepo(e, root, remote)
 	if err != nil {
 		return nil, err
@@ -19,8 +19,8 @@ var fetchNumbers = func(e *env, root, remote string, numbers []int) (map[int][]i
 	return e.gh.PullRequestClosings(context.Background(), host, repo, numbers)
 }
 
-// fetchChanged asks GitHub when each issue last changed. Tests replace it.
-var fetchChanged = func(e *env, root, remote string, issues []int) (map[int]time.Time, error) {
+// defaultFetchChanged asks GitHub when each issue last changed.
+func defaultFetchChanged(e *env, root, remote string, issues []int) (map[int]time.Time, error) {
 	host, repo, err := ghRepo(e, root, remote)
 	if err != nil {
 		return nil, err
@@ -35,7 +35,7 @@ func (e *env) expandPRs(root, remote string, args, lookup []int, stdout io.Write
 	prs := map[int][]int{}
 	if len(lookup) > 0 {
 		var err error
-		if prs, err = fetchNumbers(e, root, remote, lookup); err != nil {
+		if prs, err = e.fetchNumbers(e, root, remote, lookup); err != nil {
 			return nil, err
 		}
 	}

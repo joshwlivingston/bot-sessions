@@ -198,15 +198,13 @@ func TestRepoHooksFindsOptInHooks(t *testing.T) {
 	e := testEnv(t, dir)
 	runOptInCode(t, e)
 	self := filepath.Join(t.TempDir(), "bot-sessions")
-	old := lookPath
-	t.Cleanup(func() { lookPath = old })
-	lookPath = func(file string) (string, error) {
+	e.lookPath = func(file string) (string, error) {
 		if file == "bot-sessions" {
 			return self, nil
 		}
 		return "", errors.New("not found")
 	}
-	if guard, rules := repoHooks(dir, self); !guard || len(rules) != len(rulesCalls()) {
+	if guard, rules := e.repoHooks(dir, self); !guard || len(rules) != len(rulesCalls()) {
 		t.Errorf("repoHooks = %v, %v, want true and every rules call", guard, rules)
 	}
 }

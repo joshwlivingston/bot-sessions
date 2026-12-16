@@ -93,7 +93,7 @@ func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 	if f.label != "branch-review:"+head {
 		t.Errorf("label = %q, want branch-review:%s", f.label, head)
 	}
-	if !samePath(f.dir, dir) {
+	if !e.samePath(f.dir, dir) {
 		t.Errorf("roborev ran in %q, want %q", f.dir, dir)
 	}
 	if !strings.Contains(f.prompt, "+a\n") || !strings.Contains(f.prompt, "## Diff from origin/main to "+head) {

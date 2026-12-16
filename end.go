@@ -144,7 +144,7 @@ func (e *env) end(issues []int, stdout io.Writer) error {
 	// Closing the session that end runs in would end end too.
 	if wt := os.Getenv(worktreeEnv); wt != "" {
 		for _, r := range records {
-			if !slices.Contains(issues, r.Issue) || !samePath(r.Worktree, wt) {
+			if !slices.Contains(issues, r.Issue) || !e.samePath(r.Worktree, wt) {
 				continue
 			}
 			if len(r.Next) > 0 {

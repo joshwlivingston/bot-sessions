@@ -79,10 +79,10 @@ func (r sessionRecord) closing() bool {
 // recordIndex finds the record whose worktree holds dir and returns its
 // index, or -1 when none does. Claude Code can run a command in a
 // subfolder of a worktree.
-func recordIndex(records []sessionRecord, dir string) int {
+func (e *env) recordIndex(records []sessionRecord, dir string) int {
 	for d := filepath.Clean(dir); ; {
 		for i, r := range records {
-			if samePath(r.Worktree, d) {
+			if e.samePath(r.Worktree, d) {
 				return i
 			}
 		}
@@ -98,7 +98,7 @@ func recordIndex(records []sessionRecord, dir string) int {
 // saves it. found is false when dir lies outside every record's worktree.
 func (e *env) updateRecord(dir string, change func(*sessionRecord)) (found bool, err error) {
 	err = e.updateSessions(func(records []sessionRecord) ([]sessionRecord, error) {
-		i := recordIndex(records, dir)
+		i := e.recordIndex(records, dir)
 		if found = i >= 0; found {
 			change(&records[i])
 		}

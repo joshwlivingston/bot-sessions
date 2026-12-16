@@ -67,6 +67,7 @@ func recordedModes(t *testing.T, e *env) string {
 }
 
 func TestContinueAll(t *testing.T) {
+	t.Parallel()
 	e, dir, pids, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
 	code, stdout, stderr := runContinueCode(e, "--all")
 	if code != 0 {
@@ -93,6 +94,7 @@ func TestContinueAll(t *testing.T) {
 }
 
 func TestContinueNamedIssue(t *testing.T) {
+	t.Parallel()
 	e, _, pids, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
 	if code, _, stderr := runContinueCode(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -123,8 +125,9 @@ func TestContinueNamedRange(t *testing.T) {
 }
 
 func TestContinueByPullRequest(t *testing.T) {
+	t.Parallel()
 	e, _, _, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
-	calls := setPRs(t, map[int][]int{20: {14}}, nil)
+	calls := setPRs(t, e, map[int][]int{20: {14}}, nil)
 	code, stdout, stderr := runContinueCode(e, "20")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -141,8 +144,9 @@ func TestContinueByPullRequest(t *testing.T) {
 }
 
 func TestContinueLookupFails(t *testing.T) {
+	t.Parallel()
 	e, _, _, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
-	setPRs(t, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
+	setPRs(t, e, nil, errors.New("gh api graphql: exit status 1: Bad credentials"))
 	code, _, stderr := runContinueCode(e, "20", "14")
 	if want := "bot-sessions continue: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -153,6 +157,7 @@ func TestContinueLookupFails(t *testing.T) {
 }
 
 func TestContinueLeavesPlanningSessions(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		changed time.Duration
@@ -164,7 +169,7 @@ func TestContinueLeavesPlanningSessions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e, _, pids, argvs := continuePlans(t, []int{14, 16}, []int{14})
-			setChanged(t, time.Now().Add(tt.changed), nil)
+			setChanged(t, e, time.Now().Add(tt.changed), nil)
 			code, stdout, stderr := runContinueCode(e, "--all")
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -190,6 +195,7 @@ func TestContinueLeavesPlanningSessions(t *testing.T) {
 }
 
 func TestContinueNothingReady(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	code, stdout, stderr := runContinueCode(e, "--all")
@@ -202,6 +208,7 @@ func TestContinueNothingReady(t *testing.T) {
 }
 
 func TestContinueSkipsBuildAndClosingSessions(t *testing.T) {
+	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeStart(t, e, "windows")
@@ -228,6 +235,7 @@ func TestContinueSkipsBuildAndClosingSessions(t *testing.T) {
 }
 
 func TestContinueSkipsPlanSessionElsewhere(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	elsewhere := t.TempDir()
@@ -243,6 +251,7 @@ func TestContinueSkipsPlanSessionElsewhere(t *testing.T) {
 }
 
 func TestContinueKeepsPlanSession(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		setup   func(t *testing.T, e *env, wt string)
@@ -279,6 +288,7 @@ func TestContinueKeepsPlanSession(t *testing.T) {
 }
 
 func TestContinueRejectsArguments(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for args, want := range map[string]string{
 		"":         "bot-sessions continue: name at least one issue or pull request number, or use --all\n",
@@ -298,6 +308,7 @@ func TestContinueRejectsArguments(t *testing.T) {
 }
 
 func TestContinueHelp(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	code, stdout, stderr := runContinueCode(e, "-h")
 	if code != 0 || stderr != "" {
@@ -307,6 +318,7 @@ func TestContinueHelp(t *testing.T) {
 }
 
 func TestContinueSavesApprovedDraft(t *testing.T) {
+	t.Parallel()
 	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
 	draft := filepath.Join(dir, "plans", "14.draft.md")
 	writeFile(t, draft, "# Plan\r\n\r\n- Step one\r\n")
@@ -336,6 +348,7 @@ func TestContinueSavesApprovedDraft(t *testing.T) {
 }
 
 func TestContinueKeepsUnsavedApproval(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		edit    bool
@@ -357,7 +370,7 @@ func TestContinueKeepsUnsavedApproval(t *testing.T) {
 			if tt.edit {
 				writeFile(t, draft, "# Plan, revised\n")
 			}
-			setChanged(t, time.Now().Add(tt.changed), nil)
+			setChanged(t, e, time.Now().Add(tt.changed), nil)
 			code, stdout, stderr := runContinueCode(e, "14")
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -407,6 +420,7 @@ func writeApprovedDraft(t *testing.T, dir string, n int) {
 }
 
 func TestContinueRemovesApprovalWithoutDraft(t *testing.T) {
+	t.Parallel()
 	e, dir, _, _ := continuePlans(t, []int{14}, nil)
 	draft := filepath.Join(dir, "plans", "14.draft.md")
 	writeFile(t, draft, "# Plan\n")
@@ -444,6 +458,7 @@ func TestContinueAllHandsOffBeforeRestarting(t *testing.T) {
 }
 
 func TestContinueKeepsRestartedPlanSessionWorktree(t *testing.T) {
+	t.Parallel()
 	e, dir, pids, argvs := continuePlans(t, []int{14, 16}, []int{16})
 	wt := worktreeOf(t, e, 14)
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
@@ -478,6 +493,7 @@ func TestContinueKeepsRestartedPlanSessionWorktree(t *testing.T) {
 }
 
 func TestContinueSkipsWorktreeThatGitCantRead(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		damage func(t *testing.T, wt string)
 		want   string
@@ -511,10 +527,11 @@ func TestContinueSkipsWorktreeThatGitCantRead(t *testing.T) {
 }
 
 func TestContinueInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
+	t.Parallel()
 	e, _, _, argvs := continuePlans(t, []int{14}, []int{14})
 	wt := worktreeOf(t, e, 14)
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
-	setPRs(t, nil, errors.New("gh is offline"))
+	setPRs(t, e, nil, errors.New("gh is offline"))
 	e.moveTo(wt)
 	code, _, stderr := runContinueCode(e, "14", "99")
 	if code != 1 || !strings.Contains(stderr, "gh is offline") || !strings.HasSuffix(stderr, "#14's session stays open, so these errors stay readable; run the command again for #14\n") {
@@ -526,6 +543,7 @@ func TestContinueInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
 }
 
 func TestContinueIgnoresOldConfig(t *testing.T) {
+	t.Parallel()
 	e, dir, _, argvs := continuePlans(t, []int{12, 14}, []int{12})
 	writeFile(t, filepath.Join(dir, ".bot-sessions.json"), `{"planPrompt": "/plan issue {n}", "planFile": "docs/{n}.md"}`)
 	writeNested(t, filepath.Join(dir, "docs", "14.md"), "# Plan\n")
@@ -543,10 +561,10 @@ func TestContinueIgnoresOldConfig(t *testing.T) {
 
 // setChanged makes fetchChanged report that every issue last changed at
 // changed, and returns the issues of each call.
-func setChanged(t *testing.T, changed time.Time, err error) *[][]int {
+func setChanged(t *testing.T, e *env, changed time.Time, err error) *[][]int {
 	t.Helper()
 	var calls [][]int
-	fetchChanged = func(_ *env, _, _ string, issues []int) (map[int]time.Time, error) {
+	e.fetchChanged = func(_ *env, _, _ string, issues []int) (map[int]time.Time, error) {
 		calls = append(calls, issues)
 		m := map[int]time.Time{}
 		for _, n := range issues {
@@ -558,8 +576,9 @@ func setChanged(t *testing.T, changed time.Time, err error) *[][]int {
 }
 
 func TestContinueWithoutPlansSkipsChangeLookup(t *testing.T) {
+	t.Parallel()
 	e, _, _, argvs := continuePlans(t, []int{14}, nil)
-	calls := setChanged(t, time.Time{}, errors.New("unexpected lookup"))
+	calls := setChanged(t, e, time.Time{}, errors.New("unexpected lookup"))
 	code, stdout, stderr := runContinueCode(e, "14")
 	if want := "#14 is still planning: plans/14.md is missing\nno plan session is ready to continue\n"; code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
@@ -573,8 +592,9 @@ func TestContinueWithoutPlansSkipsChangeLookup(t *testing.T) {
 }
 
 func TestContinueChangeLookupFails(t *testing.T) {
+	t.Parallel()
 	e, _, pids, argvs := continuePlans(t, []int{12, 14}, []int{12})
-	setChanged(t, time.Time{}, errors.New("gh api graphql: exit status 1: Bad credentials"))
+	setChanged(t, e, time.Time{}, errors.New("gh api graphql: exit status 1: Bad credentials"))
 	code, stdout, stderr := runContinueCode(e, "12", "14")
 	if want := "bot-sessions continue: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want || stdout != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
@@ -588,6 +608,7 @@ func TestContinueChangeLookupFails(t *testing.T) {
 }
 
 func TestContinueFromWorktreeBuildsMainPlan(t *testing.T) {
+	t.Parallel()
 	e, mainWT, wt, argvs := newStartWorktree(t)
 	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
 		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)

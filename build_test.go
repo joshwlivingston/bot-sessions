@@ -19,6 +19,7 @@ func runBuildCode(e *env, args ...string) (int, string, string) {
 }
 
 func TestBuild(t *testing.T) {
+	t.Parallel()
 	e, dir, _, argvs := continuePlans(t, []int{14, 16}, nil)
 	drafts := map[string]string{"14": "# Plan\r\n\r\n- Step one\r\n", "16": "# Plan\n"}
 	for n, body := range drafts {
@@ -45,6 +46,7 @@ func TestBuild(t *testing.T) {
 }
 
 func TestBuildAll(t *testing.T) {
+	t.Parallel()
 	e, dir, _, argvs := continuePlans(t, []int{14, 16}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	code, stdout, stderr := runBuildCode(e, "--all")
@@ -105,6 +107,7 @@ func TestBuildHandsOffInsidePlanSession(t *testing.T) {
 }
 
 func TestBuildLeavesFiles(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		args []string
@@ -133,6 +136,7 @@ func TestBuildLeavesFiles(t *testing.T) {
 }
 
 func TestBuildSavedPlan(t *testing.T) {
+	t.Parallel()
 	e, dir, _, argvs := continuePlans(t, []int{14}, []int{14})
 	code, stdout, stderr := runBuildCode(e, "14")
 	want := "#14's plan is already saved in plans/14.md\nclosing the plan session for #14\nremoved " + worktreeOf(t, e, 14) + "\n" +
@@ -146,6 +150,7 @@ func TestBuildSavedPlan(t *testing.T) {
 }
 
 func TestBuildRejectsArguments(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for args, want := range map[string]string{
 		"":         "bot-sessions build: name at least one issue number, or use --all\nusage: bot-sessions build (--all | N...)\n",

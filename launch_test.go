@@ -7,6 +7,7 @@ import (
 )
 
 func TestParseSessionArgs(t *testing.T) {
+	t.Parallel()
 	for _, s := range []session{{issue: 422, mode: "plan"}, {issue: 7, mode: "build", replace: true, fresh: "abc"}, {mode: "draft", promptFile: "p.txt"}} {
 		got, ok := parseSessionArgs(sessionArgs(os.Args[0], s))
 		if want := (sessionProcess{issue: s.issue, mode: s.mode}); !ok || got != want {
@@ -28,6 +29,7 @@ func TestParseSessionArgs(t *testing.T) {
 }
 
 func TestFreshBaseEmptyRemote(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	origin := t.TempDir()
@@ -44,6 +46,7 @@ func TestFreshBaseEmptyRemote(t *testing.T) {
 }
 
 func TestFreshBaseRemoteWithoutMainOrHead(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	origin := t.TempDir()

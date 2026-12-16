@@ -44,9 +44,9 @@ func (f *fakeRunner) Open(windows []runner.Window, opened func(i int)) (string, 
 }
 
 // fakeRunnerOf returns the fakeRunner that fakeStart installed.
-func fakeRunnerOf(t *testing.T) *fakeRunner {
+func fakeRunnerOf(t *testing.T, e *env) *fakeRunner {
 	t.Helper()
-	f, ok := newRunner().(*fakeRunner)
+	f, ok := e.newRunner(e).(*fakeRunner)
 	if !ok {
 		t.Fatal("fakeStart has not run")
 	}
@@ -59,24 +59,20 @@ func fakeRunnerOf(t *testing.T) *fakeRunner {
 func fakeStart(t *testing.T, e *env, system string) *[][]string {
 	t.Helper()
 	var argvs [][]string
-	oldGOOS, oldLookPath, oldVersion, oldAuth, oldRunner, oldSelf, oldBinaries, oldFetch, oldChanged, oldAsk := goos, lookPath, toolVersion, ghAuth, newRunner, selfPath, pathBinaries, fetchNumbers, fetchChanged, askOptIn
-	t.Cleanup(func() {
-		goos, lookPath, toolVersion, ghAuth, newRunner, selfPath, pathBinaries, fetchNumbers, fetchChanged, askOptIn = oldGOOS, oldLookPath, oldVersion, oldAuth, oldRunner, oldSelf, oldBinaries, oldFetch, oldChanged, oldAsk
-	})
 	// The opt-in question has its own tests.
-	askOptIn = func(*env, string, io.Writer) error { return nil }
+	e.askOptIn = func(*env, string, io.Writer) error { return nil }
 	// Every number names an issue.
-	fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return map[int][]int{}, nil }
+	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return map[int][]int{}, nil }
 	// Every issue last changed before its plan was saved.
-	fetchChanged = func(*env, string, string, []int) (map[int]time.Time, error) { return map[int]time.Time{}, nil }
-	pathBinaries = func(name string) []string { return []string{filepath.Join("bin", name)} }
-	selfPath = func() (string, error) { return "bot-sessions", nil }
+	e.fetchChanged = func(*env, string, string, []int) (map[int]time.Time, error) { return map[int]time.Time{}, nil }
+	e.pathBinaries = func(name string) []string { return []string{filepath.Join("bin", name)} }
+	e.selfPath = func() (string, error) { return "bot-sessions", nil }
 	writeRoborevHook(t, filepath.Join(e.dir, ".git", "hooks"))
-	goos = system
-	lookPath = func(file string) (string, error) { return file, nil }
-	toolVersion, ghAuth = fakeVersions, ghSignedIn
-	fake := &fakeRunner{Terminal: runner.Terminal{GOOS: system, Interrupt: interrupt}, argvs: &argvs}
-	newRunner = func() runner.Runner { return fake }
+	e.goos = system
+	e.lookPath = func(file string) (string, error) { return file, nil }
+	e.toolVersion, e.ghAuth = fakeVersions, ghSignedIn
+	fake := &fakeRunner{Terminal: defaultNewRunner(e).(runner.Terminal), argvs: &argvs}
+	e.newRunner = func(*env) runner.Runner { return fake }
 	return &argvs
 }
 
@@ -145,10 +141,11 @@ func newStartRepo(t *testing.T) string {
 }
 
 func TestStartMissingSetup(t *testing.T) {
+	t.Parallel()
 	t.Run("no wt", func(t *testing.T) {
 		e := testEnv(t, newStartRepo(t))
 		argvs := fakeStart(t, e, "windows")
-		lookPath = func(file string) (string, error) {
+		e.lookPath = func(file string) (string, error) {
 			if file == "wt" {
 				return "", errors.New("not found")
 			}
@@ -165,6 +162,7 @@ func TestStartMissingSetup(t *testing.T) {
 }
 
 func TestStartRejectsArguments(t *testing.T) {
+	t.Parallel()
 	const usage = "usage: " + startSynopsis + "\n"
 	tests := []struct {
 		name string
@@ -201,6 +199,7 @@ func TestStartRejectsArguments(t *testing.T) {
 }
 
 func TestNextStep(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	plan := sessionRecord{Issue: 12, Mode: "plan"}
 	build := sessionRecord{Issue: 12, Mode: "build"}
@@ -256,12 +255,10 @@ func setStages(t *testing.T, targets map[int]gh.MergeTarget, issues []gh.Issue, 
 // recordCommands makes start record each command instead of running it.
 // A command that skips the opt-in question gets " without asking" after it.
 // A command whose words are in failing fails.
-func recordCommands(t *testing.T, failing ...string) *[]string {
+func recordCommands(t *testing.T, e *env, failing ...string) *[]string {
 	t.Helper()
-	old := runCommand
-	t.Cleanup(func() { runCommand = old })
 	var ran []string
-	runCommand = func(_ *env, args []string, ask bool, _, _ io.Writer) error {
+	e.runCommand = func(_ *env, args []string, ask bool, _, _ io.Writer) error {
 		words := strings.Join(args, " ")
 		if ask {
 			ran = append(ran, words)
@@ -288,7 +285,7 @@ func TestStartRunsEachIssuesNextStep(t *testing.T) {
 		20: closedIssue,
 	}, []gh.Issue{issue(12), issue(16), issue(18, blockedBy(ref(12, "OPEN")))}, 30)
 	addRecord(t, e, sessionRecord{Issue: 20, Mode: "review", Worktree: filepath.Join(dir, "wt-20")})
-	ran := recordCommands(t)
+	ran := recordCommands(t, e)
 	code, stdout, stderr := runStartCode(e, "12", "14", "16", "18", "20", "12")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -313,7 +310,7 @@ func TestStartRange(t *testing.T) {
 		16: openIssue,
 	}, []gh.Issue{issue(12), issue(14), issue(16)}, 30)
 	setRangeIssues(t, 12, 13, 14, 16)
-	ran := recordCommands(t)
+	ran := recordCommands(t, e)
 	code, stdout, stderr := runStartCode(e, "12:16", "13")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -331,7 +328,7 @@ func TestStartRejectsNumbersThatArentIssues(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, map[int]gh.MergeTarget{12: openIssue, 20: {IsPR: true, State: "OPEN"}}, []gh.Issue{issue(12)})
-	ran := recordCommands(t)
+	ran := recordCommands(t, e)
 	const pr, missing = "bot-sessions start: #20 isn't an issue in o/r\n", "bot-sessions start: #99 isn't an issue in o/r\n"
 	for _, tt := range []struct {
 		args []string
@@ -359,7 +356,7 @@ func TestStartDraftLabel(t *testing.T) {
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	setStages(t, map[int]gh.MergeTarget{41: openIssue, 42: openIssue}, []gh.Issue{issue(41), issue(42, blockedBy(ref(41, "OPEN")))})
-	ran := recordCommands(t)
+	ran := recordCommands(t, e)
 	draft := sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-1")}
 	addRecord(t, e, draft)
 	code, stdout, stderr := runStartCode(e, "draft-1")
@@ -403,7 +400,7 @@ func TestStartStalePlan(t *testing.T) {
 			writeApprovedDraft(t, dir, 14)
 			setTime(t, filepath.Join(dir, "plans", "14.approved"), changed.Add(-time.Minute))
 			addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, e, 14), Started: tt.started})
-			ran := recordCommands(t)
+			ran := recordCommands(t, e)
 			code, stdout, stderr := runStartCode(e, "14")
 			if code != 0 || stdout != tt.want || stderr != "" {
 				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, tt.want)
@@ -457,7 +454,7 @@ func TestStartDryRun(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
-	ran := recordCommands(t)
+	ran := recordCommands(t, e)
 	for _, flag := range []string{"--dry-run", "-n"} {
 		code, stdout, stderr := runStartCode(e, flag, "12")
 		if code != 0 || stdout != "bot-sessions review 12\n" || stderr != "" {
@@ -473,7 +470,7 @@ func TestStartContinuesAfterFailedCommand(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
-	ran := recordCommands(t, "plan 12")
+	ran := recordCommands(t, e, "plan 12")
 	code, stdout, stderr := runStartCode(e, "12", "14")
 	if want := "bot-sessions plan: boom\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
@@ -503,7 +500,7 @@ func TestStartMode(t *testing.T) {
 		{[]string{"-m", "build", "14"}, "build 14"},
 	}
 	for _, tt := range tests {
-		ran := recordCommands(t)
+		ran := recordCommands(t, e)
 		code, stdout, stderr := runStartCode(e, tt.args...)
 		if code != 0 || stdout != "bot-sessions "+tt.want+"\n" || stderr != "" {
 			t.Errorf("start %v: exit code = %d, stdout = %q, stderr = %q, want 0 and bot-sessions %s", tt.args, code, stdout, stderr, tt.want)
@@ -519,7 +516,7 @@ func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	setStages(t, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12)})
-	recordCommands(t)
+	recordCommands(t, e)
 	code, stdout, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "start", "12")
 	if want := "bot-sessions -C " + shellQuote(dir) + " plan 12\n"; code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
@@ -571,7 +568,7 @@ func TestStartAll(t *testing.T) {
 			e := testEnv(t, dir)
 			fakeStart(t, e, "windows")
 			setStartAll(t, e, dir)
-			ran := recordCommands(t)
+			ran := recordCommands(t, e)
 			setStdin(e, tt.input)
 			code, stdout, stderr := runStartCode(e, tt.args...)
 			if code != 0 || stderr != "" {
@@ -594,7 +591,7 @@ func TestStartAllWithoutSteps(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12, blockedBy(refIn("o/other", 1, "OPEN")))})
-	ran := recordCommands(t)
+	ran := recordCommands(t, e)
 	code, stdout, stderr := runStartCode(e, "--all")
 	if want := "#12 is blocked by o/other#1\nno issue has a next step\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
@@ -615,7 +612,7 @@ func TestStartAllYesSkipsOptInQuestion(t *testing.T) {
 	pid, _ := startHelper(t, "sleep")
 	setWrapper(t, e, worktreeOf(t, e, 12), pid, time.Now())
 	setStages(t, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
-	askOptIn = (*env).offerOptIn
+	e.askOptIn = (*env).offerOptIn
 	setStdin(e, "")
 	code, stdout, stderr := runStartCode(e, "--yes", "--all")
 	if code != 0 {
@@ -674,6 +671,7 @@ func newBareLayout(t *testing.T) (*env, string, string, *[][]string) {
 }
 
 func TestWorktreePathsBareRepository(t *testing.T) {
+	t.Parallel()
 	e, mainWT, other, _ := newBareLayout(t)
 	got, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
@@ -685,6 +683,7 @@ func TestWorktreePathsBareRepository(t *testing.T) {
 }
 
 func TestWorktreePathsBareRepositoryWithoutDefaultBranch(t *testing.T) {
+	t.Parallel()
 	e, mainWT, other, _ := newBareLayout(t)
 	mustGit(t, other, "worktree", "remove", mainWT)
 	got, err := e.git.WorktreePaths(e.dir)
@@ -702,6 +701,7 @@ func prompts(argvs [][]string) string {
 }
 
 func TestStartHelp(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	// Help wins over --yes, which needs --all.
 	code, stdout, stderr := runStartCode(e, "--yes", "-h")

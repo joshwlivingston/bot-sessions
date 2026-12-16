@@ -19,7 +19,7 @@ import (
 func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) (*env, *[]int) {
 	t.Helper()
 	e := testEnv(t, newRepo(t))
-	fakeStatusTools(t)
+	fakeStatusTools(t, e)
 	writeRoborevHook(t, filepath.Join(e.dir, ".git", "hooks"))
 	oldFetch, oldMerge, oldHead, oldList := fetchMergeTargets, mergePR, fetchPRHead, listReviews
 	t.Cleanup(func() { fetchMergeTargets, mergePR, fetchPRHead, listReviews = oldFetch, oldMerge, oldHead, oldList })
