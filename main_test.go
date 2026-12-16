@@ -45,6 +45,7 @@ func TestRunHelp(t *testing.T) {
 }
 
 func TestUsageLeavesOutHiddenCommands(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"-h"}, &stdout, &stderr); code != 0 {
@@ -656,6 +657,7 @@ var sampleValues = map[string]string{
 }
 
 func TestLongFlagForms(t *testing.T) {
+	t.Parallel()
 	for _, c := range allCommands(newRootCmd(&env{}, io.Discard, io.Discard)) {
 		name := strings.Join(commandArgs(c), " ")
 		c.Flags().VisitAll(func(f *pflag.Flag) {
@@ -695,6 +697,7 @@ func parseFresh(t *testing.T, name string, args ...string) *pflag.FlagSet {
 }
 
 func TestShortFlagForms(t *testing.T) {
+	t.Parallel()
 	shorthands := map[string]string{}
 	for _, c := range allCommands(newRootCmd(&env{}, io.Discard, io.Discard)) {
 		name := strings.Join(commandArgs(c), " ")

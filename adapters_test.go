@@ -229,3 +229,152 @@ func TestClaudeFormats(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// serialTests names the tests that may skip t.Parallel() without calling
+// t.Setenv, as FILE:TEST, with the reason each one runs alone.
+var serialTests = map[string]string{
+	"session_test.go:TestSessionReleasesClaimWhenClaudeFailsToStart":       "runs the session wrapper in the test process, which changes its folder",
+	"session_test.go:TestSessionFreshFailureNamesTheRecovery":              "runs the session wrapper in the test process, which changes its folder",
+	"session_test.go:TestDraftSessionKeepsThePromptWhenClaudeFailsToStart": "runs the session wrapper in the test process, which changes its folder",
+	"session_test.go:TestDraftSessionOutsideARepositoryNamesThePrompt":     "runs the session wrapper in the test process, which changes its folder",
+	"session_test.go:TestSessionRefusesMismatchedFlags":                    "runs the session wrapper in the test process, which changes its folder",
+	"wait_unix_test.go:TestWaitStopsOnInterrupt":                           "sends SIGINT, which reaches every test that waits for it",
+}
+
+// TestTestsRunInParallel fails on each t.Chdir call in this package's test
+// files, and on each test whose first statement is other than t.Parallel(),
+// unless the test calls t.Setenv, itself or through a helper, or
+// serialTests names it. Go holds parallel tests back until every serial test
+// ends, so each serial test slows the whole run.
+func TestTestsRunInParallel(t *testing.T) {
+	t.Parallel()
+	paths, err := filepath.Glob("*_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	files := map[string]*ast.File{}
+	for _, path := range paths {
+		if files[path], err = parser.ParseFile(fset, path, nil, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, v := range parallelViolations(fset, files, serialTests) {
+		t.Error(v)
+	}
+}
+
+// parallelViolations lists each t.Chdir call in files, keyed by file name,
+// and each test that skips t.Parallel() without calling t.Setenv, itself or
+// through a function in files, or having an entry in serial.
+func parallelViolations(fset *token.FileSet, files map[string]*ast.File, serial map[string]string) []string {
+	funcs := map[string]*ast.FuncDecl{}
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Body != nil {
+				funcs[fn.Name.Name] = fn
+			}
+		}
+	}
+	setenv := map[string]bool{}
+	var callsSetenv func(name string) bool
+	callsSetenv = func(name string) bool {
+		if found, ok := setenv[name]; ok {
+			return found
+		}
+		// A recursive helper reaches itself before its answer is known.
+		setenv[name] = false
+		found := false
+		ast.Inspect(funcs[name].Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return !found
+			}
+			if isMethodCall(call, "Setenv") {
+				found = true
+			} else if id, ok := call.Fun.(*ast.Ident); ok && funcs[id.Name] != nil && callsSetenv(id.Name) {
+				found = true
+			}
+			return !found
+		})
+		setenv[name] = found
+		return found
+	}
+	var found []string
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		file := files[path]
+		ast.Inspect(file, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok && isMethodCall(call, "Chdir") {
+				found = append(found, fmt.Sprintf("%s: t.Chdir changes the folder of every parallel test", fset.Position(call.Pos())))
+			}
+			return true
+		})
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || fn.Body == nil || !strings.HasPrefix(fn.Name.Name, "Test") || fn.Name.Name == "TestMain" {
+				continue
+			}
+			if startsParallel(fn) || callsSetenv(fn.Name.Name) {
+				continue
+			}
+			if _, ok := serial[filepath.Base(path)+":"+fn.Name.Name]; !ok {
+				found = append(found, fmt.Sprintf("%s: %s skips t.Parallel()", fset.Position(fn.Pos()), fn.Name.Name))
+			}
+		}
+	}
+	return found
+}
+
+// startsParallel reports whether fn's first statement calls t.Parallel().
+func startsParallel(fn *ast.FuncDecl) bool {
+	if len(fn.Body.List) == 0 {
+		return false
+	}
+	expr, ok := fn.Body.List[0].(*ast.ExprStmt)
+	if !ok {
+		return false
+	}
+	call, ok := expr.X.(*ast.CallExpr)
+	return ok && isMethodCall(call, "Parallel")
+}
+
+// isMethodCall reports whether call calls a method named name on a
+// variable, as in t.Chdir(dir).
+func isMethodCall(call *ast.CallExpr, name string) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != name {
+		return false
+	}
+	_, ok = sel.X.(*ast.Ident)
+	return ok
+}
+
+func TestParallelViolations(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, src string
+		want      []string
+	}{
+		{"parallel test", `func TestA(t *testing.T) { t.Parallel(); f() }`, nil},
+		{"serial test", `func TestA(t *testing.T) { f(); t.Parallel() }`, []string{"x_test.go:2:1: TestA skips t.Parallel()"}},
+		{"empty test", `func TestA(t *testing.T) {}`, []string{"x_test.go:2:1: TestA skips t.Parallel()"}},
+		{"t.Setenv", `func TestA(t *testing.T) { t.Setenv("A", "1") }`, nil},
+		{"t.Setenv in a helper", `func TestA(t *testing.T) { h(t) }; func h(t *testing.T) { g(t) }; func g(t *testing.T) { t.Setenv("A", "1") }`, nil},
+		{"recursive helper", `func TestA(t *testing.T) { h(t) }; func h(t *testing.T) { h(t) }`, []string{"x_test.go:2:1: TestA skips t.Parallel()"}},
+		{"listed test", `func TestB(t *testing.T) {}`, nil},
+		{"t.Chdir", `func TestA(t *testing.T) { t.Parallel(); t.Chdir("x") }`, []string{"x_test.go:2:42: t.Chdir changes the folder of every parallel test"}},
+		{"TestMain", `func TestMain(m *testing.M) {}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "x_test.go", "package p\n"+tc.src, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := parallelViolations(fset, map[string]*ast.File{"x_test.go": file}, map[string]string{"x_test.go:TestB": "reason"})
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("violations = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
