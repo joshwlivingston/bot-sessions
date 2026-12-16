@@ -399,7 +399,7 @@ func guardLine(command, psExe, cwd string, depth int) (parts []string, drafts []
 					text = restartPrompt(c, call)
 				case "submit":
 					var ds []draft
-					text, ds = submitPrompt(c, call)
+					text, ds = g.submitPrompt(c, call)
 					drafts = append(drafts, ds...)
 				default:
 					text = sessionCommandPrompt(c, call, sub)
@@ -2179,6 +2179,29 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 	return p.String()
 }
 
+// draftFile is the text of the draft at path, or else problem says why guard
+// can't read it. A draft that an earlier command in the line writes has the
+// text that command writes. A written file with the draft's name, under
+// another form of its path, leaves the text unknown.
+func (g *lineGuard) draftFile(path string) (text, problem string) {
+	if w, ok := g.written[path]; ok {
+		if w.known {
+			return w.text, ""
+		}
+		return "", "an earlier command in the line writes it, and the prompt can't show what it writes"
+	}
+	for written := range g.written {
+		if strings.EqualFold(filepath.Base(written), filepath.Base(path)) {
+			return "", "an earlier command in the line writes " + written + ", which may be the draft"
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Sprintf("%s can't be read", path)
+	}
+	return string(data), ""
+}
+
 // upstreamRepo names the repository that bot-sessions acts on in dir: the
 // upstream remote's when it exists, and origin's otherwise. bot-sessions
 // sets GH_REPO itself.
@@ -2215,7 +2238,7 @@ func addArguments(p *promptLines, args []string) {
 // and body from the issue's draft. drafts holds each title and body for the
 // chat check. A draft that guard can't find is unknown, so guard denies the
 // call. It returns "" for --help, which submits nothing.
-func submitPrompt(c shellCommand, call botSessionsCall) (string, []draft) {
+func (g *lineGuard) submitPrompt(c shellCommand, call botSessionsCall) (string, []draft) {
 	args := c.words[call.first:]
 	expanded := c.changesFrom(call.start)
 	// Cobra parses the command's flags with pflag too.
@@ -2255,13 +2278,23 @@ func submitPrompt(c shellCommand, call botSessionsCall) (string, []draft) {
 		return unknown("comes from a main worktree that guard can't find")
 	}
 	root := filepath.FromSlash(paths[0])
+	// bot-sessions opens issue n's worktree in this folder. Git in a folder
+	// that it doesn't list acts on the main checkout.
+	worktree := func(n int) (string, bool) {
+		wt := filepath.Join(root, ".claude", "worktrees", "issue-"+strconv.Itoa(n))
+		return wt, slices.ContainsFunc(paths, func(p string) bool {
+			a, b := filepath.Clean(filepath.FromSlash(p)), filepath.Clean(wt)
+			return a == b || goos == "windows" && strings.EqualFold(a, b)
+		})
+	}
 	var numbers []int
 	if *all {
-		// --all names each recorded review session with a draft. Every draft
-		// covers them.
+		// --all names each recorded review session with a draft. Each such
+		// session has a worktree, and an ended one has none.
 		files, _ := filepath.Glob(filepath.Join(root, prdraft.Dir, "*.pr.md"))
 		for _, f := range files {
-			if n, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".pr.md")); err == nil {
+			n, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".pr.md"))
+			if _, listed := worktree(n); err == nil && listed {
 				numbers = append(numbers, n)
 			}
 		}
@@ -2284,21 +2317,25 @@ func submitPrompt(c shellCommand, call botSessionsCall) (string, []draft) {
 	var drafts []draft
 	for _, n := range numbers {
 		p.add("Issue", fmt.Sprintf("#%d", n))
-		branch, err := (git.Git{}).Output(filepath.Join(root, ".claude", "worktrees", "issue-"+strconv.Itoa(n)), "symbolic-ref", "-q", "--short", "HEAD")
-		if err != nil || branch == "" {
-			branch = "(guard can't read the branch of #" + strconv.Itoa(n) + "'s worktree)"
+		branch := "(git lists no worktree for #" + strconv.Itoa(n) + ", so submit stops for it)"
+		if wt, listed := worktree(n); listed {
+			if b, err := (git.Git{}).Output(wt, "symbolic-ref", "-q", "--short", "HEAD"); err == nil && b != "" {
+				branch = b
+			} else {
+				branch = "(" + wt + " is detached, so submit stops for #" + strconv.Itoa(n) + ")"
+			}
 		}
 		p.add("Push", branch+" to "+pushRemote)
 		path := filepath.Join(root, filepath.FromSlash(prdraft.Path(n)))
-		data, err := os.ReadFile(path)
-		if err != nil {
-			p.add("Draft", fmt.Sprintf("(%s can't be read)", path))
+		text, problem := g.draftFile(path)
+		if problem != "" {
+			p.add("Draft", "("+problem+")")
 			// A number without a draft can name a pull request, whose issues'
 			// drafts guard can't find.
-			drafts = append(drafts, draft{action: "bot-sessions submit", repo: repo, titles: []draftText{{source: "comes from " + path + ", which guard can't read"}}})
+			drafts = append(drafts, draft{action: "bot-sessions submit", repo: repo, titles: []draftText{{source: "comes from " + path + ", which guard can't read: " + problem}}})
 			continue
 		}
-		title, body, err := prdraft.Parse(data)
+		title, body, err := prdraft.Parse([]byte(text))
 		if err != nil {
 			p.add("Draft", fmt.Sprintf("(%s: %v; submit stops for #%d before it pushes)", path, err, n))
 			continue
