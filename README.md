@@ -19,12 +19,12 @@ flowchart TD
     review
     end
     end
-    draft["Draft"] == "issue create" ==> issue
-    issue(["Issue N"]) == "plan N" ==> plan
     plan["Plan"] == "build N" ==> build
     build["Build"] == "submit N" ==> pr
     pr([PR]) == "review N" ==> review
     review["Review"] == "merge N" ==> main
+    draft["Draft"] == "issue create" ==> issue
+    issue(["Issue N"]) == "plan N" ==> plan
     workflow -. "draft" .-> draft
     plan -. "restart N" .-> plan
     build -. "restart N" .-> build
