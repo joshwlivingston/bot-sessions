@@ -628,8 +628,8 @@ func (g *lineGuard) changeDir(c shellCommand) bool {
 
 // recordWrites notes the files that c writes with > or >>, tee, or
 // PowerShell's Set-Content, Out-File, Add-Content and Tee-Object. It marks
-// the files that cp, mv, install, ln, Copy-Item, Move-Item and sed -i
-// change.
+// the files that cp, mv, install, ln, Copy-Item, Move-Item, sed -i and git
+// checkout, restore and switch change.
 func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 	if len(c.words) == 0 {
 		return
@@ -723,6 +723,7 @@ func (g *lineGuard) recordWrites(c shellCommand, dir string) {
 			}
 		}
 	}
+	g.gitChanges(c, dir)
 }
 
 // copyArgs reads the arguments of cp, mv, install or ln: the positionals,
@@ -2647,9 +2648,9 @@ func (g *lineGuard) fileBody(c shellCommand, file, dir string) (text string, kno
 	return string(data), true
 }
 
-// gitPushArgs finds git push in words and returns the folder git runs in
-// and the arguments after push.
-func gitPushArgs(words []string, dir string, posix bool) (string, []string, bool) {
+// gitArgs finds git in words and returns the folder git runs in, which -C
+// sets, the subcommand and the arguments after it.
+func gitArgs(words []string, dir string, posix bool) (gitDir, sub string, args []string, ok bool) {
 	for i, w := range words {
 		if !isProgram(w, "git") {
 			continue
@@ -2664,12 +2665,75 @@ func gitPushArgs(words []string, dir string, posix bool) (string, []string, bool
 			}
 			args = args[1:]
 		}
-		if len(args) > 0 && args[0] == "push" {
-			return dir, args[1:], true
+		if len(args) == 0 {
+			return "", "", nil, false
 		}
+		return dir, args[0], args[1:], true
+	}
+	return "", "", nil, false
+}
+
+// gitPushArgs finds git push in words and returns the folder git runs in
+// and the arguments after push.
+func gitPushArgs(words []string, dir string, posix bool) (string, []string, bool) {
+	gitDir, sub, args, ok := gitArgs(words, dir, posix)
+	if !ok || sub != "push" {
 		return "", nil, false
 	}
-	return "", nil, false
+	return gitDir, args, true
+}
+
+// gitPaths returns the paths, relative to git's folder, that git checkout,
+// restore or switch may change. whole is set when guard can't tell which
+// files change, such as when git checkout may name a branch or a path.
+func gitPaths(sub string, args []string) (paths []string, whole bool) {
+	switch sub {
+	case "switch":
+		return nil, true
+	case "checkout":
+		// Before --, git checkout may name a commit or a path.
+		i := slices.Index(args, "--")
+		if i < 0 {
+			return nil, true
+		}
+		return args[i+1:], false
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			return append(paths, args[i+1:]...), false
+		case strings.HasPrefix(a, "--pathspec-from-file"):
+			return nil, true
+		case a == "-s" || a == "--source":
+			i++
+		case strings.HasPrefix(a, "-"):
+		default:
+			paths = append(paths, a)
+		}
+	}
+	return paths, false
+}
+
+// gitChanges marks the files that git checkout, restore or switch changes.
+// A change that guard can't narrow covers the folder git runs in and its
+// worktree, which may be another form of the same path.
+func (g *lineGuard) gitChanges(c shellCommand, dir string) {
+	gitDir, sub, args, ok := gitArgs(c.words, dir, !g.ps)
+	if !ok || (sub != "checkout" && sub != "restore" && sub != "switch") {
+		return
+	}
+	paths, whole := gitPaths(sub, args)
+	if !whole {
+		for _, p := range paths {
+			g.markChanged(gitDir, p)
+		}
+		return
+	}
+	g.markChanged(gitDir, ".")
+	if root, err := (git.Git{}).Root(gitDir); err == nil {
+		g.markChanged(gitDir, filepath.Clean(filepath.FromSlash(root)))
+	}
 }
 
 // pushPrompt describes a git push: the remote and its repository, the

@@ -644,6 +644,7 @@ func TestGuardBodyFileSource(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	mustGit(t, dir, "init", "-q")
 	oldGoos, oldCygpath := goos, cygpath
 	t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })
 	goos = "windows"
@@ -699,6 +700,12 @@ func TestGuardBodyFileSource(t *testing.T) {
 		{"sed -i with a suffix and -e", "Bash", "sed -i.bak -e s/a/b/ body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"sed -ni", "Bash", "sed -ni p body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
 		{"sed that reads the body", "Bash", "sed 's/a/b/' body.md > /tmp/y && gh issue create -t T -F body.md", "Body (from body.md):\nold body"},
+		{"git checkout --", "Bash", "git checkout -- body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"git restore", "Bash", "git restore body.md && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"git -C restore", "Bash", "git -C sub restore body.md && gh issue create -t T -F sub/body.md", "an earlier command in the line writes"},
+		{"git checkout a branch", "Bash", "git checkout main && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"git switch", "Bash", "git switch main && gh issue create -t T -F body.md", "an earlier command in the line writes"},
+		{"git checkout of another file", "Bash", "git checkout -- notes.md && gh issue create -t T -F body.md", "Body (from body.md):\nold body"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Some bodies stay unread, and the chat can't show them.
