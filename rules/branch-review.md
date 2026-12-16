@@ -14,7 +14,7 @@ A review session checks the branch against #N and every issue that its PR closes
     - Write the PR's final title and body from [Pull requests](#pull-requests). Save them in `plans/N.pr.md` in the main worktree: the title on the first line, a blank line, then the body.
     - Show the draft in chat with the items that [Who does what](#who-does-what) lists, with the base branch `{baseBranch}`. Leave out the PR number when the branch lacks an open PR.
     - End the turn with the submit command in a fenced code block, such as `bot-sessions -C C:\projects\app submit 60`, with the main worktree's full path. Don't run it. [Who does what](#who-does-what) names who runs it.
-5. After the maintainer merges the PR, check with `gh pr view` and `gh issue view` that the PR is merged and each issue it closes is closed. Then send the session's last message:
+5. After the PR is merged, as [Who does what](#who-does-what) describes, check with `gh pr view` and `gh issue view` that the PR is merged and each issue it closes is closed. Then send the session's last message:
     - The first line names the merged PR and each closed issue, e.g. `#17 is merged, and #16 is closed.`
     - After the first line comes the command that closes the session, in a fenced code block, such as `bot-sessions -C C:\projects\app end 16`, with the main worktree's full path.
     - Next comes a list with one item for each step that the maintainer still does by hand. When every step is done, the list says `Nothing is left to do.`
