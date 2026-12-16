@@ -28,9 +28,7 @@ flowchart TD
     review -. "restart -m build N" .-> build
     build & review -. "restart -m plan N" .-> plan
     workflow -. "draft" .-> draft
-    review -. "restart N" .-> review
-    plan -. "restart N" .-> plan
-    build -. "restart N" .-> build
+    workflow -. "restart N" .-> workflow
     main([main]) -. "test --draft" .-> draft
 ```
 
