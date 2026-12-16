@@ -23,7 +23,7 @@ func fakeReview(t *testing.T, e *env, prs map[int][]int, openPRs map[int][]int, 
 	argvs := fakeStart(t, e, "windows")
 	oldTargets, oldHead, oldPush := fetchMergeTargets, fetchPRHead, pushRepository
 	t.Cleanup(func() { fetchMergeTargets, fetchPRHead, pushRepository = oldTargets, oldHead, oldPush })
-	fetchNumbers = func(_, _ string, numbers []int) (map[int][]int, error) {
+	fetchNumbers = func(_ *env, _, _ string, numbers []int) (map[int][]int, error) {
 		out := map[int][]int{}
 		for _, n := range numbers {
 			if closes, ok := prs[n]; ok {
@@ -32,17 +32,17 @@ func fakeReview(t *testing.T, e *env, prs map[int][]int, openPRs map[int][]int, 
 		}
 		return out, nil
 	}
-	fetchMergeTargets = func(_, _ string, numbers []int) (map[int]gh.MergeTarget, error) {
+	fetchMergeTargets = func(_ *env, _, _ string, numbers []int) (map[int]gh.MergeTarget, error) {
 		out := map[int]gh.MergeTarget{}
 		for _, n := range numbers {
 			out[n] = gh.MergeTarget{OpenPRs: openPRs[n]}
 		}
 		return out, nil
 	}
-	fetchPRHead = func(_, _ string, pr int) (gh.Head, error) {
+	fetchPRHead = func(_ *env, _, _ string, pr int) (gh.Head, error) {
 		return gh.Head{Branch: heads[pr], Repo: "me/r"}, nil
 	}
-	pushRepository = func(string) (string, string, error) { return "origin", "Me/R", nil }
+	pushRepository = func(*env, string) (string, string, error) { return "origin", "Me/R", nil }
 	return argvs
 }
 
@@ -98,7 +98,7 @@ func TestReviewPullRequestClosingTwoIssues(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, map[int][]int{30: {14, 16}}, nil, map[int]string{30: "feat/x"})
-	fetchMergeTargets = func(string, string, []int) (map[int]gh.MergeTarget, error) {
+	fetchMergeTargets = func(*env, string, string, []int) (map[int]gh.MergeTarget, error) {
 		t.Error("review looked up the pull request of a pull request")
 		return nil, nil
 	}
@@ -355,7 +355,7 @@ func TestReviewRefuses(t *testing.T) {
 			openPRs: map[int][]int{14: {30}},
 			heads:   map[int]string{30: "feat/x"},
 			prepare: func(t *testing.T, e *env, dir string) {
-				pushRepository = func(string) (string, string, error) { return "origin", "someone/r", nil }
+				pushRepository = func(*env, string) (string, string, error) { return "origin", "someone/r", nil }
 			},
 			want: "bot-sessions review: PR #30's branch is in me/r, and the push remote origin is someone/r\n",
 		},

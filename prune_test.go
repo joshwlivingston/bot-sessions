@@ -19,7 +19,7 @@ func setIssueStates(t *testing.T, states map[int]string) {
 	t.Helper()
 	old := fetchIssueStates
 	t.Cleanup(func() { fetchIssueStates = old })
-	fetchIssueStates = func(string, string, []int) (map[int]string, error) { return states, nil }
+	fetchIssueStates = func(*env, string, string, []int) (map[int]string, error) { return states, nil }
 }
 
 func setStdin(e *env, input string) {
@@ -271,7 +271,7 @@ func TestPruneReadsUpstreamRepository(t *testing.T) {
 	var remotes []string
 	old := fetchIssueStates
 	t.Cleanup(func() { fetchIssueStates = old })
-	fetchIssueStates = func(_, remote string, _ []int) (map[int]string, error) {
+	fetchIssueStates = func(_ *env, _, remote string, _ []int) (map[int]string, error) {
 		remotes = append(remotes, remote)
 		return map[int]string{14: "OPEN"}, nil
 	}
@@ -314,7 +314,7 @@ func TestPruneKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
 			t.Errorf("held: %s is gone: %v", f, err)
 		}
 	}
-	if registered, err := worktreeRegistered(dir, wt); err != nil || !registered {
+	if registered, err := e.worktreeRegistered(dir, wt); err != nil || !registered {
 		t.Errorf("held: git lists the worktree = %v, %v, want true", registered, err)
 	}
 	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
@@ -508,7 +508,7 @@ func TestPruneClosesEndedDraftSessions(t *testing.T) {
 	var asked [][]int
 	old := fetchIssueStates
 	t.Cleanup(func() { fetchIssueStates = old })
-	fetchIssueStates = func(_, _ string, numbers []int) (map[int]string, error) {
+	fetchIssueStates = func(_ *env, _, _ string, numbers []int) (map[int]string, error) {
 		asked = append(asked, numbers)
 		return map[int]string{14: "OPEN"}, nil
 	}

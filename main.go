@@ -60,6 +60,8 @@ type env struct {
 	// stdin is the input that commands read, such as the answers to
 	// cleanup's questions and guard's hook input.
 	stdin io.Reader
+	// git runs git. A test sets its Command to stub git.
+	git git.Git
 }
 
 // newEnv is the env of this process.
@@ -212,7 +214,7 @@ func cutDirs(args []string) (dirs, rest []string) {
 // enterDir resolves each folder that dirs name in turn against the one
 // before, starting at from, as git -C does. The last folder must be inside a
 // Git repository.
-func enterDir(from string, dirs []string) (string, error) {
+func (e *env) enterDir(from string, dirs []string) (string, error) {
 	dir := from
 	for _, d := range dirs {
 		dir = resolvePath(dir, d)
@@ -228,7 +230,7 @@ func enterDir(from string, dirs []string) (string, error) {
 			return "", fmt.Errorf("-C %s: the path is a file, not a folder", d)
 		}
 	}
-	if err := git.CheckRepo(dir); err != nil {
+	if err := e.git.CheckRepo(dir); err != nil {
 		return "", fmt.Errorf("-C %s: %v", dirs[len(dirs)-1], err)
 	}
 	return dir, nil
@@ -244,7 +246,7 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 	e.callerDirs = dirs
 	e.runArgs = args
 	if len(dirs) > 0 {
-		dir, err := enterDir(e.dir, dirs)
+		dir, err := e.enterDir(e.dir, dirs)
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
 			return 2

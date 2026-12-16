@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
@@ -67,9 +66,9 @@ func fakeStart(t *testing.T, e *env, system string) *[][]string {
 	// The opt-in question has its own tests.
 	askOptIn = func(*env, string, io.Writer) error { return nil }
 	// Every number names an issue.
-	fetchNumbers = func(string, string, []int) (map[int][]int, error) { return map[int][]int{}, nil }
+	fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return map[int][]int{}, nil }
 	// Every issue last changed before its plan was saved.
-	fetchChanged = func(string, string, []int) (map[int]time.Time, error) { return map[int]time.Time{}, nil }
+	fetchChanged = func(*env, string, string, []int) (map[int]time.Time, error) { return map[int]time.Time{}, nil }
 	pathBinaries = func(name string) []string { return []string{filepath.Join("bin", name)} }
 	selfPath = func() (string, error) { return "bot-sessions", nil }
 	writeRoborevHook(t, filepath.Join(e.dir, ".git", "hooks"))
@@ -91,7 +90,7 @@ func runStartCode(e *env, args ...string) (int, string, string) {
 // The repository root becomes <root> so snapshots match on every machine.
 func formatArgvs(t *testing.T, e *env, argvs [][]string) string {
 	t.Helper()
-	root, err := git.Root(e.dir)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,8 +246,8 @@ func setStages(t *testing.T, targets map[int]gh.MergeTarget, issues []gh.Issue, 
 	stubGhRepo(t)
 	oldFetch, oldLoad, oldPassed := fetchMergeTargets, loadRepo, branchReviewPassed
 	t.Cleanup(func() { fetchMergeTargets, loadRepo, branchReviewPassed = oldFetch, oldLoad, oldPassed })
-	fetchMergeTargets = func(string, string, []int) (map[int]gh.MergeTarget, error) { return targets, nil }
-	loadRepo = func(context.Context, string, string) (gh.Repo, error) {
+	fetchMergeTargets = func(*env, string, string, []int) (map[int]gh.MergeTarget, error) { return targets, nil }
+	loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
 		return gh.Repo{Name: "o/r", Issues: issues}, nil
 	}
 	branchReviewPassed = func(_ *env, _, _ string, pr int) bool { return slices.Contains(passed, pr) }
@@ -642,7 +641,7 @@ func newStartWorktree(t *testing.T) (*env, string, string, *[][]string) {
 	e := testEnv(t, dir)
 	wt := filepath.Join(dir, "wt")
 	mustGit(t, dir, "worktree", "add", "-q", wt)
-	worktrees, err := git.WorktreePaths(e.dir)
+	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil || len(worktrees) != 2 {
 		t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 	}
@@ -676,7 +675,7 @@ func newBareLayout(t *testing.T) (*env, string, string, *[][]string) {
 
 func TestWorktreePathsBareRepository(t *testing.T) {
 	e, mainWT, other, _ := newBareLayout(t)
-	got, err := git.WorktreePaths(e.dir)
+	got, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -688,7 +687,7 @@ func TestWorktreePathsBareRepository(t *testing.T) {
 func TestWorktreePathsBareRepositoryWithoutDefaultBranch(t *testing.T) {
 	e, mainWT, other, _ := newBareLayout(t)
 	mustGit(t, other, "worktree", "remove", mainWT)
-	got, err := git.WorktreePaths(e.dir)
+	got, err := e.git.WorktreePaths(e.dir)
 	if want := "bare repository: check out main in a worktree to hold the plan files"; err == nil || err.Error() != want {
 		t.Errorf("git.WorktreePaths = %q, %v, want error %q", got, err, want)
 	}

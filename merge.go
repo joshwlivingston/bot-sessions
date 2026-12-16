@@ -50,7 +50,7 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions merge: %v\n", err)
 		return 1
 	}
-	targets, err := fetchMergeTargets(root, remote, numbers)
+	targets, err := fetchMergeTargets(e, root, remote, numbers)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions merge: %v\n", err)
 		return 1
@@ -102,7 +102,7 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 	}
 	for i, pr := range prs {
 		fmt.Fprintf(stdout, "merging PR #%d\n", pr)
-		if err := mergePR(root, remote, pr, heads[pr], stdout, stderr); err != nil {
+		if err := mergePR(e, root, remote, pr, heads[pr], stdout, stderr); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions merge: PR #%d: %v\n", pr, err)
 			fmt.Fprintf(stderr, "bot-sessions merge: left unmerged: %s\n", refs(prs[i:]))
 			return 1
@@ -117,7 +117,7 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 func (e *env) checkBranchReviews(root, remote string, prs []int) (heads map[int]string, problems []string) {
 	heads = map[int]string{}
 	for _, pr := range prs {
-		head, err := fetchPRHead(root, remote, pr)
+		head, err := fetchPRHead(e, root, remote, pr)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("PR #%d: %v", pr, err))
 			continue
@@ -172,8 +172,8 @@ func refs(numbers []int) string {
 
 // fetchMergeTargets asks GitHub what each number names. A number that names
 // nothing is left out. Tests replace it.
-var fetchMergeTargets = func(root, remote string, numbers []int) (map[int]gh.MergeTarget, error) {
-	host, repo, err := ghRepo(root, remote)
+var fetchMergeTargets = func(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error) {
+	host, repo, err := ghRepo(e, root, remote)
 	if err != nil {
 		return nil, err
 	}
@@ -183,8 +183,8 @@ var fetchMergeTargets = func(root, remote string, numbers []int) (map[int]gh.Mer
 // mergePR squash-merges pull request pr in the upstream remote's repository,
 // and only while its head is the commit head, which the branch review
 // checked. gh's output goes to stdout and stderr. Tests replace it.
-var mergePR = func(root, remote string, pr int, head string, stdout, stderr io.Writer) error {
-	_, repo, err := ghRepo(root, remote)
+var mergePR = func(e *env, root, remote string, pr int, head string, stdout, stderr io.Writer) error {
+	_, repo, err := ghRepo(e, root, remote)
 	if err != nil {
 		return err
 	}

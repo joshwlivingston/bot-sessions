@@ -1089,19 +1089,19 @@ func isDigits(s string) bool {
 // saved by gh repo set-default, then the upstream, github and origin
 // remotes, in that order. It names where the repository came from.
 func defaultRepo(dir string) string {
-	entries, _ := git.ConfigMatches(dir, `^remote\..*\.gh-resolved$`)
+	entries, _ := (git.Git{}).ConfigMatches(dir, `^remote\..*\.gh-resolved$`)
 	for _, e := range entries {
 		remote := strings.TrimSuffix(strings.TrimPrefix(e.Key, "remote."), ".gh-resolved")
 		value := e.Value
 		if value == "base" {
-			value = git.RemoteRepo(dir, remote)
+			value = (git.Git{}).RemoteRepo(dir, remote)
 		}
 		if value != "" {
 			return value + " (set with gh repo set-default)"
 		}
 	}
 	for _, remote := range []string{"upstream", "github", "origin"} {
-		if r := git.RemoteRepo(dir, remote); r != "" {
+		if r := (git.Git{}).RemoteRepo(dir, remote); r != "" {
 			return r + " (from the " + remote + " remote)"
 		}
 	}
@@ -2122,11 +2122,11 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 	// The command uses the upstream remote when it exists, and origin
 	// otherwise. It sets GH_REPO itself.
 	remote := "origin"
-	if remotes, err := git.Remotes(dir); err == nil && slices.Contains(remotes, "upstream") {
+	if remotes, err := (git.Git{}).Remotes(dir); err == nil && slices.Contains(remotes, "upstream") {
 		remote = "upstream"
 	}
 	repo := "unknown; the " + remote + " remote in " + dir + " names no GitHub repository"
-	if r := git.RemoteRepo(dir, remote); r != "" {
+	if r := (git.Git{}).RemoteRepo(dir, remote); r != "" {
 		repo = r + " (from the " + remote + " remote)"
 	}
 	p.add("Repository", repo)
@@ -2266,7 +2266,7 @@ func gitPushArgs(words []string, dir string, posix bool) (string, []string, bool
 func (g *lineGuard) pushPrompt(c shellCommand, dir string, args []string) string {
 	pos := positionals(args, "-u", "--set-upstream", "-f", "--force", "--force-with-lease", "--tags", "--all", "--dry-run", "-n", "--no-verify", "-q", "--quiet", "-v", "--verbose", "--follow-tags", "--delete", "-d", "--atomic", "--porcelain", "--progress", "--prune", "--mirror")
 	gitIn := func(args ...string) string {
-		out, _ := git.Output(dir, args...)
+		out, _ := (git.Git{}).Output(dir, args...)
 		return out
 	}
 	branch := gitIn("symbolic-ref", "-q", "--short", "HEAD")
@@ -2289,7 +2289,7 @@ func (g *lineGuard) pushPrompt(c shellCommand, dir string, args []string) string
 		refs = []string{branch}
 	}
 	remoteLine := "Remote: " + remote
-	if r := git.RemoteRepo(dir, remote); r != "" {
+	if r := (git.Git{}).RemoteRepo(dir, remote); r != "" {
 		remoteLine += " (" + r + ")"
 	}
 	lines := []string{"Action: git push", remoteLine}

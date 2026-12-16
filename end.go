@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -71,11 +70,11 @@ func (e *env) runEnd(args []string, stdout, stderr io.Writer) int {
 	}
 	var issues []int
 	if lookupErr == nil {
-		issues, lookupErr = expandPRs(root, remote, numbers, lookup, stdout)
+		issues, lookupErr = e.expandPRs(root, remote, numbers, lookup, stdout)
 	}
 	if lookupErr != nil {
 		// Without a lookup, expandPRs only drops repeated issues.
-		issues, _ = expandPRs("", "", recorded, nil, io.Discard)
+		issues, _ = e.expandPRs("", "", recorded, nil, io.Discard)
 	}
 	if err := e.end(issues, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions end: %v\n", err)
@@ -114,16 +113,16 @@ func (e *env) parseNumberArgs(name, usage string, args []string, stdout, stderr 
 // endRemote is the main worktree and its upstream remote, which the pull
 // request lookup reads.
 func (e *env) endRemote() (root, remote string, err error) {
-	worktrees, err := git.WorktreePaths(e.dir)
+	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		return "", "", err
 	}
 	root = filepath.FromSlash(worktrees[0])
-	return root, upstreamRemote(root), nil
+	return root, e.upstreamRemote(root), nil
 }
 
 func (e *env) end(issues []int, stdout io.Writer) error {
-	worktrees, err := git.WorktreePaths(e.dir)
+	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		return err
 	}

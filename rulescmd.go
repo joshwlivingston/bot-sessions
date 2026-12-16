@@ -12,7 +12,6 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -46,7 +45,7 @@ func (e *env) runRulesList(args []string, stdout, stderr io.Writer) int {
 	if !e.preflight("rules list", stderr) {
 		return 1
 	}
-	root, err := git.Root(e.dir)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules list: %v\n", err)
 		return 1
@@ -126,7 +125,7 @@ func (e *env) runRulesExport(level string, args []string, stdout, stderr io.Writ
 	root := ""
 	if level == "repo" {
 		var err error
-		if root, err = git.Root(e.dir); err != nil {
+		if root, err = e.git.Root(e.dir); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions rules export: %v\n", err)
 			return 1
 		}
@@ -212,7 +211,7 @@ func (e *env) runRules(args []string, stdout, stderr io.Writer) int {
 	if !e.preflight("rules", stderr) {
 		return 1
 	}
-	root, err := git.Root(e.dir)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules: %v\n", err)
 		return 1
@@ -222,7 +221,7 @@ func (e *env) runRules(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions rules: %v\n", err)
 		return 1
 	}
-	printRules(stdout, text, root)
+	e.printRules(stdout, text, root)
 	return 0
 }
 
@@ -238,7 +237,7 @@ func (e *env) runRulesAdded(args []string, stdout, stderr io.Writer) int {
 	if !e.preflight("rules added", stderr) {
 		return 1
 	}
-	root, err := git.Root(e.dir)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules added: %v\n", err)
 		return 1
@@ -249,16 +248,16 @@ func (e *env) runRulesAdded(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if n <= len(topics) {
-		printRules(stdout, topics[n-1].text, root)
+		e.printRules(stdout, topics[n-1].text, root)
 	}
 	return 0
 }
 
 // printRules prints text rendered for the repository at root. Text that
 // holds only white space turns the topic off and prints nothing.
-func printRules(stdout io.Writer, text, root string) {
+func (e *env) printRules(stdout io.Writer, text, root string) {
 	if isOff(text) {
 		return
 	}
-	fmt.Fprintln(stdout, normalizeRules(renderRules(text, rulesParamsFor(root, "main"))))
+	fmt.Fprintln(stdout, normalizeRules(renderRules(text, e.rulesParamsFor(root, "main"))))
 }

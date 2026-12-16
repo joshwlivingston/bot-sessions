@@ -111,7 +111,7 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 	}
 	var base string
 	if fresh && len(targets) > 0 {
-		if base, err = freshBase(root, upstreamRemote(root)); err != nil {
+		if base, err = e.freshBase(root, e.upstreamRemote(root)); err != nil {
 			return errors.Join(append(errs, err)...)
 		}
 	}
@@ -134,7 +134,7 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 		}
 		// A review checks the branch, which a detached worktree lacks.
 		if m == "review" {
-			branch, err := hasBranch(r.Worktree)
+			branch, err := e.hasBranch(r.Worktree)
 			if err == nil && !branch {
 				err = fmt.Errorf("#%d has no branch: %s is detached", r.Issue, r.Worktree)
 			}
@@ -261,7 +261,7 @@ func (e *env) checkRestartable(root string, r sessionRecord) error {
 		return err
 	}
 	// Git in an unlisted folder acts on the main checkout.
-	registered, err := worktreeRegistered(root, r.Worktree)
+	registered, err := e.worktreeRegistered(root, r.Worktree)
 	if err != nil {
 		return err
 	}

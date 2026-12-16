@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	// main.go's version variable holds the build's own version.
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -27,7 +26,7 @@ var versionOutputs = map[string]string{
 }
 
 // fakeVersions makes each tool print its real version output.
-func fakeVersions(name string) (vers.Info, error) {
+func fakeVersions(_ *env, name string) (vers.Info, error) {
 	return vers.Parse(versionOutputs[name]), nil
 }
 
@@ -46,7 +45,7 @@ func runDoctorCode(t *testing.T, e *env) (int, string, string) {
 // <repo>, so goldens match on every machine.
 func withoutRepo(t *testing.T, e *env, out string) string {
 	t.Helper()
-	root, err := git.Root(e.dir)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,8 +115,8 @@ func TestDoctorProblems(t *testing.T) {
 }
 
 // fakeOutputs makes each tool print the given version output.
-func fakeOutputs(outputs map[string]string) func(string) (vers.Info, error) {
-	return func(name string) (vers.Info, error) {
+func fakeOutputs(outputs map[string]string) func(*env, string) (vers.Info, error) {
+	return func(_ *env, name string) (vers.Info, error) {
 		return vers.Parse(outputs[name]), nil
 	}
 }
@@ -157,11 +156,11 @@ func TestDoctorUnreadableVersion(t *testing.T) {
 func TestDoctorFailedVersionCommand(t *testing.T) {
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "linux")
-	toolVersion = func(name string) (vers.Info, error) {
+	toolVersion = func(e *env, name string) (vers.Info, error) {
 		if name == "claude" {
 			return vers.Info{}, errors.New("exit status 1")
 		}
-		return fakeVersions(name)
+		return fakeVersions(e, name)
 	}
 	code, stdout, _ := runDoctorCode(t, e)
 	want := "\nfail claude: claude --version failed: exit status 1\n     -> claude update\nok   tmux: tmux 3.4\n"

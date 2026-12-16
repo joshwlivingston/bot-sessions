@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -82,7 +81,7 @@ func (e *env) optInCheck() (doctorCheck, bool) {
 	if _, err := lookPath("git"); err != nil {
 		return doctorCheck{}, false
 	}
-	root, err := git.Root(e.dir)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		return doctorCheck{}, false
 	}
@@ -173,7 +172,7 @@ func (e *env) toolCheck(t tool) doctorCheck {
 	}
 	version := "installed"
 	if t.minVersion != "" {
-		info, p := t.versionCheck()
+		info, p := t.versionCheck(e)
 		if !p.isZero() {
 			if info.Number != "" {
 				return failed(t.name, info.Line+"; ", p)
@@ -182,7 +181,7 @@ func (e *env) toolCheck(t tool) doctorCheck {
 		}
 		version = info.Line
 	} else if t.versionArgs != nil {
-		if info, err := toolVersion(t.name); err == nil && info.Line != "" {
+		if info, err := toolVersion(e, t.name); err == nil && info.Line != "" {
 			version = info.Line
 		}
 	}

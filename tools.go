@@ -11,9 +11,9 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+
 	// main.go's version variable holds the build's own version.
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -154,10 +154,10 @@ var (
 	lookPath = exec.LookPath
 	// toolVersion runs the named tool's version command through its
 	// adapter.
-	toolVersion = func(name string) (vers.Info, error) {
+	toolVersion = func(e *env, name string) (vers.Info, error) {
 		switch name {
 		case "git":
-			return git.Version()
+			return e.git.Version()
 		case "gh":
 			return gh.Version()
 		case "roborev":
@@ -216,8 +216,8 @@ func versionAtLeast(have, want []int) bool {
 // versionCheck runs the tool's version command. It returns the version
 // output, and a problem when the version is unreadable or older than
 // minVersion.
-func (t tool) versionCheck() (vers.Info, problem) {
-	info, err := toolVersion(t.name)
+func (t tool) versionCheck(e *env) (vers.Info, problem) {
+	info, err := toolVersion(e, t.name)
 	command := t.name + " " + strings.Join(t.versionArgs, " ")
 	if err != nil && info.Line == "" {
 		return vers.Info{}, problem{msg: fmt.Sprintf("%s failed: %v", command, err), fix: fixFor(t.update), verb: "update"}
@@ -263,7 +263,7 @@ func (e *env) preflight(name string, stderr io.Writer) bool {
 		if _, err := lookPath(t.name); err != nil {
 			p = t.missing()
 		} else if t.minVersion != "" {
-			_, p = t.versionCheck()
+			_, p = t.versionCheck(e)
 		}
 		// An old tool can lack the commands that status runs.
 		if p.isZero() && t.status != nil {
@@ -296,14 +296,14 @@ func (e *env) roborevStatus() (string, problem) {
 	}
 	// Outside a work tree, as in a bare repository or a .git folder, there
 	// is nothing to review.
-	root, err := git.Root(e.dir)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		return "outside a Git repository", problem{}
 	}
 	root = filepath.FromSlash(root)
 	// --git-path follows core.hooksPath and finds the shared hooks from a
 	// worktree. Its path is relative to e.dir.
-	hooks, err := git.Output(e.dir, "rev-parse", "--git-path", "hooks")
+	hooks, err := e.git.Output(e.dir, "rev-parse", "--git-path", "hooks")
 	if err != nil {
 		return "outside a Git repository", problem{}
 	}

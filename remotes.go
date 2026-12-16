@@ -4,16 +4,14 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 // remoteGitHubRepo reads remote's URL in dir and returns the host that
 // serves its API and its owner/name path. It accepts scp-style
 // (git@host:o/n.git), ssh:// and http(s):// URLs. A local path or a URL
 // without an owner/name path returns an error.
-func remoteGitHubRepo(dir, remote string) (host, nwo string, err error) {
-	host, nwo, ssh, err := git.ReadRemote(dir, remote)
+func (e *env) remoteGitHubRepo(dir, remote string) (host, nwo string, err error) {
+	host, nwo, ssh, err := e.git.ReadRemote(dir, remote)
 	if err != nil {
 		return "", "", err
 	}
@@ -46,8 +44,8 @@ var sshHostname = func(alias string) string {
 // ghRepo is the host and the HOST/OWNER/NAME of the upstream remote's
 // repository. GH_REPO takes the second form. Tests replace it, because a
 // test remote is a local folder.
-var ghRepo = func(root, remote string) (host, repo string, err error) {
-	host, nwo, err := remoteGitHubRepo(root, remote)
+var ghRepo = func(e *env, root, remote string) (host, repo string, err error) {
+	host, nwo, err := e.remoteGitHubRepo(root, remote)
 	if err != nil {
 		return "", "", err
 	}
@@ -57,8 +55,8 @@ var ghRepo = func(root, remote string) (host, repo string, err error) {
 // upstreamRemote is the remote whose repository holds the base branch,
 // issues and pull requests: upstream when the clone in root has that remote,
 // and origin otherwise.
-func upstreamRemote(root string) string {
-	if hasRemote(root, "upstream") {
+func (e *env) upstreamRemote(root string) string {
+	if e.hasRemote(root, "upstream") {
 		return "upstream"
 	}
 	return "origin"
@@ -66,14 +64,14 @@ func upstreamRemote(root string) string {
 
 // pushRemote is the remote that branches are pushed to: fork when the clone
 // in root has that remote, and origin otherwise.
-func pushRemote(root string) string {
-	if hasRemote(root, "fork") {
+func (e *env) pushRemote(root string) string {
+	if e.hasRemote(root, "fork") {
 		return "fork"
 	}
 	return "origin"
 }
 
-func hasRemote(root, name string) bool {
-	remotes, err := git.Remotes(root)
+func (e *env) hasRemote(root, name string) bool {
+	remotes, err := e.git.Remotes(root)
 	return err == nil && slices.Contains(remotes, name)
 }

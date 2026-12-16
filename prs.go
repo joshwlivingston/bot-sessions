@@ -13,8 +13,8 @@ import (
 // fetchNumbers asks GitHub which of the numbers name pull requests, and
 // returns each pull request's closing issues in this repository. A number
 // that names an issue, or nothing, is left out. Tests replace it.
-var fetchNumbers = func(root, remote string, numbers []int) (map[int][]int, error) {
-	host, repo, err := ghRepo(root, remote)
+var fetchNumbers = func(e *env, root, remote string, numbers []int) (map[int][]int, error) {
+	host, repo, err := ghRepo(e, root, remote)
 	if err != nil {
 		return nil, err
 	}
@@ -22,8 +22,8 @@ var fetchNumbers = func(root, remote string, numbers []int) (map[int][]int, erro
 }
 
 // fetchChanged asks GitHub when each issue last changed. Tests replace it.
-var fetchChanged = func(root, remote string, issues []int) (map[int]time.Time, error) {
-	host, repo, err := ghRepo(root, remote)
+var fetchChanged = func(e *env, root, remote string, issues []int) (map[int]time.Time, error) {
+	host, repo, err := ghRepo(e, root, remote)
 	if err != nil {
 		return nil, err
 	}
@@ -33,11 +33,11 @@ var fetchChanged = func(root, remote string, issues []int) (map[int]time.Time, e
 // expandPRs replaces each pull request number in args with the issues it
 // closes, and keeps each issue once, in order. Only the numbers in lookup go
 // to GitHub. The others are issues.
-func expandPRs(root, remote string, args, lookup []int, stdout io.Writer) ([]int, error) {
+func (e *env) expandPRs(root, remote string, args, lookup []int, stdout io.Writer) ([]int, error) {
 	prs := map[int][]int{}
 	if len(lookup) > 0 {
 		var err error
-		if prs, err = fetchNumbers(root, remote, lookup); err != nil {
+		if prs, err = fetchNumbers(e, root, remote, lookup); err != nil {
 			return nil, err
 		}
 	}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
@@ -16,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
@@ -63,17 +61,17 @@ func (e *env) openNew(root string, sessions []session, ask bool, before func() e
 			return err
 		}
 	}
-	if err := ensurePlanFolder(root, planDir, stdout); err != nil {
+	if err := e.ensurePlanFolder(root, planDir, stdout); err != nil {
 		return err
 	}
-	if err := ensureIgnored(root, worktreesFolder, stdout); err != nil {
+	if err := e.ensureIgnored(root, worktreesFolder, stdout); err != nil {
 		return err
 	}
 	self, err := selfPath()
 	if err != nil {
 		return err
 	}
-	base, err := freshBase(root, upstreamRemote(root))
+	base, err := e.freshBase(root, e.upstreamRemote(root))
 	if err != nil {
 		return err
 	}
@@ -191,18 +189,18 @@ func samePath(a, b string) bool {
 // unset. A remote without branches, such as a new GitHub repository, gets
 // its own error, because git remote set-head fails there too. Otherwise the
 // error lists the remote's branches for git remote set-head.
-func freshBase(root, remote string) (string, error) {
-	if out, err := git.Command(context.Background(), root, "fetch", "-q", remote).CombinedOutput(); err != nil {
+func (e *env) freshBase(root, remote string) (string, error) {
+	if out, err := e.git.Cmd(root, "fetch", "-q", remote).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git fetch %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
 	for _, ref := range []string{"refs/remotes/" + remote + "/HEAD", "refs/remotes/" + remote + "/main"} {
-		if commit, err := git.Output(root, "rev-parse", "--verify", "-q", ref+"^{commit}"); err == nil {
+		if commit, err := e.git.Output(root, "rev-parse", "--verify", "-q", ref+"^{commit}"); err == nil {
 			return commit, nil
 		}
 	}
 	// ls-remote asks the remote itself: a fetch without --prune keeps stale
 	// tracking refs of branches the remote has deleted.
-	branches, err := git.RemoteHeads(root, remote)
+	branches, err := e.git.RemoteHeads(root, remote)
 	if err != nil {
 		return "", err
 	}
@@ -232,7 +230,7 @@ func (e *env) addWorktree(root string, s session, base string) error {
 	if err != nil {
 		return err
 	}
-	if out, err := git.Command(context.Background(), root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
+	if out, err := e.git.Cmd(root, "worktree", "add", "-q", "--detach", s.dir, base).CombinedOutput(); err != nil {
 		err = fmt.Errorf("git worktree add %s: %v: %s", s.dir, err, strings.TrimSpace(string(out)))
 		// A record without a worktree would block the next start.
 		return errors.Join(err, e.dropRecord(s.dir))
@@ -352,7 +350,7 @@ func blobHash(path string) (string, error) {
 
 // ensurePlanFolder creates a missing plan folder and gitignores it, because
 // plan files stay out of Git.
-func ensurePlanFolder(root, folder string, stdout io.Writer) error {
+func (e *env) ensurePlanFolder(root, folder string, stdout io.Writer) error {
 	abs := filepath.Join(root, filepath.FromSlash(folder))
 	if _, err := os.Stat(abs); errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(abs, 0o755); err != nil {
@@ -362,12 +360,12 @@ func ensurePlanFolder(root, folder string, stdout io.Writer) error {
 	} else if err != nil {
 		return err
 	}
-	return ensureIgnored(root, folder, stdout)
+	return e.ensureIgnored(root, folder, stdout)
 }
 
 // ensureIgnored gitignores folder unless Git already ignores it.
-func ensureIgnored(root, folder string, stdout io.Writer) error {
-	written, err := ignoreFolder(root, folder)
+func (e *env) ensureIgnored(root, folder string, stdout io.Writer) error {
+	written, err := e.ignoreFolder(root, folder)
 	if err == nil && written != "" {
 		fmt.Fprintf(stdout, "created %s\n", written)
 	}
@@ -379,11 +377,11 @@ func ensureIgnored(root, folder string, stdout io.Writer) error {
 // The file ignores itself as well, so the root .gitignore and every tracked
 // file stay as they are. A .gitignore already in folder stays as it is, and
 // when it leaves the folder's files unignored, ignoreFolder fails.
-func ignoreFolder(root, folder string) (string, error) {
+func (e *env) ignoreFolder(root, folder string) (string, error) {
 	// Git reports a tracked file as unignored, so it checks a sample
 	// file instead of the .gitignore itself.
 	sample := folder + "/x"
-	err := git.Command(context.Background(), root, "check-ignore", "-q", sample).Run()
+	err := e.git.Cmd(root, "check-ignore", "-q", sample).Run()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:

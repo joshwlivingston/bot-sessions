@@ -22,7 +22,7 @@ var rangeIssues = func(e *env, first, last int) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	host, repo, err := ghRepo(root, upstreamRemote(root))
+	host, repo, err := ghRepo(e, root, e.upstreamRemote(root))
 	if err != nil {
 		return nil, err
 	}

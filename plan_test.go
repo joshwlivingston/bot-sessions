@@ -35,7 +35,7 @@ func TestPlan(t *testing.T) {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	for _, n := range []int{12, 14} {
-		if registered, err := worktreeRegistered(dir, worktreeOf(t, e, n)); err != nil || !registered {
+		if registered, err := e.worktreeRegistered(dir, worktreeOf(t, e, n)); err != nil || !registered {
 			t.Errorf("worktree for %d: registered = %v, %v, want true", n, registered, err)
 		}
 	}

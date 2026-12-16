@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -31,7 +30,7 @@ func (e *env) runOptIn(args []string, stdout, stderr io.Writer) int {
 	if !e.preflight("opt-in", stderr) {
 		return 1
 	}
-	root, err := git.Root(e.dir)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions opt-in: %v\n", err)
 		return 1

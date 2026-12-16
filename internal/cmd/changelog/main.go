@@ -69,7 +69,7 @@ func cut(dir string, fetch fetchFunc, heading, ref string) error {
 	logRange := ref
 	// Without a previous tag, git describe fails and the range starts at
 	// the root commit.
-	prev, err := git.Output(dir, "describe", "--tags", "--abbrev=0", "--exclude", heading, ref)
+	prev, err := (git.Git{}).Output(dir, "describe", "--tags", "--abbrev=0", "--exclude", heading, ref)
 	first := err != nil
 	if !first {
 		logRange = prev + ".." + ref
@@ -80,7 +80,7 @@ func cut(dir string, fetch fetchFunc, heading, ref string) error {
 			return err
 		}
 	}
-	subjects, err := git.Subjects(dir, logRange)
+	subjects, err := (git.Git{}).Subjects(dir, logRange)
 	if err != nil {
 		return err
 	}

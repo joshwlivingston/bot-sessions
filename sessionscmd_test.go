@@ -52,7 +52,9 @@ func TestSessionsCommandWithoutGitHub(t *testing.T) {
 	addRecord(t, e, sessionRecord{Issue: 12, Mode: "plan", Started: time.Now().Add(-time.Hour), Worktree: worktreeOf(t, e, 12)})
 	old := fetchIssueStates
 	t.Cleanup(func() { fetchIssueStates = old })
-	fetchIssueStates = func(string, string, []int) (map[int]string, error) { return nil, errors.New("gh api graphql: offline") }
+	fetchIssueStates = func(*env, string, string, []int) (map[int]string, error) {
+		return nil, errors.New("gh api graphql: offline")
+	}
 	code, stdout, stderr := runSessionsCode(t, e)
 	if code != 0 || !strings.Contains(stdout, "#12    plan  unknown") || stderr != "bot-sessions sessions: issue states are unknown: gh api graphql: offline\n" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)

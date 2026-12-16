@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 )
 
@@ -312,7 +311,7 @@ func TestReviewGateBranchBlocks(t *testing.T) {
 			if got.Decision != "block" {
 				t.Errorf("decision = %q, want block", got.Decision)
 			}
-			worktrees, err := git.WorktreePaths(dir)
+			worktrees, err := e.git.WorktreePaths(dir)
 			if err != nil {
 				t.Fatal(err)
 			}

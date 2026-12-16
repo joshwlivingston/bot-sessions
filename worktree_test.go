@@ -12,13 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 func worktreeOf(t *testing.T, e *env, issue int) string {
 	t.Helper()
-	root, err := git.Root(e.dir)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -40,13 +40,13 @@ func (f *fakeBranchReview) install(t *testing.T) {
 	t.Helper()
 	oldList, oldFetch, oldRun := listBranchPRs, fetchIssueTexts, enqueueRun
 	t.Cleanup(func() { listBranchPRs, fetchIssueTexts, enqueueRun = oldList, oldFetch, oldRun })
-	listBranchPRs = func(_, _, branch string) ([]gh.BranchPR, error) {
+	listBranchPRs = func(_ *env, _, _, branch string) ([]gh.BranchPR, error) {
 		if branch != "feat/x" {
 			t.Errorf("branch = %q, want feat/x", branch)
 		}
 		return f.prs, nil
 	}
-	fetchIssueTexts = func(_, _ string, issues []int) ([]gh.IssueThread, error) {
+	fetchIssueTexts = func(_ *env, _, _ string, issues []int) ([]gh.IssueThread, error) {
 		f.issues = issues
 		var texts []gh.IssueThread
 		for _, n := range issues {

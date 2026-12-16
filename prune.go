@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -39,7 +38,7 @@ func (e *env) runPrune(args []string, stdout, stderr io.Writer) int {
 // prune closes each recorded session whose issue is closed or whose wrapper
 // has ended.
 func (e *env) prune(stdout io.Writer) error {
-	worktrees, err := git.WorktreePaths(e.dir)
+	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		return err
 	}
@@ -48,7 +47,7 @@ func (e *env) prune(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	states, err := issueStates(root, records)
+	states, err := e.issueStates(root, records)
 	if err != nil {
 		return err
 	}
@@ -79,7 +78,7 @@ func (e *env) prune(stdout io.Writer) error {
 
 // issueStates returns OPEN or CLOSED for each recorded issue that GitHub
 // knows, from one query.
-func issueStates(root string, records []sessionRecord) (map[int]string, error) {
+func (e *env) issueStates(root string, records []sessionRecord) (map[int]string, error) {
 	var numbers []int
 	seen := map[int]bool{}
 	for _, r := range records {
@@ -92,12 +91,12 @@ func issueStates(root string, records []sessionRecord) (map[int]string, error) {
 	if len(numbers) == 0 {
 		return map[int]string{}, nil
 	}
-	return fetchIssueStates(root, upstreamRemote(root), numbers)
+	return fetchIssueStates(e, root, e.upstreamRemote(root), numbers)
 }
 
 // fetchIssueStates asks GitHub for the issues' states. Tests replace it.
-var fetchIssueStates = func(root, remote string, numbers []int) (map[int]string, error) {
-	host, repo, err := ghRepo(root, remote)
+var fetchIssueStates = func(e *env, root, remote string, numbers []int) (map[int]string, error) {
+	host, repo, err := ghRepo(e, root, remote)
 	if err != nil {
 		return nil, err
 	}

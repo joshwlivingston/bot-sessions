@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/guard"
 	"github.com/spf13/cobra"
 )
@@ -107,7 +106,7 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 		argv = append(argv, string(prompt))
 	}
 	worktree := e.dir
-	worktrees, err := git.WorktreePaths(e.dir)
+	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		return err
 	}
@@ -314,7 +313,7 @@ func (e *env) startOver(root string, n int, mode, worktree, base string, stdout 
 		}
 		return fmt.Errorf("%s stays, because other programs work in it: %s; %s, then run %s", worktree, describeProcesses(others), stopHint(root, others), then)
 	}
-	if out, err := git.Command(context.Background(), root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
+	if out, err := e.git.Cmd(root, "worktree", "remove", "--force", worktree).CombinedOutput(); err != nil {
 		// A failed remove may have deleted the .git file, which git
 		// worktree remove then refuses to work without.
 		return fmt.Errorf("git worktree remove %s: %v: %s; delete the folder, run git -C %s worktree prune, then run %s", worktree, err, strings.TrimSpace(string(out)), shellQuote(root), again)

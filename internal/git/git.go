@@ -1,4 +1,4 @@
-// Package git runs git. Every git command starts through Command.
+// Package git runs git. Every git command starts through a Git value.
 package git
 
 import (
@@ -14,12 +14,28 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
-// Command builds a git command that runs in dir, or in the current folder
-// when dir is empty. Tests replace it to stub git.
-var Command = func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+// Git runs git. Its zero value runs the git on PATH.
+type Git struct {
+	// Command builds a git command that runs in dir, or in the current
+	// folder when dir is empty. A test sets it to stub git. When it is nil,
+	// the command runs the git on PATH.
+	Command func(ctx context.Context, dir string, args ...string) *exec.Cmd
+}
+
+// command builds a git command through g.Command, or else through git on
+// PATH.
+func (g Git) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	if g.Command != nil {
+		return g.Command(ctx, dir, args...)
+	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	return cmd
+}
+
+// Cmd builds the git command that runs args in dir.
+func (g Git) Cmd(dir string, args ...string) *exec.Cmd {
+	return g.command(context.Background(), dir, args...)
 }
 
 // ErrNotInstalled is the error that Root, CommonDir and WorktreePaths return in place
@@ -29,20 +45,20 @@ var ErrNotInstalled = errors.New("git is not installed or not on PATH")
 
 // Output runs git in dir and returns its output, trimmed. The error leaves
 // out git's stderr, because the commands that print it add their own message.
-func Output(dir string, args ...string) (string, error) {
-	out, err := Command(context.Background(), dir, args...).Output()
+func (g Git) Output(dir string, args ...string) (string, error) {
+	out, err := g.command(context.Background(), dir, args...).Output()
 	return strings.TrimSpace(string(out)), err
 }
 
 // Version runs git --version and reads its output. The error is exec's.
-func Version() (version.Info, error) {
-	out, err := Output("", "--version")
+func (g Git) Version() (version.Info, error) {
+	out, err := g.Output("", "--version")
 	return version.Parse(out), err
 }
 
 // Run runs git in dir. The error names the command and quotes git's output.
-func Run(dir string, args ...string) error {
-	out, err := Command(context.Background(), dir, args...).CombinedOutput()
+func (g Git) Run(dir string, args ...string) error {
+	out, err := g.command(context.Background(), dir, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
@@ -50,8 +66,8 @@ func Run(dir string, args ...string) error {
 }
 
 // Root is the top folder of dir's working tree.
-func Root(dir string) (string, error) {
-	out, err := Output(dir, "rev-parse", "--show-toplevel")
+func (g Git) Root(dir string) (string, error) {
+	out, err := g.Output(dir, "rev-parse", "--show-toplevel")
 	if errors.Is(err, exec.ErrNotFound) {
 		return "", ErrNotInstalled
 	}
@@ -63,8 +79,8 @@ func Root(dir string) (string, error) {
 
 // CommonDir is the absolute path to the Git common directory for the
 // repository that holds dir. Every worktree of the repository shares it.
-func CommonDir(dir string) (string, error) {
-	out, err := Output(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+func (g Git) CommonDir(dir string) (string, error) {
+	out, err := g.Output(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if errors.Is(err, exec.ErrNotFound) {
 		return "", ErrNotInstalled
 	}
@@ -101,8 +117,8 @@ func parseWorktrees(out string) []worktree {
 	return entries
 }
 
-func listWorktrees(dir string) ([]worktree, error) {
-	out, err := Output(dir, "worktree", "list", "--porcelain")
+func (g Git) listWorktrees(dir string) ([]worktree, error) {
+	out, err := g.Output(dir, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}
@@ -114,8 +130,8 @@ func listWorktrees(dir string) ([]worktree, error) {
 // bare repository, it is the linked worktree on the branch that the bare
 // HEAD names, and the bare folder leaves the list, since it lacks a working
 // tree.
-func WorktreePaths(dir string) ([]string, error) {
-	entries, err := listWorktrees(dir)
+func (g Git) WorktreePaths(dir string) ([]string, error) {
+	entries, err := g.listWorktrees(dir)
 	if errors.Is(err, exec.ErrNotFound) {
 		return nil, ErrNotInstalled
 	}
@@ -132,7 +148,7 @@ func WorktreePaths(dir string) ([]string, error) {
 		}
 		return paths, nil
 	}
-	branch, err := Output(entries[0].path, "symbolic-ref", "-q", "HEAD")
+	branch, err := g.Output(entries[0].path, "symbolic-ref", "-q", "HEAD")
 	if err != nil {
 		return nil, errors.New("bare repository: HEAD names no branch")
 	}
@@ -153,8 +169,8 @@ func WorktreePaths(dir string) ([]string, error) {
 
 // AllWorktreePaths lists every path that git worktree list prints for the
 // repository that holds dir, the bare folder included.
-func AllWorktreePaths(dir string) ([]string, error) {
-	entries, err := listWorktrees(dir)
+func (g Git) AllWorktreePaths(dir string) ([]string, error) {
+	entries, err := g.listWorktrees(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -166,8 +182,8 @@ func AllWorktreePaths(dir string) ([]string, error) {
 }
 
 // ReadRemote parses remote's URL in dir without resolving SSH aliases.
-func ReadRemote(dir, remote string) (host, nwo string, ssh bool, err error) {
-	raw, err := Output(dir, "remote", "get-url", remote)
+func (g Git) ReadRemote(dir, remote string) (host, nwo string, ssh bool, err error) {
+	raw, err := g.Output(dir, "remote", "get-url", remote)
 	if err != nil {
 		return "", "", false, fmt.Errorf("git remote get-url %s failed; add the remote or fix its name", remote)
 	}
@@ -217,8 +233,8 @@ func ParseURL(raw string) (host, nwo string, ssh, ok bool) {
 }
 
 // RemoteRepo is the owner/name part of remote's URL in dir, or "".
-func RemoteRepo(dir, remote string) string {
-	_, nwo, _, err := ReadRemote(dir, remote)
+func (g Git) RemoteRepo(dir, remote string) string {
+	_, nwo, _, err := g.ReadRemote(dir, remote)
 	if err != nil {
 		return ""
 	}
@@ -227,8 +243,8 @@ func RemoteRepo(dir, remote string) string {
 
 // RemoteHeads lists the branches that remote holds, as the remote itself
 // reports them. The error names the command and quotes git's output.
-func RemoteHeads(dir, remote string) ([]string, error) {
-	out, err := Command(context.Background(), dir, "ls-remote", "--heads", remote).CombinedOutput()
+func (g Git) RemoteHeads(dir, remote string) ([]string, error) {
+	out, err := g.command(context.Background(), dir, "ls-remote", "--heads", remote).CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("git ls-remote %s: %v: %s", remote, err, strings.TrimSpace(string(out)))
 	}
@@ -243,20 +259,20 @@ func RemoteHeads(dir, remote string) ([]string, error) {
 
 // Dirty reports whether the working tree in dir has uncommitted changes or
 // untracked files.
-func Dirty(dir string) (bool, error) {
-	out, err := Output(dir, "status", "--porcelain")
+func (g Git) Dirty(dir string) (bool, error) {
+	out, err := g.Output(dir, "status", "--porcelain")
 	return out != "", err
 }
 
 // Unpushed counts the commits in dir's HEAD that every remote branch lacks.
-func Unpushed(dir string) (int, error) {
-	out, err := Output(dir, "rev-list", "HEAD", "--not", "--remotes")
+func (g Git) Unpushed(dir string) (int, error) {
+	out, err := g.Output(dir, "rev-list", "HEAD", "--not", "--remotes")
 	return len(strings.Fields(out)), err
 }
 
 // Remotes lists the remotes in the repository that holds dir.
-func Remotes(dir string) ([]string, error) {
-	out, err := Output(dir, "remote")
+func (g Git) Remotes(dir string) ([]string, error) {
+	out, err := g.Output(dir, "remote")
 	return strings.Fields(out), err
 }
 
@@ -268,8 +284,8 @@ type ConfigEntry struct {
 // ConfigMatches lists the config entries in dir whose keys match the
 // regular expression pattern, in git's order. git exits with an error when
 // the pattern matches nothing.
-func ConfigMatches(dir, pattern string) ([]ConfigEntry, error) {
-	out, err := Output(dir, "config", "--get-regexp", pattern)
+func (g Git) ConfigMatches(dir, pattern string) ([]ConfigEntry, error) {
+	out, err := g.Output(dir, "config", "--get-regexp", pattern)
 	var entries []ConfigEntry
 	for _, line := range strings.Split(out, "\n") {
 		if key, value, ok := strings.Cut(line, " "); ok {
@@ -286,8 +302,8 @@ var ErrNotRepository = errors.New("the folder is outside a Git repository")
 // CheckRepo reports whether dir is inside a Git repository.
 // It returns ErrNotRepository when it is outside one, and quotes git for
 // any other refusal, such as a repository that safe.directory leaves out.
-func CheckRepo(dir string) error {
-	cmd := Command(context.Background(), dir, "rev-parse", "--git-dir")
+func (g Git) CheckRepo(dir string) error {
+	cmd := g.command(context.Background(), dir, "rev-parse", "--git-dir")
 	// The message check reads git's English text.
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=C")
 	out, err := cmd.CombinedOutput()
@@ -305,8 +321,8 @@ func CheckRepo(dir string) error {
 
 // Subjects lists each commit's subject in logRange, newest first. The
 // error names the command and quotes git's stderr.
-func Subjects(dir, logRange string) ([]string, error) {
-	cmd := Command(context.Background(), dir, "log", "--format=%s", logRange)
+func (g Git) Subjects(dir, logRange string) ([]string, error) {
+	cmd := g.command(context.Background(), dir, "log", "--format=%s", logRange)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

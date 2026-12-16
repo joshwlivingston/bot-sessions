@@ -111,14 +111,14 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := ensureIgnored(root, worktreesFolder, stdout); err != nil {
+	if err := e.ensureIgnored(root, worktreesFolder, stdout); err != nil {
 		return err
 	}
 	self, err := selfPath()
 	if err != nil {
 		return err
 	}
-	base, err := freshBase(root, upstreamRemote(root))
+	base, err := e.freshBase(root, e.upstreamRemote(root))
 	if err != nil {
 		return err
 	}
@@ -325,7 +325,7 @@ func (e *env) filedHere(url string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	_, repo, err := ghRepo(root, upstreamRemote(root))
+	_, repo, err := ghRepo(e, root, e.upstreamRemote(root))
 	if err != nil {
 		return false, err
 	}

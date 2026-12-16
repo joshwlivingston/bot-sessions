@@ -16,7 +16,6 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 )
 
@@ -52,7 +51,7 @@ func setPages(t *testing.T, pages ...[]byte) {
 func stubGhRepo(t *testing.T) {
 	t.Helper()
 	old := ghRepo
-	ghRepo = func(root, remote string) (string, string, error) { return "github.com", "github.com/o/r", nil }
+	ghRepo = func(_ *env, root, remote string) (string, string, error) { return "github.com", "github.com/o/r", nil }
 	t.Cleanup(func() { ghRepo = old })
 }
 
@@ -134,7 +133,7 @@ func TestStatusBuildSessions(t *testing.T) {
 		}, "session"},
 		{"worktree outside the main folder", func(t *testing.T, e *env, p, root, wt string) {
 			mustGit(t, root, "worktree", "add", "-q", filepath.Join(t.TempDir(), "outside"))
-			worktrees, err := git.WorktreePaths(e.dir)
+			worktrees, err := e.git.WorktreePaths(e.dir)
 			if err != nil || len(worktrees) != 3 {
 				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 			}
@@ -154,7 +153,7 @@ func TestStatusBuildSessions(t *testing.T) {
 			e := testEnv(t, dir)
 			mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "x")
 			mustGit(t, dir, "worktree", "add", "-q", filepath.Join(dir, "wt"))
-			worktrees, err := git.WorktreePaths(e.dir)
+			worktrees, err := e.git.WorktreePaths(e.dir)
 			if err != nil || len(worktrees) != 2 {
 				t.Fatalf("git.WorktreePaths = %v, %v", worktrees, err)
 			}

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
@@ -72,7 +71,7 @@ func (e *env) closeSession(root string, rec sessionRecord, kill, issue bool, con
 	_, statErr := os.Stat(rec.Worktree)
 	exists := statErr == nil
 	if exists {
-		registered, err := worktreeRegistered(root, rec.Worktree)
+		registered, err := e.worktreeRegistered(root, rec.Worktree)
 		if err != nil {
 			e.release(rec.Worktree)
 			return false, err
@@ -97,7 +96,7 @@ func (e *env) closeSession(root string, rec sessionRecord, kill, issue bool, con
 	approved := false
 	// proceed asks about unsaved work once, and reports whether to go on.
 	proceed := func() (bool, error) {
-		work, err := unsavedWork(rec.Worktree)
+		work, err := e.unsavedWork(rec.Worktree)
 		if err != nil || work == "" || approved {
 			return err == nil, err
 		}
@@ -155,7 +154,7 @@ func (e *env) closeSession(root string, rec sessionRecord, kill, issue bool, con
 		if approved {
 			args = append(args, "--force")
 		}
-		if out, err := git.Command(context.Background(), root, append(args, rec.Worktree)...).CombinedOutput(); err != nil {
+		if out, err := e.git.Cmd(root, append(args, rec.Worktree)...).CombinedOutput(); err != nil {
 			e.release(rec.Worktree)
 			return false, fmt.Errorf("git worktree remove %s: %v: %s", rec.Worktree, err, strings.TrimSpace(string(out)))
 		}
@@ -406,8 +405,8 @@ func sessionIssues(others []process) []int {
 }
 
 // worktreeRegistered reports whether git lists dir as a worktree of root.
-func worktreeRegistered(root, dir string) (bool, error) {
-	paths, err := git.AllWorktreePaths(root)
+func (e *env) worktreeRegistered(root, dir string) (bool, error) {
+	paths, err := e.git.AllWorktreePaths(root)
 	if err != nil {
 		return false, fmt.Errorf("git worktree list in %s: %v", root, err)
 	}
@@ -476,12 +475,12 @@ func (e *env) release(worktree string) error {
 
 // unsavedWork describes the uncommitted files and the commits that every
 // remote branch lacks, or returns "" when there are none.
-func unsavedWork(worktree string) (string, error) {
-	dirty, err := git.Dirty(worktree)
+func (e *env) unsavedWork(worktree string) (string, error) {
+	dirty, err := e.git.Dirty(worktree)
 	if err != nil {
 		return "", fmt.Errorf("git status in %s: %v", worktree, err)
 	}
-	unpushed, err := git.Unpushed(worktree)
+	unpushed, err := e.git.Unpushed(worktree)
 	if err != nil {
 		return "", fmt.Errorf("git rev-list in %s: %v", worktree, err)
 	}

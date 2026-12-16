@@ -21,7 +21,6 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/spf13/cobra"
 )
@@ -495,13 +494,13 @@ func (e *env) refresh(ctx context.Context, spin func(string)) ([]*item, error) {
 // status reads the repository's open issues and pull requests from GitHub
 // and its plan files from disk.
 func (e *env) status(ctx context.Context) ([]*item, error) {
-	worktrees, err := git.WorktreePaths(e.dir)
+	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		return nil, err
 	}
 	// Plan files are gitignored, so they live in the main worktree only.
 	root := worktrees[0]
-	repo, err := loadRepo(ctx, root, upstreamRemote(root))
+	repo, err := loadRepo(e, ctx, root, e.upstreamRemote(root))
 	if err != nil {
 		return nil, err
 	}
@@ -521,8 +520,8 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 
 // loadRepo reads the open issues and pull requests of the remote's
 // repository. Tests replace it.
-var loadRepo = func(ctx context.Context, root, remote string) (gh.Repo, error) {
-	host, repo, err := ghRepo(root, remote)
+var loadRepo = func(e *env, ctx context.Context, root, remote string) (gh.Repo, error) {
+	host, repo, err := ghRepo(e, root, remote)
 	if err != nil {
 		return gh.Repo{}, err
 	}

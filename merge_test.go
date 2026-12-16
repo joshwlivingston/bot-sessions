@@ -23,12 +23,12 @@ func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) (*en
 	writeRoborevHook(t, filepath.Join(e.dir, ".git", "hooks"))
 	oldFetch, oldMerge, oldHead, oldList := fetchMergeTargets, mergePR, fetchPRHead, listReviews
 	t.Cleanup(func() { fetchMergeTargets, mergePR, fetchPRHead, listReviews = oldFetch, oldMerge, oldHead, oldList })
-	fetchMergeTargets = func(_, _ string, numbers []int) (map[int]gh.MergeTarget, error) {
+	fetchMergeTargets = func(_ *env, _, _ string, numbers []int) (map[int]gh.MergeTarget, error) {
 		return targets, nil
 	}
 	// Each pull request's head is a commit named after it, with a closed
 	// branch review.
-	fetchPRHead = func(_, _ string, pr int) (gh.Head, error) {
+	fetchPRHead = func(_ *env, _, _ string, pr int) (gh.Head, error) {
 		return gh.Head{Branch: fmt.Sprintf("feat/%d", pr), SHA: fmt.Sprintf("sha%d", pr)}, nil
 	}
 	setBranchReviews(t, func(branch string) string {
@@ -36,7 +36,7 @@ func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) (*en
 		return `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:sha` + pr + `"}]`
 	})
 	var merged []int
-	mergePR = func(_, _ string, pr int, head string, stdout, _ io.Writer) error {
+	mergePR = func(_ *env, _, _ string, pr int, head string, stdout, _ io.Writer) error {
 		if want := fmt.Sprintf("sha%d", pr); head != want {
 			t.Errorf("PR #%d merged at head %q, want the checked head %q", pr, head, want)
 		}
@@ -200,7 +200,9 @@ func TestMergeBranchReviewLookupFails(t *testing.T) {
 		stderr  string
 	}{
 		{"pull request head", func() {
-			fetchPRHead = func(string, string, int) (gh.Head, error) { return gh.Head{}, errors.New("gh pr view: exit status 1") }
+			fetchPRHead = func(*env, string, string, int) (gh.Head, error) {
+				return gh.Head{}, errors.New("gh pr view: exit status 1")
+			}
 		}, "PR #20: gh pr view: exit status 1"},
 		{"roborev list", func() {
 			listReviews = func(string, ...string) ([]roborev.Job, error) { return nil, errors.New("daemon not running") }

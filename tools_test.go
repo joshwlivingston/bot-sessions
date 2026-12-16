@@ -11,8 +11,8 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+
 	// main.go's version variable holds the build's own version.
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -114,12 +114,12 @@ func TestVersionAtLeast(t *testing.T) {
 }
 
 // fakeVersionOutput is fakeVersions with one tool's version output replaced.
-func fakeVersionOutput(tool, out string) func(string) (vers.Info, error) {
-	return func(name string) (vers.Info, error) {
+func fakeVersionOutput(tool, out string) func(*env, string) (vers.Info, error) {
+	return func(e *env, name string) (vers.Info, error) {
 		if name == tool {
 			return vers.Parse(out), nil
 		}
-		return fakeVersions(name)
+		return fakeVersions(e, name)
 	}
 }
 
@@ -149,26 +149,28 @@ func TestStartSkipsSignInCheckForOldGh(t *testing.T) {
 }
 
 func TestToolVersionUsesAdapters(t *testing.T) {
-	oldGit, oldGh, oldRoborev, oldClaude := git.Command, gh.Command, roborev.Command, claude.Command
+	oldGh, oldRoborev, oldClaude := gh.Command, roborev.Command, claude.Command
 	t.Cleanup(func() {
-		git.Command, gh.Command, roborev.Command, claude.Command = oldGit, oldGh, oldRoborev, oldClaude
+		gh.Command, roborev.Command, claude.Command = oldGh, oldRoborev, oldClaude
 	})
 	adapter := func(label string) func(context.Context, string, ...string) *exec.Cmd {
 		return func(context.Context, string, ...string) *exec.Cmd {
 			return helperCommand("stdout", label, "1.2.3")
 		}
 	}
-	git.Command, gh.Command, roborev.Command = adapter("adapter-git"), adapter("adapter-gh"), adapter("adapter-roborev")
+	e := testEnv(t, t.TempDir())
+	e.git.Command = adapter("adapter-git")
+	gh.Command, roborev.Command = adapter("adapter-gh"), adapter("adapter-roborev")
 	claude.Command = func(context.Context, ...string) *exec.Cmd {
 		return helperCommand("stdout", "adapter-claude", "1.2.3")
 	}
 	for _, name := range []string{"git", "gh", "roborev", "claude"} {
-		info, err := toolVersion(name)
+		info, err := toolVersion(e, name)
 		if want := "adapter-" + name + " 1.2.3"; err != nil || info.Line != want || info.Number != "1.2.3" {
 			t.Errorf("toolVersion(%s) = %+v, %v, want %q", name, info, err, want)
 		}
 	}
-	if _, err := toolVersion("wt"); err == nil {
+	if _, err := toolVersion(e, "wt"); err == nil {
 		t.Error("toolVersion(wt) succeeded, want an error because wt has no version command")
 	}
 }

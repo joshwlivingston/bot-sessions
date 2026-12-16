@@ -546,7 +546,7 @@ func TestContinueIgnoresOldConfig(t *testing.T) {
 func setChanged(t *testing.T, changed time.Time, err error) *[][]int {
 	t.Helper()
 	var calls [][]int
-	fetchChanged = func(_, _ string, issues []int) (map[int]time.Time, error) {
+	fetchChanged = func(_ *env, _, _ string, issues []int) (map[int]time.Time, error) {
 		calls = append(calls, issues)
 		m := map[int]time.Time{}
 		for _, n := range issues {

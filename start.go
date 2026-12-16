@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -221,7 +220,7 @@ func (e *env) startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	work, err := loadRepo(context.Background(), root, upstreamRemote(root))
+	work, err := loadRepo(e, context.Background(), root, e.upstreamRemote(root))
 	if err != nil {
 		return fail(err)
 	}
@@ -350,13 +349,13 @@ func (e *env) startSteps(numbers []int, labels []string, mode string, stderr io.
 // issues in repo, the upstream repository as OWNER/NAME, and facts leaves
 // them out.
 func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord, work *gh.Repo) (facts map[int]stageFacts, missing []int, repo string, err error) {
-	remote := upstreamRemote(root)
-	host, repo, err := ghRepo(root, remote)
+	remote := e.upstreamRemote(root)
+	host, repo, err := ghRepo(e, root, remote)
 	if err != nil {
 		return nil, nil, "", err
 	}
 	repo = strings.TrimPrefix(repo, host+"/")
-	targets, err := fetchMergeTargets(root, remote, numbers)
+	targets, err := fetchMergeTargets(e, root, remote, numbers)
 	if err != nil {
 		return nil, nil, repo, err
 	}
@@ -372,7 +371,7 @@ func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord
 	}
 	byNum := map[int]*item{}
 	if anyOpen && work == nil {
-		loaded, err := loadRepo(context.Background(), root, remote)
+		loaded, err := loadRepo(e, context.Background(), root, remote)
 		if err != nil {
 			return nil, nil, repo, err
 		}
@@ -500,7 +499,7 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 // startRoot returns the main worktree. Plan files are gitignored, so they
 // live in the main worktree only.
 func (e *env) startRoot() (string, error) {
-	worktrees, err := git.WorktreePaths(e.dir)
+	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		return "", err
 	}

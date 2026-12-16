@@ -10,7 +10,6 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -97,7 +96,7 @@ func (e *env) stepDone(rec sessionRecord, stderr io.Writer) bool {
 	case "draft":
 		return rec.Filed
 	case "plan":
-		worktrees, err := git.WorktreePaths(dir)
+		worktrees, err := e.git.WorktreePaths(dir)
 		if err != nil {
 			return warn(err)
 		}
@@ -116,8 +115,8 @@ func (e *env) stepDone(rec sessionRecord, stderr io.Writer) bool {
 		}
 		return false
 	case "build", "review":
-		branch, err := git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
-		if err != nil || branch == defaultBranch(dir) {
+		branch, err := e.git.Output(dir, "symbolic-ref", "-q", "--short", "HEAD")
+		if err != nil || branch == e.defaultBranch(dir) {
 			return false
 		}
 		// The review-gate hook can keep the turn going, so its checks
@@ -126,7 +125,7 @@ func (e *env) stepDone(rec sessionRecord, stderr io.Writer) bool {
 		if err != nil {
 			return warn(fmt.Errorf("roborev list: %v", err))
 		}
-		skipped, err := skippedJobs(dir)
+		skipped, err := e.skippedJobs(dir)
 		if err != nil {
 			return warn(fmt.Errorf("reading the skipped jobs: %v", err))
 		}

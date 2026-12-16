@@ -54,7 +54,7 @@ func (e *env) planSessions(numbers []int, ask bool, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	issues, err := expandPRs(root, upstreamRemote(root), numbers, numbers, stdout)
+	issues, err := e.expandPRs(root, e.upstreamRemote(root), numbers, numbers, stdout)
 	if err != nil || len(issues) == 0 {
 		return err
 	}

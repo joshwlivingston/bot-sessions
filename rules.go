@@ -13,8 +13,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 )
 
 //go:embed rules/*.md
@@ -78,17 +76,17 @@ const unknownRepo = "<owner>/<repo>"
 // rulesParamsFor reads the placeholder values for the repository at root.
 // BaseBranch is base when <remote>/HEAD is unset, which is common: a remote
 // added by hand and many CI checkouts lack it.
-func rulesParamsFor(root, base string) rulesParams {
-	upstream := upstreamRemote(root)
-	repo := git.RemoteRepo(root, upstream)
+func (e *env) rulesParamsFor(root, base string) rulesParams {
+	upstream := e.upstreamRemote(root)
+	repo := e.git.RemoteRepo(root, upstream)
 	if repo == "" {
 		repo = unknownRepo
 	}
-	if b, ok := remoteDefaultBranch(root, upstream); ok {
+	if b, ok := e.remoteDefaultBranch(root, upstream); ok {
 		base = b
 	}
 	return rulesParams{
-		PushRemote:     pushRemote(root),
+		PushRemote:     e.pushRemote(root),
 		UpstreamRemote: upstream,
 		BaseBranch:     base,
 		UpstreamRepo:   repo,
@@ -97,8 +95,8 @@ func rulesParamsFor(root, base string) rulesParams {
 
 // remoteDefaultBranch is remote's default branch. It reports false when
 // <remote>/HEAD is unset.
-func remoteDefaultBranch(dir, remote string) (string, bool) {
-	ref, err := git.Output(dir, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD")
+func (e *env) remoteDefaultBranch(dir, remote string) (string, bool) {
+	ref, err := e.git.Output(dir, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD")
 	if err != nil {
 		return "", false
 	}

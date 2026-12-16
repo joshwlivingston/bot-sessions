@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
@@ -107,7 +106,7 @@ func TestCloseSessionLeavesUnrecordedWorktree(t *testing.T) {
 	if err := e.updateSessions(func([]sessionRecord) ([]sessionRecord, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}
-	root, err := git.Root(e.dir)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +141,7 @@ func TestCloseSessionClaim(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e, wt := startedSession(t)
-			root, err := git.Root(e.dir)
+			root, err := e.git.Root(e.dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -201,7 +200,7 @@ func fakeReviews(t *testing.T, jobs *[]roborev.Job, listErr error, finish func(i
 
 func closeStarted(t *testing.T, e *env, wt string) (bool, string, error) {
 	t.Helper()
-	root, err := git.Root(e.dir)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +267,7 @@ func TestCloseSessionAsksBeforeWaitingForReviews(t *testing.T) {
 		steps = append(steps, "wait")
 		jobs[0].Status = "done"
 	})
-	root, err := git.Root(e.dir)
+	root, err := e.git.Root(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}

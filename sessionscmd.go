@@ -9,7 +9,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -38,7 +37,7 @@ func (e *env) runSessions(args []string, stdout, stderr io.Writer) int {
 }
 
 func (e *env) showSessions(stdout, stderr io.Writer) error {
-	worktrees, err := git.WorktreePaths(e.dir)
+	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
 		return err
 	}
@@ -47,7 +46,7 @@ func (e *env) showSessions(stdout, stderr io.Writer) error {
 		return err
 	}
 	// The records are local, so the table prints without GitHub.
-	states, err := issueStates(filepath.FromSlash(worktrees[0]), records)
+	states, err := e.issueStates(filepath.FromSlash(worktrees[0]), records)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions sessions: issue states are unknown: %v\n", err)
 	}

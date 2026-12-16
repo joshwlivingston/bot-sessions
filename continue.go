@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/spf13/cobra"
 )
 
@@ -106,10 +104,10 @@ func (e *env) resolveRecorded(numbers []int, stdout io.Writer) (issues []int, lo
 	if err != nil {
 		return nil, nil, err
 	}
-	issues, lookupErr = expandPRs(root, upstreamRemote(root), numbers, lookup, stdout)
+	issues, lookupErr = e.expandPRs(root, e.upstreamRemote(root), numbers, lookup, stdout)
 	if lookupErr != nil {
 		// Without a lookup, expandPRs only drops repeated issues.
-		issues, _ = expandPRs("", "", recorded, nil, io.Discard)
+		issues, _ = e.expandPRs("", "", recorded, nil, io.Discard)
 	}
 	return issues, lookupErr, nil
 }
@@ -199,7 +197,7 @@ func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, 
 	for _, n := range candidates {
 		branch := false
 		if current[n] {
-			if branch, err = hasBranch(sessionDir(root, n)); err != nil {
+			if branch, err = e.hasBranch(sessionDir(root, n)); err != nil {
 				num := strconv.Itoa(n)
 				fmt.Fprintf(stdout, "#%d stays in planning: %v; run %s, then %s\n", n, err, e.selfCommand("end", num), e.selfCommand("start", num))
 				continue
@@ -244,7 +242,7 @@ func (e *env) planCurrent(root string, issues []int, stdout io.Writer) (planned,
 	if len(withPlan) == 0 {
 		return planned, current, nil
 	}
-	changed, err := fetchChanged(root, upstreamRemote(root), withPlan)
+	changed, err := fetchChanged(e, root, e.upstreamRemote(root), withPlan)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -294,7 +292,7 @@ func (e *env) openBuildSessions(issues []int, ask bool, stdout io.Writer) (hande
 // hasBranch reports whether worktree has a branch checked out. start
 // creates each worktree detached. Any other git failure is an error, so a
 // worktree that holds build work is never taken for a detached one.
-func hasBranch(worktree string) (bool, error) {
+func (e *env) hasBranch(worktree string) (bool, error) {
 	// start creates a missing worktree again.
 	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -303,7 +301,7 @@ func hasBranch(worktree string) (bool, error) {
 	if _, err := os.Lstat(filepath.Join(worktree, ".git")); err != nil {
 		return false, fmt.Errorf("%s lacks a readable .git entry: %v", worktree, err)
 	}
-	out, err := git.Command(context.Background(), worktree, "symbolic-ref", "-q", "HEAD").CombinedOutput()
+	out, err := e.git.Cmd(worktree, "symbolic-ref", "-q", "HEAD").CombinedOutput()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
@@ -357,14 +355,14 @@ func (e *env) closePlanSessions(root string, plans []sessionRecord, stdout io.Wr
 			continue
 		}
 		// Git status in an unregistered folder reports the main checkout.
-		registered, err := worktreeRegistered(root, r.Worktree)
+		registered, err := e.worktreeRegistered(root, r.Worktree)
 		if err != nil {
 			return err
 		}
 		if !registered {
 			continue
 		}
-		work, err := unsavedWork(r.Worktree)
+		work, err := e.unsavedWork(r.Worktree)
 		if err != nil {
 			return err
 		}

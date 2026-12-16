@@ -10,7 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
@@ -111,7 +110,7 @@ func (e *env) updateRecord(dir string, change func(*sessionRecord)) (found bool,
 // sessionsDir holds the records in the Git common directory, which every
 // worktree shares and Git never commits. Tests replace it.
 var sessionsDir = func(e *env) (string, error) {
-	dir, err := git.CommonDir(e.dir)
+	dir, err := e.git.CommonDir(e.dir)
 	if err != nil {
 		return "", err
 	}
