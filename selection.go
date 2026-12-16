@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
@@ -269,9 +270,14 @@ func (e *env) pickSelection(s selector, stdout, stderr io.Writer) (selection, in
 	if err != nil {
 		return fail(err)
 	}
+	// An interrupt right after the pick would otherwise run the cleanup
+	// twice, at the same time.
+	var once sync.Once
 	cleanup := func() {
-		fmt.Fprint(stdout, leaveAltScreen)
-		restore()
+		once.Do(func() {
+			fmt.Fprint(stdout, leaveAltScreen)
+			restore()
+		})
 	}
 	// Raw input leaves Ctrl+C on, and the picker's blocked read can't be
 	// stopped, so an interrupt restores the console and exits.
