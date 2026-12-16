@@ -39,9 +39,6 @@ func (e *env) runBuild(all bool, kinds kindFlags, args []string, stdout, stderr 
 		return code
 	}
 	issues, all := sel.issues, sel.all
-	if !e.preflight("build", stderr) {
-		return 1
-	}
 	if err := e.build(issues, all, true, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions build: %v\n", err)
 		return 1

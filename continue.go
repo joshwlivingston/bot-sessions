@@ -48,9 +48,6 @@ func (e *env) runContinue(all bool, kinds kindFlags, args []string, stdout, stde
 		return code
 	}
 	issues, all, lookupErr := sel.issues, sel.all, sel.lookupErr
-	if !e.preflight("continue", stderr) {
-		return 1
-	}
 	err := lookupErr
 	if all || len(issues) > 0 || lookupErr == nil {
 		err = e.continueSessions(issues, all, true, lookupErr, stdout)

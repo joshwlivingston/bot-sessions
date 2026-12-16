@@ -45,9 +45,6 @@ func (e *env) runApprove(all bool, kinds kindFlags, args []string, stdout, stder
 		return code
 	}
 	issues, all := sel.issues, sel.all
-	if !e.preflight("approve", stderr) {
-		return 1
-	}
 	if _, err := e.approve(issues, all, true, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions approve: %v\n", err)
 		return 1

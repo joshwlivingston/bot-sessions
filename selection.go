@@ -105,9 +105,10 @@ type selection struct {
 	ranged map[int]bool
 }
 
-// selectIssues reads a command's --all and arguments. When ok is false, the
-// command returns code: 2 after a usage error, 1 after another error, and 0
-// when nothing applies or the person declined.
+// selectIssues reads a command's --all and arguments, and checks the
+// command's tools before it asks GitHub or shows the picker. When ok is
+// false, the command returns code: 2 after a usage error, 1 after another
+// error, and 0 when nothing applies or the person declined.
 func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr io.Writer) (sel selection, code int, ok bool) {
 	usage := func(format string, a ...any) (selection, int, bool) {
 		fmt.Fprintf(stderr, "bot-sessions "+s.name+": "+format+"\n%s\n", append(a, s.usage)...)
@@ -121,10 +122,24 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 	case flag != "" && len(args) == 0:
 		return usage("%s needs at least one number or range", flag)
 	}
+	pick := len(args) == 0 && !all && !s.noPicker
 	switch {
 	case all && len(args) > 0:
 		return usage("--all can't be used with numbers")
-	case len(args) == 0 && (all || s.noPicker):
+	case pick && (!e.stdinIsTerminal() || !e.isTerminal(stdout)):
+		return usage("name at least one issue number or range, or use --all")
+	}
+	items, err := issuerange.ParseArgs(args, s.labels)
+	if err != nil {
+		return usage("%v", err)
+	}
+	if !e.preflight(s.name, stderr) {
+		return selection{}, 1, false
+	}
+	switch {
+	case pick:
+		return e.pickSelection(s, stdout, stderr)
+	case len(args) == 0:
 		sel.all = true
 		if s.ownAll {
 			return sel, 0, true
@@ -139,15 +154,6 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 			return selection{}, 0, false
 		}
 		return candidateSelection(true, cands), 0, true
-	case len(args) == 0:
-		if !e.stdinIsTerminal() || !e.isTerminal(stdout) {
-			return usage("name at least one issue number or range, or use --all")
-		}
-		return e.pickSelection(s, stdout, stderr)
-	}
-	items, err := issuerange.ParseArgs(args, s.labels)
-	if err != nil {
-		return usage("%v", err)
 	}
 	if sel, code, ok = e.expandRanges(s, items, stdout, stderr); !ok {
 		return sel, code, ok

@@ -92,9 +92,6 @@ func (e *env) runStart(opts startOptions, args []string, stdout, stderr io.Write
 	if opts.mode != "" && len(sel.labels) > 0 {
 		return usage("--mode can't be used with a draft label")
 	}
-	if !e.preflight("start", stderr) {
-		return 1
-	}
 	if sel.all {
 		return e.startAll(opts.yes, opts.dryRun, stdout, stderr)
 	}
