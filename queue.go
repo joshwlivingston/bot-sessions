@@ -500,8 +500,8 @@ func (e *env) stopPoller(stdout, stderr io.Writer) int {
 // poll is the poller. Each check reads the queued issues' blockers and
 // sub-issues from GitHub. It takes each issue whose blockers and
 // sub-issues have all closed off the queue, then runs continue's next step
-// for it without questions. poll exits when the queue is empty or another
-// poller runs.
+// for it without questions. poll exits when the queue is empty or names
+// another poller.
 func (e *env) poll(stdout, stderr io.Writer) int {
 	stdout = &timeWriter{w: stdout, now: e.now}
 	stderr = &timeWriter{w: stderr, now: e.now}
@@ -529,22 +529,22 @@ func (e *env) poll(stdout, stderr io.Writer) int {
 }
 
 // beginCheck records the check's time and returns the queued issues. done
-// says why the poller exits instead.
+// says why the poller exits instead: queue --stop cleared its entry, or
+// another poller took its place.
 func (e *env) beginCheck(pid int) (issues []int, done string, err error) {
 	err = e.updateQueue(func(q *queueState) {
 		switch {
-		case q.Poller != nil && q.Poller.PID != pid && e.pollerRunning(q.Poller):
-			done = fmt.Sprintf("the poller in process %d runs; this poller exits", q.Poller.PID)
-			return
+		case q.Poller == nil:
+			done = "the poller was stopped; this poller exits"
+		case q.Poller.PID != pid:
+			done = fmt.Sprintf("the poller in process %d replaced this one; this poller exits", q.Poller.PID)
 		case len(q.Issues) == 0:
 			q.Poller = nil
 			done = "the queue is empty; the poller exits"
-			return
-		case q.Poller == nil || q.Poller.PID != pid:
-			q.Poller = &pollerState{PID: pid, Started: e.now()}
+		default:
+			q.Poller.Checked = e.now()
+			issues = slices.Clone(q.Issues)
 		}
-		q.Poller.Checked = e.now()
-		issues = slices.Clone(q.Issues)
 	})
 	return issues, done, err
 }

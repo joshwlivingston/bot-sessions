@@ -369,6 +369,9 @@ func TestQueueStopLeavesStaleProcessAlone(t *testing.T) {
 // times.
 func runPoll(t *testing.T, e *env, checks int) (int, string, string) {
 	t.Helper()
+	if loadQueue(t, e).Poller == nil {
+		setPoller(t, e, &pollerState{PID: os.Getpid(), Started: time.Now(), Checked: time.Now()})
+	}
 	slept := 0
 	e.sleep = func(_ context.Context, d time.Duration) bool {
 		if d != queueInterval {
@@ -428,11 +431,26 @@ func TestPollExitsWhenAnotherPollerRuns(t *testing.T) {
 	pid, _ := startHelper(t, "sleep")
 	setPoller(t, e, &pollerState{PID: pid, Started: time.Now(), Checked: time.Now()})
 	code, stdout, _ := runPoll(t, e, 5)
-	if want := fmt.Sprintf(" the poller in process %d runs; this poller exits\n", pid); code != 0 || !strings.HasSuffix(stdout, want) {
+	if want := fmt.Sprintf(" the poller in process %d replaced this one; this poller exits\n", pid); code != 0 || !strings.HasSuffix(stdout, want) {
 		t.Errorf("exit code = %d, stdout = %q, want 0 and %q", code, stdout, want)
 	}
 	if len(*ran) != 0 {
 		t.Errorf("commands = %q, want none", *ran)
+	}
+}
+
+func TestPollExitsAfterStop(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	ran := recordCommands(t, e)
+	setQueue(t, e, 61)
+	e.sleep = func(context.Context, time.Duration) bool { return true }
+	code, stdout, _ := runQueueCode(e, "--poll")
+	if want := " the poller was stopped; this poller exits\n"; code != 0 || !strings.HasSuffix(stdout, want) {
+		t.Errorf("exit code = %d, stdout = %q, want 0 and %q", code, stdout, want)
+	}
+	if q := loadQueue(t, e); len(*ran) != 0 || q.Poller != nil {
+		t.Errorf("commands = %q, poller = %+v, want none and none", *ran, q.Poller)
 	}
 }
 
@@ -472,9 +490,10 @@ func TestPollSkipsIssuesThatLeaveTheQueueDuringCheck(t *testing.T) {
 	tests := []struct {
 		name   string
 		change func(q *queueState)
+		queued []int
 	}{
-		{"removed", func(q *queueState) { q.Issues = []int{40} }},
-		{"another poller", func(q *queueState) { q.Poller = &pollerState{PID: 1} }},
+		{"removed", func(q *queueState) { q.Issues = []int{40} }, []int{40}},
+		{"another poller", func(q *queueState) { q.Poller = &pollerState{PID: 1} }, []int{40, 61}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -495,8 +514,8 @@ func TestPollSkipsIssuesThatLeaveTheQueueDuringCheck(t *testing.T) {
 			if len(*ran) != 0 {
 				t.Errorf("commands = %q, want none", *ran)
 			}
-			if got := queuedIssues(t, e); !slices.Contains(got, 40) {
-				t.Errorf("queue = %v, want #40 still queued", got)
+			if got := queuedIssues(t, e); !slices.Equal(got, tt.queued) {
+				t.Errorf("queue = %v, want %v", got, tt.queued)
 			}
 		})
 	}
