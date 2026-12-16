@@ -125,6 +125,18 @@ func New(root string, n int, mode string) *Session {
 	return s
 }
 
+// nextCommand is args with build turned into continue. build approves the
+// plan draft as it is now. build again, after the turn, would approve a
+// draft written after this point, where continue builds only from a plan
+// whose approval matches its draft.
+func nextCommand(args []string) []string {
+	next := slices.Clone(args)
+	if len(next) > 0 && next[0] == "build" {
+		next[0] = "continue"
+	}
+	return next
+}
+
 // issueStep holds what the plan, build and review steps share.
 type issueStep struct{ *Session }
 
@@ -144,7 +156,7 @@ func (s issueStep) Describe() string {
 
 func (s issueStep) StopHooks(string) []string { return nil }
 
-func (s issueStep) NextCommand(args []string) []string { return slices.Clone(args) }
+func (s issueStep) NextCommand(args []string) []string { return nextCommand(args) }
 
 func (s issueStep) Prepare(Checks) error { return nil }
 
@@ -177,7 +189,7 @@ func (d Draft) Describe() string { return "a draft session" }
 
 func (d Draft) StopHooks(string) []string { return nil }
 
-func (d Draft) NextCommand(args []string) []string { return slices.Clone(args) }
+func (d Draft) NextCommand(args []string) []string { return nextCommand(args) }
 
 // Done reports whether the session filed an issue.
 func (d Draft) Done(Checks) (bool, error) { return d.filed, nil }
@@ -208,18 +220,6 @@ func (d Draft) FiledIssues() []int { return slices.Clone(d.filedIssues) }
 type Plan struct{ issueStep }
 
 func (p Plan) StartsOver() bool { return true }
-
-// NextCommand turns build into continue. build approves the draft that the
-// session shows now. build again, after the turn, would approve a draft
-// that the session writes after this point, where continue builds only
-// from a plan whose approval matches its draft.
-func (p Plan) NextCommand(args []string) []string {
-	next := slices.Clone(args)
-	if len(next) > 0 && next[0] == "build" {
-		next[0] = "continue"
-	}
-	return next
-}
 
 // Done reports whether the session wrote its plan draft since the
 // maintainer's last message, or since it started.
