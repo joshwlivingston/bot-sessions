@@ -44,7 +44,7 @@ Without N, queue lists each queued issue with its open blockers and open sub-iss
 
 With --all, queue lists every open issue without a recorded session that bot-sessions continue --all skips as blocked, then asks once before it queues them. --yes skips the question.
 
-With --remove, queue takes the named issues off the queue. A range takes off every queued issue in it. --remove --all empties the queue.`
+With --remove, queue takes the named issues off the queue without asking. Each N is an issue number or a range, and a range takes off every queued issue in it. --remove --all empties the queue.`
 
 const queueSynopsis = "bot-sessions queue [N... | --all [--yes] | --remove (N... | --all)]"
 
@@ -126,6 +126,9 @@ func (e *env) enqueue(issues []int, stdout, stderr io.Writer) int {
 		code = 1
 	}
 	added := slices.DeleteFunc(slices.Clone(issues), func(n int) bool { return slices.Contains(missing, n) })
+	if len(added) == 0 {
+		return code
+	}
 	if err := e.addToQueue(added); err != nil {
 		return fail(err)
 	}
