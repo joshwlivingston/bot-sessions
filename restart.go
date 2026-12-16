@@ -33,6 +33,7 @@ func newRestartCmd(e *env) *cobra.Command {
 	cmd.Flags().StringVar(&reason, "reason", "", "add this reason for going back to each new session's first prompt")
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "restart every recorded plan, build and review session")
 	addKindFlags(cmd.Flags(), &kinds)
+	addClaudeArgsFlag(cmd, e)
 	return cmd
 }
 

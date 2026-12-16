@@ -33,6 +33,7 @@ func newStartCmd(e *env) *cobra.Command {
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, run the commands without asking, and skip the opt-in question")
 	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that start would run, and run none of them")
 	addKindFlags(flags, &opts.kinds)
+	addClaudeArgsFlag(cmd, e)
 	return cmd
 }
 

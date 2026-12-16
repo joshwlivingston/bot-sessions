@@ -25,6 +25,7 @@ func newPlanCmd(e *env) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "plan every issue that is ready now, lacks a recorded session, and is unplanned or has a stale plan")
 	addKindFlags(cmd.Flags(), &kinds)
+	addClaudeArgsFlag(cmd, e)
 	return cmd
 }
 

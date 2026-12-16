@@ -31,6 +31,7 @@ func newContinueCmd(e *env) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "continue every recorded plan session whose plan is saved")
 	addKindFlags(cmd.Flags(), &kinds)
+	addClaudeArgsFlag(cmd, e)
 	return cmd
 }
 

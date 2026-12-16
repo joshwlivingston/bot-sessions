@@ -66,6 +66,11 @@ type env struct {
 	// runArgs holds this run's arguments after the -C options, so that a
 	// session's wrapper can run the command again after the session ends.
 	runArgs []string
+	// claudeArgs holds the words of this run's --claude-args, which each
+	// Claude Code session that the run opens gets. claudeArgsText is the
+	// value as typed.
+	claudeArgs     []string
+	claudeArgsText string
 	// stdin is the input that commands read, such as the answers to
 	// cleanup's questions and guard's hook input.
 	stdin io.Reader

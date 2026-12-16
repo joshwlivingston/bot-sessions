@@ -30,6 +30,7 @@ func newReviewCmd(e *env) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "review every issue whose recorded build session is ready")
 	addKindFlags(cmd.Flags(), &kinds)
+	addClaudeArgsFlag(cmd, e)
 	return cmd
 }
 

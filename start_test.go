@@ -462,6 +462,22 @@ func TestStartHandsOffInsidePlanSession(t *testing.T) {
 	}
 }
 
+func TestStartClaudeArgs(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	if code, _, stderr := runStartCode(e, "--claude-args", "--model opus", "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if len(*argvs) != 1 || prompts(*argvs) != "plan 14" {
+		t.Fatalf("commands = %q, want the plan 14 tab", *argvs)
+	}
+	if got, want := claudeFlags((*argvs)[0]), "--model opus"; got != want {
+		t.Errorf("flags = %q, want %q", got, want)
+	}
+}
+
 func TestStartDryRun(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))

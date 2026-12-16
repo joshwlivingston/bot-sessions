@@ -592,3 +592,54 @@ func TestPlanAll(t *testing.T) {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
 }
+
+// claudeFlags is the words between claude and --remote-control in a tab's
+// command line.
+func claudeFlags(argv []string) string {
+	start := slices.Index(argv, claude.Program)
+	end := slices.IndexFunc(argv, func(a string) bool { return strings.HasPrefix(a, "--remote-control=") })
+	if start < 0 || end < start {
+		return "<no claude command>"
+	}
+	return strings.Join(argv[start+1:end], " ")
+}
+
+func TestPlanClaudeArgs(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14", "--claude-args", "--model opus"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
+		t.Fatalf("later plan: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if len(*argvs) != 2 {
+		t.Fatalf("commands = %q, want two", *argvs)
+	}
+	if got, want := claudeFlags((*argvs)[0]), "--model opus"; got != want {
+		t.Errorf("flags for plan 14 = %q, want %q", got, want)
+	}
+	if got := claudeFlags((*argvs)[1]); got != "" {
+		t.Errorf("flags for the later plan 12 = %q, want none", got)
+	}
+}
+
+func TestPlanClaudeArgsUnclosedQuote(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
+	code, stdout, stderr := runPlanCode(e, "14", "--claude-args", "--model 'opus")
+	if want := "bot-sessions plan: --claude-args has an unclosed ' quote\n"; code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, empty and %q", code, stdout, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
+		t.Errorf("records = %+v, %v, want none", records, err)
+	}
+	if _, err := os.Stat(worktreeOf(t, e, 14)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("worktree for 14: %v, want it missing", err)
+	}
+}
