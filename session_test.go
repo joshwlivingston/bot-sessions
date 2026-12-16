@@ -476,16 +476,16 @@ func (f *folderReader) Read(p []byte) (int, error) {
 
 // sessionArgv runs a session in mode and returns the arguments Claude Code
 // received.
-func sessionArgv(t *testing.T, e *env, mode string) []string {
+func sessionArgv(t *testing.T, mode string) []string {
 	t.Helper()
-	return sessionArgvWith(t, e, mode, func(string) {})
+	return sessionArgvWith(t, mode, func(*env, string) {})
 }
 
-// sessionArgvWith runs setup on the session's worktree before the session
-// starts.
-func sessionArgvWith(t *testing.T, e *env, mode string, setup func(wt string)) []string {
+// sessionArgvWith runs setup on the env that runs the session, and on the
+// session's worktree, before the session starts.
+func sessionArgvWith(t *testing.T, mode string, setup func(e *env, wt string)) []string {
 	t.Helper()
-	got, _, _ := runWrappedSession(t, e, []string{"--issue", "14", "--mode", mode}, setup)
+	got, _, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, setup)
 	return got
 }
 
@@ -493,10 +493,10 @@ func sessionArgvWith(t *testing.T, e *env, mode string, setup func(wt string)) [
 // arguments Claude Code received, its mode variable and its worktree
 // variable. An outer session's mode variable is set to draft and its
 // worktree variable to elsewhere, which the wrapper must replace.
-func runWrappedSession(t *testing.T, e *env, flags []string, setup func(wt string)) ([]string, string, string) {
+func runWrappedSession(t *testing.T, flags []string, setup func(e *env, wt string)) ([]string, string, string) {
 	t.Helper()
 	e, wt := startedSession(t)
-	setup(wt)
+	setup(e, wt)
 	e.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-args")
 	t.Setenv(modeEnv, "draft")
@@ -517,10 +517,9 @@ func runWrappedSession(t *testing.T, e *env, flags []string, setup func(wt strin
 }
 
 func TestSessionSetsModeVariable(t *testing.T) {
-	e := testEnv(t, t.TempDir())
 	for _, mode := range []string{"plan", "build"} {
 		t.Run(mode, func(t *testing.T) {
-			if _, got, _ := runWrappedSession(t, e, []string{"--issue", "14", "--mode", mode}, func(string) {}); got != mode {
+			if _, got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, func(*env, string) {}); got != mode {
 				t.Errorf("%s = %q, want %q", modeEnv, got, mode)
 			}
 		})
@@ -530,7 +529,7 @@ func TestSessionSetsModeVariable(t *testing.T) {
 func TestSessionSetsWorktreeVariable(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	var wt string
-	_, _, got := runWrappedSession(t, e, []string{"--issue", "14", "--mode", "build"}, func(dir string) { wt = dir })
+	_, _, got := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(_ *env, dir string) { wt = dir })
 	if !e.samePath(got, wt) {
 		t.Errorf("%s = %q, want %q", worktreeEnv, got, wt)
 	}
@@ -538,18 +537,17 @@ func TestSessionSetsWorktreeVariable(t *testing.T) {
 
 // draftSession runs a draft session whose prompt file holds prompt, and
 // returns Claude Code's arguments, its mode variable and the prompt file.
-func draftSession(t *testing.T, e *env, prompt string) ([]string, string, string) {
+func draftSession(t *testing.T, prompt string) ([]string, string, string) {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "draft-1.md")
 	writeFile(t, file, prompt)
-	args, mode, _ := runWrappedSession(t, e, []string{"--mode", "draft", "--prompt-file", file}, func(string) {})
+	args, mode, _ := runWrappedSession(t, []string{"--mode", "draft", "--prompt-file", file}, func(*env, string) {})
 	return args, mode, file
 }
 
 func TestDraftSessionPassesThePromptLast(t *testing.T) {
-	e := testEnv(t, t.TempDir())
 	prompt := "draft an issue.\n\nMessage:\n\nline one\nline two"
-	args, mode, file := draftSession(t, e, prompt)
+	args, mode, file := draftSession(t, prompt)
 	if mode != "draft" {
 		t.Errorf("%s = %q, want draft", modeEnv, mode)
 	}
@@ -562,11 +560,10 @@ func TestDraftSessionPassesThePromptLast(t *testing.T) {
 }
 
 func TestIssueSessionPassesThePromptFileLast(t *testing.T) {
-	e := testEnv(t, t.TempDir())
 	file := filepath.Join(t.TempDir(), "restart-14.md")
 	prompt := "plan 14\n\nReason for going back: \"x\""
 	writeFile(t, file, prompt)
-	args, _, _ := runWrappedSession(t, e, []string{"--issue", "14", "--mode", "plan", "--prompt-file", file}, func(string) {})
+	args, _, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "plan", "--prompt-file", file}, func(*env, string) {})
 	if len(args) == 0 || args[len(args)-1] != prompt {
 		t.Errorf("args = %q, want them to end with %q", args, prompt)
 	}
@@ -604,8 +601,7 @@ func TestDraftSessionOutsideARepositoryNamesThePrompt(t *testing.T) {
 }
 
 func TestDraftSessionRunsGuardAndRulesWithoutReviewGate(t *testing.T) {
-	e := testEnv(t, t.TempDir())
-	args, _, _ := draftSession(t, e, "p")
+	args, _, _ := draftSession(t, "p")
 	if len(args) != 6 || args[0] != "--settings" {
 		t.Fatalf("args = %q, want --settings JSON first", args)
 	}
@@ -645,7 +641,7 @@ func TestSessionRejectsExecuteMode(t *testing.T) {
 	if want := "bot-sessions session: --mode is \"execute\"; use plan, build, review or draft\n"; code != 2 || stderr.String() != want {
 		t.Errorf("exit code = %d, stderr = %q, want %q", code, stderr.String(), want)
 	}
-	if _, got, _ := runWrappedSession(t, e, []string{"--issue", "14", "--mode", "build"}, func(string) {}); got != "build" {
+	if _, got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(*env, string) {}); got != "build" {
 		t.Errorf("%s = %q, want build", modeEnv, got)
 	}
 }
@@ -682,13 +678,11 @@ var sessionSelf, sessionProgram = func() (string, string) {
 }()
 
 func TestBuildSessionRunsReviewGate(t *testing.T) {
-	e := testEnv(t, t.TempDir())
-	checkTurnHooks(t, parseSessionArgv(t, sessionArgv(t, e, "build")), sessionProgram+" review-gate")
+	checkTurnHooks(t, parseSessionArgv(t, sessionArgv(t, "build")), sessionProgram+" review-gate")
 }
 
 func TestReviewSessionRunsBranchReviewGate(t *testing.T) {
-	e := testEnv(t, t.TempDir())
-	checkTurnHooks(t, parseSessionArgv(t, sessionArgv(t, e, "review")), sessionProgram+" review-gate --branch")
+	checkTurnHooks(t, parseSessionArgv(t, sessionArgv(t, "review")), sessionProgram+" review-gate --branch")
 }
 
 // checkTurnHooks checks that s holds one Stop group that runs gates, then
@@ -710,10 +704,9 @@ func checkTurnHooks(t *testing.T, s sessionHooks, gates ...string) {
 }
 
 func TestSessionsRunGuardAndRules(t *testing.T) {
-	e := testEnv(t, t.TempDir())
 	for _, mode := range []string{"plan", "build"} {
 		t.Run(mode, func(t *testing.T) {
-			s := parseSessionArgv(t, sessionArgv(t, e, mode))
+			s := parseSessionArgv(t, sessionArgv(t, mode))
 			for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
 				g := s.Hooks[event]
 				if len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" || g[0].Hooks[0].Shell != "bash" {
@@ -793,9 +786,9 @@ func oldRepoSettings(guard bool, calls ...string) string {
 // sessionWithRepoSettings runs a session in mode in a worktree whose
 // .claude/settings.json holds settings, with lookPath finding bot-sessions at
 // onPath.
-func sessionWithRepoSettings(t *testing.T, e *env, mode, onPath, settings string) []string {
+func sessionWithRepoSettings(t *testing.T, mode, onPath, settings string) []string {
 	t.Helper()
-	return sessionArgvWith(t, e, mode, func(wt string) {
+	return sessionArgvWith(t, mode, func(e *env, wt string) {
 		e.lookPath = func(file string) (string, error) {
 			if file == "bot-sessions" && onPath != "" {
 				return onPath, nil
@@ -810,14 +803,13 @@ func sessionWithRepoSettings(t *testing.T, e *env, mode, onPath, settings string
 }
 
 func TestSessionKeepsGuardWhenRepositoryCheckIsPartial(t *testing.T) {
-	e := testEnv(t, t.TempDir())
 	var settings map[string]map[string]any
 	if err := json.Unmarshal([]byte(oldRepoSettings(true)), &settings); err != nil {
 		t.Fatal(err)
 	}
 	delete(settings["hooks"], "PreSkillShellCommand")
 	data, _ := json.Marshal(settings)
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, e, "build", sessionSelf, string(data)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, string(data)))
 	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
 		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 			t.Errorf("%s hooks = %+v, want the session's guard", event, g)
@@ -826,8 +818,7 @@ func TestSessionKeepsGuardWhenRepositoryCheckIsPartial(t *testing.T) {
 }
 
 func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
-	e := testEnv(t, t.TempDir())
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, e, "build", sessionSelf, oldRepoSettings(true)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, oldRepoSettings(true)))
 	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
 		t.Errorf("hooks = %+v, want the repository's guard hooks only", s.Hooks)
 	}
@@ -838,8 +829,7 @@ func TestSessionSkipsGuardWhenRepositoryRunsIt(t *testing.T) {
 }
 
 func TestSessionSkipsRulesWhenRepositoryRunsThem(t *testing.T) {
-	e := testEnv(t, t.TempDir())
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, e, "plan", sessionSelf, oldRepoSettings(false, rulesCalls()...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(false, rulesCalls()...)))
 	if s.Hooks["SessionStart"] != nil {
 		t.Errorf("SessionStart hooks = %+v, want the repository's rules hooks only", s.Hooks["SessionStart"])
 	}
@@ -849,21 +839,18 @@ func TestSessionSkipsRulesWhenRepositoryRunsThem(t *testing.T) {
 }
 
 func TestSessionAddsSlotsWhenRepositoryRunsOnlyBuiltInTopics(t *testing.T) {
-	e := testEnv(t, t.TempDir())
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, e, "plan", sessionSelf, oldRepoSettings(true, builtInRulesCalls()...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, builtInRulesCalls()...)))
 	checkSessionRulesCalls(t, s, slotRulesCalls())
 }
 
 func TestSessionAddsOnlyTheRulesCallsRepositoryLacks(t *testing.T) {
-	e := testEnv(t, t.TempDir())
 	builtIn := builtInRulesCalls()
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, e, "plan", sessionSelf, oldRepoSettings(true, builtIn[:len(builtIn)-1]...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, builtIn[:len(builtIn)-1]...)))
 	checkSessionRulesCalls(t, s, append([]string{builtIn[len(builtIn)-1]}, slotRulesCalls()...))
 }
 
 func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
-	e := testEnv(t, t.TempDir())
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, e, "build", "", oldRepoSettings(true, rulesCalls()...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", "", oldRepoSettings(true, rulesCalls()...)))
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
 	}
@@ -871,8 +858,7 @@ func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
 }
 
 func TestSessionWithAnotherBuildOnThePathKeepsGuardAndSkipsRules(t *testing.T) {
-	e := testEnv(t, t.TempDir())
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, e, "build", "C:/old/bot-sessions.exe", oldRepoSettings(true, rulesCalls()...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", "C:/old/bot-sessions.exe", oldRepoSettings(true, rulesCalls()...)))
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 		t.Errorf("PreToolUse hooks = %+v, want the session's guard", g)
 	}
@@ -882,12 +868,11 @@ func TestSessionWithAnotherBuildOnThePathKeepsGuardAndSkipsRules(t *testing.T) {
 }
 
 func TestSessionKeepsGuardWhenRepositoryGuardHasAnIfFilter(t *testing.T) {
-	e := testEnv(t, t.TempDir())
 	settings := strings.Replace(oldRepoSettings(true), `"shell": "bash",`, `"if": "Bash(gh *)", "shell": "bash",`, 1)
 	if !strings.Contains(settings, `"if"`) {
 		t.Fatalf("settings lack the if filter:\n%s", settings)
 	}
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, e, "build", sessionSelf, settings))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, settings))
 	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
 		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" guard" {
 			t.Errorf("%s hooks = %+v, want the session's guard", event, g)
@@ -896,8 +881,7 @@ func TestSessionKeepsGuardWhenRepositoryGuardHasAnIfFilter(t *testing.T) {
 }
 
 func TestPlanSessionAddsOnlyTurnHooksWhenRepositoryRunsEveryHook(t *testing.T) {
-	e := testEnv(t, t.TempDir())
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, e, "plan", sessionSelf, oldRepoSettings(true, rulesCalls()...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, rulesCalls()...)))
 	if len(s.Hooks) != 2 {
 		t.Errorf("hooks = %+v, want only Stop and UserPromptSubmit", s.Hooks)
 	}
