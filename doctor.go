@@ -12,16 +12,29 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/spf13/cobra"
 )
 
 func newDoctorCmd(e *env) *cobra.Command {
+	const summary = "check the tools that bot-sessions needs, and how to fix them"
 	return &cobra.Command{
 		Use:   "doctor",
-		Short: "check the tools that bot-sessions needs, and how to fix them",
+		Short: summary,
+		Long:  summary + "\n\n" + tokenHelp,
 		RunE:  runE(e.runDoctor),
 	}
 }
+
+// tokenHelp describes the recommended GitHub tokens for bot-sessions and
+// its sessions.
+const tokenHelp = `Recommended GitHub tokens:
+
+A session runs gh and git with the token in GH_TOKEN, from the environment that starts bot-sessions, or with the gh login when GH_TOKEN is unset. Give the session a read-only token in GH_TOKEN, and GitHub refuses each write that the session tries. Run gh auth setup-git, and the session's git uses the same token. Remotes use HTTPS, because git over SSH signs in with an SSH key instead of a token.
+
+bot-sessions runs its own gh commands, and its git commands that reach github.com over HTTPS, with the token in ` + gh.TokenEnv + `. When ` + gh.TokenEnv + ` is unset, bot-sessions uses the session's credentials, and a read-only GH_TOKEN makes its writes fail. Give the token in ` + gh.TokenEnv + ` read and write access to contents, issues, pull requests and workflows on the upstream repository and on the repository that bot-sessions pushes branches to. A session's own commands keep the session's token.
+
+An agent that runs as the same OS user as bot-sessions can read ` + gh.TokenEnv + `. The machine's security configuration, such as a separate OS user for the agent, keeps the token from such an agent.`
 
 func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
@@ -43,6 +56,7 @@ func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 			report(e.toolCheck(t))
 		}
 	}
+	report(e.tokenCheck())
 	if c, ok := e.optInCheck(); ok {
 		report(c)
 	}
@@ -69,6 +83,44 @@ func failed(name, text string, p problem) doctorCheck {
 	c := doctorCheck{mark: markFail, name: name, text: text + p.msg}
 	if p.fix != "" {
 		c.fixes = []string{p.fix}
+	}
+	return c
+}
+
+// tokenCheck reports whether gh.TokenEnv is set. bot-sessions passes the
+// token to git only for github.com over HTTPS, so it warns when the variable
+// is set and the upstream, origin or fork remote reaches github.com over SSH,
+// which signs in with an SSH key.
+func (e *env) tokenCheck() doctorCheck {
+	const name = "token"
+	if os.Getenv(gh.TokenEnv) == "" {
+		return doctorCheck{mark: markOK, name: name, text: gh.TokenEnv + " is unset, and bot-sessions uses the session's credentials"}
+	}
+	c := doctorCheck{mark: markOK, name: name, text: gh.TokenEnv + " is set, and bot-sessions uses it for gh, and for git with github.com over HTTPS"}
+	if _, err := e.lookPath("git"); err != nil {
+		return c
+	}
+	var ssh []string
+	for _, remote := range []string{"upstream", "origin", "fork"} {
+		_, _, isSSH, err := e.git.ReadRemote(e.dir, remote)
+		if err != nil || !isSSH {
+			continue
+		}
+		// An SSH config alias, such as github-work, can name github.com.
+		host, nwo, err := e.remoteGitHubRepo(e.dir, remote)
+		if err != nil || host != "github.com" {
+			continue
+		}
+		ssh = append(ssh, remote)
+		c.fixes = append(c.fixes, "git remote set-url "+remote+" https://github.com/"+nwo+".git")
+	}
+	if len(ssh) > 0 {
+		c.mark = markWarn
+		remotes := ssh[0] + " remote"
+		if len(ssh) > 1 {
+			remotes = strings.Join(ssh[:len(ssh)-1], ", ") + " and " + ssh[len(ssh)-1] + " remotes"
+		}
+		c.text = gh.TokenEnv + " is set, but git signs in to the " + remotes + " with an SSH key instead of the token"
 	}
 	return c
 }

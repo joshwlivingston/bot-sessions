@@ -6,3 +6,4 @@ ok   roborev: roborev v0.69.0, repository not checked because git is not install
 fail claude: claude is not installed
      -> curl -fsSL https://claude.ai/install.sh | bash
 ok   tmux: tmux 3.4
+ok   token: BOT_SESSIONS_GH_TOKEN is unset, and bot-sessions uses the session's credentials

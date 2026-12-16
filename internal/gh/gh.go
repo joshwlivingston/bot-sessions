@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -38,6 +39,23 @@ func (g GH) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// TokenEnv names the environment variable that holds bot-sessions' own
+// GitHub token. A session's token can be read-only, and bot-sessions needs
+// a token that can push and open pull requests.
+const TokenEnv = "BOT_SESSIONS_GH_TOKEN"
+
+// TokenVars returns the environment entries that make gh use the token in
+// TokenEnv, for github.com and for a GitHub Enterprise host, or nil when
+// TokenEnv is unset or empty. Without them, gh uses the credentials it
+// inherits.
+func TokenVars() []string {
+	token := os.Getenv(TokenEnv)
+	if token == "" {
+		return nil
+	}
+	return []string{"GH_TOKEN=" + token, "GH_ENTERPRISE_TOKEN=" + token}
+}
+
 // ErrNotInstalled replaces exec.ErrNotFound, whose text names only the
 // program's file.
 var ErrNotInstalled = errors.New("gh is not installed or not on PATH")
@@ -58,12 +76,14 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Err }
 
-// run runs gh in dir with env added to the environment. A nil stdout or
+// run runs gh in dir with TokenVars and then env added to the environment.
+// A nil stdout or
 // stderr is captured: run returns stdout, and puts stderr in the *Error.
 // It returns stdout with the error too, because a GraphQL query whose
 // number names nothing fails yet prints the other results.
 func (g GH) run(ctx context.Context, dir string, env []string, stdout, stderr io.Writer, args ...string) ([]byte, error) {
 	cmd := g.command(ctx, dir, args...)
+	env = append(TokenVars(), env...)
 	if len(env) > 0 {
 		// cmd.Environ keeps the environment that g.Command set.
 		cmd.Env = append(cmd.Environ(), env...)

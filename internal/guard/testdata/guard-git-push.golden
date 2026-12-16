@@ -1,6 +1,0 @@
-Action: git push
-Remote: origin (o/r)
-Branch: feat/x -> feat/x
-Commits:
-<hash> feat: add x
-<hash> init

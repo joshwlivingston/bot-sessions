@@ -7,8 +7,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 func mustGit(t *testing.T, dir string, args ...string) {
@@ -18,6 +21,49 @@ func mustGit(t *testing.T, dir string, args ...string) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
+}
+
+// TestMain unsets a developer's own gh.TokenEnv, so it can't change the
+// tests.
+func TestMain(m *testing.M) {
+	os.Unsetenv(gh.TokenEnv)
+	os.Exit(m.Run())
+}
+
+func TestCommandUsesBotSessionsToken(t *testing.T) {
+	var got []string
+	var last *exec.Cmd
+	g := Git{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		got = args
+		last = exec.CommandContext(ctx, "git", args...)
+		last.Dir = dir
+		return last
+	}}
+	t.Run("set", func(t *testing.T) {
+		t.Setenv(gh.TokenEnv, "bot")
+		cmd := g.Cmd("", "fetch", "origin")
+		if want := []string{"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential", "fetch", "origin"}; !slices.Equal(got, want) {
+			t.Errorf("args = %q, want %q", got, want)
+		}
+		if !slices.Contains(cmd.Env, "GH_TOKEN=bot") || !slices.Contains(cmd.Env, "GH_ENTERPRISE_TOKEN=bot") {
+			t.Errorf("environment lacks GH_TOKEN=bot and GH_ENTERPRISE_TOKEN=bot")
+		}
+		dir := t.TempDir()
+		mustGit(t, dir, "init", "-q")
+		if err := g.CheckRepo(dir); err != nil || !slices.Contains(last.Env, "GH_TOKEN=bot") {
+			t.Errorf("CheckRepo = %v, want nil and GH_TOKEN=bot in git's environment", err)
+		}
+	})
+	t.Run("unset", func(t *testing.T) {
+		t.Setenv(gh.TokenEnv, "")
+		cmd := g.Cmd("", "fetch", "origin")
+		if want := []string{"fetch", "origin"}; !slices.Equal(got, want) {
+			t.Errorf("args = %q, want %q", got, want)
+		}
+		if cmd.Env != nil {
+			t.Errorf("environment = %q, want the inherited one", cmd.Env)
+		}
+	})
 }
 
 func TestRoot(t *testing.T) {

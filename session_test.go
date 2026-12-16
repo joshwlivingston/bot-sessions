@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -680,6 +681,15 @@ func sessionArgvWith(t *testing.T, mode string, setup func(e *env, wt string)) [
 // worktree variable to elsewhere, which the wrapper must replace.
 func runWrappedSession(t *testing.T, flags []string, setup func(e *env, wt string)) ([]string, string, string) {
 	t.Helper()
+	got, file := runWrappedSessionFile(t, flags, setup)
+	return got, readFile(t, file+".mode"), readFile(t, file+".worktree")
+}
+
+// runWrappedSessionFile runs the session wrapper as runWrappedSession does,
+// and returns Claude Code's arguments and the file that holds them. The
+// helper writes Claude Code's variables next to that file.
+func runWrappedSessionFile(t *testing.T, flags []string, setup func(e *env, wt string)) ([]string, string) {
+	t.Helper()
 	e, wt := startedSession(t)
 	setup(e, wt)
 	e.moveTo(wt)
@@ -698,7 +708,7 @@ func runWrappedSession(t *testing.T, flags []string, setup func(e *env, wt strin
 	if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil {
 		t.Fatal(err)
 	}
-	return got, readFile(t, file+".mode"), readFile(t, file+".worktree")
+	return got, file
 }
 
 func TestSessionSetsModeVariable(t *testing.T) {
@@ -706,6 +716,20 @@ func TestSessionSetsModeVariable(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			if _, got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", mode}, func(*env, string) {}); got != mode {
 				t.Errorf("%s = %q, want %q", modeEnv, got, mode)
+			}
+		})
+	}
+}
+
+func TestSessionKeepsItsOwnGhToken(t *testing.T) {
+	for _, token := range []string{"bot", ""} {
+		t.Run(token, func(t *testing.T) {
+			t.Setenv(gh.TokenEnv, token)
+			t.Setenv("GH_TOKEN", "session")
+			t.Setenv("GH_ENTERPRISE_TOKEN", "")
+			_, file := runWrappedSessionFile(t, []string{"--issue", "14", "--mode", "build"}, func(*env, string) {})
+			if got, want := readFile(t, file+".tokens"), "GH_TOKEN=session GH_ENTERPRISE_TOKEN="; got != want {
+				t.Errorf("Claude Code's tokens = %q, want %q", got, want)
 			}
 		})
 	}

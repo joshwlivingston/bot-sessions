@@ -45,6 +45,7 @@ irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.
 ```sh
 bot-sessions doctor
 ```
+`bot-sessions doctor -h` describes the GitHub tokens for bot-sessions and its sessions.
 
 ## Draft an issue
 ```sh

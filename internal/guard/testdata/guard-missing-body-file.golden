@@ -1,7 +1,0 @@
-Warning: guard can't read the session's chat, so it didn't check that the draft was shown
-
-Action: gh issue create
-Repository: unknown; gh picks it from the folder <dir>
-Title: T
-Body (from nope.md):
-(<dir>/nope.md is missing)

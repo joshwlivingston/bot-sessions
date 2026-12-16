@@ -1,6 +1,0 @@
-Action: gh pr create
-Repository: unknown; gh picks it from the folder <dir>
-Title: feat: x
-Body:
-One.
-Two.
