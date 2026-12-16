@@ -27,7 +27,7 @@ func newSessionCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:    strings.TrimPrefix(sessionSynopsis, "bot-sessions "),
 		Short:  summary,
-		Long:   summary + "\n\nEach tab that bot-sessions start or bot-sessions draft opens runs this command.",
+		Long:   summary + "\n\nEach tab that bot-sessions opens runs this command.",
 		Hidden: true,
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runSession(opts, args, stdout, stderr)
@@ -71,7 +71,7 @@ const modeEnv = guard.ModeEnv
 // other programs, even after their parent has exited.
 const worktreeEnv = "BOT_SESSIONS_WORKTREE"
 
-// runSession is the program in each tab that start or draft opens. It
+// runSession is the program in each tab that bot-sessions opens. It
 // records its own PID and Claude Code's, waits for Claude Code to exit and
 // cleans up. It exits with status 0 so the terminal closes the tab.
 func (e *env) runSession(opts sessionOptions, args []string, stdout, stderr io.Writer) int {
@@ -367,7 +367,7 @@ func (e *env) startOver(root string, n int, mode, worktree, base string, stdout 
 		}
 	}
 	// The tab lacks -C, and the maintainer may run the command elsewhere.
-	again := "bot-sessions -C " + shellQuote(root) + " start --mode plan " + strconv.Itoa(n)
+	again := "bot-sessions -C " + shellQuote(root) + " continue --mode plan " + strconv.Itoa(n)
 	removeAgain := fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(worktree), again)
 	// On Windows, git worktree remove deletes the files of a worktree that
 	// another program works in, and then fails on the folder.

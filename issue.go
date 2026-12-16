@@ -46,7 +46,7 @@ func newDraftCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         `draft ("MESSAGE" | --file PATH)`,
 		Short:       "open a session that drafts an issue, or a set of linked issues, from a message and files them",
-		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions start does. Guard lets only a session that bot-sessions draft opened file an issue.",
+		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions plan does. Guard lets only a session that bot-sessions draft opened file an issue.",
 		Annotations: toolsAnnotation("git", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runDraft(file, args, stdout, stderr)
@@ -271,7 +271,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	if os.Getenv(modeEnv) == "draft" {
 		here, err := e.filedHere(url)
 		if err != nil {
-			fmt.Fprintf(stderr, "bot-sessions issue create: warning: checking #%s's repository for bot-sessions start: %v\n", number, err)
+			fmt.Fprintf(stderr, "bot-sessions issue create: warning: checking #%s's repository for bot-sessions continue: %v\n", number, err)
 		}
 		e.markFiled(stderr, number, here)
 	}
@@ -299,7 +299,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 
 // markFiled records that the draft session in the folder that bot-sessions
 // started in filed an issue, which bot-sessions wait reads. When here is
-// set, it records the issue's number too, which bot-sessions start reads.
+// set, it records the issue's number too, which bot-sessions continue reads.
 // That folder comes before any -C option. A failure only warns, because the
 // issue already exists.
 func (e *env) markFiled(stderr io.Writer, number string, here bool) {
@@ -319,7 +319,7 @@ func (e *env) markFiled(stderr io.Writer, number string, here bool) {
 }
 
 // filedHere reports whether url names an issue in the upstream remote's
-// repository, whose numbers bot-sessions start reads. An issue that
+// repository, whose numbers bot-sessions continue reads. An issue that
 // --repo filed elsewhere has a number from another sequence.
 func (e *env) filedHere(url string) (bool, error) {
 	root, err := e.startRoot()

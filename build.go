@@ -37,7 +37,7 @@ func newBuildCmd(e *env) *cobra.Command {
 
 const buildSynopsis = "bot-sessions build (--all | N...)"
 
-const buildHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then bot-sessions continue on each issue that approve accepted. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then continues the issue in the session's tab."
+const buildHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. build runs bot-sessions approve on the named issues, then opens a build session for each issue that approve accepted. Run inside the plan session that it replaces, build approves the plan, waits for the session's turn to end, ends the session, and then runs bot-sessions continue N in the session's tab."
 
 const buildUsage = "usage: " + buildSynopsis
 
@@ -121,9 +121,9 @@ func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, 
 		if slices.Contains(candidates, r.Issue) {
 			return
 		}
-		// start replaces only a plan session in the issue's own worktree.
+		// build replaces only a plan session in the issue's own worktree.
 		if dir := sessionDir(root, r.Issue); !e.samePath(r.Worktree, dir) {
-			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run %s\n", r.Issue, r.Worktree, dir, e.selfCommand("start", strconv.Itoa(r.Issue)))
+			fmt.Fprintf(stdout, "#%d's plan session runs in %s instead of %s; end it, then run %s\n", r.Issue, r.Worktree, dir, e.selfCommand("continue", strconv.Itoa(r.Issue)))
 			return
 		}
 		candidates = append(candidates, r.Issue)
@@ -158,7 +158,7 @@ func (e *env) readyToContinue(issues []int, all bool, stdout io.Writer) (ready, 
 		if current[n] {
 			if branch, err = e.hasBranch(sessionDir(root, n)); err != nil {
 				num := strconv.Itoa(n)
-				fmt.Fprintf(stdout, "#%d stays in planning: %v; run %s, then %s\n", n, err, e.selfCommand("end", num), e.selfCommand("start", num))
+				fmt.Fprintf(stdout, "#%d stays in planning: %v; run %s, then %s\n", n, err, e.selfCommand("end", num), e.selfCommand("continue", num))
 				continue
 			}
 		}
@@ -248,11 +248,11 @@ func (e *env) openBuildSessions(issues []int, ask bool, stdout io.Writer) (hande
 	return false, e.openNew(root, sessions, ask, func() error { return e.closePlanSessions(root, plans, stdout) }, stdout)
 }
 
-// hasBranch reports whether worktree has a branch checked out. start
+// hasBranch reports whether worktree has a branch checked out. bot-sessions
 // creates each worktree detached. Any other git failure is an error, so a
 // worktree that holds build work is never taken for a detached one.
 func (e *env) hasBranch(worktree string) (bool, error) {
-	// start creates a missing worktree again.
+	// build creates a missing worktree again.
 	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}

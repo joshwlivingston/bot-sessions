@@ -55,7 +55,7 @@ func TestExpandRanges(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	eleven := []int{20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}
-	s := selector{name: "start", usage: startUsage, labels: true}
+	s := selector{name: "continue", usage: continueUsage, labels: true}
 	for _, tc := range []struct {
 		name        string
 		args        []string
@@ -77,13 +77,13 @@ func TestExpandRanges(t *testing.T) {
 		{name: "plain numbers", args: []string{"3", "draft-1", "3"}, issues: []int{3},
 			want: selection{issues: []int{3}, labels: []string{"draft-1"}}, ok: true},
 		{name: "no issue", args: []string{"20:30"}, issues: []int{5},
-			code: 1, stderr: "bot-sessions start: \"20:30\" names no issue or pull request\n", wantLookups: [][2]int{{20, 30}}},
+			code: 1, stderr: "bot-sessions continue: \"20:30\" names no issue or pull request\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "large range without a terminal", args: []string{"20:30"}, issues: eleven,
-			want: selection{issues: eleven}, ok: true, stderr: "bot-sessions start: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
+			want: selection{issues: eleven}, ok: true, stderr: "bot-sessions continue: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "large range declined", args: []string{"20:30"}, issues: eleven, answer: "n",
-			stdout: "Continue? [y/N] ran no command\n", stderr: "bot-sessions start: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
+			stdout: "Continue? [y/N] ran no command\n", stderr: "bot-sessions continue: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "large range accepted", args: []string{"20:30"}, issues: eleven, answer: "y",
-			want: selection{issues: eleven}, ok: true, stdout: "Continue? [y/N] ", stderr: "bot-sessions start: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
+			want: selection{issues: eleven}, ok: true, stdout: "Continue? [y/N] ", stderr: "bot-sessions continue: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "ten issues", args: []string{"20:29"}, issues: eleven, answer: "n",
 			want: selection{issues: eleven[:10]}, ok: true, wantLookups: [][2]int{{20, 29}}},
 	} {
@@ -115,7 +115,6 @@ var selectingCommands = map[string]string{
 	"approve":  approveUsage,
 	"build":    buildUsage,
 	"continue": continueUsage,
-	"start":    startUsage,
 	"plan":     planUsage,
 	"restart":  restartUsage,
 	"merge":    mergeUsage,
@@ -229,14 +228,14 @@ func TestApproveByPullRequest(t *testing.T) {
 	}
 }
 
-func TestStartByPullRequest(t *testing.T) {
+func TestContinueByPullRequest(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	setPRs(t, e, map[int][]int{20: {14}}, nil)
 	ran := recordCommands(t, e)
-	code, stdout, stderr := runStartCode(e, "20")
+	code, stdout, stderr := runContinueCode(e, "20")
 	if code != 0 || !strings.HasPrefix(stdout, "PR #20 closes #14\n") {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and the pull request's issue first", code, stdout, stderr)
 	}

@@ -22,8 +22,8 @@ type Window struct {
 	Argv []string
 }
 
-// tmuxSession is the detached session that holds the windows when start runs
-// outside tmux.
+// tmuxSession is the detached session that holds the windows when
+// bot-sessions runs outside tmux.
 const tmuxSession = "bot-sessions"
 
 // wtWindow names the Windows Terminal window that holds every tab, so a new

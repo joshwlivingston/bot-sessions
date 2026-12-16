@@ -13,7 +13,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
-// sessionRecord is a session that bot-sessions start opened.
+// sessionRecord is a session that bot-sessions opened.
 type sessionRecord struct {
 	Issue int    `json:"issue"`
 	Mode  string `json:"mode"`
@@ -59,7 +59,7 @@ type sessionRecord struct {
 // sessionModes lists the modes that session accepts.
 var sessionModes = []string{"plan", "build", "review", "draft"}
 
-// known reports whether the record's mode is one of sessionModes. start
+// known reports whether the record's mode is one of sessionModes. continue
 // leaves out a record with another mode, which an older bot-sessions wrote.
 func (r sessionRecord) known() bool {
 	return slices.Contains(sessionModes, r.Mode)
@@ -145,7 +145,7 @@ const (
 const lockTimeout = 10 * time.Second
 
 // updateSessions loads the records, passes them to change and saves what
-// change returns. The lock keeps start, the wrappers and prune from
+// change returns. The lock keeps continue, the wrappers and prune from
 // overwriting each other's changes.
 func (e *env) updateSessions(change func([]sessionRecord) ([]sessionRecord, error)) error {
 	dir, err := e.sessionsDir(e)

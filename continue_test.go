@@ -61,7 +61,7 @@ func fakeRunnerOf(t *testing.T, e *env) *fakeRunner {
 	return f
 }
 
-// fakeStart makes start record each command instead of running it. Every
+// fakeStart makes bot-sessions record each command instead of running it. Every
 // tool is installed, gh is signed in, and roborev reviews the repository in
 // the working directory.
 func fakeStart(t *testing.T, e *env, system string) *[][]string {
@@ -86,9 +86,9 @@ func fakeStart(t *testing.T, e *env, system string) *[][]string {
 	return &argvs
 }
 
-func runStartCode(e *env, args ...string) (int, string, string) {
+func runContinueCode(e *env, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := e.run(append([]string{"start"}, args...), &stdout, &stderr)
+	code := e.run(append([]string{"continue"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -150,7 +150,7 @@ func newStartRepo(t *testing.T) string {
 	return dir
 }
 
-func TestStartMissingSetup(t *testing.T) {
+func TestContinueMissingSetup(t *testing.T) {
 	t.Parallel()
 	t.Run("no wt", func(t *testing.T) {
 		e := testEnv(t, newStartRepo(t))
@@ -163,11 +163,11 @@ func TestStartMissingSetup(t *testing.T) {
 		}
 		// The tools are checked before GitHub is asked about the numbers.
 		e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) {
-			t.Error("start asked GitHub before it checked the tools")
+			t.Error("continue asked GitHub before it checked the tools")
 			return nil, nil
 		}
-		code, stdout, stderr := runStartCode(e, "12")
-		if want := "bot-sessions start: wt is not installed; install it with: winget install --id Microsoft.WindowsTerminal -e\n"; code != 1 || stderr != want || stdout != "" {
+		code, stdout, stderr := runContinueCode(e, "12")
+		if want := "bot-sessions continue: wt is not installed; install it with: winget install --id Microsoft.WindowsTerminal -e\n"; code != 1 || stderr != want || stdout != "" {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 		}
 		if len(*argvs) != 0 {
@@ -178,32 +178,32 @@ func TestStartMissingSetup(t *testing.T) {
 		e := testEnv(t, newStartRepo(t))
 		fakeStart(t, e, "windows")
 		e.lookPath = func(file string) (string, error) { return "", errors.New("not found") }
-		code, stdout, stderr := runStartCode(e, "--mode", "plan", "draft-1")
-		if want := "bot-sessions start: --mode can't be used with a draft label\nusage: " + startSynopsis + "\n"; code != 2 || stderr != want || stdout != "" {
+		code, stdout, stderr := runContinueCode(e, "--mode", "plan", "draft-1")
+		if want := "bot-sessions continue: --mode can't be used with a draft label\nusage: " + continueSynopsis + "\n"; code != 2 || stderr != want || stdout != "" {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, none and %q", code, stdout, stderr, want)
 		}
 	})
 }
 
-func TestStartRejectsArguments(t *testing.T) {
+func TestContinueRejectsArguments(t *testing.T) {
 	t.Parallel()
-	const usage = "usage: " + startSynopsis + "\n"
+	const usage = "usage: " + continueSynopsis + "\n"
 	tests := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"--all with --mode", []string{"--all", "--mode", "plan"}, "bot-sessions start: --all can't be used with --mode\n" + usage},
-		{"--yes without --all", []string{"--yes", "12"}, "bot-sessions start: --yes needs --all\n" + usage},
-		{"range without LAST", []string{"395:"}, "bot-sessions start: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + usage},
-		{"unknown mode", []string{"--mode", "ship", "12"}, "bot-sessions start: --mode is \"ship\"; use plan, build, review, merge or end\n" + usage},
-		{"mode with a draft label", []string{"--mode", "plan", "draft-1"}, "bot-sessions start: --mode can't be used with a draft label\n" + usage},
+		{"--all with --mode", []string{"--all", "--mode", "plan"}, "bot-sessions continue: --all can't be used with --mode\n" + usage},
+		{"--yes without --all", []string{"--yes", "12"}, "bot-sessions continue: --yes needs --all\n" + usage},
+		{"range without LAST", []string{"395:"}, "bot-sessions continue: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + usage},
+		{"unknown mode", []string{"--mode", "ship", "12"}, "bot-sessions continue: --mode is \"ship\"; use plan, build, review, merge or end\n" + usage},
+		{"mode with a draft label", []string{"--mode", "plan", "draft-1"}, "bot-sessions continue: --mode can't be used with a draft label\n" + usage},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := testEnv(t, newStartRepo(t))
 			argvs := fakeStart(t, e, "windows")
-			code, stdout, stderr := runStartCode(e, tt.args...)
+			code, stdout, stderr := runContinueCode(e, tt.args...)
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2", code)
 			}
@@ -269,7 +269,7 @@ func setStages(t *testing.T, e *env, targets map[int]gh.MergeTarget, issues []gh
 	e.branchReviewPassed = func(_ *env, _, _ string, pr int) bool { return slices.Contains(passed, pr) }
 }
 
-// recordCommands makes start record each command instead of running it.
+// recordCommands makes continue record each command instead of running it.
 // A command that skips the opt-in question gets " without asking" after it.
 // A command whose words are in failing fails.
 func recordCommands(t *testing.T, e *env, failing ...string) *[]string {
@@ -290,7 +290,7 @@ func recordCommands(t *testing.T, e *env, failing ...string) *[]string {
 	return &ran
 }
 
-func TestStartRunsEachIssuesNextStep(t *testing.T) {
+func TestContinueRunsEachIssuesNextStep(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -304,7 +304,7 @@ func TestStartRunsEachIssuesNextStep(t *testing.T) {
 	}, []gh.Issue{issue(12), issue(16), issue(18, blockedBy(ref(12, "OPEN")))}, 30)
 	addRecord(t, e, sessionRecord{Issue: 20, Mode: "review", Worktree: filepath.Join(dir, "wt-20")})
 	ran := recordCommands(t, e)
-	code, stdout, stderr := runStartCode(e, "12", "14", "16", "18", "20", "12")
+	code, stdout, stderr := runContinueCode(e, "12", "14", "16", "18", "20", "12")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -317,7 +317,7 @@ func TestStartRunsEachIssuesNextStep(t *testing.T) {
 	}
 }
 
-func TestStartRange(t *testing.T) {
+func TestContinueRange(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
@@ -330,7 +330,7 @@ func TestStartRange(t *testing.T) {
 	}, []gh.Issue{issue(12), issue(14), issue(16)}, 30)
 	setRangeIssues(t, e, 12, 13, 14, 16)
 	ran := recordCommands(t, e)
-	code, stdout, stderr := runStartCode(e, "12:16", "13")
+	code, stdout, stderr := runContinueCode(e, "12:16", "13")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -343,13 +343,13 @@ func TestStartRange(t *testing.T) {
 	}
 }
 
-func TestStartRejectsNumbersThatArentIssues(t *testing.T) {
+func TestContinueRejectsNumbersThatArentIssues(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 20: {IsPR: true, State: "OPEN"}}, []gh.Issue{issue(12)})
 	ran := recordCommands(t, e)
-	const pr, missing = "bot-sessions start: #20 isn't an issue in o/r\n", "bot-sessions start: #99 isn't an issue in o/r\n"
+	const pr, missing = "bot-sessions continue: #20 isn't an issue in o/r\n", "bot-sessions continue: #99 isn't an issue in o/r\n"
 	for _, tt := range []struct {
 		args []string
 		want string
@@ -358,20 +358,20 @@ func TestStartRejectsNumbersThatArentIssues(t *testing.T) {
 		{[]string{"99"}, missing},
 		{[]string{"12", "20", "99"}, pr + missing},
 	} {
-		code, stdout, stderr := runStartCode(e, tt.args...)
+		code, stdout, stderr := runContinueCode(e, tt.args...)
 		if code != 1 || stdout != "" || stderr != tt.want {
-			t.Errorf("start %v: exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", tt.args, code, stdout, stderr, tt.want)
+			t.Errorf("continue %v: exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", tt.args, code, stdout, stderr, tt.want)
 		}
 	}
 	if len(*ran) != 0 {
 		t.Errorf("commands = %q, want none", *ran)
 	}
-	if code, stdout, _ := runStartCode(e, "12"); code != 0 || stdout != "bot-sessions plan 12\n" {
-		t.Errorf("start 12: exit code = %d, stdout = %q, want 0 and the plan command", code, stdout)
+	if code, stdout, _ := runContinueCode(e, "12"); code != 0 || stdout != "bot-sessions plan 12\n" {
+		t.Errorf("continue 12: exit code = %d, stdout = %q, want 0 and the plan command", code, stdout)
 	}
 }
 
-func TestStartDraftLabel(t *testing.T) {
+func TestContinueDraftLabel(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -380,22 +380,22 @@ func TestStartDraftLabel(t *testing.T) {
 	ran := recordCommands(t, e)
 	draft := sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-1")}
 	addRecord(t, e, draft)
-	code, stdout, stderr := runStartCode(e, "draft-1")
+	code, stdout, stderr := runContinueCode(e, "draft-1")
 	if want := "draft-1's draft session is still in progress\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("working: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 	if _, err := e.updateRecord(draft.Worktree, func(r *sessionRecord) { r.Ready, r.FiledIssues = true, []int{41, 42} }); err != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr = runStartCode(e, "draft-1")
+	code, stdout, stderr = runContinueCode(e, "draft-1")
 	if want := "bot-sessions plan 41\n#42 is blocked by #41\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("ready: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 	if want := []string{"plan 41"}; !slices.Equal(*ran, want) {
 		t.Errorf("commands = %q, want %q", *ran, want)
 	}
-	code, stdout, stderr = runStartCode(e, "draft-1", "draft-2")
-	if want := "bot-sessions start: draft-2 has no recorded draft session\n"; code != 1 || stdout != "" || stderr != want {
+	code, stdout, stderr = runContinueCode(e, "draft-1", "draft-2")
+	if want := "bot-sessions continue: draft-2 has no recorded draft session\n"; code != 1 || stdout != "" || stderr != want {
 		t.Errorf("missing: exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 	}
 	if len(*ran) != 1 {
@@ -403,7 +403,7 @@ func TestStartDraftLabel(t *testing.T) {
 	}
 }
 
-func TestStartStalePlan(t *testing.T) {
+func TestContinueStalePlan(t *testing.T) {
 	t.Parallel()
 	changed := time.Now().Add(-time.Hour)
 	for _, tt := range []struct {
@@ -423,7 +423,7 @@ func TestStartStalePlan(t *testing.T) {
 			setTime(t, filepath.Join(dir, "plans", "14.approved"), changed.Add(-time.Minute))
 			addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, e, 14), Started: tt.started})
 			ran := recordCommands(t, e)
-			code, stdout, stderr := runStartCode(e, "14")
+			code, stdout, stderr := runContinueCode(e, "14")
 			if code != 0 || stdout != tt.want || stderr != "" {
 				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, tt.want)
 			}
@@ -434,13 +434,13 @@ func TestStartStalePlan(t *testing.T) {
 	}
 }
 
-func TestStartHandsOffInsidePlanSession(t *testing.T) {
+func TestContinueHandsOffInsidePlanSession(t *testing.T) {
 	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	writeApprovedDraft(t, dir, 14)
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
-	code, stdout, stderr := runStartCode(e, "14")
+	code, stdout, stderr := runContinueCode(e, "14")
 	if want := "then bot-sessions continue 14 runs in its tab\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
@@ -472,12 +472,12 @@ func TestStartHandsOffInsidePlanSession(t *testing.T) {
 	}
 }
 
-func TestStartClaudeArgs(t *testing.T) {
+func TestContinueClaudeArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
-	if code, _, stderr := runStartCode(e, "--claude-args", "--model opus", "14"); code != 0 {
+	if code, _, stderr := runContinueCode(e, "--claude-args", "--model opus", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if len(*argvs) != 1 || prompts(*argvs) != "plan 14" {
@@ -488,13 +488,13 @@ func TestStartClaudeArgs(t *testing.T) {
 	}
 }
 
-func TestStartHandOffKeepsClaudeArgs(t *testing.T) {
+func TestContinueHandOffKeepsClaudeArgs(t *testing.T) {
 	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	writeApprovedDraft(t, dir, 14)
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
-	code, stdout, stderr := runStartCode(e, "--claude-args", "--model opus", "14")
+	code, stdout, stderr := runContinueCode(e, "--claude-args", "--model opus", "14")
 	if want := `then bot-sessions continue 14 --claude-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
@@ -523,14 +523,14 @@ func TestStartHandOffKeepsClaudeArgs(t *testing.T) {
 	}
 }
 
-func TestStartDryRun(t *testing.T) {
+func TestContinueDryRun(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
 	ran := recordCommands(t, e)
 	for _, flag := range []string{"--dry-run", "-n"} {
-		code, stdout, stderr := runStartCode(e, flag, "12")
+		code, stdout, stderr := runContinueCode(e, flag, "12")
 		if code != 0 || stdout != "bot-sessions review 12\n" || stderr != "" {
 			t.Errorf("%s: exit code = %d, stdout = %q, stderr = %q, want 0 and the review command", flag, code, stdout, stderr)
 		}
@@ -540,28 +540,28 @@ func TestStartDryRun(t *testing.T) {
 	}
 }
 
-func TestStartDryRunPrintsClaudeArgs(t *testing.T) {
+func TestContinueDryRunPrintsClaudeArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
-	code, stdout, stderr := runStartCode(e, "--dry-run", "--claude-args", "--model opus", "12")
+	code, stdout, stderr := runContinueCode(e, "--dry-run", "--claude-args", "--model opus", "12")
 	if want := `bot-sessions review 12 --claude-args "--model opus"` + "\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
-	code, stdout, stderr = runStartCode(e, "--dry-run", "--claude-args", `--append-system-prompt "be brief"`, "12")
+	code, stdout, stderr = runContinueCode(e, "--dry-run", "--claude-args", `--append-system-prompt "be brief"`, "12")
 	if want := `bot-sessions review 12 --claude-args '--append-system-prompt "be brief"'` + "\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 }
 
-func TestStartContinuesAfterFailedCommand(t *testing.T) {
+func TestContinueContinuesAfterFailedCommand(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
 	ran := recordCommands(t, e, "plan 12")
-	code, stdout, stderr := runStartCode(e, "12", "14")
+	code, stdout, stderr := runContinueCode(e, "12", "14")
 	if want := "bot-sessions plan: boom\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -573,7 +573,7 @@ func TestStartContinuesAfterFailedCommand(t *testing.T) {
 	}
 }
 
-func TestStartMode(t *testing.T) {
+func TestContinueMode(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -592,12 +592,12 @@ func TestStartMode(t *testing.T) {
 	}
 	for _, tt := range tests {
 		ran := recordCommands(t, e)
-		code, stdout, stderr := runStartCode(e, tt.args...)
+		code, stdout, stderr := runContinueCode(e, tt.args...)
 		if code != 0 || stdout != "bot-sessions "+tt.want+"\n" || stderr != "" {
-			t.Errorf("start %v: exit code = %d, stdout = %q, stderr = %q, want 0 and bot-sessions %s", tt.args, code, stdout, stderr, tt.want)
+			t.Errorf("continue %v: exit code = %d, stdout = %q, stderr = %q, want 0 and bot-sessions %s", tt.args, code, stdout, stderr, tt.want)
 		}
 		if want := []string{tt.want}; !slices.Equal(*ran, want) {
-			t.Errorf("start %v: commands = %q, want %q", tt.args, *ran, want)
+			t.Errorf("continue %v: commands = %q, want %q", tt.args, *ran, want)
 		}
 	}
 }
@@ -609,13 +609,13 @@ func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12)})
 	recordCommands(t, e)
-	code, stdout, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "start", "12")
+	code, stdout, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "continue", "12")
 	if want := "bot-sessions -C " + shellQuote(dir) + " plan 12\n"; code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 }
 
-// setStartAll gives start --all one issue for each step: #12 to plan,
+// setStartAll gives continue --all one issue for each step: #12 to plan,
 // #14 to merge, #16 to review and #20 to end, #41 that a ready draft
 // session filed, and #18 and #22, which have no step. draft-2 is ready but
 // names no filed issue, and draft-3 is still working.
@@ -638,10 +638,10 @@ func setStartAll(t *testing.T, e *env, dir string) {
 }
 
 const startAllList = "#18 is blocked by #12\n#22's build session is still in progress\n" +
-	"draft-2 is ready, but its record names no filed issue; run bot-sessions start N for each issue that it filed\n" +
+	"draft-2 is ready, but its record names no filed issue; run bot-sessions continue N for each issue that it filed\n" +
 	"bot-sessions plan 12\nbot-sessions merge 14\nbot-sessions review 16\nbot-sessions end 20\nbot-sessions plan 41\n"
 
-func TestStartAll(t *testing.T) {
+func TestContinueAll(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name, input string
@@ -663,7 +663,7 @@ func TestStartAll(t *testing.T) {
 			setStartAll(t, e, dir)
 			ran := recordCommands(t, e)
 			setStdin(e, tt.input)
-			code, stdout, stderr := runStartCode(e, tt.args...)
+			code, stdout, stderr := runContinueCode(e, tt.args...)
 			if code != 0 || stderr != "" {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
@@ -680,13 +680,13 @@ func TestStartAll(t *testing.T) {
 	}
 }
 
-func TestStartAllWithoutSteps(t *testing.T) {
+func TestContinueAllWithoutSteps(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12, blockedBy(refIn("o/other", 1, "OPEN")))})
 	ran := recordCommands(t, e)
-	code, stdout, stderr := runStartCode(e, "--all")
+	code, stdout, stderr := runContinueCode(e, "--all")
 	if want := "#12 is blocked by o/other#1\nno issue has a next step\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -695,7 +695,7 @@ func TestStartAllWithoutSteps(t *testing.T) {
 	}
 }
 
-func TestStartAllYesSkipsOptInQuestion(t *testing.T) {
+func TestContinueAllYesSkipsOptInQuestion(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -709,7 +709,7 @@ func TestStartAllYesSkipsOptInQuestion(t *testing.T) {
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
 	e.askOptIn = (*env).offerOptIn
 	setStdin(e, "")
-	code, stdout, stderr := runStartCode(e, "--yes", "--all")
+	code, stdout, stderr := runContinueCode(e, "--yes", "--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -726,7 +726,7 @@ func TestStartAllYesSkipsOptInQuestion(t *testing.T) {
 
 // newStartWorktree is an adopted repository with a linked worktree at wt, the
 // working directory. It returns the main and linked worktrees and the
-// commands that start records, as fakeStart does.
+// commands that bot-sessions records, as fakeStart does.
 func newStartWorktree(t *testing.T) (*env, string, string, *[][]string) {
 	t.Helper()
 	dir, _ := newOriginRepo(t)
@@ -745,7 +745,7 @@ func newStartWorktree(t *testing.T) (*env, string, string, *[][]string) {
 
 // newBareLayout is a bare clone of an adopted repository, with a worktree on
 // main and a second worktree on another branch, the working directory. It
-// returns both worktrees as Git prints them and the commands that start
+// returns both worktrees as Git prints them and the commands that bot-sessions
 // records, as fakeStart does.
 func newBareLayout(t *testing.T) (*env, string, string, *[][]string) {
 	t.Helper()
@@ -795,18 +795,18 @@ func prompts(argvs [][]string) string {
 	return strings.Join(p, ", ")
 }
 
-func TestStartHelp(t *testing.T) {
+func TestContinueHelp(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	// Help wins over --yes, which needs --all.
-	code, stdout, stderr := runStartCode(e, "--yes", "-h")
+	code, stdout, stderr := runContinueCode(e, "--yes", "-h")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
-	assertGolden(t, "help-start", stdout)
+	assertGolden(t, "help-continue", stdout)
 }
 
-func TestStartPicker(t *testing.T) {
+func TestContinuePicker(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -815,7 +815,7 @@ func TestStartPicker(t *testing.T) {
 	ran := recordCommands(t, e)
 	// Down, then Space checks #14, and Enter confirms.
 	setPicker(e, "\x1b[B \r")
-	code, stdout, stderr := runStartCode(e)
+	code, stdout, stderr := runContinueCode(e)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}

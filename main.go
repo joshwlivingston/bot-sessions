@@ -116,7 +116,7 @@ type env struct {
 	fetchChanged func(e *env, root, remote string, issues []int) (map[int]time.Time, error)
 	// askOptIn asks whether to opt the repository in.
 	askOptIn func(e *env, root string, stdout io.Writer) error
-	// runCommand runs one command that start prints. With ask false, plan
+	// runCommand runs one command that continue prints. With ask false, plan
 	// and build skip the opt-in question.
 	runCommand func(e *env, args []string, ask bool, stdout, stderr io.Writer) error
 	// now is the clock.
@@ -243,7 +243,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		fetchNumbers:       defaultFetchNumbers,
 		fetchChanged:       defaultFetchChanged,
 		askOptIn:           (*env).offerOptIn,
-		runCommand:         (*env).runStartCommand,
+		runCommand:         (*env).runContinueCommand,
 		now:                time.Now,
 		sleep:              sleepContext,
 		ghRepo:             defaultGhRepo,
@@ -370,7 +370,6 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newSessionCmd(e),
 		newSessionHookCmd(e),
 		newSessionsCmd(e),
-		newStartCmd(e),
 		newStatusCmd(e),
 		newSubmitCmd(e),
 		newTestCmd(e),

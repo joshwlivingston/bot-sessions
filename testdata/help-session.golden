@@ -1,6 +1,6 @@
 run Claude Code in a session's tab and clean up when it exits
 
-Each tab that bot-sessions start or bot-sessions draft opens runs this command.
+Each tab that bot-sessions opens runs this command.
 
 Usage:
   bot-sessions session (--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH) -- claude ARGS...
