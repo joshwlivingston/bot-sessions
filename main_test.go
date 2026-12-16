@@ -317,11 +317,6 @@ func TestDashCStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The control and each case below read one page. Windows adds the
-	// drive-relative case.
-	setPages(t, e, fixture, fixture, fixture, fixture, fixture)
-	control := runStatusOK(t, e)
-	other := t.TempDir()
 	parent, name := filepath.Dir(dir), filepath.Base(dir)
 	cases := [][]string{
 		{"-C", dir, "status"},
@@ -334,6 +329,14 @@ func TestDashCStatus(t *testing.T) {
 		// before it names.
 		cases = append(cases, []string{"-C", parent, "-C", vol + name, "status"})
 	}
+	// The control and each case read one page.
+	pages := make([][]byte, len(cases)+1)
+	for i := range pages {
+		pages[i] = fixture
+	}
+	setPages(t, e, pages...)
+	control := runStatusOK(t, e)
+	other := t.TempDir()
 	for _, args := range cases {
 		code, stdout, stderr := runFrom(t, e, other, args...)
 		if code != 0 || stdout != control {
