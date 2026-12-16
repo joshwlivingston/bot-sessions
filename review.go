@@ -36,7 +36,7 @@ const reviewInsideHelp = "Run inside the build session that it replaces, review 
 
 // fetchPRHead asks GitHub for pull request pr's head. Tests replace it.
 var fetchPRHead = func(e *env, root, remote string, pr int) (gh.Head, error) {
-	_, repo, err := ghRepo(e, root, remote)
+	_, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return gh.Head{}, err
 	}

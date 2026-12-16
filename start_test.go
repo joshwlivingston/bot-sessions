@@ -240,13 +240,13 @@ var (
 // setStages makes GitHub report targets for the numbers, issues as the
 // open issues of o/r, and each pull request in passed as one whose branch
 // review passed.
-func setStages(t *testing.T, targets map[int]gh.MergeTarget, issues []gh.Issue, passed ...int) {
+func setStages(t *testing.T, e *env, targets map[int]gh.MergeTarget, issues []gh.Issue, passed ...int) {
 	t.Helper()
-	stubGhRepo(t)
-	oldFetch, oldLoad, oldPassed := fetchMergeTargets, loadRepo, branchReviewPassed
-	t.Cleanup(func() { fetchMergeTargets, loadRepo, branchReviewPassed = oldFetch, oldLoad, oldPassed })
+	stubGhRepo(t, e)
+	oldFetch, oldPassed := fetchMergeTargets, branchReviewPassed
+	t.Cleanup(func() { fetchMergeTargets, branchReviewPassed = oldFetch, oldPassed })
 	fetchMergeTargets = func(*env, string, string, []int) (map[int]gh.MergeTarget, error) { return targets, nil }
-	loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
+	e.loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
 		return gh.Repo{Name: "o/r", Issues: issues}, nil
 	}
 	branchReviewPassed = func(_ *env, _, _ string, pr int) bool { return slices.Contains(passed, pr) }
@@ -277,7 +277,7 @@ func TestStartRunsEachIssuesNextStep(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
-	setStages(t, map[int]gh.MergeTarget{
+	setStages(t, e, map[int]gh.MergeTarget{
 		12: openIssue,
 		14: closedIssue,
 		16: {State: "OPEN", OpenPRs: []int{30}},
@@ -302,14 +302,14 @@ func TestStartRunsEachIssuesNextStep(t *testing.T) {
 func TestStartRange(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
-	setStages(t, map[int]gh.MergeTarget{
+	setStages(t, e, map[int]gh.MergeTarget{
 		12: openIssue,
 		13: closedIssue,
 		14: {State: "OPEN", OpenPRs: []int{30}},
 		15: {IsPR: true, State: "OPEN"},
 		16: openIssue,
 	}, []gh.Issue{issue(12), issue(14), issue(16)}, 30)
-	setRangeIssues(t, 12, 13, 14, 16)
+	setRangeIssues(t, e, 12, 13, 14, 16)
 	ran := recordCommands(t, e)
 	code, stdout, stderr := runStartCode(e, "12:16", "13")
 	if code != 0 || stderr != "" {
@@ -327,7 +327,7 @@ func TestStartRange(t *testing.T) {
 func TestStartRejectsNumbersThatArentIssues(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
-	setStages(t, map[int]gh.MergeTarget{12: openIssue, 20: {IsPR: true, State: "OPEN"}}, []gh.Issue{issue(12)})
+	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 20: {IsPR: true, State: "OPEN"}}, []gh.Issue{issue(12)})
 	ran := recordCommands(t, e)
 	const pr, missing = "bot-sessions start: #20 isn't an issue in o/r\n", "bot-sessions start: #99 isn't an issue in o/r\n"
 	for _, tt := range []struct {
@@ -355,7 +355,7 @@ func TestStartDraftLabel(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
-	setStages(t, map[int]gh.MergeTarget{41: openIssue, 42: openIssue}, []gh.Issue{issue(41), issue(42, blockedBy(ref(41, "OPEN")))})
+	setStages(t, e, map[int]gh.MergeTarget{41: openIssue, 42: openIssue}, []gh.Issue{issue(41), issue(42, blockedBy(ref(41, "OPEN")))})
 	ran := recordCommands(t, e)
 	draft := sessionRecord{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-1")}
 	addRecord(t, e, draft)
@@ -396,7 +396,7 @@ func TestStartStalePlan(t *testing.T) {
 			dir := newStartRepo(t)
 			e := testEnv(t, dir)
 			fakeStart(t, e, "windows")
-			setStages(t, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14, func(is *gh.Issue) { is.UpdatedAt = changed })})
+			setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14, func(is *gh.Issue) { is.UpdatedAt = changed })})
 			writeApprovedDraft(t, dir, 14)
 			setTime(t, filepath.Join(dir, "plans", "14.approved"), changed.Add(-time.Minute))
 			addRecord(t, e, sessionRecord{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, e, 14), Started: tt.started})
@@ -414,7 +414,7 @@ func TestStartStalePlan(t *testing.T) {
 
 func TestStartHandsOffInsidePlanSession(t *testing.T) {
 	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
-	setStages(t, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	writeApprovedDraft(t, dir, 14)
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
@@ -453,7 +453,7 @@ func TestStartHandsOffInsidePlanSession(t *testing.T) {
 func TestStartDryRun(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
-	setStages(t, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
+	setStages(t, e, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
 	ran := recordCommands(t, e)
 	for _, flag := range []string{"--dry-run", "-n"} {
 		code, stdout, stderr := runStartCode(e, flag, "12")
@@ -469,7 +469,7 @@ func TestStartDryRun(t *testing.T) {
 func TestStartContinuesAfterFailedCommand(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
-	setStages(t, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
+	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
 	ran := recordCommands(t, e, "plan 12")
 	code, stdout, stderr := runStartCode(e, "12", "14")
 	if want := "bot-sessions plan: boom\n"; code != 1 || stderr != want {
@@ -487,7 +487,7 @@ func TestStartMode(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
-	setStages(t, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
+	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
 	addRecord(t, e, sessionRecord{Issue: 12, Mode: "build", Worktree: filepath.Join(dir, "wt-12")})
 	tests := []struct {
 		args []string
@@ -515,7 +515,7 @@ func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
-	setStages(t, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12)})
+	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12)})
 	recordCommands(t, e)
 	code, stdout, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "start", "12")
 	if want := "bot-sessions -C " + shellQuote(dir) + " plan 12\n"; code != 0 || stdout != want {
@@ -529,7 +529,7 @@ func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 // names no filed issue, and draft-3 is still working.
 func setStartAll(t *testing.T, e *env, dir string) {
 	t.Helper()
-	setStages(t, map[int]gh.MergeTarget{
+	setStages(t, e, map[int]gh.MergeTarget{
 		12: openIssue,
 		14: {State: "OPEN", OpenPRs: []int{30}},
 		16: {State: "OPEN", OpenPRs: []int{31}},
@@ -590,7 +590,7 @@ func TestStartAll(t *testing.T) {
 func TestStartAllWithoutSteps(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
-	setStages(t, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12, blockedBy(refIn("o/other", 1, "OPEN")))})
+	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12, blockedBy(refIn("o/other", 1, "OPEN")))})
 	ran := recordCommands(t, e)
 	code, stdout, stderr := runStartCode(e, "--all")
 	if want := "#12 is blocked by o/other#1\nno issue has a next step\n"; code != 0 || stdout != want || stderr != "" {
@@ -611,7 +611,7 @@ func TestStartAllYesSkipsOptInQuestion(t *testing.T) {
 	*argvs = nil
 	pid, _ := startHelper(t, "sleep")
 	setWrapper(t, e, worktreeOf(t, e, 12), pid, time.Now())
-	setStages(t, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
+	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14)})
 	e.askOptIn = (*env).offerOptIn
 	setStdin(e, "")
 	code, stdout, stderr := runStartCode(e, "--yes", "--all")

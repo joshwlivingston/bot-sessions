@@ -86,7 +86,7 @@ func (e *env) runStart(opts startOptions, args []string, stdout, stderr io.Write
 	case !opts.all && len(args) == 0:
 		return usage("name at least one issue number or draft label, or use --all")
 	}
-	args, code, ok := e.expandRanges("start", startUsage, "issue", args, rangeIssues, stdout, stderr)
+	args, code, ok := e.expandRanges("start", startUsage, "issue", args, e.rangeIssues, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -216,7 +216,7 @@ func (e *env) startAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	work, err := loadRepo(e, context.Background(), root, e.upstreamRemote(root))
+	work, err := e.loadRepo(e, context.Background(), root, e.upstreamRemote(root))
 	if err != nil {
 		return fail(err)
 	}
@@ -346,7 +346,7 @@ func (e *env) startSteps(numbers []int, labels []string, mode string, stderr io.
 // them out.
 func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord, work *gh.Repo) (facts map[int]stageFacts, missing []int, repo string, err error) {
 	remote := e.upstreamRemote(root)
-	host, repo, err := ghRepo(e, root, remote)
+	host, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -367,7 +367,7 @@ func (e *env) loadStageFacts(root string, numbers []int, records []sessionRecord
 	}
 	byNum := map[int]*item{}
 	if anyOpen && work == nil {
-		loaded, err := loadRepo(e, context.Background(), root, remote)
+		loaded, err := e.loadRepo(e, context.Background(), root, remote)
 		if err != nil {
 			return nil, nil, repo, err
 		}

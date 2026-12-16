@@ -173,7 +173,7 @@ func refs(numbers []int) string {
 // fetchMergeTargets asks GitHub what each number names. A number that names
 // nothing is left out. Tests replace it.
 var fetchMergeTargets = func(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error) {
-	host, repo, err := ghRepo(e, root, remote)
+	host, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +184,7 @@ var fetchMergeTargets = func(e *env, root, remote string, numbers []int) (map[in
 // and only while its head is the commit head, which the branch review
 // checked. gh's output goes to stdout and stderr. Tests replace it.
 var mergePR = func(e *env, root, remote string, pr int, head string, stdout, stderr io.Writer) error {
-	_, repo, err := ghRepo(e, root, remote)
+	_, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return err
 	}

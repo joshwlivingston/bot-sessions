@@ -41,7 +41,7 @@ func (e *env) runSessionHook(stderr io.Writer) int {
 	var change func(*sessionRecord)
 	switch {
 	case ev.Prompt():
-		at := now()
+		at := e.now()
 		change = func(r *sessionRecord) { r.Ready, r.Prompted = false, at }
 	case ev.Stop():
 		records, err := e.loadSessions()

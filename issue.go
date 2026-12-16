@@ -325,7 +325,7 @@ func (e *env) filedHere(url string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	_, repo, err := ghRepo(e, root, e.upstreamRemote(root))
+	_, repo, err := e.ghRepo(e, root, e.upstreamRemote(root))
 	if err != nil {
 		return false, err
 	}

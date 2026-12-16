@@ -138,7 +138,7 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 		Mode:       opts.mode,
 		WrapperPID: os.Getpid(),
 		Worktree:   worktree,
-		Started:    now(),
+		Started:    e.now(),
 	}
 	if err := e.claim(rec); err != nil {
 		return err
@@ -184,7 +184,7 @@ func (e *env) wrapSession(opts sessionOptions, argv []string, stdout, stderr io.
 	rec.ClaudePID = cmd.Process.Pid
 	// On Windows, the PID checks treat a process created after Started as a
 	// reused PID, so Started follows Claude Code's creation.
-	rec.Started = now()
+	rec.Started = e.now()
 	if err := e.register(rec); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
 	}

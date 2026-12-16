@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/singledash"
@@ -108,6 +110,33 @@ type env struct {
 	// runCommand runs one command that start prints. With ask false, plan
 	// and build skip the opt-in question.
 	runCommand func(e *env, args []string, ask bool, stdout, stderr io.Writer) error
+	// now is the clock.
+	now func() time.Time
+	// sleep waits for d and reports false if ctx ends first.
+	sleep func(ctx context.Context, d time.Duration) bool
+	// ghRepo is the host and the HOST/OWNER/NAME of a remote's repository.
+	ghRepo func(e *env, root, remote string) (host, repo string, err error)
+	// loadRepo reads the open issues and pull requests of a remote's
+	// repository.
+	loadRepo func(e *env, ctx context.Context, root, remote string) (gh.Repo, error)
+	// rangeIssues lists, sorted, the issues numbered from first to last.
+	rangeIssues func(e *env, first, last int) ([]int, error)
+	// stdinIsTerminal reports whether a person can answer a question on
+	// stdin.
+	stdinIsTerminal func() bool
+	// watchKeys turns on raw input and returns the keys that the status
+	// watch reads, with a function that restores the console.
+	watchKeys func() (<-chan keys.Key, func())
+	// claudeProjectsDir is the folder where Claude Code keeps its
+	// transcripts.
+	claudeProjectsDir func() string
+	// termWidth and termHeight are the size of w's terminal, or 0 when w
+	// isn't a terminal.
+	termWidth, termHeight func(w io.Writer) int
+	// isTerminal reports whether w writes to a terminal.
+	isTerminal func(w io.Writer) bool
+	// spinEvery is how often the status watch's spinner turns.
+	spinEvery time.Duration
 }
 
 // newEnv is the env of this process.
@@ -123,21 +152,33 @@ func newEnv() (*env, error) {
 // that reaches the system set to its real function.
 func newEnvIn(dir string, stdin io.Reader) *env {
 	return &env{
-		dir:          dir,
-		callerDir:    dir,
-		stdin:        stdin,
-		goos:         runtime.GOOS,
-		lookPath:     exec.LookPath,
-		selfPath:     os.Executable,
-		pathBinaries: binariesOnPath,
-		toolVersion:  defaultToolVersion,
-		ghAuth:       defaultGhAuth,
-		newRunner:    defaultNewRunner,
-		interrupt:    systemInterrupt(),
-		fetchNumbers: defaultFetchNumbers,
-		fetchChanged: defaultFetchChanged,
-		askOptIn:     (*env).offerOptIn,
-		runCommand:   (*env).runStartCommand,
+		dir:               dir,
+		callerDir:         dir,
+		stdin:             stdin,
+		goos:              runtime.GOOS,
+		lookPath:          exec.LookPath,
+		selfPath:          os.Executable,
+		pathBinaries:      binariesOnPath,
+		toolVersion:       defaultToolVersion,
+		ghAuth:            defaultGhAuth,
+		newRunner:         defaultNewRunner,
+		interrupt:         systemInterrupt(),
+		fetchNumbers:      defaultFetchNumbers,
+		fetchChanged:      defaultFetchChanged,
+		askOptIn:          (*env).offerOptIn,
+		runCommand:        (*env).runStartCommand,
+		now:               time.Now,
+		sleep:             sleepContext,
+		ghRepo:            defaultGhRepo,
+		loadRepo:          defaultLoadRepo,
+		rangeIssues:       defaultRangeIssues,
+		stdinIsTerminal:   stdinTerminal,
+		watchKeys:         terminalKeys,
+		claudeProjectsDir: claude.ProjectsDir,
+		termWidth:         terminalWidth,
+		termHeight:        terminalHeight,
+		isTerminal:        writesToTerminal,
+		spinEvery:         spinEvery,
 	}
 }
 

@@ -346,19 +346,23 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 
 // fileFrom files an issue from folder sub of one of two draft sessions'
 // worktrees, with mode in the mode variable and extra arguments before the
-// command, and returns the records and stderr afterward.
-func fileFrom(t *testing.T, mode, sub string, before ...string) ([]sessionRecord, string) {
+// command, and returns the records and stderr afterward. With stubRepo,
+// every remote names github.com/o/r.
+func fileFrom(t *testing.T, stubRepo bool, mode, sub string, before ...string) ([]sessionRecord, string) {
 	t.Helper()
-	_, records, stderr := fileFromURL(t, "https://github.com/o/r/issues/7", mode, sub, before...)
+	_, records, stderr := fileFromURL(t, stubRepo, "https://github.com/o/r/issues/7", mode, sub, before...)
 	return records, stderr
 }
 
 // fileFromURL is fileFrom with gh printing url for the created issue.
-func fileFromURL(t *testing.T, url, mode, sub string, before ...string) (*env, []sessionRecord, string) {
+func fileFromURL(t *testing.T, stubRepo bool, url, mode, sub string, before ...string) (*env, []sessionRecord, string) {
 	t.Helper()
 	setSessionsDir(t)
 	root := newRepo(t)
 	e := testEnv(t, root)
+	if stubRepo {
+		stubGhRepo(t, e)
+	}
 	here, other := filepath.Join(root, "draft-1"), filepath.Join(root, "draft-2")
 	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: here})
 	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: other})
@@ -382,8 +386,7 @@ func fileFromURL(t *testing.T, url, mode, sub string, before ...string) (*env, [
 }
 
 func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
-	stubGhRepo(t)
-	records, stderr := fileFrom(t, "draft", filepath.Join("draft-1", "docs"), "-C", filepath.Join("..", ".."))
+	records, stderr := fileFrom(t, true, "draft", filepath.Join("draft-1", "docs"), "-C", filepath.Join("..", ".."))
 	if len(records) != 2 || !records[0].Filed || records[1].Filed || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want only draft-1 filed", records, stderr)
 	}
@@ -393,8 +396,7 @@ func TestIssueInDraftSessionRecordsFiled(t *testing.T) {
 }
 
 func TestIssueInDraftSessionLeavesOutIssueInAnotherRepository(t *testing.T) {
-	stubGhRepo(t)
-	_, records, stderr := fileFromURL(t, "https://github.com/o/other/issues/7", "draft", "draft-1")
+	_, records, stderr := fileFromURL(t, true, "https://github.com/o/other/issues/7", "draft", "draft-1")
 	if len(records) != 2 || !records[0].Filed || records[0].FiledIssues != nil || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want draft-1 filed without a number", records, stderr)
 	}
@@ -402,7 +404,7 @@ func TestIssueInDraftSessionLeavesOutIssueInAnotherRepository(t *testing.T) {
 
 func TestIssueInDraftSessionWarnsWhenRepositoryCheckFails(t *testing.T) {
 	// The repository has no remote, so the check fails.
-	records, stderr := fileFrom(t, "draft", "draft-1")
+	records, stderr := fileFrom(t, false, "draft", "draft-1")
 	if want := "bot-sessions issue create: warning: checking #7's repository for bot-sessions start: "; !strings.HasPrefix(stderr, want) {
 		t.Errorf("stderr = %q, want it to start with %q", stderr, want)
 	}
@@ -412,15 +414,14 @@ func TestIssueInDraftSessionWarnsWhenRepositoryCheckFails(t *testing.T) {
 }
 
 func TestIssueOutsideDraftSessionLeavesRecords(t *testing.T) {
-	records, stderr := fileFrom(t, "", "draft-1")
+	records, stderr := fileFrom(t, false, "", "draft-1")
 	if len(records) != 2 || records[0].Filed || records[1].Filed || stderr != "" {
 		t.Errorf("records = %+v, stderr = %q, want neither filed", records, stderr)
 	}
 }
 
 func TestIssueOutsideDraftWorktreeWarns(t *testing.T) {
-	stubGhRepo(t)
-	records, stderr := fileFrom(t, "draft", "elsewhere")
+	records, stderr := fileFrom(t, true, "draft", "elsewhere")
 	if len(records) != 2 || records[0].Filed || records[1].Filed {
 		t.Errorf("records = %+v, want neither filed", records)
 	}
@@ -431,7 +432,7 @@ func TestIssueOutsideDraftWorktreeWarns(t *testing.T) {
 
 func TestFiledHere(t *testing.T) {
 	e := testEnv(t, newRepo(t))
-	stubGhRepo(t)
+	stubGhRepo(t, e)
 	for url, want := range map[string]bool{
 		"https://github.com/o/r/issues/7":     true,
 		"https://github.com/O/R/issues/7":     true,

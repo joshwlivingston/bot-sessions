@@ -197,9 +197,7 @@ func TestSessionHookPromptClearsReady(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	setSessionsDir(t)
 	at := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	old := now
-	t.Cleanup(func() { now = old })
-	now = func() time.Time { return at }
+	e.now = func() time.Time { return at }
 	wt, other := t.TempDir(), t.TempDir()
 	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: wt, Ready: true})
 	addRecord(t, e, sessionRecord{Mode: "draft", Worktree: other, Ready: true})

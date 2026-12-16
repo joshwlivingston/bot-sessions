@@ -112,7 +112,7 @@ func TestContinueNamedIssue(t *testing.T) {
 
 func TestContinueNamedRange(t *testing.T) {
 	e, _, pids, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
-	setRangeIssues(t, 14, 16)
+	setRangeIssues(t, e, 14, 16)
 	if code, _, stderr := runContinueCode(e, "13:15"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -394,7 +394,7 @@ func TestStartSavesApprovedDraft(t *testing.T) {
 	if code, _, stderr := runApproveCode(e, "14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	setStages(t, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	code, stdout, stderr := runStartCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)

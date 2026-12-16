@@ -46,10 +46,10 @@ func TestGhRepo(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	stubRemotes(e, map[string]string{"origin": "git@github.com:me/n.git", "upstream": "https://ghe.example.com/o/n.git"})
-	if host, repo, err := ghRepo(e, e.dir, "upstream"); err != nil || host != "ghe.example.com" || repo != "ghe.example.com/o/n" {
-		t.Errorf("ghRepo(upstream) = %q, %q, %v, want ghe.example.com, ghe.example.com/o/n", host, repo, err)
+	if host, repo, err := e.ghRepo(e, e.dir, "upstream"); err != nil || host != "ghe.example.com" || repo != "ghe.example.com/o/n" {
+		t.Errorf("e.ghRepo(e, upstream) = %q, %q, %v, want ghe.example.com, ghe.example.com/o/n", host, repo, err)
 	}
-	_, _, err := ghRepo(e, e.dir, "fork")
+	_, _, err := e.ghRepo(e, e.dir, "fork")
 	if want := "git remote get-url fork failed; add the remote or fix its name"; err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
 	}

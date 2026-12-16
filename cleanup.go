@@ -47,7 +47,7 @@ func (e *env) closeSession(root string, rec sessionRecord, kill, issue bool, con
 			}
 			found = true
 			if !r.closing() {
-				r.ClosingPID, r.ClosingStarted = os.Getpid(), now()
+				r.ClosingPID, r.ClosingStarted = os.Getpid(), e.now()
 				rec = *r
 				claimed = true
 			}
@@ -172,7 +172,7 @@ func (e *env) handOver(rec sessionRecord) error {
 		for i := range records {
 			r := &records[i]
 			if e.samePath(r.Worktree, rec.Worktree) && !r.closing() {
-				r.ClosingPID, r.ClosingStarted = os.Getpid(), now()
+				r.ClosingPID, r.ClosingStarted = os.Getpid(), e.now()
 				rec = *r
 				claimed = true
 			}
@@ -323,7 +323,7 @@ func (e *env) endIssueSessions(rec sessionRecord) error {
 			continue
 		}
 		ended[p.session.wrapper] = true
-		s := sessionRecord{WrapperPID: p.session.wrapper, Started: now()}
+		s := sessionRecord{WrapperPID: p.session.wrapper, Started: e.now()}
 		if p.pid != p.session.wrapper {
 			s.ClaudePID = p.pid
 		}

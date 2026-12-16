@@ -13,24 +13,20 @@ import (
 // largeRange is the most issues a range names before the command asks.
 const largeRange = 10
 
-// rangeIssues lists, sorted, the issues in this repository numbered from
+// defaultRangeIssues lists, sorted, the issues in this repository numbered from
 // first to last. Issues and pull requests share one number sequence, so a
-// range can't name its integers. Tests replace it.
-var rangeIssues = func(e *env, first, last int) ([]int, error) {
+// range can't name its integers.
+func defaultRangeIssues(e *env, first, last int) ([]int, error) {
 	root, err := e.startRoot()
 	if err != nil {
 		return nil, err
 	}
-	host, repo, err := ghRepo(e, root, e.upstreamRemote(root))
+	host, repo, err := e.ghRepo(e, root, e.upstreamRemote(root))
 	if err != nil {
 		return nil, err
 	}
 	return e.gh.IssueNumbers(context.Background(), host, repo, first, last)
 }
-
-// stdinIsTerminal reports whether a person can answer a question on stdin.
-// Tests replace it.
-var stdinIsTerminal = stdinTerminal
 
 // expandRanges replaces each range FIRST:LAST in args with the numbers that
 // lookup lists from FIRST to LAST, and drops each repeated word. what names
@@ -87,7 +83,7 @@ func (e *env) expandRanges(name, usage, what string, args []string, lookup func(
 		}
 		if len(inside) > largeRange {
 			fmt.Fprintf(stderr, "bot-sessions %s: %s names %d issues, #%d to #%d\n", name, a, len(inside), inside[0], inside[len(inside)-1])
-			if stdinIsTerminal() && !newConfirm(e.stdin, stdout)("Continue?") {
+			if e.stdinIsTerminal() && !newConfirm(e.stdin, stdout)("Continue?") {
 				fmt.Fprintln(stdout, "ran no command")
 				return nil, 0, false
 			}

@@ -124,7 +124,7 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error {
 			continue
 		}
 		p := found[j]
-		rec := sessionRecord{Issue: n, Mode: p.session.mode, WrapperPID: p.session.wrapper, Worktree: dir, Started: now()}
+		rec := sessionRecord{Issue: n, Mode: p.session.mode, WrapperPID: p.session.wrapper, Worktree: dir, Started: e.now()}
 		// Without a Claude Code PID, endSession ends the wrapper's tree.
 		if p.pid != p.session.wrapper {
 			rec.ClaudePID = p.pid

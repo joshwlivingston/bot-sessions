@@ -12,7 +12,7 @@ import (
 // returns each pull request's closing issues in this repository. A number
 // that names an issue, or nothing, is left out.
 func defaultFetchNumbers(e *env, root, remote string, numbers []int) (map[int][]int, error) {
-	host, repo, err := ghRepo(e, root, remote)
+	host, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return nil, err
 	}
@@ -21,7 +21,7 @@ func defaultFetchNumbers(e *env, root, remote string, numbers []int) (map[int][]
 
 // defaultFetchChanged asks GitHub when each issue last changed.
 func defaultFetchChanged(e *env, root, remote string, issues []int) (map[int]time.Time, error) {
-	host, repo, err := ghRepo(e, root, remote)
+	host, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return nil, err
 	}

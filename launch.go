@@ -118,7 +118,7 @@ func (e *env) launch(root, self, base string, sessions []session, stdout io.Writ
 			err = nil
 		case s.existing:
 			err = e.updateSessions(func(r []sessionRecord) ([]sessionRecord, error) {
-				return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
+				return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: e.now()}), nil
 			})
 		default:
 			err = e.addWorktree(root, s, base)
@@ -225,7 +225,7 @@ func (e *env) addWorktree(root string, s session, base string) error {
 		// Left in place, it would share the path, and prune or end would
 		// remove the new session's worktree with it.
 		r = slices.DeleteFunc(r, func(old sessionRecord) bool { return e.samePath(old.Worktree, s.dir) })
-		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: now()}), nil
+		return append(r, sessionRecord{Issue: s.issue, Mode: s.mode, Worktree: s.dir, Started: e.now()}), nil
 	})
 	if err != nil {
 		return err

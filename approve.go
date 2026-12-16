@@ -64,7 +64,7 @@ func (e *env) parseIssueArgs(name string, all bool, args []string, usage string,
 		fmt.Fprintf(stderr, "bot-sessions %s: name at least one issue number, or use --all\n%s\n", name, usage)
 		return nil, 2, false
 	}
-	args, code, ok = e.expandRanges(name, usage, "issue", args, rangeIssues, stdout, stderr)
+	args, code, ok = e.expandRanges(name, usage, "issue", args, e.rangeIssues, stdout, stderr)
 	if !ok {
 		return nil, code, false
 	}

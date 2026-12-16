@@ -45,7 +45,7 @@ func (e *env) runContinue(all bool, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintf(stderr, "bot-sessions continue: name at least one issue or pull request number, or use --all\n%s\n", continueUsage)
 		return 2
 	}
-	args, code, ok := e.expandRanges("continue", continueUsage, "issue", args, rangeIssues, stdout, stderr)
+	args, code, ok := e.expandRanges("continue", continueUsage, "issue", args, e.rangeIssues, stdout, stderr)
 	if !ok {
 		return code
 	}

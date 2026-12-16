@@ -95,7 +95,7 @@ func (e *env) issueStates(root string, records []sessionRecord) (map[int]string,
 
 // fetchIssueStates asks GitHub for the issues' states. Tests replace it.
 var fetchIssueStates = func(e *env, root, remote string, numbers []int) (map[int]string, error) {
-	host, repo, err := ghRepo(e, root, remote)
+	host, repo, err := e.ghRepo(e, root, remote)
 	if err != nil {
 		return nil, err
 	}

@@ -39,7 +39,7 @@ var (
 	// listBranchPRs returns the open pull requests whose head is branch, in
 	// the upstream remote's repository.
 	listBranchPRs = func(e *env, root, remote, branch string) ([]gh.BranchPR, error) {
-		_, repo, err := ghRepo(e, root, remote)
+		_, repo, err := e.ghRepo(e, root, remote)
 		if err != nil {
 			return nil, err
 		}
@@ -56,7 +56,7 @@ var (
 	}
 	// fetchIssueTexts reads each issue's title, body and comments.
 	fetchIssueTexts = func(e *env, root, remote string, issues []int) ([]gh.IssueThread, error) {
-		_, repo, err := ghRepo(e, root, remote)
+		_, repo, err := e.ghRepo(e, root, remote)
 		if err != nil {
 			return nil, err
 		}
