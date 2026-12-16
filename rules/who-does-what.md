@@ -21,7 +21,7 @@ The agent writes issues and pull requests. The maintainer pushes and merges.
 
 ### Drafts and writes
 
-Show a draft in chat before each `gh` write, and run the write right after the draft, without waiting for a reply.
+Show a draft in chat before each `gh` write and each `bot-sessions issue create`, and run the command right after the draft, without waiting for a reply.
 
 Send each set of related writes as one command, joined with `&&`.
 
