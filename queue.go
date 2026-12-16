@@ -520,7 +520,7 @@ func (e *env) poll(stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, done)
 			return 0
 		default:
-			e.checkQueue(root, pid, issues, stdout, stderr)
+			e.checkQueue(root, pid, issues, false, stdout, stderr)
 		}
 		if !e.sleep(context.Background(), e.queueInterval) {
 			return 0
@@ -550,26 +550,38 @@ func (e *env) beginCheck(pid int) (issues []int, done string, err error) {
 }
 
 // checkQueue runs continue's next step for each queued issue whose
-// blockers and sub-issues have all closed. A GitHub error keeps every issue
-// on the queue until the next check. The poller runs a step only for an
-// issue that is still queued while pid is still the recorded poller.
-func (e *env) checkQueue(root string, pid int, issues []int, stdout, stderr io.Writer) {
+// blockers and sub-issues have all closed, and returns the exit code. A
+// GitHub error keeps every issue on the queue until the next check. With a
+// pid, checkQueue is the poller's check: it runs a step only for an issue
+// that is still queued while pid is still the recorded poller. With pid 0,
+// it is queue --refresh, and leaves the poller's entry as it is. lines
+// prints each queued issue's line first.
+func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout, stderr io.Writer) int {
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return 1
+	}
 	records, err := e.loadSessions()
 	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
-		return
+		return fail(err)
 	}
 	facts, missing, repo, err := e.loadStageFacts(root, issues, records, nil)
 	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
-		return
+		return fail(err)
 	}
 	var ready, dropped []int
 	for _, n := range issues {
 		f := facts[n]
+		isMissing := slices.Contains(missing, n)
 		switch {
-		case slices.Contains(missing, n):
-			fmt.Fprintf(stderr, "bot-sessions queue: #%d isn't an issue in %s; the poller takes it off the queue\n", n, repo)
+		case !lines:
+		case isMissing:
+			fmt.Fprintf(stdout, "#%d isn't an issue in %s\n", n, repo)
+		default:
+			fmt.Fprintln(stdout, queueLine(n, f))
+		}
+		switch {
+		case isMissing:
 			dropped = append(dropped, n)
 		case f.open && (len(f.blockers) > 0 || len(f.subs) > 0):
 		default:
@@ -577,37 +589,41 @@ func (e *env) checkQueue(root string, pid int, issues []int, stdout, stderr io.W
 		}
 	}
 	if len(ready) == 0 && len(dropped) == 0 {
-		return
+		return 0
 	}
 	// The issues leave the queue before continue runs, so that a failed
 	// step never runs again on the next check.
 	err = e.updateQueue(func(q *queueState) {
-		if q.Poller == nil || q.Poller.PID != pid {
-			ready, dropped = nil, nil
-			return
+		if pid != 0 {
+			if q.Poller == nil || q.Poller.PID != pid {
+				ready, dropped = nil, nil
+				return
+			}
+			q.Poller.Checked = e.now()
 		}
-		q.Poller.Checked = e.now()
 		queued := func(n int) bool { return slices.Contains(q.Issues, n) }
 		ready = slices.DeleteFunc(ready, func(n int) bool { return !queued(n) })
 		dropped = slices.DeleteFunc(dropped, func(n int) bool { return !queued(n) })
 		q.Issues = slices.DeleteFunc(q.Issues, func(n int) bool { return slices.Contains(ready, n) || slices.Contains(dropped, n) })
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
-		return
+		return fail(err)
+	}
+	for _, n := range dropped {
+		fmt.Fprintf(stderr, "bot-sessions queue: #%d isn't an issue in %s; took it off the queue\n", n, repo)
 	}
 	if len(ready) == 0 {
-		return
+		return 0
 	}
 	fmt.Fprintf(stdout, "took %s off the queue\n", refs(ready))
 	steps, ok := e.continueSteps(ready, nil, "", stderr)
 	if !ok {
-		return
+		return 1
 	}
 	// Every question that a step asks reads no.
 	run := *e
 	run.stdin = strings.NewReader("")
-	run.runSteps(steps, false, false, stdout, stderr)
+	return run.runSteps(steps, false, false, stdout, stderr)
 }
 
 // timeWriter starts each line with the time, for the poller's log.
