@@ -17,7 +17,7 @@ import (
 func TestMain(m *testing.M) {
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
-		os.Exit(runTests(m))
+		os.Exit(runWithFixtures(m))
 	case "sleep":
 		time.Sleep(time.Minute)
 	case "spawn":
@@ -120,8 +120,8 @@ func TestMain(m *testing.M) {
 	os.Exit(0)
 }
 
-// runTests runs the tests with the fixtures built once in a temporary folder.
-func runTests(m *testing.M) int {
+// runWithFixtures runs the tests with the fixtures built once in a temporary folder.
+func runWithFixtures(m *testing.M) int {
 	dir, err := os.MkdirTemp("", "bot-sessions-fixtures-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
