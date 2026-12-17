@@ -32,7 +32,7 @@ const tokenHelp = `Recommended GitHub tokens:
 
 A session runs gh and git with the token in GH_TOKEN, from the environment that starts bot-sessions, or with the gh login when GH_TOKEN is unset. Give the session a read-only token in GH_TOKEN, and GitHub refuses each write that the session tries. Run gh auth setup-git, and the session's git uses the same token. Remotes use HTTPS, because git over SSH signs in with an SSH key instead of a token.
 
-bot-sessions runs its own gh commands, and its git commands that reach github.com over HTTPS, with the token in ` + gh.TokenEnv + `. When ` + gh.TokenEnv + ` is unset, bot-sessions uses the session's credentials, and a read-only GH_TOKEN makes its writes fail. Give the token in ` + gh.TokenEnv + ` read and write access to contents, issues, pull requests and workflows on the upstream repository and on the repository that bot-sessions pushes branches to. A session's own commands keep the session's token.
+bot-sessions runs its own gh commands, and its git commands that reach github.com over HTTPS, with the token in ` + gh.TokenEnv + `. When ` + gh.TokenEnv + ` is unset, bot-sessions uses the session's credentials, and a read-only GH_TOKEN makes its writes fail. Give the token in ` + gh.TokenEnv + ` read and write access to contents, issues, pull requests and workflows on the upstream repository and on the repository that bot-sessions pushes branches to. A session's own commands keep the session's token. bot-sessions doctor checks each token's access with requests that GitHub rejects without changing anything.
 
 An agent that runs as the same OS user as bot-sessions can read ` + gh.TokenEnv + `. The machine's security configuration, such as a separate OS user for the agent, keeps the token from such an agent.`
 
@@ -60,6 +60,9 @@ func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 	repos := e.doctorRepos()
 	if len(repos) > 0 {
 		report(e.sessionTokenCheck(repos))
+		if os.Getenv(gh.TokenEnv) != "" {
+			report(e.botTokenCheck(repos))
+		}
 	}
 	if c, ok := e.optInCheck(); ok {
 		report(c)
@@ -220,6 +223,44 @@ func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 		parts = append(parts, source+" can't write to "+joinList(readOnly[source], "or"))
 	}
 	return doctorCheck{mark: markOK, name: name, text: strings.Join(parts, "; ")}
+}
+
+// botTokenCheck fails when gh.TokenEnv lacks an access that bot-sessions
+// needs on one of repos.
+func (e *env) botTokenCheck(repos []githubRepo) doctorCheck {
+	const name = "bot token"
+	accesses := append(slices.Clone(readAccesses), writeAccesses...)
+	var missing, nwos []string
+	var unread string
+	for _, r := range repos {
+		nwos = append(nwos, r.nwo)
+		access := readAccess(e, false, r.host, r.nwo, accesses)
+		if unread == "" && access.unread != "" {
+			unread = access.unread
+		}
+		var levels []string
+		for _, level := range []string{"read", "write"} {
+			var areas []string
+			for _, a := range access.lacks {
+				if a.level == level {
+					areas = append(areas, a.area)
+				}
+			}
+			if len(areas) > 0 {
+				levels = append(levels, level+" access to "+joinList(areas, "and"))
+			}
+		}
+		if len(levels) > 0 {
+			missing = append(missing, strings.Join(levels, " and ")+" on "+r.nwo)
+		}
+	}
+	switch {
+	case len(missing) > 0:
+		return doctorCheck{mark: markFail, name: name, text: gh.TokenEnv + " lacks " + strings.Join(missing, ", and "), fixes: []string{"bot-sessions doctor -h"}}
+	case unread != "":
+		return doctorCheck{mark: markWarn, name: name, text: "can't read the access of " + gh.TokenEnv + ": " + unread}
+	}
+	return doctorCheck{mark: markOK, name: name, text: gh.TokenEnv + " has read and write access to contents, issues and pull requests, and write access to workflows, on " + joinList(nwos, "and")}
 }
 
 // joinList joins items as a sentence does: a, b and c.

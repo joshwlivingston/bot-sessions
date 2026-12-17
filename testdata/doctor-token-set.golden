@@ -5,4 +5,5 @@ ok   claude: 2.1.332 (Claude Code)
 ok   tmux: tmux 3.4
 ok   token: BOT_SESSIONS_GH_TOKEN is set, and bot-sessions uses it for gh, and for git with github.com over HTTPS
 ok   session token: the gh login can't write to o/r
+ok   bot token: BOT_SESSIONS_GH_TOKEN has read and write access to contents, issues and pull requests, and write access to workflows, on o/r
 ok   opt-in: .claude/settings.json in <repo> is current

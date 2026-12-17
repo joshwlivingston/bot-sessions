@@ -7,4 +7,5 @@ warn token: BOT_SESSIONS_GH_TOKEN is set, but git signs in to the origin and for
      -> git remote set-url origin https://github.com/me/r.git
      -> git remote set-url fork https://github.com/me/r.git
 ok   session token: the gh login can't write to o/r or me/r
+ok   bot token: BOT_SESSIONS_GH_TOKEN has read and write access to contents, issues and pull requests, and write access to workflows, on o/r and me/r
 ok   opt-in: .claude/settings.json in <repo> is current

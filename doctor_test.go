@@ -404,3 +404,41 @@ func TestDoctorSessionToken(t *testing.T) {
 		})
 	}
 }
+
+func TestDoctorBotToken(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		probe func(session bool, method, path string) int
+		code  int
+		want  string
+	}{
+		{"full access", readOnlySession, 0, "\nok   bot token: BOT_SESSIONS_GH_TOKEN has read and write access to contents, issues and pull requests, and write access to workflows, on o/r and me/r\n"},
+		{"lacks workflows", func(session bool, method, path string) int {
+			if !session && path == "repos/o/r/contents/.github/workflows/bot-sessions-doctor.yml" {
+				return 403
+			}
+			return readOnlySession(session, method, path)
+		}, 1, "\nfail bot token: BOT_SESSIONS_GH_TOKEN lacks write access to workflows on o/r\n     -> bot-sessions doctor -h\n"},
+		{"lacks read and write", func(session bool, method, path string) int {
+			if !session && strings.HasPrefix(path, "repos/me/r/issues") {
+				return 404
+			}
+			return readOnlySession(session, method, path)
+		}, 1, "\nfail bot token: BOT_SESSIONS_GH_TOKEN lacks read access to issues and write access to issues on me/r\n"},
+		{"unreadable", func(session bool, method, path string) int {
+			if !session && method == "GET" {
+				return 500
+			}
+			return readOnlySession(session, method, path)
+		}, 0, "\nwarn bot token: can't read the access of BOT_SESSIONS_GH_TOKEN: GET repos/o/r/commits?per_page=1 answered 500\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearTokens(t)
+			t.Setenv(gh.TokenEnv, "bot")
+			code, stdout := doctorWithRemotes(t, tc.probe)
+			if code != tc.code || !strings.Contains(stdout, tc.want) {
+				t.Errorf("exit code = %d, stdout = %q; want %d and %q", code, stdout, tc.code, tc.want)
+			}
+		})
+	}
+}
