@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -316,5 +317,18 @@ func TestReleaseRefusesInsideSession(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := e.run([]string{"release", "v0.2.0"}, &stdout, &stderr); code != 1 || stderr.String() != "bot-sessions release: run it in a terminal outside the sessions that bot-sessions opens\n" {
 		t.Errorf("release = %d, stderr %q", code, stderr.String())
+	}
+}
+
+func TestReleaseKeepsWorktreeOfOpenedTab(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	wrapperRun(t, f.e, time.Minute, func(r *session.Session) { r.Error, r.Started = "boom", time.Now() })
+	code, _, stderr := f.run("v0.2.0")
+	if code != 1 || !strings.Contains(stderr, "failed to start: boom") {
+		t.Errorf("release = %d, stderr %q", code, stderr)
+	}
+	if _, err := os.Stat(f.worktree()); err != nil {
+		t.Errorf("the worktree of a tab that opened was removed: %v", err)
 	}
 }
