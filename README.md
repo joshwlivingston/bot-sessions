@@ -18,11 +18,11 @@ flowchart TD
     review
     end
 
-    issue(["Issue #N"]) == "plan N" ==> plan
-    plan["Plan"] == "build N"  ==> build
-    build["Build"] == "review N"  ==> review
-    review["Review"] == "submit N"  ==> pr
-    pr(["PR #P"]) == "merge [N|P]"  ==> main
+    issue(["Issue"]) == "plan" ==> plan
+    plan["Plan"] == "build"  ==> build
+    build["Build"] == "review"  ==> review
+    review["Review"] == "submit"  ==> pr
+    pr(["PR"]) == "merge"  ==> main
     main([main]) == "draft"  ==> draft
     draft["Draft"] == "issue create"  ==> issue
    
