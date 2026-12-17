@@ -196,12 +196,13 @@ func sessionTokenSource(host string) string {
 // each repository. The recommended session token is read-only.
 func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 	const name = "session token"
-	// Each source keeps the repositories it can write to, or can't, in the
-	// order of repos. Repositories with the same write access areas share a
-	// group, so the line names each area list once.
+	// Each source keeps its groups, and the repositories it can't write to,
+	// in the order of repos. A group, such as "write access to issues", holds
+	// the repositories with the same write access areas, so the line names
+	// each area list once.
 	var sources []string
-	writable, readOnly := map[string][]string{}, map[string][]string{}
-	writableAreas := map[string]map[string][]string{}
+	groups, readOnly := map[string][]string{}, map[string][]string{}
+	groupRepos := map[string]map[string][]string{}
 	var unread string
 	for _, r := range repos {
 		source := sessionTokenSource(r.host)
@@ -216,13 +217,13 @@ func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 				areas = append(areas, a.area)
 			}
 			group := "write access to " + joinList(areas, "and")
-			if writableAreas[source] == nil {
-				writableAreas[source] = map[string][]string{}
+			if groupRepos[source] == nil {
+				groupRepos[source] = map[string][]string{}
 			}
-			if _, ok := writableAreas[source][group]; !ok {
-				writable[source] = append(writable[source], group)
+			if _, ok := groupRepos[source][group]; !ok {
+				groups[source] = append(groups[source], group)
 			}
-			writableAreas[source][group] = append(writableAreas[source][group], r.name())
+			groupRepos[source][group] = append(groupRepos[source][group], r.name())
 		case access.unread != "":
 			if unread == "" {
 				unread = "can't read the access of " + source + ": " + access.unread
@@ -233,12 +234,12 @@ func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 	}
 	var parts []string
 	for _, source := range sources {
-		var groups []string
-		for _, group := range writable[source] {
-			groups = append(groups, group+" on "+joinList(writableAreas[source][group], "and"))
+		var phrases []string
+		for _, group := range groups[source] {
+			phrases = append(phrases, group+" on "+joinList(groupRepos[source][group], "and"))
 		}
-		if len(groups) > 0 {
-			parts = append(parts, source+" has "+strings.Join(groups, ", and "))
+		if len(phrases) > 0 {
+			parts = append(parts, source+" has "+strings.Join(phrases, ", and "))
 		}
 	}
 	if len(parts) > 0 {
