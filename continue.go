@@ -54,7 +54,7 @@ const continueHelp = selectionHelp + " " + prClosesHelp + ` N may also be a draf
   10. The issue lacks the bot-sessions label: continue prints that it lacks the label.
   11. Otherwise, continue runs bot-sessions plan N.
 
-A session is ready as bot-sessions wait -h describes. For a draft session's label, continue prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed.
+A session is ready as bot-sessions wait -h describes. For a draft session's label, continue prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed. When the session is ready without filing an issue, continue prints that it filed no issue.
 
 With --mode, continue runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, continue runs bot-sessions restart --mode STAGE N instead.
 
@@ -189,12 +189,16 @@ func waiting(f stageFacts) bool {
 }
 
 // draftIssues returns the issues that draft session r filed, or the note
-// that says why continue can't plan them yet.
+// that says why continue can't plan them yet. A ready session that filed
+// nothing returns neither.
 func (e *env) draftIssues(r session.Session) (filed []int, note string) {
-	filed = session.Draft{Session: &r}.FiledIssues()
+	d := session.Draft{Session: &r}
+	filed = d.FiledIssues()
 	switch {
 	case !r.Ready():
 		return nil, fmt.Sprintf("%s's draft session is still in progress", r.Label())
+	case !d.Filed():
+		return nil, ""
 	case len(filed) == 0:
 		return nil, fmt.Sprintf("%s is ready, but its record names no filed issue; run %s for each issue that it filed", r.Label(), e.selfCommand("continue", "N"))
 	}
@@ -361,6 +365,9 @@ func (e *env) continueSteps(numbers []int, labels []string, mode string, stderr 
 			continue
 		}
 		filed, note := e.draftIssues(records[i])
+		if note == "" && len(filed) == 0 {
+			note = l + " filed no issue"
+		}
 		if note != "" {
 			notes = append(notes, step{note: note})
 		}
