@@ -21,7 +21,8 @@ flowchart TD
     issue(["Issue #N"]) == "plan N" ==> plan
     plan["Plan"] == "build N"  ==> build
     build["Build"] == "review N"  ==> review
-    review["Review"] == "plan N"  ==> main
+    review["Review"] == "submit N"  ==> pr
+    pr(["PR #P"]) == "merge [N|P]"  ==> main
     main([main]) == "draft"  ==> draft
     draft["Draft"] == "issue create"  ==> issue
    
