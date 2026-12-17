@@ -24,7 +24,7 @@ func newSetupCmd(e *env) *cobra.Command {
 		Short:       summary,
 		Long:        summary + "\n\nThe session runs Claude Code in this terminal and folder, with the shared rules and the bot-sessions hooks. It reports the bot-sessions doctor warnings and failures, the rules and hooks that conflict with bot-sessions, the repository's issue settings and labels, the token's access to blockers and parents, the issue templates that conflict with the shared rules, and the open issues without the bot-sessions label. It changes no file and makes no GitHub write. It ends with one bot-sessions draft command for each change that it proposes, and bot-sessions approval asks before each one runs.",
 		Args:        cobra.NoArgs,
-		Annotations: toolsAnnotation("git", "gh", "claude"),
+		Annotations: toolsAnnotation("git", "claude"),
 		RunE: runE(func(_ []string, stdout, stderr io.Writer) int {
 			return e.runSetup(stdout, stderr)
 		}),
@@ -34,7 +34,8 @@ func newSetupCmd(e *env) *cobra.Command {
 }
 
 // runSetup runs the setup session in this terminal, in the folder that
-// bot-sessions runs in.
+// bot-sessions runs in. Its preflight leaves gh out, because the session's
+// bot-sessions doctor check reports a gh problem with its fix.
 func (e *env) runSetup(stdout, stderr io.Writer) int {
 	if !e.preflight("setup", stderr) {
 		return 1
