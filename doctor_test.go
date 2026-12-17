@@ -424,7 +424,13 @@ func TestDoctorBotToken(t *testing.T) {
 				return 404
 			}
 			return readOnlySession(session, method, path)
-		}, 1, "\nfail bot token: BOT_SESSIONS_GH_TOKEN lacks read access to issues and write access to issues on me/r\n"},
+		}, 1, "\nfail bot token: BOT_SESSIONS_GH_TOKEN lacks read and write access to issues on me/r\n"},
+		{"lacks a repository", func(session bool, method, path string) int {
+			if !session && strings.HasPrefix(path, "repos/me/r/") {
+				return 404
+			}
+			return readOnlySession(session, method, path)
+		}, 1, "\nfail bot token: BOT_SESSIONS_GH_TOKEN lacks read and write access to contents, issues and pull requests, and write access to workflows, on me/r\n"},
 		{"unreadable", func(session bool, method, path string) int {
 			if !session && method == "GET" {
 				return 500

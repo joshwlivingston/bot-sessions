@@ -248,29 +248,49 @@ func (e *env) botTokenCheck(repos []githubRepo) doctorCheck {
 		if unread == "" && access.unread != "" {
 			unread = access.unread
 		}
-		var levels []string
-		for _, level := range []string{"read", "write"} {
-			var areas []string
-			for _, a := range access.lacks {
-				if a.level == level {
-					areas = append(areas, a.area)
-				}
-			}
-			if len(areas) > 0 {
-				levels = append(levels, level+" access to "+joinList(areas, "and"))
-			}
-		}
-		if len(levels) > 0 {
-			missing = append(missing, strings.Join(levels, " and ")+" on "+r.name())
+		if lacks := lackedAccess(access.lacks); lacks != "" {
+			missing = append(missing, lacks+" on "+r.name())
 		}
 	}
 	switch {
 	case len(missing) > 0:
-		return doctorCheck{mark: markFail, name: name, text: gh.TokenEnv + " lacks " + strings.Join(missing, ", and "), fixes: []string{"bot-sessions doctor -h"}}
+		return doctorCheck{mark: markFail, name: name, text: gh.TokenEnv + " lacks " + strings.Join(missing, "; "), fixes: []string{"bot-sessions doctor -h"}}
 	case unread != "":
 		return doctorCheck{mark: markWarn, name: name, text: "can't read the access of " + gh.TokenEnv + ": " + unread}
 	}
 	return doctorCheck{mark: markOK, name: name, text: gh.TokenEnv + " has read and write access to contents, issues and pull requests, and write access to workflows, on " + joinList(names, "and")}
+}
+
+// lackedAccess describes lacks as the ok line does, with each area under
+// the levels it lacks: read and write access to issues, and write access to
+// workflows. A list of two or more groups ends in a comma.
+func lackedAccess(lacks []access) string {
+	var areas []string
+	levels := map[string][]string{}
+	for _, a := range lacks {
+		if !slices.Contains(areas, a.area) {
+			areas = append(areas, a.area)
+		}
+		levels[a.area] = append(levels[a.area], a.level)
+	}
+	var phrases []string
+	groups := map[string][]string{}
+	for _, area := range areas {
+		phrase := joinList(levels[area], "and") + " access to"
+		if !slices.Contains(phrases, phrase) {
+			phrases = append(phrases, phrase)
+		}
+		groups[phrase] = append(groups[phrase], area)
+	}
+	var parts []string
+	for _, phrase := range phrases {
+		parts = append(parts, phrase+" "+joinList(groups[phrase], "and"))
+	}
+	text := strings.Join(parts, ", and ")
+	if len(parts) > 1 {
+		text += ","
+	}
+	return text
 }
 
 // joinList joins items as a sentence does: a, b and c.
