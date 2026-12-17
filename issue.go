@@ -261,7 +261,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	if st, ok := session.Lookup(os.Getenv(modeEnv)); ok && st.FilesIssues() {
 		here, err := e.filedHere(url)
 		if err != nil {
-			fmt.Fprintf(stderr, "bot-sessions issue create: warning: checking #%s's repository for bot-sessions continue: %v\n", number, err)
+			fmt.Fprintf(stderr, "bot-sessions issue create: warning: checking #%s's repository for bot-sessions N: %v\n", number, err)
 		}
 		e.markFiled(stderr, number, here)
 	}
@@ -289,7 +289,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 
 // markFiled records that the draft session in the folder that bot-sessions
 // started in filed an issue, which bot-sessions wait reads. When here is
-// set, it records the issue's number too, which bot-sessions continue reads.
+// set, it records the issue's number too, which bot-sessions N reads.
 // That folder comes before any -C option. A failure only warns, because the
 // issue already exists.
 func (e *env) markFiled(stderr io.Writer, number string, here bool) {
@@ -307,7 +307,7 @@ func (e *env) markFiled(stderr io.Writer, number string, here bool) {
 }
 
 // filedHere reports whether url names an issue in the upstream remote's
-// repository, whose numbers bot-sessions continue reads. An issue that
+// repository, whose numbers bot-sessions N reads. An issue that
 // --repo filed elsewhere has a number from another sequence.
 func (e *env) filedHere(url string) (bool, error) {
 	root, err := e.startRoot()

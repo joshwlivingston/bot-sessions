@@ -89,7 +89,7 @@ func fakeStart(t *testing.T, e *env, system string) *[][]string {
 
 func runNextCode(e *env, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := e.run(append([]string{"continue"}, args...), &stdout, &stderr)
+	code := e.run(args, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -164,11 +164,11 @@ func TestNextMissingSetup(t *testing.T) {
 		}
 		// The tools are checked before GitHub is asked about the numbers.
 		e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) {
-			t.Error("continue asked GitHub before it checked the tools")
+			t.Error("bot-sessions asked GitHub before it checked the tools")
 			return nil, nil
 		}
 		code, stdout, stderr := runNextCode(e, "12")
-		if want := "bot-sessions continue: wt is not installed; install it with: winget install --id Microsoft.WindowsTerminal -e\n"; code != 1 || stderr != want || stdout != "" {
+		if want := "bot-sessions: wt is not installed; install it with: winget install --id Microsoft.WindowsTerminal -e\n"; code != 1 || stderr != want || stdout != "" {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 		}
 		if len(*argvs) != 0 {
@@ -180,7 +180,7 @@ func TestNextMissingSetup(t *testing.T) {
 		fakeStart(t, e, "windows")
 		e.lookPath = func(file string) (string, error) { return "", errors.New("not found") }
 		code, stdout, stderr := runNextCode(e, "--mode", "plan", "draft-1")
-		if want := "bot-sessions continue: --mode can't be used with a draft label\nusage: " + nextSynopsis + "\n"; code != 2 || stderr != want || stdout != "" {
+		if want := "bot-sessions: --mode can't be used with a draft label\nusage: " + nextSynopsis + "\n"; code != 2 || stderr != want || stdout != "" {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, none and %q", code, stdout, stderr, want)
 		}
 	})
@@ -194,11 +194,12 @@ func TestNextRejectsArguments(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"--all with --mode", []string{"--all", "--mode", "plan"}, "bot-sessions continue: --all can't be used with --mode\n" + usage},
-		{"--yes without --all", []string{"--yes", "12"}, "bot-sessions continue: --yes needs --all\n" + usage},
-		{"range without LAST", []string{"395:"}, "bot-sessions continue: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + usage},
-		{"unknown mode", []string{"--mode", "ship", "12"}, "bot-sessions continue: --mode is \"ship\"; use plan, build, review, merge or end\n" + usage},
-		{"mode with a draft label", []string{"--mode", "plan", "draft-1"}, "bot-sessions continue: --mode can't be used with a draft label\n" + usage},
+		{"--all with --mode", []string{"--all", "--mode", "plan"}, "bot-sessions: --all can't be used with --mode\n" + usage},
+		{"--yes without --all", []string{"--yes", "12"}, "bot-sessions: --yes needs --all\n" + usage},
+		{"flag without N", []string{"--dry-run"}, "bot-sessions: name at least one issue number or range, or use --all\n" + usage},
+		{"range without LAST", []string{"12", "395:"}, "bot-sessions: \"395:\" is not a range FIRST:LAST of two positive issue numbers\n" + usage},
+		{"unknown mode", []string{"--mode", "ship", "12"}, "bot-sessions: --mode is \"ship\"; use plan, build, review, merge or end\n" + usage},
+		{"mode with a draft label", []string{"--mode", "plan", "draft-1"}, "bot-sessions: --mode can't be used with a draft label\n" + usage},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -225,24 +226,24 @@ func TestNextStep(t *testing.T) {
 	build := session.Session{Issue: 12, Mode: "build"}
 	readyBuild := withState(session.Session{Issue: 12, Mode: "build"}, recordState{ready: true})
 	review := session.Session{Issue: 12, Mode: "review"}
-	stoppedHandOff := withState(session.Session{Issue: 12, Mode: "plan", Worktree: "wt"}, recordState{next: []string{"continue", "12"}, handOff: true})
-	runningHandOff := withState(session.Session{Issue: 12, Mode: "plan", Worktree: "wt", Started: time.Now()}, recordState{next: []string{"continue", "12"}})
+	stoppedHandOff := withState(session.Session{Issue: 12, Mode: "plan", Worktree: "wt"}, recordState{next: []string{"12"}, handOff: true})
+	runningHandOff := withState(session.Session{Issue: 12, Mode: "plan", Worktree: "wt", Started: time.Now()}, recordState{next: []string{"12"}})
 	closingHandOff := stoppedHandOff
 	closingHandOff.ClosingPID, closingHandOff.ClosingStarted = os.Getpid(), time.Now()
-	// #14's session hands off to continue 12 14.
-	otherHandOff := withState(session.Session{Issue: 14, Mode: "plan", Worktree: "wt14"}, recordState{next: []string{"continue", "12", "14"}, handOff: true})
-	otherRunning := withState(session.Session{Issue: 14, Mode: "plan", Worktree: "wt14", Started: time.Now()}, recordState{next: []string{"continue", "12", "14"}})
+	// #14's session hands off to bot-sessions 12 14.
+	otherHandOff := withState(session.Session{Issue: 14, Mode: "plan", Worktree: "wt14"}, recordState{next: []string{"12", "14"}, handOff: true})
+	otherRunning := withState(session.Session{Issue: 14, Mode: "plan", Worktree: "wt14", Started: time.Now()}, recordState{next: []string{"12", "14"}})
 	tests := []struct {
 		name string
 		f    stageFacts
 		want step
 	}{
-		{"stopped hand-off", stageFacts{open: true, records: []session.Session{stoppedHandOff}, handOffs: []session.Session{stoppedHandOff}, planReady: true}, step{args: []string{"continue", "12"}, handOff: "wt"}},
-		{"running hand-off", stageFacts{open: true, records: []session.Session{runningHandOff}, handOffs: []session.Session{runningHandOff}, planReady: true}, step{note: "#12's plan session hands off to bot-sessions continue 12 after its turn"}},
-		{"closed with a stopped hand-off", stageFacts{records: []session.Session{stoppedHandOff}, handOffs: []session.Session{stoppedHandOff}}, step{args: []string{"continue", "12"}, handOff: "wt"}},
+		{"stopped hand-off", stageFacts{open: true, records: []session.Session{stoppedHandOff}, handOffs: []session.Session{stoppedHandOff}, planReady: true}, step{args: []string{"12"}, handOff: "wt"}},
+		{"running hand-off", stageFacts{open: true, records: []session.Session{runningHandOff}, handOffs: []session.Session{runningHandOff}, planReady: true}, step{note: "#12's plan session hands off to bot-sessions 12 after its turn"}},
+		{"closed with a stopped hand-off", stageFacts{records: []session.Session{stoppedHandOff}, handOffs: []session.Session{stoppedHandOff}}, step{args: []string{"12"}, handOff: "wt"}},
 		{"closing hand-off", stageFacts{open: true, records: []session.Session{closingHandOff}, handOffs: []session.Session{closingHandOff}}, step{note: "#12's plan session is still in progress"}},
-		{"another issue's hand-off", stageFacts{open: true, handOffs: []session.Session{otherHandOff}}, step{args: []string{"continue", "12", "14"}, handOff: "wt14"}},
-		{"another issue's running hand-off", stageFacts{open: true, handOffs: []session.Session{otherRunning}}, step{note: "#14's plan session hands off to bot-sessions continue 12 14 after its turn"}},
+		{"another issue's hand-off", stageFacts{open: true, handOffs: []session.Session{otherHandOff}}, step{args: []string{"12", "14"}, handOff: "wt14"}},
+		{"another issue's running hand-off", stageFacts{open: true, handOffs: []session.Session{otherRunning}}, step{note: "#14's plan session hands off to bot-sessions 12 14 after its turn"}},
 		{"closed with a session", stageFacts{records: []session.Session{review}}, step{args: []string{"end", "12"}}},
 		{"closed", stageFacts{}, step{note: "#12 is done"}},
 		{"review passed", stageFacts{open: true, openPRs: []int{30}, reviewPassed: true, records: []session.Session{review}}, step{args: []string{"merge", "12"}}},
@@ -283,7 +284,7 @@ func setStages(t *testing.T, e *env, targets map[int]gh.MergeTarget, issues []gh
 	e.branchReviewPassed = func(_ *env, _, _ string, pr int) bool { return slices.Contains(passed, pr) }
 }
 
-// recordCommands makes continue record each command instead of running it.
+// recordCommands makes bot-sessions N record each command instead of running it.
 // A command that skips the opt-in question gets " without asking" after it.
 // A command whose words are in failing fails.
 func recordCommands(t *testing.T, e *env, failing ...string) *[]string {
@@ -381,7 +382,7 @@ func TestNextRejectsNumbersThatArentIssues(t *testing.T) {
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 20: {IsPR: true, State: "OPEN"}}, []gh.Issue{issue(12)})
 	ran := recordCommands(t, e)
-	const pr, missing = "bot-sessions continue: #20 isn't an issue in o/r\n", "bot-sessions continue: #99 isn't an issue in o/r\n"
+	const pr, missing = "bot-sessions: #20 isn't an issue in o/r\n", "bot-sessions: #99 isn't an issue in o/r\n"
 	for _, tt := range []struct {
 		args []string
 		want string
@@ -392,14 +393,14 @@ func TestNextRejectsNumbersThatArentIssues(t *testing.T) {
 	} {
 		code, stdout, stderr := runNextCode(e, tt.args...)
 		if code != 1 || stdout != "" || stderr != tt.want {
-			t.Errorf("continue %v: exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", tt.args, code, stdout, stderr, tt.want)
+			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", tt.args, code, stdout, stderr, tt.want)
 		}
 	}
 	if len(*ran) != 0 {
 		t.Errorf("commands = %q, want none", *ran)
 	}
 	if code, stdout, _ := runNextCode(e, "12"); code != 0 || stdout != "bot-sessions plan 12\n" {
-		t.Errorf("continue 12: exit code = %d, stdout = %q, want 0 and the plan command", code, stdout)
+		t.Errorf("12: exit code = %d, stdout = %q, want 0 and the plan command", code, stdout)
 	}
 }
 
@@ -427,7 +428,7 @@ func TestNextDraftLabel(t *testing.T) {
 		t.Errorf("commands = %q, want %q", *ran, want)
 	}
 	code, stdout, stderr = runNextCode(e, "draft-1", "draft-2")
-	if want := "bot-sessions continue: draft-2 has no recorded draft session\n"; code != 1 || stdout != "" || stderr != want {
+	if want := "bot-sessions: draft-2 has no recorded draft session\n"; code != 1 || stdout != "" || stderr != want {
 		t.Errorf("missing: exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 	}
 	if len(*ran) != 1 {
@@ -473,7 +474,7 @@ func TestNextHandsOffInsidePlanSession(t *testing.T) {
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runNextCode(e, "14")
-	if want := "then bot-sessions continue 14 runs in its tab\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
+	if want := "then bot-sessions 14 runs in its tab\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -483,8 +484,8 @@ func TestNextHandsOffInsidePlanSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || !slices.Equal(records[0].Next(), []string{"continue", "14"}) {
-		t.Fatalf("records = %+v, want the plan session with continue 14 as its next command", records)
+	if len(records) != 1 || !slices.Equal(records[0].Next(), []string{"14"}) {
+		t.Fatalf("records = %+v, want the plan session with 14 as its next command", records)
 	}
 
 	os.Unsetenv(worktreeEnv)
@@ -527,14 +528,14 @@ func TestNextHandOffKeepsClaudeArgs(t *testing.T) {
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runNextCode(e, "--claude-args", "--model opus", "14")
-	if want := `then bot-sessions continue 14 --claude-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
+	if want := `then bot-sessions 14 --claude-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
 	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"continue", "14", "--claude-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next(), want) {
+	if want := []string{"14", "--claude-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next(), want) {
 		t.Fatalf("records = %+v, want the plan session with next command %q", records, want)
 	}
 
@@ -655,13 +656,13 @@ func TestNextRunsHandOffOnceForEachSession(t *testing.T) {
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
 	if _, err := e.updateRecord(worktreeOf(t, e, 14), func(r *session.Session) {
 		r.WrapperPID, r.Started = 0, time.Now().Add(-time.Hour)
-		r.RecordNext([]string{"continue", "14", "16"})
+		r.RecordNext([]string{"14", "16"})
 	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"--dry-run", "14", "16"}, {"--dry-run", "--all"}} {
 		code, stdout, stderr := runNextCode(e, args...)
-		if want := "bot-sessions continue 14 16\n"; code != 0 || !strings.HasSuffix(stdout, want) || strings.Count(stdout, "bot-sessions ") != 1 {
+		if want := "bot-sessions 14 16\n"; code != 0 || !strings.HasSuffix(stdout, want) || strings.Count(stdout, "bot-sessions ") != 1 {
 			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want 0 and only %q", args, code, stdout, stderr, want)
 		}
 	}
@@ -738,10 +739,10 @@ func TestNextMode(t *testing.T) {
 		ran := recordCommands(t, e)
 		code, stdout, stderr := runNextCode(e, tt.args...)
 		if code != 0 || stdout != "bot-sessions "+tt.want+"\n" || stderr != "" {
-			t.Errorf("continue %v: exit code = %d, stdout = %q, stderr = %q, want 0 and bot-sessions %s", tt.args, code, stdout, stderr, tt.want)
+			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want 0 and bot-sessions %s", tt.args, code, stdout, stderr, tt.want)
 		}
 		if want := []string{tt.want}; !slices.Equal(*ran, want) {
-			t.Errorf("continue %v: commands = %q, want %q", tt.args, *ran, want)
+			t.Errorf("%v: commands = %q, want %q", tt.args, *ran, want)
 		}
 	}
 }
@@ -753,13 +754,13 @@ func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12)})
 	recordCommands(t, e)
-	code, stdout, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "continue", "12")
+	code, stdout, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "12")
 	if want := "bot-sessions -C " + shellQuote(dir) + " plan 12\n"; code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 }
 
-// setStartAll gives continue --all one issue for each step: #12 to plan,
+// setStartAll gives bot-sessions --all one issue for each step: #12 to plan,
 // #14 to merge, #16 to review and #20 to end, #41 that a ready draft
 // session filed, and #18 and #22, which have no step. draft-2 is ready but
 // names no filed issue, and draft-3 is still working.
@@ -782,7 +783,7 @@ func setStartAll(t *testing.T, e *env, dir string) {
 }
 
 const startAllList = "#18 is blocked by #12\n#22's build session is still in progress\n" +
-	"draft-2 is ready, but its record names no filed issue; run bot-sessions continue N for each issue that it filed\n" +
+	"draft-2 is ready, but its record names no filed issue; run bot-sessions N for each issue that it filed\n" +
 	"bot-sessions plan 12\nbot-sessions merge 14\nbot-sessions review 16\nbot-sessions end 20\nbot-sessions plan 41\n"
 
 func TestNextAll(t *testing.T) {
@@ -947,28 +948,25 @@ func TestNextHelp(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
-	assertGolden(t, "help-continue", stdout)
+	assertGolden(t, "usage", stdout)
 }
 
-func TestNextPicker(t *testing.T) {
+func TestNextWithoutArgumentsPrintsHelp(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
 	setStartAll(t, e, dir)
 	ran := recordCommands(t, e)
-	// Down, then Space checks #14, and Enter confirms.
-	setPicker(e, "\x1b[B \r")
+	// A terminal would show a picker if the command took one.
+	setPicker(e, "\r")
 	code, stdout, stderr := runNextCode(e)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	list := "  [ ] #12  bot-sessions plan 12\n> [x] #14  bot-sessions merge 14\n  [ ] #16  bot-sessions review 16\n  [ ] #20  bot-sessions end 20\n  [ ] #41  bot-sessions plan 41"
-	if !strings.Contains(stdout, list) {
-		t.Errorf("stdout = %q, want the list %q", stdout, list)
-	}
-	if !slices.Equal(*ran, []string{"merge 14"}) {
-		t.Errorf("commands = %q, want merge 14", *ran)
+	assertGolden(t, "usage", stdout)
+	if len(*ran) != 0 {
+		t.Errorf("commands = %q, want none", *ran)
 	}
 }
 

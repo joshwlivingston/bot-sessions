@@ -75,7 +75,7 @@ func TestBuildHandsOffInsidePlanSession(t *testing.T) {
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runBuildCode(e, "14")
-	if want := "approved #14\nthe plan session for #14 closes after this turn when it is ready, and then bot-sessions continue 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "approved #14\nthe plan session for #14 closes after this turn when it is ready, and then bot-sessions 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -91,8 +91,8 @@ func TestBuildHandsOffInsidePlanSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || !slices.Equal(records[0].Next(), []string{"continue", "14"}) || records[0].HandedOff() {
-		t.Fatalf("records = %+v, want the plan session with continue 14 as its next command", records)
+	if len(records) != 1 || !slices.Equal(records[0].Next(), []string{"14"}) || records[0].HandedOff() {
+		t.Fatalf("records = %+v, want the plan session with 14 as its next command", records)
 	}
 
 	// The wrapper runs the next command after the turn ends, outside the
@@ -203,7 +203,7 @@ func TestBuildInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
 
 // runBuildSessions runs buildSessions, the part of build that opens
 // build sessions, on args: an optional -C DIR, then --all or issue numbers.
-// A session that it runs in records continue with args as its hand-off
+// A session that it runs in records bot-sessions with args as its hand-off
 // command.
 func runBuildSessions(e *env, args ...string) (int, string, string) {
 	e2 := *e
@@ -211,7 +211,7 @@ func runBuildSessions(e *env, args ...string) (int, string, string) {
 	if len(args) > 1 && args[0] == "-C" {
 		e.callerDirs, e.dir, args = []string{args[1]}, args[1], args[2:]
 	}
-	e.runArgs = append([]string{"continue"}, args...)
+	e.runArgs = slices.Clone(args)
 	var stdout, stderr bytes.Buffer
 	all, issues := false, []int{}
 	for _, a := range args {
@@ -226,7 +226,7 @@ func runBuildSessions(e *env, args ...string) (int, string, string) {
 		issues = append(issues, n)
 	}
 	if err := e.buildSessions(issues, all, true, nil, &stdout); err != nil {
-		fmt.Fprintf(&stderr, "bot-sessions continue: %v\n", err)
+		fmt.Fprintf(&stderr, "bot-sessions: %v\n", err)
 		return 1, stdout.String(), stderr.String()
 	}
 	return 0, stdout.String(), stderr.String()
@@ -406,7 +406,7 @@ func TestBuildSessionsSkipsPlanSessionElsewhere(t *testing.T) {
 	elsewhere := t.TempDir()
 	addRecord(t, e, session.Session{Issue: 12, Mode: "plan", Worktree: elsewhere})
 	code, stdout, stderr := runBuildSessions(e, "--all")
-	want := "#12's plan session runs in " + elsewhere + " instead of " + worktreeOf(t, e, 12) + "; end it, then run bot-sessions continue 12\nno plan session is ready to continue\n"
+	want := "#12's plan session runs in " + elsewhere + " instead of " + worktreeOf(t, e, 12) + "; end it, then run bot-sessions 12\nno plan session is ready to continue\n"
 	if code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -424,11 +424,11 @@ func TestBuildSessionsKeepsPlanSession(t *testing.T) {
 	}{
 		{"inside the plan worktree", func(t *testing.T, e *env, wt string) {
 			e.moveTo(wt)
-		}, "bot-sessions continue: run bot-sessions continue outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		}, "bot-sessions: run bot-sessions 14 outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"removal declined", func(t *testing.T, e *env, wt string) {
 			writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
 			setStdin(e, "n\n")
-		}, "bot-sessions continue: <wt> stays, so the build session for #14 can't start there\n"},
+		}, "bot-sessions: <wt> stays, so the build session for #14 can't start there\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -580,7 +580,7 @@ func TestBuildSessionsAllHandsOffBeforeRestarting(t *testing.T) {
 	mustGit(t, worktreeOf(t, e, 16), "checkout", "-q", "-b", "feat/x")
 	t.Setenv(worktreeEnv, worktreeOf(t, e, 14))
 	code, stdout, stderr := runBuildSessions(e, "--all")
-	if want := "the plan session for #14 closes after this turn when it is ready, and then bot-sessions continue 14 16 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "the plan session for #14 closes after this turn when it is ready, and then bot-sessions 14 16 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -621,7 +621,7 @@ func TestBuildSessionsKeepsRestartedPlanSessionWorktree(t *testing.T) {
 		t.Errorf("plans/14.md = %q, want the approved draft", got)
 	}
 	if !pids[14].running() {
-		t.Error("continue ended the plan session on a branch; its new tab's wrapper ends it")
+		t.Error("buildSessions ended the plan session on a branch; its new tab's wrapper ends it")
 	}
 	if pids[16].running() {
 		t.Error("the detached plan session for 16 still runs")
@@ -651,12 +651,12 @@ func TestBuildSessionsSkipsWorktreeThatGitCantRead(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
-			hint := "; run bot-sessions end 14, then bot-sessions continue 14\nno plan session is ready to continue\n"
+			hint := "; run bot-sessions end 14, then bot-sessions 14\nno plan session is ready to continue\n"
 			if !strings.HasPrefix(stdout, "#14 stays in planning") || !strings.Contains(stdout, tc.want) || !strings.HasSuffix(stdout, hint) {
 				t.Errorf("stdout = %q, want #14 kept in planning with %q and the hint %q", stdout, tc.want, hint)
 			}
 			if len(*argvs) != 0 {
-				t.Errorf("continue opened tabs: %q", *argvs)
+				t.Errorf("buildSessions opened tabs: %q", *argvs)
 			}
 		})
 	}
@@ -716,7 +716,7 @@ func TestBuildSessionsChangeLookupFails(t *testing.T) {
 	e, _, pids, argvs := buildPlans(t, []int{12, 14}, []int{12})
 	setChanged(t, e, time.Time{}, errors.New("gh api graphql: exit status 1: Bad credentials"))
 	code, stdout, stderr := runBuildSessions(e, "12", "14")
-	if want := "bot-sessions continue: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want || stdout != "" {
+	if want := "bot-sessions: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want || stdout != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -735,7 +735,7 @@ func TestBuildSessionsFromWorktreeBuildsMainPlan(t *testing.T) {
 	}
 	*argvs = nil
 	// Sessions open in their own worktrees under the main worktree, wherever
-	// continue runs.
+	// bot-sessions N runs.
 	want := filepath.Join(mainWT, ".claude", "worktrees", "issue-12")
 	wrapper := startSleeper(t)
 	setWrapper(t, e, want, wrapper.pid, wrapper.started)
@@ -754,6 +754,6 @@ func TestBuildSessionsFromWorktreeBuildsMainPlan(t *testing.T) {
 		t.Errorf("argv = %q, want -d %s", (*argvs)[0], want)
 	}
 	if wt == mainWT {
-		t.Fatal("continue ran in the main worktree")
+		t.Fatal("buildSessions ran in the main worktree")
 	}
 }

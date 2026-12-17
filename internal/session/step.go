@@ -16,7 +16,7 @@ const ModeEnv = "BOT_SESSIONS_MODE"
 // HandOffCommands are the bot-sessions commands that a ready session hands
 // its tab to. bot-sessions records the command, and the session's tab runs
 // it after a turn that ends with the session ready.
-var HandOffCommands = []string{"build", "continue", "end", "plan", "restart", "review"}
+var HandOffCommands = []string{"build", "end", "plan", "restart", "review"}
 
 // WorktreesFolder holds one worktree per session, relative to the main
 // worktree.
@@ -153,16 +153,15 @@ func New(root string, n int, mode string) *Session {
 	return s
 }
 
-// nextCommand is args with build turned into continue. build approves the
-// plan draft as it is now. build again, after the turn, would approve a
-// draft written after this point, where continue builds only from a plan
-// whose approval matches its draft.
+// nextCommand is args with build turned into bot-sessions N, which runs the
+// root command. build approves the plan draft as it is now. build again,
+// after the turn, would approve a draft written after this point, where
+// bot-sessions N builds only from a plan whose approval matches its draft.
 func nextCommand(args []string) []string {
-	next := slices.Clone(args)
-	if len(next) > 0 && next[0] == "build" {
-		next[0] = "continue"
+	if len(args) > 0 && args[0] == "build" {
+		return slices.Clone(args[1:])
 	}
-	return next
+	return slices.Clone(args)
 }
 
 // issueStep holds what the plan, build and review steps share.
@@ -249,7 +248,7 @@ func (d Draft) Over(c EndChecks) (string, bool) {
 }
 
 // MarkFiled records that the session filed an issue. With here, it records
-// the issue's number n too, which bot-sessions continue reads.
+// the issue's number n too, which bot-sessions N reads.
 func (d Draft) MarkFiled(n int, here bool) {
 	d.filed = true
 	if here && n > 0 {

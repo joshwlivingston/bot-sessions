@@ -66,6 +66,15 @@ func TestParseArgs(t *testing.T) {
 	}
 }
 
+func TestIsArg(t *testing.T) {
+	t.Parallel()
+	for arg, want := range map[string]bool{"42": true, "395:400": true, "draft-1": true, "status": false, "0": false, "400:395": false, "draft-0": false, "-m": false} {
+		if got := IsArg(arg); got != want {
+			t.Errorf("IsArg(%q) = %v, want %v", arg, got, want)
+		}
+	}
+}
+
 func TestParseArgsErrors(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

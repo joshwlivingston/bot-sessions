@@ -36,7 +36,7 @@ func newApproveCmd(e *env) *cobra.Command {
 
 const approveSynopsis = "bot-sessions approve (--all | N...)"
 
-const approveHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. A plan session writes each plan it shows to plans/N.draft.md in the main worktree. approve records the draft's hash in plans/N.approved. The next bot-sessions build or bot-sessions continue saves the draft as plans/N.md, unless the draft changed after approval."
+const approveHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. A plan session writes each plan it shows to plans/N.draft.md in the main worktree. approve records the draft's hash in plans/N.approved. The next bot-sessions build or bot-sessions N saves the draft as plans/N.md, unless the draft changed after approval."
 
 const approveUsage = "usage: " + approveSynopsis
 
@@ -54,7 +54,7 @@ func (e *env) runApprove(all bool, kinds kindFlags, args []string, stdout, stder
 	return 0
 }
 
-// planSelector selects issues for approve, build and continue, whose --all
+// planSelector selects issues for approve, build and bot-sessions N, whose --all
 // and picker cover the recorded plan sessions. They act on recorded
 // sessions only, so a recorded number is an issue without a GitHub lookup.
 func planSelector(name, usage string, kinds kindFlags) selector {
@@ -99,7 +99,7 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 			_, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
 			switch {
 			case err == nil && hint:
-				fmt.Fprintf(stdout, "#%d's plan is already saved in %s; next: %s\n", n, planFile(n), e.selfCommand("continue", strconv.Itoa(n)))
+				fmt.Fprintf(stdout, "#%d's plan is already saved in %s; next: %s\n", n, planFile(n), e.selfCommand(strconv.Itoa(n)))
 			case err == nil:
 				fmt.Fprintf(stdout, "#%d's plan is already saved in %s\n", n, planFile(n))
 			case errors.Is(err, fs.ErrNotExist):
@@ -116,7 +116,7 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 			return missing, err
 		}
 		if hint {
-			fmt.Fprintf(stdout, "approved #%d; next: %s\n", n, e.selfCommand("continue", strconv.Itoa(n)))
+			fmt.Fprintf(stdout, "approved #%d; next: %s\n", n, e.selfCommand(strconv.Itoa(n)))
 		} else {
 			fmt.Fprintf(stdout, "approved #%d\n", n)
 		}

@@ -117,13 +117,23 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		Error:          r.Error,
 		ready:          r.Ready,
 		prompted:       r.Prompted,
-		next:           r.Next,
+		next:           nextWithoutContinue(r.Next),
 		handOff:        r.HandOff,
 		restarted:      r.Restarted,
 		filed:          r.Filed,
 		filedIssues:    r.FiledIssues,
 	}
 	return nil
+}
+
+// nextWithoutContinue drops a leading continue from a recorded hand-off
+// command. An older bot-sessions recorded continue N for the step that
+// bot-sessions N runs.
+func nextWithoutContinue(next []string) []string {
+	if len(next) > 0 && next[0] == "continue" {
+		return next[1:]
+	}
+	return next
 }
 
 // Ready reports whether the session has finished its step's work and waits
@@ -186,8 +196,8 @@ func (s *Session) SetRestarted(on bool) {
 	s.restarted = on
 }
 
-// Known reports whether the session's mode is a step's. continue leaves out
-// a record with another mode, which an older bot-sessions wrote.
+// Known reports whether the session's mode is a step's. bot-sessions N
+// leaves out a record with another mode, which an older bot-sessions wrote.
 func (s Session) Known() bool {
 	return s.Step() != nil
 }

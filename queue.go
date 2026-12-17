@@ -32,7 +32,7 @@ func newQueueCmd(e *env) *cobra.Command {
 		return e.runQueue(opts, args, stdout, stderr)
 	})
 	flags := cmd.Flags()
-	flags.BoolVarP(&opts.all, "all", "a", false, "queue every open issue without a recorded session that continue --all skips as blocked; with --remove, empty the queue")
+	flags.BoolVarP(&opts.all, "all", "a", false, "queue every open issue without a recorded session that bot-sessions --all skips as blocked; with --remove, empty the queue")
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, queue the issues without asking")
 	flags.BoolVar(&opts.remove, "remove", false, "take the named issues off the queue")
 	flags.BoolVar(&opts.refresh, "refresh", false, "check the queue now, as the poller does")
@@ -50,17 +50,17 @@ const queueHelp = `To add issues, each N is an issue number, a pull request numb
 
 queue N... adds the issues to the queue, prints each one's open blockers and open sub-issues, and starts the poller when it is not running.
 
-The poller is a background process. Every 5 minutes, or at the interval that --interval saved, it reads each queued issue's blockers and sub-issues from GitHub. When they have all closed, the poller takes the issue off the queue and runs bot-sessions continue N without its questions. The poller exits when the queue is empty. It writes its output and errors to queue.log, in the folder that holds the session records.
+The poller is a background process. Every 5 minutes, or at the interval that --interval saved, it reads each queued issue's blockers and sub-issues from GitHub. When they have all closed, the poller takes the issue off the queue and runs bot-sessions N without its questions. The poller exits when the queue is empty. It writes its output and errors to queue.log, in the folder that holds the session records.
 
 Without N, queue lists each queued issue with its open blockers and open sub-issues. It names the poller's process id, or says that the poller is not running, and names the interval between the poller's checks.
 
 --interval DURATION sets how long the poller waits between its checks. DURATION is a Go duration, such as 30s, 2m or 1h30m. The queue keeps the interval after the poller exits and after the computer restarts. A running poller uses it after its current wait. Without N or --all, queue --interval only saves the interval.
 
-With --all, queue lists every open issue without a recorded session that bot-sessions continue --all skips as blocked, then asks once before it queues them and starts the poller. --yes skips the question.
+With --all, queue lists every open issue without a recorded session that bot-sessions --all skips as blocked, then asks once before it queues them and starts the poller. --yes skips the question.
 
 With --remove, queue takes the named issues off the queue without asking. Each N is an issue number or a range, and a range takes off every queued issue in it. --remove --all empties the queue.
 
-With --refresh, queue checks the queue at once, in the terminal, as the poller does. It prints each queued issue's line, takes each issue whose blockers and sub-issues have all closed off the queue, and runs bot-sessions continue N without its questions. --refresh works whether or not the poller runs, and leaves the poller as it is.
+With --refresh, queue checks the queue at once, in the terminal, as the poller does. It prints each queued issue's line, takes each issue whose blockers and sub-issues have all closed off the queue, and runs bot-sessions N without its questions. --refresh works whether or not the poller runs, and leaves the poller as it is.
 
 With --stop, queue stops the poller, and the queue stays as it is. Only queue N... and queue --all start the poller. After the computer restarts, run queue N... to start the poller again.`
 
@@ -241,7 +241,7 @@ func (e *env) enqueue(issues []int, stdout, stderr io.Writer) int {
 }
 
 // queueAll queues every open issue without a recorded session that
-// continue --all skips as blocked. It lists them and asks once, unless yes
+// bot-sessions --all skips as blocked. It lists them and asks once, unless yes
 // is set.
 func (e *env) queueAll(yes bool, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
@@ -596,7 +596,7 @@ func (e *env) stopPoller(stdout, stderr io.Writer) int {
 
 // poll is the poller. Each check reads the queued issues' blockers and
 // sub-issues from GitHub. It takes each issue whose blockers and
-// sub-issues have all closed off the queue, then runs continue's next step
+// sub-issues have all closed off the queue, then runs bot-sessions N's next step
 // for it without questions. poll exits when the queue is empty or names
 // another poller.
 func (e *env) poll(stdout, stderr io.Writer) int {
@@ -665,7 +665,7 @@ func (e *env) pollerWait(pid int) (time.Duration, error) {
 	return wait, err
 }
 
-// checkQueue runs continue's next step for each queued issue whose
+// checkQueue runs bot-sessions N's next step for each queued issue whose
 // blockers and sub-issues have all closed, and returns the exit code. A
 // GitHub error keeps every issue on the queue until the next check. With a
 // pid, checkQueue is the poller's check: it runs a step only for an issue
@@ -705,7 +705,7 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 	if len(ready) == 0 && len(dropped) == 0 {
 		return 0
 	}
-	// The issues leave the queue before continue runs, so that a failed
+	// The issues leave the queue before bot-sessions N runs, so that a failed
 	// step never runs again on the next check.
 	err = e.updateQueue(func(q *queueState) {
 		if pid != 0 {

@@ -136,7 +136,7 @@ func TestCompleteFlagErrorWritesNothingToStderr(t *testing.T) {
 			os.Stderr = f
 			t.Cleanup(func() { os.Stderr = saved })
 			var stdout, stderr bytes.Buffer
-			if code := e.run([]string{cmd, "continue", "-version", ""}, &stdout, &stderr); code != 0 {
+			if code := e.run([]string{cmd, "plan", "-version", ""}, &stdout, &stderr); code != 0 {
 				t.Fatalf("exit code = %d", code)
 			}
 			os.Stderr = saved
@@ -170,16 +170,29 @@ func TestRunUnknownCommand(t *testing.T) {
 	}
 }
 
-func TestStartIsUnknown(t *testing.T) {
+func TestRemovedAndUnknownCommandsAreUnknown(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	for _, name := range []string{"start", "continue", "frob", "395:"} {
+		var stdout, stderr bytes.Buffer
+		code := e.run([]string{name, "12"}, &stdout, &stderr)
+		if want := `bot-sessions: unknown command "` + name + `" for "bot-sessions"` + "\n"; code != 2 || !strings.HasPrefix(stderr.String(), want) {
+			t.Errorf("%s: exit code = %d, stderr = %q, want 2 and %q", name, code, stderr.String(), want)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("%s: stdout = %q, want empty", name, stdout.String())
+		}
+	}
+}
+
+func TestUnknownCommandSuggestsCommand(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
-	code := e.run([]string{"start", "12"}, &stdout, &stderr)
-	if want := `bot-sessions: unknown command "start" for "bot-sessions"`; code != 2 || !strings.HasPrefix(stderr.String(), want) {
+	code := e.run([]string{"stat"}, &stdout, &stderr)
+	want := `bot-sessions: unknown command "stat" for "bot-sessions"` + "\n\nDid you mean this?\n\tstatus\n\nUsage:"
+	if code != 2 || !strings.HasPrefix(stderr.String(), want) {
 		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr.String(), want)
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
 	}
 }
 
@@ -390,18 +403,18 @@ func TestDashCApproveThenNext(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 			}
-			if want := "approved #14; next: bot-sessions -C " + shellQuote(dir) + " continue 14\n"; stdout != want {
+			if want := "approved #14; next: bot-sessions -C " + shellQuote(dir) + " 14\n"; stdout != want {
 				t.Errorf("approve: stdout = %q, want %q", stdout, want)
 			}
 			if tt.edit {
 				writeFile(t, draft, "# Plan, revised\n")
 			}
-			code, stdout, stderr = runFrom(t, e, other, "-C", dir, "continue", "14")
+			code, stdout, stderr = runFrom(t, e, other, "-C", dir, "14")
 			if code != 0 {
-				t.Fatalf("continue: exit code = %d, stderr:\n%s", code, stderr)
+				t.Fatalf("next step: exit code = %d, stderr:\n%s", code, stderr)
 			}
 			if want := strings.ReplaceAll(tt.hint, "DIR", shellQuote(dir)); !strings.HasPrefix(stdout, want) {
-				t.Errorf("continue: stdout = %q, want it to start with %q", stdout, want)
+				t.Errorf("next step: stdout = %q, want it to start with %q", stdout, want)
 			}
 			if got := prompts(*argvs); got != tt.prompts {
 				t.Errorf("prompts = %q, want %q", got, tt.prompts)
@@ -462,15 +475,15 @@ func TestSelfCommand(t *testing.T) {
 		dirs []string
 		want string
 	}{
-		{nil, "bot-sessions continue 14"},
-		{[]string{`C:\projects\app`}, `bot-sessions -C C:\projects\app continue 14`},
-		{[]string{`C:\projects`, "app"}, `bot-sessions -C C:\projects -C app continue 14`},
-		{[]string{`C:\My projects\app`}, `bot-sessions -C "C:\My projects\app" continue 14`},
-		{[]string{`C:\My projects\`}, `bot-sessions -C "C:\My projects\\" continue 14`},
-		{[]string{"../app"}, "bot-sessions -C ../app continue 14"},
+		{nil, "bot-sessions 14"},
+		{[]string{`C:\projects\app`}, `bot-sessions -C C:\projects\app 14`},
+		{[]string{`C:\projects`, "app"}, `bot-sessions -C C:\projects -C app 14`},
+		{[]string{`C:\My projects\app`}, `bot-sessions -C "C:\My projects\app" 14`},
+		{[]string{`C:\My projects\`}, `bot-sessions -C "C:\My projects\\" 14`},
+		{[]string{"../app"}, "bot-sessions -C ../app 14"},
 	} {
 		e.callerDirs = tc.dirs
-		if got := e.selfCommand("continue", "14"); got != tc.want {
+		if got := e.selfCommand("14"); got != tc.want {
 			t.Errorf("%q: selfCommand = %q, want %q", tc.dirs, got, tc.want)
 		}
 	}
@@ -484,7 +497,7 @@ func TestDashCApproveFromFolderWithSpace(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, stdout, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "-C", "sub dir", "approve", "14")
-	want := "approved #14; next: bot-sessions -C " + shellQuote(dir) + ` -C "sub dir" continue 14` + "\n"
+	want := "approved #14; next: bot-sessions -C " + shellQuote(dir) + ` -C "sub dir" 14` + "\n"
 	if code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -498,7 +511,7 @@ func TestDashCBuildSkipsPlanSessionElsewhere(t *testing.T) {
 	elsewhere := t.TempDir()
 	addRecord(t, e, session.Session{Issue: 12, Mode: "plan", Worktree: elsewhere})
 	code, stdout, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "build", "--all")
-	want := "; end it, then run bot-sessions -C " + shellQuote(dir) + " continue 12\n"
+	want := "; end it, then run bot-sessions -C " + shellQuote(dir) + " 12\n"
 	if code != 0 || !strings.Contains(stdout, want) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -634,10 +647,10 @@ func TestMissingFlagValuePrintsUsageToStderr(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	var stdout, stderr bytes.Buffer
-	if code := e.run([]string{"continue", "--mode"}, &stdout, &stderr); code != 2 {
+	if code := e.run([]string{"--mode"}, &stdout, &stderr); code != 2 {
 		t.Fatalf("exit code = %d, want 2", code)
 	}
-	want := "bot-sessions continue: flag needs an argument: --mode\n"
+	want := "bot-sessions: flag needs an argument: --mode\n"
 	if got := stderr.String(); !strings.HasPrefix(got, want) || !strings.Contains(got, "Usage:") {
 		t.Errorf("stderr = %q, want %q and the usage", got, want)
 	}
@@ -653,16 +666,16 @@ func TestSingleDashLongFlag(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"continue", "-mode", "plan", "1"}, "bot-sessions continue: unknown flag -mode; long flags take two dashes, as in --mode\n"},
+		{[]string{"-mode", "plan", "1"}, "bot-sessions: unknown flag -mode; long flags take two dashes, as in --mode\n"},
 		{[]string{"status", "-md"}, "bot-sessions status: unknown flag -md; long flags take two dashes, as in --md\n"},
 		{[]string{"issue", "create", "-title", "x"}, "bot-sessions issue create: unknown flag -title; long flags take two dashes, as in --title\n"},
-		{[]string{"continue", "-all"}, "bot-sessions continue: unknown flag -all; long flags take two dashes, as in --all\n"},
+		{[]string{"-all"}, "bot-sessions: unknown flag -all; long flags take two dashes, as in --all\n"},
 		{[]string{"status", "-watch"}, "bot-sessions status: unknown flag -watch; long flags take two dashes, as in --watch\n"},
 		{[]string{"status", "-interval", "5s"}, "bot-sessions status: unknown flag -interval; long flags take two dashes, as in --interval\n"},
-		{[]string{"continue", "-yes", "--all"}, "bot-sessions continue: unknown flag -yes; long flags take two dashes, as in --yes\n"},
-		{[]string{"continue", "-help"}, "bot-sessions continue: unknown flag -help; long flags take two dashes, as in --help\n"},
+		{[]string{"-yes", "--all"}, "bot-sessions: unknown flag -yes; long flags take two dashes, as in --yes\n"},
+		{[]string{"-help"}, "bot-sessions: unknown flag -help; long flags take two dashes, as in --help\n"},
 		// -foo names no long flag, so the hint would point to a flag that doesn't exist.
-		{[]string{"continue", "-foo"}, "bot-sessions continue: unknown shorthand flag: 'f' in -foo\n"},
+		{[]string{"-foo"}, "bot-sessions: unknown shorthand flag: 'f' in -foo\n"},
 	}
 	for _, tt := range tests {
 		var stdout, stderr bytes.Buffer
@@ -753,10 +766,6 @@ func TestShortFlagForms(t *testing.T) {
 	want := map[string]string{
 		"approve --all":             "a",
 		"build --all":               "a",
-		"continue --all":            "a",
-		"continue --mode":           "m",
-		"continue --yes":            "y",
-		"continue --dry-run":        "n",
 		"plan --all":                "a",
 		"queue --all":               "a",
 		"queue --yes":               "y",
@@ -792,7 +801,7 @@ func TestShortFlagForms(t *testing.T) {
 		name string
 		args []string
 	}{
-		{"continue", []string{"-ay"}},
+		{"", []string{"-ay"}},
 		{"status", []string{"-wec"}},
 		{"status", []string{"-Mec"}},
 	} {
@@ -804,7 +813,10 @@ func TestShortFlagForms(t *testing.T) {
 			}
 		}
 	}
-	if f := newRootCmd(&env{}, io.Discard, io.Discard).Flags().Lookup("version"); f.Shorthand != "v" {
-		t.Errorf("--version shorthand = %q, want v", f.Shorthand)
+	root := newRootCmd(&env{}, io.Discard, io.Discard)
+	for name, want := range map[string]string{"version": "v", "all": "a", "mode": "m", "yes": "y", "dry-run": "n"} {
+		if f := root.Flags().Lookup(name); f.Shorthand != want {
+			t.Errorf("--%s shorthand = %q, want %s", name, f.Shorthand, want)
+		}
 	}
 }

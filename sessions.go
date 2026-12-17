@@ -78,7 +78,7 @@ const (
 const lockTimeout = 10 * time.Second
 
 // updateSessions loads the records, passes them to change and saves what
-// change returns. The lock keeps continue, the wrappers and prune from
+// change returns. The lock keeps bot-sessions N, the wrappers and prune from
 // overwriting each other's changes.
 func (e *env) updateSessions(change func([]session.Session) ([]session.Session, error)) error {
 	dir, err := e.sessionsDir(e)

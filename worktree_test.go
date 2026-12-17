@@ -195,7 +195,7 @@ func TestBuildSessionsClosesPlanSession(t *testing.T) {
 
 	code, stdout, stderr := runBuildSessions(e, "14")
 	if code != 0 {
-		t.Fatalf("continue: exit code = %d, stderr:\n%s", code, stderr)
+		t.Fatalf("next step: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	want := "closing the plan session for #14\nremoved " + wt + "\nstarted " + filepath.Base(dir) + "/14 (build): build 14\n"
 	if stdout != want {
@@ -226,10 +226,10 @@ func TestBuildKeepsPlanSessionOnFailure(t *testing.T) {
 		}, "bot-sessions build: git fetch origin: "},
 		{"inside the plan worktree with -C", []string{"-C", "<dir>", "build", "14"}, func(t *testing.T, e *env, dir, wt string) {
 			e.moveTo(wt)
-		}, "bot-sessions build: run bot-sessions -C <dir> continue outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		}, "bot-sessions build: run bot-sessions -C <dir> 14 outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"inside the plan worktree with a relative -C", []string{"-C", "../../..", "build", "14"}, func(t *testing.T, e *env, dir, wt string) {
 			e.moveTo(wt)
-		}, "bot-sessions build: run bot-sessions -C <root> continue outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		}, "bot-sessions build: run bot-sessions -C <root> 14 outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"another program in the worktree", []string{"14"}, func(t *testing.T, e *env, dir, wt string) {
 			if runtime.GOOS != "windows" {
 				t.Skip("git removes a worktree that a process works in outside Windows")
@@ -296,7 +296,7 @@ func TestBuildSessionsKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T
 	setStdin(e, "n\n")
 
 	code, _, stderr := runBuildSessions(e, "14", "16")
-	if want := "bot-sessions continue: " + worktreeOf(t, e, 16) + " stays, so the build session for #16 can't start there\n"; code != 1 || stderr != want {
+	if want := "bot-sessions: " + worktreeOf(t, e, 16) + " stays, so the build session for #16 can't start there\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	for i, n := range []int{14, 16} {
