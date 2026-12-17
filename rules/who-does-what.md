@@ -6,7 +6,7 @@ A session's `gh` and `git` writes run on the session's token, without a prompt f
 
 Every `gh issue` and `gh pr` command names the repository with `--repo {upstreamRepo}`, and every `bot-sessions issue create` command with `--repo {upstreamRepo}`. Every `gh api` path starts with `repos/{upstreamRepo}`. Every `git push` names the remote `{pushRemote}`.
 
-The agent writes issues and pull requests. The maintainer pushes and merges.
+The agent writes issues and pull requests, and pushes with `bot-sessions submit N`. The maintainer merges.
 
 - The agent may run read-only commands, such as `gh issue view` and `gh api --method GET`, at any time. A `gh api` call with `-f` or `-F` and without a method is a POST.
 - The agent may run `gh issue edit`, `gh issue comment`, `gh issue close`, `gh pr create`, `gh pr edit` and `gh pr comment`, as [Drafts and writes](#drafts-and-writes) describes. In a session that `bot-sessions draft` opened, it may also run `bot-sessions issue create`. `bot-sessions approval` blocks `bot-sessions issue create` in every other session.
@@ -14,7 +14,8 @@ The agent writes issues and pull requests. The maintainer pushes and merges.
     - Show a comment's exact text first. Show a revised comment's diff too.
     - After writing, read it back with `gh issue view` or `gh pr view` and report what it shows.
 - The agent may set a blocker or a parent, move an issue to the top level, and reopen an issue, as [Drafts and writes](#drafts-and-writes) describes.
-- The maintainer runs `bot-sessions submit N` in a terminal. The command pushes issue N's branch to `{pushRemote}`, and opens or updates its pull request from the review session's draft. The maintainer merges the pull request with `bot-sessions merge N` in a terminal, after its branch review is done and closed. Hand over the exact command. Ask what it printed. Push only when the maintainer asks.
+- A build or review session runs `bot-sessions submit N`, and the approval prompt for the command is the approval. The command pushes issue N's branch to `{pushRemote}`, and opens or updates its pull request from `plans/N.pr.md` in the main worktree. When GitHub refuses the push, hand the maintainer the exact command. Push only with `bot-sessions submit N`, or when the maintainer asks.
+- The maintainer merges the pull request with `bot-sessions merge N` in a terminal, after both branch reviews are done and closed. Hand over the exact command. Ask what it printed.
 - A handed-over command works from any folder and branch.
     - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.claude\worktrees\x log --oneline {upstreamRemote}/{baseBranch}..feat/csv-export`.
     - A gh command names the repository with `--repo`, and the PR or issue number when the command acts on one, e.g. `gh pr checks 12 --repo {upstreamRepo} --watch`.

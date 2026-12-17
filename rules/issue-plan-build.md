@@ -59,14 +59,19 @@ An outside author is a person without write access to the upstream repository. A
 3. roborev reviews each commit. Handle each review when it finishes (`roborev show --job <id>`). Fix findings in a new commit. Then run `roborev comment` and `roborev close`.
     - After the first commit, start one background monitor. It polls `roborev list` every 15 seconds and prints a line for each finished review. Handle each one when it arrives. Run one monitor only. Restart it when it expires, until the last review is closed.
     - While a review is running or unhandled, keep the turn going. Wait with `roborev wait --job <id>` and handle the result. Send the maintainer one message, after the last review on the branch is closed. The rule covers every message, including a hand-over, a summary, a status line, and a request to push, tag or run a command. A question about an open finding or a denied prompt is exempt. Ask it with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool. In a build session that bot-sessions opened, a Stop hook enforces the rule.
-    - Before ending with `bot-sessions review N`, run `roborev list --open`. Resolve or close everything on the branch.
+    - Before `bot-sessions submit N`, run `roborev list --open`. Resolve or close everything on the branch.
     - A finding is only a suggestion. Fix real bugs, missing behavior tests and misleading user-facing output. Decline the rest with a one-line reason, especially fixes that:
         - test implementation details, such as internal flags or mocked helpers,
         - duplicate the formatter, the linter or an upstream library,
         - add cases for inputs that users never write,
         - harden one function for the third time.
     - If unsure, ask the maintainer. Don't add code.
-4. After the last review is closed, show and run the command that reviews the branch, as [Draft, plan, build, review](#draft-plan-build-review) describes. The command names the main worktree's full path, such as `bot-sessions -C C:\projects\app review 60`. [Who does what](#who-does-what) names who pushes the branch and opens the PR.
+4. After the last commit review is closed, submit the PR:
+    - Run the [Before opening a PR](#checklists) checklist.
+    - Write the PR's final title and body from [Pull requests](#pull-requests). Save them in `plans/N.pr.md` in the main worktree: the title on the first line, a blank line, then the body.
+    - Show the draft in chat with the items that [Who does what](#who-does-what) lists, with the base branch `{baseBranch}`.
+    - Show and run the command that pushes the branch and opens the PR, as [Draft, plan, build, review](#draft-plan-build-review) describes, such as `bot-sessions -C C:\projects\app submit 60`, with the main worktree's full path.
+    - Then show and run the command that reviews the branch, such as `bot-sessions -C C:\projects\app review 60`, with the main worktree's full path.
 5. Review with roborev and by hand. [Who does what](#who-does-what) names who merges the PR. The issue closes itself.
 
 The branch types are `feat`, `fix`, `docs`, `refactor`, `perf`, `style`, `test`, `ci` and `chore`. Labels match the types, except that `fix` uses the `bug` label.
