@@ -140,12 +140,14 @@ func (e *env) releaseStage(tag string, stdout io.Writer) error {
 	}
 	// A session that failed to start never worked in its worktree, which
 	// holds only the cut.
+	// The record goes last, so a failed removal leaves the failure for the
+	// next run.
 	if failure != "" {
-		if err := e.dropRecord(dir); err != nil {
-			return err
-		}
 		if out, err := e.git.Cmd(root, "worktree", "remove", "--force", dir).CombinedOutput(); err != nil {
 			return fmt.Errorf("git worktree remove %s: %v: %s", dir, err, strings.TrimSpace(string(out)))
+		}
+		if err := e.dropRecord(dir); err != nil {
+			return err
 		}
 	}
 	if err := e.endRelease(root, tag, stdout); err != nil {
