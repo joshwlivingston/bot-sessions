@@ -192,13 +192,16 @@ func sessionTokenSource(host string) string {
 }
 
 // sessionTokenCheck warns when the session's token can write to one of
-// repos. The recommended session token is read-only.
+// repos, and names each write access area, such as issues, that it has on
+// each repository. The recommended session token is read-only.
 func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 	const name = "session token"
 	// Each source keeps the repositories it can write to, or can't, in the
-	// order of repos.
+	// order of repos. Repositories with the same write access areas share a
+	// group, so the line names each area list once.
 	var sources []string
 	writable, readOnly := map[string][]string{}, map[string][]string{}
+	writableAreas := map[string]map[string][]string{}
 	var unread string
 	for _, r := range repos {
 		source := sessionTokenSource(r.host)
@@ -208,7 +211,18 @@ func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 		access := readAccess(e, true, r.host, r.nwo, writeAccesses)
 		switch {
 		case len(access.has) > 0:
-			writable[source] = append(writable[source], r.name())
+			var areas []string
+			for _, a := range access.has {
+				areas = append(areas, a.area)
+			}
+			group := "write access to " + joinList(areas, "and")
+			if writableAreas[source] == nil {
+				writableAreas[source] = map[string][]string{}
+			}
+			if _, ok := writableAreas[source][group]; !ok {
+				writable[source] = append(writable[source], group)
+			}
+			writableAreas[source][group] = append(writableAreas[source][group], r.name())
 		case access.unread != "":
 			if unread == "" {
 				unread = "can't read the access of " + source + ": " + access.unread
@@ -219,8 +233,12 @@ func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 	}
 	var parts []string
 	for _, source := range sources {
-		if len(writable[source]) > 0 {
-			parts = append(parts, source+" can write to "+joinList(writable[source], "and"))
+		var groups []string
+		for _, group := range writable[source] {
+			groups = append(groups, group+" on "+joinList(writableAreas[source][group], "and"))
+		}
+		if len(groups) > 0 {
+			parts = append(parts, source+" has "+strings.Join(groups, ", and "))
 		}
 	}
 	if len(parts) > 0 {
