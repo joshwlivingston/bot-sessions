@@ -40,8 +40,7 @@ type Issue struct {
 	ChangeTimes
 }
 
-// ReadyLabel marks an issue that a person with write access approved for
-// bot-sessions.
+// ReadyLabel marks an issue that is ready for bot-sessions.
 const ReadyLabel = "bot-sessions"
 
 // HasLabel reports whether the issue has the label name.
