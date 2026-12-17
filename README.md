@@ -10,7 +10,7 @@
 bot-sessions is a CLI for managing agentic development cycles.
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph top [" "]
         direction LR
         draft["Draft"]
