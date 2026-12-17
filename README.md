@@ -8,61 +8,78 @@
 </div>
 
 ```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 50, 'rankSpacing': 50, 'subGraphTitleMargin': {'top': 10, 'bottom': 15}}}}%%
+
 flowchart TD
-    subgraph top [" "]
+    
+
+    subgraph Definition ["1. Scope"]
         direction LR
         draft["Draft"]
         issue(["Issue"])
         plan["Plan"]
     end
 
-    subgraph bottom [" "]
-        direction RL
+    subgraph Execution ["2. Execution"]
+        direction LR
         build["Build"]
         pr(["PR"])
         review["Review"]
-        main(["main"])
     end
 
+    main(["main"])
+
     %% Happy path
-    draft e01@==>|issue create| issue
-    issue e02@==>|plan| plan
-    plan e03@==>|build| build
-    build e04@==>|submit| pr
-    pr e05@==>|review| review
-    review e06@==>|merge| main
-    main e07@==>|draft| draft
+    main e007@==>|draft| draft
+    draft e001@==>|issue| issue
+    issue e002@==>|plan| plan
+    plan e003@==>|build| build
+    build e004@==>|submit| pr
+    pr e005@==>|review| review
+    review e006@==>|merge| main
 
     %% Restarts
-    review e08@-.->|restart -m build| build
-    review e09@-.->|restart -m plan| plan
-    build e10@-.->|restart -m plan| plan
-    review e11@-.->|draft| draft
-    build e12@-.->|draft| draft
-    plan e13@-.->|draft| draft
+    review e101@-.-> build
+    review e102@-.-> plan
+    review e104@-.-> draft
+    build e103@-.-> plan
+    build e105@-.-> draft
+    plan e106@-.-> draft
 
-    %% Github light/dark mode-friendly styling
+    %% Self-loops
+    plan e107@-.-> plan
+    build e108@-.-> build
+    review e109@-.-> review
+
+    %% Styling
     classDef sessionNode fill:#1f6feb22,stroke:#1f6feb,stroke-width:2px
     classDef ghNode fill:#23863622,stroke:#238636,stroke-width:2px
     class draft,plan,build,review sessionNode
-    class issue,gh_plan,pr,main ghNode
-    style top fill:none,stroke:none
-    style bottom fill:none,stroke:none
+    class issue,pr,main ghNode
+    
+    style Definition fill:#8b949e11,stroke:#8b949e66,stroke-dasharray: 5 5
+    style Execution fill:#8b949e11,stroke:#8b949e66,stroke-dasharray: 5 5
+
+    %% Mute restart lines so they stay in the background
+    linkStyle 7,8,9,10,11,12,13,14,15 stroke-opacity:0.35,stroke-width:1.5px
 
     %% Animations
-    e01@{ animation: slow }
-    e02@{ animation: slow }
-    e03@{ animation: slow }
-    e04@{ animation: slow }
-    e05@{ animation: slow }
-    e06@{ animation: slow }
-    e07@{ animation: slow }
-    e08@{ animation: slow }
-    e09@{ animation: slow }
-    e10@{ animation: slow }
-    e11@{ animation: slow }
-    e12@{ animation: slow }
-    e13@{ animation: slow }
+    e001@{ animation: slow }
+    e002@{ animation: slow }
+    e003@{ animation: slow }
+    e004@{ animation: slow }
+    e005@{ animation: slow }
+    e006@{ animation: slow }
+    e007@{ animation: slow }
+    e101@{ animation: slow }
+    e102@{ animation: slow }
+    e103@{ animation: slow }
+    e104@{ animation: slow }
+    e105@{ animation: slow }
+    e106@{ animation: slow }
+    e107@{ animation: slow }
+    e108@{ animation: slow }
+    e109@{ animation: slow }
 ```
 
 ## Install
