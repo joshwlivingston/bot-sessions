@@ -369,27 +369,30 @@ func TestEndStopsTheSessionsOwnCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	orphan, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	// spawn exits after the orphan starts, so this time is later than the orphan's creation.
+	started := time.Now()
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	if err != nil {
 		t.Fatal(err)
 	}
+	orphan := sleeper{pid, started}
 	t.Cleanup(func() {
-		if p, err := os.FindProcess(orphan); err == nil {
+		if p, err := os.FindProcess(orphan.pid); err == nil {
 			p.Kill()
 		}
 	})
-	waitForProcessIn(t, e, wt, orphan)
+	waitForProcessIn(t, e, wt, orphan.pid)
 
 	code, stdout, stderr := runEndCode(t, e, "14")
-	ended := fmt.Sprintf("ended %s (process %d) in %s\n", filepath.Base(os.Args[0]), orphan, wt)
+	ended := fmt.Sprintf("ended %s (process %d) in %s\n", filepath.Base(os.Args[0]), orphan.pid, wt)
 	if code != 0 || !strings.Contains(stdout, ended) || !strings.Contains(stdout, "removed "+wt) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and removed %s", code, stdout, stderr, ended, wt)
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("worktree still exists: %v", err)
 	}
-	if runner.Alive(orphan, time.Time{}) {
-		t.Errorf("the session's command, process %d, still runs", orphan)
+	if orphan.running() {
+		t.Errorf("the session's command, process %d, still runs", orphan.pid)
 	}
 }
 
