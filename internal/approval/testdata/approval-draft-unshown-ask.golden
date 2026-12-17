@@ -7,5 +7,6 @@ Missing: body
 Action: bot-sessions issue create
 Repository: o/r
 Title: Fix the approval hook
+Labels: bot-sessions
 Body (from body.md):
 Body text.

@@ -644,7 +644,7 @@ func TestPromptDropsCarriageReturns(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "crlf.md"), "one\r\n\r\ntwo\r\n")
 	_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions issue create --repo o/r -t T -F crlf.md", dir))
-	if got, want := askReason(t, stdout), "Action: bot-sessions issue create\nRepository: o/r\nTitle: T\nBody (from crlf.md):\none\n\ntwo"; got != want {
+	if got, want := askReason(t, stdout), "Action: bot-sessions issue create\nRepository: o/r\nTitle: T\nLabels: bot-sessions\nBody (from crlf.md):\none\n\ntwo"; got != want {
 		t.Errorf("reason = %q, want %q", got, want)
 	}
 }
