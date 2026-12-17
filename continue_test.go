@@ -256,7 +256,8 @@ func TestNextStep(t *testing.T) {
 		{"working build session", stageFacts{open: true, records: []session.Session{build}}, step{note: "#12's build session is still in progress"}},
 		{"blocked", stageFacts{open: true, blockers: []string{"#5", "o/x#3"}}, step{note: "#12 is blocked by #5, o/x#3"}},
 		{"parent", stageFacts{open: true, subs: []int{8, 9}}, step{note: "#12 has open sub-issues: #8, #9"}},
-		{"ready to plan", stageFacts{open: true}, step{args: []string{"plan", "12"}}},
+		{"ready to plan", stageFacts{open: true, labeled: true}, step{args: []string{"plan", "12"}}},
+		{"unlabeled", stageFacts{open: true}, step{note: "#12 lacks the bot-sessions label"}},
 	}
 	for _, tt := range tests {
 		if got := e.nextStep(12, tt.f); !reflect.DeepEqual(got, tt.want) {
