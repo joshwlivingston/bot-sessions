@@ -11,8 +11,6 @@
 %%{init: {'flowchart': {'nodeSpacing': 50, 'rankSpacing': 50, 'subGraphTitleMargin': {'top': 10, 'bottom': 15}}}}%%
 
 flowchart TD
-    
-
     subgraph Definition ["1. Scope"]
         direction LR
         draft["Draft"]
@@ -30,13 +28,13 @@ flowchart TD
     main(["main"])
 
     %% Happy path
-    main e007@==>|draft| draft
     draft e001@==>|issue| issue
     issue e002@==>|plan| plan
     plan e003@==>|build| build
     build e004@==>|submit| pr
     pr e005@==>|review| review
     review e006@==>|merge| main
+    main e007@==>|draft| draft
 
     %% Restarts
     review e101@-.-> build
