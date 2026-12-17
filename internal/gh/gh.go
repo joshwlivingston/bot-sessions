@@ -179,9 +179,11 @@ func (g GH) Query(ctx context.Context, host, repo, query string, vars map[string
 
 // Probe sends one REST request to path on host with gh api, and returns
 // the answer's HTTP status and the message in its JSON body. A method other
-// than GET sends the body {}, which lacks every required field, so GitHub
-// checks the token's permission and then rejects the request without
-// changing anything. session sends the request with the credentials that
+// than GET sends the body {}. The caller picks a path whose request body
+// has a required field: GitHub checks the token's permission, and then
+// rejects the empty body without changing anything. An endpoint without a
+// required field, such as POST repos/{owner}/{repo}/forks, acts on {}.
+// session sends the request with the credentials that
 // bot-sessions inherited instead of TokenEnv. gh exits with an error on
 // every status from 400 up, so Probe returns an error only when gh printed
 // no status line.
