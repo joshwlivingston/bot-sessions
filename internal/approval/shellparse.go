@@ -431,7 +431,7 @@ func (p *shellParser) parseWord(stop rune) (string, error) {
 			return done()
 		}
 		parts++
-		if r != '\'' && !(p.ps && r == '@' && p.pos == start && p.peek(1) == '\'') {
+		if r != '\'' && (!p.ps || r != '@' || p.pos != start || p.peek(1) != '\'') {
 			single = false
 		}
 		switch {

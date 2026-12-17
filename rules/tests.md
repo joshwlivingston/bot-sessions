@@ -8,4 +8,4 @@
 
 ### Builds and tests
 
-Sessions skip builds and tests on the maintainer's machine, in every language. Tests run in the scheduled run on `{baseBranch}`. A failed scheduled run becomes an issue through a [draft session](#draft-plan-build-review).
+Sessions skip builds and tests on the maintainer's machine, in every language. Tests run in the CI run on each push to `{baseBranch}`. A failed CI run on `{baseBranch}` becomes an issue through a [draft session](#draft-plan-build-review).

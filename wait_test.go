@@ -239,7 +239,7 @@ func TestWaitFailsWhenRecordIsRemoved(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, session.Session{Issue: 75, Mode: "plan"})
 	later(t, 250*time.Millisecond, func() {
-		e.updateSessions(func([]session.Session) ([]session.Session, error) { return nil, nil })
+		_ = e.updateSessions(func([]session.Session) ([]session.Session, error) { return nil, nil })
 	})
 	checkWait(t, e, []string{"75", "--timeout", "10s"}, 1, "", "bot-sessions wait: #75 plan session ended before it became ready\n")
 }
@@ -275,7 +275,7 @@ func TestWaitNamesTheCurrentMode(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, session.Session{Issue: 75, Mode: "plan"})
 	later(t, 250*time.Millisecond, func() {
-		e.updateSessions(func(records []session.Session) ([]session.Session, error) {
+		_ = e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 			records[0].Mode = "build"
 			records[0].EndTurn(true)
 			return records, nil

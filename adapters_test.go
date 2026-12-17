@@ -48,8 +48,7 @@ func TestAdapters(t *testing.T) {
 		}
 		slash := filepath.ToSlash(path)
 		if d.IsDir() {
-			// citest picks CI runs, and bot-sessions never runs it.
-			if slash == "internal/cmd/citest" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
+			if d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
 				return filepath.SkipDir
 			}
 			return nil

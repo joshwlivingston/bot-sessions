@@ -116,7 +116,7 @@ func (r Roborev) Wait(ctx context.Context, dir string, ids []int) {
 	for _, id := range ids {
 		args = append(args, fmt.Sprint(id))
 	}
-	r.command(ctx, dir, args...).Run()
+	_ = r.command(ctx, dir, args...).Run()
 }
 
 // Enqueue queues prompt as a roborev task labeled label, from dir, and

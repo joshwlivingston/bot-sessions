@@ -100,7 +100,7 @@ func contentText(raw json.RawMessage) string {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	}
-	json.Unmarshal(raw, &parts)
+	_ = json.Unmarshal(raw, &parts)
 	var texts []string
 	for _, p := range parts {
 		if p.Type == "text" {
@@ -160,7 +160,7 @@ func ReadTurn(path string) (Turn, error) {
 			Input     struct{ Command string } `json:"input"`
 			Content   json.RawMessage          `json:"content"`
 		}
-		json.Unmarshal(line.Message.Content, &parts)
+		_ = json.Unmarshal(line.Message.Content, &parts)
 		switch {
 		case line.Type == "user" && !line.IsMeta && isPrompt(line.Message.Content):
 			turn = Turn{}

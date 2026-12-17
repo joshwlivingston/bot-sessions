@@ -18,7 +18,7 @@ func isWindows() bool { return true }
 
 // allowCtrlC undoes an ignore of Ctrl+C inherited from the process that
 // runs the tests.
-func allowCtrlC() { procSetConsoleCtrlHandler.Call(0, 0) }
+func allowCtrlC() { _, _, _ = procSetConsoleCtrlHandler.Call(0, 0) }
 
 const createNoWindow = 0x08000000
 
@@ -38,8 +38,8 @@ func startConsoleHelper(t *testing.T, mode string) (int, string, string) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go cmd.Wait()
-	t.Cleanup(func() { cmd.Process.Kill() })
+	go func() { _ = cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
 	line, err := bufio.NewReader(out).ReadString('\n')
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestKillTreeEndsChildrenAfterCleanExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { force(child, time.Time{}, "/T") })
+	t.Cleanup(func() { _ = force(child, time.Time{}, "/T") })
 	if err := killTree(pid, time.Time{}, interruptHelper, DefaultKillWait); err != nil {
 		t.Fatal(err)
 	}
