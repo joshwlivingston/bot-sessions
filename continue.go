@@ -46,7 +46,7 @@ const continueHelp = selectionHelp + " " + prClosesHelp + ` N may also be a draf
   2. A session of the issue has a hand-off command, and its tab still runs: continue prints that the session hands off to that command after its turn.
   3. The issue is closed and has recorded sessions: continue runs bot-sessions end N.
   4. The issue is closed: continue prints that the issue is done.
-  5. One open pull request closes the issue, and its branch review is done and closed: continue runs bot-sessions merge N.
+  5. One open pull request closes the issue, and its branch reviews are done and closed: continue runs bot-sessions merge N.
   6. A ready build session is recorded, or an open pull request closes the issue and the issue has no recorded session: continue runs bot-sessions review N.
   7. A plan session is recorded, and its plan is approved or saved: continue runs bot-sessions build N.
   8. A session is recorded: continue prints that the session is still in progress.
@@ -122,8 +122,8 @@ type stageFacts struct {
 	// openPRs are the open pull requests in this repository that close the
 	// issue.
 	openPRs []int
-	// reviewPassed is whether the only open pull request's head has a
-	// branch review that is done and closed.
+	// reviewPassed is whether both branch reviews of the only open pull
+	// request's head are done and closed.
 	reviewPassed bool
 	// records are the issue's recorded sessions of a known mode.
 	records []session.Session

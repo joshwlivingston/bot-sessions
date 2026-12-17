@@ -312,11 +312,13 @@ func branchGateReason(jobs []roborev.Job, skipped map[int]bool, head string, dir
 type branchReviewKind struct {
 	prefix string
 	name   string
+	// noun names the review mid-sentence.
+	noun string
 }
 
 var branchReviewKinds = []branchReviewKind{
-	{branchReviewPrefix, "Branch review"},
-	{prReviewPrefix, "Pull request review"},
+	{branchReviewPrefix, "Branch review", "diff review"},
+	{prReviewPrefix, "Pull request review", "title-and-body review"},
 }
 
 func branchGateLines(jobs []roborev.Job, skipped map[int]bool, head string, dirty bool, fix afterFix) []string {
