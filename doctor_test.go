@@ -120,6 +120,7 @@ func TestDoctorProblems(t *testing.T) {
 }
 
 func TestDoctorToken(t *testing.T) {
+	clearTokens(t)
 	for _, tc := range []struct {
 		name    string
 		remotes []string
@@ -134,6 +135,7 @@ func TestDoctorToken(t *testing.T) {
 				mustGit(t, dir, "remote", "add", tc.remotes[i], tc.remotes[i+1])
 			}
 			e := testEnv(t, dir)
+			e.probe = answerProbes(readOnlySession)
 			e.sshHostname = func(alias string) string {
 				if alias == "github-work" {
 					return "github.com"
@@ -320,5 +322,147 @@ func TestDoctorOneBinary(t *testing.T) {
 	code, stdout, _ := runDoctorCode(t, e)
 	if code != 0 || strings.Contains(stdout, "binaries on PATH") {
 		t.Errorf("exit code = %d, stdout = %q; want 0 and no warning about binaries", code, stdout)
+	}
+}
+
+// clearTokens unsets each variable that holds a GitHub token, so that the
+// developer's own tokens leave doctor's output as it is.
+func clearTokens(t *testing.T) {
+	t.Helper()
+	for _, v := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", gh.TokenEnv} {
+		t.Setenv(v, "")
+	}
+}
+
+// answerProbes answers each probe with the status that status returns.
+func answerProbes(status func(session bool, method, path string) int) func(*env, bool, string, string, string) (int, string, error) {
+	return func(_ *env, session bool, _, method, path string) (int, string, error) {
+		return status(session, method, path), "", nil
+	}
+}
+
+// readOnlySession answers as GitHub does to a read-only session token and
+// to a BOT_SESSIONS_GH_TOKEN with the recommended access.
+func readOnlySession(session bool, method, _ string) int {
+	switch {
+	case method == "GET":
+		return 200
+	case session:
+		return 403
+	}
+	return 422
+}
+
+// doctorWithRemotes runs doctor in a new repository whose origin and fork
+// remotes name o/r and me/r on github.com.
+func doctorWithRemotes(t *testing.T, probe func(session bool, method, path string) int) (int, string) {
+	t.Helper()
+	dir := newRepo(t)
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+	mustGit(t, dir, "remote", "add", "fork", "https://github.com/me/r.git")
+	e := testEnv(t, dir)
+	e.probe = answerProbes(probe)
+	if _, err := writeOptIn(dir); err != nil {
+		t.Fatal(err)
+	}
+	fakeStart(t, e, "linux")
+	e.toolVersion = fakeVersions
+	code, stdout, stderr := runDoctorCode(t, e)
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	return code, stdout
+}
+
+func TestDoctorSessionToken(t *testing.T) {
+	for _, tc := range []struct {
+		name, ghToken string
+		probe         func(session bool, method, path string) int
+		want          string
+	}{
+		{"read-only", "", readOnlySession, "\nok   session token: the gh login can't write to o/r or me/r\n"},
+		{"can write", "session", func(session bool, method, path string) int {
+			if session && method == "POST" && path == "repos/me/r/issues" {
+				return 422
+			}
+			return readOnlySession(session, method, path)
+		}, "\nwarn session token: GH_TOKEN can write to me/r\n     -> bot-sessions doctor -h\n"},
+		{"unreadable", "", func(session bool, method, path string) int {
+			if session {
+				return 401
+			}
+			return readOnlySession(session, method, path)
+		}, "\nwarn session token: can't read the access of the gh login: PUT repos/o/r/contents/.bot-sessions-doctor answered 401\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearTokens(t)
+			t.Setenv("GH_TOKEN", tc.ghToken)
+			code, stdout := doctorWithRemotes(t, tc.probe)
+			if code != 0 || !strings.Contains(stdout, tc.want) {
+				t.Errorf("exit code = %d, stdout = %q; want 0 and %q", code, stdout, tc.want)
+			}
+		})
+	}
+}
+
+func TestDoctorBotToken(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		probe func(session bool, method, path string) int
+		code  int
+		want  string
+	}{
+		{"full access", readOnlySession, 0, "\nok   bot token: BOT_SESSIONS_GH_TOKEN has read and write access to contents, issues and pull requests, and write access to workflows, on o/r and me/r\n"},
+		{"lacks workflows", func(session bool, method, path string) int {
+			if !session && path == "repos/o/r/contents/.github/workflows/bot-sessions-doctor.yml" {
+				return 403
+			}
+			return readOnlySession(session, method, path)
+		}, 1, "\nfail bot token: BOT_SESSIONS_GH_TOKEN lacks write access to workflows on o/r\n     -> bot-sessions doctor -h\n"},
+		{"lacks read and write", func(session bool, method, path string) int {
+			if !session && strings.HasPrefix(path, "repos/me/r/issues") {
+				return 404
+			}
+			return readOnlySession(session, method, path)
+		}, 1, "\nfail bot token: BOT_SESSIONS_GH_TOKEN lacks read and write access to issues on me/r\n"},
+		{"lacks a repository", func(session bool, method, path string) int {
+			if !session && strings.HasPrefix(path, "repos/me/r/") {
+				return 404
+			}
+			return readOnlySession(session, method, path)
+		}, 1, "\nfail bot token: BOT_SESSIONS_GH_TOKEN lacks read and write access to contents, issues and pull requests, and write access to workflows, on me/r\n"},
+		{"unreadable", func(session bool, method, path string) int {
+			if !session && method == "GET" {
+				return 500
+			}
+			return readOnlySession(session, method, path)
+		}, 0, "\nwarn bot token: can't read the access of BOT_SESSIONS_GH_TOKEN: GET repos/o/r/commits?per_page=1 answered 500\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearTokens(t)
+			t.Setenv(gh.TokenEnv, "bot")
+			code, stdout := doctorWithRemotes(t, tc.probe)
+			if code != tc.code || !strings.Contains(stdout, tc.want) {
+				t.Errorf("exit code = %d, stdout = %q; want %d and %q", code, stdout, tc.code, tc.want)
+			}
+		})
+	}
+}
+
+func TestSessionTokenSource(t *testing.T) {
+	clearTokens(t)
+	t.Setenv("GH_TOKEN", "session")
+	for host, want := range map[string]string{
+		"github.com":      "GH_TOKEN",
+		"acme.ghe.com":    "GH_TOKEN",
+		"ghe.example.com": "the gh login",
+	} {
+		if got := sessionTokenSource(host); got != want {
+			t.Errorf("sessionTokenSource(%q) = %q, want %q", host, got, want)
+		}
+	}
+	t.Setenv("GH_ENTERPRISE_TOKEN", "enterprise")
+	if got := sessionTokenSource("ghe.example.com"); got != "GH_ENTERPRISE_TOKEN" {
+		t.Errorf("sessionTokenSource(ghe.example.com) = %q, want GH_ENTERPRISE_TOKEN", got)
 	}
 }

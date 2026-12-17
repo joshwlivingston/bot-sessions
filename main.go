@@ -199,6 +199,10 @@ type env struct {
 	// runGh runs gh and returns its output, or an error that holds what gh
 	// printed to stderr.
 	runGh func(e *env, args ...string) ([]byte, error)
+	// probe sends one request to GitHub on host, as the session's
+	// credentials when session is set, and returns the answer's status and
+	// message.
+	probe func(e *env, session bool, host, method, path string) (int, string, error)
 	// sshHostname is the host that ssh connects to for alias.
 	sshHostname func(alias string) string
 	// userRulesDir is the user level's rules folder.
@@ -284,6 +288,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		launchWait:         launchWait,
 		waitInterval:       waitInterval,
 		runGh:              defaultRunGh,
+		probe:              defaultProbe,
 		sshHostname:        defaultSSHHostname,
 		userRulesDir:       defaultUserRulesDir,
 		machineRulesDir:    defaultMachineRulesDir,

@@ -9,13 +9,14 @@ import (
 	"os/exec"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
 // TestMain runs the test binary as gh when GH_TEST_HELPER is set. The fake
-// gh prints GH_TEST_STDOUT when it is set. Otherwise it prints its
+// gh prints GH_TEST_STDOUT when it is set, and exits with GH_TEST_EXIT. Otherwise it prints its
 // arguments and GH_REPO, prints a version for --version, prints its tokens
 // for "tokens", and fails when its first argument is "fail". A developer's
 // own TokenEnv is unset, so it can't change the tests.
@@ -24,7 +25,8 @@ func TestMain(m *testing.M) {
 	if os.Getenv("GH_TEST_HELPER") == "1" {
 		if out := os.Getenv("GH_TEST_STDOUT"); out != "" {
 			fmt.Print(out)
-			os.Exit(0)
+			code, _ := strconv.Atoi(os.Getenv("GH_TEST_EXIT"))
+			os.Exit(code)
 		}
 		args := os.Args[1:]
 		if len(args) > 0 && args[0] == "fail" {
@@ -427,5 +429,84 @@ func TestPullRequestNumbers(t *testing.T) {
 	}
 	if !strings.Contains(queries[0], "pullRequests(states: [OPEN, CLOSED, MERGED]") {
 		t.Errorf("query = %q, want pull requests in every state", queries[0])
+	}
+}
+
+// probeAnswer is gh api --include's output for an answer, as GitHub sent it
+// for a request with the body {}.
+func probeAnswer(status, permission, body string) string {
+	return "HTTP/2.0 " + status + "\n" +
+		"Content-Type: application/json; charset=utf-8\r\n" +
+		"X-Accepted-Github-Permissions: " + permission + "\r\n" +
+		"\r\n" + body
+}
+
+func TestProbe(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, method, stdout string
+		status               int
+		message              string
+	}{
+		{"has write", "POST", probeAnswer("422 Unprocessable Entity", "issues=write", `{"message":"Invalid request.\n\n\"title\" wasn't supplied.","documentation_url":"https://docs.github.com/rest/issues/issues#create-an-issue","status":"422"}`), 422, "Invalid request.\n\n\"title\" wasn't supplied."},
+		{"lacks write", "PUT", probeAnswer("403 Forbidden", "contents=write; workflows=write", `{"message":"Resource not accessible by personal access token","documentation_url":"https://docs.github.com/rest/repos/contents#create-or-update-file-contents","status":"403"}`), 403, "Resource not accessible by personal access token"},
+		{"has read", "GET", probeAnswer("200 OK", "contents=read", `[{"sha":"14648b8"}]`), 200, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var args []string
+			stub := stubGh("GH_TEST_STDOUT="+tc.stdout, "GH_TEST_EXIT=1")
+			g := GH{Command: func(ctx context.Context, dir string, a ...string) *exec.Cmd {
+				args = a
+				return stub.Command(ctx, dir, a...)
+			}}
+			status, message, err := g.Probe(context.Background(), "github.com", tc.method, "repos/o/r/x", true)
+			if err != nil || status != tc.status || message != tc.message {
+				t.Errorf("Probe = %d, %q, %v, want %d, %q", status, message, err, tc.status, tc.message)
+			}
+			want := []string{"api", "--include", "--method", tc.method, "--hostname", "github.com", "repos/o/r/x"}
+			if tc.method != "GET" {
+				want = append(want, "--input", "-")
+			}
+			if !slices.Equal(args, want) {
+				t.Errorf("gh args = %q, want %q", args, want)
+			}
+		})
+	}
+}
+
+func TestProbeWithoutStatusLine(t *testing.T) {
+	t.Parallel()
+	stub := stubGh()
+	g := GH{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		return stub.Command(ctx, dir, "fail")
+	}}
+	_, _, err := g.Probe(context.Background(), "github.com", "GET", "repos/o/r/commits", false)
+	if want := "gh api repos/o/r/commits: exit status 1: HTTP 404: Not Found"; err == nil || err.Error() != want {
+		t.Errorf("Probe error = %v, want %q", err, want)
+	}
+}
+
+func TestProbeTokens(t *testing.T) {
+	t.Setenv(TokenEnv, "bot")
+	for _, tc := range []struct {
+		session bool
+		want    bool
+	}{
+		{session: true, want: false},
+		{session: false, want: true},
+	} {
+		var cmd *exec.Cmd
+		stub := stubGh("GH_TEST_STDOUT=" + probeAnswer("200 OK", "issues=read", "[]"))
+		g := GH{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+			cmd = stub.Command(ctx, dir, args...)
+			return cmd
+		}}
+		if _, _, err := g.Probe(context.Background(), "github.com", "GET", "repos/o/r/issues", tc.session); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(cmd.Env, "GH_TOKEN=bot"); got != tc.want {
+			t.Errorf("session %v: environment holds GH_TOKEN=bot = %v, want %v", tc.session, got, tc.want)
+		}
 	}
 }
