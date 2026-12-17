@@ -167,10 +167,11 @@ func (e *env) doctorRepos() []githubRepo {
 }
 
 // sessionTokenSource names where gh finds the session's token for host, in
-// gh's own order.
+// gh's own order. gh reads GH_TOKEN for github.com and its GHE.com hosts,
+// and GH_ENTERPRISE_TOKEN for a GitHub Enterprise Server.
 func sessionTokenSource(host string) string {
 	vars := []string{"GH_TOKEN", "GITHUB_TOKEN"}
-	if host != "github.com" {
+	if host != "github.com" && host != "github.localhost" && !strings.HasSuffix(host, ".ghe.com") {
 		vars = []string{"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
 	}
 	for _, v := range vars {

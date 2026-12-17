@@ -442,3 +442,21 @@ func TestDoctorBotToken(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionTokenSource(t *testing.T) {
+	clearTokens(t)
+	t.Setenv("GH_TOKEN", "session")
+	for host, want := range map[string]string{
+		"github.com":      "GH_TOKEN",
+		"acme.ghe.com":    "GH_TOKEN",
+		"ghe.example.com": "the gh login",
+	} {
+		if got := sessionTokenSource(host); got != want {
+			t.Errorf("sessionTokenSource(%q) = %q, want %q", host, got, want)
+		}
+	}
+	t.Setenv("GH_ENTERPRISE_TOKEN", "enterprise")
+	if got := sessionTokenSource("ghe.example.com"); got != "GH_ENTERPRISE_TOKEN" {
+		t.Errorf("sessionTokenSource(ghe.example.com) = %q, want GH_ENTERPRISE_TOKEN", got)
+	}
+}
