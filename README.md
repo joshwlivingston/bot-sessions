@@ -78,6 +78,9 @@ irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.
 ```
 
 ## Get started
+
+`bot-sessions setup` opens a Claude Code session that checks the repository and proposes a draft session for each change.
+
 ```sh
 bot-sessions setup
 ```

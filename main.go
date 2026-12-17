@@ -388,6 +388,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newSessionCmd(e),
 		newSessionHookCmd(e),
 		newSessionsCmd(e),
+		newSetupCmd(e),
 		newStatusCmd(e),
 		newSubmitCmd(e),
 		newTestCmd(e),

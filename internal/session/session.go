@@ -192,6 +192,13 @@ func (s Session) Known() bool {
 	return s.Step() != nil
 }
 
+// InPlace reports whether the session runs in a folder that bot-sessions
+// didn't create: a session without a mode, or a setup session. The wrapper
+// drops its record when Claude Code exits, and the folder stays.
+func (s Session) InPlace() bool {
+	return s.Mode == "" || s.Mode == SetupMode
+}
+
 // HasIssue reports whether the session belongs to an issue. A session
 // without a mode lacks one, and so does a step without an issue, such as
 // draft. A record in a mode from an older release keeps its issue.

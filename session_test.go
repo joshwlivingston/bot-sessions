@@ -1005,6 +1005,72 @@ func TestSessionWithoutIssueRecordsAndDropsRecord(t *testing.T) {
 	}
 }
 
+// setupSession runs a setup session in the main worktree of a new
+// repository, with argv after the fake Claude Code, and returns the env and
+// the main worktree.
+func setupSession(t *testing.T, argv ...string) (*env, string) {
+	t.Helper()
+	e := testEnv(t, newStartRepo(t))
+	main := e.dir
+	// wrapSession moves the process to the main worktree.
+	before, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(before) }()
+	var stdout, stderr strings.Builder
+	opts := opening{Session: &session.Session{Mode: session.SetupMode}}
+	if err := e.wrapSession(opts, append([]string{os.Args[0]}, argv...), &stdout, &stderr); err != nil || stderr.String() != "" || stdout.String() != "" {
+		t.Fatalf("err = %v, stdout = %q, stderr:\n%s", err, stdout.String(), stderr.String())
+	}
+	return e, main
+}
+
+func TestSetupSessionRecordsAndDropsRecord(t *testing.T) {
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
+	copied := filepath.Join(t.TempDir(), "records.json")
+	e, main := setupSession(t, copied)
+	var during []session.Session
+	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
+		t.Fatal(err)
+	}
+	if len(during) != 1 || during[0].Issue != 0 || during[0].Mode != "setup" || during[0].WrapperPID != os.Getpid() || during[0].ClaudePID == 0 || !e.samePath(during[0].Worktree, main) {
+		t.Errorf("records while Claude Code ran = %+v, want one setup record without an issue, with both PIDs, in %s", during, main)
+	}
+	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
+		t.Errorf("records after = %+v, %v, want none", after, err)
+	}
+	if _, err := os.Stat(main); err != nil {
+		t.Errorf("main worktree: %v", err)
+	}
+}
+
+func TestSetupSessionDeniesFileToolsAndRunsApproval(t *testing.T) {
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-args")
+	t.Setenv(modeEnv, "draft")
+	file := filepath.Join(t.TempDir(), "args.json")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	setupSession(t, "the prompt")
+	var args []string
+	if err := json.Unmarshal([]byte(readFile(t, file)), &args); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, file+".mode"); got != "setup" {
+		t.Errorf("%s = %q, want setup", modeEnv, got)
+	}
+	want := []string{"--disallowedTools", "Edit", "Write", "NotebookEdit", "--settings"}
+	if len(args) != 7 || !slices.Equal(args[:5], want) || args[6] != "the prompt" {
+		t.Fatalf("args = %q, want %q, the settings JSON, then the prompt", args, want)
+	}
+	var s sessionHooks
+	if err := json.Unmarshal([]byte(args[5]), &s); err != nil {
+		t.Fatal(err)
+	}
+	if g := s.Hooks["PreToolUse"]; len(g) != 1 || !strings.HasSuffix(g[0].Hooks[0].Command, " approval") {
+		t.Errorf("PreToolUse hooks = %+v, want the approval hook", g)
+	}
+}
+
 func TestSessionWithoutIssueRefusesIssueRecord(t *testing.T) {
 	e, wt := startedSession(t)
 	setWrapper(t, e, wt, 0, time.Now().Add(-time.Hour))
@@ -1055,6 +1121,7 @@ func TestSessionRefusesMismatchedFlags(t *testing.T) {
 		"replace without mode":      {"--replace"},
 		"fresh without mode":        {"--replace", "--fresh", "HEAD"},
 		"prompt file without mode":  {"--prompt-file", "p.md"},
+		"setup":                     {"--mode", "setup"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr strings.Builder

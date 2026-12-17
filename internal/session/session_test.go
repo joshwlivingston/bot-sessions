@@ -126,6 +126,7 @@ func TestSteps(t *testing.T) {
 		{New("/r/app", 5, "plan"), true, "app/5 (plan)", "plan 5", "the plan session for #5", nil, []string{"continue", "5"}, false, true},
 		{New("/r/app", 5, "build"), true, "app/5 (build)", "build 5", "the build session for #5", []string{"p review-gate"}, []string{"continue", "5"}, false, false},
 		{New("/r/app", 5, "review"), true, "app/5 (review)", "review 5", "the review session for #5", []string{"p review-gate --branch"}, []string{"continue", "5"}, false, false},
+		{New("/r/app", 0, "setup"), false, "app (setup)", "", "a setup session", nil, nil, false, false},
 	} {
 		t.Run(tc.s.Mode, func(t *testing.T) {
 			st := tc.s.Step()
@@ -154,8 +155,14 @@ func TestSteps(t *testing.T) {
 	if l := New("/r/app", 3, "plan").Label(); l != "#3" {
 		t.Errorf("plan Label() = %q", l)
 	}
-	if s := (Session{Worktree: "/r/app"}); s.HasIssue() || s.Known() || s.Label() != "app" {
-		t.Errorf("a session without a mode: HasIssue() = %v, Known() = %v, Label() = %q; want false, false, app", s.HasIssue(), s.Known(), s.Label())
+	if s := (Session{Worktree: "/r/app"}); s.HasIssue() || s.Known() || s.Label() != "app" || !s.InPlace() {
+		t.Errorf("a session without a mode: HasIssue() = %v, Known() = %v, Label() = %q, InPlace() = %v; want false, false, app, true", s.HasIssue(), s.Known(), s.Label(), s.InPlace())
+	}
+	if s := New("/r/app", 0, "setup"); s.HasIssue() || !s.Known() || s.Label() != "app" || !s.InPlace() {
+		t.Errorf("a setup session: HasIssue() = %v, Known() = %v, Label() = %q, InPlace() = %v; want false, true, app, true", s.HasIssue(), s.Known(), s.Label(), s.InPlace())
+	}
+	if New("/r/app", 3, "draft").InPlace() || New("/r/app", 3, "plan").InPlace() {
+		t.Error("InPlace: want false for draft and plan")
 	}
 	for mode, want := range map[string]*Session{
 		"draft":  {Mode: "draft", Worktree: filepath.Join("/r", ".claude", "worktrees", "draft-3")},
@@ -215,6 +222,7 @@ func TestOver(t *testing.T) {
 		{"draft with an open filed issue", filed(7, 9), []int{7, 9}, "draft session; each filed issue has a session or is closed", false},
 		{"build of a closed issue", New("/r/app", 7, "build"), []int{7}, "the issue is closed", true},
 		{"plan of an open issue", New("/r/app", 9, "plan"), []int{9}, "the issue is closed", false},
+		{"setup", New("/r/app", 0, "setup"), nil, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reason, over := tc.s.Step().Over(ends)
@@ -315,6 +323,10 @@ func TestDone(t *testing.T) {
 	if ok, _ := draft.Step().Done(nil); !ok {
 		t.Error("draft before filing isn't done")
 	}
+
+	if ok, err := New("/r", 0, "setup").Step().Done(nil); ok || err != nil {
+		t.Errorf("setup Done = %v, %v, want false", ok, err)
+	}
 }
 
 func TestPrepare(t *testing.T) {
@@ -341,7 +353,7 @@ func TestDenyIssueCreate(t *testing.T) {
 		t.Errorf("DenyIssueCreate(draft) = %q, want none", got)
 	}
 	want := `Only a session that bot-sessions draft opens can file an issue. Run bot-sessions draft "<the finding>", or bot-sessions draft --file <path>, and keep working.`
-	for _, mode := range []string{"plan", "build", "review", "", "unknown"} {
+	for _, mode := range []string{"plan", "build", "review", "setup", "", "unknown"} {
 		if got := DenyIssueCreate(mode); got != want {
 			t.Errorf("DenyIssueCreate(%q) = %q, want %q", mode, got, want)
 		}
