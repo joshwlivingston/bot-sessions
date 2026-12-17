@@ -77,12 +77,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
-## Check your setup
-```sh
-bot-sessions doctor
-```
-
 ## Get started
 ```sh
-bot-sessions draft "Help me setup bot-sessions"
+bot-sessions setup
 ```
