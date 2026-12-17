@@ -1049,8 +1049,18 @@ func (e entry) note() string {
 	return note
 }
 
-// stateNote is the note without the queue's mark.
+// stateNote is the note without the queue's mark. An outside edit shows in
+// every state, because sessions check status for it.
 func (e entry) stateNote() string {
+	note := e.baseNote()
+	if e.outsideEditor == "" || e.heading {
+		return note
+	}
+	return note + ", edited by @" + e.outsideEditor + " after labeling"
+}
+
+// baseNote is the note without the queue's mark and the outside edit.
+func (e entry) baseNote() string {
 	failed := ""
 	if e.failed {
 		failed = ", session failed"
@@ -1078,8 +1088,6 @@ func (e entry) stateNote() string {
 		return strings.Join(append(slices.Clone(e.blockers), subs), ", ") + failed
 	case e.state == stateBlocked:
 		return strings.Join(e.blockers, ", ") + failed
-	case e.outsideEditor != "":
-		return e.state + ", edited by @" + e.outsideEditor + " after labeling" + failed
 	}
 	return e.state + failed
 }

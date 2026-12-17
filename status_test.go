@@ -524,7 +524,8 @@ func TestStatusReadyLabel(t *testing.T) {
 			issue(4, editedBy("stranger", "NONE", before, labeledAt)),
 			issue(5, editedBy("owner", "OWNER", after, labeledAt)),
 			issue(6, unlabeled, labeled("bug"), blockedBy(ref(2, "OPEN"))),
-		}, nil)
+			issue(7, editedBy("stranger", "NONE", after, labeledAt)),
+		}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(7, "OPEN")}}}})
 		return e
 	}
 	assertGolden(t, "status-ready-label", runStatusOK(t, newEnv()))
