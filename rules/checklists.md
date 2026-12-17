@@ -14,7 +14,7 @@ Before presenting an issue, incidental ones included:
 
 1. A search with `gh issue list --repo {upstreamRepo} --state all --search "<keywords>"` finds every open and closed issue that covers the work. The message that shows the draft names each match, or says that none was found.
 2. The open issues have been checked for a parent and for blockers, as [Choosing the next issue](#checklists) describes. The draft names each one found, or says that the issue lacks them.
-3. The body follows [Issues](#issues).
+3. The body has the headings `## Problem`, `## Desired outcome` and `## Acceptance criteria`, in that order, and follows [Issues](#issues).
 4. Every sentence follows [Writing style](#writing-style) and [What a person reads](#what-a-person-reads).
 
 Before starting:
