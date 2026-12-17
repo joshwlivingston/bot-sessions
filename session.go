@@ -63,6 +63,9 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 	switch {
 	case opts.Mode == "":
 		valid = opts.Issue == 0 && opts.promptFile == "" && !opts.replace && opts.fresh == ""
+	// Only bot-sessions setup opens a setup session.
+	case opts.Mode == session.SetupMode:
+		valid = false
 	case known && !st.HasIssue():
 		valid = opts.Issue == 0 && opts.promptFile != "" && !opts.replace
 	}
@@ -100,9 +103,10 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	defer func() {
 		switch {
 		case err == nil || started:
-		// A session without a mode leaves another session's record alone,
-		// and removes its own record, which no command but prune would.
-		case opts.Mode == "":
+		// A session without a mode, or a setup session, leaves another
+		// session's record alone, and removes its own record, which no
+		// command but prune would.
+		case opts.InPlace():
 			_ = e.dropOwnRecord(worktree, os.Getpid())
 		default:
 			_ = e.failRecord(worktree, os.Getpid(), err.Error())
@@ -187,9 +191,9 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	close(exited)
 	// A late Ctrl+C from endClaude would reach the next command.
 	<-watched
-	// A session without a mode runs in a folder that bot-sessions didn't
-	// create, and has no next step.
-	if opts.Mode == "" {
+	// A session without a mode, or a setup session, runs in a folder that
+	// bot-sessions didn't create, and has no next step.
+	if opts.InPlace() {
 		return e.dropRecord(worktree)
 	}
 	next, err := e.takeNext(worktree)
@@ -454,7 +458,8 @@ func (e *env) sessionCommand(argv []string) *exec.Cmd {
 // withSessionSettings adds the session's hooks to argv: the approval hook, one
 // SessionStart hook per rules call, in a build session the review-gate Stop
 // hook, which a review session runs with --branch, and the session-hook
-// Stop and UserPromptSubmit hooks. When the
+// Stop and UserPromptSubmit hooks. A setup session can't use Claude Code's
+// file-writing tools, because it only reports. When the
 // repository's settings already run the approval hook or a rules call, the session
 // leaves out its own, so each runs once. The wrapper adds the settings,
 // instead of claudeArgs, so the JSON skips the quoting that wt and tmux do.
@@ -475,8 +480,18 @@ func withSessionSettings(argv []string, self string, st session.Step, repoApprov
 	}
 	h.Stop = append(h.Stop, program+" session-hook")
 	h.Prompt = []string{program + " session-hook"}
-	return claude.WithSettings(argv, h)
+	argv = claude.WithSettings(argv, h)
+	if _, ok := st.(session.Setup); ok {
+		// --disallowedTools takes every word up to the next flag, so it goes
+		// before --settings instead of before the prompt.
+		argv = slices.Insert(argv, 1, setupDeniedTools...)
+	}
+	return argv
 }
+
+// setupDeniedTools is the Claude Code flag that keeps a setup session from
+// changing files.
+var setupDeniedTools = []string{"--disallowedTools", "Edit", "Write", "NotebookEdit"}
 
 // hookProgram is the bash prefix that runs bot-sessions in each of a
 // session's hooks. An install or rebuild can move self while the session
@@ -501,9 +516,9 @@ func liveProgram(self string) string {
 // claim puts rec in place of the worktree's record before Claude Code
 // starts. It refuses when another wrapper that still runs holds the record,
 // because the sessions file keeps one record per worktree, and a second
-// session would run unrecorded. A session without a mode also refuses the
-// record of an issue's session that has ended, which end and prune still
-// need.
+// session would run unrecorded. A session without a mode, and a setup
+// session, also refuse the record of an issue's session that has ended,
+// which end and prune still need.
 func (e *env) claim(rec session.Session) error {
 	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i, r := range records {
@@ -516,7 +531,7 @@ func (e *env) claim(rec session.Session) error {
 				}
 				return nil, fmt.Errorf("%s already has a %s session in %s (process %d)", r.Label(), r.Mode, r.Worktree, r.WrapperPID)
 			}
-			if rec.Mode == "" && r.Mode != "" {
+			if rec.InPlace() && !r.InPlace() {
 				return nil, fmt.Errorf("%s holds the record of the %s session for %s", r.Worktree, r.Mode, r.Label())
 			}
 			records[i] = rec
@@ -526,12 +541,12 @@ func (e *env) claim(rec session.Session) error {
 	})
 }
 
-// dropOwnRecord removes the record of the session without a mode in
-// worktree that the wrapper pid holds, and leaves every other record.
+// dropOwnRecord removes the record of the session without a mode, or the
+// setup session, in worktree that the wrapper pid holds, and leaves every other record.
 func (e *env) dropOwnRecord(worktree string, pid int) error {
 	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		return slices.DeleteFunc(records, func(r session.Session) bool {
-			return e.samePath(r.Worktree, worktree) && r.Mode == "" && r.WrapperPID == pid
+			return e.samePath(r.Worktree, worktree) && r.InPlace() && r.WrapperPID == pid
 		}), nil
 	})
 }
