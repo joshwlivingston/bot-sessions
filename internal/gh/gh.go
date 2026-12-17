@@ -5,6 +5,7 @@ package gh
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/version"
@@ -76,26 +78,41 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Err }
 
-// run runs gh in dir with TokenVars and then env added to the environment.
-// A nil stdout or
-// stderr is captured: run returns stdout, and puts stderr in the *Error.
-// It returns stdout with the error too, because a GraphQL query whose
-// number names nothing fails yet prints the other results.
-func (g GH) run(ctx context.Context, dir string, env []string, stdout, stderr io.Writer, args ...string) ([]byte, error) {
-	cmd := g.command(ctx, dir, args...)
-	env = append(TokenVars(), env...)
+// call describes one gh run. A nil stdout or stderr is captured. stdin is
+// nil when gh reads nothing. session leaves out TokenVars, so gh runs with
+// the credentials that bot-sessions inherited, as a session's own gh does.
+type call struct {
+	dir            string
+	env            []string
+	stdin          io.Reader
+	stdout, stderr io.Writer
+	session        bool
+}
+
+// run runs gh as c describes, with TokenVars, unless c.session is set, and
+// then c.env added to the environment. run returns the captured stdout, and
+// puts the captured stderr in the *Error. It returns stdout with the error
+// too, because a GraphQL query whose number names nothing fails yet prints
+// the other results.
+func (g GH) run(ctx context.Context, c call, args ...string) ([]byte, error) {
+	cmd := g.command(ctx, c.dir, args...)
+	env := c.env
+	if !c.session {
+		env = append(TokenVars(), env...)
+	}
 	if len(env) > 0 {
 		// cmd.Environ keeps the environment that g.Command set.
 		cmd.Env = append(cmd.Environ(), env...)
 	}
 	var outBuf, errBuf bytes.Buffer
+	stdout, stderr := c.stdout, c.stderr
 	if stdout == nil {
 		stdout = &outBuf
 	}
 	if stderr == nil {
 		stderr = &errBuf
 	}
-	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.stdin, stdout, stderr
 	err := cmd.Run()
 	if errors.Is(err, exec.ErrNotFound) {
 		return nil, ErrNotInstalled
@@ -109,7 +126,7 @@ func (g GH) run(ctx context.Context, dir string, env []string, stdout, stderr io
 // Output runs gh in dir with env added to the environment, and returns its
 // output. A failure other than a missing gh is an *Error.
 func (g GH) Output(dir string, env []string, args ...string) ([]byte, error) {
-	return g.run(context.Background(), dir, env, nil, nil, args...)
+	return g.run(context.Background(), call{dir: dir, env: env}, args...)
 }
 
 // Version runs gh --version and reads its output.
@@ -121,7 +138,7 @@ func (g GH) Version() (version.Info, error) {
 // Stream runs gh in dir with env added to the environment, and sends its
 // output to stdout and stderr.
 func (g GH) Stream(dir string, env []string, stdout, stderr io.Writer, args ...string) error {
-	_, err := g.run(context.Background(), dir, env, stdout, stderr, args...)
+	_, err := g.run(context.Background(), call{dir: dir, env: env, stdout: stdout, stderr: stderr}, args...)
 	return err
 }
 
@@ -156,8 +173,57 @@ func (g GH) Query(ctx context.Context, host, repo, query string, vars map[string
 	for _, k := range slices.Sorted(maps.Keys(vars)) {
 		args = append(args, "-f", k+"="+vars[k])
 	}
-	out, err := g.run(ctx, "", env, nil, nil, args...)
+	out, err := g.run(ctx, call{env: env}, args...)
 	return out, wrap([]string{"api", "graphql"}, err)
+}
+
+// Probe sends one REST request to path on host with gh api, and returns
+// the answer's HTTP status and the message in its JSON body. A method other
+// than GET sends the body {}, which lacks every required field, so GitHub
+// checks the token's permission and then rejects the request without
+// changing anything. session sends the request with the credentials that
+// bot-sessions inherited instead of TokenEnv. gh exits with an error on
+// every status from 400 up, so Probe returns an error only when gh printed
+// no status line.
+func (g GH) Probe(ctx context.Context, host, method, path string, session bool) (status int, message string, err error) {
+	args := []string{"api", "--include", "--method", method, "--hostname", host, path}
+	c := call{session: session}
+	if method != "GET" {
+		args = append(args, "--input", "-")
+		c.stdin = strings.NewReader("{}")
+	}
+	out, err := g.run(ctx, c, args...)
+	status, message, ok := parseAnswer(out)
+	if !ok {
+		if err == nil {
+			return 0, "", fmt.Errorf("gh api %s: the answer lacks an HTTP status line", path)
+		}
+		return 0, "", wrap([]string{"api", path}, err)
+	}
+	return status, message, nil
+}
+
+// parseAnswer reads the status from the first line of gh api --include's
+// output, such as HTTP/2.0 422 Unprocessable Entity, and the message from
+// the JSON body after the headers.
+func parseAnswer(out []byte) (status int, message string, ok bool) {
+	text := strings.ReplaceAll(string(out), "\r\n", "\n")
+	first, rest, _ := strings.Cut(text, "\n")
+	fields := strings.Fields(first)
+	if len(fields) < 2 || !strings.HasPrefix(fields[0], "HTTP/") {
+		return 0, "", false
+	}
+	status, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return 0, "", false
+	}
+	_, body, _ := strings.Cut(rest, "\n\n")
+	var answer struct {
+		Message string `json:"message"`
+	}
+	// A successful read answers with a list, which lacks a message.
+	_ = json.Unmarshal([]byte(body), &answer)
+	return status, answer.Message, true
 }
 
 // wrap names the gh command in err, as gh <a> <b>, and quotes gh's stderr.
