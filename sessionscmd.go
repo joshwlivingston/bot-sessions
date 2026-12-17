@@ -76,12 +76,16 @@ func (e *env) writeSessionsTable(w io.Writer, root string, records []session.Ses
 		case state == "":
 			state = "unknown"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Label(), r.Mode, state, e.processState(r), displayPath(root, r.Worktree))
+		mode := r.Mode
+		if mode == "" {
+			mode = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Label(), mode, state, e.processState(r), displayPath(root, r.Worktree))
 	}
 	tw.Flush()
 	for _, r := range records {
 		if r.Error != "" && !r.Closing() {
-			fmt.Fprintf(w, "%s %s: %s\n", r.Label(), r.Mode, r.Error)
+			fmt.Fprintf(w, "%s: %s\n", strings.TrimSpace(r.Label()+" "+r.Mode), r.Error)
 		}
 	}
 }

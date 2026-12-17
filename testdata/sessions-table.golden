@@ -1,4 +1,5 @@
 ISSUE    MODE   ISSUE STATE  PROCESS   WORKTREE
+plain    -      -            running   .claude/worktrees/plain
 draft-1  draft  -            running   .claude/worktrees/draft-1
 #12      build  closed       ended     .claude/worktrees/issue-12
 #14      plan   open         running   .claude/worktrees/issue-14
