@@ -26,13 +26,13 @@ var (
 // one waits for pid to still run, because once Claude Code exits its session
 // wrapper runs git, which Ctrl+C would end.
 func InterruptConsole(pid int) error {
-	procFreeConsole.Call()
+	_, _, _ = procFreeConsole.Call()
 	if r, _, err := procAttachConsole.Call(uintptr(pid)); r == 0 {
 		return fmt.Errorf("attaching to the console of process %d: %w", pid, err)
 	}
 	// Go's own console handler would end this process on the event.
 	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
-	procSetConsoleCtrlHandler.Call(0, 1)
+	_, _, _ = procSetConsoleCtrlHandler.Call(0, 1)
 	for i := 0; i < 2; i++ {
 		if i > 0 {
 			time.Sleep(500 * time.Millisecond)

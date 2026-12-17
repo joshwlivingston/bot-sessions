@@ -255,7 +255,7 @@ func TestDone(t *testing.T) {
 	if ok, _ := plan.Step().Done(&fakeChecks{}); ok {
 		t.Error("plan without a changed draft is done")
 	}
-	if plan.Step().Done(f); !f.since.Equal(prompted) {
+	if _, _ = plan.Step().Done(f); !f.since.Equal(prompted) {
 		t.Errorf("plan Done checked since %v, want %v", f.since, prompted)
 	}
 

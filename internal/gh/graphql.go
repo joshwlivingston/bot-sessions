@@ -113,15 +113,15 @@ func (is Issue) OutsideEditor() string {
 type ChangeTimes struct {
 	LastEditedAt *time.Time `json:"lastEditedAt"`
 	Comments     struct {
-		Nodes []Comment `json:"nodes"`
+		Nodes []ChangeComment `json:"nodes"`
 	} `json:"comments"`
 	Timeline struct {
 		UpdatedAt *time.Time `json:"updatedAt"`
 	} `json:"timelineItems"`
 }
 
-// Comment is one of an issue's comments.
-type Comment struct {
+// ChangeComment is one of an issue's comments, with the fields that date a change.
+type ChangeComment struct {
 	AuthorAssociation string     `json:"authorAssociation"`
 	CreatedAt         time.Time  `json:"createdAt"`
 	LastEditedAt      *time.Time `json:"lastEditedAt"`

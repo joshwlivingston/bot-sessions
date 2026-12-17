@@ -70,7 +70,7 @@ func TestDoctorOptIn(t *testing.T) {
 			dir := newRepo(t)
 			e := testEnv(t, dir)
 			if tt.settings != "" {
-				os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
+				_ = os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
 				writeFile(t, filepath.Join(dir, ".claude", "settings.json"), tt.settings)
 			}
 			fakeStart(t, e, "linux")

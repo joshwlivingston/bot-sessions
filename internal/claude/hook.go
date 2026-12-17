@@ -61,7 +61,7 @@ func ReadToolUse(r io.Reader) (ToolUse, error) {
 // WriteDecision writes a tool hook's decision, ask or deny, with the reason
 // that the permission prompt shows.
 func WriteDecision(w io.Writer, decision, reason string) {
-	json.NewEncoder(w).Encode(map[string]any{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"hookSpecificOutput": map[string]string{
 			"hookEventName":            "PreToolUse",
 			"permissionDecision":       decision,
@@ -119,5 +119,5 @@ func ReadTurnEvent(r io.Reader) (TurnEvent, error) {
 // BlockStop writes the Stop hook's output that keeps the turn going, with
 // the reason Claude Code reads.
 func BlockStop(w io.Writer, reason string) {
-	json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": reason})
+	_ = json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": reason})
 }

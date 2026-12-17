@@ -31,5 +31,5 @@ func Raw(f *os.File) (restore func(), err error) {
 	if r, _, err := procSetConsoleMode.Call(f.Fd(), uintptr(raw)); r == 0 {
 		return nil, err
 	}
-	return func() { procSetConsoleMode.Call(f.Fd(), uintptr(old)) }, nil
+	return func() { _, _, _ = procSetConsoleMode.Call(f.Fd(), uintptr(old)) }, nil
 }
