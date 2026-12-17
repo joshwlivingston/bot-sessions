@@ -447,8 +447,8 @@ func runIn(t *testing.T, dir string) (int, func()) {
 		t.Fatal(err)
 	}
 	release := func() {
-		holder.Process.Kill()
-		holder.Wait()
+		_ = holder.Process.Kill()
+		_ = holder.Wait()
 	}
 	t.Cleanup(release)
 	return holder.Process.Pid, release

@@ -167,7 +167,7 @@ func prNumbers(subjects []string) []int {
 			continue
 		}
 		var n int
-		fmt.Sscan(m[1], &n)
+		_, _ = fmt.Sscan(m[1], &n)
 		numbers = append(numbers, n)
 	}
 	return numbers

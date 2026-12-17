@@ -409,7 +409,7 @@ func startShell(t *testing.T, dir string, args ...string) int {
 	t.Cleanup(func() {
 		in.Close()
 		runner.Force(pid, started)
-		shell.Wait()
+		_ = shell.Wait()
 	})
 	return pid
 }

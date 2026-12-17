@@ -42,7 +42,7 @@ func releaseServer(t *testing.T, goodChecksum bool) *httptest.Server {
 		}
 		mux.HandleFunc("/releases/tag/"+version, func(w http.ResponseWriter, r *http.Request) {})
 		mux.HandleFunc("/releases/download/"+version+"/"+name, func(w http.ResponseWriter, r *http.Request) {
-			w.Write(data)
+			_, _ = w.Write(data)
 		})
 		mux.HandleFunc("/releases/download/"+version+"/checksums.txt", func(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "%x  bot-sessions_9.9.9_other_amd64.tar.gz\n%x  %s\n", sha256.Sum256(nil), sum, name)

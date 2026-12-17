@@ -208,7 +208,7 @@ func startHelper(t *testing.T, mode string) (int, *bufio.Reader) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go cmd.Wait()
+	go func() { _ = cmd.Wait() }()
 	t.Cleanup(func() { cmd.Process.Kill() })
 	return cmd.Process.Pid, bufio.NewReader(out)
 }

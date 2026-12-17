@@ -70,7 +70,7 @@ func TestOptInKeepsOtherSettingsAndReplacesOldHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want map[string]any
-	json.Unmarshal(claude.ProjectSettings(optInHooks()), &want)
+	_ = json.Unmarshal(claude.ProjectSettings(optInHooks()), &want)
 	want["permissions"] = map[string]any{"allow": []any{"Bash(go test *)"}}
 	hooks := want["hooks"].(map[string]any)
 	lint := map[string]any{"matcher": "Bash", "hooks": []any{map[string]any{"type": "command", "command": "lint-hook"}}}
@@ -108,7 +108,7 @@ func TestOptInKeepsCurrentHooksBeforeOtherGroups(t *testing.T) {
 	runOptInCode(t, e)
 	path := filepath.Join(dir, ".claude", "settings.json")
 	var settings map[string]any
-	json.Unmarshal([]byte(readFile(t, path)), &settings)
+	_ = json.Unmarshal([]byte(readFile(t, path)), &settings)
 	hooks := settings["hooks"].(map[string]any)
 	own := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "echo hi"}}}
 	hooks["SessionStart"] = append(hooks["SessionStart"].([]any), own)
@@ -127,7 +127,7 @@ func TestOptInRefusesBrokenSettings(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
-	os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
 	path := filepath.Join(dir, ".claude", "settings.json")
 	writeFile(t, path, `{"hooks": [`)
 	code, _, stderr := runOptInCode(t, e)
