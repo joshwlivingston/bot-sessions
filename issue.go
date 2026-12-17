@@ -27,7 +27,7 @@ func newIssueCmd(e *env) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			for _, a := range args {
 				if a != "-h" && a != "--help" {
-					return errors.New("name a subcommand before its flags, as in bot-sessions issue create --title ...")
+					return errors.New("name a subcommand before its flags, as in bot-sessions issue create --title <title>")
 				}
 			}
 			return cmd.Help()
