@@ -232,20 +232,19 @@ func TestDecisions(t *testing.T) {
 		{"bash -s with operands", "PreToolUse", "Bash", "bash -s -- x <<'EOF'\nbot-sessions merge 3\nEOF", "ask"},
 		{"bash -o value", "PreToolUse", "Bash", "bash -euo pipefail <<'EOF'\nbot-sessions merge 3\nEOF", "ask"},
 		{"bash reads a written file", "PreToolUse", "Bash", "cat > x.sh <<'EOF'\nbot-sessions merge 3\nEOF\nbash < x.sh", "ask"},
-		{"bot-sessions issue create", "PreToolUse", "Bash", "bot-sessions issue create --title T --body-file b.md --blocked-by 84", "ask"},
-		{"bot-sessions issue create in PowerShell", "PreToolUse", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue create --title T --body-file b.md", "ask"},
-		{"bot-sessions issue create help", "PreToolUse", "Bash", "bot-sessions issue create --help", "none"},
-		{"bot-sessions issue create help false", "PreToolUse", "Bash", "bot-sessions issue create --title T --body-file b.md --help=false", "ask"},
-		{"bot-sessions issue create short help false", "PreToolUse", "Bash", "bot-sessions issue create --title T --body-file b.md -h=false", "ask"},
-		{"bot-sessions issue create help after a variable", "PreToolUse", "Bash", "bot-sessions issue create --title $X --help", "ask"},
-		{"bot-sessions issue create help in a PowerShell splat", "PreToolUse", "PowerShell", "bot-sessions issue create @a --help", "ask"},
-		{"bot-sessions expanded subcommand", "PreToolUse", "Bash", "bot-sessions $C --title T --body-file b.md", "ask"},
-		{"bot-sessions issue expanded subcommand", "PreToolUse", "Bash", "bot-sessions issue $X --title T --body-file b.md", "ask"},
-		{"bot-sessions expanded issue word", "PreToolUse", "Bash", "bot-sessions $X create --title T --body-file b.md", "ask"},
-		{"bot-sessions issue subcommand in a PowerShell splat", "PreToolUse", "PowerShell", "bot-sessions issue @a --title T --body-file b.md", "ask"},
-		{"bot-sessions issue without create", "PreToolUse", "Bash", "bot-sessions issue --title T --body-file b.md", "none"},
+		{"bot-sessions issue", "PreToolUse", "Bash", "bot-sessions issue --title T --body-file b.md --blocked-by 84", "ask"},
+		{"bot-sessions issue in PowerShell", "PreToolUse", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue --title T --body-file b.md", "ask"},
+		{"bot-sessions issue help", "PreToolUse", "Bash", "bot-sessions issue --help", "none"},
+		{"bot-sessions issue help false", "PreToolUse", "Bash", "bot-sessions issue --title T --body-file b.md --help=false", "ask"},
+		{"bot-sessions issue short help false", "PreToolUse", "Bash", "bot-sessions issue --title T --body-file b.md -h=false", "ask"},
+		{"bot-sessions issue help after a variable", "PreToolUse", "Bash", "bot-sessions issue --title $X --help", "ask"},
+		{"bot-sessions issue help in a PowerShell splat", "PreToolUse", "PowerShell", "bot-sessions issue @a --help", "ask"},
+		{"bot-sessions expanded command word", "PreToolUse", "Bash", "bot-sessions $C --title T --body-file b.md", "ask"},
+		{"bot-sessions issue expanded argument", "PreToolUse", "Bash", "bot-sessions issue $X --title T --body-file b.md", "ask"},
+		{"bot-sessions issue arguments in a PowerShell splat", "PreToolUse", "PowerShell", "bot-sessions issue @a --title T --body-file b.md", "ask"},
+		{"removed bot-sessions issue create", "PreToolUse", "Bash", "bot-sessions issue create --title T --body-file b.md", "ask"},
 		{"bot-sessions status", "PreToolUse", "Bash", "bot-sessions status", "none"},
-		{"unparsable bot-sessions issue create", "PreToolUse", "Bash", `bot-sessions issue create --title "T`, "ask"},
+		{"unparsable bot-sessions issue", "PreToolUse", "Bash", `bot-sessions issue --title "T`, "ask"},
 		{"skill read", "PreSkillShellCommand", "Bash", "bot-sessions status", "none"},
 		{"skill write", "PreSkillShellCommand", "Bash", "bot-sessions merge 3", "block"},
 	} {
@@ -369,7 +368,7 @@ func TestQuotePrompts(t *testing.T) {
 	t.Setenv("GH_REPO", "")
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "body.md"), "Line one.\n\n- item\n")
-	issueQuote := `bot-sessions issue create --repo o/r --title 'a "b" c' --body-file body.md`
+	issueQuote := `bot-sessions issue --repo o/r --title 'a "b" c' --body-file body.md`
 	for _, tc := range []struct {
 		name, tool, command string
 		pwsh                bool
@@ -392,15 +391,16 @@ func TestDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 	dir := t.TempDir()
 	for _, mode := range []string{"", "plan", "build"} {
 		for _, tc := range []struct{ name, tool, command string }{
-			{"bot-sessions issue create", "Bash", "bot-sessions issue create --title T --body-file b.md"},
-			{"bot-sessions -C", "Bash", "bot-sessions -C /x -C y issue create --title T --body-file b.md"},
-			{"unparsable bot-sessions -C", "Bash", `bot-sessions -C x issue create --title "T`},
-			{"unparsable bot-sessions -C with a space", "Bash", `bot-sessions -C "C:/My Projects/app" -C 'b c' issue create --title "T`},
-			{"PowerShell", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue create --title T --body-file b.md"},
-			{"bash -c", "Bash", `bash -c "bot-sessions issue create -t T -F b.md"`},
-			{"after gh issue create", "Bash", "gh issue create -t T -b B && bot-sessions issue create -t T -F b.md"},
-			{"substitution", "Bash", "x=$(bot-sessions issue create -t T -F b.md)"},
-			{"unquoted heredoc", "Bash", "cat <<EOF\n$(bot-sessions issue create -t T -F b.md)\nEOF"},
+			{"bot-sessions issue", "Bash", "bot-sessions issue --title T --body-file b.md"},
+			{"bot-sessions -C", "Bash", "bot-sessions -C /x -C y issue --title T --body-file b.md"},
+			{"removed bot-sessions issue draft", "Bash", `bot-sessions issue draft "x"`},
+			{"unparsable bot-sessions -C", "Bash", `bot-sessions -C x issue --title "T`},
+			{"unparsable bot-sessions -C with a space", "Bash", `bot-sessions -C "C:/My Projects/app" -C 'b c' issue --title "T`},
+			{"PowerShell", "PowerShell", "& 'C:/bin/bot-sessions.exe' issue --title T --body-file b.md"},
+			{"bash -c", "Bash", `bash -c "bot-sessions issue -t T -F b.md"`},
+			{"after gh issue create", "Bash", "gh issue create -t T -b B && bot-sessions issue -t T -F b.md"},
+			{"substitution", "Bash", "x=$(bot-sessions issue -t T -F b.md)"},
+			{"unquoted heredoc", "Bash", "cat <<EOF\n$(bot-sessions issue -t T -F b.md)\nEOF"},
 		} {
 			t.Run(mode+" "+tc.name, func(t *testing.T) {
 				t.Setenv(session.ModeEnv, mode)
@@ -414,7 +414,7 @@ func TestDeniesIssueCreationOutsideDraftSessions(t *testing.T) {
 	}
 	t.Run("skill", func(t *testing.T) {
 		t.Setenv(session.ModeEnv, "")
-		code, stdout, stderr := runInput(t, hookInput(t, "PreSkillShellCommand", "Bash", "bot-sessions issue create -t T -F b.md", dir))
+		code, stdout, stderr := runInput(t, hookInput(t, "PreSkillShellCommand", "Bash", "bot-sessions issue -t T -F b.md", dir))
 		if code != 2 || stdout != "" || !strings.Contains(stderr, "bot-sessions draft") {
 			t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 		}
@@ -442,8 +442,6 @@ func TestLetsIssueDraftRun(t *testing.T) {
 	dir := t.TempDir()
 	for _, mode := range []string{"", "build", "draft"} {
 		for _, command := range []string{
-			`bot-sessions issue draft "The README skips install."`,
-			"bot-sessions issue draft --file x.md",
 			`bot-sessions draft "The README skips install."`,
 			"bot-sessions draft --file x.md",
 			`bot-sessions draft "Fix the issue in the plan step."`,
@@ -479,13 +477,14 @@ func TestPromptText(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, tool, command, cwd string }{
-		{"bot-sessions-issue", "Bash", `bot-sessions issue create --repo o/r --title "Fix the thing" --label bug --label docs --body-file body.md --blocked-by 84 --blocked-by a/b#12 --parent 135`, dir},
-		{"bot-sessions-issue-expanded", "Bash", `bot-sessions issue create --repo $R --title T --body-file body.md`, dir},
-		{"bot-sessions-issue-expanded-help", "Bash", `bot-sessions issue create --title $X --help`, dir},
-		{"bot-sessions-issue-expanded-issue-word", "Bash", `bot-sessions $X create --repo o/r --title T --body-file body.md`, dir},
-		{"bot-sessions-issue-bad-flags", "Bash", `bot-sessions issue create --title T --body-file body.md --parent x`, dir},
-		{"bot-sessions-issue-single-dash", "Bash", `bot-sessions issue create -title x --body-file body.md`, dir},
-		{"bot-sessions-issue-short-flags", "Bash", `bot-sessions issue create -R o/r -t "Fix the thing" -F body.md -l bug -l docs -B 84 -B a/b#12 -P 135`, dir},
+		{"bot-sessions-issue", "Bash", `bot-sessions issue --repo o/r --title "Fix the thing" --label bug --label docs --body-file body.md --blocked-by 84 --blocked-by a/b#12 --parent 135`, dir},
+		{"bot-sessions-issue-expanded", "Bash", `bot-sessions issue --repo $R --title T --body-file body.md`, dir},
+		{"bot-sessions-issue-expanded-help", "Bash", `bot-sessions issue --title $X --help`, dir},
+		{"bot-sessions-issue-expanded-issue-word", "Bash", `bot-sessions $X --repo o/r --title T --body-file body.md`, dir},
+		{"bot-sessions-issue-create-removed", "Bash", `bot-sessions issue create --title T --body-file body.md`, dir},
+		{"bot-sessions-issue-bad-flags", "Bash", `bot-sessions issue --title T --body-file body.md --parent x`, dir},
+		{"bot-sessions-issue-single-dash", "Bash", `bot-sessions issue -title x --body-file body.md`, dir},
+		{"bot-sessions-issue-short-flags", "Bash", `bot-sessions issue -R o/r -t "Fix the thing" -F body.md -l bug -l docs -B 84 -B a/b#12 -P 135`, dir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, stderr := runInput(t, hookInput(t, "PreToolUse", tc.tool, tc.command, tc.cwd))
@@ -520,13 +519,13 @@ func TestBotSessionsDashC(t *testing.T) {
 		}
 		return askReason(t, stdout)
 	}
-	control := prompt("Bash", "bot-sessions issue create --title T --body-file body.md", repo)
+	control := prompt("Bash", "bot-sessions issue --title T --body-file body.md", repo)
 	assertGolden(t, "approval-bot-sessions-issue-dash-c", control)
 	slash := filepath.ToSlash(repo)
 	for _, tc := range []struct{ name, tool, command string }{
-		{"Bash", "Bash", "bot-sessions -C " + slash + " issue create --title T --body-file body.md"},
-		{"PowerShell", "PowerShell", "bot-sessions -C '" + repo + "' issue create --title T --body-file body.md"},
-		{"repeated", "Bash", "bot-sessions -C " + filepath.ToSlash(parent) + " -C " + name + " issue create --title T --body-file body.md"},
+		{"Bash", "Bash", "bot-sessions -C " + slash + " issue --title T --body-file body.md"},
+		{"PowerShell", "PowerShell", "bot-sessions -C '" + repo + "' issue --title T --body-file body.md"},
+		{"repeated", "Bash", "bot-sessions -C " + filepath.ToSlash(parent) + " -C " + name + " issue --title T --body-file body.md"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := prompt(tc.tool, tc.command, other); got != control {
@@ -535,7 +534,7 @@ func TestBotSessionsDashC(t *testing.T) {
 		})
 	}
 	t.Run("expanded folder", func(t *testing.T) {
-		got := prompt("Bash", "bot-sessions -C $D issue create --title T --body-file body.md", other)
+		got := prompt("Bash", "bot-sessions -C $D issue --title T --body-file body.md", other)
 		if !strings.Contains(got, "Warning: the shell expands some of the arguments") {
 			t.Errorf("prompt = %q, want the expansion warning", got)
 		}
@@ -545,7 +544,7 @@ func TestBotSessionsDashC(t *testing.T) {
 		t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })
 		goos = "windows"
 		cygpath = func(string) (string, error) { return "", errors.New("no cygpath") }
-		got := prompt("Bash", "bot-sessions -C /tmp/x issue create --title T --body-file body.md", other)
+		got := prompt("Bash", "bot-sessions -C /tmp/x issue --title T --body-file body.md", other)
 		if want := "Warning: bot-sessions can't find the folder -C /tmp/x, because cygpath couldn't convert the path"; !strings.Contains(got, want) {
 			t.Errorf("prompt = %q, want %q", got, want)
 		}
@@ -569,65 +568,65 @@ func TestBodyFileSource(t *testing.T) {
 	goos = "windows"
 	cygpath = func(p string) (string, error) { return filepath.Join(dir, strings.TrimPrefix(p, "/tmp/")), nil }
 	for _, tc := range []struct{ name, tool, command, want string }{
-		{"written by heredoc", "Bash", "cat > body.md <<'EOF'\nnew body\nEOF\nbot-sessions issue create -t T -F body.md", "Body (from body.md):\nnew body"},
-		{"written by echo", "Bash", "echo fresh > body.md && bot-sessions issue create -t T -F body.md", "Body (from body.md):\nfresh"},
-		{"appended", "Bash", "echo more >> body.md; bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"Set-Content", "PowerShell", "Set-Content -Path body.md -Value 'ps body'; bot-sessions issue create -t T -F body.md", "Body (from body.md):\nps body"},
-		{"Set-Content single-quoted dollar", "PowerShell", "Set-Content -Path body.md -Value 'Costs $5.'; bot-sessions issue create -t T -F body.md", "Body (from body.md):\nCosts $5."},
-		{"Set-Content joined single-quoted dollar", "PowerShell", "Set-Content -Path body.md -Value:'Costs $5.'; bot-sessions issue create -t T -F body.md", "Body (from body.md):\nCosts $5."},
-		{"Out-File single-quoted dollar", "PowerShell", "Out-File -FilePath body.md -InputObject 'Costs $5.'; bot-sessions issue create -t T -F body.md", "Body (from body.md):\nCosts $5."},
-		{"Tee-Object single-quoted dollar", "PowerShell", "Tee-Object -FilePath body.md -InputObject 'Costs $5.'; bot-sessions issue create -t T -F body.md", "Body (from body.md):\nCosts $5."},
-		{"Set-Content double-quoted dollar", "PowerShell", `Set-Content -Path body.md -Value "Costs $5."; bot-sessions issue create -t T -F body.md`, "an earlier command in the line writes"},
-		{"Out-File double-quoted variable", "PowerShell", `Out-File -FilePath body.md -InputObject "$x"; bot-sessions issue create -t T -F body.md`, "an earlier command in the line writes"},
-		{"Add-Content after Set-Content", "PowerShell", "Set-Content body.md -Value 'a'; Add-Content body.md -Value 'Costs $5.'; bot-sessions issue create -t T -F body.md", "Body (from body.md):\na\nCosts $5."},
-		{"Out-File -Append after Set-Content", "PowerShell", "Set-Content body.md -Value 'a'; Out-File body.md -Append -InputObject 'Costs $5.'; bot-sessions issue create -t T -F body.md", "Body (from body.md):\na\nCosts $5."},
-		{"Add-Content after Set-Content -NoNewline", "PowerShell", "Set-Content body.md -Value 'Costs' -NoNewline; Add-Content body.md -Value ' $5.'; bot-sessions issue create -t T -F body.md", "Body (from body.md):\nCosts $5."},
-		{"Add-Content alone", "PowerShell", "Add-Content body.md -Value 'Costs $5.'; bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"Add-Content variable after Set-Content", "PowerShell", "Set-Content body.md -Value 'a'; Add-Content body.md -Value $x; bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"cd in a subshell", "Bash", "(cd sub && ls); bot-sessions issue create -t T -F body.md", "Body (from body.md):\nold body"},
-		{"cd", "Bash", "cd sub && bot-sessions issue create -t T -F body.md", "Body (from body.md):\nsub body"},
-		{"popd", "Bash", "pushd sub; popd; bot-sessions issue create -t T -F body.md", "Body (from body.md):\nold body"},
-		{"git bash tmp path", "Bash", "bot-sessions issue create -t T -F /tmp/notes.md", "Body (from /tmp/notes.md):\nnotes"},
-		{"Out-File with encoding", "PowerShell", "'piped body' | Out-File -Encoding utf8 body.md; bot-sessions issue create -t T -F body.md", "Body (from body.md):\npiped body"},
-		{"lowercase short parameters", "PowerShell", "set-content -va 'short' -pat body.md; bot-sessions issue create -t T -F body.md", "Body (from body.md):\nshort"},
-		{"variable value", "PowerShell", "Set-Content -Path body.md -Value $b; bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"piped variable", "PowerShell", `"$body" | Out-File body.md; bot-sessions issue create -t T -F body.md`, "an earlier command in the line writes"},
-		{"piped quoted heredoc", "Bash", "cat <<'EOF' | tee body.md\ncosts $5\nEOF\nbot-sessions issue create -t T -F body.md", "Body (from body.md):\ncosts $5"},
-		{"piped single-quoted string", "PowerShell", "'costs $5' | Out-File body.md; bot-sessions issue create -t T -F body.md", "Body (from body.md):\ncosts $5"},
-		{"here-string with quote and dollar", "PowerShell", "@'\nRun \"$env:X\" first.\n'@ | Set-Content body.md; bot-sessions issue create -t T -F body.md", "Body (from body.md):\nRun \"$env:X\" first."},
-		{"single-quoted string with quote and dollar", "PowerShell", `'Run "$x" first.' | Out-File body.md; bot-sessions issue create -t T -F body.md`, "Body (from body.md):\nRun \"$x\" first."},
-		{"piped expandable here-string", "PowerShell", "@\"\nRun $x\n\"@ | Set-Content body.md; bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"single-quoted string joined to a double-quoted one", "PowerShell", `'a'"$x" | Out-File body.md; bot-sessions issue create -t T -F body.md`, "an earlier command in the line writes"},
-		{"piped unquoted heredoc", "Bash", "cat <<EOF | tee body.md\nC:\\dir\nEOF\nbot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"tee variable", "Bash", `echo "$BODY" | tee body.md; bot-sessions issue create -t T -F body.md`, "an earlier command in the line writes"},
-		{"echo variable", "Bash", `echo "$BODY" > body.md; bot-sessions issue create -t T -F body.md`, "an earlier command in the line writes"},
-		{"unquoted heredoc", "Bash", "cat > body.md <<EOF\n$X\nEOF\nbot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"Set-Location in a block", "PowerShell", "if ($true) { Set-Location sub }; bot-sessions issue create -t T -F body.md", "Body (from body.md):\nsub body"},
-		{"cp", "Bash", "cp /tmp/x body.md && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"cp -t", "Bash", "cp -t . /tmp/body.md && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"cp into a folder", "Bash", "cp /tmp/x . && bot-sessions issue create -t T -F x", "an earlier command in the line writes"},
-		{"mv", "Bash", "mv /tmp/x body.md && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"install", "Bash", "install -m 644 /tmp/x body.md && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"ln", "Bash", "ln -sf /tmp/x body.md && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"Copy-Item", "PowerShell", "Copy-Item x.md -Destination body.md; bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"Move-Item", "PowerShell", "Move-Item -Path x.md -Destination body.md; bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"Set-Content after cp", "PowerShell", "cp x.md body.md; Set-Content body.md -Value 'lit'; bot-sessions issue create -t T -F body.md", "Body (from body.md):\nlit"},
-		{"cp that reads the body", "Bash", "cp body.md /tmp/x && bot-sessions issue create -t T -F body.md", "Body (from body.md):\nold body"},
-		{"sed -i", "Bash", "sed -i 's/a/b/' body.md && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"sed -i with a suffix and -e", "Bash", "sed -i.bak -e s/a/b/ body.md && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"sed -ni", "Bash", "sed -ni p body.md && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"sed --in-place", "Bash", "sed --in-place=.bak s/a/b/ body.md && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"sed -i -f", "Bash", "sed -i -f script.sed body.md && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"sed that reads the body", "Bash", "sed 's/a/b/' body.md > /tmp/y && bot-sessions issue create -t T -F body.md", "Body (from body.md):\nold body"},
-		{"git checkout --", "Bash", "git checkout -- body.md && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"git restore", "Bash", "git restore body.md && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"git -C restore", "Bash", "git -C sub restore body.md && bot-sessions issue create -t T -F sub/body.md", "an earlier command in the line writes"},
-		{"git checkout a branch", "Bash", "git checkout main && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"git switch", "Bash", "git switch main && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"git switch in a subfolder", "Bash", "git -C sub switch main && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"git restore glob", "Bash", "git restore '*.md' && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"git checkout pathspec magic", "Bash", "git checkout -- ':/body.md' && bot-sessions issue create -t T -F body.md", "an earlier command in the line writes"},
-		{"git checkout of another file", "Bash", "git checkout -- notes.md && bot-sessions issue create -t T -F body.md", "Body (from body.md):\nold body"},
+		{"written by heredoc", "Bash", "cat > body.md <<'EOF'\nnew body\nEOF\nbot-sessions issue -t T -F body.md", "Body (from body.md):\nnew body"},
+		{"written by echo", "Bash", "echo fresh > body.md && bot-sessions issue -t T -F body.md", "Body (from body.md):\nfresh"},
+		{"appended", "Bash", "echo more >> body.md; bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"Set-Content", "PowerShell", "Set-Content -Path body.md -Value 'ps body'; bot-sessions issue -t T -F body.md", "Body (from body.md):\nps body"},
+		{"Set-Content single-quoted dollar", "PowerShell", "Set-Content -Path body.md -Value 'Costs $5.'; bot-sessions issue -t T -F body.md", "Body (from body.md):\nCosts $5."},
+		{"Set-Content joined single-quoted dollar", "PowerShell", "Set-Content -Path body.md -Value:'Costs $5.'; bot-sessions issue -t T -F body.md", "Body (from body.md):\nCosts $5."},
+		{"Out-File single-quoted dollar", "PowerShell", "Out-File -FilePath body.md -InputObject 'Costs $5.'; bot-sessions issue -t T -F body.md", "Body (from body.md):\nCosts $5."},
+		{"Tee-Object single-quoted dollar", "PowerShell", "Tee-Object -FilePath body.md -InputObject 'Costs $5.'; bot-sessions issue -t T -F body.md", "Body (from body.md):\nCosts $5."},
+		{"Set-Content double-quoted dollar", "PowerShell", `Set-Content -Path body.md -Value "Costs $5."; bot-sessions issue -t T -F body.md`, "an earlier command in the line writes"},
+		{"Out-File double-quoted variable", "PowerShell", `Out-File -FilePath body.md -InputObject "$x"; bot-sessions issue -t T -F body.md`, "an earlier command in the line writes"},
+		{"Add-Content after Set-Content", "PowerShell", "Set-Content body.md -Value 'a'; Add-Content body.md -Value 'Costs $5.'; bot-sessions issue -t T -F body.md", "Body (from body.md):\na\nCosts $5."},
+		{"Out-File -Append after Set-Content", "PowerShell", "Set-Content body.md -Value 'a'; Out-File body.md -Append -InputObject 'Costs $5.'; bot-sessions issue -t T -F body.md", "Body (from body.md):\na\nCosts $5."},
+		{"Add-Content after Set-Content -NoNewline", "PowerShell", "Set-Content body.md -Value 'Costs' -NoNewline; Add-Content body.md -Value ' $5.'; bot-sessions issue -t T -F body.md", "Body (from body.md):\nCosts $5."},
+		{"Add-Content alone", "PowerShell", "Add-Content body.md -Value 'Costs $5.'; bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"Add-Content variable after Set-Content", "PowerShell", "Set-Content body.md -Value 'a'; Add-Content body.md -Value $x; bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"cd in a subshell", "Bash", "(cd sub && ls); bot-sessions issue -t T -F body.md", "Body (from body.md):\nold body"},
+		{"cd", "Bash", "cd sub && bot-sessions issue -t T -F body.md", "Body (from body.md):\nsub body"},
+		{"popd", "Bash", "pushd sub; popd; bot-sessions issue -t T -F body.md", "Body (from body.md):\nold body"},
+		{"git bash tmp path", "Bash", "bot-sessions issue -t T -F /tmp/notes.md", "Body (from /tmp/notes.md):\nnotes"},
+		{"Out-File with encoding", "PowerShell", "'piped body' | Out-File -Encoding utf8 body.md; bot-sessions issue -t T -F body.md", "Body (from body.md):\npiped body"},
+		{"lowercase short parameters", "PowerShell", "set-content -va 'short' -pat body.md; bot-sessions issue -t T -F body.md", "Body (from body.md):\nshort"},
+		{"variable value", "PowerShell", "Set-Content -Path body.md -Value $b; bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"piped variable", "PowerShell", `"$body" | Out-File body.md; bot-sessions issue -t T -F body.md`, "an earlier command in the line writes"},
+		{"piped quoted heredoc", "Bash", "cat <<'EOF' | tee body.md\ncosts $5\nEOF\nbot-sessions issue -t T -F body.md", "Body (from body.md):\ncosts $5"},
+		{"piped single-quoted string", "PowerShell", "'costs $5' | Out-File body.md; bot-sessions issue -t T -F body.md", "Body (from body.md):\ncosts $5"},
+		{"here-string with quote and dollar", "PowerShell", "@'\nRun \"$env:X\" first.\n'@ | Set-Content body.md; bot-sessions issue -t T -F body.md", "Body (from body.md):\nRun \"$env:X\" first."},
+		{"single-quoted string with quote and dollar", "PowerShell", `'Run "$x" first.' | Out-File body.md; bot-sessions issue -t T -F body.md`, "Body (from body.md):\nRun \"$x\" first."},
+		{"piped expandable here-string", "PowerShell", "@\"\nRun $x\n\"@ | Set-Content body.md; bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"single-quoted string joined to a double-quoted one", "PowerShell", `'a'"$x" | Out-File body.md; bot-sessions issue -t T -F body.md`, "an earlier command in the line writes"},
+		{"piped unquoted heredoc", "Bash", "cat <<EOF | tee body.md\nC:\\dir\nEOF\nbot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"tee variable", "Bash", `echo "$BODY" | tee body.md; bot-sessions issue -t T -F body.md`, "an earlier command in the line writes"},
+		{"echo variable", "Bash", `echo "$BODY" > body.md; bot-sessions issue -t T -F body.md`, "an earlier command in the line writes"},
+		{"unquoted heredoc", "Bash", "cat > body.md <<EOF\n$X\nEOF\nbot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"Set-Location in a block", "PowerShell", "if ($true) { Set-Location sub }; bot-sessions issue -t T -F body.md", "Body (from body.md):\nsub body"},
+		{"cp", "Bash", "cp /tmp/x body.md && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"cp -t", "Bash", "cp -t . /tmp/body.md && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"cp into a folder", "Bash", "cp /tmp/x . && bot-sessions issue -t T -F x", "an earlier command in the line writes"},
+		{"mv", "Bash", "mv /tmp/x body.md && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"install", "Bash", "install -m 644 /tmp/x body.md && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"ln", "Bash", "ln -sf /tmp/x body.md && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"Copy-Item", "PowerShell", "Copy-Item x.md -Destination body.md; bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"Move-Item", "PowerShell", "Move-Item -Path x.md -Destination body.md; bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"Set-Content after cp", "PowerShell", "cp x.md body.md; Set-Content body.md -Value 'lit'; bot-sessions issue -t T -F body.md", "Body (from body.md):\nlit"},
+		{"cp that reads the body", "Bash", "cp body.md /tmp/x && bot-sessions issue -t T -F body.md", "Body (from body.md):\nold body"},
+		{"sed -i", "Bash", "sed -i 's/a/b/' body.md && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"sed -i with a suffix and -e", "Bash", "sed -i.bak -e s/a/b/ body.md && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"sed -ni", "Bash", "sed -ni p body.md && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"sed --in-place", "Bash", "sed --in-place=.bak s/a/b/ body.md && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"sed -i -f", "Bash", "sed -i -f script.sed body.md && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"sed that reads the body", "Bash", "sed 's/a/b/' body.md > /tmp/y && bot-sessions issue -t T -F body.md", "Body (from body.md):\nold body"},
+		{"git checkout --", "Bash", "git checkout -- body.md && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"git restore", "Bash", "git restore body.md && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"git -C restore", "Bash", "git -C sub restore body.md && bot-sessions issue -t T -F sub/body.md", "an earlier command in the line writes"},
+		{"git checkout a branch", "Bash", "git checkout main && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"git switch", "Bash", "git switch main && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"git switch in a subfolder", "Bash", "git -C sub switch main && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"git restore glob", "Bash", "git restore '*.md' && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"git checkout pathspec magic", "Bash", "git checkout -- ':/body.md' && bot-sessions issue -t T -F body.md", "an earlier command in the line writes"},
+		{"git checkout of another file", "Bash", "git checkout -- notes.md && bot-sessions issue -t T -F body.md", "Body (from body.md):\nold body"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Some bodies stay unread, and the chat can't show them.
@@ -643,8 +642,8 @@ func TestPromptDropsCarriageReturns(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "crlf.md"), "one\r\n\r\ntwo\r\n")
-	_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions issue create --repo o/r -t T -F crlf.md", dir))
-	if got, want := askReason(t, stdout), "Action: bot-sessions issue create\nRepository: o/r\nTitle: T\nLabels: bot-sessions\nBody (from crlf.md):\none\n\ntwo"; got != want {
+	_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions issue --repo o/r -t T -F crlf.md", dir))
+	if got, want := askReason(t, stdout), "Action: bot-sessions issue\nRepository: o/r\nTitle: T\nLabels: bot-sessions\nBody (from crlf.md):\none\n\ntwo"; got != want {
 		t.Errorf("reason = %q, want %q", got, want)
 	}
 }
@@ -660,7 +659,7 @@ func TestIssueRepoFromLine(t *testing.T) {
 	for _, d := range []string{dir, repo} {
 		writeFile(t, filepath.Join(d, "b.md"), "B body.\n")
 	}
-	const create = "bot-sessions issue create -t T -F b.md"
+	const create = "bot-sessions issue -t T -F b.md"
 	for _, tc := range []struct{ name, tool, command, cwd, want string }{
 		{"origin remote", "Bash", create, repo, "Repository: own/app (from the origin remote)\n"},
 		{"GH_REPO assignment", "Bash", "GH_REPO=o/env " + create, dir, "Repository: o/env\n"},
@@ -814,7 +813,6 @@ func TestSessionCommandPrompt(t *testing.T) {
 		"bot-sessions wait 3",
 		"bot-sessions review-branch",
 		"cat <<EOF\n$(bot-sessions review-branch)\nEOF",
-		`bot-sessions issue draft "x"`,
 		`bot-sessions draft "x"`,
 		"bot-sessions -C " + filepath.ToSlash(fork) + ` draft "x"`,
 		"bot-sessions -C " + filepath.ToSlash(fork) + " merge --help",
@@ -949,7 +947,7 @@ func TestWithoutCygpath(t *testing.T) {
 	t.Cleanup(func() { goos, cygpath = oldGoos, oldCygpath })
 	goos = "windows"
 	cygpath = func(string) (string, error) { return "", errors.New("not found") }
-	_, stdout, _ := runInput(t, hookInputWith("PreToolUse", "Bash", "bot-sessions issue create -t T -F /tmp/body.md", t.TempDir(), ""))
+	_, stdout, _ := runInput(t, hookInputWith("PreToolUse", "Bash", "bot-sessions issue -t T -F /tmp/body.md", t.TempDir(), ""))
 	if want := "Body (from /tmp/body.md):\n(bot-sessions can't find /tmp/body.md, because cygpath couldn't convert the path)"; !strings.Contains(askReason(t, stdout), want) {
 		t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
 	}
@@ -986,7 +984,7 @@ func TestAsksDespiteChatApproval(t *testing.T) {
 		command string
 		titles  []string
 	}{
-		{"two writes", `bot-sessions issue create --repo o/r --title "Fix the approval hook" --body-file body.md && bot-sessions issue create --repo o/r --title "Document the approval hook" --body-file body.md`, []string{"Title: Fix the approval hook", "Title: Document the approval hook"}},
+		{"two writes", `bot-sessions issue --repo o/r --title "Fix the approval hook" --body-file body.md && bot-sessions issue --repo o/r --title "Document the approval hook" --body-file body.md`, []string{"Title: Fix the approval hook", "Title: Document the approval hook"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input, err := json.Marshal(map[string]any{
@@ -1025,10 +1023,10 @@ func TestRequiresShownDraft(t *testing.T) {
 		return runInput(t, hookInputWith(event, "Bash", command, dir, transcript))
 	}
 	for _, command := range []string{
-		`bot-sessions issue create --repo o/r --title "Fix the approval hook" --body-file body.md`,
-		`bot-sessions issue create --repo o/r -t "Fix the approval hook" -F crlf.md`,
-		`bash -c "bot-sessions issue create --repo o/r -t 'Fix the approval hook' -F body.md"`,
-		`pwsh -Command "bot-sessions issue create --repo o/r -t 'Fix the approval hook' -F body.md"`,
+		`bot-sessions issue --repo o/r --title "Fix the approval hook" --body-file body.md`,
+		`bot-sessions issue --repo o/r -t "Fix the approval hook" -F crlf.md`,
+		`bash -c "bot-sessions issue --repo o/r -t 'Fix the approval hook' -F body.md"`,
+		`pwsh -Command "bot-sessions issue --repo o/r -t 'Fix the approval hook' -F body.md"`,
 	} {
 		t.Run(command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, unshownChat)
@@ -1043,7 +1041,7 @@ func TestRequiresShownDraft(t *testing.T) {
 		})
 	}
 	t.Run("ask message", func(t *testing.T) {
-		const command = `bot-sessions issue create --repo o/r -t "Fix the approval hook" -F body.md`
+		const command = `bot-sessions issue --repo o/r -t "Fix the approval hook" -F body.md`
 		chat := chatTranscript(t, "Title: Fix the approval hook")
 		_, stdout, _ := decide(t, "PreToolUse", command, chat)
 		denial := unshownDenial(t, stdout)
@@ -1056,13 +1054,13 @@ func TestRequiresShownDraft(t *testing.T) {
 		assertGolden(t, "approval-draft-unshown-ask", reason)
 	})
 	t.Run("title missing", func(t *testing.T) {
-		_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue create --repo o/r -t "Fix it" -F body.md`, shown)
+		_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue --repo o/r -t "Fix it" -F body.md`, shown)
 		if reason := unshownDenial(t, stdout); !strings.HasSuffix(reason, "\nMissing: title") {
 			t.Errorf("reason = %q, want Missing: title", reason)
 		}
 	})
 	t.Run("copied body file", func(t *testing.T) {
-		const issue = "; bot-sessions issue create --title T --body-file body.md"
+		const issue = "; bot-sessions issue --title T --body-file body.md"
 		var outs []string
 		for _, command := range []string{"cp x.md body.md" + issue, "Set-Content body.md -Value $x" + issue} {
 			_, stdout, _ := runInput(t, hookInputWith("PreToolUse", "PowerShell", command, dir, unshownChat))
@@ -1074,15 +1072,15 @@ func TestRequiresShownDraft(t *testing.T) {
 		}
 	})
 	t.Run("missing body file", func(t *testing.T) {
-		_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue create --repo o/r -t "Fix the approval hook" -F nope.md`, shown)
+		_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue --repo o/r -t "Fix the approval hook" -F nope.md`, shown)
 		if reason := denyReason(t, stdout); !strings.HasSuffix(reason, "Missing: body, which bot-sessions can't read") {
 			t.Errorf("reason = %q, want Missing: body, which bot-sessions can't read", reason)
 		}
 	})
 	for _, tc := range []struct{ tool, command string }{
-		{"Bash", `bot-sessions issue create --repo o/r --title "Fix the approval hook" --body-file "$F"`},
-		{"Bash", `bot-sessions issue create --repo o/r -t "$(cat t.txt)" -F body.md`},
-		{"PowerShell", `bot-sessions issue create --repo o/r --title $env:TITLE --body-file body.md`},
+		{"Bash", `bot-sessions issue --repo o/r --title "Fix the approval hook" --body-file "$F"`},
+		{"Bash", `bot-sessions issue --repo o/r -t "$(cat t.txt)" -F body.md`},
+		{"PowerShell", `bot-sessions issue --repo o/r --title $env:TITLE --body-file body.md`},
 	} {
 		t.Run("unread "+tc.command, func(t *testing.T) {
 			chat := chatTranscript(t, "Fix the approval hook\n$(cat t.txt)\n$env:TITLE\n```\nBody text.\n```")
@@ -1102,7 +1100,7 @@ func TestRequiresShownDraft(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeFile(t, filepath.Join(dir, "fenced.md"), tc.body)
-			_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue create --repo o/r -t "Fix the approval hook" -F fenced.md`, chatTranscript(t, tc.chat))
+			_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue --repo o/r -t "Fix the approval hook" -F fenced.md`, chatTranscript(t, tc.chat))
 			if reason := askReason(t, stdout); strings.HasPrefix(reason, chatcheck.UnshownWarning) {
 				t.Errorf("reason = %q, want it without the unshown draft warning", reason)
 			}
@@ -1114,17 +1112,17 @@ func TestRequiresShownDraft(t *testing.T) {
 		{"body in a fence inside an HTML comment", "Fix the approval hook\n\n<!--\n```\nLine one.\n\nLine two.\n```\n-->"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue create --repo o/r -t "Fix the approval hook" -F crlf.md`, chatTranscript(t, tc.chat))
+			_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue --repo o/r -t "Fix the approval hook" -F crlf.md`, chatTranscript(t, tc.chat))
 			if reason := unshownDenial(t, stdout); !strings.HasSuffix(reason, "\nMissing: body") {
 				t.Errorf("reason = %q, want Missing: body", reason)
 			}
 		})
 	}
 	t.Run("unread message", func(t *testing.T) {
-		_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue create --repo o/r -t "Fix the approval hook" -F "$F"`, shown)
+		_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue --repo o/r -t "Fix the approval hook" -F "$F"`, shown)
 		assertGolden(t, "approval-draft-unread", denyReason(t, stdout))
 	})
-	const create = `bot-sessions issue create --repo o/r -t "Fix the approval hook" -F body.md`
+	const create = `bot-sessions issue --repo o/r -t "Fix the approval hook" -F body.md`
 	t.Run("fence left open in an earlier message", func(t *testing.T) {
 		say := func(text string) map[string]any {
 			return map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}}
@@ -1158,7 +1156,7 @@ func TestRequiresShownDraft(t *testing.T) {
 	for name, transcript := range map[string]string{"no transcript path": "", "missing transcript": filepath.Join(dir, "missing.jsonl")} {
 		t.Run(name, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", create, transcript)
-			if reason, want := askReason(t, stdout), chatcheck.NoChatWarning+"\n\nAction: bot-sessions issue create\n"; !strings.HasPrefix(reason, want) {
+			if reason, want := askReason(t, stdout), chatcheck.NoChatWarning+"\n\nAction: bot-sessions issue\n"; !strings.HasPrefix(reason, want) {
 				t.Errorf("reason = %q, want it to start with %q", reason, want)
 			}
 		})

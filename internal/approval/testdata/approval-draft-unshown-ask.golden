@@ -1,10 +1,10 @@
 Warning: the chat in this turn lacks this write's exact title or body. Read the full text in this prompt before you approve.
 
-Action: bot-sessions issue create
+Action: bot-sessions issue
 Repository: o/r
 Missing: body
 
-Action: bot-sessions issue create
+Action: bot-sessions issue
 Repository: o/r
 Title: Fix the approval hook
 Labels: bot-sessions

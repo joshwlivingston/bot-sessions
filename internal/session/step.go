@@ -122,7 +122,7 @@ func Lookup(mode string) (Step, bool) {
 	return st, st != nil
 }
 
-// DenyIssueCreate returns the denial for bot-sessions issue create in a
+// DenyIssueCreate returns the denial for bot-sessions issue in a
 // session whose mode is mode, or "" when that session may file issues. Only
 // a draft session files issues. Every other step, and a shell outside a
 // session, sends its findings to a draft session instead.
