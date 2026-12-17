@@ -62,8 +62,10 @@ type Actor struct {
 // bot-sessions.
 const ReadyLabel = "bot-sessions"
 
-// WriteAccess reports whether an author with GitHub's authorAssociation
-// association has write access to the repository.
+// WriteAccess reports whether bot-sessions treats an author with GitHub's
+// authorAssociation association as having write access. MEMBER and
+// COLLABORATOR can include people with less access, but one field covers
+// every issue and comment without a permission lookup for each login.
 func WriteAccess(association string) bool {
 	switch association {
 	case "OWNER", "MEMBER", "COLLABORATOR":
