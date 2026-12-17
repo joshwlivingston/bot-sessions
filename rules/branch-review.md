@@ -1,6 +1,6 @@
 ## Branch review
 
-A review session checks the branch against #N and every issue that its PR closes. After fix commits, wait for their commit reviews as [Branch, commit, review, merge](#branch-commit-review-merge) describes. Then show `bot-sessions -C <main worktree> restart N --reason "<what was fixed>"` in a fenced code block and run it. A new review session reviews the branch from a clean context, without a round limit.
+A review session checks the branch against #N and every issue that its PR closes. It reads each issue as [Outside authors](#outside-authors) describes. After fix commits, wait for their commit reviews as [Branch, commit, review, merge](#branch-commit-review-merge) describes. Then show `bot-sessions -C <main worktree> restart N --reason "<what was fixed>"` in a fenced code block and run it. A new review session reviews the branch from a clean context, without a round limit.
 
 1. Run `bot-sessions review-branch`. Wait with `roborev wait --job <id>`, and read the review with `roborev show --job <id>`.
 2. On `Verdict: fail`, handle each finding:
