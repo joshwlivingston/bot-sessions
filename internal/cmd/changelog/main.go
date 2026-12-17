@@ -1,337 +1,40 @@
-// Command changelog builds and prints the sections of CHANGELOG.md.
+// Command changelog builds and prints the sections of CHANGELOG.md with
+// package changelog.
 //
 //	go run ./internal/cmd/changelog cut <heading> [<ref>]
 //	go run ./internal/cmd/changelog notes <tag>
-//
-// cut writes a section that lists the issues closed by the pull requests
-// merged since the previous tag. A release heading stops cut when the
-// previous tag lacks newer merged pull requests or when the tag fails to
-// follow the previous tag.
-// notes prints a section's body, which the
-// release workflow publishes as the release notes.
 package main
 
 import (
-	"errors"
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
-	"regexp"
-	"slices"
-	"sort"
-	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/changelog"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/git"
-	"github.com/joshwlivingston/bot-sessions/internal/release"
 )
 
-const changelogPath = "CHANGELOG.md"
-
 func main() {
-	os.Exit(run(".", (gh.GH{}).ClosingIssues, os.Args[1:], os.Stdout, os.Stderr))
-}
-
-// fetchFunc asks GitHub for the repository's URL and the issues that the pull
-// requests close.
-type fetchFunc func(prs []int) (string, []issue, error)
-
-// run runs the command in the repository at dir. Tests pass their own fetch.
-func run(dir string, fetch fetchFunc, args []string, stdout, stderr io.Writer) int {
 	usage := "usage: changelog cut <heading> [<ref>] | changelog notes <tag>"
-	if len(args) == 0 {
-		fmt.Fprintln(stderr, usage)
-		return 2
-	}
+	args := os.Args[1:]
 	var err error
 	switch {
-	case args[0] == "cut" && (len(args) == 2 || len(args) == 3):
+	case len(args) > 0 && args[0] == "cut" && (len(args) == 2 || len(args) == 3):
 		ref := "HEAD"
 		if len(args) == 3 {
 			ref = args[2]
 		}
-		err = cut(dir, fetch, args[1], ref)
-	case args[0] == "notes" && len(args) == 2:
-		err = notes(dir, args[1], stdout)
+		err = changelog.Cut(".", (gh.GH{}).ClosingIssues, args[1], ref)
+	case len(args) == 2 && args[0] == "notes":
+		var body string
+		if body, err = changelog.Notes(".", args[1]); err == nil {
+			_, err = os.Stdout.WriteString(body)
+		}
 	default:
-		fmt.Fprintln(stderr, usage)
-		return 2
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
-	return 0
-}
-
-func cut(dir string, fetch fetchFunc, heading, ref string) error {
-	logRange := ref
-	// Without a previous tag, git describe fails and the range starts at
-	// the root commit.
-	prev, err := (git.Git{}).Output(dir, "describe", "--tags", "--abbrev=0", "--exclude", heading, ref)
-	first := err != nil
-	if !first {
-		logRange = prev + ".." + ref
-	}
-	release := !first && heading != "Unreleased"
-	if release {
-		if err := nextVersion(prev, heading); err != nil {
-			return err
-		}
-	}
-	subjects, err := (git.Git{}).Subjects(dir, logRange)
-	if err != nil {
-		return err
-	}
-	prs := prNumbers(subjects)
-	if release && len(prs) == 0 {
-		return fmt.Errorf("no pull requests merged since %s", prev)
-	}
-	repoURL, issues, err := fetch(prs)
-	if err != nil {
-		return err
-	}
-	if first {
-		issues = featuresOnly(issues)
-	}
-	old, err := readChangelog(dir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	updated := insertSection(old, renderSection(heading, repoURL, issues))
-	return os.WriteFile(filepath.Join(dir, changelogPath), []byte(updated), 0o644)
-}
-
-// nextVersion accepts tag when it follows prev without skipping a version.
-func nextVersion(prev, tag string) error {
-	p, okP := release.Parse(prev)
-	t, okT := release.Parse(tag)
-	for _, c := range []struct {
-		s  string
-		ok bool
-	}{{prev, okP}, {tag, okT}} {
-		if !c.ok {
-			return fmt.Errorf("%s lacks the form v<major>.<minor>.<patch>[-alpha|-beta|-rc]", c.s)
-		}
-	}
-	if tag == prev {
-		return fmt.Errorf("%s repeats the previous tag", tag)
-	}
-	if t.Before(p) {
-		return fmt.Errorf("%s comes before %s", tag, prev)
-	}
-	if t.Core == p.Core {
-		return nil
-	}
-	bumps := [][3]int{
-		{p.Core[0], p.Core[1], p.Core[2] + 1},
-		{p.Core[0], p.Core[1] + 1, 0},
-		{p.Core[0] + 1, 0, 0},
-	}
-	for _, b := range bumps {
-		if t.Core == b {
-			return nil
-		}
-	}
-	return fmt.Errorf("%s skips a version after %s", tag, prev)
-}
-
-func notes(dir, tag string, stdout io.Writer) error {
-	text, err := readChangelog(dir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	body, err := extractNotes(text, tag)
-	if err != nil {
-		return err
-	}
-	_, err = io.WriteString(stdout, body)
-	return err
-}
-
-func readChangelog(dir string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(dir, changelogPath))
-	return strings.ReplaceAll(string(b), "\r\n", "\n"), err
-}
-
-var prSuffix = regexp.MustCompile(`\(#(\d+)\)$`)
-
-// prNumbers reads the pull request numbers that squash merges append to
-// their subjects.
-func prNumbers(subjects []string) []int {
-	var numbers []int
-	for _, s := range subjects {
-		m := prSuffix.FindStringSubmatch(strings.TrimSpace(s))
-		if m == nil {
-			continue
-		}
-		var n int
-		_, _ = fmt.Sscan(m[1], &n)
-		numbers = append(numbers, n)
-	}
-	return numbers
-}
-
-// issue is an issue that a released pull request closes.
-type issue = gh.ClosedIssue
-
-// groups maps labels to headings, in the order the headings appear.
-var groups = []struct{ label, heading string }{
-	{"breaking", "Breaking changes"},
-	{"feat", "Features"},
-	{"bug", "Fixes"},
-	{"docs", "Documentation"},
-	{"perf", "Performance"},
-	{"refactor", "Refactoring"},
-	{"style", "Style"},
-	{"test", "Tests"},
-	{"ci", "CI"},
-	{"chore", "Chores"},
-}
-
-const otherHeading = "Other"
-
-func groupOf(is issue) string {
-	for _, g := range groups {
-		for _, l := range is.Labels {
-			if l == g.label {
-				return g.heading
-			}
-		}
-	}
-	return otherHeading
-}
-
-// featuresOnly keeps the issues labeled feat, with feat as their only label.
-// A first release lists only features, because its fixes repair code that was
-// never released. Its features break nothing either, so none of them belongs
-// under "Breaking changes".
-func featuresOnly(issues []issue) []issue {
-	var kept []issue
-	for _, is := range issues {
-		if slices.Contains(is.Labels, "feat") {
-			is.Labels = []string{"feat"}
-			kept = append(kept, is)
-		}
-	}
-	return kept
-}
-
-// command matches bot-sessions and its subcommands as a whole word. The
-// subcommands copy the commands registered in the root package's main.go,
-// plus launch and guard, which older issue titles name.
-var command = regexp.MustCompile(`(^|[^\w./-])(bot-sessions(?: (?:add-ci|add-hook|approval|check|doctor|end|guard|init|interrupt|launch|prune|review-gate|sessions|session|start|status|sync)\b)?)($|[^\w./-])`)
-
-// codeSpans wraps the commands in an issue's title in backticks. Text that
-// is already in a code span stays as it is.
-func codeSpans(title string) string {
-	parts := strings.Split(title, "`")
-	for i := 0; i < len(parts); i += 2 {
-		parts[i] = command.ReplaceAllString(parts[i], "$1`$2`$3")
-	}
-	return strings.Join(parts, "`")
-}
-
-// renderSection lists each issue once, grouped by label and sorted by number.
-func renderSection(heading, repoURL string, issues []issue) string {
-	byGroup := map[string][]issue{}
-	seen := map[int]bool{}
-	for _, is := range issues {
-		if seen[is.Number] {
-			continue
-		}
-		seen[is.Number] = true
-		g := groupOf(is)
-		byGroup[g] = append(byGroup[g], is)
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "## %s\n", heading)
-	headings := make([]string, 0, len(groups)+1)
-	for _, g := range groups {
-		headings = append(headings, g.heading)
-	}
-	headings = append(headings, otherHeading)
-	for _, h := range headings {
-		list := byGroup[h]
-		if len(list) == 0 {
-			continue
-		}
-		sort.Slice(list, func(i, j int) bool { return list[i].Number < list[j].Number })
-		fmt.Fprintf(&b, "\n### %s\n\n", h)
-		for _, is := range list {
-			fmt.Fprintf(&b, "- %s ([#%d](%s/issues/%d)).\n", codeSpans(is.Title), is.Number, strings.TrimSuffix(repoURL, "/"), is.Number)
-		}
-	}
-	return b.String()
-}
-
-type section struct {
-	heading string
-	text    string
-}
-
-// splitChangelog separates the text before the first release from the
-// release sections.
-func splitChangelog(text string) (string, []section) {
-	var preamble strings.Builder
-	var sections []section
-	for _, line := range strings.SplitAfter(text, "\n") {
-		if h, ok := strings.CutPrefix(line, "## "); ok {
-			sections = append(sections, section{heading: strings.TrimSpace(h)})
-		}
-		if len(sections) == 0 {
-			preamble.WriteString(line)
-		} else {
-			sections[len(sections)-1].text += line
-		}
-	}
-	return preamble.String(), sections
-}
-
-// insertSection replaces the section with the same heading, or else the
-// Unreleased section, or else adds the section above the newest release.
-func insertSection(changelog, sec string) string {
-	preamble, sections := splitChangelog(changelog)
-	if strings.TrimSpace(preamble) == "" {
-		preamble = "# Changelog\n"
-	}
-	heading := strings.TrimSpace(strings.TrimPrefix(strings.SplitN(sec, "\n", 2)[0], "## "))
-	at := -1
-	for i, s := range sections {
-		if s.heading == heading {
-			at = i
-			break
-		}
-	}
-	if at < 0 {
-		for i, s := range sections {
-			if s.heading == "Unreleased" {
-				at = i
-				break
-			}
-		}
-	}
-	if at >= 0 {
-		sections[at].text = sec
-	} else {
-		sections = append([]section{{heading: heading, text: sec}}, sections...)
-	}
-	parts := []string{strings.TrimRight(preamble, "\n")}
-	for _, s := range sections {
-		parts = append(parts, strings.TrimRight(s.text, "\n"))
-	}
-	return strings.Join(parts, "\n\n") + "\n"
-}
-
-// extractNotes returns the tag's section without its heading.
-func extractNotes(changelog, tag string) (string, error) {
-	_, sections := splitChangelog(changelog)
-	for _, s := range sections {
-		if s.heading == tag {
-			_, body, _ := strings.Cut(s.text, "\n")
-			return strings.Trim(body, "\n") + "\n", nil
-		}
-	}
-	return "", fmt.Errorf("%s lacks a section for %s", changelogPath, tag)
 }

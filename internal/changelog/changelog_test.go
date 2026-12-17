@@ -1,7 +1,6 @@
-package main
+package changelog
 
 import (
-	"bytes"
 	"flag"
 	"fmt"
 	"os"
@@ -135,17 +134,15 @@ func TestExtractNotes(t *testing.T) {
 	}
 }
 
-func TestRunNotesMissingFile(t *testing.T) {
+func TestNotesMissingFile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	var stdout, stderr bytes.Buffer
-	if code := run(dir, nil, []string{"notes", "v1.0.0"}, &stdout, &stderr); code != 1 || stderr.String() != "CHANGELOG.md lacks a section for v1.0.0\n" {
-		t.Errorf("run = %d, stderr %q", code, stderr.String())
+	if _, err := Notes(dir, "v1.0.0"); err == nil || err.Error() != "CHANGELOG.md lacks a section for v1.0.0" {
+		t.Errorf("Notes err = %v", err)
 	}
 	_ = os.WriteFile(filepath.Join(dir, "CHANGELOG.md"), []byte(older), 0o644)
-	stderr.Reset()
-	if code := run(dir, nil, []string{"notes", "v0.1.0"}, &stdout, &stderr); code != 0 || stdout.String() == "" {
-		t.Errorf("run = %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	if got, err := Notes(dir, "v0.1.0"); err != nil || got == "" {
+		t.Errorf("Notes = %q, %v", got, err)
 	}
 }
 
@@ -196,7 +193,7 @@ func gitRepo(t *testing.T) (string, func(args ...string)) {
 	return dir, gitRun
 }
 
-func TestRunCutStops(t *testing.T) {
+func TestCutStops(t *testing.T) {
 	t.Parallel()
 	dir, gitRun := gitRepo(t)
 	gitRun("commit", "-q", "--allow-empty", "-m", "feat: first (#1)")
@@ -206,29 +203,24 @@ func TestRunCutStops(t *testing.T) {
 	fetch := func(prs []int) (string, []issue, error) {
 		return "https://github.com/o/r", []issue{{Number: 9, Title: "Issue 9", Labels: []string{"feat"}}}, nil
 	}
-	cutRun := func(tag string) (int, string) {
-		var stdout, stderr bytes.Buffer
-		code := run(dir, fetch, []string{"cut", tag}, &stdout, &stderr)
-		return code, stderr.String()
-	}
-	for _, tt := range []struct{ tag, stderr string }{
-		{"v0.2.0", "no pull requests merged since v0.1.0\n"},
-		{"v0.3.0", "v0.3.0 skips a version after v0.1.0\n"},
+	for _, tt := range []struct{ tag, err string }{
+		{"v0.2.0", "no pull requests merged since v0.1.0"},
+		{"v0.3.0", "v0.3.0 skips a version after v0.1.0"},
 	} {
-		if code, stderr := cutRun(tt.tag); code != 1 || stderr != tt.stderr {
-			t.Errorf("cut %s = %d, stderr %q, want 1, %q", tt.tag, code, stderr, tt.stderr)
+		if err := Cut(dir, fetch, tt.tag, "HEAD"); err == nil || err.Error() != tt.err {
+			t.Errorf("Cut %s err = %v, want %q", tt.tag, err, tt.err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, "CHANGELOG.md")); !os.IsNotExist(err) {
 			t.Fatalf("cut %s wrote CHANGELOG.md", tt.tag)
 		}
 	}
 	gitRun("commit", "-q", "--allow-empty", "-m", "feat: second (#2)")
-	if code, stderr := cutRun("v0.2.0"); code != 0 {
-		t.Errorf("cut v0.2.0 = %d, stderr %q", code, stderr)
+	if err := Cut(dir, fetch, "v0.2.0", "HEAD"); err != nil {
+		t.Errorf("Cut v0.2.0: %v", err)
 	}
 }
 
-func TestRunCut(t *testing.T) {
+func TestCut(t *testing.T) {
 	t.Parallel()
 	dir, gitRun := gitRepo(t)
 	for _, s := range []string{"feat: first (#1)", "chore: no pull request", "fix: second (#2)"} {
@@ -251,10 +243,9 @@ func TestRunCut(t *testing.T) {
 		}
 		return "https://github.com/o/r", issues, nil
 	}
-	for _, args := range [][]string{{"cut", "v0.1.0", "v0.1.0"}, {"cut", "Unreleased"}} {
-		var stdout, stderr bytes.Buffer
-		if code := run(dir, fetch, args, &stdout, &stderr); code != 0 {
-			t.Fatalf("run %v = %d, stderr %q", args, code, stderr.String())
+	for _, c := range [][2]string{{"v0.1.0", "v0.1.0"}, {"Unreleased", "HEAD"}} {
+		if err := Cut(dir, fetch, c[0], c[1]); err != nil {
+			t.Fatalf("Cut %v: %v", c, err)
 		}
 	}
 	if want := [][]int{{2, 1}, {4, 3}}; !reflect.DeepEqual(got, want) {
