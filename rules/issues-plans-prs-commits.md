@@ -9,7 +9,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 | Answers | What and why | How | What was built | What this unit changes |
 | Written | Before the work | After the issue, before code | Once, with its final title and body | During the work |
 | Lives in | GitHub issue | `plans/N.md`, kept off GitHub | GitHub PR | Git history |
-| Contains | Problem; desired outcome; acceptance criteria | Branch; files and functions; approach; steps; verification | What changed; deviations from the issue, never from the plan; `Closes #N` | One-line conventional subject; body only if the reason isn't obvious; `Fixes #N` on its own line |
+| Contains | Problem; desired outcome; acceptance criteria; open questions about implementation | Branch; files and functions; approach; steps; verification | What changed; deviations from the issue, never from the plan; `Closes #N` | One-line conventional subject; body only if the reason isn't obvious; `Fixes #N` on its own line |
 | Excludes | Approach or steps | The issue's problem; the PR's title and body | The issue's problem, linked instead; the plan's steps | Prose for the PR |
 
 ### Issues
@@ -17,7 +17,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 - The title is a plain description, without a type or label. After [approval](#who-does-what), run `bot-sessions issue create --repo {upstreamRepo} --title "..." --label <label> --body-file <path>`.
 - The body has three level-2 headings, in this order: `## Problem`, `## Desired outcome` and `## Acceptance criteria`. It has no other headings.
 - `## Problem` states the problem. `## Desired outcome` states the desired outcome. `## Acceptance criteria` lists the criteria as checkable items.
-- The body leaves out questions. The [plan step](#draft-plan-build-review) answers each question about implementation, such as which files, functions or libraries the change uses. A question about behavior or product asks what a program does or prints, or which commands and flags it accepts. Only the maintainer can answer it, and the [draft step](#draft-plan-build-review) asks it before the issue is filed.
+- Open questions in the body are only questions about implementation, such as which files, functions or libraries the change uses. The [plan step](#draft-plan-build-review) answers them. A question about behavior or product asks what a program does or prints, or which commands and flags it accepts. Only the maintainer can answer it, and the [draft step](#draft-plan-build-review) asks it before the issue is filed.
 - Size the body to the change. An issue as long as its diff is too long.
 - Record each open issue that must close first as a blocker. Pass each blocker to `bot-sessions issue create` with `--blocked-by <n>`, and the parent with `--parent <n>`. To add a blocker to an issue that already exists, run `gh api --method POST "repos/{upstreamRepo}/issues/<n>/dependencies/blocked_by" -F issue_id=<id>` as [Drafts and writes](#drafts-and-writes) describes, where `<id>` comes from `gh api "repos/{upstreamRepo}/issues/<blocker>" --jq .id`. Don't write a dependency only in the body.
 
