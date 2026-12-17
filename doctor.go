@@ -57,6 +57,10 @@ func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	report(e.tokenCheck())
+	repos := e.doctorRepos()
+	if len(repos) > 0 {
+		report(e.sessionTokenCheck(repos))
+	}
 	if c, ok := e.optInCheck(); ok {
 		report(c)
 	}
@@ -123,6 +127,107 @@ func (e *env) tokenCheck() doctorCheck {
 		c.text = gh.TokenEnv + " is set, but git signs in to the " + remotes + " with an SSH key instead of the token"
 	}
 	return c
+}
+
+// githubRepo is a repository on a GitHub host, as OWNER/NAME.
+type githubRepo struct{ host, nwo string }
+
+// doctorRepos returns the upstream repository and the push repository, or
+// one repository when both remotes name it. It returns nil outside a Git
+// repository, when git or gh is missing, and when the upstream remote lacks
+// a GitHub repository.
+func (e *env) doctorRepos() []githubRepo {
+	for _, tool := range []string{"git", "gh"} {
+		if _, err := e.lookPath(tool); err != nil {
+			return nil
+		}
+	}
+	root, err := e.git.Root(e.dir)
+	if err != nil {
+		return nil
+	}
+	var repos []githubRepo
+	for i, remote := range []string{e.upstreamRemote(root), e.pushRemote(root)} {
+		host, repo, err := e.ghRepo(e, root, remote)
+		if err != nil {
+			if i == 0 {
+				return nil
+			}
+			continue
+		}
+		r := githubRepo{host, strings.TrimPrefix(repo, host+"/")}
+		if !slices.Contains(repos, r) {
+			repos = append(repos, r)
+		}
+	}
+	return repos
+}
+
+// sessionTokenSource names where gh finds the session's token for host, in
+// gh's own order.
+func sessionTokenSource(host string) string {
+	vars := []string{"GH_TOKEN", "GITHUB_TOKEN"}
+	if host != "github.com" {
+		vars = []string{"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+	}
+	for _, v := range vars {
+		if os.Getenv(v) != "" {
+			return v
+		}
+	}
+	return "the gh login"
+}
+
+// sessionTokenCheck warns when the session's token can write to one of
+// repos. The recommended session token is read-only.
+func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
+	const name = "session token"
+	// Each source keeps the repositories it can write to, or can't, in the
+	// order of repos.
+	var sources []string
+	writable, readOnly := map[string][]string{}, map[string][]string{}
+	var unread string
+	for _, r := range repos {
+		source := sessionTokenSource(r.host)
+		if !slices.Contains(sources, source) {
+			sources = append(sources, source)
+		}
+		access := readAccess(e, true, r.host, r.nwo, writeAccesses)
+		switch {
+		case len(access.has) > 0:
+			writable[source] = append(writable[source], r.nwo)
+		case access.unread != "":
+			if unread == "" {
+				unread = "can't read the access of " + source + ": " + access.unread
+			}
+		default:
+			readOnly[source] = append(readOnly[source], r.nwo)
+		}
+	}
+	var parts []string
+	for _, source := range sources {
+		if len(writable[source]) > 0 {
+			parts = append(parts, source+" can write to "+joinList(writable[source], "and"))
+		}
+	}
+	if len(parts) > 0 {
+		return doctorCheck{mark: markWarn, name: name, text: strings.Join(parts, "; "), fixes: []string{"bot-sessions doctor -h"}}
+	}
+	if unread != "" {
+		return doctorCheck{mark: markWarn, name: name, text: unread}
+	}
+	for _, source := range sources {
+		parts = append(parts, source+" can't write to "+joinList(readOnly[source], "or"))
+	}
+	return doctorCheck{mark: markOK, name: name, text: strings.Join(parts, "; ")}
+}
+
+// joinList joins items as a sentence does: a, b and c.
+func joinList(items []string, conj string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " " + conj + " " + items[len(items)-1]
 }
 
 // optInCheck warns when the repository's .claude/settings.json lacks the
