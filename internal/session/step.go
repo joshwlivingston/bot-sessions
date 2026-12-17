@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -112,6 +113,8 @@ func (s *Session) Step() Step {
 		return Build{issueStep{s}}
 	case "review":
 		return Review{issueStep{s}}
+	case "release":
+		return Release{s}
 	}
 	return nil
 }
@@ -371,3 +374,98 @@ func (r Review) Prepare(c Checks) error {
 	}
 	return err
 }
+
+// ReleaseDir is the release session's worktree for tag under root, the main
+// worktree.
+func ReleaseDir(root, tag string) string {
+	return filepath.Join(root, filepath.FromSlash(WorktreesFolder), "release-"+tag)
+}
+
+// ReleaseBranch is the branch that the release session for tag works on.
+func ReleaseBranch(tag string) string { return "chore/release-" + tag }
+
+// NewRelease is the release session for tag, in its worktree under root,
+// the main worktree.
+func NewRelease(root, tag string) *Session {
+	return &Session{Mode: "release", Worktree: ReleaseDir(root, tag)}
+}
+
+// Release is a session that rewrites a release's CHANGELOG.md section and
+// opens the release's pull request. It lacks an issue, as a draft session
+// does, and its worktree's folder names its tag.
+type Release struct{ *Session }
+
+func (r Release) HasIssue() bool { return false }
+
+// Dir is the session's own worktree, because a release's worktree follows
+// its tag instead of a number. NewRelease sets it.
+func (r Release) Dir(string, int) string { return r.Worktree }
+
+func (r Release) tag() string {
+	return strings.TrimPrefix(filepath.Base(r.Worktree), "release-")
+}
+
+func (r Release) Title(repo string) string {
+	return fmt.Sprintf("%s/%s (release)", repo, filepath.Base(r.Worktree))
+}
+
+// FirstPrompt is "", because the prompt file holds the prompt. TagPrompt
+// builds the file's text.
+func (r Release) FirstPrompt() string { return "" }
+
+// TagPrompt is the session's first prompt. root is the main worktree,
+// remote is the upstream remote, and repo is its repository as gh's --repo
+// takes it.
+func (r Release) TagPrompt(root, remote, repo string) string {
+	tag := r.tag()
+	branch := ReleaseBranch(tag)
+	dir := r.Worktree
+	lines := []string{
+		"release " + tag,
+		"",
+		"`bot-sessions release` cut the " + tag + " section in CHANGELOG.md and committed it on " + branch + ". Follow the steps in order. Each command you hand over names the worktree's full path and runs from any folder.",
+		"",
+		"1. **Rewrite.** Rewrite each line in the " + tag + " section to describe present behavior and to follow \"What a person reads\" in the shared rules. Each line under \"Breaking changes\" also says what the reader changes, such as deleting the hooks that older versions wrote into `.claude/settings.json`. Keep each issue link, the headings and the order of the lines. Commit `CHANGELOG.md` as `docs: describe the " + tag + " changes as present behavior`. Show the output of `git diff HEAD~1` in full.",
+		"2. **Review.** Handle the roborev reviews of the branch's commits, following \"Branch, commit, review, merge\" in the shared rules.",
+		"3. **Push.** Run `git -C " + dir + " push --force-with-lease -u " + remote + " " + branch + "`. When GitHub refuses the push, hand the maintainer the same command.",
+		"4. **Pull request.** When `gh pr list --repo " + repo + " --head " + branch + " --state open` lists a pull request, skip this step. Otherwise save the body `Adds the " + tag + " section to CHANGELOG.md.` in a file outside the repository. Show the draft, following \"Who does what\" in the shared rules, and run `gh pr create --repo " + repo + " --base main --head " + branch + " --title \"chore: release " + tag + "\" --body-file <path>` without waiting for a reply. Read it back with `gh pr view`.",
+		"5. **Hand over.** The last message names the pull request. It asks the maintainer to squash-merge it with `gh pr merge <n> --repo " + repo + " --squash`, where `<n>` is the pull request's number, and then to run this command, which tags the merge commit and pushes the tag:",
+		"",
+		"    ```",
+		"    bot-sessions -C " + root + " release " + tag,
+		"    ```",
+		"",
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (r Release) Describe() string { return "the release session for " + r.tag() }
+
+func (r Release) StopHooks(program string) []string {
+	return []string{program + " review-gate"}
+}
+
+func (r Release) NextCommand(args []string) []string { return nextCommand(args) }
+
+// Done reports whether the session works on a branch whose commits roborev
+// reviewed.
+func (r Release) Done(c Checks) (bool, error) {
+	if c.Branch(r.Worktree) == "" {
+		return false, nil
+	}
+	return c.CommitsReviewed(r.Worktree)
+}
+
+func (r Release) Prepare(Checks) error { return nil }
+
+func (r Release) FilesIssues() bool { return false }
+
+func (r Release) StartsOver() bool { return false }
+
+func (r Release) Replaces(string) bool { return false }
+
+func (r Release) Issues() []int { return nil }
+
+// Over reports false, because bot-sessions release closes the session after
+// it tags the release.
+func (r Release) Over(EndChecks) (string, bool) { return "", false }

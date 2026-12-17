@@ -188,6 +188,15 @@ type env struct {
 	fetchIssueStates func(e *env, root, remote string, numbers []int) (map[int]string, error)
 	// mergedPR reports whether a merged pull request has branch as its head.
 	mergedPR func(e *env, dir, branch string) (bool, error)
+	// fetchCommitRuns lists the workflow runs that a push of commit sha
+	// started in a remote's repository.
+	fetchCommitRuns func(e *env, root, remote, sha string) ([]gh.Run, error)
+	// fetchReleasePRs lists the pull requests in a remote's repository whose
+	// head is branch in that repository, in any state.
+	fetchReleasePRs func(e *env, root, remote, branch string) ([]gh.HeadPR, error)
+	// closingIssues asks GitHub for a remote's repository's URL and the
+	// issues that the pull requests prs close.
+	closingIssues func(e *env, root, remote string, prs []int) (string, []gh.ClosedIssue, error)
 	// sessionsDir is the folder that holds the session records.
 	sessionsDir func(e *env) (string, error)
 	// lockTimeout is how long a process waits for the records' lock.
@@ -287,6 +296,9 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		waitReviews:        defaultWaitReviews,
 		fetchIssueStates:   defaultFetchIssueStates,
 		mergedPR:           defaultMergedPR,
+		fetchCommitRuns:    defaultFetchCommitRuns,
+		fetchReleasePRs:    defaultFetchReleasePRs,
+		closingIssues:      defaultClosingIssues,
 		sessionsDir:        defaultSessionsDir,
 		lockTimeout:        lockTimeout,
 		handOffPoll:        handOffPoll,
@@ -380,6 +392,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newPlanCmd(e),
 		newPruneCmd(e),
 		newQueueCmd(e),
+		newReleaseCmd(e),
 		newRestartCmd(e),
 		newReviewCmd(e),
 		newReviewBranchCmd(e),

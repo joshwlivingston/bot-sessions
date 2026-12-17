@@ -189,8 +189,12 @@ func waiting(f stageFacts) bool {
 }
 
 // draftIssues returns the issues that draft session r filed, or the note
-// that says why continue can't plan them yet.
+// that says why continue can't plan them yet. A session in another mode,
+// such as a release session, files no issues and gets no note.
 func (e *env) draftIssues(r session.Session) (filed []int, note string) {
+	if r.Mode != "draft" {
+		return nil, ""
+	}
 	filed = session.Draft{Session: &r}.FiledIssues()
 	switch {
 	case !r.Ready():
