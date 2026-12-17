@@ -17,9 +17,9 @@ func defaultFetchCommitRuns(e *env, root, remote, sha string) ([]gh.Run, error) 
 	return e.gh.CommitRuns(root, repo, sha)
 }
 
-// ciCheck fails unless at least one workflow run that a push of commit sha
-// started exists, and every such run passed. It reads no workflow name, so
-// it works in any repository.
+// ciCheck fails unless a workflow run that a push of commit sha started
+// succeeded, and every other such run succeeded, was skipped or was neutral.
+// It reads no workflow name, so it works in any repository.
 func (e *env) ciCheck(root, remote, sha string) error {
 	runs, err := e.fetchCommitRuns(e, root, remote, sha)
 	if err != nil {
@@ -34,16 +34,23 @@ func ciRefusal(sha string, runs []gh.Run) error {
 		return fmt.Errorf("commit %s lacks CI runs from a push; a release waits until one passes", shortSHA(sha))
 	}
 	var lines []string
+	passed := false
 	for _, r := range runs {
 		state := r.Status
 		if r.Status == "completed" {
 			switch r.Conclusion {
-			case "success", "skipped", "neutral":
+			case "success":
+				passed = true
+				continue
+			case "skipped", "neutral":
 				continue
 			}
 			state = r.Conclusion
 		}
 		lines = append(lines, fmt.Sprintf("  %s run %d is %s: %s", r.Workflow, r.ID, state, r.URL))
+	}
+	if len(lines) == 0 && !passed {
+		return fmt.Errorf("commit %s lacks a CI run that succeeded; each of its runs was skipped or neutral", shortSHA(sha))
 	}
 	if len(lines) == 0 {
 		return nil

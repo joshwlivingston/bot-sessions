@@ -21,6 +21,8 @@ func TestCICheck(t *testing.T) {
 			"commit 0123456 has CI runs that failed or are still running:\n  lint run 3 is failure: https://x/runs/3"},
 		{"pending", []gh.Run{{ID: 4, Workflow: "ci", Status: "in_progress", URL: "https://x/runs/4"}},
 			"commit 0123456 has CI runs that failed or are still running:\n  ci run 4 is in_progress: https://x/runs/4"},
+		{"only skipped", []gh.Run{{ID: 5, Workflow: "ci", Status: "completed", Conclusion: "skipped", URL: "https://x/runs/5"}},
+			"commit 0123456 lacks a CI run that succeeded; each of its runs was skipped or neutral"},
 		{"without runs", nil, "commit 0123456 lacks CI runs from a push; a release waits until one passes"},
 	}
 	for _, tt := range tests {
