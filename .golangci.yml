@@ -1,0 +1,7 @@
+version: "2"
+
+linters:
+  exclusions:
+    # Close, Remove and print calls drop their errors on purpose.
+    presets:
+      - std-error-handling

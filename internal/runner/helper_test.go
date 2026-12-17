@@ -56,8 +56,8 @@ func TestMain(m *testing.M) {
 			if err != nil {
 				os.Exit(1)
 			}
-			_, _ = fmt.Fprintln(f, "interrupted")
-			_ = f.Close()
+			fmt.Fprintln(f, "interrupted")
+			f.Close()
 		}
 	case "deaf-parent":
 		// Start a deaf child on this console, print its PID and exit on
