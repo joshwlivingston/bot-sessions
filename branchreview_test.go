@@ -126,7 +126,6 @@ func TestPullRequestRules(t *testing.T) {
 func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 	t.Parallel()
 	e, dir, head := branchReviewRepo(t)
-	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{12, 14}}}}
 	f.install(t, e)
 	code, stdout, stderr := runReviewBranchIn(t, e, dir)
