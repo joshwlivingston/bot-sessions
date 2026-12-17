@@ -267,7 +267,8 @@ func TestSessionKeepsUnsavedWorkWithoutAsking(t *testing.T) {
 }
 
 // fakeHandOff stands in for a Claude Code that ran bot-sessions end 14 in
-// its session, and whose turn then ended. It waits to be ended.
+// its session, and whose turn then ended. It waits to be ended. With
+// BOT_SESSIONS_UNREADY set, no turn ends ready, and it exits at once.
 func fakeHandOff() int {
 	e, err := newEnv()
 	if err != nil {
@@ -295,15 +296,54 @@ func fakeHandOff() int {
 	if n := os.Getenv("BOT_SESSIONS_NEXT"); n != "" {
 		next = strings.Fields(n)
 	}
+	unready := os.Getenv("BOT_SESSIONS_UNREADY") != ""
 	if _, err := e.updateRecord(wd, func(r *session.Session) {
 		r.RecordNext(next)
-		handOffTurn(r)
+		if !unready {
+			handOffTurn(r)
+		}
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	if unready {
+		return 0
+	}
 	time.Sleep(time.Minute)
 	return 0
+}
+
+func TestSessionNamesWhyHandOffDidNotRun(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(t.TempDir(), "gone", "bot-sessions")
+	for _, tc := range []struct {
+		name, self, reason string
+	}{
+		{"program gone", gone, "the session's hooks found neither " + gone + " nor bot-sessions on PATH"},
+		{"turn unready", os.Args[0], "no turn ended ready after it was recorded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, wt := startedSession(t)
+			root, err := e.git.Root(e.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.selfPath = func() (string, error) { return tc.self, nil }
+			setStdin(e, "\n")
+			// Only git stays on PATH, so bot-sessions is missing from it.
+			t.Setenv("PATH", filepath.Dir(git))
+			t.Setenv("BOT_SESSIONS_UNREADY", "1")
+			t.Setenv("BOT_SESSIONS_NEXT", "plan 536")
+			code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
+			want := "bot-sessions session: bot-sessions plan 536 did not run, because " + tc.reason + "; run bot-sessions -C " + shellQuote(filepath.FromSlash(root)) + " plan 536\n"
+			if code != 0 || stderr != want {
+				t.Errorf("exit code = %d, stderr:\n%s\nwant:\n%s", code, stderr, want)
+			}
+		})
+	}
 }
 
 func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {

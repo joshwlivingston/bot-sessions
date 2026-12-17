@@ -194,12 +194,49 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		}
 		return e.removeEphemeral(root, stdout)
 	}
+	pending := e.pendingNext(worktree)
 	// Nobody may be at the tab to answer, and the claim would block every
 	// other command while the question waits. end and prune ask instead.
 	if _, err := e.closeSession(root, rec, false, false, func(string) bool { return false }, stdout); err != nil {
 		return err
 	}
-	return e.removeEphemeral(root, stdout)
+	if err := e.removeEphemeral(root, stdout); err != nil {
+		return err
+	}
+	if pending != nil {
+		// The error keeps the tab open until Enter, so the reason stays
+		// readable.
+		return errors.New(missedHandOff(self, root, pending))
+	}
+	return nil
+}
+
+// pendingNext returns the next command that worktree's session recorded and
+// never ran, because no turn ended ready afterward. A session that another
+// process is closing has none.
+func (e *env) pendingNext(worktree string) []string {
+	records, err := e.loadSessions()
+	if err != nil {
+		return nil
+	}
+	i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, worktree) })
+	if i < 0 || records[i].Closing() {
+		return nil
+	}
+	return records[i].Next()
+}
+
+// missedHandOff says why next did not run after Claude Code exited, and
+// how to run it. The Stop hook marks a turn ready, and it fails when it
+// finds neither self nor bot-sessions on PATH.
+func missedHandOff(self, root string, next []string) string {
+	reason := "no turn ended ready after it was recorded"
+	if _, err := os.Stat(self); err != nil {
+		if _, err := exec.LookPath("bot-sessions"); err != nil {
+			reason = fmt.Sprintf("the session's hooks found neither %s nor bot-sessions on PATH", self)
+		}
+	}
+	return fmt.Sprintf("%s did not run, because %s; run %s", quoteWords(append([]string{"bot-sessions"}, next...)), reason, quoteWords(append([]string{"bot-sessions", "-C", root}, next...)))
 }
 
 // ephemeralMarker is a file in the records' folder. It marks a clone that
