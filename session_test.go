@@ -346,6 +346,116 @@ func TestSessionNamesWhyHandOffDidNotRun(t *testing.T) {
 	}
 }
 
+// fakeDraftHandOff stands in for a Claude Code in a draft session that
+// files issue 15, runs bot-sessions plan 15 and ends its turn, with settings
+// as its --settings value. It runs the Stop hooks with the bash that
+// BOT_SESSIONS_BASH names, as Claude Code does, and waits to be ended.
+func fakeDraftHandOff(settings string) int {
+	fail := func(err error) int {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	e, err := newEnv()
+	if err != nil {
+		return fail(err)
+	}
+	wd := e.dir
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		records, err := e.loadSessions()
+		if err != nil {
+			return fail(err)
+		}
+		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fail(errors.New("the wrapper never recorded this process"))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := e.updateRecord(wd, func(r *session.Session) { session.Draft{Session: r}.MarkFiled(15, true) }); err != nil {
+		return fail(err)
+	}
+	// plan 15 hands off the same way after it checks the issue on GitHub,
+	// which the test lacks.
+	e.runArgs = []string{"plan", "15"}
+	if ok, err := e.handOff(io.Discard); err != nil || !ok {
+		return fail(fmt.Errorf("plan 15 recorded no hand-off: %v", err))
+	}
+	var s struct {
+		Hooks map[string][]struct{ Hooks []struct{ Command string } }
+	}
+	if err := json.Unmarshal([]byte(settings), &s); err != nil {
+		return fail(err)
+	}
+	event, err := json.Marshal(map[string]string{"hook_event_name": "Stop", "cwd": wd, "last_assistant_message": "Filed #15."})
+	if err != nil {
+		return fail(err)
+	}
+	for _, g := range s.Hooks["Stop"] {
+		for _, h := range g.Hooks {
+			cmd := exec.Command(os.Getenv("BOT_SESSIONS_BASH"), "-c", h.Command)
+			cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = wd, strings.NewReader(string(event)), os.Stderr, os.Stderr
+			if err := cmd.Run(); err != nil {
+				return fail(fmt.Errorf("Stop hook %q: %v", h.Command, err))
+			}
+		}
+	}
+	time.Sleep(time.Minute)
+	return 0
+}
+
+func TestDraftSessionHandsOffToPlanAfterItsProgramMoves(t *testing.T) {
+	t.Setenv("BOT_SESSIONS_BASH", hookBash(t))
+	e, wt := startedSession(t)
+	root, err := e.git.Root(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	name := "bot-sessions"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), binary, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	calls := filepath.Join(dir, "calls.json")
+	t.Setenv("BOT_SESSIONS_CALLS", calls)
+	e.selfPath = func() (string, error) { return filepath.Join(dir, "moved", name), nil }
+	e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
+	prompt := filepath.Join(dir, "draft-1.md")
+	writeFile(t, prompt, "draft an issue")
+	inside := *e
+	inside.moveTo(wt)
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-draft-handoff")
+	began := time.Now()
+	var stdout, stderr strings.Builder
+	if code := inside.run([]string{"session", "--mode", "draft", "--prompt-file", prompt, "--", os.Args[0]}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	if took := time.Since(began); took > 30*time.Second {
+		t.Errorf("the session took %s, so the wrapper waited for Claude Code instead of ending it", took)
+	}
+	var got []string
+	if err := json.Unmarshal([]byte(readFile(t, calls)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 || got[0] != "-C" || !e.samePath(got[1], filepath.FromSlash(root)) || !slices.Equal(got[2:], []string{"plan", "15"}) {
+		t.Errorf("bot-sessions on PATH got %q, want -C %s plan 15", got, root)
+	}
+}
+
 func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
 	e, wt := startedSession(t)
 	e.selfPath = func() (string, error) { return os.Args[0], nil }
