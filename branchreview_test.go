@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,6 +36,8 @@ type fakeBranchReview struct {
 	issues []int
 	// runs holds each queued roborev task, in order.
 	runs []queuedRun
+	// failLabel makes queuing a task fail when its label starts with it.
+	failLabel string
 }
 
 type queuedRun struct {
@@ -60,6 +63,9 @@ func (f *fakeBranchReview) install(t *testing.T, e *env) {
 		return texts, nil
 	}
 	e.enqueueRun = func(e *env, dir, prompt, label string) (int, error) {
+		if f.failLabel != "" && strings.HasPrefix(label, f.failLabel) {
+			return 0, errors.New("roborev run: daemon not running")
+		}
 		f.runs = append(f.runs, queuedRun{dir, prompt, label, e.roborevArgs})
 		return 41 + len(f.runs), nil
 	}
@@ -149,6 +155,20 @@ func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 	want := "queued branch review 42 of feat/x at " + head[:7] + " against #12, #14\nrun: roborev wait --job 42\nqueued pull request review 43 of PR #30 at " + head[:7] + "\nrun: roborev wait --job 43\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestReviewBranchPrintsTheWaitCommandWhenTheSecondReviewFails(t *testing.T) {
+	t.Parallel()
+	e, dir, head := branchReviewRepo(t)
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{12}}}, failLabel: "pr-review:"}
+	f.install(t, e)
+	code, stdout, stderr := runReviewBranchIn(t, e, dir)
+	if want := "queued branch review 42 of feat/x at " + head[:7] + " against #12\nrun: roborev wait --job 42\n"; code != 1 || stdout != want {
+		t.Errorf("exit code = %d, stdout = %q, want 1 and %q", code, stdout, want)
+	}
+	if want := "bot-sessions review-branch: roborev run: daemon not running\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 }
 
