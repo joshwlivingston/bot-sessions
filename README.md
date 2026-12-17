@@ -44,9 +44,13 @@ flowchart LR
     e7@{ animation: slow }
 
     %% Restarts
-    review .-> build
-    review & build .-> plan
-    review & build & plan .-> draft
+    review e8@-.->|restart -m build| build
+    review & build e9@-.->|restart -m plan| plan
+    review & build & plan e10@-.->|draft| draft
+
+    e8@{ animation: slow }
+    e9@{ animation: slow }
+    e10@{ animation: slow }
 
     %% Github light/dark mode-friendly styling
     classDef sessionNode fill:#1f6feb22,stroke:#1f6feb,stroke-width:2px
