@@ -873,7 +873,7 @@ func TestSessionWithoutIssueRecordsAndDropsRecord(t *testing.T) {
 
 func TestSessionWithoutIssueRefusesIssueRecord(t *testing.T) {
 	e, wt := startedSession(t)
-	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
+	setWrapper(t, e, wt, 0, time.Now().Add(-time.Hour))
 	before, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
@@ -893,6 +893,19 @@ func TestSessionWithoutIssueRefusesIssueRecord(t *testing.T) {
 	}
 	if after, err := e.loadSessions(); err != nil || !reflect.DeepEqual(after, before) {
 		t.Errorf("records = %+v, %v, want %+v", after, err, before)
+	}
+}
+
+func TestSessionWithoutIssueDropsRecordWhenClaudeFailsToStart(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	setStdin(e, "\n")
+	var stdout, stderr strings.Builder
+	missing := filepath.Join(t.TempDir(), "missing-claude")
+	if code := e.run([]string{"session", "--", missing}, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "missing-claude") {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and the start error", code, stderr.String())
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
+		t.Errorf("records = %+v, %v, want none", records, err)
 	}
 }
 

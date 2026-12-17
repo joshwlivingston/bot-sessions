@@ -98,7 +98,13 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	// command in the worktree until then.
 	started := false
 	defer func() {
-		if err != nil && !started {
+		switch {
+		case err == nil || started:
+		// A session without a mode leaves another session's record alone,
+		// and removes its own record, which no command but prune would.
+		case opts.Mode == "":
+			e.dropOwnRecord(worktree, os.Getpid())
+		default:
 			e.failRecord(worktree, os.Getpid(), err.Error())
 		}
 	}()
@@ -462,6 +468,16 @@ func (e *env) claim(rec session.Session) error {
 			return records, nil
 		}
 		return append(records, rec), nil
+	})
+}
+
+// dropOwnRecord removes the record of the session without a mode in
+// worktree that the wrapper pid holds, and leaves every other record.
+func (e *env) dropOwnRecord(worktree string, pid int) error {
+	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
+		return slices.DeleteFunc(records, func(r session.Session) bool {
+			return e.samePath(r.Worktree, worktree) && r.Mode == "" && r.WrapperPID == pid
+		}), nil
 	})
 }
 
