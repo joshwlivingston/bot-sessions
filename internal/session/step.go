@@ -83,8 +83,8 @@ type Checks interface {
 	// CommitsReviewed reports whether roborev reviewed each of dir's
 	// commits and every review is handled.
 	CommitsReviewed(dir string) (bool, error)
-	// BranchReviewed reports whether a branch review of dir's HEAD passed
-	// or was skipped.
+	// BranchReviewed reports whether both branch reviews of dir's HEAD
+	// passed or were skipped.
 	BranchReviewed(dir string) (bool, error)
 	// Merged reports whether a merged pull request has branch as its head.
 	Merged(dir, branch string) (bool, error)
@@ -304,8 +304,7 @@ func (b Build) Prepare(c Checks) error {
 	return c.SaveApproved(b.Issue)
 }
 
-// Review is a session that reviews an issue's branch and opens its pull
-// request.
+// Review is a session that reviews an issue's branch and its pull request.
 type Review struct{ issueStep }
 
 // Replaces reports whether mode is build. The build session's work is done

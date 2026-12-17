@@ -1621,13 +1621,13 @@ func TestSessionCommandUsesClaudeAdapter(t *testing.T) {
 }
 
 // readyReviews makes a build or review session in wt ready: its commit
-// review is closed, the branch review of HEAD is done, and its pull request
-// is merged.
+// review is closed, both branch reviews of HEAD are done, and its pull
+// request is merged.
 func readyReviews(t *testing.T, e *env, wt string) {
 	t.Helper()
 	head := strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD"))
 	e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) {
-		return []roborev.Job{{ID: 6, Status: "done", Closed: true, GitRef: branchReviewRef(head)}}, nil
+		return []roborev.Job{{ID: 6, Status: "done", Closed: true, GitRef: branchReviewRef(head)}, {ID: 7, Status: "done", Closed: true, GitRef: prReviewRef(head)}}, nil
 	}
 	e.mergedPR = func(*env, string, string) (bool, error) { return true, nil }
 }

@@ -6,7 +6,7 @@ Usage:
   bot-sessions review-gate
 
 Flags:
-      --branch    also wait until a branch review of HEAD is done and closed, as a review session does
+      --branch    also wait until both branch reviews of HEAD, of the diff and of the pull request, are done and closed, as a review session does
   -h, --help      help for review-gate
       --skip ID   stop blocking on failed roborev job ID
 

@@ -1,2 +1,2 @@
-This review session ends its turn only after the newest branch review of HEAD is done and closed. Keep the turn going and send the maintainer nothing until then.
+This review session ends its turn only after both branch reviews of HEAD, of the diff and of the pull request, are done and closed. Keep the turn going and send the maintainer nothing until then.
 - Branch review job 5 of HEAD HEADSHA ended with status failed: agent: claude exited: exit status 1. Run `bot-sessions review-branch` again. If the new review fails too, run `bot-sessions review-gate --skip <id>` with the new job's id, which asks the maintainer to approve the skip. If `bot-sessions review-branch` fails, ask the maintainer with a question tool that keeps the turn going, such as `AskUserQuestion`.
