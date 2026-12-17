@@ -1,6 +1,8 @@
 // Package singledash rejects a long flag written with one dash, such as
 // -mode. pflag reads -mode as the short flag -m with the value ode when -m
-// takes a value, and the command would run with the wrong value.
+// takes a value, and the command would run with the wrong value. It also
+// finds the first word that pflag reads as an argument, with the same rules
+// for short-flag groups.
 package singledash
 
 import (
