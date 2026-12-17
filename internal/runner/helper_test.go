@@ -56,8 +56,8 @@ func TestMain(m *testing.M) {
 			if err != nil {
 				os.Exit(1)
 			}
-			fmt.Fprintln(f, "interrupted")
-			f.Close()
+			_, _ = fmt.Fprintln(f, "interrupted")
+			_ = f.Close()
 		}
 	case "deaf-parent":
 		// Start a deaf child on this console, print its PID and exit on
@@ -102,7 +102,7 @@ func startHelper(t *testing.T, mode string) (int, *bufio.Reader) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go cmd.Wait()
-	t.Cleanup(func() { cmd.Process.Kill() })
+	go func() { _ = cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
 	return cmd.Process.Pid, bufio.NewReader(out)
 }

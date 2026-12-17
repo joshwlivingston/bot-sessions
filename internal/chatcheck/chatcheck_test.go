@@ -96,7 +96,7 @@ func TestCheckDeniesFirst(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		if _, err := f.WriteString(strings.Join(lines, "\n") + "\n"); err != nil {
 			t.Fatal(err)
 		}
@@ -135,7 +135,7 @@ func TestCheckWaitsForLateText(t *testing.T) {
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 			if err == nil {
 				_, err = f.Write(append(late, '\n'))
-				f.Close()
+				_ = f.Close()
 			}
 			done <- err
 		}()
