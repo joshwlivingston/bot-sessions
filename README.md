@@ -20,7 +20,7 @@ flowchart TD
 
     issue(["Issue N"]) ==> plan
     plan["Plan"] ==> build
-    build["Build"] ==> review
+    build["Build"] ==>|submit N| review
     review["Review"] ==> main
     main([main]) ==> draft
     draft["Draft"] ==> issue
@@ -62,14 +62,14 @@ bot-sessions plan N
 bot-sessions build N
 ```
 
-## Review the branch
-```sh
-bot-sessions review N
-```
-
 ## Submit the pull request
 ```sh
 bot-sessions submit N
+```
+
+## Review the branch
+```sh
+bot-sessions review N
 ```
 
 ## Merge after review

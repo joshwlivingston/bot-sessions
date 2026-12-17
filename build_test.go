@@ -29,6 +29,8 @@ func TestBuild(t *testing.T) {
 	for n, body := range drafts {
 		writeFile(t, filepath.Join(dir, "plans", n+".draft.md"), body)
 	}
+	writeFile(t, filepath.Join(dir, "plans", "14.pr.md"), "feat: old\n\nCloses #14\n")
+	writeFile(t, filepath.Join(dir, "plans", "20.pr.md"), "feat: other\n\nCloses #20\n")
 	setRangeIssues(t, e, 14, 16)
 	code, stdout, stderr := runBuildCode(e, "14", "15:16")
 	if code != 0 {
@@ -45,7 +47,7 @@ func TestBuild(t *testing.T) {
 			t.Errorf("plans/%s.md = %q, %v, want %q", n, got, err, body)
 		}
 	}
-	if got, want := planFiles(t, dir), "14.md, 16.md"; got != want {
+	if got, want := planFiles(t, dir), "14.md, 16.md, 20.pr.md"; got != want {
 		t.Errorf("plan files = %q, want %q", got, want)
 	}
 }

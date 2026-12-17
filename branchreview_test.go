@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,7 @@ func branchReviewRepo(t *testing.T) (*env, string, string) {
 	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
 	commitAll(t, dir, "feat: add a")
 	setSessionsDir(t, e)
+	isolateRuleLevels(t, e)
 	// Start records the path that git prints, which may differ from the
 	// temporary folder's short or linked form.
 	top := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
@@ -32,12 +34,16 @@ func branchReviewRepo(t *testing.T) (*env, string, string) {
 type fakeBranchReview struct {
 	prs    []gh.BranchPR
 	issues []int
-	prompt string
-	label  string
-	dir    string
+	// runs holds each queued roborev task, in order.
+	runs []queuedRun
+	// failLabel makes queuing a task fail when its label starts with it.
+	failLabel string
+}
+
+type queuedRun struct {
+	dir, prompt, label string
 	// roborevArgs holds the flags for roborev run.
 	roborevArgs []string
-	queued      bool
 }
 
 func (f *fakeBranchReview) install(t *testing.T, e *env) {
@@ -57,9 +63,24 @@ func (f *fakeBranchReview) install(t *testing.T, e *env) {
 		return texts, nil
 	}
 	e.enqueueRun = func(e *env, dir, prompt, label string) (int, error) {
-		f.dir, f.prompt, f.label, f.roborevArgs, f.queued = dir, prompt, label, e.roborevArgs, true
-		return 42, nil
+		if f.failLabel != "" && strings.HasPrefix(label, f.failLabel) {
+			return 0, errors.New("roborev run: daemon not running")
+		}
+		f.runs = append(f.runs, queuedRun{dir, prompt, label, e.roborevArgs})
+		return 41 + len(f.runs), nil
 	}
+}
+
+// run returns the queued task whose label starts with prefix.
+func (f *fakeBranchReview) run(t *testing.T, prefix string) queuedRun {
+	t.Helper()
+	for _, r := range f.runs {
+		if strings.HasPrefix(r.label, prefix) {
+			return r
+		}
+	}
+	t.Fatalf("no task labeled %s* was queued; queued %v", prefix, f.runs)
+	return queuedRun{}
 }
 
 func runReviewBranchIn(t *testing.T, e *env, dir string, args ...string) (int, string, string) {
@@ -77,10 +98,31 @@ func TestBranchReviewPrompt(t *testing.T) {
 	comment.Author.Login = "octo"
 	withCriteria.Comments = []gh.Comment{comment}
 	withoutCriteria := gh.IssueThread{Number: 8, Title: "Fix a typo", Body: "The README spells receive as recieve."}
-	got := branchReviewPrompt([]gh.IssueThread{withCriteria, withoutCriteria}, "origin/main", "abc123", "diff --git a/a.md b/a.md\n+````go\n+x\n+````")
+	pr := gh.BranchPR{Number: 30, Title: "feat: export reports to CSV", Body: "`report --csv` prints CSV.\n\nCloses #7\n"}
+	got := branchReviewPrompt(pr, "feat/csv", []gh.IssueThread{withCriteria, withoutCriteria}, "origin/main", "abc123", "diff --git a/a.md b/a.md\n+````go\n+x\n+````")
 	assertGolden(t, "branch-review-prompt", got)
 }
 
+func TestPRReviewPrompt(t *testing.T) {
+	t.Parallel()
+	issue := gh.IssueThread{Number: 7, Title: "Export to CSV", Body: "Reports export to CSV.\n\n## Acceptance criteria\n\n- [ ] `report --csv` prints CSV.\n"}
+	pr := gh.BranchPR{Number: 30, Title: "feat: export reports to CSV", Body: "`report --csv` prints CSV.\n\n- `report --csv` quotes every field.\n\nCloses #7\n"}
+	rules := "### Pull requests\n\n- The title uses conventional commit format."
+	got := prReviewPrompt(pr, "feat/csv", []gh.IssueThread{issue}, rules, "origin/main", "abc123", "diff --git a/r.go b/r.go\n+func csv() {}")
+	assertGolden(t, "pr-review-prompt", got)
+}
+
+func TestPullRequestRules(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	got, err := e.pullRequestRules(dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got, "### Pull requests\n") || strings.Contains(got, "### Commits") || !strings.Contains(got, "Measure deviations against the issue") {
+		t.Errorf("rules = %q, want the Pull requests section alone", got)
+	}
+}
 func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 	t.Parallel()
 	e, dir, head := branchReviewRepo(t)
@@ -94,32 +136,116 @@ func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 	if !slices.Equal(f.issues, []int{12, 14}) {
 		t.Errorf("issues = %v, want [12 14]", f.issues)
 	}
-	if f.label != "branch-review:"+head {
-		t.Errorf("label = %q, want branch-review:%s", f.label, head)
+	var labels []string
+	for _, r := range f.runs {
+		labels = append(labels, r.label)
+		if !e.samePath(r.dir, dir) {
+			t.Errorf("roborev ran %s in %q, want %q", r.label, r.dir, dir)
+		}
+		if !strings.Contains(r.prompt, "+a\n") || !strings.Contains(r.prompt, "## Diff from origin/main to "+head) {
+			t.Errorf("%s prompt lacks the branch's diff:\n%s", r.label, r.prompt)
+		}
 	}
-	if !e.samePath(f.dir, dir) {
-		t.Errorf("roborev ran in %q, want %q", f.dir, dir)
+	if want := []string{"branch-review:" + head, "pr-review:" + head}; !slices.Equal(labels, want) {
+		t.Errorf("labels = %q, want %q", labels, want)
 	}
-	if !strings.Contains(f.prompt, "+a\n") || !strings.Contains(f.prompt, "## Diff from origin/main to "+head) {
-		t.Errorf("prompt lacks the branch's diff:\n%s", f.prompt)
+	if pr := f.run(t, "pr-review:").prompt; !strings.Contains(pr, "<rules>\n### Pull requests\n") {
+		t.Errorf("pull request review prompt lacks the Pull requests rules:\n%s", pr)
 	}
-	want := "queued branch review 42 of feat/x at " + head[:7] + " against #12, #14\nrun: roborev wait --job 42\n"
+	want := "queued branch review 42 of feat/x at " + head[:7] + " against #12, #14\nrun: roborev wait --job 42\nqueued pull request review 43 of PR #30 at " + head[:7] + "\nrun: roborev wait --job 43\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 }
 
-func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
+func TestReviewBranchPrintsTheWaitCommandWhenTheSecondReviewFails(t *testing.T) {
+	t.Parallel()
+	e, dir, head := branchReviewRepo(t)
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{12}}}, failLabel: "pr-review:"}
+	f.install(t, e)
+	code, stdout, stderr := runReviewBranchIn(t, e, dir)
+	if want := "queued branch review 42 of feat/x at " + head[:7] + " against #12\nrun: roborev wait --job 42\n"; code != 1 || stdout != want {
+		t.Errorf("exit code = %d, stdout = %q, want 1 and %q", code, stdout, want)
+	}
+	if want := "bot-sessions review-branch: roborev run: daemon not running\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
+func TestReviewBranchRefusesWithoutPullRequest(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
 	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{}
+	f.install(t, e)
+	code, stdout, stderr := runReviewBranchIn(t, e, dir)
+	if want := "bot-sessions review-branch: feat/x has no open pull request; run bot-sessions submit N first\n"; code != 1 || stdout != "" || stderr != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and %q", code, stdout, stderr, want)
+	}
+	if len(f.runs) > 0 {
+		t.Errorf("queued %v", f.runs)
+	}
+}
+
+func TestReviewBranchRefusesRulesWithoutPullRequestsSection(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	_, machine := isolateRuleLevels(t, e)
+	writeRule(t, machine, "override", "issues-plans-prs-commits", "## Issues, plans, PRs and commits\n\n### Commits\n\n- Write short commits.\n")
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
+	f.install(t, e)
+	code, _, stderr := runReviewBranchIn(t, e, dir)
+	if want := "bot-sessions review-branch: the issues-plans-prs-commits rules topic lacks a \"### Pull requests\" section; the pull request review measures the title and body against it\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if len(f.runs) > 0 {
+		t.Errorf("queued %v", f.runs)
+	}
+}
+
+func TestReviewBranchAddsTheSessionsIssue(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	addRecord(t, e, session.Session{Issue: 8, Mode: "review", Worktree: dir})
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Title: "feat: x", Body: "Closes #7", Issues: []int{7}}}}
 	f.install(t, e)
 	sub := filepath.Join(dir, "sub")
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, stderr := runReviewBranchIn(t, e, sub); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !slices.Equal(f.issues, []int{7, 8}) {
+		t.Errorf("issues = %v, want [7 8]", f.issues)
+	}
+	if want := "<pull-request number=\"30\" branch=\"feat/x\">\n# feat: x\n\nCloses #7\n</pull-request>\n"; !strings.Contains(f.run(t, "branch-review:").prompt, want) {
+		t.Errorf("branch review prompt lacks %q:\n%s", want, f.run(t, "branch-review:").prompt)
+	}
+}
+
+func TestReviewBranchReadsOneSessionRecord(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	addRecord(t, e, session.Session{Issue: 7, Mode: "review", Worktree: dir})
+	addRecord(t, e, session.Session{Issue: 8, Mode: "build", Worktree: dir})
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{7}}}}
+	f.install(t, e)
+	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !slices.Equal(f.issues, []int{7}) {
+		t.Errorf("issues = %v, want [7]", f.issues)
+	}
+}
+
+func TestReviewBranchUsesTheSessionsIssueWhenThePullRequestClosesNone(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	addRecord(t, e, session.Session{Issue: 9, Mode: "review", Worktree: dir})
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30}}}
+	f.install(t, e)
+	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if !slices.Equal(f.issues, []int{9}) {
@@ -131,16 +257,20 @@ func TestReviewBranchRoborevArgs(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
 	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
-	f := &fakeBranchReview{}
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
 	f.install(t, e)
-	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 || len(f.roborevArgs) != 0 {
-		t.Fatalf("without the flag: exit code = %d, flags = %q, stderr:\n%s", code, f.roborevArgs, stderr)
+	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 || len(f.runs) != 2 || len(f.runs[0].roborevArgs)+len(f.runs[1].roborevArgs) != 0 {
+		t.Fatalf("without the flag: exit code = %d, runs = %v, stderr:\n%s", code, f.runs, stderr)
 	}
-	if code, _, stderr := runReviewBranchIn(t, e, dir, "--roborev-args", "--agent codex"); code != 0 {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	f.runs = nil
+	if code, _, stderr := runReviewBranchIn(t, e, dir, "--roborev-args", "--agent codex"); code != 0 || len(f.runs) != 2 {
+		t.Fatalf("exit code = %d, runs = %v, stderr:\n%s", code, f.runs, stderr)
 	}
-	if want := []string{"--agent", "codex"}; !slices.Equal(f.roborevArgs, want) {
-		t.Errorf("flags = %q, want %q", f.roborevArgs, want)
+	want := []string{"--agent", "codex"}
+	for _, r := range f.runs {
+		if !slices.Equal(r.roborevArgs, want) {
+			t.Errorf("%s flags = %q, want %q", r.label, r.roborevArgs, want)
+		}
 	}
 }
 
@@ -148,14 +278,14 @@ func TestReviewBranchRoborevArgsUnclosedQuote(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
 	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
-	f := &fakeBranchReview{}
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
 	f.install(t, e)
 	code, _, stderr := runReviewBranchIn(t, e, dir, "--roborev-args", `--agent "codex`)
 	if want := "bot-sessions review-branch: --roborev-args has an unclosed \" quote\n"; code != 2 || !strings.HasPrefix(stderr, want) {
 		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, want)
 	}
-	if f.queued {
-		t.Error("the review was queued")
+	if len(f.runs) > 0 {
+		t.Errorf("queued %v", f.runs)
 	}
 }
 
@@ -176,10 +306,6 @@ func TestReviewBranchRefuses(t *testing.T) {
 			name:    "uncommitted changes",
 			prepare: func(t *testing.T, dir string) { writeFile(t, filepath.Join(dir, "a.txt"), "b\n") },
 			want:    "bot-sessions review-branch: the worktree has uncommitted changes; commit each fix first, because the review covers commits only\n",
-		},
-		{
-			name: "no pull request or session",
-			want: "has no recorded session; open a pull request that closes the issue\n",
 		},
 		{
 			name: "several pull requests",
