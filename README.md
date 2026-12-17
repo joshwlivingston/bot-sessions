@@ -19,9 +19,9 @@ flowchart BT
     
     draft["Draft"] ==> issue
     issue(["Issue N"]) ==> plan
-    plan["Plan"] ==> build
-    build["Build"] ==> review
     review["Review"] ==> main
+    build["Build"] ==> review
+    plan["Plan"] ==> build
     main([main]) ==> draft    
    
     review .-> build
