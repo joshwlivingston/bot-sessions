@@ -193,17 +193,17 @@ func TestParseChanged(t *testing.T) {
 		`"n12":{"lastEditedAt":null,"comments":{"nodes":[]},"timelineItems":{"updatedAt":"2026-01-03T00:00:00Z"}},` +
 		`"n14":{"lastEditedAt":"2026-01-02T00:00:00Z","comments":{"nodes":[]},"timelineItems":{"updatedAt":null}},` +
 		`"n16":{"lastEditedAt":null,"comments":{"nodes":[` +
-		`{"authorAssociation":"OWNER","createdAt":"2026-01-04T00:00:00Z","lastEditedAt":null},` +
-		`{"authorAssociation":"NONE","createdAt":"2026-01-09T00:00:00Z","lastEditedAt":null}]},"timelineItems":{"updatedAt":"2026-01-01T00:00:00Z"}},` +
+		`{"createdAt":"2026-01-04T00:00:00Z","lastEditedAt":null},` +
+		`{"createdAt":"2026-01-09T00:00:00Z","lastEditedAt":null}]},"timelineItems":{"updatedAt":"2026-01-01T00:00:00Z"}},` +
 		`"n18":{"lastEditedAt":null,"comments":{"nodes":[` +
-		`{"authorAssociation":"COLLABORATOR","createdAt":"2026-01-01T00:00:00Z","lastEditedAt":"2026-01-05T00:00:00Z"},` +
-		`{"authorAssociation":"CONTRIBUTOR","createdAt":"2026-01-02T00:00:00Z","lastEditedAt":"2026-01-09T00:00:00Z"}]},"timelineItems":{"updatedAt":"2026-01-03T00:00:00Z"}}}}}`
+		`{"createdAt":"2026-01-01T00:00:00Z","lastEditedAt":"2026-01-05T00:00:00Z"},` +
+		`{"createdAt":"2026-01-02T00:00:00Z","lastEditedAt":"2026-01-09T00:00:00Z"}]},"timelineItems":{"updatedAt":"2026-01-03T00:00:00Z"}}}}}`
 	got, err := parseChanged([]byte(out), []int{12, 14, 16, 18})
 	want := map[int]time.Time{
 		12: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC),
 		14: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
-		16: time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC),
-		18: time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC),
+		16: time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC),
+		18: time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC),
 	}
 	if err != nil || !maps.EqualFunc(got, want, time.Time.Equal) {
 		t.Errorf("parseChanged = %v, %v, want %v", got, err, want)
@@ -244,8 +244,8 @@ func TestOpenWorkReadsAuthors(t *testing.T) {
 	if want := []string{"alice", "", "", "", ""}; !slices.Equal(editors, want) {
 		t.Errorf("OutsideEditor = %q, want %q", editors, want)
 	}
-	if got, want := r.Issues[4].Changed(), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
-		t.Errorf("Changed = %v, want %v, without the outside comment", got, want)
+	if got, want := r.Issues[4].Changed(), time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("Changed = %v, want %v, with the comment from NONE", got, want)
 	}
 }
 
