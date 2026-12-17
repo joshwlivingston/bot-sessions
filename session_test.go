@@ -34,51 +34,58 @@ func fakeClaude(mode string, args []string) int {
 		return 1
 	}
 	wd := e.dir
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		records, err := e.loadSessions()
+	records, err := waitRecorded(e, wd)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if mode == "claude-dirty" {
+		if err := os.WriteFile(filepath.Join(wd, "notes.txt"), []byte("draft\n"), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	}
+	if mode == "claude-closing" {
+		// The test process stays alive, like a prune that is
+		// still cleaning up.
+		err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
+			for i := range records {
+				if e.samePath(records[i].Worktree, wd) {
+					records[i].ClosingPID, records[i].ClosingStarted = os.Getppid(), time.Now()
+				}
+			}
+			return records, nil
+		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		for _, r := range records {
-			if e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() {
-				if mode == "claude-dirty" {
-					if err := os.WriteFile(filepath.Join(wd, "notes.txt"), []byte("draft\n"), 0o644); err != nil {
-						fmt.Fprintln(os.Stderr, err)
-						return 1
-					}
-					return 0
-				}
-				if mode == "claude-closing" {
-					// The test process stays alive, like a prune that is
-					// still cleaning up.
-					err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
-						for i := range records {
-							if e.samePath(records[i].Worktree, wd) {
-								records[i].ClosingPID, records[i].ClosingStarted = os.Getppid(), time.Now()
-							}
-						}
-						return records, nil
-					})
-					if err != nil {
-						fmt.Fprintln(os.Stderr, err)
-						return 1
-					}
-					return 0
-				}
-				data, _ := json.Marshal(records)
-				// The wrapper puts --settings and its JSON first.
-				if err := os.WriteFile(args[len(args)-1], data, 0o644); err != nil {
-					fmt.Fprintln(os.Stderr, err)
-					return 1
-				}
-				return 0
-			}
+		return 0
+	}
+	data, _ := json.Marshal(records)
+	// The wrapper puts --settings and its JSON first.
+	if err := os.WriteFile(args[len(args)-1], data, 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// waitRecorded waits until the wrapper records this process as Claude Code
+// in wd, and returns the records.
+func waitRecorded(e *env, wd string) ([]session.Session, error) {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		records, err := e.loadSessions()
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
+			return records, nil
 		}
 		if time.Now().After(deadline) {
-			fmt.Fprintln(os.Stderr, "the wrapper never recorded this process")
-			return 1
+			return nil, errors.New("the wrapper never recorded this process")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -276,21 +283,9 @@ func fakeHandOff() int {
 		return 1
 	}
 	wd := e.dir
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		records, err := e.loadSessions()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
-			break
-		}
-		if time.Now().After(deadline) {
-			fmt.Fprintln(os.Stderr, "the wrapper never recorded this process")
-			return 1
-		}
-		time.Sleep(50 * time.Millisecond)
+	if _, err := waitRecorded(e, wd); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
 	}
 	next := []string{"end", "14"}
 	if n := os.Getenv("BOT_SESSIONS_NEXT"); n != "" {
@@ -360,19 +355,8 @@ func fakeDraftHandOff(settings string) int {
 		return fail(err)
 	}
 	wd := e.dir
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		records, err := e.loadSessions()
-		if err != nil {
-			return fail(err)
-		}
-		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
-			break
-		}
-		if time.Now().After(deadline) {
-			return fail(errors.New("the wrapper never recorded this process"))
-		}
-		time.Sleep(50 * time.Millisecond)
+	if _, err := waitRecorded(e, wd); err != nil {
+		return fail(err)
 	}
 	if _, err := e.updateRecord(wd, func(r *session.Session) { session.Draft{Session: r}.MarkFiled(15, true) }); err != nil {
 		return fail(err)
