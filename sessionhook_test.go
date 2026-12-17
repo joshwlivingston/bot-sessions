@@ -136,15 +136,16 @@ func TestSessionHookBuild(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	for _, tc := range []struct {
 		name, branch, jobs, skipped string
-		want                        bool
+		closed, want                bool
 	}{
-		{"every review closed", "feat/x", `[{"id":6,"status":"done","closed":true}]`, "", true},
-		{"review open", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"done","closed":false}]`, "", false},
-		{"review running", "feat/x", `[{"id":7,"status":"running"}]`, "", false},
-		{"review failed", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"failed"}]`, "", false},
-		{"failed review skipped", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"failed"}]`, "7\n", true},
-		{"no reviews", "feat/x", `[]`, "", false},
-		{"default branch", "main", `[{"id":6,"status":"done","closed":true}]`, "", false},
+		{"every review closed", "feat/x", `[{"id":6,"status":"done","closed":true}]`, "", false, true},
+		{"review open", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"done","closed":false}]`, "", false, false},
+		{"review running", "feat/x", `[{"id":7,"status":"running"}]`, "", false, false},
+		{"review failed", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"failed"}]`, "", false, false},
+		{"failed review skipped", "feat/x", `[{"id":6,"status":"done","closed":true},{"id":7,"status":"failed"}]`, "7\n", false, true},
+		{"no reviews", "feat/x", `[]`, "", false, false},
+		{"default branch", "main", `[{"id":6,"status":"done","closed":true}]`, "", false, false},
+		{"default branch with a closed issue", "main", `[]`, "", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := gateRepo(t, e, tc.branch)
@@ -152,6 +153,11 @@ func TestSessionHookBuild(t *testing.T) {
 				writeFile(t, filepath.Join(dir, ".git", "bot-sessions-skipped-jobs"), tc.skipped)
 			}
 			e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return decodeJobs(t, tc.jobs), nil }
+			states := map[int]string{14: "OPEN"}
+			if tc.closed {
+				states[14] = "CLOSED"
+			}
+			setIssueStates(t, e, states)
 			if got := stopReady(t, e, session.Session{Issue: 14, Mode: "build", Worktree: dir}, "Run bot-sessions review 14."); got != tc.want {
 				t.Errorf("ready = %v, want %v", got, tc.want)
 			}
