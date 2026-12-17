@@ -176,6 +176,23 @@ func TestMergedPR(t *testing.T) {
 	}
 }
 
+func TestCommitRuns(t *testing.T) {
+	t.Parallel()
+	var ran []string
+	stub := stubGh(`GH_TEST_STDOUT=[{"databaseId":7,"workflowName":"ci","status":"completed","conclusion":"success","url":"https://x/runs/7"}]`)
+	g := GH{Command: func(ctx context.Context, dir string, args ...string) *exec.Cmd {
+		ran = args
+		return stub.Command(ctx, dir, args...)
+	}}
+	runs, err := g.CommitRuns("", "github.com/o/r", "abc")
+	if want := []Run{{ID: 7, Workflow: "ci", Status: "completed", Conclusion: "success", URL: "https://x/runs/7"}}; err != nil || !reflect.DeepEqual(runs, want) {
+		t.Errorf("CommitRuns = %+v, %v, want %+v", runs, err, want)
+	}
+	if want := "run list --commit abc --event push --limit 100 --json databaseId,workflowName,status,conclusion,url"; strings.Join(ran, " ") != want {
+		t.Errorf("gh %q, want %q", ran, want)
+	}
+}
+
 func TestOutputMissingGh(t *testing.T) {
 	t.Parallel()
 	out, err := missingGh.Output("", nil, "pr", "list")

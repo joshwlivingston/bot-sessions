@@ -188,6 +188,9 @@ type env struct {
 	fetchIssueStates func(e *env, root, remote string, numbers []int) (map[int]string, error)
 	// mergedPR reports whether a merged pull request has branch as its head.
 	mergedPR func(e *env, dir, branch string) (bool, error)
+	// fetchCommitRuns lists the workflow runs that a push of commit sha
+	// started in a remote's repository.
+	fetchCommitRuns func(e *env, root, remote, sha string) ([]gh.Run, error)
 	// sessionsDir is the folder that holds the session records.
 	sessionsDir func(e *env) (string, error)
 	// lockTimeout is how long a process waits for the records' lock.
@@ -287,6 +290,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		waitReviews:        defaultWaitReviews,
 		fetchIssueStates:   defaultFetchIssueStates,
 		mergedPR:           defaultMergedPR,
+		fetchCommitRuns:    defaultFetchCommitRuns,
 		sessionsDir:        defaultSessionsDir,
 		lockTimeout:        lockTimeout,
 		handOffPoll:        handOffPoll,

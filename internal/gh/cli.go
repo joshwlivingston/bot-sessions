@@ -163,3 +163,20 @@ func CreatedIssue(out []byte) (number, url string, ok bool) {
 	}
 	return m[1], m[0], true
 }
+
+// Run is one GitHub Actions workflow run.
+type Run struct {
+	ID         int64  `json:"databaseId"`
+	Workflow   string `json:"workflowName"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	URL        string `json:"url"`
+}
+
+// CommitRuns lists the workflow runs in repo that a push of commit sha
+// started.
+func (g GH) CommitRuns(dir, repo, sha string) ([]Run, error) {
+	var runs []Run
+	err := g.readJSON(dir, repo, &runs, "run", "list", "--commit", sha, "--event", "push", "--limit", "100", "--json", "databaseId,workflowName,status,conclusion,url")
+	return runs, err
+}
