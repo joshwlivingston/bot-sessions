@@ -23,7 +23,8 @@ func main() {
 		if len(args) == 3 {
 			ref = args[2]
 		}
-		err = changelog.Cut(".", (gh.GH{}).ClosingIssues, args[1], ref)
+		fetch := func(prs []int) (string, []gh.ClosedIssue, error) { return (gh.GH{}).ClosingIssues("", "", prs) }
+		err = changelog.Cut(".", fetch, args[1], ref)
 	case len(args) == 2 && args[0] == "notes":
 		var body string
 		if body, err = changelog.Notes(".", args[1]); err == nil {

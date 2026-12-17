@@ -1,0 +1,13 @@
+cut, tag and push a release, one stage each run
+
+TAG has the form v<major>.<minor>.<patch>[-alpha|-beta|-rc]. Each run reads the release's state on GitHub and in Git, and does the next stage. Without a release pull request, release checks CI on main's head, cuts TAG's section of CHANGELOG.md on chore/release-TAG in a new worktree, commits it, and opens a release session. The session rewrites the section, pushes the branch and opens the pull request. While the pull request is open and contains main's head, release prints the pull request. When main moved, release closes the release session and cuts the section again from main. After the pull request merges, release checks CI on the merge commit, tags it, pushes the tag to the upstream remote, and closes the release session. A commit passes CI when a workflow run that a push started succeeded, and every other such run succeeded, was skipped or was neutral.
+
+Usage:
+  bot-sessions release [--notes] TAG
+
+Flags:
+  -h, --help    help for release
+      --notes   print TAG's section of CHANGELOG.md in this folder
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

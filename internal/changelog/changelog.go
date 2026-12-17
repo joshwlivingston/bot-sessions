@@ -26,7 +26,7 @@ import (
 const Path = "CHANGELOG.md"
 
 // Fetch asks GitHub for the repository's URL and the issues that the pull
-// requests close. gh.GH's ClosingIssues is one.
+// requests close.
 type Fetch func(prs []int) (string, []gh.ClosedIssue, error)
 
 // Notes returns tag's section without its heading.

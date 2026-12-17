@@ -406,6 +406,35 @@ func TestIssueID(t *testing.T) {
 	}
 }
 
+func TestParseHeadPRs(t *testing.T) {
+	t.Parallel()
+	out := []byte(`[
+		{"number":7,"state":"MERGED","url":"https://x/pull/7","headRefOid":"aaa","mergeCommit":{"oid":"bbb"},"headRepositoryOwner":{"login":"O"}},
+		{"number":8,"state":"OPEN","url":"https://x/pull/8","headRefOid":"ccc","mergeCommit":null,"headRepositoryOwner":{"login":"o"}},
+		{"number":9,"state":"OPEN","url":"https://x/pull/9","headRefOid":"ddd","mergeCommit":null,"headRepositoryOwner":{"login":"someone"}}
+	]`)
+	got, err := parseHeadPRs(out, "o")
+	want := []HeadPR{
+		{Number: 7, State: "MERGED", URL: "https://x/pull/7", HeadSHA: "aaa", MergeCommit: "bbb"},
+		{Number: 8, State: "OPEN", URL: "https://x/pull/8", HeadSHA: "ccc"},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("parseHeadPRs = %+v, %v, want %+v", got, err, want)
+	}
+}
+
+func TestClosingIssuesNamesTheRepository(t *testing.T) {
+	t.Parallel()
+	var got []string
+	g := GH{GraphQL: func(_ context.Context, host, repo, _ string, _ map[string]string) ([]byte, error) {
+		got = []string{host, repo}
+		return []byte(`{"data":{"repository":{"url":"https://h/o/r"}}}`), nil
+	}}
+	if url, _, err := g.ClosingIssues("h", "h/o/r", nil); err != nil || url != "https://h/o/r" || !reflect.DeepEqual(got, []string{"h", "h/o/r"}) {
+		t.Errorf("ClosingIssues = %q, %v, queried %q", url, err, got)
+	}
+}
+
 func TestParseClosingIssues(t *testing.T) {
 	t.Parallel()
 	out := []byte(`{"data":{"repository":{"url":"https://github.com/o/r",

@@ -1,10 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func TestCICheck(t *testing.T) {
@@ -53,5 +60,236 @@ func TestCICheckFetchFails(t *testing.T) {
 	}}
 	if err := e.ciCheck("/r", "origin", "0123456789"); err == nil || err.Error() != "listing the CI runs of commit 0123456: HTTP 401" {
 		t.Errorf("ciCheck = %v", err)
+	}
+}
+
+// releaseFixture is a repository whose origin has v0.1.0 and the later
+// merged pull request #2. GitHub's answers come from runs, the CI runs of
+// every commit, and prs, the release pull requests.
+type releaseFixture struct {
+	e     *env
+	root  string
+	argvs *[][]string
+	runs  []gh.Run
+	prs   []gh.HeadPR
+}
+
+var greenRun = gh.Run{ID: 1, Workflow: "ci", Status: "completed", Conclusion: "success", URL: "https://x/runs/1"}
+
+func newReleaseFixture(t *testing.T) *releaseFixture {
+	t.Helper()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	f := &releaseFixture{e: e, argvs: fakeStart(t, e, "windows"), runs: []gh.Run{greenRun}}
+	mustGit(t, dir, "config", "user.name", "t")
+	mustGit(t, dir, "config", "user.email", "t@example.com")
+	commitAll(t, dir, "feat: first (#1)")
+	mustGit(t, dir, "tag", "v0.1.0")
+	commitAll(t, dir, "feat: second (#2)")
+	mustGit(t, dir, "push", "-q", "origin", "HEAD:refs/heads/main", "refs/tags/v0.1.0")
+	root, err := e.startRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.root = root
+	e.ghRepo = func(*env, string, string) (string, string, error) { return "github.com", "github.com/o/r", nil }
+	e.fetchCommitRuns = func(*env, string, string, string) ([]gh.Run, error) { return f.runs, nil }
+	e.fetchReleasePRs = func(*env, string, string, string) ([]gh.HeadPR, error) { return f.prs, nil }
+	e.closingIssues = func(_ *env, _, _ string, prs []int) (string, []gh.ClosedIssue, error) {
+		var issues []gh.ClosedIssue
+		for _, n := range prs {
+			issues = append(issues, gh.ClosedIssue{Number: n + 10, Title: fmt.Sprintf("Issue %d", n+10), Labels: []string{"feat"}})
+		}
+		return "https://github.com/o/r", issues, nil
+	}
+	return f
+}
+
+func (f *releaseFixture) run(args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := f.e.run(append([]string{"release"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func (f *releaseFixture) worktree() string { return session.ReleaseDir(f.root, "v0.2.0") }
+
+// cut runs release v0.2.0 without a release pull request, and checks the
+// cut.
+func (f *releaseFixture) cut(t *testing.T) {
+	t.Helper()
+	code, _, stderr := f.run("v0.2.0")
+	if code != 0 || stderr != "" {
+		t.Fatalf("release v0.2.0 = %d, stderr %q", code, stderr)
+	}
+	f.checkCut(t, 1)
+}
+
+// checkCut checks that the release branch holds one cut commit on top of
+// origin's main, and that the last of sessions opened sessions is the
+// release session.
+func (f *releaseFixture) checkCut(t *testing.T, sessions int) {
+	t.Helper()
+	wt := f.worktree()
+	if got := mustGit(t, wt, "log", "--format=%s", "origin/main..HEAD"); got != "chore: cut the v0.2.0 section in CHANGELOG.md\n" {
+		t.Errorf("commits on the branch = %q", got)
+	}
+	if got := mustGit(t, wt, "branch", "--show-current"); got != "chore/release-v0.2.0\n" {
+		t.Errorf("branch = %q", got)
+	}
+	if len(*f.argvs) != sessions {
+		t.Fatalf("opened %d sessions, want %d", len(*f.argvs), sessions)
+	}
+	argv := (*f.argvs)[sessions-1]
+	i := slices.Index(argv, "--prompt-file")
+	if !slices.Contains(argv, "release") || i < 0 {
+		t.Fatalf("session argv = %q, want a release session with a prompt file", argv)
+	}
+	if prompt := readFile(t, argv[i+1]); !strings.HasPrefix(prompt, "release v0.2.0\n") {
+		t.Errorf("prompt = %q", prompt)
+	}
+	records, err := f.e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(records, func(r session.Session) bool { return r.Mode == "release" && f.e.samePath(r.Worktree, wt) }) {
+		t.Errorf("records = %+v, want a release session in %s", records, wt)
+	}
+}
+
+func TestReleaseCut(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	f.cut(t)
+	if got := readFile(t, filepath.Join(f.worktree(), "CHANGELOG.md")); !strings.Contains(got, "## v0.2.0\n\n### Features\n\n- Issue 12 ([#12](https://github.com/o/r/issues/12)).\n") {
+		t.Errorf("CHANGELOG.md = %q", got)
+	}
+	code, stdout, stderr := f.run("v0.2.0")
+	if want := "the release session for v0.2.0 works in " + f.worktree() + ", and has yet to open the pull request\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("second run = %d, stdout %q, stderr %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if len(*f.argvs) != 1 {
+		t.Errorf("the second run opened a session")
+	}
+}
+
+func TestReleaseRefusesRedCI(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	f.runs = []gh.Run{{ID: 9, Workflow: "ci", Status: "completed", Conclusion: "failure", URL: "https://x/runs/9"}}
+	code, _, stderr := f.run("v0.2.0")
+	if code != 1 || !strings.HasSuffix(stderr, "has CI runs that failed or are still running:\n  ci run 9 is failure: https://x/runs/9\n") {
+		t.Errorf("release = %d, stderr %q", code, stderr)
+	}
+	if _, err := os.Stat(f.worktree()); !os.IsNotExist(err) || len(*f.argvs) != 0 {
+		t.Errorf("a refused release created %s or opened a session: %v", f.worktree(), err)
+	}
+}
+
+func TestReleaseFailedCutRemovesWorktree(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	code, _, stderr := f.run("v0.3.0")
+	if code != 1 || stderr != "bot-sessions release: v0.3.0 skips a version after v0.1.0\n" {
+		t.Errorf("release v0.3.0 = %d, stderr %q", code, stderr)
+	}
+	if _, err := os.Stat(session.ReleaseDir(f.root, "v0.3.0")); !os.IsNotExist(err) {
+		t.Errorf("the worktree stayed: %v", err)
+	}
+	if got := mustGit(t, f.root, "branch", "--list", "chore/release-v0.3.0"); got != "" {
+		t.Errorf("the branch stayed: %q", got)
+	}
+}
+
+func TestReleaseWaitsForOpenPR(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	head := strings.TrimSpace(mustGit(t, f.root, "rev-parse", "origin/main"))
+	f.prs = []gh.HeadPR{{Number: 7, State: "OPEN", URL: "https://x/pull/7", HeadSHA: head}}
+	code, stdout, stderr := f.run("v0.2.0")
+	if want := "the release pull request #7 is open and contains origin's head: https://x/pull/7\nafter it merges, run: bot-sessions release v0.2.0\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("release = %d, stdout %q, stderr %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if len(*f.argvs) != 0 {
+		t.Error("release opened a session while the pull request waits")
+	}
+}
+
+func TestReleaseRecutsAfterMainMoves(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	f.cut(t)
+	wt := f.worktree()
+	mustGit(t, wt, "push", "-q", "origin", "HEAD:refs/heads/chore/release-v0.2.0")
+	f.prs = []gh.HeadPR{{Number: 7, State: "OPEN", URL: "https://x/pull/7", HeadSHA: strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD"))}}
+	commitAll(t, f.root, "fix: third (#3)")
+	mustGit(t, f.root, "push", "-q", "origin", "HEAD:refs/heads/main")
+	code, stdout, stderr := f.run("v0.2.0")
+	if code != 0 || !strings.HasPrefix(stdout, "origin moved after the release pull request #7; cutting v0.2.0 again\nclosing the release session for release-v0.2.0\n") {
+		t.Errorf("release = %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	f.checkCut(t, 2)
+	if got := readFile(t, filepath.Join(wt, "CHANGELOG.md")); !strings.Contains(got, "Issue 13") {
+		t.Errorf("CHANGELOG.md lacks the new pull request's issue:\n%s", got)
+	}
+}
+
+func TestReleaseTagsMergeCommit(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	f.cut(t)
+	mustGit(t, f.worktree(), "push", "-q", "origin", "HEAD:refs/heads/chore/release-v0.2.0")
+	merge := strings.TrimSpace(mustGit(t, f.root, "rev-parse", "origin/main"))
+	f.prs = []gh.HeadPR{{Number: 7, State: "MERGED", MergeCommit: merge}}
+	code, stdout, stderr := f.run("v0.2.0")
+	if want := "tagged v0.2.0 at " + merge[:7] + " and pushed it to origin\nclosing the release session for release-v0.2.0\n"; code != 0 || !strings.HasPrefix(stdout, want) || stderr != "" {
+		t.Errorf("release = %d, stdout %q, stderr %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	if got := mustGit(t, f.root, "ls-remote", "--tags", "origin", "refs/tags/v0.2.0"); !strings.HasPrefix(got, merge) {
+		t.Errorf("origin's tag = %q, want %s", got, merge)
+	}
+	if _, err := os.Stat(f.worktree()); !os.IsNotExist(err) {
+		t.Errorf("the release worktree stayed: %v", err)
+	}
+	code, _, stderr = f.run("v0.2.0")
+	if code != 1 || stderr != "bot-sessions release: v0.2.0 already exists on origin\n" {
+		t.Errorf("release after the tag = %d, stderr %q", code, stderr)
+	}
+}
+
+func TestReleaseRefusesRedMergeCommit(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	merge := strings.TrimSpace(mustGit(t, f.root, "rev-parse", "origin/main"))
+	f.prs = []gh.HeadPR{{Number: 7, State: "MERGED", MergeCommit: merge}}
+	f.runs = []gh.Run{{ID: 4, Workflow: "ci", Status: "in_progress", URL: "https://x/runs/4"}}
+	code, _, stderr := f.run("v0.2.0")
+	if code != 1 || !strings.HasSuffix(stderr, "  ci run 4 is in_progress: https://x/runs/4\n") {
+		t.Errorf("release = %d, stderr %q", code, stderr)
+	}
+	if got := mustGit(t, f.root, "tag", "--list", "v0.2.0"); got != "" {
+		t.Errorf("release tagged a commit whose CI is pending: %q", got)
+	}
+}
+
+func TestReleaseNotesAndUsage(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "CHANGELOG.md"), "# Changelog\n\n## v0.1.0\n\n### Features\n\n- First ([#1](https://github.com/o/r/issues/1)).\n")
+	e := testEnv(t, dir)
+	for _, tt := range []struct {
+		args           []string
+		code           int
+		stdout, stderr string
+	}{
+		{[]string{"--notes", "v0.1.0"}, 0, "### Features\n\n- First ([#1](https://github.com/o/r/issues/1)).\n", ""},
+		{[]string{"--notes", "v0.2.0"}, 1, "", "bot-sessions release: CHANGELOG.md lacks a section for v0.2.0\n"},
+		{[]string{"1.0"}, 2, "", "bot-sessions release: 1.0 lacks the form v<major>.<minor>.<patch>[-alpha|-beta|-rc]\nusage: bot-sessions release [--notes] TAG\n"},
+		{nil, 2, "", "usage: bot-sessions release [--notes] TAG\n"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := e.run(append([]string{"release"}, tt.args...), &stdout, &stderr)
+		if code != tt.code || stdout.String() != tt.stdout || stderr.String() != tt.stderr {
+			t.Errorf("release %q = %d, stdout %q, stderr %q, want %d, %q, %q", tt.args, code, stdout.String(), stderr.String(), tt.code, tt.stdout, tt.stderr)
+		}
 	}
 }
