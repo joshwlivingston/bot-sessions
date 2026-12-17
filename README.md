@@ -1,33 +1,68 @@
 # bot-sessions
 
 <div align="center">
-    <a href="https://github.com/joshwlivingston/bot-sessions/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/joshwlivingston/bot-sessions/ci.yml?branch=main&label=CI" alt="CI"></a>
+  <a href="https://github.com/joshwlivingston/bot-sessions/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/joshwlivingston/bot-sessions/ci.yml?label=CI" alt="CI"></a>
   <a href="https://github.com/joshwlivingston/bot-sessions/releases"><img src="https://img.shields.io/github/v/release/joshwlivingston/bot-sessions?include_prereleases" alt="Release"></a>
   <img src="https://img.shields.io/github/go-mod/go-version/joshwlivingston/bot-sessions" alt="Go version">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/joshwlivingston/bot-sessions" alt="License"></a>
 </div>
 
-bot-sessions is a CLI for managing agentic development cycles.
-
 ```mermaid
 flowchart TD
-    subgraph sessions[" "]
-    draft
-    plan
-    build
-    review
+    subgraph top [" "]
+        direction LR
+        draft["Draft"]
+        issue(["Issue"])
+        plan["Plan"]
     end
 
-    issue(["Issue N"]) ==> plan
-    plan["Plan"] ==> build
-    build["Build"] ==>|submit N| review
-    review["Review"] ==> main
-    main([main]) ==> draft
-    draft["Draft"] ==> issue
-   
-    review .-> build
-    review & build .-> plan
-    review & build & plan .-> draft
+    subgraph bottom [" "]
+        direction RL
+        build["Build"]
+        pr(["PR"])
+        review["Review"]
+        main(["main"])
+    end
+
+    %% Happy path
+    draft e01@==>|issue create| issue
+    issue e02@==>|plan| plan
+    plan e03@==>|build| build
+    build e04@==>|submit| pr
+    pr e05@==>|review| review
+    review e06@==>|merge| main
+    main e07@==>|draft| draft
+
+    %% Restarts
+    review e08@-.->|restart -m build| build
+    review e09@-.->|restart -m plan| plan
+    build e10@-.->|restart -m plan| plan
+    review e11@-.->|draft| draft
+    build e12@-.->|draft| draft
+    plan e13@-.->|draft| draft
+
+    %% Github light/dark mode-friendly styling
+    classDef sessionNode fill:#1f6feb22,stroke:#1f6feb,stroke-width:2px
+    classDef ghNode fill:#23863622,stroke:#238636,stroke-width:2px
+    class draft,plan,build,review sessionNode
+    class issue,gh_plan,pr,main ghNode
+    style top fill:none,stroke:none
+    style bottom fill:none,stroke:none
+
+    %% Animations
+    e01@{ animation: slow }
+    e02@{ animation: slow }
+    e03@{ animation: slow }
+    e04@{ animation: slow }
+    e05@{ animation: slow }
+    e06@{ animation: slow }
+    e07@{ animation: slow }
+    e08@{ animation: slow }
+    e09@{ animation: slow }
+    e10@{ animation: slow }
+    e11@{ animation: slow }
+    e12@{ animation: slow }
+    e13@{ animation: slow }
 ```
 
 ## Install
@@ -42,47 +77,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
-## Check your setup
+## Get started
 ```sh
-bot-sessions doctor
-```
-
-## Draft an issue
-```sh
-bot-sessions draft "The README skips the install step."
-```
-
-## Plan the issue
-```sh
-bot-sessions plan N
-```
-
-## Build the plan
-```sh
-bot-sessions build N
-```
-
-## Submit the pull request
-```sh
-bot-sessions submit N
-```
-
-## Review the branch
-```sh
-bot-sessions review N
-```
-
-## Merge after review
-```sh
-bot-sessions merge N
-```
-
-## Go back a step
-```sh
-bot-sessions restart --mode plan N --reason "The plan misses the Windows case."
-```
-
-## Clean up
-```sh
-bot-sessions prune
+bot-sessions setup
 ```
