@@ -55,6 +55,19 @@ func (e *env) prune(stdout io.Writer) error {
 	pruned := false
 	var errs []error
 	for _, r := range records {
+		// bot-sessions didn't create the folder of a session without a
+		// mode, so prune keeps it.
+		if r.Mode == "" {
+			if e.sessionRunning(r) {
+				continue
+			}
+			pruned = true
+			fmt.Fprintf(stdout, "dropping the record of the session in %s: its process ended\n", r.Worktree)
+			if err := e.dropRecord(r.Worktree); err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
 		reason := ""
 		switch {
 		case states[r.Issue] == "CLOSED":
