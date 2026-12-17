@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -186,12 +187,40 @@ func refIn(repo string, n int, state string) gh.IssueRef {
 	return r
 }
 
+// issue returns open issue n with gh.ReadyLabel, after refs change it.
 func issue(n int, refs ...func(*gh.Issue)) gh.Issue {
 	is := gh.Issue{Number: n, Title: "Issue " + strconv.Itoa(n)}
+	labeled(gh.ReadyLabel)(&is)
 	for _, f := range refs {
 		f(&is)
 	}
 	return is
+}
+
+// unlabeled removes gh.ReadyLabel.
+func unlabeled(is *gh.Issue) {
+	is.Labels.Nodes = slices.DeleteFunc(is.Labels.Nodes, func(l struct {
+		Name string `json:"name"`
+	}) bool {
+		return l.Name == gh.ReadyLabel
+	})
+}
+
+// editedBy makes the issue's body last edited at edited by login, whose
+// authorAssociation is association, with gh.ReadyLabel added at labeledAt.
+func editedBy(login, association string, edited, labeledAt time.Time) func(*gh.Issue) {
+	return func(is *gh.Issue) {
+		is.Author, is.Editor = &gh.Actor{Login: login}, &gh.Actor{Login: login}
+		is.AuthorAssociation = association
+		is.LastEditedAt = &edited
+		is.LabelEvents.Nodes = append(is.LabelEvents.Nodes, struct {
+			CreatedAt time.Time `json:"createdAt"`
+			Label     struct {
+				Name string `json:"name"`
+			} `json:"label"`
+		}{CreatedAt: labeledAt})
+		is.LabelEvents.Nodes[len(is.LabelEvents.Nodes)-1].Label.Name = gh.ReadyLabel
+	}
 }
 
 func blockedBy(rs ...gh.IssueRef) func(*gh.Issue) {
@@ -480,6 +509,26 @@ func TestStatusGroups(t *testing.T) {
 	t.Parallel()
 	e := setGroupsRepo(t)
 	assertGolden(t, "status-groups", runStatusOK(t, e))
+}
+
+func TestStatusReadyLabel(t *testing.T) {
+	t.Parallel()
+	labeledAt := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	before, after := labeledAt.Add(-time.Hour), labeledAt.Add(time.Hour)
+	newEnv := func() *env {
+		e := testEnv(t, newRepo(t))
+		setRepo(t, e, []gh.Issue{
+			issue(1, unlabeled),
+			issue(2),
+			issue(3, editedBy("stranger", "NONE", after, labeledAt)),
+			issue(4, editedBy("stranger", "NONE", before, labeledAt)),
+			issue(5, editedBy("owner", "OWNER", after, labeledAt)),
+			issue(6, unlabeled, labeled("bug"), blockedBy(ref(2, "OPEN"))),
+		}, nil)
+		return e
+	}
+	assertGolden(t, "status-ready-label", runStatusOK(t, newEnv()))
+	assertGolden(t, "status-ready-label.md", runStatusOK(t, newEnv(), "--md"))
 }
 
 func TestStatusMarkdown(t *testing.T) {
