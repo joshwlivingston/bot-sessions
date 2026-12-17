@@ -274,7 +274,7 @@ func (e *env) checkTools(name string, found []tool, stderr io.Writer) bool {
 			_, p = t.status(e)
 		}
 		if !p.isZero() {
-			fmt.Fprintf(stderr, "bot-sessions %s: %s\n", name, p)
+			fmt.Fprintf(stderr, "%s: %s\n", commandLine(name), p)
 			ok = false
 		}
 	}

@@ -46,6 +46,22 @@ func TestRecordFromRelease(t *testing.T) {
 	}
 }
 
+func TestRecordDropsContinueFromNext(t *testing.T) {
+	t.Parallel()
+	for next, want := range map[string][]string{
+		`["continue","42"]`: {"42"},
+		`["review","42"]`:   {"review", "42"},
+	} {
+		var r Session
+		if err := json.Unmarshal([]byte(`{"next":`+next+`}`), &r); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.Next(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: Next() = %q, want %q", next, got, want)
+		}
+	}
+}
+
 func TestHandOverMethods(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
@@ -122,10 +138,10 @@ func TestSteps(t *testing.T) {
 		filesIssues bool
 		startsOver  bool
 	}{
-		{New("/r/app", 2, "draft"), false, "app/draft-2 (draft)", "", "a draft session", nil, []string{"continue", "5"}, true, false},
-		{New("/r/app", 5, "plan"), true, "app/5 (plan)", "plan 5", "the plan session for #5", nil, []string{"continue", "5"}, false, true},
-		{New("/r/app", 5, "build"), true, "app/5 (build)", "build 5", "the build session for #5", []string{"p review-gate"}, []string{"continue", "5"}, false, false},
-		{New("/r/app", 5, "review"), true, "app/5 (review)", "review 5", "the review session for #5", []string{"p review-gate --branch"}, []string{"continue", "5"}, false, false},
+		{New("/r/app", 2, "draft"), false, "app/draft-2 (draft)", "", "a draft session", nil, []string{"5"}, true, false},
+		{New("/r/app", 5, "plan"), true, "app/5 (plan)", "plan 5", "the plan session for #5", nil, []string{"5"}, false, true},
+		{New("/r/app", 5, "build"), true, "app/5 (build)", "build 5", "the build session for #5", []string{"p review-gate"}, []string{"5"}, false, false},
+		{New("/r/app", 5, "review"), true, "app/5 (review)", "review 5", "the review session for #5", []string{"p review-gate --branch"}, []string{"5"}, false, false},
 	} {
 		t.Run(tc.s.Mode, func(t *testing.T) {
 			st := tc.s.Step()

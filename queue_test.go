@@ -280,7 +280,7 @@ func TestQueueAll(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			e := newQueueEnv(t)
-			// #52 has a recorded session, and continue --all doesn't skip it.
+			// #52 has a recorded session, and bot-sessions --all doesn't skip it.
 			addRecord(t, e, session.Session{Issue: 52, Mode: "plan", Worktree: filepath.Join(e.dir, "wt-52")})
 			setStdin(e, tt.input)
 			code, stdout, stderr := runQueueCode(e, tt.args...)
