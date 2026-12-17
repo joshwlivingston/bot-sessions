@@ -881,10 +881,47 @@ func parseSessionArgv(t *testing.T, got []string) sessionHooks {
 // system, because filepath.ToSlash converts backslashes only on Windows.
 var sessionSelf, sessionProgram = func() (string, string) {
 	if runtime.GOOS == "windows" {
-		return `C:\Program Files\bot-sessions\bot-sessions.exe`, `"C:/Program Files/bot-sessions/bot-sessions.exe"`
+		return `C:\Program Files\bot-sessions\bot-sessions.exe`, `p='C:/Program Files/bot-sessions/bot-sessions.exe'; [ -f "$p" ] || p=bot-sessions; "$p"`
 	}
-	return "/opt/bot sessions/bot-sessions", `"/opt/bot sessions/bot-sessions"`
+	return "/opt/bot sessions/bot-sessions", `p='/opt/bot sessions/bot-sessions'; [ -f "$p" ] || p=bot-sessions; "$p"`
 }()
+
+func TestSessionHooksFallBackToPath(t *testing.T) {
+	bash := hookBash(t)
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	fake := func(path, name string) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		script := "#!/bin/sh\necho \"" + name + " $*\" >> '" + filepath.ToSlash(calls) + "'\n"
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := filepath.Join(dir, "bin")
+	fake(filepath.Join(bin, "bot-sessions"), "path")
+	self := filepath.Join(dir, "it's here", "bot-sessions")
+	fake(self, "self")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	run := func() string {
+		t.Helper()
+		os.Remove(calls)
+		if out, err := exec.Command(bash, "-c", hookProgram(self)+" session-hook").CombinedOutput(); err != nil {
+			t.Fatalf("hook: %v\n%s", err, out)
+		}
+		return readFile(t, calls)
+	}
+	if got := run(); got != "self session-hook\n" {
+		t.Errorf("with the wrapper's program, calls = %q, want it to get session-hook", got)
+	}
+	if err := os.Remove(self); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(); got != "path session-hook\n" {
+		t.Errorf("without the wrapper's program, calls = %q, want the bot-sessions on PATH to get session-hook", got)
+	}
+}
 
 func TestBuildSessionRunsReviewGate(t *testing.T) {
 	checkTurnHooks(t, parseSessionArgv(t, sessionArgv(t, "build")), sessionProgram+" review-gate")
@@ -903,6 +940,9 @@ func checkTurnHooks(t *testing.T, s sessionHooks, gates ...string) {
 		var got []string
 		for _, g := range s.Hooks[event] {
 			for _, h := range g.Hooks {
+				if h.Shell != "bash" {
+					t.Errorf("%s hook %q runs in %q, want bash", event, h.Command, h.Shell)
+				}
 				got = append(got, h.Command)
 			}
 		}

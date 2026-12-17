@@ -303,7 +303,7 @@ func (e *env) takeStoppedNext(worktree string, next []string) (taken bool, err e
 // The command's own processes lack the session's variables, because the
 // session has ended.
 func runNext(self, root string, args []string) error {
-	cmd := exec.Command(self, append([]string{"-C", root}, args...)...)
+	cmd := exec.Command(liveProgram(self), append([]string{"-C", root}, args...)...)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, worktreeEnv+"=") || strings.HasPrefix(kv, modeEnv+"=")
 	})
@@ -410,7 +410,7 @@ func (e *env) sessionCommand(argv []string) *exec.Cmd {
 // leaves out its own, so each runs once. The wrapper adds the settings,
 // instead of claudeArgs, so the JSON skips the quoting that wt and tmux do.
 func withSessionSettings(argv []string, self string, st session.Step, repoApproval bool, repoRules map[string]bool) []string {
-	program := fmt.Sprintf("%q", filepath.ToSlash(self))
+	program := hookProgram(self)
 	var h claude.Hooks
 	if !repoApproval {
 		h.Shell = program + " approval"
@@ -423,6 +423,26 @@ func withSessionSettings(argv []string, self string, st session.Step, repoApprov
 	h.Stop = append(st.StopHooks(program), program+" session-hook")
 	h.Prompt = []string{program + " session-hook"}
 	return claude.WithSettings(argv, h)
+}
+
+// hookProgram is the bash prefix that runs bot-sessions in each of a
+// session's hooks. An install or rebuild can move self while the session
+// runs, and the hooks then run the bot-sessions on PATH.
+func hookProgram(self string) string {
+	return "p=" + posixQuote(filepath.ToSlash(self)) + `; [ -f "$p" ] || p=bot-sessions; "$p"`
+}
+
+// liveProgram returns self when its file exists, and otherwise the
+// bot-sessions on PATH, as hookProgram does. Without either, it returns
+// self, whose start then fails with the missing file.
+func liveProgram(self string) string {
+	if _, err := os.Stat(self); err == nil {
+		return self
+	}
+	if p, err := exec.LookPath("bot-sessions"); err == nil {
+		return p
+	}
+	return self
 }
 
 // claim puts rec in place of the worktree's record before Claude Code
