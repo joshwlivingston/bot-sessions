@@ -8,6 +8,7 @@ import (
 )
 
 func TestStartDetachedRunsOnHiddenConsole(t *testing.T) {
+	t.Parallel()
 	for mode, want := range map[string]string{
 		"console":       "processes 1, window visible false\n",
 		"console-child": "processes 2, window visible false\n",
