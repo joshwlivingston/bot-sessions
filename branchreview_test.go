@@ -204,6 +204,21 @@ func TestReviewBranchAddsTheSessionsIssue(t *testing.T) {
 	}
 }
 
+func TestReviewBranchReadsOneSessionRecord(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	addRecord(t, e, session.Session{Issue: 7, Mode: "review", Worktree: dir})
+	addRecord(t, e, session.Session{Issue: 8, Mode: "build", Worktree: dir})
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{7}}}}
+	f.install(t, e)
+	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !slices.Equal(f.issues, []int{7}) {
+		t.Errorf("issues = %v, want [7]", f.issues)
+	}
+}
+
 func TestReviewBranchUsesTheSessionsIssueWhenThePullRequestClosesNone(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)

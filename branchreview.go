@@ -220,8 +220,10 @@ func (e *env) reviewTarget(root, remote, branch, worktree string) (gh.BranchPR, 
 		return gh.BranchPR{}, nil, err
 	}
 	for _, r := range records {
-		if r.Issue > 0 && e.samePath(r.Worktree, worktree) && !slices.Contains(issues, r.Issue) {
-			issues = append(issues, r.Issue)
+		if r.Issue > 0 && e.samePath(r.Worktree, worktree) {
+			if !slices.Contains(issues, r.Issue) {
+				issues = append(issues, r.Issue)
+			}
 			break
 		}
 	}
