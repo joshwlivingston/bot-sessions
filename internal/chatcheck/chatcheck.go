@@ -66,11 +66,11 @@ var Wait = 5 * time.Second
 func chatMissing(path string, drafts []Draft, wait time.Duration) (missing string, unread, unknown bool, err error) {
 	deadline := time.Now().Add(wait)
 	for {
-		chat, err := claude.TurnTexts(path)
+		turn, err := claude.ReadTurn(path)
 		if err != nil {
 			return "", false, false, err
 		}
-		missing, unread, unknown = unshown(drafts, chat)
+		missing, unread, unknown = unshown(drafts, turn.Texts)
 		if missing == "" || unknown || !time.Now().Before(deadline) {
 			return missing, unread, unknown, nil
 		}
