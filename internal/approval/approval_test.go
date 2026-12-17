@@ -784,6 +784,7 @@ func TestSessionCommandPrompt(t *testing.T) {
 		{"unparsed next step", "Bash", "cat <<EOF\n$(bot-sessions 42)\nEOF", repo, "bot-sessions approval doesn't read the commands that the shell expands in this text"},
 		{"unparsed next step for all", "Bash", "cat <<EOF\n$(bot-sessions --yes --all)\nEOF", repo, "bot-sessions approval doesn't read the commands that the shell expands in this text"},
 		{"unparsed short flags", "Bash", "cat <<EOF\n$(bot-sessions -ny 42)\nEOF", repo, "bot-sessions approval doesn't read the commands that the shell expands in this text"},
+		{"unparsed end of flags", "Bash", "cat <<EOF\n$(bot-sessions -- 42)\nEOF", repo, "bot-sessions approval doesn't read the commands that the shell expands in this text"},
 		{"without arguments", "Bash", "bot-sessions prune", repo, "Action: bot-sessions prune\nRepository: o/r (from the origin remote)\nArguments: none"},
 		{"upstream remote", "Bash", "bot-sessions merge 3", fork, "Repository: them/r (from the upstream remote)"},
 		{"expanded number", "Bash", "bot-sessions merge $N", repo, "Warning: the shell expands some of the arguments"},

@@ -893,7 +893,7 @@ var (
 	botSession = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\s(` + strings.Join(sessionCommands, "|") + `)([^\w-]|$)`)
 	// botNext matches bot-sessions N: an issue number, a range, a draft label
 	// or a flag other than -C, after any -C DIR pairs.
-	botNext = regexp.MustCompile(`\bbot-sessions(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+([0-9]+(:[0-9]+)?|draft-[1-9][0-9]*|-[^C\s-]\S*|--\S+)([^\w:-]|$)`)
+	botNext = regexp.MustCompile(`\bbot-sessions(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+([0-9]+(:[0-9]+)?|draft-[1-9][0-9]*|-[^C\s-]\S*|--\S*)([^\w:-]|$)`)
 )
 
 // createCall matches bot-sessions issue create. It needs the program word,
