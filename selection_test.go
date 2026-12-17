@@ -176,7 +176,7 @@ func TestApprovePicker(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	want := "> [ ] #14  plan session\n  [x] #16  plan session"
+	want := "  [ ] #14  plan session\n> [x] #16  plan session"
 	if !strings.Contains(stdout, want) {
 		t.Errorf("stdout = %q, want the list %q", stdout, want)
 	}

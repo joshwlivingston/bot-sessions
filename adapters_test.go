@@ -32,6 +32,7 @@ var adapters = map[string]string{
 var adapterAllowlist = map[string]string{
 	"session.go:sessionCommand":          "sends claude.Program to e.claude.Cmd first",
 	"interrupt_windows.go:sendInterrupt": "runs bot-sessions itself",
+	"queue.go:defaultStartPoller":        "runs bot-sessions itself",
 	"session.go:runNext":                 "runs bot-sessions itself",
 	"testrun.go:defaultStartDraft":       "runs bot-sessions itself",
 }

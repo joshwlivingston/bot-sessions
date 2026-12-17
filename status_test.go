@@ -320,22 +320,25 @@ func TestStatusMarksQueuedIssues(t *testing.T) {
 
 func TestStatusMarksQueuedParent(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newRepo(t))
-	setRepo(t, e, []gh.Issue{
-		issue(1, subIssues(ref(2, "OPEN"))),
-		issue(2, parentOf(1)),
-		issue(3, subIssues(ref(4, "OPEN"))),
-		issue(4, parentOf(3)),
-	}, nil)
-	setQueue(t, e, 1)
-	out := runStatusOK(t, e)
+	newEnv := func() *env {
+		e := testEnv(t, newRepo(t))
+		setRepo(t, e, []gh.Issue{
+			issue(1, subIssues(ref(2, "OPEN"))),
+			issue(2, parentOf(1)),
+			issue(3, subIssues(ref(4, "OPEN"))),
+			issue(4, parentOf(3)),
+		}, nil)
+		setQueue(t, e, 1)
+		return e
+	}
+	out := runStatusOK(t, newEnv())
 	if got, want := statusLine(t, out, 1), "#1 queued Issue 1"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
 	if got, want := statusLine(t, out, 3), "#3 Issue 3"; got != want {
 		t.Errorf("row = %q, want %q", got, want)
 	}
-	md := runStatusOK(t, e, "--md")
+	md := runStatusOK(t, newEnv(), "--md")
 	for _, want := range []string{"- #1 Issue 1 (queued)\n", "- #3 Issue 3\n"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown = %q, want it to hold %q", md, want)
@@ -1244,19 +1247,22 @@ func TestStatusNumbersWatchIssueCloses(t *testing.T) {
 
 func TestStatusRange(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newRepo(t))
-	setRepo(t, e, []gh.Issue{issue(1), issue(3), issue(7)}, nil)
-	e.rangeIssues = func(*env, int, int) ([]int, error) {
-		t.Error("status looked up the issues in a range")
-		return nil, nil
+	newEnv := func() *env {
+		e := testEnv(t, newRepo(t))
+		setRepo(t, e, []gh.Issue{issue(1), issue(3), issue(7)}, nil)
+		e.rangeIssues = func(*env, int, int) ([]int, error) {
+			t.Error("status looked up the issues in a range")
+			return nil, nil
+		}
+		return e
 	}
-	if got, want := runStatusOK(t, e, "2:5"), "Ready now\n  #3  unplanned  Issue 3\n"; got != want {
+	if got, want := runStatusOK(t, newEnv(), "2:5"), "Ready now\n  #3  unplanned  Issue 3\n"; got != want {
 		t.Errorf("status 2:5 = %q, want %q", got, want)
 	}
-	if got, want := runStatusOK(t, e, "4:6"), "No named issue is open.\n"; got != want {
+	if got, want := runStatusOK(t, newEnv(), "4:6"), "No named issue is open.\n"; got != want {
 		t.Errorf("status 4:6 = %q, want %q", got, want)
 	}
-	if got, want := runStatusOK(t, e, "7", "1:2"), "Ready now\n  #1  unplanned  Issue 1\n  #7  unplanned  Issue 7\n"; got != want {
+	if got, want := runStatusOK(t, newEnv(), "7", "1:2"), "Ready now\n  #1  unplanned  Issue 1\n  #7  unplanned  Issue 7\n"; got != want {
 		t.Errorf("status 7 1:2 = %q, want %q", got, want)
 	}
 }
@@ -1293,13 +1299,16 @@ func TestStatusPullRequests(t *testing.T) {
 
 func TestStatusAll(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, newRepo(t))
-	setRepo(t, e, []gh.Issue{issue(1), issue(3)}, nil)
-	all := runStatusOK(t, e, "--all")
+	newEnv := func() *env {
+		e := testEnv(t, newRepo(t))
+		setRepo(t, e, []gh.Issue{issue(1), issue(3)}, nil)
+		return e
+	}
+	all := runStatusOK(t, newEnv(), "--all")
 	if want := "Ready now\n  #1  unplanned  Issue 1\n  #3  unplanned  Issue 3\n"; all != want {
 		t.Errorf("status --all = %q, want %q", all, want)
 	}
-	if bare := runStatusOK(t, e); bare != all {
+	if bare := runStatusOK(t, newEnv()); bare != all {
 		t.Errorf("status = %q, want the --all output %q", bare, all)
 	}
 }

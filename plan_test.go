@@ -581,6 +581,9 @@ func TestPlanAll(t *testing.T) {
 		})}}, nil
 	}
 	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: filepath.Join(t.TempDir(), "issue-14")})
+	if err := os.Remove(filepath.Join(dir, "plans", "12.md")); err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, filepath.Join(dir, "plans", "16.md"), "# Plan\n")
 	code, stdout, stderr := runPlanCode(e, "--all")
 	if code != 0 {

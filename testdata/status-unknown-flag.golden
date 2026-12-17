@@ -1,16 +1,19 @@
 bot-sessions status: unknown flag: --x
 Usage:
-  bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [N...]
+  bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [--all | N...]
 
 Flags:
-  -a, --around              with issue numbers, also list every open issue they wait on, as --chain does, and every open issue they block directly
+  -a, --all                 list every open issue, as status does without N
+  -A, --around              with issue numbers, also list every open issue they wait on, as --chain does, and every open issue they block directly
   -B, --blocked-by string   list only issues that this issue blocks directly
   -c, --chain               with issue numbers, also list every open issue they wait on: blockers, parents' blockers and sub-issues, at every level
   -e, --expand              with issue numbers, also list each named parent's open sub-issues, at every level
   -h, --help                help for status
   -i, --interval duration   time between refreshes with --watch (default 30s)
+      --issues-only         leave pull requests out of the numbers and ranges
   -l, --label string        list only issues with this label, ignoring case
   -M, --md                  print the view as Markdown
+      --prs-only            leave issues out of the numbers and ranges
   -S, --search string       list only issues whose title contains this text, ignoring case
   -u, --unblocked-by        list only issues whose blockers have all closed
   -w, --watch               keep the view open and refresh it; arrow keys, Page Up, Page Down, Home and End scroll it, and q stops it

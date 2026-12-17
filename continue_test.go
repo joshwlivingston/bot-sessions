@@ -945,7 +945,7 @@ func TestContinuePicker(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	list := "> [ ] #12  bot-sessions plan 12\n  [x] #14  bot-sessions merge 14\n  [ ] #16  bot-sessions review 16\n  [ ] #20  bot-sessions end 20\n  [ ] #41  bot-sessions plan 41"
+	list := "  [ ] #12  bot-sessions plan 12\n> [x] #14  bot-sessions merge 14\n  [ ] #16  bot-sessions review 16\n  [ ] #20  bot-sessions end 20\n  [ ] #41  bot-sessions plan 41"
 	if !strings.Contains(stdout, list) {
 		t.Errorf("stdout = %q, want the list %q", stdout, list)
 	}

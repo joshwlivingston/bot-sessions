@@ -114,6 +114,22 @@ func TestReviewPullRequestClosingTwoIssues(t *testing.T) {
 	assertReviewSession(t, e, *argvs, wt, 14)
 }
 
+func TestReviewPullRequestAndAnIssueThatItCloses(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"14", "30"}, {"30", "14"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			dir := newStartRepo(t)
+			e := testEnv(t, dir)
+			argvs := fakeReview(t, e, map[int][]int{30: {14, 16}}, nil, map[int]string{30: "feat/x"})
+			wt := branchWorktree(t, e, dir, 14, "feat/x")
+			if code, _, stderr := runReviewCode(e, args...); code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			assertReviewSession(t, e, *argvs, wt, 14)
+		})
+	}
+}
+
 func TestReviewHandsOverBuildSession(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)

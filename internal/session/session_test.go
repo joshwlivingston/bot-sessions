@@ -13,6 +13,7 @@ import (
 )
 
 func TestRecordFromRelease(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile(filepath.Join("testdata", "v0.4.1-alpha.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +47,7 @@ func TestRecordFromRelease(t *testing.T) {
 }
 
 func TestHandOverMethods(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	base := func() *Session {
 		return &Session{Issue: 7, Mode: "plan", WrapperPID: 1, ClaudePID: 2, Worktree: "w", Started: at}
@@ -108,6 +110,7 @@ func TestHandOverMethods(t *testing.T) {
 }
 
 func TestSteps(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		s           *Session
 		hasIssue    bool
@@ -163,6 +166,7 @@ func TestSteps(t *testing.T) {
 }
 
 func TestReplaces(t *testing.T) {
+	t.Parallel()
 	var got []string
 	for _, mode := range []string{"draft", "plan", "build", "review"} {
 		st, _ := Lookup(mode)
@@ -184,6 +188,7 @@ func (f fakeEnds) Closed(n int) bool     { return slices.Contains(f.closed, n) }
 func (f fakeEnds) HasSession(n int) bool { return slices.Contains(f.sessions, n) }
 
 func TestOver(t *testing.T) {
+	t.Parallel()
 	filed := func(n ...int) *Session {
 		s := New("/r/app", 1, "draft")
 		for _, i := range n {
@@ -234,6 +239,7 @@ func (f *fakeChecks) SaveApproved(n int) error             { f.saved = n; return
 func (f *fakeChecks) HasBranch(string) (bool, error)       { return f.hasBranch, nil }
 
 func TestDone(t *testing.T) {
+	t.Parallel()
 	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	plan := New("/r", 4, "plan")
 	plan.Started = started
@@ -295,6 +301,7 @@ func TestDone(t *testing.T) {
 }
 
 func TestPrepare(t *testing.T) {
+	t.Parallel()
 	f := &fakeChecks{}
 	if err := New("/r", 9, "build").Step().Prepare(f); err != nil || f.saved != 9 {
 		t.Errorf("build Prepare = %v, saved #%d", err, f.saved)

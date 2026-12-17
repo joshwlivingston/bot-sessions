@@ -539,6 +539,7 @@ func TestSessionReleasesClaimWhenClaudeFailsToStart(t *testing.T) {
 }
 
 func TestSessionRecordsErrorBeforeItsClaim(t *testing.T) {
+	t.Parallel()
 	e, wt := startedSession(t)
 	setStdin(e, "\n")
 	e.moveTo(wt)

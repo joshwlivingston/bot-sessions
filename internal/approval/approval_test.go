@@ -646,6 +646,7 @@ func TestIssueRepoFromLine(t *testing.T) {
 }
 
 func TestSubmitPrompt(t *testing.T) {
+	t.Parallel()
 	repo := branchRepo(t, "main")
 	// The draft's path comes from git worktree list, and a write earlier in
 	// the line counts only under the same form of the path.

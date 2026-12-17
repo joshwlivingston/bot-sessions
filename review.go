@@ -39,7 +39,7 @@ const reviewSynopsis = "bot-sessions review (--all | N...)"
 const reviewUsage = "usage: " + reviewSynopsis
 
 // reviewHelp explains the numbers that review accepts.
-const reviewHelp = selectionHelp + " An issue number names the issue and its open pull request, when it has one. A pull request number names the pull request and each issue in this repository that it closes. Each review checks the branch against each issue that its pull request closes, or against the named issue when the branch lacks a pull request. --all names each issue whose recorded build session is ready. An error with one issue leaves the other issues' reviews to open."
+const reviewHelp = selectionHelp + " An issue number names the issue and its open pull request, when it has one. A pull request number names the pull request and each issue in this repository that it closes. Each review checks the branch against each issue that its pull request closes, or against the named issue when the branch lacks a pull request. A pull request number opens one review session, for an issue that it closes and that N also names, or else for the first issue that it closes. --all names each issue whose recorded build session is ready. An error with one issue leaves the other issues' reviews to open."
 
 // reviewInsideHelp explains review inside the session that it replaces.
 const reviewInsideHelp = "Run inside a build session that it replaces, review opens the other issues' reviews first. It then waits for the session's turn to end, ends the session, and reviews the session's issue in its tab."
@@ -71,14 +71,40 @@ func (e *env) runReview(all bool, kinds kindFlags, args []string, stdout, stderr
 	}
 	// resolvePRs has printed each pull request that lacks a closing issue.
 	err := errors.New("found no issue to review")
-	if len(sel.issues) > 0 {
-		err = e.openReviewSessions(sel.issues, sel.fromPR, stdout)
+	if issues := firstPerPR(sel); len(issues) > 0 {
+		err = e.openReviewSessions(issues, sel.fromPR, stdout)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// firstPerPR is sel's issues with only the first issue for each pull request
+// that a pull request number named. One review already checks the pull
+// request's branch against every issue that it closes, and a second session
+// would need the branch that the first worktree holds. An issue that its own
+// number named stays, and its pull request opens no other session.
+func firstPerPR(sel selection) []int {
+	seen := map[int]bool{}
+	for _, n := range sel.issues {
+		if pr, fromPR := sel.fromPR[n]; fromPR && slices.Contains(sel.named, n) {
+			seen[pr] = true
+		}
+	}
+	var issues []int
+	for _, n := range sel.issues {
+		pr, fromPR := sel.fromPR[n]
+		if fromPR && !slices.Contains(sel.named, n) {
+			if seen[pr] {
+				continue
+			}
+			seen[pr] = true
+		}
+		issues = append(issues, n)
+	}
+	return issues
 }
 
 // openReviewSessions opens a review session for each issue. fromPR maps an issue
