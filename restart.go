@@ -132,12 +132,6 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 			errs = append(errs, err)
 			continue
 		}
-		if m == "build" {
-			if err := removePRDraft(root, r.Issue); err != nil {
-				errs = append(errs, fmt.Errorf("#%d: %v", r.Issue, err))
-				continue
-			}
-		}
 		s := opening{
 			Session:  next,
 			existing: true,
@@ -151,6 +145,15 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 				continue
 			}
 			s.promptFile = file
+		}
+		if m == "build" {
+			if err := removePRDraft(root, r.Issue); err != nil {
+				if s.promptFile != "" {
+					os.Remove(s.promptFile)
+				}
+				errs = append(errs, fmt.Errorf("#%d: %v", r.Issue, err))
+				continue
+			}
 		}
 		sessions = append(sessions, s)
 	}
