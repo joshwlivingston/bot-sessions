@@ -24,7 +24,7 @@ Report whether the token that bot-sessions uses can read and set blockers and pa
 
 - When the `bot-sessions doctor` report has a `bot token` line, bot-sessions uses the token in `BOT_SESSIONS_GH_TOKEN`. Report its access to issues from that line. The session's own `gh` commands use a different token, so they leave that token untested.
 - Otherwise, bot-sessions uses the session's token. Read one open issue's blockers with `gh api --method GET "repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by"` and its parent with `gh api --method GET "repos/{owner}/{repo}/issues/<n>/parent"`, where a 404 from the parent request means that the issue lacks a parent. Report whether the token can set them from the `session token` line: a token that can't write to the repository can't set them. When the line says that the token can write, say that the line leaves out whether it can write to issues.
-- When the doctor line says that it can't read the token's access, report that the token's access to blockers and parents is unknown, with the line's reason.
+- When the doctor line says that it can't read the token's access, report each access that the session's own reads leave untested as unknown, with the line's reason. The reads test only the session's token, and only read access.
 
 ## Issue templates
 
