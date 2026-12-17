@@ -193,7 +193,7 @@ func (e *env) cutRelease(root, remote, tag, base string, stdout io.Writer) (err 
 		}
 	}()
 	fetch := func(prs []int) (string, []gh.ClosedIssue, error) { return e.closingIssues(e, root, remote, prs) }
-	if err := changelog.Cut(s.Worktree, fetch, tag, "HEAD"); err != nil {
+	if err := changelog.Cut(s.Worktree, fetch, tag); err != nil {
 		return err
 	}
 	for _, args := range [][]string{

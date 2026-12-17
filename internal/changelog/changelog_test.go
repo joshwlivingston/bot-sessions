@@ -101,11 +101,9 @@ const older = "# Changelog\n\n## v0.1.0\n\n### Features\n\n- First ([#1](https:/
 func TestInsertSection(t *testing.T) {
 	t.Parallel()
 	sec := renderSection("v0.2.0", "https://github.com/o/r", []issue{{Number: 2, Title: "Second", Labels: []string{"bug"}}})
-	unreleased := "# Changelog\n\n## Unreleased\n\n### Fixes\n\n- Old title ([#2](https://github.com/o/r/issues/2)).\n\n## v0.1.0\n\n- First ([#1](https://github.com/o/r/issues/1)).\n"
 	sameHeading := "# Changelog\n\n## v0.2.0\n\nstale\n\n## v0.1.0\n\n- First ([#1](https://github.com/o/r/issues/1)).\n"
 	tests := []struct{ name, changelog string }{
 		{"insert-missing", ""},
-		{"insert-unreleased", unreleased},
 		{"insert-same-heading", sameHeading},
 		{"insert-above-older", older},
 	}
@@ -207,7 +205,7 @@ func TestCutStops(t *testing.T) {
 		{"v0.2.0", "no pull requests merged since v0.1.0"},
 		{"v0.3.0", "v0.3.0 skips a version after v0.1.0"},
 	} {
-		if err := Cut(dir, fetch, tt.tag, "HEAD"); err == nil || err.Error() != tt.err {
+		if err := Cut(dir, fetch, tt.tag); err == nil || err.Error() != tt.err {
 			t.Errorf("Cut %s err = %v, want %q", tt.tag, err, tt.err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, "CHANGELOG.md")); !os.IsNotExist(err) {
@@ -215,7 +213,7 @@ func TestCutStops(t *testing.T) {
 		}
 	}
 	gitRun("commit", "-q", "--allow-empty", "-m", "feat: second (#2)")
-	if err := Cut(dir, fetch, "v0.2.0", "HEAD"); err != nil {
+	if err := Cut(dir, fetch, "v0.2.0"); err != nil {
 		t.Errorf("Cut v0.2.0: %v", err)
 	}
 }
@@ -226,9 +224,6 @@ func TestCut(t *testing.T) {
 	for _, s := range []string{"feat: first (#1)", "chore: no pull request", "fix: second (#2)"} {
 		gitRun("commit", "-q", "--allow-empty", "-m", s)
 	}
-	gitRun("tag", "v0.1.0")
-	gitRun("commit", "-q", "--allow-empty", "-m", "feat: third (#3)")
-	gitRun("commit", "-q", "--allow-empty", "-m", "fix: fourth (#4)")
 
 	var got [][]int
 	fetch := func(prs []int) (string, []issue, error) {
@@ -243,10 +238,14 @@ func TestCut(t *testing.T) {
 		}
 		return "https://github.com/o/r", issues, nil
 	}
-	for _, c := range [][2]string{{"v0.1.0", "v0.1.0"}, {"Unreleased", "HEAD"}} {
-		if err := Cut(dir, fetch, c[0], c[1]); err != nil {
-			t.Fatalf("Cut %v: %v", c, err)
-		}
+	if err := Cut(dir, fetch, "v0.1.0"); err != nil {
+		t.Fatalf("Cut v0.1.0: %v", err)
+	}
+	gitRun("tag", "v0.1.0")
+	gitRun("commit", "-q", "--allow-empty", "-m", "feat: third (#3)")
+	gitRun("commit", "-q", "--allow-empty", "-m", "fix: fourth (#4)")
+	if err := Cut(dir, fetch, "v0.2.0"); err != nil {
+		t.Fatalf("Cut v0.2.0: %v", err)
 	}
 	if want := [][]int{{2, 1}, {4, 3}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("pull requests = %v, want %v", got, want)
