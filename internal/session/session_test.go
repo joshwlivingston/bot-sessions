@@ -223,11 +223,11 @@ func TestOver(t *testing.T) {
 }
 
 type fakeChecks struct {
-	changed, reviewed, branchReviewed, merged, hasBranch bool
-	branch                                               string
-	since                                                time.Time
-	saved                                                int
-	err                                                  error
+	changed, reviewed, branchReviewed, merged, hasBranch, closed bool
+	branch                                                       string
+	since                                                        time.Time
+	saved, asked                                                 int
+	err, closedErr                                               error
 }
 
 func (f *fakeChecks) PlanChanged(_ string, _ int, since time.Time) (bool, error) {
@@ -240,6 +240,10 @@ func (f *fakeChecks) BranchReviewed(string) (bool, error)  { return f.branchRevi
 func (f *fakeChecks) Merged(string, string) (bool, error)  { return f.merged, nil }
 func (f *fakeChecks) SaveApproved(n int) error             { f.saved = n; return f.err }
 func (f *fakeChecks) HasBranch(string) (bool, error)       { return f.hasBranch, nil }
+func (f *fakeChecks) IssueClosed(_ string, n int) (bool, error) {
+	f.asked = n
+	return f.closed, f.closedErr
+}
 
 func TestDone(t *testing.T) {
 	t.Parallel()
@@ -255,6 +259,10 @@ func TestDone(t *testing.T) {
 	if ok, _ := plan.Step().Done(&fakeChecks{}); ok {
 		t.Error("plan without a changed draft is done")
 	}
+	closed := &fakeChecks{closed: true}
+	if ok, err := plan.Step().Done(closed); !ok || err != nil || closed.asked != 4 {
+		t.Errorf("plan with a closed issue: Done = %v, %v, asked about #%d", ok, err, closed.asked)
+	}
 	if _, _ = plan.Step().Done(f); !f.since.Equal(prompted) {
 		t.Errorf("plan Done checked since %v, want %v", f.since, prompted)
 	}
@@ -266,7 +274,9 @@ func TestDone(t *testing.T) {
 		want bool
 	}{
 		{"detached", fakeChecks{reviewed: true}, false},
+		{"detached with a closed issue", fakeChecks{closed: true}, true},
 		{"before its reviews", fakeChecks{branch: "feat/x"}, false},
+		{"before its reviews with a closed issue", fakeChecks{branch: "feat/x", closed: true}, true},
 		{"after its reviews", fakeChecks{branch: "feat/x", reviewed: true}, true},
 	} {
 		if got, _ := build.Done(&tc.f); got != tc.want {
@@ -274,8 +284,12 @@ func TestDone(t *testing.T) {
 		}
 	}
 	failed := &fakeChecks{branch: "feat/x", err: errors.New("roborev list: boom")}
-	if ok, err := build.Done(failed); ok || err == nil {
+	if ok, err := build.Done(failed); ok || err == nil || err.Error() != "roborev list: boom" {
 		t.Errorf("build with a failing roborev: %v, %v", ok, err)
+	}
+	lookup := &fakeChecks{closedErr: errors.New("gh: boom")}
+	if ok, err := build.Done(lookup); ok || err == nil || err.Error() != "gh: boom" {
+		t.Errorf("detached build with a failing issue lookup: %v, %v", ok, err)
 	}
 
 	review := New("/r", 4, "review").Step()
@@ -286,6 +300,7 @@ func TestDone(t *testing.T) {
 	}{
 		{"before its branch review", fakeChecks{branch: "feat/x", reviewed: true, merged: true}, false},
 		{"before merge", fakeChecks{branch: "feat/x", reviewed: true, branchReviewed: true}, false},
+		{"before merge with a closed issue", fakeChecks{branch: "feat/x", reviewed: true, branchReviewed: true, closed: true}, true},
 		{"after merge", fakeChecks{branch: "feat/x", reviewed: true, branchReviewed: true, merged: true}, true},
 	} {
 		if got, _ := review.Done(&tc.f); got != tc.want {
