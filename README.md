@@ -1,7 +1,7 @@
 # bot-sessions
 
 <div align="center">
-    <a href="https://github.com/joshwlivingston/bot-sessions/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/joshwlivingston/bot-sessions/ci.yml" alt="CI"></a>
+  <a href="https://github.com/joshwlivingston/bot-sessions/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/joshwlivingston/bot-sessions/ci.yml?label=CI" alt="CI"></a>
   <a href="https://github.com/joshwlivingston/bot-sessions/releases"><img src="https://img.shields.io/github/v/release/joshwlivingston/bot-sessions?include_prereleases" alt="Release"></a>
   <img src="https://img.shields.io/github/go-mod/go-version/joshwlivingston/bot-sessions" alt="Go version">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/joshwlivingston/bot-sessions" alt="License"></a>
