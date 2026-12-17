@@ -1,0 +1,13 @@
+release v1.2.0
+
+`bot-sessions release` cut the v1.2.0 section in CHANGELOG.md and committed it on chore/release-v1.2.0. Follow the steps in order. Each command you hand over names the worktree's full path and runs from any folder.
+
+1. **Rewrite.** Rewrite each line in the v1.2.0 section to describe present behavior and to follow "What a person reads" in the shared rules. Each line under "Breaking changes" also says what the reader changes, such as deleting the hooks that older versions wrote into `.claude/settings.json`. Keep each issue link, the headings and the order of the lines. Commit `CHANGELOG.md` as `docs: describe the v1.2.0 changes as present behavior`. Show the output of `git diff HEAD~1` in full.
+2. **Review.** Handle the roborev reviews of the branch's commits, following "Branch, commit, review, merge" in the shared rules.
+3. **Push.** Run `git -C /r/app/.claude/worktrees/release-v1.2.0 push --force-with-lease -u upstream chore/release-v1.2.0`. When GitHub refuses the push, hand the maintainer the same command.
+4. **Pull request.** When `gh pr list --repo o/app --head chore/release-v1.2.0 --state open` lists a pull request, skip this step. Otherwise save the body `Adds the v1.2.0 section to CHANGELOG.md.` in a file outside the repository. Show the draft, following "Who does what" in the shared rules, and run `gh pr create --repo o/app --base main --head chore/release-v1.2.0 --title "chore: release v1.2.0" --body-file <path>` without waiting for a reply. Read it back with `gh pr view`.
+5. **Hand over.** The last message names the pull request. It asks the maintainer to squash-merge it with `gh pr merge <n> --repo o/app --squash`, where `<n>` is the pull request's number, and then to run this command, which tags the merge commit and pushes the tag:
+
+    ```
+    bot-sessions -C /r/app release v1.2.0
+    ```

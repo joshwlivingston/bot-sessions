@@ -71,7 +71,7 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 		return 2
 	}
 	if !known && opts.Mode != "" {
-		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review or draft\n", opts.Mode)
+		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review, draft or release\n", opts.Mode)
 		return 2
 	}
 	// wrapSession moves the process to the main worktree, and the pause
