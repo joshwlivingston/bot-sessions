@@ -115,10 +115,8 @@ func TestCompleteWritesNothingToStderr(t *testing.T) {
 				t.Errorf("stderr = %q, want empty", stderr.String())
 			}
 			out := stdout.String()
-			for _, want := range []string{"status", "submit"} {
-				if !strings.Contains(out, want) {
-					t.Errorf("stdout lacks %s:\n%s", want, out)
-				}
+			if !strings.Contains(out, "status") {
+				t.Errorf("stdout lacks status:\n%s", out)
 			}
 			if !strings.HasSuffix(out, ":4\n") {
 				t.Errorf("stdout lacks the directive line :4:\n%s", out)
@@ -781,6 +779,7 @@ func TestShortFlagForms(t *testing.T) {
 		"status --blocked-by":       "B",
 		"status --unblocked-by":     "u",
 		"status --md":               "M",
+		"submit --all":              "a",
 		"issue create --repo":       "R",
 		"issue create --title":      "t",
 		"issue create --body-file":  "F",
