@@ -119,7 +119,9 @@ func copyOriginFixture(t *testing.T, f originFixture, repo string) string {
 	if !strings.Contains(text, escape(f.origin)) {
 		t.Fatalf("%s lacks the fixture's origin %s:\n%s", config, f.origin, text)
 	}
-	writeFile(t, config, strings.Replace(text, escape(f.origin), escape(origin), 1))
+	// Git reads # as the start of a comment outside quotes, and t.TempDir()
+	// puts a subtest name such as #00 into the path.
+	writeFile(t, config, strings.Replace(text, escape(f.origin), `"`+escape(origin)+`"`, 1))
 	return origin
 }
 
