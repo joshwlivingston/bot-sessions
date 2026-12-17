@@ -231,10 +231,8 @@ func (e *env) pendingNext(worktree string) []string {
 // finds neither self nor bot-sessions on PATH.
 func missedHandOff(self, root string, next []string) string {
 	reason := "no turn ended ready after it was recorded"
-	if _, err := os.Stat(self); err != nil {
-		if _, err := exec.LookPath("bot-sessions"); err != nil {
-			reason = fmt.Sprintf("the session's hooks found neither %s nor bot-sessions on PATH", self)
-		}
+	if _, err := os.Stat(self); err != nil && liveProgram(self) == self {
+		reason = fmt.Sprintf("the session's hooks found neither %s nor bot-sessions on PATH", self)
 	}
 	return fmt.Sprintf("%s did not run, because %s; run %s", quoteWords(append([]string{"bot-sessions"}, next...)), reason, quoteWords(append([]string{"bot-sessions", "-C", root}, next...)))
 }
