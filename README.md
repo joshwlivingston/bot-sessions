@@ -8,8 +8,6 @@
 </div>
 
 ```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 50, 'rankSpacing': 50, 'subGraphTitleMargin': {'top': 10, 'bottom': 15}}}}%%
-
 flowchart TD
 
     main(["main"])
@@ -31,7 +29,6 @@ flowchart TD
     
 
     %% Happy path
-    main e007@==> draft
     draft e001@==> issue
     issue e002@==> plan
     plan e003@==> build
@@ -40,12 +37,14 @@ flowchart TD
     review e006@==> main
 
     %% Restarts
+    main e110@==> draft
     review e101@-.-> build
     review e102@-.-> plan
     review e104@-.-> draft
     build e103@-.-> plan
     build e105@-.-> draft
     plan e106@-.-> draft
+    
 
     %% Self-loops
     plan e107@-.-> plan
@@ -54,9 +53,9 @@ flowchart TD
 
     %% Entry points from You (placed last to bias the fan to the right side)
     maintainer==>|draft| draft
-    maintainer==>|plan| plan
     maintainer==>|build| build
     maintainer==>|review| review
+    maintainer==>|plan| plan
 
     %% Styling
     classDef sessionNode fill:#1f6feb22,stroke:#1f6feb,stroke-width:2px
@@ -68,8 +67,8 @@ flowchart TD
     style Definition fill:#8b949e11,stroke:#8b949e66,stroke-dasharray: 5 5
     style Execution fill:#8b949e11,stroke:#8b949e66,stroke-dasharray: 5 5
 
-    %% Mute restart and self-loop lines (indices 7-15)
-    linkStyle 7,8,9,10,11,12,13,14,15 stroke-opacity:0.35,stroke-width:1.5px
+    %% Mute restart and self-loop lines (indices 6-15)
+    linkStyle 6,7,8,9,10,11,12,13,14,15 stroke-opacity:0.35,stroke-width:1.5px
 
     %% Animations
     e001@{ animation: slow }
@@ -78,7 +77,6 @@ flowchart TD
     e004@{ animation: slow }
     e005@{ animation: slow }
     e006@{ animation: slow }
-    e007@{ animation: slow }
     e101@{ animation: slow }
     e102@{ animation: slow }
     e103@{ animation: slow }
@@ -88,6 +86,7 @@ flowchart TD
     e107@{ animation: slow }
     e108@{ animation: slow }
     e109@{ animation: slow }
+    e110@{ animation: slow }
 ```
 
 ## Install
