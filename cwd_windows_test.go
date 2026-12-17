@@ -210,8 +210,9 @@ func TestReadCommandLine(t *testing.T) {
 
 // startWrapper starts a helper whose command line is the wrapper's of a
 // session for issue in mode, and whose child sleeps in dir as the session's
-// Claude Code. It returns both PIDs.
-func startWrapper(t *testing.T, e *env, dir string, issue int, mode string) (wrapper, child int) {
+// Claude Code. It returns both PIDs, and a time taken after both processes
+// started.
+func startWrapper(t *testing.T, e *env, dir string, issue int, mode string) (wrapper, child int, started time.Time) {
 	t.Helper()
 	cmd := helperCommand("wrapper", sessionArgs(dir, os.Args[0], opening{Session: &session.Session{Issue: issue, Mode: mode}})[1:]...)
 	cmd.Env = append(cmd.Env, "BOT_SESSIONS_HELPER_DIR="+dir)
@@ -237,14 +238,14 @@ func startWrapper(t *testing.T, e *env, dir string, issue int, mode string) (wra
 		}
 	})
 	waitForProcessIn(t, e, dir, child)
-	return cmd.Process.Pid, child
+	return cmd.Process.Pid, child, time.Now()
 }
 
 func TestProcessesInNamesSession(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
-	wrapper, child := startWrapper(t, e, dir, 422, "plan")
+	wrapper, child, _ := startWrapper(t, e, dir, 422, "plan")
 	plain := helperCommand("sleep")
 	plain.Dir = dir
 	if err := plain.Start(); err != nil {
@@ -266,7 +267,7 @@ func TestOtherProcessesKeepsAnotherSession(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
-	_, child := startWrapper(t, e, dir, 14, "plan")
+	_, child, _ := startWrapper(t, e, dir, 14, "plan")
 	recorded := startSleeper(t)
 	rec := session.Session{Worktree: dir, WrapperPID: recorded.pid, Started: recorded.started}
 	listed := func(p process) bool { return p.pid == child }
@@ -549,7 +550,7 @@ func TestEndStopsUnrecordedSession(t *testing.T) {
 	if err := e.dropRecord(wt); err != nil {
 		t.Fatal(err)
 	}
-	wrapper, child := startWrapper(t, e, wt, 14, "plan")
+	wrapper, child, started := startWrapper(t, e, wt, 14, "plan")
 
 	code, stdout, stderr := runEndCode(t, e, "14")
 	found := fmt.Sprintf("found the plan session for #14 in %s, which lacks a record\n", wt)
@@ -560,7 +561,7 @@ func TestEndStopsUnrecordedSession(t *testing.T) {
 		t.Errorf("the worktree still exists: %v", err)
 	}
 	for _, pid := range []int{wrapper, child} {
-		if runner.Alive(pid, time.Time{}) {
+		if runner.Alive(pid, started) {
 			t.Errorf("the session's process %d still runs", pid)
 		}
 	}
@@ -575,7 +576,7 @@ func TestEndStopsSessionWithStaleRecord(t *testing.T) {
 	}
 	wt := worktreeOf(t, e, 14)
 	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
-	wrapper, child := startWrapper(t, e, wt, 14, "build")
+	wrapper, child, started := startWrapper(t, e, wt, 14, "build")
 
 	code, stdout, stderr := runEndCode(t, e, "14")
 	found := fmt.Sprintf("found the build session for #14 in %s, whose record names a wrapper that has ended\n", wt)
@@ -586,7 +587,7 @@ func TestEndStopsSessionWithStaleRecord(t *testing.T) {
 		t.Errorf("the worktree still exists: %v", err)
 	}
 	for _, pid := range []int{wrapper, child} {
-		if runner.Alive(pid, time.Time{}) {
+		if runner.Alive(pid, started) {
 			t.Errorf("the session's process %d still runs", pid)
 		}
 	}
@@ -601,7 +602,7 @@ func TestEndKeepsAnotherIssuesSession(t *testing.T) {
 	}
 	wt := worktreeOf(t, e, 14)
 	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
-	wrapper, child := startWrapper(t, e, wt, 15, "plan")
+	wrapper, child, _ := startWrapper(t, e, wt, 15, "plan")
 
 	code, stdout, stderr := runEndCode(t, e, "14")
 	blocked := wt + " stays, because other programs work in it"
@@ -629,7 +630,7 @@ func TestEndNamesBlockingSession(t *testing.T) {
 	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
 	recorded := startSleeper(t)
 	setWrapper(t, e, wt, recorded.pid, recorded.started)
-	_, child := startWrapper(t, e, wt, 15, "plan")
+	_, child, _ := startWrapper(t, e, wt, 15, "plan")
 
 	code, _, stderr := runEndCode(t, e, "14")
 	want := fmt.Sprintf("bot-sessions end: %s stays, because other programs work in it: %s (process %d), the plan session for #15; run bot-sessions -C %s end 15 to stop the session, then run the command again\n", wt, filepath.Base(os.Args[0]), child, shellQuote(root))
@@ -651,7 +652,7 @@ func TestEndStopsSecondSessionForIssue(t *testing.T) {
 	wt := worktreeOf(t, e, 14)
 	recorded := startSleeper(t)
 	setWrapper(t, e, wt, recorded.pid, recorded.started)
-	wrapper, child := startWrapper(t, e, wt, 14, "build")
+	wrapper, child, started := startWrapper(t, e, wt, 14, "build")
 
 	code, stdout, stderr := runEndCode(t, e, "14")
 	if code != 0 || !strings.Contains(stdout, "removed "+wt) {
@@ -661,7 +662,7 @@ func TestEndStopsSecondSessionForIssue(t *testing.T) {
 		t.Errorf("the recorded session, process %d, still runs", recorded.pid)
 	}
 	for _, pid := range []int{wrapper, child} {
-		if runner.Alive(pid, time.Time{}) {
+		if runner.Alive(pid, started) {
 			t.Errorf("process %d still runs", pid)
 		}
 	}
@@ -681,7 +682,7 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 		{14, again},
 		{15, fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(wt), again)},
 	} {
-		_, child := startWrapper(t, e, wt, tt.issue, "plan")
+		_, child, _ := startWrapper(t, e, wt, tt.issue, "plan")
 		e.moveTo(wt)
 		t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
 		var stdout, errOut strings.Builder
@@ -700,7 +701,7 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 func TestPruneKeepsSessionForIssue(t *testing.T) {
 	t.Parallel()
 	e, wt := closedPlanSession(t)
-	_, child := startWrapper(t, e, wt, 14, "plan")
+	_, child, _ := startWrapper(t, e, wt, 14, "plan")
 
 	code, _, stderr := runPruneCode(t, e)
 	if hint := "end 14 to stop the session"; code != 1 || !strings.Contains(stderr, hint) {
