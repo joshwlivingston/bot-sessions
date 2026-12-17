@@ -10,25 +10,51 @@
 bot-sessions is a CLI for managing agentic development cycles.
 
 ```mermaid
-flowchart TD
-    subgraph sessions[" "]
-    draft
-    plan
-    build
-    review
+flowchart TB
+    subgraph top [" "]
+        direction LR
+        draft["Draft"]
+        issue(["Issue"])
+        plan["Plan"]
     end
 
-    issue(["Issue"]) == "plan" ==> plan
-    plan["Plan"] == "build"  ==> build
-    build["Build"] == "submit"  ==> pr
-    pr(["PR"]) == "review"  ==> review
-    review["Review"] == "merge" ==> main
-    main([main]) == "draft"  ==> draft
-    draft["Draft"] == "issue create"  ==> issue
-   
-    review -. "restart -m build" .-> build
-    review & build -. "restart -m plan" .-> plan
-    review & build & plan -. "draft" .-> draft
+    subgraph bottom [" "]
+        direction RL
+        build["Build"]
+        pr(["PR"])
+        review["Review"]
+        main(["main"])
+    end
+
+    %% Happy path
+    draft e1@==>|issue create| issue
+    issue e2@==>|plan| plan
+    plan e3@==>|build| build
+    build e4@==>|submit| pr
+    pr e5@==>|review| review
+    review e6@==>|merge| main
+    main e7@==>|draft| draft
+
+    e1@{ animation: slow }
+    e2@{ animation: slow }
+    e3@{ animation: slow }
+    e4@{ animation: slow }
+    e5@{ animation: slow }
+    e6@{ animation: slow }
+    e7@{ animation: slow }
+
+    %% Restarts
+    review -.->|restart -m build| build
+    review & build -.->|restart -m plan| plan
+    review & build & plan -.->|draft| draft
+
+    %% Github light/dark mode-friendly styling
+    classDef sessionNode fill:#1f6feb22,stroke:#1f6feb,stroke-width:2px
+    classDef ghNode fill:#23863622,stroke:#238636,stroke-width:2px
+    class draft,plan,build,review sessionNode
+    class issue,gh_plan,pr,main ghNode
+    style top fill:none,stroke:none
+    style bottom fill:none,stroke:none
 ```
 
 ## Install
