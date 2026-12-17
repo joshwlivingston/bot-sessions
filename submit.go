@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
@@ -70,9 +69,7 @@ func (e *env) runSubmit(all bool, kinds kindFlags, args []string, stdout, stderr
 }
 
 // submitCandidates lists each recorded build or review session's issue
-// whose pull request draft exists. A build session's draft counts only when
-// the session wrote it: a build session that restart opened finds the draft
-// of the review session before it.
+// whose pull request draft exists.
 func submitCandidates(e *env) ([]candidate, error) {
 	root, err := e.startRoot()
 	if err != nil {
@@ -82,9 +79,8 @@ func submitCandidates(e *env) ([]candidate, error) {
 		if r.Mode != "build" && r.Mode != "review" {
 			return false
 		}
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(prDraftFile(r.Issue))))
-		// Some file systems keep whole seconds.
-		return err == nil && (r.Mode == "review" || !info.ModTime().Before(r.Started.Truncate(time.Second)))
+		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(prDraftFile(r.Issue))))
+		return err == nil
 	})
 }
 
