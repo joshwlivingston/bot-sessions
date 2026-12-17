@@ -134,7 +134,7 @@ func TestWaitPicker(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
-	if want := "> [ ] #75  plan session\n  [x] #76  build session"; !strings.Contains(stdout, want) {
+	if want := "  [ ] #75  plan session\n> [x] #76  build session"; !strings.Contains(stdout, want) {
 		t.Errorf("stdout = %q, want the list %q", stdout, want)
 	}
 	if want := leaveAltScreen + "#76 build session is ready\n"; !strings.HasSuffix(stdout, want) {
