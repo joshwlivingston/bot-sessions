@@ -194,12 +194,47 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		}
 		return e.removeEphemeral(root, stdout)
 	}
+	pending := e.pendingNext(worktree)
 	// Nobody may be at the tab to answer, and the claim would block every
 	// other command while the question waits. end and prune ask instead.
 	if _, err := e.closeSession(root, rec, false, false, func(string) bool { return false }, stdout); err != nil {
 		return err
 	}
-	return e.removeEphemeral(root, stdout)
+	if err := e.removeEphemeral(root, stdout); err != nil {
+		return err
+	}
+	if pending != nil {
+		// The error keeps the tab open until Enter, so the reason stays
+		// readable.
+		return errors.New(missedHandOff(self, root, pending))
+	}
+	return nil
+}
+
+// pendingNext returns the next command that worktree's session recorded and
+// never ran, because no turn ended ready afterward. A session that another
+// process is closing has none.
+func (e *env) pendingNext(worktree string) []string {
+	records, err := e.loadSessions()
+	if err != nil {
+		return nil
+	}
+	i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, worktree) })
+	if i < 0 || records[i].Closing() {
+		return nil
+	}
+	return records[i].Next()
+}
+
+// missedHandOff says why next did not run after Claude Code exited, and
+// how to run it. The Stop hook marks a turn ready, and it fails when it
+// finds neither self nor bot-sessions on PATH.
+func missedHandOff(self, root string, next []string) string {
+	reason := "no turn ended ready after it was recorded"
+	if _, err := os.Stat(self); err != nil && liveProgram(self) == self {
+		reason = fmt.Sprintf("the session's hooks found neither %s nor bot-sessions on PATH", self)
+	}
+	return fmt.Sprintf("%s did not run, because %s; run %s", quoteWords(append([]string{"bot-sessions"}, next...)), reason, quoteWords(append([]string{"bot-sessions", "-C", root}, next...)))
 }
 
 // ephemeralMarker is a file in the records' folder. It marks a clone that
@@ -303,7 +338,7 @@ func (e *env) takeStoppedNext(worktree string, next []string) (taken bool, err e
 // The command's own processes lack the session's variables, because the
 // session has ended.
 func runNext(self, root string, args []string) error {
-	cmd := exec.Command(self, append([]string{"-C", root}, args...)...)
+	cmd := exec.Command(liveProgram(self), append([]string{"-C", root}, args...)...)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, worktreeEnv+"=") || strings.HasPrefix(kv, modeEnv+"=")
 	})
@@ -410,7 +445,7 @@ func (e *env) sessionCommand(argv []string) *exec.Cmd {
 // leaves out its own, so each runs once. The wrapper adds the settings,
 // instead of claudeArgs, so the JSON skips the quoting that wt and tmux do.
 func withSessionSettings(argv []string, self string, st session.Step, repoApproval bool, repoRules map[string]bool) []string {
-	program := fmt.Sprintf("%q", filepath.ToSlash(self))
+	program := hookProgram(self)
 	var h claude.Hooks
 	if !repoApproval {
 		h.Shell = program + " approval"
@@ -423,6 +458,26 @@ func withSessionSettings(argv []string, self string, st session.Step, repoApprov
 	h.Stop = append(st.StopHooks(program), program+" session-hook")
 	h.Prompt = []string{program + " session-hook"}
 	return claude.WithSettings(argv, h)
+}
+
+// hookProgram is the bash prefix that runs bot-sessions in each of a
+// session's hooks. An install or rebuild can move self while the session
+// runs, and the hooks then run the bot-sessions on PATH.
+func hookProgram(self string) string {
+	return "p=" + posixQuote(filepath.ToSlash(self)) + `; [ -f "$p" ] || p=bot-sessions; "$p"`
+}
+
+// liveProgram returns self when its file exists, and otherwise the
+// bot-sessions on PATH, as hookProgram does. Without either, it returns
+// self, whose start then fails with the missing file.
+func liveProgram(self string) string {
+	if _, err := os.Stat(self); err == nil {
+		return self
+	}
+	if p, err := exec.LookPath("bot-sessions"); err == nil {
+		return p
+	}
+	return self
 }
 
 // claim puts rec in place of the worktree's record before Claude Code

@@ -60,8 +60,8 @@ func TestWithSettings(t *testing.T) {
 		`"PreSkillShellCommand":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell"}],` +
 		`"PreToolUse":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell|Monitor"}],` +
 		`"SessionStart":[{"hooks":[{"command":"r1","shell":"bash","type":"command"},{"command":"r2","shell":"bash","type":"command"}]}],` +
-		`"Stop":[{"hooks":[{"command":"s1","type":"command"},{"command":"s2","type":"command"}]}],` +
-		`"UserPromptSubmit":[{"hooks":[{"command":"p","type":"command"}]}]}}`
+		`"Stop":[{"hooks":[{"command":"s1","shell":"bash","type":"command"},{"command":"s2","shell":"bash","type":"command"}]}],` +
+		`"UserPromptSubmit":[{"hooks":[{"command":"p","shell":"bash","type":"command"}]}]}}`
 	if want := []string{"claude", "--settings", settings, "--name", "x"}; !slices.Equal(got, want) {
 		t.Errorf("WithSettings with every hook =\n%q\nwant\n%q", got, want)
 	}

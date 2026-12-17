@@ -64,7 +64,7 @@ func (h Hooks) events() map[string]any {
 		}
 		var handlers []any
 		for _, c := range commands {
-			handlers = append(handlers, map[string]any{"type": "command", "command": c})
+			handlers = append(handlers, bashHandler(c))
 		}
 		hooks[event] = []any{map[string]any{"hooks": handlers}}
 	}
