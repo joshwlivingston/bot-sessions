@@ -200,6 +200,8 @@ func TestOver(t *testing.T) {
 		return s
 	}
 	ends := fakeEnds{closed: []int{7}, sessions: []int{8}}
+	readyDraft := New("/r/app", 1, "draft")
+	readyDraft.ready = true
 	for _, tc := range []struct {
 		name   string
 		s      *Session
@@ -207,7 +209,8 @@ func TestOver(t *testing.T) {
 		reason string
 		over   bool
 	}{
-		{"draft that filed nothing", New("/r/app", 1, "draft"), nil, "draft session; each filed issue has a session or is closed", false},
+		{"draft that filed nothing", New("/r/app", 1, "draft"), nil, "draft session that filed no issue", false},
+		{"ready draft that filed nothing", readyDraft, nil, "draft session that filed no issue", true},
 		{"draft whose filed issues are closed or have sessions", filed(7, 8), []int{7, 8}, "draft session; each filed issue has a session or is closed", true},
 		{"draft with an open filed issue", filed(7, 9), []int{7, 9}, "draft session; each filed issue has a session or is closed", false},
 		{"build of a closed issue", New("/r/app", 7, "build"), []int{7}, "the issue is closed", true},
@@ -309,12 +312,8 @@ func TestDone(t *testing.T) {
 	}
 
 	draft := New("/r", 1, "draft")
-	if ok, _ := draft.Step().Done(nil); ok {
-		t.Error("draft before filing is done")
-	}
-	Draft{draft}.MarkFiled(0, false)
 	if ok, _ := draft.Step().Done(nil); !ok {
-		t.Error("draft after filing isn't done")
+		t.Error("draft before filing isn't done")
 	}
 }
 
