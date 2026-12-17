@@ -1,6 +1,6 @@
-queue a roborev review of the current branch against its issues
+queue roborev reviews of the current branch and its pull request
 
-A review session runs this command in the issue's worktree. roborev reviews the diff from the upstream remote's default branch to HEAD. The branch needs one open pull request. The review checks the diff against each issue's body and comments, for every issue that the pull request closes and the session's issue. The review's prompt holds the pull request's branch, title and body.
+A review session runs this command in the issue's worktree. roborev reviews the diff from the upstream remote's default branch to HEAD. The branch needs one open pull request. The review checks the diff against each issue's body and comments, for every issue that the pull request closes and the session's issue. The review's prompt holds the pull request's branch, title and body. A second review checks the pull request's title and body against the diff, the issues and the "Pull requests" rules.
 
 Usage:
   bot-sessions review-branch
