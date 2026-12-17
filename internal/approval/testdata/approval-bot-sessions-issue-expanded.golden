@@ -1,4 +1,4 @@
-Action: bot-sessions issue create
+Action: bot-sessions issue
 Warning: the shell expands some of the arguments, and bot-sessions shows them unexpanded, so the command may file something other than this prompt shows
 Repository: $R
 Title: T

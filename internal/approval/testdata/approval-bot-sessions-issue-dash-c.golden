@@ -1,4 +1,4 @@
-Action: bot-sessions issue create
+Action: bot-sessions issue
 Repository: o/r (from the origin remote)
 Title: T
 Labels: bot-sessions
