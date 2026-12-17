@@ -25,36 +25,21 @@ flowchart TD
     end
 
     %% Happy path
-    draft e1@==>|issue create| issue
-    issue e2@==>|plan| plan
-    plan e3@==>|build| build
-    build e4@==>|submit| pr
-    pr e5@==>|review| review
-    review e6@==>|merge| main
-    main e7@==>|draft| draft
-
-    e1@{ animation: slow }
-    e2@{ animation: slow }
-    e3@{ animation: slow }
-    e4@{ animation: slow }
-    e5@{ animation: slow }
-    e6@{ animation: slow }
-    e7@{ animation: slow }
+    draft e01@==>|issue create| issue
+    issue e02@==>|plan| plan
+    plan e03@==>|build| build
+    build e04@==>|submit| pr
+    pr e05@==>|review| review
+    review e06@==>|merge| main
+    main e07@==>|draft| draft
 
     %% Restarts
-    review e8@-.->|restart -m build| build
-    review e9@-.->|restart -m plan| plan
+    review e08@-.->|restart -m build| build
+    review e09@-.->|restart -m plan| plan
     build e10@-.->|restart -m plan| plan
     review e11@-.->|draft| draft
     build e12@-.->|draft| draft
     plan e13@-.->|draft| draft
-
-    e8@{ animation: slow }
-    e9@{ animation: slow }
-    e10@{ animation: slow }
-    e11@{ animation: slow }
-    e12@{ animation: slow }
-    e13@{ animation: slow }
 
     %% Github light/dark mode-friendly styling
     classDef sessionNode fill:#1f6feb22,stroke:#1f6feb,stroke-width:2px
@@ -63,6 +48,21 @@ flowchart TD
     class issue,gh_plan,pr,main ghNode
     style top fill:none,stroke:none
     style bottom fill:none,stroke:none
+
+    %% Animations
+    e01@{ animation: slow }
+    e02@{ animation: slow }
+    e03@{ animation: slow }
+    e04@{ animation: slow }
+    e05@{ animation: slow }
+    e06@{ animation: slow }
+    e07@{ animation: slow }
+    e08@{ animation: slow }
+    e09@{ animation: slow }
+    e10@{ animation: slow }
+    e11@{ animation: slow }
+    e12@{ animation: slow }
+    e13@{ animation: slow }
 ```
 
 ## Install
