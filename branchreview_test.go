@@ -146,7 +146,7 @@ func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 	if pr := f.run(t, "pr-review:").prompt; !strings.Contains(pr, "<rules>\n### Pull requests\n") {
 		t.Errorf("pull request review prompt lacks the Pull requests rules:\n%s", pr)
 	}
-	want := "queued branch review 42 of feat/x at " + head[:7] + " against #12, #14\nqueued pull request review 43 of PR #30 at " + head[:7] + "\nrun: roborev wait --job 42\nrun: roborev wait --job 43\n"
+	want := "queued branch review 42 of feat/x at " + head[:7] + " against #12, #14\nrun: roborev wait --job 42\nqueued pull request review 43 of PR #30 at " + head[:7] + "\nrun: roborev wait --job 43\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -239,12 +239,12 @@ func TestReviewBranchRoborevArgs(t *testing.T) {
 	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
 	f.install(t, e)
-	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 || len(f.runs[0].roborevArgs) != 0 {
+	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 || len(f.runs) != 2 || len(f.runs[0].roborevArgs)+len(f.runs[1].roborevArgs) != 0 {
 		t.Fatalf("without the flag: exit code = %d, runs = %v, stderr:\n%s", code, f.runs, stderr)
 	}
 	f.runs = nil
-	if code, _, stderr := runReviewBranchIn(t, e, dir, "--roborev-args", "--agent codex"); code != 0 {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	if code, _, stderr := runReviewBranchIn(t, e, dir, "--roborev-args", "--agent codex"); code != 0 || len(f.runs) != 2 {
+		t.Fatalf("exit code = %d, runs = %v, stderr:\n%s", code, f.runs, stderr)
 	}
 	want := []string{"--agent", "codex"}
 	for _, r := range f.runs {

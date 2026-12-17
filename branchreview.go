@@ -147,12 +147,12 @@ func (e *env) reviewBranch(stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "queued branch review %d of %s at %s against %s\n", id, branch, head[:7], refs(issues))
+	fmt.Fprintf(stdout, "run: roborev wait --job %d\n", id)
 	prID, err := e.enqueueRun(e, dir, prReviewPrompt(pr, branch, texts, rules, base, head, diff), prReviewRef(head))
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "queued pull request review %d of PR #%d at %s\n", prID, pr.Number, head[:7])
-	fmt.Fprintf(stdout, "run: roborev wait --job %d\n", id)
 	fmt.Fprintf(stdout, "run: roborev wait --job %d\n", prID)
 	return nil
 }
