@@ -219,6 +219,11 @@ func walkLine(command, psExe, cwd string, depth int) (parts []string, drafts []c
 				}
 			}
 		}
+		if call, ok := botSessionsSubArgs(c, dir, !powershell, "draft"); ok && os.Getenv(session.ModeEnv) == session.SetupMode {
+			if text := g.draftPrompt(c, call); text != "" {
+				parts = append(parts, text)
+			}
+		}
 		// An assignment before gh lasts for that command only.
 		if !runsGh(c.words) && setsGhRepo(c.words) {
 			g.ghRepoSet = true
@@ -1184,6 +1189,43 @@ func addHandOff(p *promptLines, sub string) {
 	if os.Getenv(session.ModeEnv) != "" && slices.Contains(session.HandOffCommands, sub) {
 		p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
 	}
+}
+
+// draftPrompt describes bot-sessions draft in a setup session: the
+// repository and the message, or the file and its text. A setup session
+// proposes a draft session for each change, and the maintainer picks which
+// ones open. It returns "" for --help, which opens nothing.
+func (g *lineWalk) draftPrompt(c shellCommand, call botSessionsCall) string {
+	args := c.words[call.first:]
+	expanded := c.changesFrom(call.start)
+	// Cobra parses the command's flags with pflag too.
+	flags := pflag.NewFlagSet("draft", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	file := flags.String("file", "", "")
+	flags.String("claude-args", "", "")
+	help := flags.BoolP("help", "h", false, "")
+	err := flags.Parse(args)
+	if err == nil && *help && !expanded {
+		return ""
+	}
+	p := &promptLines{}
+	p.add("Action", "bot-sessions draft")
+	p.add("Warning", argWarnings(c, call.start, "draft something other than this prompt shows")...)
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
+	}
+	p.add("Repository", upstreamRepo(call.dir))
+	switch {
+	case err != nil:
+		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v)", err))
+	case *file != "":
+		p.add("File", *file)
+		text, _ := g.fileBody(c, *file, call.dir)
+		p.addText("Message", text)
+	default:
+		p.addText("Message", strings.Join(flags.Args(), " "))
+	}
+	return p.String()
 }
 
 // sessionCommandPrompt describes bot-sessions sub, one of sessionCommands

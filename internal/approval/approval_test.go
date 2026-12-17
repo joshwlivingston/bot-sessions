@@ -852,6 +852,34 @@ func TestHandOffPrompt(t *testing.T) {
 	}
 }
 
+func TestSetupDraftPrompt(t *testing.T) {
+	repo := branchRepo(t, "main")
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	file := filepath.Join(t.TempDir(), "finding.md")
+	if err := os.WriteFile(file, []byte("Add the bug label.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(session.ModeEnv, session.SetupMode)
+	for _, tc := range []struct{ name, command, want string }{
+		{"message", `bot-sessions draft "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nMessage:\nAdd the bug label."},
+		{"file", "bot-sessions draft --file " + filepath.ToSlash(file), "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nFile: " + filepath.ToSlash(file) + "\nMessage:\nAdd the bug label."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", tc.command, repo))
+			if got := askReason(t, stdout); got != tc.want {
+				t.Errorf("reason = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if _, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions draft -h", repo)); stdout != "" {
+		t.Errorf("help: stdout = %q, want no prompt", stdout)
+	}
+	t.Setenv(session.ModeEnv, "build")
+	if _, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", `bot-sessions draft "Add the bug label."`, repo)); stdout != "" {
+		t.Errorf("build session: stdout = %q, want no prompt", stdout)
+	}
+}
+
 func TestRestartPrompt(t *testing.T) {
 	t.Parallel()
 	repo := branchRepo(t, "main")
