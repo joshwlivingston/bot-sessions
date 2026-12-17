@@ -111,12 +111,13 @@ func (e *env) releaseStage(tag string, stdout io.Writer) error {
 		return err
 	}
 	dir := session.ReleaseDir(root, tag)
-	failure := ""
+	var rec session.Session
 	i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, dir) })
 	recorded := i >= 0
 	if recorded {
-		failure = records[i].Error
+		rec = records[i]
 	}
+	failure := rec.Error
 	if i := slices.IndexFunc(prs, func(p gh.HeadPR) bool { return p.State == "OPEN" }); i >= 0 {
 		pr := prs[i]
 		current, err := e.containsCommit(root, remote, pr, base)
@@ -139,15 +140,15 @@ func (e *env) releaseStage(tag string, stdout io.Writer) error {
 		return err
 	}
 	// A session that failed to start never worked in its worktree, which
-	// holds only the cut.
-	// The record goes last, so a failed removal leaves the failure for the
-	// next run.
+	// holds only the cut, so closing it skips the question about unpushed
+	// work.
 	if failure != "" {
-		if out, err := e.git.Cmd(root, "worktree", "remove", "--force", dir).CombinedOutput(); err != nil {
-			return fmt.Errorf("git worktree remove %s: %v: %s", dir, err, strings.TrimSpace(string(out)))
-		}
-		if err := e.dropRecord(dir); err != nil {
+		removed, err := e.closeSession(root, rec, true, false, func(string) bool { return true }, stdout)
+		if err != nil {
 			return err
+		}
+		if !removed {
+			return fmt.Errorf("%s stays, so release can't cut %s again", dir, tag)
 		}
 	}
 	if err := e.endRelease(root, tag, stdout); err != nil {
