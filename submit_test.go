@@ -153,6 +153,28 @@ func TestSubmitAllPicksBuildAndReviewSessionsWithDraft(t *testing.T) {
 	}
 }
 
+func TestSubmitAllSkipsADraftOlderThanTheBuildSession(t *testing.T) {
+	t.Parallel()
+	e, _, root := submitRepo(t)
+	writePRDraft(t, root, 12, "feat: add a\n\nCloses #12.\n")
+	written := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(root, filepath.FromSlash(prDraftFile(12))), written, written); err != nil {
+		t.Fatal(err)
+	}
+	addRecord(t, e, session.Session{Issue: 12, Mode: "build", Worktree: session.IssueDir(root, 12), Started: time.Now()})
+	cands, err := submitCandidates(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands) != 0 {
+		t.Errorf("candidates = %+v, want none", cands)
+	}
+	addRecord(t, e, session.Session{Issue: 12, Mode: "review", Worktree: session.IssueDir(root, 12), Started: time.Now()})
+	if cands, err := submitCandidates(e); err != nil || len(cands) != 1 || cands[0].issue != 12 {
+		t.Errorf("with a review session: candidates = %+v, err = %v, want #12", cands, err)
+	}
+}
+
 func TestSubmitAllSubmitsABuildSessionsDraft(t *testing.T) {
 	t.Parallel()
 	e, _, root := submitRepo(t)

@@ -408,8 +408,8 @@ func draftFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".draft.md"
 }
 
-// prDraftFile is the pull request draft that issue n's review session
-// showed last, relative to the main worktree.
+// prDraftFile is the pull request draft that issue n's build or review
+// session showed last, relative to the main worktree.
 func prDraftFile(n int) string {
 	return prdraft.Path(n)
 }
