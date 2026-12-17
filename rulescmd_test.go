@@ -87,19 +87,14 @@ func TestRulesSubmitThePullRequest(t *testing.T) {
 	if strings.Contains(all, "gh pr create --repo") {
 		t.Errorf("the rules still tell the session to run gh pr create")
 	}
-	const heading = "## Branch review"
-	start := strings.Index(all, heading)
-	if start < 0 {
-		t.Fatal("the rules lack the Branch review section")
-	}
-	section := all[start+len(heading):]
-	if end := regexp.MustCompile(`(?m)^#+ `).FindStringIndex(section); end != nil {
-		section = section[:end[0]]
-	}
-	for _, want := range []string{"`" + prdraft.Dir + "/N.pr.md`", `bot-sessions -C C:\projects\app submit 60`} {
-		if !strings.Contains(section, want) {
-			t.Errorf("the Branch review section lacks %s", want)
+	prDraft := "`" + prdraft.Dir + "/N.pr.md`"
+	for _, want := range []string{prDraft, `bot-sessions -C C:\projects\app submit 60`} {
+		if !strings.Contains(ruleSection(t, all, "### Branch, commit, review, merge"), want) {
+			t.Errorf("the Branch, commit, review, merge section lacks %s", want)
 		}
+	}
+	if !strings.Contains(ruleSection(t, all, "## Branch review"), prDraft) {
+		t.Errorf("the Branch review section lacks %s", prDraft)
 	}
 	if strings.Contains(all, "The last step opens the PR") {
 		t.Errorf("the rules still tell the plan to open the PR")
@@ -107,6 +102,20 @@ func TestRulesSubmitThePullRequest(t *testing.T) {
 	if !regexp.MustCompile(`(?m)^\| Excludes \|.*the PR's title and body`).MatchString(all) {
 		t.Errorf("the table's Excludes row leaves out the PR's title and body")
 	}
+}
+
+// ruleSection returns the text after heading, up to the next heading.
+func ruleSection(t *testing.T, all, heading string) string {
+	t.Helper()
+	start := strings.Index(all, heading+"\n")
+	if start < 0 {
+		t.Fatalf("the rules lack the %s section", heading)
+	}
+	section := all[start+len(heading):]
+	if end := regexp.MustCompile(`(?m)^#+ `).FindStringIndex(section); end != nil {
+		section = section[:end[0]]
+	}
+	return section
 }
 
 func runRulesCmd(t *testing.T, e *env, args ...string) (int, string, string) {

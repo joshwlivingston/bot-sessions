@@ -42,13 +42,13 @@ func setWait(t *testing.T, d time.Duration) {
 }
 
 var drafts = []Draft{{
-	Action: "bot-sessions issue create",
+	Action: "bot-sessions issue",
 	Repo:   "o/r",
 	Titles: []Text{{Text: "Fix the approval hook", Known: true}},
 	Bodies: []Text{{Text: "Body text.", Known: true}},
 }}
 
-const missingBoth = "Action: bot-sessions issue create\nRepository: o/r\nMissing: title; body"
+const missingBoth = "Action: bot-sessions issue\nRepository: o/r\nMissing: title; body"
 
 func TestCheck(t *testing.T) {
 	setWait(t, 0)
@@ -59,7 +59,7 @@ func TestCheck(t *testing.T) {
 		deny       bool
 	}{
 		{"shown", transcript(t, "Title: Fix the approval hook\n\n```\nBody text.\n```"), drafts, "", false},
-		{"body as prose", transcript(t, "Title: Fix the approval hook\n\nBody text."), drafts, UnshownWarning + "\n\nAction: bot-sessions issue create\nRepository: o/r\nMissing: body", false},
+		{"body as prose", transcript(t, "Title: Fix the approval hook\n\nBody text."), drafts, UnshownWarning + "\n\nAction: bot-sessions issue\nRepository: o/r\nMissing: body", false},
 		{"never shown", transcript(t, "Filing it."), drafts, UnshownWarning + "\n\n" + missingBoth, false},
 		{"no drafts", "", nil, "", false},
 		{"no transcript", "", drafts, NoChatWarning, false},
@@ -78,7 +78,7 @@ func TestCheck(t *testing.T) {
 
 func TestCheckDeniesFirst(t *testing.T) {
 	setWait(t, 0)
-	const command = "bot-sessions issue create -t T -F b.md"
+	const command = "bot-sessions issue -t T -F b.md"
 	denied := func(command string) string {
 		path := transcript(t, "Filing it.")
 		var lines []string
@@ -109,7 +109,7 @@ func TestCheckDeniesFirst(t *testing.T) {
 	}{
 		{"first run", transcript(t, "Filing it."), DenyUnshown + "\n\n" + missingBoth, true},
 		{"rerun after the denial", denied(command), UnshownWarning + "\n\n" + missingBoth, false},
-		{"rerun of another command", denied("bot-sessions issue create -t U -F b.md"), DenyUnshown + "\n\n" + missingBoth, true},
+		{"rerun of another command", denied("bot-sessions issue -t U -F b.md"), DenyUnshown + "\n\n" + missingBoth, true},
 		{"shown", transcript(t, "Title: Fix the approval hook\n\n```\nBody text.\n```"), "", false},
 	}
 	for _, tt := range tests {

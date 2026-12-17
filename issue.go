@@ -17,31 +17,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newIssueCmd groups the issue commands. A flag before the subcommand would
-// let Cobra find create after it, so the parent parses nothing itself.
-func newIssueCmd(e *env) *cobra.Command {
-	cmd := &cobra.Command{
-		Use:                "issue",
-		Short:              "draft and file issues",
-		DisableFlagParsing: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			for _, a := range args {
-				if a != "-h" && a != "--help" {
-					return errors.New("name a subcommand before its flags, as in bot-sessions issue create --title <title>")
-				}
-			}
-			return cmd.Help()
-		},
-	}
-	cmd.AddCommand(newIssueCreateCmd(e), newDraftCmd(e))
-	return cmd
-}
-
 const draftUsage = `usage: bot-sessions draft "MESSAGE"
        bot-sessions draft --file PATH`
 
-// newDraftCmd builds the draft command. The root and the issue command each
-// add a copy, so bot-sessions issue draft keeps working.
 func newDraftCmd(e *env) *cobra.Command {
 	var file string
 	cmd := &cobra.Command{
@@ -177,10 +155,10 @@ func (e *env) reserveDraft(root, prompts string, records []session.Session, prom
 	}
 }
 
-func newIssueCreateCmd(e *env) *cobra.Command {
+func newIssueCmd(e *env) *cobra.Command {
 	var req issueflags.Request
 	cmd := &cobra.Command{
-		Use:         "create --title TITLE --body-file FILE [--repo OWNER/REPO] [--label LABEL]... [--blocked-by N]... [--parent N]",
+		Use:         "issue --title TITLE --body-file FILE [--repo OWNER/REPO] [--label LABEL]... [--blocked-by N]... [--parent N]",
 		Short:       "file an issue with its labels, blockers and parent",
 		Annotations: toolsAnnotation("gh"),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -208,7 +186,7 @@ func defaultRunGh(e *env, args ...string) ([]byte, error) {
 // calls it makes never reach the approval hook, so the maintainer approves the whole
 // issue in the prompt for this one command.
 func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
-	if !e.preflight("issue create", stderr) {
+	if !e.preflight("issue", stderr) {
 		return 1
 	}
 	repo := req.Repo
@@ -226,7 +204,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	for i, b := range req.Blockers {
 		out, err := e.runGh(e, "api", endpoint(b), "--jq", ".id")
 		if err != nil {
-			fmt.Fprintf(stderr, "bot-sessions issue create: blocker %s: %v\n", b, err)
+			fmt.Fprintf(stderr, "bot-sessions issue: blocker %s: %v\n", b, err)
 			return 1
 		}
 		blockerIDs[i] = gh.IssueID(out)
@@ -234,7 +212,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	parent := issueflags.Target{Number: req.Parent}
 	if req.Parent != "" {
 		if _, err := e.runGh(e, "api", endpoint(parent), "--jq", ".number"); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions issue create: parent %s: %v\n", parent, err)
+			fmt.Fprintf(stderr, "bot-sessions issue: parent %s: %v\n", parent, err)
 			return 1
 		}
 	}
@@ -248,12 +226,12 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	}
 	out, err := e.runGh(e, create...)
 	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions issue create: gh issue create: %v\n", err)
+		fmt.Fprintf(stderr, "bot-sessions issue: gh issue create: %v\n", err)
 		return 1
 	}
 	number, url, ok := gh.CreatedIssue(out)
 	if !ok {
-		fmt.Fprintf(stderr, "bot-sessions issue create: gh issue create printed no issue URL, so nothing was linked: %s\n", strings.TrimSpace(string(out)))
+		fmt.Fprintf(stderr, "bot-sessions issue: gh issue create printed no issue URL, so nothing was linked: %s\n", strings.TrimSpace(string(out)))
 		return 1
 	}
 	created := issueflags.Target{Number: number}
@@ -261,13 +239,13 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	if st, ok := session.Lookup(os.Getenv(modeEnv)); ok && st.FilesIssues() {
 		here, err := e.filedHere(url)
 		if err != nil {
-			fmt.Fprintf(stderr, "bot-sessions issue create: warning: checking #%s's repository for bot-sessions N: %v\n", number, err)
+			fmt.Fprintf(stderr, "bot-sessions issue: warning: checking #%s's repository for bot-sessions N: %v\n", number, err)
 		}
 		e.markFiled(stderr, number, here)
 	}
 	code := 0
 	failed := func(link string, err error) {
-		fmt.Fprintf(stderr, "bot-sessions issue create: created #%s, but linking %s failed: %v\n", created.Number, link, err)
+		fmt.Fprintf(stderr, "bot-sessions issue: created #%s, but linking %s failed: %v\n", created.Number, link, err)
 		code = 1
 	}
 	for i, b := range req.Blockers {
@@ -302,7 +280,7 @@ func (e *env) markFiled(stderr io.Writer, number string, here bool) {
 		err = fmt.Errorf("no draft session's worktree holds %s", dir)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions issue create: warning: recording the filed issue for bot-sessions wait: %v\n", err)
+		fmt.Fprintf(stderr, "bot-sessions issue: warning: recording the filed issue for bot-sessions wait: %v\n", err)
 	}
 }
 

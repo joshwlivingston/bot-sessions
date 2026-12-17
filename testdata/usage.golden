@@ -14,7 +14,7 @@ Each N is an issue number, a pull request number, or a range FIRST:LAST, such as
   10. The issue lacks the bot-sessions label: it prints that the issue lacks the label.
   11. Otherwise, it runs bot-sessions plan N.
 
-A session is ready as bot-sessions wait -h describes. For a draft session's label, bot-sessions prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed.
+A session is ready as bot-sessions wait -h describes. For a draft session's label, bot-sessions prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed. When the session is ready without filing an issue, bot-sessions prints that it filed no issue.
 
 With --mode, bot-sessions runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, bot-sessions runs bot-sessions restart --mode STAGE N instead.
 
@@ -34,7 +34,7 @@ Available Commands:
   draft         open a session that drafts an issue, or a set of linked issues, from a message and files them
   end           close each issue's sessions and remove their worktrees
   help          Help about any command
-  issue         draft and file issues
+  issue         file an issue with its labels, blockers and parent
   merge         squash-merge each pull request, or the open pull request that closes each issue
   opt-in        write the hooks that load the rules and the approval hook into every Claude session in this repository
   plan          open a plan session for each issue, or for the issues a pull request closes

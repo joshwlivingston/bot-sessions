@@ -235,20 +235,22 @@ func TestClaudeFormats(t *testing.T) {
 // t.Setenv, as PATH:TEST with PATH relative to the module root, with the
 // reason each one runs alone.
 var serialTests = map[string]string{
-	"internal/approval/approval_test.go:TestSplitsQuotes":                  "stubs the package's PowerShell lookup",
-	"internal/approval/approval_test.go:TestBodyFileSource":                "swaps the package's goos and cygpath",
-	"internal/approval/approval_test.go:TestSessionCommandPrompt":          "swaps the package's goos and cygpath",
-	"internal/approval/approval_test.go:TestWithoutCygpath":                "swaps the package's goos and cygpath",
-	"internal/approval/approval_test.go:TestReviewGatePrompt":              "swaps the package's findJob",
-	"internal/chatcheck/chatcheck_test.go:TestCheck":                       "swaps the package's Wait",
-	"internal/chatcheck/chatcheck_test.go:TestCheckWaitsForLateText":       "swaps the package's Wait",
-	"session_test.go:TestSessionReleasesClaimWhenClaudeFailsToStart":       "runs the session wrapper in the test process, which changes its folder",
-	"session_test.go:TestSessionFreshFailureNamesTheRecovery":              "runs the session wrapper in the test process, which changes its folder",
-	"session_test.go:TestDraftSessionKeepsThePromptWhenClaudeFailsToStart": "runs the session wrapper in the test process, which changes its folder",
-	"session_test.go:TestDraftSessionOutsideARepositoryNamesThePrompt":     "runs the session wrapper in the test process, which changes its folder",
-	"wait_unix_test.go:TestWaitStopsOnInterrupt":                           "sends SIGINT, which reaches every test that waits for it",
-	"main_test.go:TestCompleteWritesNothingToStderr":                       "a completion request points os.Stderr at the null device",
-	"main_test.go:TestCompleteFlagErrorWritesNothingToStderr":              "a completion request points os.Stderr at the null device",
+	"internal/approval/approval_test.go:TestSplitsQuotes":                      "stubs the package's PowerShell lookup",
+	"internal/approval/approval_test.go:TestBodyFileSource":                    "swaps the package's goos and cygpath",
+	"internal/approval/approval_test.go:TestSessionCommandPrompt":              "swaps the package's goos and cygpath",
+	"internal/approval/approval_test.go:TestWithoutCygpath":                    "swaps the package's goos and cygpath",
+	"internal/approval/approval_test.go:TestReviewGatePrompt":                  "swaps the package's findJob",
+	"internal/chatcheck/chatcheck_test.go:TestCheck":                           "swaps the package's Wait",
+	"internal/chatcheck/chatcheck_test.go:TestCheckWaitsForLateText":           "swaps the package's Wait",
+	"internal/chatcheck/chatcheck_test.go:TestCheckDeniesFirst":                "swaps the package's Wait",
+	"session_test.go:TestSessionReleasesClaimWhenClaudeFailsToStart":           "runs the session wrapper in the test process, which changes its folder",
+	"session_test.go:TestSessionFreshFailureNamesTheRecovery":                  "runs the session wrapper in the test process, which changes its folder",
+	"session_test.go:TestDraftSessionKeepsThePromptWhenClaudeFailsToStart":     "runs the session wrapper in the test process, which changes its folder",
+	"session_test.go:TestDraftSessionOutsideARepositoryNamesThePrompt":         "runs the session wrapper in the test process, which changes its folder",
+	"session_test.go:TestSessionWithoutIssueDropsRecordWhenClaudeFailsToStart": "runs the session wrapper in the test process, which changes its folder",
+	"wait_unix_test.go:TestWaitStopsOnInterrupt":                               "sends SIGINT, which reaches every test that waits for it",
+	"main_test.go:TestCompleteWritesNothingToStderr":                           "a completion request points os.Stderr at the null device",
+	"main_test.go:TestCompleteFlagErrorWritesNothingToStderr":                  "a completion request points os.Stderr at the null device",
 }
 
 // TestTestsRunInParallel fails on each t.Chdir call in the module's test

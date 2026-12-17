@@ -261,14 +261,14 @@ func TestFlagBeforeSubcommand(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	calls := fakeGh(t, e, nil, nil)
 	for _, args := range [][]string{
-		{"issue", "--title", "T", "create", "--body-file", "b.md"},
-		{"issue", "--title=T", "create", "--body-file", "b.md"},
+		{"rules", "--level", "repo", "export", "x"},
+		{"rules", "--level=repo", "export", "x"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := e.run(args, &stdout, &stderr); code != 2 {
 			t.Errorf("%v: exit code = %d, want 2", args, code)
 		}
-		want := "bot-sessions issue: " + args[1] + " comes before the subcommand; name the subcommand first\n"
+		want := "bot-sessions rules: " + args[1] + " comes before the subcommand; name the subcommand first\n"
 		if got := stderr.String(); !strings.HasPrefix(got, want) {
 			t.Errorf("%v: stderr = %q, want it to start with %q", args, got, want)
 		}
@@ -599,8 +599,8 @@ func TestHelpAfterFlag(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for name, args := range map[string][]string{
-		"status":       {"status", "--md", "-h"},
-		"issue-create": {"issue", "create", "--title", "x", "-h"},
+		"status": {"status", "--md", "-h"},
+		"issue":  {"issue", "--title", "x", "-h"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := e.run(args, &stdout, &stderr); code != 0 {
@@ -616,7 +616,7 @@ func TestHelpAfterFlag(t *testing.T) {
 func TestUnknownFlagPrintsUsageToStderr(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	for _, name := range []string{"status", "issue create"} {
+	for _, name := range []string{"status", "issue"} {
 		var stdout, stderr bytes.Buffer
 		if code := e.run(append(strings.Fields(name), "--x"), &stdout, &stderr); code != 2 {
 			t.Fatalf("%s: exit code = %d, want 2", name, code)
@@ -670,7 +670,7 @@ func TestSingleDashLongFlag(t *testing.T) {
 	}{
 		{[]string{"-mode", "plan", "1"}, "bot-sessions: unknown flag -mode; long flags take two dashes, as in --mode\n"},
 		{[]string{"status", "-md"}, "bot-sessions status: unknown flag -md; long flags take two dashes, as in --md\n"},
-		{[]string{"issue", "create", "-title", "x"}, "bot-sessions issue create: unknown flag -title; long flags take two dashes, as in --title\n"},
+		{[]string{"issue", "-title", "x"}, "bot-sessions issue: unknown flag -title; long flags take two dashes, as in --title\n"},
 		{[]string{"-all"}, "bot-sessions: unknown flag -all; long flags take two dashes, as in --all\n"},
 		{[]string{"status", "-watch"}, "bot-sessions status: unknown flag -watch; long flags take two dashes, as in --watch\n"},
 		{[]string{"status", "-interval", "5s"}, "bot-sessions status: unknown flag -interval; long flags take two dashes, as in --interval\n"},
@@ -730,7 +730,7 @@ func TestLongFlagForms(t *testing.T) {
 }
 
 // parseFresh parses args with a new copy of the named command, such as
-// "issue create". A new tree for each parse keeps values from carrying over.
+// "rules export". A new tree for each parse keeps values from carrying over.
 func parseFresh(t *testing.T, name string, args ...string) *pflag.FlagSet {
 	t.Helper()
 	cmd, _, err := newRootCmd(&env{}, io.Discard, io.Discard).Find(strings.Fields(name))
@@ -766,35 +766,35 @@ func TestShortFlagForms(t *testing.T) {
 		})
 	}
 	want := map[string]string{
-		"approve --all":             "a",
-		"build --all":               "a",
-		"plan --all":                "a",
-		"queue --all":               "a",
-		"queue --yes":               "y",
-		"restart --all":             "a",
-		"merge --all":               "a",
-		"end --all":                 "a",
-		"review --all":              "a",
-		"wait --all":                "a",
-		"restart --mode":            "m",
-		"status --watch":            "w",
-		"status --interval":         "i",
-		"status --search":           "S",
-		"status --label":            "l",
-		"status --expand":           "e",
-		"status --chain":            "c",
-		"status --around":           "A",
-		"status --all":              "a",
-		"status --blocked-by":       "B",
-		"status --unblocked-by":     "u",
-		"status --md":               "M",
-		"submit --all":              "a",
-		"issue create --repo":       "R",
-		"issue create --title":      "t",
-		"issue create --body-file":  "F",
-		"issue create --label":      "l",
-		"issue create --blocked-by": "B",
-		"issue create --parent":     "P",
+		"approve --all":         "a",
+		"build --all":           "a",
+		"plan --all":            "a",
+		"queue --all":           "a",
+		"queue --yes":           "y",
+		"restart --all":         "a",
+		"merge --all":           "a",
+		"end --all":             "a",
+		"review --all":          "a",
+		"wait --all":            "a",
+		"restart --mode":        "m",
+		"status --watch":        "w",
+		"status --interval":     "i",
+		"status --search":       "S",
+		"status --label":        "l",
+		"status --expand":       "e",
+		"status --chain":        "c",
+		"status --around":       "A",
+		"status --all":          "a",
+		"status --blocked-by":   "B",
+		"status --unblocked-by": "u",
+		"status --md":           "M",
+		"submit --all":          "a",
+		"issue --repo":          "R",
+		"issue --title":         "t",
+		"issue --body-file":     "F",
+		"issue --label":         "l",
+		"issue --blocked-by":    "B",
+		"issue --parent":        "P",
 	}
 	if !reflect.DeepEqual(shorthands, want) {
 		t.Errorf("shorthands = %v, want %v", shorthands, want)

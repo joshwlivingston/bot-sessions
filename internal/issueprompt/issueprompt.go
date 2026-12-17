@@ -1,4 +1,4 @@
-// Package issueprompt describes what bot-sessions issue create files, for
+// Package issueprompt describes what bot-sessions issue files, for
 // the permission prompt that the approval hook shows before the command runs.
 package issueprompt
 
@@ -15,10 +15,10 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// Call is what the approval hook learns about one bot-sessions issue create
+// Call is what the approval hook learns about one bot-sessions issue
 // in a shell line.
 type Call struct {
-	// Args are the words after issue create, and ArgExpands reports for each
+	// Args are the words after issue, and ArgExpands reports for each
 	// one whether the shell expands it.
 	Args       []string
 	ArgExpands []bool
@@ -50,7 +50,7 @@ type Call struct {
 // don't parse.
 func Describe(call Call) (prompt string, draft *chatcheck.Draft) {
 	p := &promptLines{}
-	p.add("Action", "bot-sessions issue create")
+	p.add("Action", "bot-sessions issue")
 	p.add("Warning", call.Warnings...)
 	req, err := issueflags.Parse(call.Args)
 	switch {
@@ -90,10 +90,10 @@ func Describe(call Call) (prompt string, draft *chatcheck.Draft) {
 	if req.Parent != "" {
 		p.add("Parent", "#"+req.Parent)
 	}
-	return p.String(), &chatcheck.Draft{Action: "bot-sessions issue create", Repo: repo, Titles: []chatcheck.Text{title}, Bodies: []chatcheck.Text{body}}
+	return p.String(), &chatcheck.Draft{Action: "bot-sessions issue", Repo: repo, Titles: []chatcheck.Text{title}, Bodies: []chatcheck.Text{body}}
 }
 
-// issueRepo names the repository that bot-sessions issue create files in,
+// issueRepo names the repository that bot-sessions issue files in,
 // without a network call. The repository comes from, in order: repo from
 // --repo or a GH_REPO assignment, the GH_REPO environment variable, and the
 // remotes in dir. ghRepoSet means an earlier command in the line sets

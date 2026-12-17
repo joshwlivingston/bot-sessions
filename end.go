@@ -34,11 +34,11 @@ func newEndCmd(e *env) *cobra.Command {
 const endSynopsis = "bot-sessions end (--all | N...)"
 
 // endInsideHelp explains end inside one of the sessions that it closes.
-const endInsideHelp = "Run inside a session whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. Inside a named session whose step isn't done, end refuses."
+const endInsideHelp = "Run inside a session whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. A plan, build or review session whose issue is closed counts as done. Inside a named session whose step isn't done, end refuses."
 
 const endUsage = "usage: " + endSynopsis
 
-const endHelp = selectionHelp + " " + prClosesHelp + " N may also be a draft session's label, such as draft-1. --all names each recorded session whose issue is closed, each session of an open issue that has a session started later in another worktree, and each draft session whose filed issues all have a recorded session or are closed."
+const endHelp = selectionHelp + " " + prClosesHelp + " N may also be a draft session's label, such as draft-1. --all names each recorded session whose issue is closed, each session of an open issue that has a session started later in another worktree, each draft session whose filed issues all have a recorded session or are closed, and each ready draft session that filed no issue."
 
 // runEnd closes sessions on request. Claude Code records nothing when a
 // session is archived, so after an archive you run end.
@@ -108,8 +108,9 @@ func (t endTarget) name() string {
 
 // endCandidates lists the sessions whose work is over: each session of a
 // closed issue, each session of an open issue that has a session started
-// later in another worktree, and each draft session whose filed issues all
-// have a recorded session or are closed.
+// later in another worktree, each draft session whose filed issues all have
+// a recorded session or are closed, and each ready draft session that filed
+// no issue.
 func (e *env) endCandidates() ([]candidate, error) {
 	records, err := e.loadSessions()
 	if err != nil {

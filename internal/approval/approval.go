@@ -37,9 +37,9 @@ var goos = runtime.GOOS
 // such command sends. A session's own gh and git commands run on the
 // session's token, which decides the writes that GitHub accepts. The
 // permission prompt is the only approval. When the current turn's chat
-// lacks a title or body that bot-sessions issue create or submit sends, the
+// lacks a title or body that bot-sessions issue or submit sends, the
 // prompt starts with a warning, and a body counts only inside a fenced code
-// block. For bot-sessions issue create, the hook denies the command instead
+// block. For bot-sessions issue, the hook denies the command instead
 // the first time in a turn, because the agent never sees the warning. The
 // hook denies a command whose title or body it can't read on every run,
 // because the prompt can't show it. A skill's shell command can't ask, so
@@ -170,7 +170,7 @@ const maxNesting = 4
 
 // walkLine describes each bot-sessions command in command that asks, one
 // prompt text per command. creates reports whether a bot-sessions issue
-// create in command, or in a script it runs, files an issue.
+// in command, or in a script it runs, files an issue.
 func walkLine(command, psExe, cwd string, depth int) (parts []string, drafts []chatcheck.Draft, creates bool) {
 	powershell := psExe != ""
 	line, err := splitCommands(command, powershell)
@@ -896,9 +896,9 @@ var (
 	botNext = regexp.MustCompile(`\bbot-sessions(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+([0-9]+(:[0-9]+)?|draft-[1-9][0-9]*|-[^C\s-]\S*|--\S*)([^\w:-]|$)`)
 )
 
-// createCall matches bot-sessions issue create. It needs the program word,
+// createCall matches bot-sessions issue. It needs the program word,
 // so text that only mentions issue creation stays unmatched.
-var createCall = regexp.MustCompile(`\bbot-sessions(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+issue\s+create\b`)
+var createCall = regexp.MustCompile(`\bbot-sessions(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+issue\b`)
 
 // mayCreate guesses whether text that the hook can't parse files an issue.
 func mayCreate(text string) bool {
@@ -1042,7 +1042,7 @@ func (d *botSessionsDir) skipDirs(c shellCommand, j int, posix bool) int {
 	return j
 }
 
-// botIssueCall is a bot-sessions issue create command that botSessionsIssueArgs
+// botIssueCall is a bot-sessions issue command that botSessionsIssueArgs
 // finds.
 type botIssueCall struct {
 	botSessionsDir
@@ -1053,10 +1053,9 @@ type botIssueCall struct {
 	repo string
 }
 
-// botSessionsIssueArgs finds bot-sessions issue create in c, run from dir. It
+// botSessionsIssueArgs finds bot-sessions issue in c, run from dir. It
 // skips -C DIR pairs after bot-sessions, as bot-sessions itself does. A word
-// that the shell expands may be issue or create too. After an expanded issue
-// word, a literal create is skipped.
+// that the shell expands may be issue too.
 func botSessionsIssueArgs(c shellCommand, dir string, posix bool) (botIssueCall, bool) {
 	repo := ""
 	for i, w := range c.words {
@@ -1068,26 +1067,16 @@ func botSessionsIssueArgs(c shellCommand, dir string, posix bool) (botIssueCall,
 		}
 		call := botIssueCall{botSessionsDir: botSessionsDir{dir: dir}, repo: repo}
 		j := call.skipDirs(c, i+1, posix)
-		if j >= len(c.words) {
+		if j >= len(c.words) || (c.words[j] != "issue" && !c.changes(j)) {
 			continue
 		}
-		create := j+1 < len(c.words) && c.words[j+1] == "create"
-		switch {
-		case c.changes(j) && create:
-			call.sub, call.first = j, j+2
-		case c.changes(j):
-			call.sub, call.first = j, j+1
-		case c.words[j] == "issue" && j+1 < len(c.words) && (create || c.changes(j+1)):
-			call.sub, call.first = j, j+2
-		default:
-			continue
-		}
+		call.sub, call.first = j, j+1
 		return call, true
 	}
 	return botIssueCall{}, false
 }
 
-// issuePrompt describes bot-sessions issue create with issueprompt.Describe,
+// issuePrompt describes bot-sessions issue with issueprompt.Describe,
 // from what the line walk learns about c.
 func (g *lineWalk) issuePrompt(c shellCommand, call botIssueCall) (string, *chatcheck.Draft) {
 	warnings := argWarnings(c, call.start, "file something other than this prompt shows")
@@ -1513,7 +1502,7 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	return p.String()
 }
 
-// fileBody is the text that bot-sessions issue create reads from file, or a line that says why the
+// fileBody is the text that bot-sessions issue reads from file, or a line that says why the
 // prompt can't show it. known reports whether the hook read the text.
 func (g *lineWalk) fileBody(c shellCommand, file, dir string) (text string, known bool) {
 	if file == "-" {

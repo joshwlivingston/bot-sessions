@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,7 +33,7 @@ func fakeGh(t *testing.T, e *env, replies map[string]string, failures map[string
 
 func runIssueArgs(e *env, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := e.run(append([]string{"issue", "create"}, args...), &stdout, &stderr)
+	code := e.run(append([]string{"issue"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -94,7 +95,7 @@ func TestIssueMissingBlockerFilesNothing(t *testing.T) {
 	if code != 1 || stdout != "" {
 		t.Fatalf("exit code = %d, stdout = %q", code, stdout)
 	}
-	if want := "bot-sessions issue create: blocker a/b#12: gh: Not Found (HTTP 404)\n"; stderr != want {
+	if want := "bot-sessions issue: blocker a/b#12: gh: Not Found (HTTP 404)\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 	if slices.ContainsFunc(*calls, func(c string) bool { return strings.HasPrefix(c, "issue create") }) {
@@ -121,7 +122,7 @@ func TestIssueLinkFailureNamesTheLink(t *testing.T) {
 	if want := "created #140 https://github.com/o/r/issues/140\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if want := "bot-sessions issue create: created #140, but linking blocker #84 failed: gh: Validation Failed (HTTP 422)\n"; stderr != want {
+	if want := "bot-sessions issue: created #140, but linking blocker #84 failed: gh: Validation Failed (HTTP 422)\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 	if last := (*calls)[len(*calls)-1]; last != "api --method POST repos/o/r/issues/135/sub_issues -F sub_issue_id=1140" {
@@ -137,12 +138,12 @@ func TestIssueUsageErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"missing title", []string{"--body-file", "b.md"}, "bot-sessions issue create: --title is required\n"},
-		{"missing body file", []string{"--title", "T"}, "bot-sessions issue create: --body-file is required\n"},
-		{"bad blocker", []string{"--title", "T", "--body-file", "b.md", "--blocked-by", "a/b"}, `bot-sessions issue create: invalid argument "a/b" for "-B, --blocked-by" flag: "a/b" names no issue; use a number or owner/repo#number`},
-		{"body from standard input", []string{"--title", "T", "--body-file", "-"}, "bot-sessions issue create: --body-file can't read standard input; write the body to a file\n"},
-		{"bad parent", []string{"--title", "T", "--body-file", "b.md", "--parent", "x"}, "bot-sessions issue create: --parent \"x\" is not a number\n"},
-		{"extra argument", []string{"--title", "T", "--body-file", "b.md", "extra"}, "bot-sessions issue create: unexpected argument \"extra\"\n"},
+		{"missing title", []string{"--body-file", "b.md"}, "bot-sessions issue: --title is required\n"},
+		{"missing body file", []string{"--title", "T"}, "bot-sessions issue: --body-file is required\n"},
+		{"bad blocker", []string{"--title", "T", "--body-file", "b.md", "--blocked-by", "a/b"}, `bot-sessions issue: invalid argument "a/b" for "-B, --blocked-by" flag: "a/b" names no issue; use a number or owner/repo#number`},
+		{"body from standard input", []string{"--title", "T", "--body-file", "-"}, "bot-sessions issue: --body-file can't read standard input; write the body to a file\n"},
+		{"bad parent", []string{"--title", "T", "--body-file", "b.md", "--parent", "x"}, "bot-sessions issue: --parent \"x\" is not a number\n"},
+		{"extra argument", []string{"--title", "T", "--body-file", "b.md", "extra"}, "bot-sessions issue: unexpected argument \"extra\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := fakeGh(t, e, nil, nil)
@@ -157,29 +158,24 @@ func TestIssueUsageErrors(t *testing.T) {
 	}
 }
 
-func TestIssueWithoutSubcommandFilesNothing(t *testing.T) {
+func TestIssueRemovedSubcommandsFail(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, t.TempDir())
-	calls := fakeGh(t, e, nil, nil)
-	var stdout, stderr bytes.Buffer
-	code := e.run([]string{"issue", "--title", "T", "--body-file", "b.md"}, &stdout, &stderr)
-	want := "bot-sessions issue: name a subcommand before its flags, as in bot-sessions issue create --title <title>\n"
-	if code != 2 || !strings.HasPrefix(stderr.String(), want) {
-		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr.String(), want)
+	for _, args := range [][]string{{"issue", "create", "--title", "T", "--body-file", "b.md"}, {"issue", "draft", "x"}} {
+		t.Run(args[1], func(t *testing.T) {
+			e := testEnv(t, newStartRepo(t))
+			calls := fakeGh(t, e, nil, nil)
+			argvs := fakeStart(t, e, "windows")
+			var stdout, stderr bytes.Buffer
+			code := e.run(args, &stdout, &stderr)
+			want := fmt.Sprintf("bot-sessions issue: unexpected argument %q", args[1])
+			if code != 2 || !strings.HasPrefix(stderr.String(), want) {
+				t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr.String(), want)
+			}
+			if len(*calls) > 0 || len(*argvs) > 0 {
+				t.Errorf("gh calls = %q, tabs = %q, want none", *calls, *argvs)
+			}
+		})
 	}
-	if len(*calls) > 0 {
-		t.Errorf("calls = %q, want none", *calls)
-	}
-}
-
-func TestIssueAlonePrintsHelp(t *testing.T) {
-	t.Parallel()
-	e := testEnv(t, t.TempDir())
-	var stdout, stderr bytes.Buffer
-	if code := e.run([]string{"issue"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
-		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
-	}
-	assertGolden(t, "help-issue", stdout.String())
 }
 
 func runDraftCode(e *env, args ...string) (int, string, string) {
@@ -229,22 +225,18 @@ func TestIssueDraftOpensASession(t *testing.T) {
 
 func TestIssueDraftRunsAsDraft(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{{"issue", "draft", "x"}, {"draft", "x"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			dir := newStartRepo(t)
-			e := testEnv(t, dir)
-			argvs := fakeStart(t, e, "windows")
-			var stdout, stderr bytes.Buffer
-			if code := e.run(args, &stdout, &stderr); code != 0 {
-				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
-			}
-			if len(*argvs) != 1 {
-				t.Errorf("commands = %q, want one tab", *argvs)
-			}
-			if got, want := readFile(t, draftPromptFile(dir, 1)), (session.Draft{}).MessagePrompt("x"); got != want {
-				t.Errorf("prompt = %q, want %q", got, want)
-			}
-		})
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeStart(t, e, "windows")
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"draft", "x"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	if len(*argvs) != 1 {
+		t.Errorf("commands = %q, want one tab", *argvs)
+	}
+	if got, want := readFile(t, draftPromptFile(dir, 1)), (session.Draft{}).MessagePrompt("x"); got != want {
+		t.Errorf("prompt = %q, want %q", got, want)
 	}
 }
 
@@ -387,7 +379,7 @@ func fileFromURL(t *testing.T, stubRepo bool, url, mode, sub string, before ...s
 	t.Setenv(modeEnv, mode)
 	fakeGh(t, e, map[string]string{"issue create --title T --body-file b.md --label bot-sessions": url + "\n"}, nil)
 	var stdout, stderr bytes.Buffer
-	args := append(before, "issue", "create", "--title", "T", "--body-file", "b.md")
+	args := append(before, "issue", "--title", "T", "--body-file", "b.md")
 	if code := e.run(args, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
 	}
@@ -418,7 +410,7 @@ func TestIssueInDraftSessionLeavesOutIssueInAnotherRepository(t *testing.T) {
 func TestIssueInDraftSessionWarnsWhenRepositoryCheckFails(t *testing.T) {
 	// The repository has no remote, so the check fails.
 	records, stderr := fileFrom(t, false, "draft", "draft-1")
-	if want := "bot-sessions issue create: warning: checking #7's repository for bot-sessions N: "; !strings.HasPrefix(stderr, want) {
+	if want := "bot-sessions issue: warning: checking #7's repository for bot-sessions N: "; !strings.HasPrefix(stderr, want) {
 		t.Errorf("stderr = %q, want it to start with %q", stderr, want)
 	}
 	if len(records) != 2 || !isFiled(records[0]) || filedOf(records[0]) != nil {
@@ -438,7 +430,7 @@ func TestIssueOutsideDraftWorktreeWarns(t *testing.T) {
 	if len(records) != 2 || isFiled(records[0]) || isFiled(records[1]) {
 		t.Errorf("records = %+v, want neither filed", records)
 	}
-	if !strings.HasPrefix(stderr, "bot-sessions issue create: warning: recording the filed issue for bot-sessions wait: no draft session's worktree holds ") {
+	if !strings.HasPrefix(stderr, "bot-sessions issue: warning: recording the filed issue for bot-sessions wait: no draft session's worktree holds ") {
 		t.Errorf("stderr = %q, want the warning", stderr)
 	}
 }

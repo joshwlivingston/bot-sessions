@@ -25,7 +25,7 @@ flowchart TD
     end
 
     %% Happy path
-    draft e01@==>|issue create| issue
+    draft e01@==>|issue| issue
     issue e02@==>|plan| plan
     plan e03@==>|build| build
     build e04@==>|submit| pr
