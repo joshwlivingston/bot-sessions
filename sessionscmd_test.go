@@ -42,6 +42,8 @@ func TestSessionsCommand(t *testing.T) {
 	addRecord(t, e, session.Session{Issue: 20, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: elsewhere})
 	addRecord(t, e, session.Session{Issue: 22, Mode: "plan", WrapperPID: running, Started: time.Now(), Worktree: worktreeOf(t, e, 22), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
 	addRecord(t, e, session.Session{Mode: "draft", WrapperPID: running, Started: time.Now(), Worktree: filepath.Join(filepath.Dir(worktreeOf(t, e, 12)), "draft-1")})
+	addRecord(t, e, session.Session{WrapperPID: running, Started: time.Now(), Worktree: filepath.Join(filepath.Dir(worktreeOf(t, e, 12)), "plain")})
+	addRecord(t, e, session.Session{Started: time.Now(), Error: "claude: not found", Worktree: filepath.Join(filepath.Dir(worktreeOf(t, e, 12)), "broken")})
 	setIssueStates(t, e, map[int]string{12: "CLOSED", 14: "OPEN", 16: "OPEN", 20: "OPEN", 22: "CLOSED", 24: "OPEN"})
 	code, stdout, stderr := runSessionsCode(t, e)
 	if code != 0 || stderr != "" {

@@ -89,6 +89,30 @@ func TestPrune(t *testing.T) {
 	}
 }
 
+func TestPruneDropsEndedSessionWithoutMode(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	wt := filepath.Join(t.TempDir(), "plain")
+	mustGit(t, dir, "worktree", "add", "-q", "--detach", wt)
+	addRecord(t, e, session.Session{WrapperPID: 999999, Started: time.Now().Add(-time.Hour), Worktree: wt})
+
+	code, stdout, stderr := runPruneCode(t, e)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "dropping the record of the session in " + wt + ": its process ended\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
+		t.Errorf("records = %+v, %v, want none", records, err)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("worktree: %v", err)
+	}
+}
+
 // A terminal closes a tab on its own only when the tab's program exits with
 // status 0.
 func TestPruneEndsWrapperWithStatusZero(t *testing.T) {

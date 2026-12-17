@@ -958,6 +958,91 @@ func TestDraftSessionRunsApprovalAndRulesWithoutReviewGate(t *testing.T) {
 	checkTurnHooks(t, s)
 }
 
+func TestSessionWithoutModeRunsApprovalAndRulesWithoutReviewGate(t *testing.T) {
+	args, mode, _ := runWrappedSession(t, nil, func(e *env, wt string) {
+		if err := e.dropRecord(wt); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if mode != "" {
+		t.Errorf("%s = %q, want it empty", modeEnv, mode)
+	}
+	if len(args) != 5 || args[0] != "--settings" {
+		t.Fatalf("args = %q, want --settings JSON first", args)
+	}
+	var s sessionHooks
+	if err := json.Unmarshal([]byte(args[1]), &s); err != nil {
+		t.Fatal(err)
+	}
+	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" approval" {
+		t.Errorf("PreToolUse hooks = %+v, want the approval hook", g)
+	}
+	checkSessionRules(t, s)
+	checkTurnHooks(t, s)
+}
+
+func TestSessionWithoutIssueRecordsAndDropsRecord(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	main := e.dir
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
+	copied := filepath.Join(t.TempDir(), "records.json")
+	var stdout, stderr strings.Builder
+	if code := e.run([]string{"session", "--", os.Args[0], copied}, &stdout, &stderr); code != 0 || stderr.String() != "" || stdout.String() != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr:\n%s", code, stdout.String(), stderr.String())
+	}
+	var during []session.Session
+	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
+		t.Fatal(err)
+	}
+	if len(during) != 1 || during[0].Issue != 0 || during[0].Mode != "" || during[0].WrapperPID != os.Getpid() || during[0].ClaudePID == 0 || !e.samePath(during[0].Worktree, main) {
+		t.Errorf("records while Claude Code ran = %+v, want one record without an issue or a mode, with both PIDs, in %s", during, main)
+	}
+	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
+		t.Errorf("records after = %+v, %v, want none", after, err)
+	}
+	if _, err := os.Stat(main); err != nil {
+		t.Errorf("main worktree: %v", err)
+	}
+}
+
+func TestSessionWithoutIssueRefusesIssueRecord(t *testing.T) {
+	e, wt := startedSession(t)
+	setWrapper(t, e, wt, 0, time.Now().Add(-time.Hour))
+	before, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	setStdin(e, "\n")
+	inside := *e
+	inside.moveTo(wt)
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
+	copied := filepath.Join(t.TempDir(), "records.json")
+	var stdout, stderr strings.Builder
+	code := inside.run([]string{"session", "--", os.Args[0], copied}, &stdout, &stderr)
+	if want := fmt.Sprintf("bot-sessions session: %s holds the record of the plan session for #14\n", wt); code != 0 || stderr.String() != want {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and %q", code, stderr.String(), want)
+	}
+	if _, err := os.Stat(copied); !os.IsNotExist(err) {
+		t.Errorf("Claude Code started: %v", err)
+	}
+	if after, err := e.loadSessions(); err != nil || !reflect.DeepEqual(after, before) {
+		t.Errorf("records = %+v, %v, want %+v", after, err, before)
+	}
+}
+
+func TestSessionWithoutIssueDropsRecordWhenClaudeFailsToStart(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	setStdin(e, "\n")
+	var stdout, stderr strings.Builder
+	missing := filepath.Join(t.TempDir(), "missing-claude")
+	if code := e.run([]string{"session", "--", missing}, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "missing-claude") {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and the start error", code, stderr.String())
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
+		t.Errorf("records = %+v, %v, want none", records, err)
+	}
+}
+
 func TestSessionRefusesMismatchedFlags(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
@@ -966,6 +1051,10 @@ func TestSessionRefusesMismatchedFlags(t *testing.T) {
 		"draft with issue":          {"--issue", "14", "--mode", "draft", "--prompt-file", "p.md"},
 		"plan without issue":        {"--mode", "plan"},
 		"draft with replace":        {"--mode", "draft", "--prompt-file", "p.md", "--replace"},
+		"issue without mode":        {"--issue", "14"},
+		"replace without mode":      {"--replace"},
+		"fresh without mode":        {"--replace", "--fresh", "HEAD"},
+		"prompt file without mode":  {"--prompt-file", "p.md"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr strings.Builder
@@ -1557,6 +1646,7 @@ func TestHandOff(t *testing.T) {
 		{"outside a session", "", withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}), false, nil, ""},
 		{"next command recorded", wt, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true, next: []string{"plan", "50"}}), false, []string{"plan", "50"}, ""},
 		{"step unfinished", wt, session.Session{Mode: "draft", Worktree: wt}, false, nil, ""},
+		{"session without a mode", wt, session.Session{Worktree: wt}, false, nil, ""},
 		{"filed draft session", wt, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}), true, []string{"plan", "51"},
 			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs in its tab\n"},
 	} {

@@ -37,14 +37,14 @@ func newSessionCmd(e *env) *cobra.Command {
 	// Claude Code's own flags follow its name.
 	flags.SetInterspersed(false)
 	flags.IntVar(&opts.Issue, "issue", 0, "the session's issue")
-	flags.StringVar(&opts.Mode, "mode", "", "the session's mode: plan, build, review or draft")
+	flags.StringVar(&opts.Mode, "mode", "", "the session's mode: plan, build, review or draft; without it, the session lacks an issue and a step")
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "the file that holds the first prompt, which draft mode needs")
 	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before Claude Code starts")
 	flags.StringVar(&opts.fresh, "fresh", "", "with --replace, recreate the worktree at this commit and delete the issue's plan files")
 	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session (--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH) -- claude ARGS..."
+const sessionSynopsis = "bot-sessions session [--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH] -- claude ARGS..."
 
 // modeEnv holds the session's mode, which the approval hook reads.
 const modeEnv = session.ModeEnv
@@ -60,14 +60,17 @@ const worktreeEnv = "BOT_SESSIONS_WORKTREE"
 func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) int {
 	st, known := session.Lookup(opts.Mode)
 	valid := opts.Issue >= 1 && (opts.fresh == "" || opts.replace)
-	if known && !st.HasIssue() {
+	switch {
+	case opts.Mode == "":
+		valid = opts.Issue == 0 && opts.promptFile == "" && !opts.replace && opts.fresh == ""
+	case known && !st.HasIssue():
 		valid = opts.Issue == 0 && opts.promptFile != "" && !opts.replace
 	}
 	if !valid || len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: "+sessionSynopsis)
 		return 2
 	}
-	if !known {
+	if !known && opts.Mode != "" {
 		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review or draft\n", opts.Mode)
 		return 2
 	}
@@ -95,7 +98,13 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	// command in the worktree until then.
 	started := false
 	defer func() {
-		if err != nil && !started {
+		switch {
+		case err == nil || started:
+		// A session without a mode leaves another session's record alone,
+		// and removes its own record, which no command but prune would.
+		case opts.Mode == "":
+			e.dropOwnRecord(worktree, os.Getpid())
+		default:
 			e.failRecord(worktree, os.Getpid(), err.Error())
 		}
 	}()
@@ -178,6 +187,11 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	close(exited)
 	// A late Ctrl+C from endClaude would reach the next command.
 	<-watched
+	// A session without a mode runs in a folder that bot-sessions didn't
+	// create, and has no next step.
+	if opts.Mode == "" {
+		return e.dropRecord(worktree)
+	}
 	next, err := e.takeNext(worktree)
 	if err != nil {
 		return err
@@ -455,7 +469,11 @@ func withSessionSettings(argv []string, self string, st session.Step, repoApprov
 			h.Start = append(h.Start, program+" "+call)
 		}
 	}
-	h.Stop = append(st.StopHooks(program), program+" session-hook")
+	// A session without a mode has no step.
+	if st != nil {
+		h.Stop = st.StopHooks(program)
+	}
+	h.Stop = append(h.Stop, program+" session-hook")
 	h.Prompt = []string{program + " session-hook"}
 	return claude.WithSettings(argv, h)
 }
@@ -483,7 +501,9 @@ func liveProgram(self string) string {
 // claim puts rec in place of the worktree's record before Claude Code
 // starts. It refuses when another wrapper that still runs holds the record,
 // because the sessions file keeps one record per worktree, and a second
-// session would run unrecorded.
+// session would run unrecorded. A session without a mode also refuses the
+// record of an issue's session that has ended, which end and prune still
+// need.
 func (e *env) claim(rec session.Session) error {
 	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i, r := range records {
@@ -491,12 +511,28 @@ func (e *env) claim(rec session.Session) error {
 				continue
 			}
 			if r.WrapperPID > 0 && r.WrapperPID != os.Getpid() && e.sessionRunning(r) {
+				if r.Mode == "" {
+					return nil, fmt.Errorf("a session already runs in %s (process %d)", r.Worktree, r.WrapperPID)
+				}
 				return nil, fmt.Errorf("%s already has a %s session in %s (process %d)", r.Label(), r.Mode, r.Worktree, r.WrapperPID)
+			}
+			if rec.Mode == "" && r.Mode != "" {
+				return nil, fmt.Errorf("%s holds the record of the %s session for %s", r.Worktree, r.Mode, r.Label())
 			}
 			records[i] = rec
 			return records, nil
 		}
 		return append(records, rec), nil
+	})
+}
+
+// dropOwnRecord removes the record of the session without a mode in
+// worktree that the wrapper pid holds, and leaves every other record.
+func (e *env) dropOwnRecord(worktree string, pid int) error {
+	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
+		return slices.DeleteFunc(records, func(r session.Session) bool {
+			return e.samePath(r.Worktree, worktree) && r.Mode == "" && r.WrapperPID == pid
+		}), nil
 	})
 }
 
