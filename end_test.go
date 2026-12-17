@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -29,10 +28,10 @@ func TestEnd(t *testing.T) {
 	if code, _, stderr := runPlanCode(e, "12", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	ended, _ := startHelper(t, "sleep")
-	kept, _ := startHelper(t, "sleep")
-	setWrapper(t, e, worktreeOf(t, e, 14), ended, time.Now())
-	setWrapper(t, e, worktreeOf(t, e, 12), kept, time.Now())
+	ended := startSleeper(t)
+	kept := startSleeper(t)
+	setWrapper(t, e, worktreeOf(t, e, 14), ended.pid, ended.started)
+	setWrapper(t, e, worktreeOf(t, e, 12), kept.pid, kept.started)
 
 	setRangeIssues(t, e, 12, 14)
 	code, stdout, stderr := runEndCode(t, e, "13:14", "16", "14")
@@ -43,10 +42,10 @@ func TestEnd(t *testing.T) {
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if runner.Alive(ended, time.Time{}) {
+	if ended.running() {
 		t.Error("the session for 14 still runs")
 	}
-	if !runner.Alive(kept, time.Time{}) {
+	if !kept.running() {
 		t.Error("the session for 12 ended")
 	}
 	if _, err := os.Stat(worktreeOf(t, e, 12)); err != nil {
@@ -64,8 +63,8 @@ func TestEndHandsOffInsideReviewSession(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, e, 14)
-	wrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, e, wt, wrapper, time.Now())
+	wrapper := startSleeper(t)
+	setWrapper(t, e, wt, wrapper.pid, wrapper.started)
 	if _, err := e.updateRecord(wt, func(r *session.Session) { r.Mode = "review" }); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +75,7 @@ func TestEndHandsOffInsideReviewSession(t *testing.T) {
 	if want := "the review session for #14 closes after this turn when it is ready, and then bot-sessions end 12 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
-	if !runner.Alive(wrapper, time.Time{}) {
+	if !wrapper.running() {
 		t.Error("the review session was ended")
 	}
 	for _, n := range []int{12, 14} {
@@ -120,8 +119,8 @@ func endInsideReviewSession(t *testing.T, ready bool, next []string, reason stri
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, e, 14)
-	wrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, e, wt, wrapper, time.Now())
+	wrapper := startSleeper(t)
+	setWrapper(t, e, wt, wrapper.pid, wrapper.started)
 	if _, err := e.updateRecord(wt, func(r *session.Session) {
 		r.Mode = "review"
 		r.RecordNext(next)
@@ -137,7 +136,7 @@ func endInsideReviewSession(t *testing.T, ready bool, next []string, reason stri
 	if want := "bot-sessions end: the review session for #14 runs this command and " + reason + ", so it stays open\n"; code != 1 || stdout != "" || stderr != want {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 	}
-	if !runner.Alive(wrapper, time.Time{}) {
+	if !wrapper.running() {
 		t.Error("the review session was ended")
 	}
 	if _, err := os.Stat(wt); err != nil {
@@ -155,17 +154,17 @@ func endInsideReviewSession(t *testing.T, ready bool, next []string, reason stri
 
 // startPlans starts plan sessions for 12, 14 and 16, with a running wrapper
 // for each.
-func startPlans(t *testing.T) (*env, map[int]int) {
+func startPlans(t *testing.T) (*env, map[int]sleeper) {
 	t.Helper()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	if code, _, stderr := runPlanCode(e, "12", "14", "16"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	pids := map[int]int{}
+	pids := map[int]sleeper{}
 	for _, n := range []int{12, 14, 16} {
-		pids[n], _ = startHelper(t, "sleep")
-		setWrapper(t, e, worktreeOf(t, e, n), pids[n], time.Now())
+		pids[n] = startSleeper(t)
+		setWrapper(t, e, worktreeOf(t, e, n), pids[n].pid, pids[n].started)
 	}
 	return e, pids
 }
@@ -288,13 +287,13 @@ func TestEndEndsSessionInUnregisteredWorktree(t *testing.T) {
 	}
 	wt := worktreeOf(t, e, 14)
 	unregister(t, dir, wt)
-	wrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, e, wt, wrapper, time.Now())
+	wrapper := startSleeper(t)
+	setWrapper(t, e, wt, wrapper.pid, wrapper.started)
 
 	if code, _, stderr := runEndCode(t, e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if runner.Alive(wrapper, time.Time{}) {
+	if wrapper.running() {
 		t.Error("the session still runs")
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
@@ -316,15 +315,15 @@ func TestEndKeepsWorktreeThatAnotherProgramUses(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, e, 14)
-	wrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, e, wt, wrapper, time.Now())
+	wrapper := startSleeper(t)
+	setWrapper(t, e, wt, wrapper.pid, wrapper.started)
 	holder, releaseHolder := runIn(t, wt)
 
 	code, _, stderr := runEndCode(t, e, "14")
 	if want := "bot-sessions end: " + otherProgramError(wt, holder); code != 1 || stderr != want {
 		t.Errorf("held: exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
-	if !runner.Alive(wrapper, time.Time{}) {
+	if !wrapper.running() {
 		t.Error("held: the session was ended")
 	}
 	if _, err := os.Stat(filepath.Join(wt, ".git")); err != nil {
@@ -384,7 +383,7 @@ func TestEndAll(t *testing.T) {
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if !runner.Alive(pids[16], time.Time{}) {
+	if !pids[16].running() {
 		t.Error("the session for 16 ended")
 	}
 	if got := recordedIssues(t, e); !slices.Equal(got, []int{16, 14}) {
@@ -448,7 +447,7 @@ func TestEndDraftLabel(t *testing.T) {
 	if _, err := os.Stat(draft); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the draft worktree stays: %v", err)
 	}
-	if !runner.Alive(pids[12], time.Time{}) {
+	if !pids[12].running() {
 		t.Error("the session for 12 ended")
 	}
 	if got := recordedIssues(t, e); !slices.Equal(got, []int{12, 14, 16}) {

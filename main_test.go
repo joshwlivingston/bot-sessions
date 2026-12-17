@@ -9,10 +9,8 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -411,7 +409,7 @@ func TestDashCApproveThenContinue(t *testing.T) {
 			if got := planFiles(t, dir); got != tt.files {
 				t.Errorf("plan files = %q, want %q", got, tt.files)
 			}
-			if alive := runner.Alive(pids[14], time.Time{}); alive != tt.edit {
+			if alive := pids[14].running(); alive != tt.edit {
 				t.Errorf("plan session running = %v, want %v", alive, tt.edit)
 			}
 		})

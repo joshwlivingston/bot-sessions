@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -136,9 +135,9 @@ func TestReviewHandsOverBuildSession(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
-	wrapper, _ := startHelper(t, "sleep")
-	claude, _ := startHelper(t, "sleep")
-	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	wrapper := startSleeper(t)
+	claude := startSleeper(t)
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, ClaudePID: claude.pid, Worktree: wt, Started: claude.started})
 	code, stdout, stderr := runReviewCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -146,7 +145,7 @@ func TestReviewHandsOverBuildSession(t *testing.T) {
 	if !strings.HasPrefix(stdout, "ending the build session for #14 and keeping "+wt+"\n") {
 		t.Errorf("stdout = %q, want the hand-over first", stdout)
 	}
-	if runner.Alive(wrapper, time.Time{}) || runner.Alive(claude, time.Time{}) {
+	if wrapper.running() || claude.running() {
 		t.Error("the build session still runs")
 	}
 	assertReviewSession(t, e, *argvs, wt, 14)
@@ -160,16 +159,16 @@ func TestReviewHandsOffInsideBuildSession(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
-	wrapper, _ := startHelper(t, "sleep")
-	claude, _ := startHelper(t, "sleep")
-	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	wrapper := startSleeper(t)
+	claude := startSleeper(t)
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, ClaudePID: claude.pid, Worktree: wt, Started: claude.started})
 	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runReviewCode(e, "14")
 	if want := "the build session for #14 closes after this turn when it is ready, and then bot-sessions review 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
-	if !runner.Alive(wrapper, time.Time{}) || !runner.Alive(claude, time.Time{}) {
+	if !wrapper.running() || !claude.running() {
 		t.Error("the build session was ended")
 	}
 	if len(*argvs) != 0 {
@@ -205,9 +204,9 @@ func TestReviewHandOffKeepsClaudeArgs(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
-	wrapper, _ := startHelper(t, "sleep")
-	claude, _ := startHelper(t, "sleep")
-	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	wrapper := startSleeper(t)
+	claude := startSleeper(t)
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, ClaudePID: claude.pid, Worktree: wt, Started: claude.started})
 	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runReviewCode(e, "14", "--claude-args", "--model opus")
@@ -244,15 +243,15 @@ func TestReviewInsideUnreadyBuildSessionRefuses(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
-	wrapper, _ := startHelper(t, "sleep")
-	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper, Worktree: wt, Started: time.Now()})
+	wrapper := startSleeper(t)
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, Worktree: wt, Started: wrapper.started})
 	t.Setenv(worktreeEnv, wt)
 	e.moveTo(wt)
 	code, stdout, stderr := runReviewCode(e, "14")
 	if code != 1 || !strings.Contains(stderr, ", because reviewing #14 ends the build session there") {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 1 and the refusal", code, stdout, stderr)
 	}
-	if !runner.Alive(wrapper, time.Time{}) {
+	if !wrapper.running() {
 		t.Error("the build session was ended")
 	}
 	if len(*argvs) != 0 {
@@ -455,8 +454,8 @@ func TestReviewRefuses(t *testing.T) {
 			name: "running review session",
 			prepare: func(t *testing.T, e *env, dir string) {
 				wt := branchWorktree(t, e, dir, 14, "feat/x")
-				wrapper, _ := startHelper(t, "sleep")
-				addRecord(t, e, session.Session{Issue: 14, Mode: "review", WrapperPID: wrapper, Worktree: wt, Started: time.Now()})
+				wrapper := startSleeper(t)
+				addRecord(t, e, session.Session{Issue: 14, Mode: "review", WrapperPID: wrapper.pid, Worktree: wt, Started: wrapper.started})
 			},
 			want: "bot-sessions review: #14 has a running review session in " + "WT" + "; end it first\n",
 		},
@@ -578,9 +577,9 @@ func TestReviewInsideBuildSessionGoesLast(t *testing.T) {
 			if tc.other {
 				branchWorktree(t, e, dir, 16, "feat/y")
 			}
-			wrapper, _ := startHelper(t, "sleep")
-			claude, _ := startHelper(t, "sleep")
-			addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+			wrapper := startSleeper(t)
+			claude := startSleeper(t)
+			addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, ClaudePID: claude.pid, Worktree: wt, Started: claude.started})
 			readyReviews(t, e, wt)
 			t.Setenv(worktreeEnv, wt)
 			code, stdout, stderr := runReviewCode(e, "14", "16")
@@ -600,7 +599,7 @@ func TestReviewInsideBuildSessionGoesLast(t *testing.T) {
 			if i < 0 || !slices.Equal(records[i].Next(), tc.wantNext) {
 				t.Errorf("records = %+v, want #14's build session with next command %q", records, tc.wantNext)
 			}
-			if !runner.Alive(wrapper, time.Time{}) {
+			if !wrapper.running() {
 				t.Error("the build session was ended")
 			}
 		})
