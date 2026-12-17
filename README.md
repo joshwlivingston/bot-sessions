@@ -11,7 +11,8 @@ bot-sessions is a CLI for managing agentic development cycles.
 
 ```mermaid
 flowchart BT
-    subgraph workflow[" "]
+    subgraph sessions[" "]
+    draft
     plan
     build
     review
@@ -26,7 +27,7 @@ flowchart BT
    
     review .-> build
     review & build .-> plan
-    workflow .-> draft
+    review & build & plan .-> draft
 ```
 
 ## Install
