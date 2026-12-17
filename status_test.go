@@ -388,9 +388,9 @@ func TestStatusStalePlan(t *testing.T) {
 		{"lastEditedAt after the plan", changed(&after, &before), "#2 stale Issue 2"},
 		{"timeline after the plan", changed(&before, &after), "#2 stale Issue 2"},
 		{"no change", changed(nil, nil), "#2 planned Issue 2"},
-		{"comment with write access after the plan", changed(nil, nil, gh.Comment{AuthorAssociation: "OWNER", CreatedAt: after}), "#2 stale Issue 2"},
-		{"comment without write access after the plan", changed(nil, nil, gh.Comment{AuthorAssociation: "NONE", CreatedAt: after}), "#2 planned Issue 2"},
-		{"comment with write access edited after the plan", changed(nil, nil, gh.Comment{AuthorAssociation: "MEMBER", CreatedAt: before, LastEditedAt: &after}), "#2 stale Issue 2"},
+		{"comment with write access after the plan", changed(nil, nil, gh.CommentTimes{AuthorAssociation: "OWNER", CreatedAt: after}), "#2 stale Issue 2"},
+		{"comment without write access after the plan", changed(nil, nil, gh.CommentTimes{AuthorAssociation: "NONE", CreatedAt: after}), "#2 planned Issue 2"},
+		{"comment with write access edited after the plan", changed(nil, nil, gh.CommentTimes{AuthorAssociation: "MEMBER", CreatedAt: before, LastEditedAt: &after}), "#2 stale Issue 2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -405,7 +405,7 @@ func TestStatusStalePlan(t *testing.T) {
 	}
 }
 
-func changed(edited, timeline *time.Time, comments ...gh.Comment) gh.ChangeTimes {
+func changed(edited, timeline *time.Time, comments ...gh.CommentTimes) gh.ChangeTimes {
 	c := gh.ChangeTimes{LastEditedAt: edited}
 	c.Timeline.UpdatedAt = timeline
 	c.Comments.Nodes = comments
