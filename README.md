@@ -7,8 +7,6 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/joshwlivingston/bot-sessions" alt="License"></a>
 </div>
 
-bot-sessions is a CLI for managing agentic development cycles.
-
 ```mermaid
 flowchart TD
     subgraph top [" "]
@@ -84,42 +82,7 @@ irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.
 bot-sessions doctor
 ```
 
-## Draft an issue
+## Get started
 ```sh
-bot-sessions draft "The README skips the install step."
-```
-
-## Plan the issue
-```sh
-bot-sessions plan N
-```
-
-## Build the plan
-```sh
-bot-sessions build N
-```
-
-## Review the branch
-```sh
-bot-sessions review N
-```
-
-## Submit the pull request
-```sh
-bot-sessions submit N
-```
-
-## Merge after review
-```sh
-bot-sessions merge N
-```
-
-## Go back a step
-```sh
-bot-sessions restart --mode plan N --reason "The plan misses the Windows case."
-```
-
-## Clean up
-```sh
-bot-sessions prune
+bot-sessions draft "Help me setup bot-sessions"
 ```
