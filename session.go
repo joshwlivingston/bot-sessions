@@ -489,8 +489,9 @@ func withSessionSettings(argv []string, self string, st session.Step, repoApprov
 	return argv
 }
 
-// setupDeniedTools is the Claude Code flag that keeps a setup session from
-// changing files.
+// setupDeniedTools is the Claude Code flag that turns off the file-editing
+// tools in a setup session. Its shell commands rely on the session's prompt
+// to stay read-only.
 var setupDeniedTools = []string{"--disallowedTools", "Edit", "Write", "NotebookEdit"}
 
 // hookProgram is the bash prefix that runs bot-sessions in each of a
