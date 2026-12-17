@@ -1,11 +1,6 @@
 ## Branch review
 
-A review session checks the branch against #N and every issue that its PR closes, and checks the PR's title and body. It reads each issue as [Outside authors](#outside-authors) describes. After fixes to the branch or to the draft, restart the review:
-
-- Wait for each fix commit's review as [Branch, commit, review, merge](#branch-commit-review-merge) describes.
-- Update `plans/N.pr.md` in the main worktree when the title or body changes. Show the draft in chat with the items that [Who does what](#who-does-what) lists, with the base branch `{baseBranch}`.
-- Show and run `bot-sessions -C <main worktree> submit N`.
-- Show `bot-sessions -C <main worktree> restart N --reason "<what was fixed>"` in a fenced code block and run it. A new review session reviews the branch and the PR from a clean context, without a round limit.
+A review session checks the branch against #N and every issue that its PR closes, and checks the PR's title and body. It reads each issue as [Outside authors](#outside-authors) describes. After fixes to the branch or to the draft, restart the review as [Restart after a fix](#restart-after-a-fix) describes.
 
 1. Run `bot-sessions review-branch`. It queues two reviews. The diff review checks the diff against the issues. The PR review checks the PR's title and body against the diff, the issues and [Pull requests](#pull-requests). Wait for each with `roborev wait --job <id>`, and read each with `roborev show --job <id>`.
 2. On `Verdict: fail` in the diff review, handle each finding:
@@ -16,7 +11,7 @@ A review session checks the branch against #N and every issue that its PR closes
 3. On `Verdict: fail` in the PR review, fix each finding in `plans/N.pr.md` in the main worktree, or decline it with a one-line reason. Record the reason with `roborev comment <id> "<reason>"`.
 4. Run `roborev close <id>` for each review.
 5. Run `roborev list --open`, and resolve or close everything on the branch. Run the [Before opening a PR](#checklists) checklist.
-    - When a finding led to a fix commit or a change to the draft, restart the review as the section's opening describes.
+    - When a finding led to a fix commit or a change to the draft, restart the review as [Restart after a fix](#restart-after-a-fix) describes.
     - When both reviews passed, or each finding was declined, the PR waits for the maintainer's `bot-sessions merge N`, as [Who does what](#who-does-what) describes.
 6. After the PR is merged, check with `gh pr view` and `gh issue view` that the PR is merged and each issue it closes is closed. Then send the session's last message:
     - The first line names the merged PR and each closed issue, e.g. `#17 is merged, and #16 is closed.`
@@ -26,3 +21,10 @@ A review session checks the branch against #N and every issue that its PR closes
     - After the message, run the command that closes the session, as [Draft, plan, build, review](#draft-plan-build-review) describes.
 
 A Stop hook lets the turn end only after both branch reviews of HEAD, the diff review and the PR review, are done and closed. When one of them failed, the turn can also end after the maintainer approves `bot-sessions review-gate --skip <id>`. After `restart`, the turn ends without a branch review of HEAD.
+
+### Restart after a fix
+
+- Wait for each fix commit's review as [Branch, commit, review, merge](#branch-commit-review-merge) describes.
+- Update `plans/N.pr.md` in the main worktree when the title or body changes. Show the draft in chat with the items that [Who does what](#who-does-what) lists, with the base branch `{baseBranch}`.
+- Show and run `bot-sessions -C <main worktree> submit N`.
+- Show `bot-sessions -C <main worktree> restart N --reason "<what was fixed>"` in a fenced code block and run it. A new review session reviews the branch and the PR from a clean context, without a round limit.
