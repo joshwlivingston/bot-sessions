@@ -40,7 +40,7 @@ const submitSynopsis = "bot-sessions submit (--all | N...)"
 const submitUsage = "usage: " + submitSynopsis
 
 // submitHelp explains the draft and what submit does with it.
-const submitHelp = "The draft is plans/N.pr.md in the main worktree, which issue N's build session writes and its review session updates: the pull request's title on the first line, a blank line, then its body. Running submit approves the draft. submit pushes the branch in issue N's worktree to the push remote. When the branch lacks an open pull request, submit opens one against the base branch. Otherwise it sets the pull request's title and body from the draft. --all names each issue whose recorded build or review session has a draft. An error with one issue leaves the other issues to submit."
+const submitHelp = "The draft is plans/N.pr.md in the main worktree, which issue N's build session writes and its review session updates: the pull request's title on the first line, a blank line, then its body. Running submit approves the draft. A new build session deletes the draft that an earlier session wrote. submit pushes the branch in issue N's worktree to the push remote. When the branch lacks an open pull request, submit opens one against the base branch. Otherwise it sets the pull request's title and body from the draft. --all names each issue whose recorded build or review session has a draft. An error with one issue leaves the other issues to submit."
 
 func (e *env) runSubmit(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
 	s := selector{name: "submit", usage: submitUsage, kinds: kinds, candidates: submitCandidates}
@@ -82,6 +82,18 @@ func submitCandidates(e *env) ([]candidate, error) {
 		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(prDraftFile(r.Issue))))
 		return err == nil
 	})
+}
+
+// removePRDraft deletes issue n's pull request draft in root. A new build
+// session writes its own draft. A draft left by an earlier review session
+// would let submit --all push the unfinished branch with an old title and
+// body.
+func removePRDraft(root string, n int) error {
+	err := os.Remove(filepath.Join(root, filepath.FromSlash(prDraftFile(n))))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // submit pushes issue n's branch, and opens or updates its pull request

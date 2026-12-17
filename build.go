@@ -258,6 +258,11 @@ func (e *env) openBuildSessions(issues []int, ask bool, stdout io.Writer) (hande
 	if err := e.checkOutside(plans); err != nil {
 		return false, err
 	}
+	for _, n := range issues {
+		if err := removePRDraft(root, n); err != nil {
+			return false, err
+		}
+	}
 	return false, e.openNew(root, sessions, ask, func() error { return e.closePlanSessions(root, plans, stdout) }, stdout)
 }
 

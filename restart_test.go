@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -120,12 +121,16 @@ func TestRestartMode(t *testing.T) {
 	if code, stdout, stderr := runRestartCode(e, "--mode", "ship", "14"); code != 2 || stdout != "" || stderr != "bot-sessions restart: --mode is \"ship\"; use plan, build or review\n" {
 		t.Errorf("--mode ship: exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
+	writeFile(t, filepath.Join(dir, "plans", "14.pr.md"), "feat: old\n\nCloses #14\n")
 	code, _, stderr := runRestartCode(e, "--mode", "build", "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := tabs(*argvs), []string{"--issue 14 --mode build --replace build 14"}; !slices.Equal(got, want) {
 		t.Errorf("tabs = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plans", "14.pr.md")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("plans/14.pr.md: err = %v, want it removed", err)
 	}
 	if got := readFile(t, filepath.Join(dir, "plans", "14.md")); got != "# Plan\n" {
 		t.Errorf("plans/14.md = %q, want the approved draft", got)

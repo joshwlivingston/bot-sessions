@@ -23,7 +23,7 @@ func newRestartCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(restartSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before Claude Code starts, so a session can restart itself. Without --fresh, the worktree's branch, commits and uncommitted files stay as they are. A session that already stopped restarts too.\n\n" + restartHelp,
+		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before Claude Code starts, so a session can restart itself. Without --fresh, the worktree's branch, commits and uncommitted files stay as they are. A new build session starts without the pull request draft plans/N.pr.md, and writes its own. A session that already stopped restarts too.\n\n" + restartHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runRestart(mode, reason, fresh, all, kinds, args, stdout, stderr)
@@ -131,6 +131,12 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 		if err := next.Step().Prepare(&stepChecks{e: e, root: root, stdout: stdout}); err != nil {
 			errs = append(errs, err)
 			continue
+		}
+		if m == "build" {
+			if err := removePRDraft(root, r.Issue); err != nil {
+				errs = append(errs, fmt.Errorf("#%d: %v", r.Issue, err))
+				continue
+			}
 		}
 		s := opening{
 			Session:  next,
