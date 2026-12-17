@@ -382,12 +382,13 @@ func (r Release) Title(repo string) string {
 // builds the file's text.
 func (r Release) FirstPrompt() string { return "" }
 
-// TagPrompt is the first prompt of the release session for tag. root is the
-// main worktree, remote is the upstream remote, and repo is its repository
-// as gh's --repo takes it.
-func (r Release) TagPrompt(tag, root, remote, repo string) string {
+// TagPrompt is the session's first prompt. root is the main worktree,
+// remote is the upstream remote, and repo is its repository as gh's --repo
+// takes it.
+func (r Release) TagPrompt(root, remote, repo string) string {
+	tag := r.tag()
 	branch := ReleaseBranch(tag)
-	dir := ReleaseDir(root, tag)
+	dir := r.Worktree
 	lines := []string{
 		"release " + tag,
 		"",

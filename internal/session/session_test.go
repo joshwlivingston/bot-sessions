@@ -376,7 +376,7 @@ func TestRelease(t *testing.T) {
 
 func TestTagPrompt(t *testing.T) {
 	t.Parallel()
-	got := Release{}.TagPrompt("v1.2.0", "/r/app", "upstream", "o/app")
+	got := Release{NewRelease("/r/app", "v1.2.0")}.TagPrompt("/r/app", "upstream", "o/app")
 	got = strings.ReplaceAll(got, ReleaseDir("/r/app", "v1.2.0"), "/r/app/.claude/worktrees/release-v1.2.0")
 	path := filepath.Join("testdata", "tag-prompt.golden")
 	if *update {
