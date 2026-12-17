@@ -129,7 +129,7 @@ func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
 	if err := wrapper.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { wrapper.Process.Kill() })
+	t.Cleanup(func() { _ = wrapper.Process.Kill() })
 	exited := make(chan error, 1)
 	go func() { exited <- wrapper.Wait() }()
 	deadline := time.Now().Add(10 * time.Second)
