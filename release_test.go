@@ -331,4 +331,25 @@ func TestReleaseKeepsWorktreeOfOpenedTab(t *testing.T) {
 	if _, err := os.Stat(f.worktree()); err != nil {
 		t.Errorf("the worktree of a tab that opened was removed: %v", err)
 	}
+	wrapperRun(t, f.e, 0, nil)
+	code, stdout, stderr := f.run("v0.2.0")
+	if want := "the release session for v0.2.0 failed to start: "; code != 0 || !strings.HasPrefix(stdout, want) || stderr != "" {
+		t.Errorf("release after the failed start = %d, stdout %q, stderr %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	f.checkCut(t, 2)
+}
+
+func TestReleaseRemovesWorktreeOfUnopenedTab(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	f.e.newRunner(f.e).(*fakeRunner).fail = func([]string) error { return errors.New("no terminal") }
+	if code, _, stderr := f.run("v0.2.0"); code != 1 || !strings.Contains(stderr, "no terminal") {
+		t.Errorf("release = %d, stderr %q", code, stderr)
+	}
+	if _, err := os.Stat(f.worktree()); !os.IsNotExist(err) {
+		t.Errorf("the worktree of a tab that never opened stayed: %v", err)
+	}
+	if got := mustGit(t, f.root, "branch", "--list", "chore/release-v0.2.0"); got != "" {
+		t.Errorf("the branch stayed: %q", got)
+	}
 }

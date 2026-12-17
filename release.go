@@ -111,7 +111,12 @@ func (e *env) releaseStage(tag string, stdout io.Writer) error {
 		return err
 	}
 	dir := session.ReleaseDir(root, tag)
-	recorded := slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, dir) })
+	failure := ""
+	i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, dir) })
+	recorded := i >= 0
+	if recorded {
+		failure = records[i].Error
+	}
 	if i := slices.IndexFunc(prs, func(p gh.HeadPR) bool { return p.State == "OPEN" }); i >= 0 {
 		pr := prs[i]
 		current, err := e.containsCommit(root, remote, pr, base)
@@ -124,12 +129,24 @@ func (e *env) releaseStage(tag string, stdout io.Writer) error {
 			return nil
 		}
 		fmt.Fprintf(stdout, "%s moved after the release pull request #%d; cutting %s again\n", remote, pr.Number, tag)
+	} else if failure != "" {
+		fmt.Fprintf(stdout, "the release session for %s failed to start: %s; cutting %s again\n", tag, failure, tag)
 	} else if _, statErr := os.Stat(dir); recorded || statErr == nil {
 		fmt.Fprintf(stdout, "the release session for %s works in %s, and has yet to open the pull request\n", tag, dir)
 		return nil
 	}
 	if err := e.ciCheck(root, remote, base); err != nil {
 		return err
+	}
+	// A session that failed to start never worked in its worktree, which
+	// holds only the cut.
+	if failure != "" {
+		if err := e.dropRecord(dir); err != nil {
+			return err
+		}
+		if out, err := e.git.Cmd(root, "worktree", "remove", "--force", dir).CombinedOutput(); err != nil {
+			return fmt.Errorf("git worktree remove %s: %v: %s", dir, err, strings.TrimSpace(string(out)))
+		}
 	}
 	if err := e.endRelease(root, tag, stdout); err != nil {
 		return err
