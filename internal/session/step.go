@@ -42,7 +42,8 @@ type Step interface {
 	// NextCommand is the command that the session's tab runs after it
 	// hands off, when the session ran bot-sessions with args.
 	NextCommand(args []string) []string
-	// Done reports whether the session finished its step's work.
+	// Done reports whether the session finished its step's work. For the
+	// plan, build and review steps, a closed issue counts as done.
 	Done(c Checks) (bool, error)
 	// Prepare checks what the step needs before a restart opens it in an
 	// existing worktree.
@@ -94,6 +95,9 @@ type Checks interface {
 	// branch included. Unlike Branch, it fails when Git fails, so a
 	// worktree that holds work is never taken for a detached one.
 	HasBranch(dir string) (bool, error)
+	// IssueClosed reports whether issue n, in the upstream repository of
+	// dir's main worktree, is closed.
+	IssueClosed(dir string, n int) (bool, error)
 }
 
 // Step returns the step for the session's mode, or nil for a mode that an
@@ -108,6 +112,8 @@ func (s *Session) Step() Step {
 		return Build{issueStep{s}}
 	case "review":
 		return Review{issueStep{s}}
+	case SetupMode:
+		return Setup{s}
 	}
 	return nil
 }
@@ -118,7 +124,7 @@ func Lookup(mode string) (Step, bool) {
 	return st, st != nil
 }
 
-// DenyIssueCreate returns the denial for bot-sessions issue create in a
+// DenyIssueCreate returns the denial for bot-sessions issue in a
 // session whose mode is mode, or "" when that session may file issues. Only
 // a draft session files issues. Every other step, and a shell outside a
 // session, sends its findings to a draft session instead.
@@ -200,6 +206,24 @@ func (s issueStep) Over(c EndChecks) (string, bool) {
 	return "the issue is closed", c.Closed(s.Issue)
 }
 
+// doneOrClosed is done, or whether the session's issue is closed when done
+// is false. The issue's work can end without the step's usual work, such as
+// a fix that another pull request already merged. The issue's state is
+// fetched only for an unfinished step, so a done step asks GitHub nothing.
+func (s issueStep) doneOrClosed(c Checks, done bool, err error) (bool, error) {
+	if done && err == nil {
+		return true, nil
+	}
+	closed, cerr := c.IssueClosed(s.Worktree, s.Issue)
+	if closed && cerr == nil {
+		return true, nil
+	}
+	if err == nil {
+		err = cerr
+	}
+	return false, err
+}
+
 // Draft is a session that drafts and files issues from a message. It lacks
 // an issue of its own.
 type Draft struct{ *Session }
@@ -227,8 +251,9 @@ func (d Draft) StopHooks(string) []string { return nil }
 
 func (d Draft) NextCommand(args []string) []string { return nextCommand(args) }
 
-// Done reports whether the session filed an issue.
-func (d Draft) Done(Checks) (bool, error) { return d.filed, nil }
+// Done reports true. A draft session may end without filing, such as when an
+// existing issue covers the message, so the turn's last message decides.
+func (d Draft) Done(Checks) (bool, error) { return true, nil }
 
 func (d Draft) Prepare(Checks) error { return nil }
 
@@ -242,10 +267,14 @@ func (d Draft) Replaces(string) bool { return false }
 func (d Draft) Issues() []int { return d.FiledIssues() }
 
 // Over reports whether the session filed issues and each one has a
-// recorded session or is closed.
+// recorded session or is closed. A session that filed nothing is over once
+// it is ready.
 func (d Draft) Over(c EndChecks) (string, bool) {
+	if !d.filed {
+		return "draft session that filed no issue", d.Ready()
+	}
 	open := func(n int) bool { return !c.HasSession(n) && !c.Closed(n) }
-	return "draft session; each filed issue has a session or is closed", d.filed && len(d.filedIssues) > 0 && !slices.ContainsFunc(d.filedIssues, open)
+	return "draft session; each filed issue has a session or is closed", len(d.filedIssues) > 0 && !slices.ContainsFunc(d.filedIssues, open)
 }
 
 // MarkFiled records that the session filed an issue. With here, it records
@@ -264,19 +293,64 @@ func (d Draft) Filed() bool { return d.filed }
 // repository.
 func (d Draft) FiledIssues() []int { return slices.Clone(d.filedIssues) }
 
+// SetupMode is the mode of the session that bot-sessions setup opens.
+const SetupMode = "setup"
+
+// Setup is a session that checks a repository before it adopts
+// bot-sessions, and proposes a draft session for each change. It runs in
+// the folder that bot-sessions setup started in, and lacks an issue.
+type Setup struct{ *Session }
+
+func (s Setup) HasIssue() bool { return false }
+
+// Dir is root, because the session reads the repository as it is.
+func (s Setup) Dir(root string, _ int) string { return root }
+
+func (s Setup) Title(repo string) string { return repo + " (setup)" }
+
+// FirstPrompt is "", because bot-sessions setup passes the prompt itself.
+func (s Setup) FirstPrompt() string { return "" }
+
+func (s Setup) Describe() string { return "a setup session" }
+
+func (s Setup) StopHooks(string) []string { return nil }
+
+// NextCommand is nil, because a setup session hands its tab to nothing.
+func (s Setup) NextCommand([]string) []string { return nil }
+
+// Done reports false, because a setup session has no step to finish. Its
+// turns never hand off.
+func (s Setup) Done(Checks) (bool, error) { return false, nil }
+
+func (s Setup) Prepare(Checks) error { return nil }
+
+func (s Setup) FilesIssues() bool { return false }
+
+func (s Setup) StartsOver() bool { return false }
+
+func (s Setup) Replaces(string) bool { return false }
+
+func (s Setup) Issues() []int { return nil }
+
+// Over reports false. The wrapper drops the session's record when Claude
+// Code exits, and end must never close the folder that the session runs in.
+func (s Setup) Over(EndChecks) (string, bool) { return "", false }
+
 // Plan is a session that plans an issue.
 type Plan struct{ issueStep }
 
 func (p Plan) StartsOver() bool { return true }
 
 // Done reports whether the session wrote its plan draft since the
-// maintainer's last message, or since it started.
+// maintainer's last message, or since it started, or whether its issue is
+// closed.
 func (p Plan) Done(c Checks) (bool, error) {
 	since := p.prompted
 	if since.IsZero() {
 		since = p.Started
 	}
-	return c.PlanChanged(p.Worktree, p.Issue, since)
+	done, err := c.PlanChanged(p.Worktree, p.Issue, since)
+	return p.doneOrClosed(c, done, err)
 }
 
 // Build is a session that builds an issue's plan on a branch.
@@ -291,12 +365,14 @@ func (b Build) StopHooks(program string) []string {
 }
 
 // Done reports whether the session works on a branch whose commits roborev
-// reviewed.
+// reviewed, or whether its issue is closed. A closed issue counts on a
+// detached worktree too, for a build whose fix was already merged.
 func (b Build) Done(c Checks) (bool, error) {
 	if c.Branch(b.Worktree) == "" {
-		return false, nil
+		return b.doneOrClosed(c, false, nil)
 	}
-	return c.CommitsReviewed(b.Worktree)
+	done, err := c.CommitsReviewed(b.Worktree)
+	return b.doneOrClosed(c, done, err)
 }
 
 // Prepare saves the approved plan, which the session reads.
@@ -316,8 +392,13 @@ func (r Review) StopHooks(program string) []string {
 }
 
 // Done reports whether the branch's reviews passed and its pull request is
-// merged.
+// merged, or whether its issue is closed.
 func (r Review) Done(c Checks) (bool, error) {
+	done, err := r.reviewedAndMerged(c)
+	return r.doneOrClosed(c, done, err)
+}
+
+func (r Review) reviewedAndMerged(c Checks) (bool, error) {
 	branch := c.Branch(r.Worktree)
 	if branch == "" {
 		return false, nil

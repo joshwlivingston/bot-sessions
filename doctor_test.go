@@ -386,7 +386,13 @@ func TestDoctorSessionToken(t *testing.T) {
 				return 422
 			}
 			return readOnlySession(session, method, path)
-		}, "\nwarn session token: GH_TOKEN can write to me/r\n     -> bot-sessions doctor -h\n"},
+		}, "\nwarn session token: GH_TOKEN has write access to issues on me/r\n     -> bot-sessions doctor -h\n"},
+		{"writes to some areas", "session", func(session bool, method, path string) int {
+			if session && (path == "repos/me/r/issues" || path == "repos/me/r/pulls" || path == "repos/o/r/contents/.bot-sessions-doctor") {
+				return 422
+			}
+			return readOnlySession(session, method, path)
+		}, "\nwarn session token: GH_TOKEN has write access to contents on o/r, and write access to issues and pull requests on me/r\n     -> bot-sessions doctor -h\n"},
 		{"unreadable", "", func(session bool, method, path string) int {
 			if session {
 				return 401

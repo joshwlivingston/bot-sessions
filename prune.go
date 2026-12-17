@@ -56,8 +56,8 @@ func (e *env) prune(stdout io.Writer) error {
 	var errs []error
 	for _, r := range records {
 		// bot-sessions didn't create the folder of a session without a
-		// mode, so prune keeps it.
-		if r.Mode == "" {
+		// mode, or of a setup session, so prune keeps it.
+		if r.InPlace() {
 			if e.sessionRunning(r) {
 				continue
 			}

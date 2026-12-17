@@ -1,6 +1,7 @@
-Action: bot-sessions issue create
+Action: bot-sessions issue
 Repository: o/r
 Title: a "b" c
+Labels: bot-sessions
 Body (from body.md):
 Line one.
 

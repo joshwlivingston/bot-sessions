@@ -62,9 +62,9 @@ func TestApprovalCommand(t *testing.T) {
 		t.Errorf("merge: code %d, stdout %q, want a PreToolUse ask", code, out)
 	}
 	// Tests run outside a draft session, where the approval hook denies filing an issue.
-	code, out = runApprovalCommand(t, e, "bot-sessions issue create --repo o/r --title T --body-file b.md")
+	code, out = runApprovalCommand(t, e, "bot-sessions issue --repo o/r --title T --body-file b.md")
 	if decision, reason := hookDecision(t, out); code != 0 || decision != "deny" || !strings.Contains(reason, "bot-sessions draft") {
-		t.Errorf("issue create: code %d, stdout %q, want a deny that names bot-sessions draft", code, out)
+		t.Errorf("issue: code %d, stdout %q, want a deny that names bot-sessions draft", code, out)
 	}
 	for _, command := range []string{"gh issue list", "gh issue close 1 --repo o/r", "git push origin feat/x"} {
 		code, out = runApprovalCommand(t, e, command)

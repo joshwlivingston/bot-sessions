@@ -388,6 +388,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newSessionCmd(e),
 		newSessionHookCmd(e),
 		newSessionsCmd(e),
+		newSetupCmd(e),
 		newStatusCmd(e),
 		newSubmitCmd(e),
 		newTestCmd(e),
@@ -523,8 +524,8 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions: %s comes before the command; name the command first\n%s", args[0], root.UsageString())
 		return 2
 	}
-	// Cobra also finds a subcommand after flags, as in bot-sessions issue
-	// --title T create. The approval hook reads the subcommand from the word after its
+	// Cobra also finds a subcommand after flags, as in bot-sessions rules
+	// --level repo export. The approval hook reads the subcommand from the word after its
 	// parent.
 	if cmd, _, err := root.Find(args); err == nil {
 		var path []*cobra.Command
@@ -603,7 +604,7 @@ func commandTools(cmd *cobra.Command) []string {
 	return nil
 }
 
-// findCommand returns the command at path, such as "issue create".
+// findCommand returns the command at path, such as "rules export".
 func findCommand(path string) *cobra.Command {
 	cmd, _, err := newRootCmd(&env{}, io.Discard, io.Discard).Find(strings.Fields(path))
 	if err != nil || cmd.CommandPath() != "bot-sessions "+path {

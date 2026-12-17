@@ -256,7 +256,8 @@ func TestNextStep(t *testing.T) {
 		{"working build session", stageFacts{open: true, records: []session.Session{build}}, step{note: "#12's build session is still in progress"}},
 		{"blocked", stageFacts{open: true, blockers: []string{"#5", "o/x#3"}}, step{note: "#12 is blocked by #5, o/x#3"}},
 		{"parent", stageFacts{open: true, subs: []int{8, 9}}, step{note: "#12 has open sub-issues: #8, #9"}},
-		{"ready to plan", stageFacts{open: true}, step{args: []string{"plan", "12"}}},
+		{"ready to plan", stageFacts{open: true, labeled: true}, step{args: []string{"plan", "12"}}},
+		{"unlabeled", stageFacts{open: true}, step{note: "#12 lacks the bot-sessions label"}},
 	}
 	for _, tt := range tests {
 		if got := e.nextStep(12, tt.f); !reflect.DeepEqual(got, tt.want) {
@@ -429,6 +430,14 @@ func TestContinueDraftLabel(t *testing.T) {
 	code, stdout, stderr = runContinueCode(e, "draft-1", "draft-2")
 	if want := "bot-sessions continue: draft-2 has no recorded draft session\n"; code != 1 || stdout != "" || stderr != want {
 		t.Errorf("missing: exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
+	}
+	if len(*ran) != 1 {
+		t.Errorf("commands = %q, want only the first plan", *ran)
+	}
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-4")}, recordState{ready: true}))
+	code, stdout, stderr = runContinueCode(e, "draft-4")
+	if want := "draft-4 filed no issue\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("unfiled: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 	if len(*ran) != 1 {
 		t.Errorf("commands = %q, want only the first plan", *ran)
@@ -761,8 +770,9 @@ func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 
 // setStartAll gives continue --all one issue for each step: #12 to plan,
 // #14 to merge, #16 to review and #20 to end, #41 that a ready draft
-// session filed, and #18 and #22, which have no step. draft-2 is ready but
-// names no filed issue, and draft-3 is still working.
+// session filed, and #18 and #22, which have no step. draft-2 is ready and
+// filed an issue but names none, draft-3 is still working, and draft-4 is
+// ready and filed nothing.
 func setStartAll(t *testing.T, e *env, dir string) {
 	t.Helper()
 	setStages(t, e, map[int]gh.MergeTarget{
@@ -777,8 +787,9 @@ func setStartAll(t *testing.T, e *env, dir string) {
 	addRecord(t, e, session.Session{Issue: 20, Mode: "review", Worktree: filepath.Join(dir, "wt-20")})
 	addRecord(t, e, session.Session{Issue: 22, Mode: "build", Worktree: filepath.Join(dir, "wt-22")})
 	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-1")}, recordState{ready: true, filedIssues: []int{41}}))
-	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-2")}, recordState{ready: true}))
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-2")}, recordState{ready: true, filed: true}))
 	addRecord(t, e, session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-3")})
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-4")}, recordState{ready: true}))
 }
 
 const startAllList = "#18 is blocked by #12\n#22's build session is still in progress\n" +

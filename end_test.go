@@ -95,6 +95,36 @@ func TestEndHandsOffInsideReviewSession(t *testing.T) {
 	}
 }
 
+func TestEndHandsOffInsideBuildSessionOfClosedIssue(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, e, 14)
+	wrapper := startSleeper(t)
+	setWrapper(t, e, wt, wrapper.pid, wrapper.started)
+	if _, err := e.updateRecord(wt, func(r *session.Session) { r.Mode = "build" }); err != nil {
+		t.Fatal(err)
+	}
+	setIssueStates(t, e, map[int]string{14: "CLOSED"})
+	t.Setenv(worktreeEnv, wt)
+	code, stdout, stderr := runEndCode(t, e, "14")
+	if want := "the build session for #14 closes after this turn when it is ready, and then bot-sessions end 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
+	}
+	if !wrapper.running() {
+		t.Error("the build session was ended")
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || !slices.Equal(records[0].Next(), []string{"end", "14"}) {
+		t.Errorf("records = %+v, want the build session with end 14 as its next command", records)
+	}
+}
+
 func TestEndInsideReviewSessionRefuses(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -405,6 +435,7 @@ func TestEndCandidates(t *testing.T) {
 		withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, "draft-1")}, recordState{filed: true, filedIssues: []int{16, 20}}),
 		withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, "draft-2")}, recordState{filed: true, filedIssues: []int{16, 22}}),
 		{Mode: "draft", Worktree: filepath.Join(root, "draft-3")},
+		withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, "draft-4")}, recordState{ready: true}),
 	} {
 		addRecord(t, e, r)
 	}
@@ -418,6 +449,7 @@ func TestEndCandidates(t *testing.T) {
 		{issue: 12, text: "the issue is closed"},
 		{issue: 14, worktree: filepath.Join(root, "issue-14"), text: "plan session in " + filepath.Join(root, "issue-14") + "; a later session runs in another worktree"},
 		{label: "draft-1", text: "draft session; each filed issue has a session or is closed"},
+		{label: "draft-4", text: "draft session that filed no issue"},
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("endCandidates = %+v, %v; want %+v", got, err, want)

@@ -14,7 +14,7 @@ Each N is an issue number, a pull request number, or a range FIRST:LAST, such as
   10. The issue lacks the bot-sessions label: continue prints that it lacks the label.
   11. Otherwise, continue runs bot-sessions plan N.
 
-A session is ready as bot-sessions wait -h describes. For a draft session's label, continue prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed.
+A session is ready as bot-sessions wait -h describes. For a draft session's label, continue prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed. When the session is ready without filing an issue, continue prints that it filed no issue.
 
 With --mode, continue runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, continue runs bot-sessions restart --mode STAGE N instead.
 

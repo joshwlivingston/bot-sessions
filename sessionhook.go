@@ -185,3 +185,16 @@ func (c *stepChecks) SaveApproved(n int) error {
 func (c *stepChecks) HasBranch(dir string) (bool, error) {
 	return c.e.hasBranch(dir)
 }
+
+func (c *stepChecks) IssueClosed(dir string, n int) (bool, error) {
+	worktrees, err := c.e.git.WorktreePaths(dir)
+	if err != nil {
+		return false, err
+	}
+	root := filepath.FromSlash(worktrees[0])
+	states, err := c.e.fetchIssueStates(c.e, root, c.e.upstreamRemote(root), []int{n})
+	if err != nil {
+		return false, fmt.Errorf("reading #%d's state: %v", n, err)
+	}
+	return states[n] == "CLOSED", nil
+}
