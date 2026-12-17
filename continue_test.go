@@ -432,7 +432,7 @@ func TestContinueStalePlan(t *testing.T) {
 			dir := newStartRepo(t)
 			e := testEnv(t, dir)
 			fakeStart(t, e, "windows")
-			setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14, func(is *gh.Issue) { is.UpdatedAt = changed })})
+			setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14, func(is *gh.Issue) { is.LastEditedAt = &changed })})
 			writeApprovedDraft(t, dir, 14)
 			setTime(t, filepath.Join(dir, "plans", "14.approved"), changed.Add(-time.Minute))
 			addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, e, 14), Started: tt.started})

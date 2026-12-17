@@ -37,24 +37,97 @@ type Issue struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
+	Author            *Actor `json:"author"`
+	AuthorAssociation string `json:"authorAssociation"`
+	// Editor is the person who last edited the body.
+	Editor *Actor `json:"editor"`
+	// LabelEvents are the issue's latest labeled events.
+	LabelEvents struct {
+		Nodes []struct {
+			CreatedAt time.Time `json:"createdAt"`
+			Label     struct {
+				Name string `json:"name"`
+			} `json:"label"`
+		} `json:"nodes"`
+	} `json:"labelEvents"`
 	ChangeTimes
 }
 
+// Actor is a GitHub account.
+type Actor struct {
+	Login string `json:"login"`
+}
+
+// ReadyLabel marks an issue that a person with write access approved for
+// bot-sessions.
+const ReadyLabel = "bot-sessions"
+
+// WriteAccess reports whether an author with GitHub's authorAssociation
+// association has write access to the repository.
+func WriteAccess(association string) bool {
+	switch association {
+	case "OWNER", "MEMBER", "COLLABORATOR":
+		return true
+	}
+	return false
+}
+
+// HasLabel reports whether the issue has the label name.
+func (is Issue) HasLabel(name string) bool {
+	for _, l := range is.Labels.Nodes {
+		if strings.EqualFold(l.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// OutsideEditor returns the login of an author without write access who
+// edited the issue's body after ReadyLabel was last added, or "". Only the
+// author or a person with write access can edit the body, so an edit by
+// the author is the only outside edit. When the labeled event is missing
+// from the latest events, every outside edit counts.
+func (is Issue) OutsideEditor() string {
+	if is.Editor == nil || is.Author == nil || is.LastEditedAt == nil || is.Editor.Login != is.Author.Login || WriteAccess(is.AuthorAssociation) {
+		return ""
+	}
+	var labeled time.Time
+	for _, ev := range is.LabelEvents.Nodes {
+		if strings.EqualFold(ev.Label.Name, ReadyLabel) && ev.CreatedAt.After(labeled) {
+			labeled = ev.CreatedAt
+		}
+	}
+	if !is.LastEditedAt.After(labeled) {
+		return ""
+	}
+	return is.Editor.Login
+}
+
 // ChangeTimes are the GitHub fields that together tell when an issue last
-// changed. updatedAt misses labels, blockers, the parent and sub-issues,
-// which show up only as timeline events.
+// changed. Labels, blockers, the parent, sub-issues and the title show up
+// only as timeline events. The timeline leaves comments out, because a
+// comment from an author without write access is no change.
 type ChangeTimes struct {
-	UpdatedAt    time.Time  `json:"updatedAt"`
 	LastEditedAt *time.Time `json:"lastEditedAt"`
-	Timeline     struct {
+	Comments     struct {
+		Nodes []Comment `json:"nodes"`
+	} `json:"comments"`
+	Timeline struct {
 		UpdatedAt *time.Time `json:"updatedAt"`
 	} `json:"timelineItems"`
 }
 
+// Comment is one of an issue's comments.
+type Comment struct {
+	AuthorAssociation string     `json:"authorAssociation"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	LastEditedAt      *time.Time `json:"lastEditedAt"`
+}
+
 // Changed returns the latest of c's times, which is when the issue last
-// changed.
+// changed. It skips comments from authors without write access.
 func (c ChangeTimes) Changed() time.Time {
-	latest := c.UpdatedAt
+	var latest time.Time
 	later := func(t *time.Time) {
 		if t != nil && t.After(latest) {
 			latest = *t
@@ -62,6 +135,12 @@ func (c ChangeTimes) Changed() time.Time {
 	}
 	later(c.LastEditedAt)
 	later(c.Timeline.UpdatedAt)
+	for _, cm := range c.Comments.Nodes {
+		if WriteAccess(cm.AuthorAssociation) {
+			later(&cm.CreatedAt)
+			later(cm.LastEditedAt)
+		}
+	}
 	return latest
 }
 
@@ -94,7 +173,16 @@ type MergeTarget struct {
 
 const refFields = `number state repository { nameWithOwner }`
 
-const changeFields = `updatedAt lastEditedAt timelineItems(last: 1) { updatedAt }`
+// changeItemTypes are the timeline's item types except ISSUE_COMMENT.
+const changeItemTypes = `CROSS_REFERENCED_EVENT ADDED_TO_PROJECT_EVENT ADDED_TO_PROJECT_V2_EVENT ASSIGNED_EVENT CLOSED_EVENT COMMENT_DELETED_EVENT CONNECTED_EVENT CONVERTED_FROM_DRAFT_EVENT CONVERTED_NOTE_TO_ISSUE_EVENT CONVERTED_TO_DISCUSSION_EVENT DEMILESTONED_EVENT DISCONNECTED_EVENT LABELED_EVENT LOCKED_EVENT MARKED_AS_DUPLICATE_EVENT MENTIONED_EVENT MILESTONED_EVENT MOVED_COLUMNS_IN_PROJECT_EVENT PINNED_EVENT PROJECT_V2_ITEM_STATUS_CHANGED_EVENT REFERENCED_EVENT REMOVED_FROM_PROJECT_EVENT REMOVED_FROM_PROJECT_V2_EVENT RENAMED_TITLE_EVENT REOPENED_EVENT SUBSCRIBED_EVENT TRANSFERRED_EVENT UNASSIGNED_EVENT UNLABELED_EVENT UNLOCKED_EVENT USER_BLOCKED_EVENT UNMARKED_AS_DUPLICATE_EVENT UNPINNED_EVENT UNSUBSCRIBED_EVENT ISSUE_COMMENT_PINNED_EVENT ISSUE_COMMENT_UNPINNED_EVENT ISSUE_TYPE_ADDED_EVENT ISSUE_TYPE_REMOVED_EVENT ISSUE_TYPE_CHANGED_EVENT ISSUE_FIELD_ADDED_EVENT ISSUE_FIELD_REMOVED_EVENT ISSUE_FIELD_CHANGED_EVENT SUB_ISSUE_ADDED_EVENT SUB_ISSUE_REMOVED_EVENT PARENT_ISSUE_ADDED_EVENT PARENT_ISSUE_REMOVED_EVENT BLOCKED_BY_ADDED_EVENT BLOCKING_ADDED_EVENT BLOCKED_BY_REMOVED_EVENT BLOCKING_REMOVED_EVENT`
+
+// changeFields read ChangeTimes. The filtered timeline's updatedAt skips
+// comments, which comments(last: 100) reads with their authors.
+const changeFields = `lastEditedAt comments(last: 100) { nodes { authorAssociation createdAt lastEditedAt } } timelineItems(last: 1, itemTypes: [` + changeItemTypes + `]) { updatedAt }`
+
+// authorFields read an issue's author, its last editor and the times that
+// labels were added.
+const authorFields = `author { login } authorAssociation editor { login } labelEvents: timelineItems(last: 20, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } }`
 
 const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
@@ -102,7 +190,7 @@ const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
     issues(states: OPEN, first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title ` + changeFields + `
+        number title ` + changeFields + ` ` + authorFields + `
         parent { ` + refFields + ` }
         blockedBy(first: 50) { nodes { ` + refFields + ` } }
         subIssues(first: 100) { nodes { ` + refFields + ` } }

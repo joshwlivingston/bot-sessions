@@ -355,12 +355,13 @@ func TestStatusStalePlan(t *testing.T) {
 		changes gh.ChangeTimes
 		want    string
 	}{
-		{"every change before the plan", changed(before, &before, &before), "#2 planned Issue 2"},
-		{"updatedAt after the plan", changed(after, &before, &before), "#2 stale Issue 2"},
-		{"lastEditedAt after the plan", changed(before, &after, &before), "#2 stale Issue 2"},
-		{"timeline after the plan", changed(before, &before, &after), "#2 stale Issue 2"},
-		{"only updatedAt, before the plan", changed(before, nil, nil), "#2 planned Issue 2"},
-		{"only updatedAt, after the plan", changed(after, nil, nil), "#2 stale Issue 2"},
+		{"every change before the plan", changed(&before, &before), "#2 planned Issue 2"},
+		{"lastEditedAt after the plan", changed(&after, &before), "#2 stale Issue 2"},
+		{"timeline after the plan", changed(&before, &after), "#2 stale Issue 2"},
+		{"no change", changed(nil, nil), "#2 planned Issue 2"},
+		{"comment with write access after the plan", changed(nil, nil, gh.Comment{AuthorAssociation: "OWNER", CreatedAt: after}), "#2 stale Issue 2"},
+		{"comment without write access after the plan", changed(nil, nil, gh.Comment{AuthorAssociation: "NONE", CreatedAt: after}), "#2 planned Issue 2"},
+		{"comment with write access edited after the plan", changed(nil, nil, gh.Comment{AuthorAssociation: "MEMBER", CreatedAt: before, LastEditedAt: &after}), "#2 stale Issue 2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -375,9 +376,10 @@ func TestStatusStalePlan(t *testing.T) {
 	}
 }
 
-func changed(updated time.Time, edited, timeline *time.Time) gh.ChangeTimes {
-	c := gh.ChangeTimes{UpdatedAt: updated, LastEditedAt: edited}
+func changed(edited, timeline *time.Time, comments ...gh.Comment) gh.ChangeTimes {
+	c := gh.ChangeTimes{LastEditedAt: edited}
 	c.Timeline.UpdatedAt = timeline
+	c.Comments.Nodes = comments
 	return c
 }
 
@@ -857,7 +859,7 @@ func setGroupsRepo(t *testing.T) *env {
 		issue(5, blockedBy(ref(6, "OPEN"))),
 		issue(6, labeled("bug")),
 		// #7 changed after its plan was saved.
-		issue(7, func(is *gh.Issue) { is.UpdatedAt = saved.Add(time.Hour) }),
+		issue(7, func(is *gh.Issue) { edited := saved.Add(time.Hour); is.LastEditedAt = &edited }),
 		// #8 is building and blocked by #1.
 		issue(8, blockedBy(ref(1, "OPEN"))),
 		// The parent's blocker #1 blocks both sub-issues.
