@@ -179,7 +179,7 @@ func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
 	bash := hookBash(t)
 	stubs := t.TempDir()
 	writeFile(t, filepath.Join(stubs, "bot-sessions"), "#!/bin/sh\necho \"ran $*\"\n")
-	os.Chmod(filepath.Join(stubs, "bot-sessions"), 0o755)
+	_ = os.Chmod(filepath.Join(stubs, "bot-sessions"), 0o755)
 	runHook := func(command, path string) string {
 		cmd := exec.Command(bash, "-c", command)
 		cmd.Env = append(os.Environ(), "PATH="+path)

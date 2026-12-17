@@ -230,7 +230,7 @@ func snapshot() processTable {
 	if err != nil {
 		return table
 	}
-	defer syscall.CloseHandle(snap)
+	defer func() { _ = syscall.CloseHandle(snap) }()
 	e := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
 	for err := syscall.Process32First(snap, &e); err == nil; err = syscall.Process32Next(snap, &e) {
 		pid, parent := int(e.ProcessID), int(e.ParentProcessID)
@@ -346,7 +346,7 @@ func processArgs(pid int) ([]string, bool) {
 	if err != nil {
 		return nil, false
 	}
-	defer syscall.LocalFree(syscall.Handle(unsafe.Pointer(argv)))
+	defer func() { _, _ = syscall.LocalFree(syscall.Handle(unsafe.Pointer(argv))) }()
 	args := make([]string, n)
 	for i, a := range argv[:n:n] {
 		args[i] = syscall.UTF16ToString((*a)[:])
@@ -396,7 +396,7 @@ func readPEB(pid int, read func(h syscall.Handle, peb uintptr, l pebLayout) (str
 	if err != nil {
 		return "", false
 	}
-	defer syscall.CloseHandle(h)
+	defer func() { _ = syscall.CloseHandle(h) }()
 	var wow64 uintptr
 	if !queryProcess(h, processWow64Information, unsafe.Pointer(&wow64), unsafe.Sizeof(wow64)) {
 		return "", false

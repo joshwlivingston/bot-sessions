@@ -476,7 +476,7 @@ func holdFolder(t *testing.T, wt string) (int, func()) {
 	if err := os.Chmod(parent, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	release := func() { os.Chmod(parent, 0o755) }
+	release := func() { _ = os.Chmod(parent, 0o755) }
 	t.Cleanup(release)
 	return 0, release
 }

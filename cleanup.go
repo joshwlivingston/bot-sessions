@@ -73,7 +73,7 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 	if exists {
 		registered, err := e.worktreeRegistered(root, rec.Worktree)
 		if err != nil {
-			e.release(rec.Worktree)
+			_ = e.release(rec.Worktree)
 			return false, err
 		}
 		if !registered {
@@ -85,7 +85,7 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 	// before any wait. Idle shells end before the removal.
 	if exists && len(e.blocking(rec, issue)) > 0 {
 		if err := e.awaitReviews(root, rec.Worktree, stdout); err != nil {
-			e.release(rec.Worktree)
+			_ = e.release(rec.Worktree)
 			return false, err
 		}
 		// A program found now leaves the session running.
@@ -121,7 +121,7 @@ func (e *env) closeSession(root string, rec session.Session, kill, issue bool, c
 		}
 		if issue {
 			if err := e.endIssueSessions(rec); err != nil {
-				e.release(rec.Worktree)
+				_ = e.release(rec.Worktree)
 				return false, err
 			}
 		}

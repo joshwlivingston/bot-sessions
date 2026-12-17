@@ -29,7 +29,7 @@ func TestInstallReportsLockedBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer syscall.CloseHandle(h)
+	defer func() { _ = syscall.CloseHandle(h) }()
 	_, stderr, err := runInstall(t, releaseServer(t, true), dir)
 	if err == nil {
 		t.Fatal("install succeeded, want an error")

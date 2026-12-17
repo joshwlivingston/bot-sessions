@@ -40,7 +40,7 @@ func newQueueCmd(e *env) *cobra.Command {
 	flags.DurationVar(&opts.interval, "interval", queueInterval, "wait `DURATION` between the poller's checks, such as 30s, 2m or 1h30m; the queue keeps it")
 	// The process that queue starts runs the poller with --poll.
 	flags.BoolVar(&opts.poll, "poll", false, "run the poller")
-	flags.MarkHidden("poll")
+	_ = flags.MarkHidden("poll")
 	return cmd
 }
 
@@ -797,6 +797,6 @@ func defaultStartPoller(e *env, root string) (int, time.Time, error) {
 	// runner.Alive on Windows rejects a process created after started.
 	started := time.Now()
 	pid := cmd.Process.Pid
-	cmd.Process.Release()
+	_ = cmd.Process.Release()
 	return pid, started, nil
 }

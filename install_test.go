@@ -109,7 +109,7 @@ func releaseArchive(t *testing.T, version string) (string, []byte) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.Write([]byte(bin))
+		_, _ = f.Write([]byte(bin))
 		if err := zw.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -117,8 +117,8 @@ func releaseArchive(t *testing.T, version string) (string, []byte) {
 	}
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	tw.WriteHeader(&tar.Header{Name: "bot-sessions", Mode: 0o755, Size: int64(len(bin))})
-	tw.Write([]byte(bin))
+	_ = tw.WriteHeader(&tar.Header{Name: "bot-sessions", Mode: 0o755, Size: int64(len(bin))})
+	_, _ = tw.Write([]byte(bin))
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
 	}
