@@ -1328,8 +1328,8 @@ func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, [
 	}
 	var numbers []int
 	if *all {
-		// --all names each recorded review session with a draft. Each such
-		// session has a worktree, and an ended one has none.
+		// --all names each recorded build or review session with a draft.
+		// Each such session has a worktree, and an ended one has none.
 		files, _ := filepath.Glob(filepath.Join(root, prdraft.Dir, "*.pr.md"))
 		for _, f := range files {
 			n, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".pr.md"))

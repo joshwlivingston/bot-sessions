@@ -1,5 +1,5 @@
-// Package prdraft reads the pull request draft that issue N's review session
-// writes. bot-sessions submit sends the draft, and the approval hook shows
+// Package prdraft reads the pull request draft that issue N's build session
+// writes and its review session updates. bot-sessions submit sends the draft, and the approval hook shows
 // it, and the hook can't import package main.
 package prdraft
 
