@@ -162,8 +162,8 @@ type env struct {
 	fetchIssueTexts func(e *env, root, remote string, issues []int) ([]gh.IssueThread, error)
 	// enqueueRun queues prompt as a roborev task and returns the job's id.
 	enqueueRun func(e *env, dir, prompt, label string) (int, error)
-	// branchReviewPassed reports whether pull request pr's head has a
-	// branch review that is done and closed.
+	// branchReviewPassed reports whether both branch reviews of pull
+	// request pr's head are done and closed.
 	branchReviewPassed func(e *env, root, remote string, pr int) bool
 	// fetchMergeTargets asks GitHub for each issue's merge target.
 	fetchMergeTargets func(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error)
