@@ -90,7 +90,7 @@ func TestWaitReturnsAtOnceForReadySession(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	waitRecords(t, e, withState(session.Session{Issue: 75, Mode: "plan"}, recordState{ready: true}), session.Session{Issue: 76, Mode: "build"})
-	checkWait(t, e, []string{"75", "76", "--timeout", "1s"}, 0, "#75 plan session is ready\n", "")
+	checkWait(t, e, []string{"--any", "75", "76", "--timeout", "1s"}, 0, "#75 plan session is ready\n", "")
 }
 
 func TestWaitAnyReturnsForFirstReadySession(t *testing.T) {
@@ -144,7 +144,7 @@ func TestWaitPicker(t *testing.T) {
 
 func TestWaitByPullRequest(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, t.TempDir())
+	e := testEnv(t, newRepo(t))
 	waitRecords(t, e, withState(session.Session{Issue: 75, Mode: "plan"}, recordState{ready: true}), session.Session{Issue: 76, Mode: "build"})
 	setPRs(t, e, map[int][]int{80: {75}}, nil)
 	checkWait(t, e, []string{"80", "--timeout", "1s"}, 0, "PR #80 closes #75\n#75 plan session is ready\n", "")
@@ -173,7 +173,7 @@ func TestWaitAcceptsRange(t *testing.T) {
 
 func TestWaitFailures(t *testing.T) {
 	t.Parallel()
-	e := testEnv(t, t.TempDir())
+	e := testEnv(t, newRepo(t))
 	ended := time.Now().Add(-time.Hour)
 	for _, tc := range []struct {
 		name    string
@@ -241,7 +241,7 @@ func TestWaitFailsWhenRecordIsRemoved(t *testing.T) {
 	later(t, 250*time.Millisecond, func() {
 		e.updateSessions(func([]session.Session) ([]session.Session, error) { return nil, nil })
 	})
-	checkWait(t, e, []string{"75", "--timeout", "10s"}, 1, "", "bot-sessions wait: every session ended before it became ready\n")
+	checkWait(t, e, []string{"75", "--timeout", "10s"}, 1, "", "bot-sessions wait: #75 plan session ended before it became ready\n")
 }
 
 func TestWaitUsageErrorsExit2(t *testing.T) {
