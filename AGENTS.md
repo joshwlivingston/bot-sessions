@@ -11,7 +11,7 @@ Weight is what a change adds for someone to maintain: code, files, formats and c
 
 - Check claims before acting on them or repeating them. That includes your assumptions, what you tell the maintainer, and findings from roborev, the tool that reviews each commit.
 - Report what the evidence shows and nothing more.
-- Tests pass in the scheduled run on `main`. A change stays untested until that run passes on a commit that holds it.
+- Tests pass in the CI run on `main`. A change stays untested until that run passes on a commit that holds it.
 - If you can't verify something, say so.
 
 ## Comments
@@ -21,7 +21,7 @@ Weight is what a change adds for someone to maintain: code, files, formats and c
 ## Spending
 
 - Any paid model call needs the maintainer's go-ahead each time.
-- A failed scheduled run on `main` starts one draft session without the go-ahead.
+- A failed CI run on `main` starts one draft session without the go-ahead.
 
 ## Proofreading
 
@@ -43,7 +43,7 @@ Commands live in `package main`. Code that wraps one external program or forms i
 
 ### README
 
-The README shows the workflow as a Mermaid diagram before the first step section. Each square box is a session and names the loop inside it. A frame named "any session" holds the plan, build and review sessions. `Finding` is a hexagon. Three rounded nodes, `PR`, `main` and `CI`, mark points outside every session. Three dotted arrows lead to a finding and name the event on each: from the frame to `Finding`, from `main` to `CI`, and from `CI` to `Finding`. Every other arrow carries the command that moves an issue to the next node. The arrow from `Finding` into the draft session is solid. An arrow that goes back a step is dotted. Every other forward arrow is thick. Each step of the workflow gets a section in the README with one code block, one command and at most one sentence. Flags and command details stay in `bot-sessions <command> -h`. The README stays under 100 lines.
+The README shows the workflow as a Mermaid diagram before the first step section. Each step of the workflow gets a section in the README with one code block, one command and at most one sentence. Flags and command details stay in `bot-sessions <command> -h`. The README stays under 100 lines.
 
 ### Cutting a release
 

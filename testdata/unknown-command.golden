@@ -21,8 +21,8 @@ Available Commands:
   review        open a review session that checks each issue's branch against the issue
   rules         print one topic of the shared rules, filled in for the current repository
   sessions      show each session that bot-sessions opened, its issue's state and its process
-  status        show which open issues are building, ready or blocked
-  submit        push each issue's branch, and open or update its pull request from the review session's draft
+  status        show which open issues are building, ready, blocked or not ready
+  submit        push each issue's branch, and open or update its pull request from the session's draft
   test          run a repository's tests on a branch or commit
   wait          wait until a session is ready for the next step
 

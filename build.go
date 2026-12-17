@@ -258,7 +258,17 @@ func (e *env) openBuildSessions(issues []int, ask bool, stdout io.Writer) (hande
 	if err := e.checkOutside(plans); err != nil {
 		return false, err
 	}
-	return false, e.openNew(root, sessions, ask, func() error { return e.closePlanSessions(root, plans, stdout) }, stdout)
+	return false, e.openNew(root, sessions, ask, func() error {
+		if err := e.closePlanSessions(root, plans, stdout); err != nil {
+			return err
+		}
+		for _, n := range issues {
+			if err := removePRDraft(root, n); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, stdout)
 }
 
 // hasBranch reports whether worktree has a branch checked out. bot-sessions

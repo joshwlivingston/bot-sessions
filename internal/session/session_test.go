@@ -154,6 +154,9 @@ func TestSteps(t *testing.T) {
 	if l := New("/r/app", 3, "plan").Label(); l != "#3" {
 		t.Errorf("plan Label() = %q", l)
 	}
+	if s := (Session{Worktree: "/r/app"}); s.HasIssue() || s.Known() || s.Label() != "app" {
+		t.Errorf("a session without a mode: HasIssue() = %v, Known() = %v, Label() = %q; want false, false, app", s.HasIssue(), s.Known(), s.Label())
+	}
 	for mode, want := range map[string]*Session{
 		"draft":  {Mode: "draft", Worktree: filepath.Join("/r", ".claude", "worktrees", "draft-3")},
 		"review": {Issue: 3, Mode: "review", Worktree: filepath.Join("/r", ".claude", "worktrees", "issue-3")},
@@ -252,7 +255,7 @@ func TestDone(t *testing.T) {
 	if ok, _ := plan.Step().Done(&fakeChecks{}); ok {
 		t.Error("plan without a changed draft is done")
 	}
-	if plan.Step().Done(f); !f.since.Equal(prompted) {
+	if _, _ = plan.Step().Done(f); !f.since.Equal(prompted) {
 		t.Errorf("plan Done checked since %v, want %v", f.since, prompted)
 	}
 

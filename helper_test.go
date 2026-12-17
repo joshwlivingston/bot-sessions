@@ -78,6 +78,22 @@ func TestMain(m *testing.M) {
 			os.Exit(runMain())
 		}
 		os.Exit(fakeHandOff())
+	case "claude-draft-handoff":
+		// The wrapper runs Claude Code with --settings first. Any other
+		// call runs bot-sessions. plan writes its arguments to the file
+		// that BOT_SESSIONS_CALLS names, and every other command runs.
+		if len(os.Args) < 3 || os.Args[1] != "--settings" {
+			if slices.Contains(os.Args, "plan") {
+				data, _ := json.Marshal(os.Args[1:])
+				if err := os.WriteFile(os.Getenv("BOT_SESSIONS_CALLS"), data, 0o644); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
+				os.Exit(0)
+			}
+			os.Exit(runMain())
+		}
+		os.Exit(fakeDraftHandOff(os.Args[2]))
 	case "claude-args":
 		// The arguments go to the file that BOT_SESSIONS_ARGS names, and
 		// the session's mode variable to that name plus .mode, its
@@ -192,8 +208,8 @@ func startHelper(t *testing.T, mode string) (int, *bufio.Reader) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go cmd.Wait()
-	t.Cleanup(func() { cmd.Process.Kill() })
+	go func() { _ = cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
 	return cmd.Process.Pid, bufio.NewReader(out)
 }
 

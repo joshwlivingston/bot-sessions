@@ -42,11 +42,11 @@ func TestIssueFilesAndLinks(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	calls := fakeGh(t, e, map[string]string{
-		"api repos/o/r/issues/84 --jq .id":                                                    "1084\n",
-		"api repos/a/b/issues/12 --jq .id":                                                    "2012\n",
-		"api repos/o/r/issues/135 --jq .number":                                               "135\n",
-		"issue create --repo o/r --title Fix it --body-file body.md --label bug --label docs": "https://github.com/o/r/issues/140\n",
-		"api repos/o/r/issues/140 --jq .id":                                                   "1140\n",
+		"api repos/o/r/issues/84 --jq .id":      "1084\n",
+		"api repos/a/b/issues/12 --jq .id":      "2012\n",
+		"api repos/o/r/issues/135 --jq .number": "135\n",
+		"issue create --repo o/r --title Fix it --body-file body.md --label bug --label docs --label bot-sessions": "https://github.com/o/r/issues/140\n",
+		"api repos/o/r/issues/140 --jq .id": "1140\n",
 	}, nil)
 	code, stdout, stderr := runIssueArgs(e, issueArgs...)
 	if code != 0 || stderr != "" {
@@ -59,7 +59,7 @@ func TestIssueFilesAndLinks(t *testing.T) {
 		"api repos/o/r/issues/84 --jq .id",
 		"api repos/a/b/issues/12 --jq .id",
 		"api repos/o/r/issues/135 --jq .number",
-		"issue create --repo o/r --title Fix it --body-file body.md --label bug --label docs",
+		"issue create --repo o/r --title Fix it --body-file body.md --label bug --label docs --label bot-sessions",
 		"api --method POST repos/o/r/issues/140/dependencies/blocked_by -F issue_id=1084",
 		"api --method POST repos/o/r/issues/140/dependencies/blocked_by -F issue_id=2012",
 		"api repos/o/r/issues/140 --jq .id",
@@ -74,8 +74,8 @@ func TestIssueWithoutRepoUsesGhDefault(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	calls := fakeGh(t, e, map[string]string{
-		"api repos/{owner}/{repo}/issues/84 --jq .id": "1084\n",
-		"issue create --title T --body-file b.md":     "https://github.com/o/r/issues/7\n",
+		"api repos/{owner}/{repo}/issues/84 --jq .id":                  "1084\n",
+		"issue create --title T --body-file b.md --label bot-sessions": "https://github.com/o/r/issues/7\n",
 	}, nil)
 	if code, _, stderr := runIssueArgs(e, "--title", "T", "--body-file", "b.md", "--blocked-by", "84"); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
@@ -106,11 +106,11 @@ func TestIssueLinkFailureNamesTheLink(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	calls := fakeGh(t, e, map[string]string{
-		"api repos/o/r/issues/84 --jq .id":                                                    "1084\n",
-		"api repos/a/b/issues/12 --jq .id":                                                    "2012\n",
-		"api repos/o/r/issues/135 --jq .number":                                               "135\n",
-		"issue create --repo o/r --title Fix it --body-file body.md --label bug --label docs": "https://github.com/o/r/issues/140\n",
-		"api repos/o/r/issues/140 --jq .id":                                                   "1140\n",
+		"api repos/o/r/issues/84 --jq .id":      "1084\n",
+		"api repos/a/b/issues/12 --jq .id":      "2012\n",
+		"api repos/o/r/issues/135 --jq .number": "135\n",
+		"issue create --repo o/r --title Fix it --body-file body.md --label bug --label docs --label bot-sessions": "https://github.com/o/r/issues/140\n",
+		"api repos/o/r/issues/140 --jq .id": "1140\n",
 	}, map[string]string{
 		"api --method POST repos/o/r/issues/140/dependencies/blocked_by -F issue_id=1084": "gh: Validation Failed (HTTP 422)",
 	})
@@ -163,7 +163,7 @@ func TestIssueWithoutSubcommandFilesNothing(t *testing.T) {
 	calls := fakeGh(t, e, nil, nil)
 	var stdout, stderr bytes.Buffer
 	code := e.run([]string{"issue", "--title", "T", "--body-file", "b.md"}, &stdout, &stderr)
-	want := "bot-sessions issue: name a subcommand before its flags, as in bot-sessions issue create --title ...\n"
+	want := "bot-sessions issue: name a subcommand before its flags, as in bot-sessions issue create --title <title>\n"
 	if code != 2 || !strings.HasPrefix(stderr.String(), want) {
 		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr.String(), want)
 	}
@@ -385,7 +385,7 @@ func fileFromURL(t *testing.T, stubRepo bool, url, mode, sub string, before ...s
 	}
 	e.moveTo(dir)
 	t.Setenv(modeEnv, mode)
-	fakeGh(t, e, map[string]string{"issue create --title T --body-file b.md": url + "\n"}, nil)
+	fakeGh(t, e, map[string]string{"issue create --title T --body-file b.md --label bot-sessions": url + "\n"}, nil)
 	var stdout, stderr bytes.Buffer
 	args := append(before, "issue", "create", "--title", "T", "--body-file", "b.md")
 	if code := e.run(args, &stdout, &stderr); code != 0 {

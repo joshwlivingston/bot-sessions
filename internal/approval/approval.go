@@ -39,7 +39,9 @@ var goos = runtime.GOOS
 // permission prompt is the only approval. When the current turn's chat
 // lacks a title or body that bot-sessions issue create or submit sends, the
 // prompt starts with a warning, and a body counts only inside a fenced code
-// block. The hook denies such a command when it can't read the title or body,
+// block. For bot-sessions issue create, the hook denies the command instead
+// the first time in a turn, because the agent never sees the warning. The
+// hook denies a command whose title or body it can't read on every run,
 // because the prompt can't show it. A skill's shell command can't ask, so
 // the hook blocks it.
 // Any input the hook can't read asks too, because a bot-sessions command must
@@ -65,7 +67,11 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	if reason == "" {
 		return 0
 	}
-	text, denied := chatcheck.Check(in.TranscriptPath, drafts)
+	command := ""
+	if creates {
+		command = in.Command
+	}
+	text, denied := chatcheck.Check(in.TranscriptPath, drafts, command)
 	if denied {
 		return deny(in, text, stdout, stderr)
 	}
@@ -1322,8 +1328,8 @@ func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, [
 	}
 	var numbers []int
 	if *all {
-		// --all names each recorded review session with a draft. Each such
-		// session has a worktree, and an ended one has none.
+		// --all names each recorded build or review session with a draft.
+		// Each such session has a worktree, and an ended one has none.
 		files, _ := filepath.Glob(filepath.Join(root, prdraft.Dir, "*.pr.md"))
 		for _, f := range files {
 			n, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".pr.md"))

@@ -23,7 +23,7 @@ func Raw(f *os.File) (restore func(), err error) {
 	if err := ioctl(f, setTermios, &raw); err != nil {
 		return nil, err
 	}
-	return func() { ioctl(f, setTermios, &old) }, nil
+	return func() { _ = ioctl(f, setTermios, &old) }, nil
 }
 
 func ioctl(f *os.File, req uintptr, t *syscall.Termios) error {

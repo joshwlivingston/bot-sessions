@@ -114,6 +114,10 @@ type env struct {
 	fetchNumbers func(e *env, root, remote string, numbers []int) (map[int][]int, error)
 	// fetchChanged asks GitHub when each issue last changed.
 	fetchChanged func(e *env, root, remote string, issues []int) (map[int]time.Time, error)
+	// fetchUnlabeled asks GitHub which of the issues are open and lack
+	// gh.ReadyLabel, and returns them with the repository as gh's --repo
+	// takes it: OWNER/NAME on github.com, and HOST/OWNER/NAME elsewhere.
+	fetchUnlabeled func(e *env, root, remote string, issues []int) (unlabeled []int, repo string, err error)
 	// askOptIn asks whether to opt the repository in.
 	askOptIn func(e *env, root string, stdout io.Writer) error
 	// runCommand runs one command that continue prints. With ask false, plan
@@ -158,8 +162,8 @@ type env struct {
 	fetchIssueTexts func(e *env, root, remote string, issues []int) ([]gh.IssueThread, error)
 	// enqueueRun queues prompt as a roborev task and returns the job's id.
 	enqueueRun func(e *env, dir, prompt, label string) (int, error)
-	// branchReviewPassed reports whether pull request pr's head has a
-	// branch review that is done and closed.
+	// branchReviewPassed reports whether both branch reviews of pull
+	// request pr's head are done and closed.
 	branchReviewPassed func(e *env, root, remote string, pr int) bool
 	// fetchMergeTargets asks GitHub for each issue's merge target.
 	fetchMergeTargets func(e *env, root, remote string, numbers []int) (map[int]gh.MergeTarget, error)
@@ -199,6 +203,10 @@ type env struct {
 	// runGh runs gh and returns its output, or an error that holds what gh
 	// printed to stderr.
 	runGh func(e *env, args ...string) ([]byte, error)
+	// probe sends one request to GitHub on host, as the session's
+	// credentials when session is set, and returns the answer's status and
+	// message.
+	probe func(e *env, session bool, host, method, path string) (int, string, error)
 	// sshHostname is the host that ssh connects to for alias.
 	sshHostname func(alias string) string
 	// userRulesDir is the user level's rules folder.
@@ -247,6 +255,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		killWait:           runner.DefaultKillWait,
 		fetchNumbers:       defaultFetchNumbers,
 		fetchChanged:       defaultFetchChanged,
+		fetchUnlabeled:     defaultFetchUnlabeled,
 		askOptIn:           (*env).offerOptIn,
 		runCommand:         (*env).runContinueCommand,
 		now:                time.Now,
@@ -284,6 +293,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		launchWait:         launchWait,
 		waitInterval:       waitInterval,
 		runGh:              defaultRunGh,
+		probe:              defaultProbe,
 		sshHostname:        defaultSSHHostname,
 		userRulesDir:       defaultUserRulesDir,
 		machineRulesDir:    defaultMachineRulesDir,
@@ -429,6 +439,12 @@ func shellQuote(s string) string {
 	// "C:\My dir\". Doubling the trailing backslashes keeps the quote.
 	trimmed := strings.TrimRight(s, `\`)
 	return `"` + trimmed + strings.Repeat(`\\`, len(s)-len(trimmed)) + `"`
+}
+
+// posixQuote wraps s in single quotes for a POSIX shell, which reads
+// nothing inside them specially.
+func posixQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // quoteWords joins words into a command line, with each word quoted as

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/singledash"
 	"github.com/spf13/pflag"
 )
@@ -76,7 +78,7 @@ func NewFlagSet(req *Request) *pflag.FlagSet {
 	flags.StringVarP(&req.Title, "title", "t", "", "the issue's title")
 	flags.StringVarP(&req.BodyFile, "body-file", "F", "", "the file that holds the issue's body")
 	// A string array keeps a comma inside a label, where a slice splits it.
-	flags.StringArrayVarP(&req.Labels, "label", "l", nil, "a label to add; repeat it for more")
+	flags.StringArrayVarP(&req.Labels, "label", "l", nil, "a label to add; repeat it for more; the command also adds "+gh.ReadyLabel)
 	flags.VarP((*targetList)(&req.Blockers), "blocked-by", "B", "an open issue that blocks this one, as a number or owner/repo#number; repeat it for more")
 	flags.StringVarP(&req.Parent, "parent", "P", "", "the parent issue's number")
 	return flags
@@ -105,9 +107,13 @@ func Parse(args []string) (Request, error) {
 }
 
 // Validate checks the request that the flags filled and the positional
-// arguments, which bot-sessions issue create rejects.
+// arguments, which bot-sessions issue create rejects. It adds gh.ReadyLabel
+// to the labels, because a filed issue is approved for bot-sessions.
 func Validate(req *Request, args []string) error {
 	req.Parent = strings.TrimPrefix(req.Parent, "#")
+	if !slices.ContainsFunc(req.Labels, func(l string) bool { return strings.EqualFold(l, gh.ReadyLabel) }) {
+		req.Labels = append(req.Labels, gh.ReadyLabel)
+	}
 	switch {
 	case len(args) > 0:
 		return fmt.Errorf("unexpected argument %q", args[0])

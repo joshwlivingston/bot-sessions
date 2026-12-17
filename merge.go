@@ -26,7 +26,7 @@ func newMergeCmd(e *env) *cobra.Command {
 			return e.runMerge(all, kinds, args, stdout, stderr)
 		}),
 	}
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "merge the pull request of every open issue whose only open pull request passed its branch review")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "merge the pull request of every open issue whose only open pull request passed its branch reviews")
 	addKindFlags(cmd.Flags(), &kinds)
 	return cmd
 }
@@ -35,7 +35,7 @@ const mergeSynopsis = "bot-sessions merge (--all | N...)"
 
 const mergeUsage = "usage: " + mergeSynopsis
 
-const mergeHelp = selectionHelp + " An issue number names the open pull request in this repository that closes the issue. A pull request number names that pull request. --all names each open issue with exactly one open pull request, whose branch review is done and closed."
+const mergeHelp = selectionHelp + " An issue number names the open pull request in this repository that closes the issue. A pull request number names that pull request. --all names each open issue with exactly one open pull request, whose branch reviews are done and closed."
 
 func (e *env) runMerge(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
 	s := selector{name: "merge", usage: mergeUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
@@ -125,8 +125,8 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 }
 
 // checkBranchReviews returns each pull request's head commit, and lists each
-// pull request whose head lacks a branch review that is done and closed,
-// with the command that reviews it.
+// branch review of a pull request's head that is missing, unfinished or
+// open, with the command that reviews it.
 func (e *env) checkBranchReviews(root, remote string, prs []int) (heads map[int]string, problems []string) {
 	heads = map[int]string{}
 	for _, pr := range prs {
@@ -140,35 +140,37 @@ func (e *env) checkBranchReviews(root, remote string, prs []int) (heads map[int]
 			problems = append(problems, fmt.Sprintf("PR #%d: roborev list: %v", pr, err))
 			continue
 		}
-		var newest *roborev.Job
-		for i, j := range jobs {
-			if j.GitRef == branchReviewRef(head.SHA) && (newest == nil || j.ID > newest.ID) {
-				newest = &jobs[i]
-			}
-		}
 		heads[pr] = head.SHA
 		short := head.SHA
 		if len(short) > 7 {
 			short = short[:7]
 		}
-		var state string
-		switch {
-		case newest == nil:
-			state = "lacks a branch review"
-		case newest.Status != "done":
-			state = fmt.Sprintf("has branch review job %d with status %s", newest.ID, newest.Status)
-		case !newest.Closed:
-			state = fmt.Sprintf("has branch review job %d, which is open", newest.ID)
-		default:
-			continue
+		for _, kind := range branchReviewKinds {
+			var newest *roborev.Job
+			for i, j := range jobs {
+				if j.GitRef == kind.prefix+head.SHA && (newest == nil || j.ID > newest.ID) {
+					newest = &jobs[i]
+				}
+			}
+			var state string
+			switch {
+			case newest == nil:
+				state = "lacks a " + kind.noun
+			case newest.Status != "done":
+				state = fmt.Sprintf("has %s job %d with status %s", kind.noun, newest.ID, newest.Status)
+			case !newest.Closed:
+				state = fmt.Sprintf("has %s job %d, which is open", kind.noun, newest.ID)
+			default:
+				continue
+			}
+			problems = append(problems, fmt.Sprintf("PR #%d at %s %s; run %s", pr, short, state, e.selfCommand("review", strconv.Itoa(pr))))
 		}
-		problems = append(problems, fmt.Sprintf("PR #%d at %s %s; run %s", pr, short, state, e.selfCommand("review", strconv.Itoa(pr))))
 	}
 	return heads, problems
 }
 
-// defaultBranchReviewPassed reports whether pull request pr's head has a branch
-// review that is done and closed.
+// defaultBranchReviewPassed reports whether both branch reviews of pull
+// request pr's head are done and closed.
 func defaultBranchReviewPassed(e *env, root, remote string, pr int) bool {
 	_, problems := e.checkBranchReviews(root, remote, []int{pr})
 	return len(problems) == 0

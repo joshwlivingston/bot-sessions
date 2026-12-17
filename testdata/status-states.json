@@ -9,6 +9,7 @@
             "number": 2,
             "title": "Show what is planned, building and ready next in a repository",
             "body": "",
+            "labels": {"nodes": [{"name": "bot-sessions"}]},
             "parent": null,
             "blockedBy": {"nodes": []},
             "subIssues": {"nodes": []}
@@ -17,6 +18,7 @@
             "number": 3,
             "title": "Open sessions",
             "body": "",
+            "labels": {"nodes": [{"name": "bot-sessions"}]},
             "parent": null,
             "blockedBy": {"nodes": [{"number": 4, "state": "OPEN", "repository": {"nameWithOwner": "o/r"}}]},
             "subIssues": {"nodes": []}
@@ -25,6 +27,7 @@
             "number": 4,
             "title": "Read the convention file",
             "body": "",
+            "labels": {"nodes": [{"name": "bot-sessions"}]},
             "parent": null,
             "blockedBy": {"nodes": [{"number": 1, "state": "CLOSED", "repository": {"nameWithOwner": "o/r"}}]},
             "subIssues": {"nodes": []}
@@ -33,6 +36,7 @@
             "number": 5,
             "title": "Release binaries",
             "body": "",
+            "labels": {"nodes": [{"name": "bot-sessions"}]},
             "parent": null,
             "blockedBy": {"nodes": []},
             "subIssues": {"nodes": []}
@@ -41,7 +45,7 @@
             "number": 7,
             "title": "Count plans as stale",
             "body": "",
-            "updatedAt": "2026-01-01T00:00:00Z",
+            "labels": {"nodes": [{"name": "bot-sessions"}]},
             "lastEditedAt": "2026-01-02T00:00:00Z",
             "timelineItems": {"updatedAt": null},
             "parent": null,

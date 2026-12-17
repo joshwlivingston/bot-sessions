@@ -34,51 +34,58 @@ func fakeClaude(mode string, args []string) int {
 		return 1
 	}
 	wd := e.dir
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		records, err := e.loadSessions()
+	records, err := waitRecorded(e, wd)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if mode == "claude-dirty" {
+		if err := os.WriteFile(filepath.Join(wd, "notes.txt"), []byte("draft\n"), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	}
+	if mode == "claude-closing" {
+		// The test process stays alive, like a prune that is
+		// still cleaning up.
+		err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
+			for i := range records {
+				if e.samePath(records[i].Worktree, wd) {
+					records[i].ClosingPID, records[i].ClosingStarted = os.Getppid(), time.Now()
+				}
+			}
+			return records, nil
+		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		for _, r := range records {
-			if e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() {
-				if mode == "claude-dirty" {
-					if err := os.WriteFile(filepath.Join(wd, "notes.txt"), []byte("draft\n"), 0o644); err != nil {
-						fmt.Fprintln(os.Stderr, err)
-						return 1
-					}
-					return 0
-				}
-				if mode == "claude-closing" {
-					// The test process stays alive, like a prune that is
-					// still cleaning up.
-					err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
-						for i := range records {
-							if e.samePath(records[i].Worktree, wd) {
-								records[i].ClosingPID, records[i].ClosingStarted = os.Getppid(), time.Now()
-							}
-						}
-						return records, nil
-					})
-					if err != nil {
-						fmt.Fprintln(os.Stderr, err)
-						return 1
-					}
-					return 0
-				}
-				data, _ := json.Marshal(records)
-				// The wrapper puts --settings and its JSON first.
-				if err := os.WriteFile(args[len(args)-1], data, 0o644); err != nil {
-					fmt.Fprintln(os.Stderr, err)
-					return 1
-				}
-				return 0
-			}
+		return 0
+	}
+	data, _ := json.Marshal(records)
+	// The wrapper puts --settings and its JSON first.
+	if err := os.WriteFile(args[len(args)-1], data, 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// waitRecorded waits until the wrapper records this process as Claude Code
+// in wd, and returns the records.
+func waitRecorded(e *env, wd string) ([]session.Session, error) {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		records, err := e.loadSessions()
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
+			return records, nil
 		}
 		if time.Now().After(deadline) {
-			fmt.Fprintln(os.Stderr, "the wrapper never recorded this process")
-			return 1
+			return nil, errors.New("the wrapper never recorded this process")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -267,7 +274,8 @@ func TestSessionKeepsUnsavedWorkWithoutAsking(t *testing.T) {
 }
 
 // fakeHandOff stands in for a Claude Code that ran bot-sessions end 14 in
-// its session, and whose turn then ended. It waits to be ended.
+// its session, and whose turn then ended. It waits to be ended. With
+// BOT_SESSIONS_UNREADY set, no turn ends ready, and it exits at once.
 func fakeHandOff() int {
 	e, err := newEnv()
 	if err != nil {
@@ -275,35 +283,161 @@ func fakeHandOff() int {
 		return 1
 	}
 	wd := e.dir
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		records, err := e.loadSessions()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
-			break
-		}
-		if time.Now().After(deadline) {
-			fmt.Fprintln(os.Stderr, "the wrapper never recorded this process")
-			return 1
-		}
-		time.Sleep(50 * time.Millisecond)
+	if _, err := waitRecorded(e, wd); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
 	}
 	next := []string{"end", "14"}
 	if n := os.Getenv("BOT_SESSIONS_NEXT"); n != "" {
 		next = strings.Fields(n)
 	}
+	unready := os.Getenv("BOT_SESSIONS_UNREADY") != ""
 	if _, err := e.updateRecord(wd, func(r *session.Session) {
 		r.RecordNext(next)
-		handOffTurn(r)
+		if !unready {
+			handOffTurn(r)
+		}
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	if unready {
+		return 0
+	}
 	time.Sleep(time.Minute)
 	return 0
+}
+
+func TestSessionNamesWhyHandOffDidNotRun(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(t.TempDir(), "gone", "bot-sessions")
+	for _, tc := range []struct {
+		name, self, reason string
+	}{
+		{"program gone", gone, "the session's hooks found neither " + gone + " nor bot-sessions on PATH"},
+		{"turn unready", os.Args[0], "no turn ended ready after it was recorded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, wt := startedSession(t)
+			root, err := e.git.Root(e.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.selfPath = func() (string, error) { return tc.self, nil }
+			setStdin(e, "\n")
+			// Only git stays on PATH, so bot-sessions is missing from it.
+			t.Setenv("PATH", filepath.Dir(git))
+			t.Setenv("BOT_SESSIONS_UNREADY", "1")
+			t.Setenv("BOT_SESSIONS_NEXT", "plan 536")
+			code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
+			want := "bot-sessions session: bot-sessions plan 536 did not run, because " + tc.reason + "; run bot-sessions -C " + shellQuote(filepath.FromSlash(root)) + " plan 536\n"
+			if code != 0 || stderr != want {
+				t.Errorf("exit code = %d, stderr:\n%s\nwant:\n%s", code, stderr, want)
+			}
+		})
+	}
+}
+
+// fakeDraftHandOff stands in for a Claude Code in a draft session that
+// files issue 15, runs bot-sessions plan 15 and ends its turn, with settings
+// as its --settings value. It runs the Stop hooks with the bash that
+// BOT_SESSIONS_BASH names, as Claude Code does, and waits to be ended.
+func fakeDraftHandOff(settings string) int {
+	fail := func(err error) int {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	e, err := newEnv()
+	if err != nil {
+		return fail(err)
+	}
+	wd := e.dir
+	if _, err := waitRecorded(e, wd); err != nil {
+		return fail(err)
+	}
+	if _, err := e.updateRecord(wd, func(r *session.Session) { session.Draft{Session: r}.MarkFiled(15, true) }); err != nil {
+		return fail(err)
+	}
+	// plan 15 hands off the same way after it checks the issue on GitHub,
+	// which the test lacks.
+	e.runArgs = []string{"plan", "15"}
+	if ok, err := e.handOff(io.Discard); err != nil || !ok {
+		return fail(fmt.Errorf("plan 15 recorded no hand-off: %v", err))
+	}
+	var s struct {
+		Hooks map[string][]struct{ Hooks []struct{ Command string } }
+	}
+	if err := json.Unmarshal([]byte(settings), &s); err != nil {
+		return fail(err)
+	}
+	event, err := json.Marshal(map[string]string{"hook_event_name": "Stop", "cwd": wd, "last_assistant_message": "Filed #15."})
+	if err != nil {
+		return fail(err)
+	}
+	for _, g := range s.Hooks["Stop"] {
+		for _, h := range g.Hooks {
+			cmd := exec.Command(os.Getenv("BOT_SESSIONS_BASH"), "-c", h.Command)
+			cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = wd, strings.NewReader(string(event)), os.Stderr, os.Stderr
+			if err := cmd.Run(); err != nil {
+				return fail(fmt.Errorf("Stop hook %q: %v", h.Command, err))
+			}
+		}
+	}
+	time.Sleep(time.Minute)
+	return 0
+}
+
+func TestDraftSessionHandsOffToPlanAfterItsProgramMoves(t *testing.T) {
+	t.Setenv("BOT_SESSIONS_BASH", hookBash(t))
+	e, wt := startedSession(t)
+	root, err := e.git.Root(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	name := "bot-sessions"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), binary, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	calls := filepath.Join(dir, "calls.json")
+	t.Setenv("BOT_SESSIONS_CALLS", calls)
+	e.selfPath = func() (string, error) { return filepath.Join(dir, "moved", name), nil }
+	e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
+	prompt := filepath.Join(dir, "draft-1.md")
+	writeFile(t, prompt, "draft an issue")
+	inside := *e
+	inside.moveTo(wt)
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-draft-handoff")
+	began := time.Now()
+	var stdout, stderr strings.Builder
+	if code := inside.run([]string{"session", "--mode", "draft", "--prompt-file", prompt, "--", os.Args[0]}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	if took := time.Since(began); took > 30*time.Second {
+		t.Errorf("the session took %s, so the wrapper waited for Claude Code instead of ending it", took)
+	}
+	var got []string
+	if err := json.Unmarshal([]byte(readFile(t, calls)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 || got[0] != "-C" || !e.samePath(got[1], filepath.FromSlash(root)) || !slices.Equal(got[2:], []string{"plan", "15"}) {
+		t.Errorf("bot-sessions on PATH got %q, want -C %s plan 15", got, root)
+	}
 }
 
 func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
@@ -824,6 +958,91 @@ func TestDraftSessionRunsApprovalAndRulesWithoutReviewGate(t *testing.T) {
 	checkTurnHooks(t, s)
 }
 
+func TestSessionWithoutModeRunsApprovalAndRulesWithoutReviewGate(t *testing.T) {
+	args, mode, _ := runWrappedSession(t, nil, func(e *env, wt string) {
+		if err := e.dropRecord(wt); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if mode != "" {
+		t.Errorf("%s = %q, want it empty", modeEnv, mode)
+	}
+	if len(args) != 5 || args[0] != "--settings" {
+		t.Fatalf("args = %q, want --settings JSON first", args)
+	}
+	var s sessionHooks
+	if err := json.Unmarshal([]byte(args[1]), &s); err != nil {
+		t.Fatal(err)
+	}
+	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" approval" {
+		t.Errorf("PreToolUse hooks = %+v, want the approval hook", g)
+	}
+	checkSessionRules(t, s)
+	checkTurnHooks(t, s)
+}
+
+func TestSessionWithoutIssueRecordsAndDropsRecord(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	main := e.dir
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
+	copied := filepath.Join(t.TempDir(), "records.json")
+	var stdout, stderr strings.Builder
+	if code := e.run([]string{"session", "--", os.Args[0], copied}, &stdout, &stderr); code != 0 || stderr.String() != "" || stdout.String() != "" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr:\n%s", code, stdout.String(), stderr.String())
+	}
+	var during []session.Session
+	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
+		t.Fatal(err)
+	}
+	if len(during) != 1 || during[0].Issue != 0 || during[0].Mode != "" || during[0].WrapperPID != os.Getpid() || during[0].ClaudePID == 0 || !e.samePath(during[0].Worktree, main) {
+		t.Errorf("records while Claude Code ran = %+v, want one record without an issue or a mode, with both PIDs, in %s", during, main)
+	}
+	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
+		t.Errorf("records after = %+v, %v, want none", after, err)
+	}
+	if _, err := os.Stat(main); err != nil {
+		t.Errorf("main worktree: %v", err)
+	}
+}
+
+func TestSessionWithoutIssueRefusesIssueRecord(t *testing.T) {
+	e, wt := startedSession(t)
+	setWrapper(t, e, wt, 0, time.Now().Add(-time.Hour))
+	before, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	setStdin(e, "\n")
+	inside := *e
+	inside.moveTo(wt)
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
+	copied := filepath.Join(t.TempDir(), "records.json")
+	var stdout, stderr strings.Builder
+	code := inside.run([]string{"session", "--", os.Args[0], copied}, &stdout, &stderr)
+	if want := fmt.Sprintf("bot-sessions session: %s holds the record of the plan session for #14\n", wt); code != 0 || stderr.String() != want {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and %q", code, stderr.String(), want)
+	}
+	if _, err := os.Stat(copied); !os.IsNotExist(err) {
+		t.Errorf("Claude Code started: %v", err)
+	}
+	if after, err := e.loadSessions(); err != nil || !reflect.DeepEqual(after, before) {
+		t.Errorf("records = %+v, %v, want %+v", after, err, before)
+	}
+}
+
+func TestSessionWithoutIssueDropsRecordWhenClaudeFailsToStart(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	setStdin(e, "\n")
+	var stdout, stderr strings.Builder
+	missing := filepath.Join(t.TempDir(), "missing-claude")
+	if code := e.run([]string{"session", "--", missing}, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "missing-claude") {
+		t.Errorf("exit code = %d, stderr = %q, want 0 and the start error", code, stderr.String())
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
+		t.Errorf("records = %+v, %v, want none", records, err)
+	}
+}
+
 func TestSessionRefusesMismatchedFlags(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
@@ -832,6 +1051,10 @@ func TestSessionRefusesMismatchedFlags(t *testing.T) {
 		"draft with issue":          {"--issue", "14", "--mode", "draft", "--prompt-file", "p.md"},
 		"plan without issue":        {"--mode", "plan"},
 		"draft with replace":        {"--mode", "draft", "--prompt-file", "p.md", "--replace"},
+		"issue without mode":        {"--issue", "14"},
+		"replace without mode":      {"--replace"},
+		"fresh without mode":        {"--replace", "--fresh", "HEAD"},
+		"prompt file without mode":  {"--prompt-file", "p.md"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr strings.Builder
@@ -881,10 +1104,78 @@ func parseSessionArgv(t *testing.T, got []string) sessionHooks {
 // system, because filepath.ToSlash converts backslashes only on Windows.
 var sessionSelf, sessionProgram = func() (string, string) {
 	if runtime.GOOS == "windows" {
-		return `C:\Program Files\bot-sessions\bot-sessions.exe`, `"C:/Program Files/bot-sessions/bot-sessions.exe"`
+		return `C:\Program Files\bot-sessions\bot-sessions.exe`, `p='C:/Program Files/bot-sessions/bot-sessions.exe'; [ -f "$p" ] || p=bot-sessions; "$p"`
 	}
-	return "/opt/bot sessions/bot-sessions", `"/opt/bot sessions/bot-sessions"`
+	return "/opt/bot sessions/bot-sessions", `p='/opt/bot sessions/bot-sessions'; [ -f "$p" ] || p=bot-sessions; "$p"`
 }()
+
+func TestSessionHooksFallBackToPath(t *testing.T) {
+	bash := hookBash(t)
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	fake := func(path, name string) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		script := "#!/bin/sh\necho \"" + name + " $*\" >> '" + filepath.ToSlash(calls) + "'\n"
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := filepath.Join(dir, "bin")
+	fake(filepath.Join(bin, "bot-sessions"), "path")
+	self := filepath.Join(dir, "it's here", "bot-sessions")
+	fake(self, "self")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	run := func() string {
+		t.Helper()
+		os.Remove(calls)
+		if out, err := exec.Command(bash, "-c", hookProgram(self)+" session-hook").CombinedOutput(); err != nil {
+			t.Fatalf("hook: %v\n%s", err, out)
+		}
+		return readFile(t, calls)
+	}
+	if got := run(); got != "self session-hook\n" {
+		t.Errorf("with the wrapper's program, calls = %q, want it to get session-hook", got)
+	}
+	if err := os.Remove(self); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(); got != "path session-hook\n" {
+		t.Errorf("without the wrapper's program, calls = %q, want the bot-sessions on PATH to get session-hook", got)
+	}
+}
+
+func TestLiveProgramFallsBackToPath(t *testing.T) {
+	dir := t.TempDir()
+	self := filepath.Join(dir, "self")
+	writeFile(t, self, "")
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	onPath := filepath.Join(bin, "bot-sessions")
+	if runtime.GOOS == "windows" {
+		onPath += ".exe"
+	}
+	if err := os.WriteFile(onPath, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if got := liveProgram(self); got != self {
+		t.Errorf("liveProgram with self present = %q, want %q", got, self)
+	}
+	if err := os.Remove(self); err != nil {
+		t.Fatal(err)
+	}
+	if got := liveProgram(self); got != onPath {
+		t.Errorf("liveProgram without self = %q, want %q", got, onPath)
+	}
+	t.Setenv("PATH", dir)
+	if got := liveProgram(self); got != self {
+		t.Errorf("liveProgram without self or bot-sessions on PATH = %q, want %q", got, self)
+	}
+}
 
 func TestBuildSessionRunsReviewGate(t *testing.T) {
 	checkTurnHooks(t, parseSessionArgv(t, sessionArgv(t, "build")), sessionProgram+" review-gate")
@@ -903,6 +1194,9 @@ func checkTurnHooks(t *testing.T, s sessionHooks, gates ...string) {
 		var got []string
 		for _, g := range s.Hooks[event] {
 			for _, h := range g.Hooks {
+				if h.Shell != "bash" {
+					t.Errorf("%s hook %q runs in %q, want bash", event, h.Command, h.Shell)
+				}
 				got = append(got, h.Command)
 			}
 		}
@@ -1327,13 +1621,13 @@ func TestSessionCommandUsesClaudeAdapter(t *testing.T) {
 }
 
 // readyReviews makes a build or review session in wt ready: its commit
-// review is closed, the branch review of HEAD is done, and its pull request
-// is merged.
+// review is closed, both branch reviews of HEAD are done, and its pull
+// request is merged.
 func readyReviews(t *testing.T, e *env, wt string) {
 	t.Helper()
 	head := strings.TrimSpace(mustGit(t, wt, "rev-parse", "HEAD"))
 	e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) {
-		return []roborev.Job{{ID: 6, Status: "done", Closed: true, GitRef: branchReviewRef(head)}}, nil
+		return []roborev.Job{{ID: 6, Status: "done", Closed: true, GitRef: branchReviewRef(head)}, {ID: 7, Status: "done", Closed: true, GitRef: prReviewRef(head)}}, nil
 	}
 	e.mergedPR = func(*env, string, string) (bool, error) { return true, nil }
 }
@@ -1352,6 +1646,7 @@ func TestHandOff(t *testing.T) {
 		{"outside a session", "", withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}), false, nil, ""},
 		{"next command recorded", wt, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true, next: []string{"plan", "50"}}), false, []string{"plan", "50"}, ""},
 		{"step unfinished", wt, session.Session{Mode: "draft", Worktree: wt}, false, nil, ""},
+		{"session without a mode", wt, session.Session{Worktree: wt}, false, nil, ""},
 		{"filed draft session", wt, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}), true, []string{"plan", "51"},
 			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs in its tab\n"},
 	} {

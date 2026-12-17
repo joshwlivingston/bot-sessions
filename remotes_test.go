@@ -90,7 +90,7 @@ func TestGraphQLTargetsUpstreamHost(t *testing.T) {
 		gotHost, gotRepo = host, repo
 		return nil, errors.New("stop")
 	}
-	e.fetchChanged(e, e.dir, "upstream", []int{1})
+	_, _ = e.fetchChanged(e, e.dir, "upstream", []int{1})
 	if gotHost != "ghe.example.com" || gotRepo != "ghe.example.com/o/n" {
 		t.Errorf("host, repo = %q, %q, want ghe.example.com and ghe.example.com/o/n", gotHost, gotRepo)
 	}

@@ -142,7 +142,7 @@ func TestRunNotesMissingFile(t *testing.T) {
 	if code := run(dir, nil, []string{"notes", "v1.0.0"}, &stdout, &stderr); code != 1 || stderr.String() != "CHANGELOG.md lacks a section for v1.0.0\n" {
 		t.Errorf("run = %d, stderr %q", code, stderr.String())
 	}
-	os.WriteFile(filepath.Join(dir, "CHANGELOG.md"), []byte(older), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "CHANGELOG.md"), []byte(older), 0o644)
 	stderr.Reset()
 	if code := run(dir, nil, []string{"notes", "v0.1.0"}, &stdout, &stderr); code != 0 || stdout.String() == "" {
 		t.Errorf("run = %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())

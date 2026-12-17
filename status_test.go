@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -186,12 +187,40 @@ func refIn(repo string, n int, state string) gh.IssueRef {
 	return r
 }
 
+// issue returns open issue n with gh.ReadyLabel, after refs change it.
 func issue(n int, refs ...func(*gh.Issue)) gh.Issue {
 	is := gh.Issue{Number: n, Title: "Issue " + strconv.Itoa(n)}
+	labeled(gh.ReadyLabel)(&is)
 	for _, f := range refs {
 		f(&is)
 	}
 	return is
+}
+
+// unlabeled removes gh.ReadyLabel.
+func unlabeled(is *gh.Issue) {
+	is.Labels.Nodes = slices.DeleteFunc(is.Labels.Nodes, func(l struct {
+		Name string `json:"name"`
+	}) bool {
+		return l.Name == gh.ReadyLabel
+	})
+}
+
+// editedBy makes the issue's body last edited at edited by login, whose
+// authorAssociation is association, with gh.ReadyLabel added at labeledAt.
+func editedBy(login, association string, edited, labeledAt time.Time) func(*gh.Issue) {
+	return func(is *gh.Issue) {
+		is.Author, is.Editor = &gh.Actor{Login: login}, &gh.Actor{Login: login}
+		is.AuthorAssociation = association
+		is.LastEditedAt = &edited
+		is.LabelEvents.Nodes = append(is.LabelEvents.Nodes, struct {
+			CreatedAt time.Time `json:"createdAt"`
+			Label     struct {
+				Name string `json:"name"`
+			} `json:"label"`
+		}{CreatedAt: labeledAt})
+		is.LabelEvents.Nodes[len(is.LabelEvents.Nodes)-1].Label.Name = gh.ReadyLabel
+	}
 }
 
 func blockedBy(rs ...gh.IssueRef) func(*gh.Issue) {
@@ -355,12 +384,13 @@ func TestStatusStalePlan(t *testing.T) {
 		changes gh.ChangeTimes
 		want    string
 	}{
-		{"every change before the plan", changed(before, &before, &before), "#2 planned Issue 2"},
-		{"updatedAt after the plan", changed(after, &before, &before), "#2 stale Issue 2"},
-		{"lastEditedAt after the plan", changed(before, &after, &before), "#2 stale Issue 2"},
-		{"timeline after the plan", changed(before, &before, &after), "#2 stale Issue 2"},
-		{"only updatedAt, before the plan", changed(before, nil, nil), "#2 planned Issue 2"},
-		{"only updatedAt, after the plan", changed(after, nil, nil), "#2 stale Issue 2"},
+		{"every change before the plan", changed(&before, &before), "#2 planned Issue 2"},
+		{"lastEditedAt after the plan", changed(&after, &before), "#2 stale Issue 2"},
+		{"timeline after the plan", changed(&before, &after), "#2 stale Issue 2"},
+		{"no change", changed(nil, nil), "#2 planned Issue 2"},
+		{"comment with write access after the plan", changed(nil, nil, gh.ChangeComment{AuthorAssociation: "OWNER", CreatedAt: after}), "#2 stale Issue 2"},
+		{"comment without write access after the plan", changed(nil, nil, gh.ChangeComment{AuthorAssociation: "NONE", CreatedAt: after}), "#2 planned Issue 2"},
+		{"comment with write access edited after the plan", changed(nil, nil, gh.ChangeComment{AuthorAssociation: "MEMBER", CreatedAt: before, LastEditedAt: &after}), "#2 stale Issue 2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -375,9 +405,10 @@ func TestStatusStalePlan(t *testing.T) {
 	}
 }
 
-func changed(updated time.Time, edited, timeline *time.Time) gh.ChangeTimes {
-	c := gh.ChangeTimes{UpdatedAt: updated, LastEditedAt: edited}
+func changed(edited, timeline *time.Time, comments ...gh.ChangeComment) gh.ChangeTimes {
+	c := gh.ChangeTimes{LastEditedAt: edited}
 	c.Timeline.UpdatedAt = timeline
+	c.Comments.Nodes = comments
 	return c
 }
 
@@ -478,6 +509,29 @@ func TestStatusGroups(t *testing.T) {
 	t.Parallel()
 	e := setGroupsRepo(t)
 	assertGolden(t, "status-groups", runStatusOK(t, e))
+}
+
+func TestStatusReadyLabel(t *testing.T) {
+	t.Parallel()
+	labeledAt := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	before, after := labeledAt.Add(-time.Hour), labeledAt.Add(time.Hour)
+	newEnv := func() *env {
+		e := testEnv(t, newRepo(t))
+		setRepo(t, e, []gh.Issue{
+			issue(1, unlabeled),
+			issue(2),
+			issue(3, editedBy("stranger", "NONE", after, labeledAt)),
+			issue(4, editedBy("stranger", "NONE", before, labeledAt)),
+			issue(5, editedBy("owner", "OWNER", after, labeledAt)),
+			issue(6, unlabeled, labeled("bug"), blockedBy(ref(2, "OPEN"))),
+			issue(7, editedBy("stranger", "NONE", after, labeledAt)),
+			issue(8, editedBy("stranger", "NONE", after, labeledAt), subIssues(ref(9, "OPEN"))),
+			issue(9, parentOf(8)),
+		}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(7, "OPEN")}}}})
+		return e
+	}
+	assertGolden(t, "status-ready-label", runStatusOK(t, newEnv()))
+	assertGolden(t, "status-ready-label.md", runStatusOK(t, newEnv(), "--md"))
 }
 
 func TestStatusMarkdown(t *testing.T) {
@@ -857,7 +911,7 @@ func setGroupsRepo(t *testing.T) *env {
 		issue(5, blockedBy(ref(6, "OPEN"))),
 		issue(6, labeled("bug")),
 		// #7 changed after its plan was saved.
-		issue(7, func(is *gh.Issue) { is.UpdatedAt = saved.Add(time.Hour) }),
+		issue(7, func(is *gh.Issue) { edited := saved.Add(time.Hour); is.LastEditedAt = &edited }),
 		// #8 is building and blocked by #1.
 		issue(8, blockedBy(ref(1, "OPEN"))),
 		// The parent's blocker #1 blocks both sub-issues.

@@ -179,6 +179,7 @@ func TestSessionHookReview(t *testing.T) {
 			if tc.branchReview {
 				head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
 				jobs = strings.Replace(jobs, `"id":6,`, `"id":6,"git_ref":"`+branchReviewRef(head)+`",`, 1)
+				jobs = strings.TrimSuffix(jobs, "]") + `,{"id":7,"status":"done","closed":true,"git_ref":"` + prReviewRef(head) + `"}]`
 			}
 			e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return decodeJobs(t, jobs), nil }
 			e.mergedPR = func(_ *env, _, branch string) (bool, error) {

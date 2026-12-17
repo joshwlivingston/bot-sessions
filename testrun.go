@@ -254,9 +254,9 @@ func (e *env) newLocalWorkspace(root string) (*workspace, error) {
 		remote: e.upstreamRemote(root),
 		git:    e.git,
 		cleanup: func() {
-			e.git.Run(root, "worktree", "remove", "--force", dir)
+			_ = e.git.Run(root, "worktree", "remove", "--force", dir)
 			os.RemoveAll(dir)
-			e.git.Run(root, "worktree", "prune")
+			_ = e.git.Run(root, "worktree", "prune")
 		},
 	}, nil
 }

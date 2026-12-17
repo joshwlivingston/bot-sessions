@@ -47,8 +47,8 @@ func TestSessionsLockFreedWhenHolderDies(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		holder.Process.Kill()
-		holder.Wait()
+		_ = holder.Process.Kill()
+		_ = holder.Wait()
 	})
 	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "locked\n" {
 		t.Fatalf("holder printed %q, %v", line, err)
@@ -56,8 +56,8 @@ func TestSessionsLockFreedWhenHolderDies(t *testing.T) {
 	if _, err := e.loadSessions(); err == nil {
 		t.Fatal("loadSessions succeeded while the holder runs")
 	}
-	holder.Process.Kill()
-	holder.Wait()
+	_ = holder.Process.Kill()
+	_ = holder.Wait()
 	got, err := e.loadSessions()
 	if err != nil || len(got) != 1 || got[0].Issue != 1 {
 		t.Errorf("records = %+v, err = %v, want issue 1", got, err)
