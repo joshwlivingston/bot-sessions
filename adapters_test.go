@@ -245,7 +245,6 @@ var serialTests = map[string]string{
 	"internal/chatcheck/chatcheck_test.go:TestCheckWaitsForLateText":       "swaps the package's Wait",
 	"session_test.go:TestSessionReleasesClaimWhenClaudeFailsToStart":       "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestSessionFreshFailureNamesTheRecovery":              "runs the session wrapper in the test process, which changes its folder",
-	"session_test.go:TestSessionRecordsErrorBeforeItsClaim":                "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestDraftSessionKeepsThePromptWhenClaudeFailsToStart": "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestDraftSessionOutsideARepositoryNamesThePrompt":     "runs the session wrapper in the test process, which changes its folder",
 	"wait_unix_test.go:TestWaitStopsOnInterrupt":                           "sends SIGINT, which reaches every test that waits for it",
