@@ -571,6 +571,20 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
+	// The root command's flags would fail first in a mistyped command with a
+	// flag, as in bot-sessions stauts --watch, and hide the suggestion.
+	if len(args) > 0 && args[0] != cobra.ShellCompRequestCmd && args[0] != cobra.ShellCompNoDescRequestCmd {
+		root.InitDefaultHelpCmd()
+		root.InitDefaultCompletionCmd(args...)
+		if cmd, _, err := root.Find(args); err == nil && cmd == root {
+			if word := firstArg(root.Flags(), args); word != "" {
+				if err := root.Args(root, []string{word}); err != nil {
+					fmt.Fprintf(stderr, "bot-sessions: %v\n%s", err, root.UsageString())
+					return 2
+				}
+			}
+		}
+	}
 	// Cobra reads os.Args when the arguments are nil.
 	root.SetArgs(append([]string{}, args...))
 	cmd, err := root.ExecuteC()

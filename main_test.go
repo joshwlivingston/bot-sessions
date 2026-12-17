@@ -188,11 +188,13 @@ func TestRemovedAndUnknownCommandsAreUnknown(t *testing.T) {
 func TestUnknownCommandSuggestsCommand(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	var stdout, stderr bytes.Buffer
-	code := e.run([]string{"stat"}, &stdout, &stderr)
-	want := `bot-sessions: unknown command "stat" for "bot-sessions"` + "\n\nDid you mean this?\n\tstatus\n\nUsage:"
-	if code != 2 || !strings.HasPrefix(stderr.String(), want) {
-		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr.String(), want)
+	for _, args := range [][]string{{"stat"}, {"stat", "--watch"}, {"-m", "plan", "stat", "--watch"}} {
+		var stdout, stderr bytes.Buffer
+		code := e.run(args, &stdout, &stderr)
+		want := `bot-sessions: unknown command "stat" for "bot-sessions"` + "\n\nDid you mean this?\n\tstatus\n\nUsage:"
+		if code != 2 || !strings.HasPrefix(stderr.String(), want) {
+			t.Errorf("%q: exit code = %d, stderr = %q, want 2 and %q", args, code, stderr.String(), want)
+		}
 	}
 }
 

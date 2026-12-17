@@ -15,6 +15,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // addNextFlags makes root run the next workflow step for each issue that
@@ -613,6 +614,34 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		}
 	}
 	return code
+}
+
+// firstArg returns the first word of args that is neither a flag nor a
+// flag's value, or "" when every word is one.
+func firstArg(flags *pflag.FlagSet, args []string) string {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+			return ""
+		case strings.HasPrefix(a, "--"):
+			name, _, hasValue := strings.Cut(a[2:], "=")
+			if f := flags.Lookup(name); f != nil && !hasValue && f.NoOptDefVal == "" {
+				i++
+			}
+		case len(a) == 2 && a[0] == '-':
+			if f := flags.ShorthandLookup(a[1:]); f != nil && f.NoOptDefVal == "" {
+				i++
+			}
+		case len(a) > 2 && a[0] == '-':
+		default:
+			return a
+		}
+	}
+	return ""
 }
 
 // stepWords is args without the subcommand's name, when args name one.
