@@ -452,6 +452,20 @@ func TestBuildSessionsKeepsPlanSession(t *testing.T) {
 	}
 }
 
+func TestBuildSessionsInsidePlanWorktreeNamesEveryIssue(t *testing.T) {
+	t.Parallel()
+	e, _, _, argvs := buildPlans(t, []int{14, 16}, []int{14, 16})
+	wt := worktreeOf(t, e, 14)
+	e.moveTo(wt)
+	code, _, stderr := runBuildSessions(e, "14", "16")
+	if want := "bot-sessions: run bot-sessions 14 16 outside " + wt + ", because starting the build session for #14 ends the plan session there\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+}
+
 func TestBuildSessionsSavesApprovedDraft(t *testing.T) {
 	t.Parallel()
 	e, dir, _, argvs := buildPlans(t, []int{14}, nil)

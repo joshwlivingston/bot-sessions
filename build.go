@@ -256,7 +256,7 @@ func (e *env) openBuildSessions(issues []int, ask bool, stdout io.Writer) (hande
 	if ok, err := e.handOff(stdout); ok || err != nil {
 		return ok, err
 	}
-	if err := e.checkOutside(plans); err != nil {
+	if err := e.checkOutside(plans, issues); err != nil {
 		return false, err
 	}
 	return false, e.openNew(root, sessions, ask, func() error {
@@ -309,15 +309,20 @@ func (e *env) planToReplace(s opening, records []session.Session) (session.Sessi
 // inside, because ending the session would end bot-sessions too. It compares
 // only the working directory that bot-sessions began in. With -C, it runs in
 // another folder, but its process still belongs to the session it began in.
-// The hint names bot-sessions N, which opens build sessions.
-func (e *env) checkOutside(plans []session.Session) error {
+// The hint names bot-sessions with each of issues, which opens their build
+// sessions.
+func (e *env) checkOutside(plans []session.Session, issues []int) error {
 	wd := e.callerDir
 	if wd == "" {
 		wd = e.dir
 	}
 	for _, r := range plans {
 		if e.within(r.Worktree, wd) {
-			hint := e.selfCommandElsewhere(strconv.Itoa(r.Issue))
+			var words []string
+			for _, n := range issues {
+				words = append(words, strconv.Itoa(n))
+			}
+			hint := e.selfCommandElsewhere(words...)
 			return fmt.Errorf("run %s outside %s, because starting the build session for #%d ends the plan session there", hint, r.Worktree, r.Issue)
 		}
 	}
