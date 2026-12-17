@@ -228,17 +228,15 @@ func startWrapper(t *testing.T, e *env, dir string, issue int, mode string) (wra
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The helper prints the child's PID after the child starts, so this time is later than the child's creation.
+	started = time.Now()
 	child, err = strconv.Atoi(strings.TrimSpace(line))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if p, err := os.FindProcess(child); err == nil {
-			p.Kill()
-		}
-	})
+	t.Cleanup(func() { runner.Force(child, started) })
 	waitForProcessIn(t, e, dir, child)
-	return cmd.Process.Pid, child, time.Now()
+	return cmd.Process.Pid, child, started
 }
 
 func TestProcessesInNamesSession(t *testing.T) {
@@ -376,11 +374,7 @@ func TestEndStopsTheSessionsOwnCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	orphan := sleeper{pid, started}
-	t.Cleanup(func() {
-		if p, err := os.FindProcess(orphan.pid); err == nil {
-			p.Kill()
-		}
-	})
+	t.Cleanup(func() { runner.Force(orphan.pid, orphan.started) })
 	waitForProcessIn(t, e, wt, orphan.pid)
 
 	code, stdout, stderr := runEndCode(t, e, "14")
@@ -685,7 +679,7 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 		{14, again},
 		{15, fmt.Sprintf("git -C %s worktree remove --force %s, then %s", shellQuote(root), shellQuote(wt), again)},
 	} {
-		_, child, _ := startWrapper(t, e, wt, tt.issue, "plan")
+		_, child, started := startWrapper(t, e, wt, tt.issue, "plan")
 		e.moveTo(wt)
 		t.Setenv("BOT_SESSIONS_HELPER", "claude-closing")
 		var stdout, errOut strings.Builder
@@ -695,9 +689,7 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 		if code != 0 || stderr != want {
 			t.Errorf("#%d: exit code = %d, stderr = %q, want 0 and %q", tt.issue, code, stderr, want)
 		}
-		if p, err := os.FindProcess(child); err == nil {
-			p.Kill()
-		}
+		runner.Force(child, started)
 	}
 }
 
