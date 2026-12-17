@@ -58,6 +58,12 @@ func (e *env) runRelease(notes bool, args []string, stdout, stderr io.Writer) in
 		fmt.Fprint(stdout, body)
 		return 0
 	}
+	// Inside a session, end would hand the command to that session's tab
+	// instead of closing the release session.
+	if os.Getenv(worktreeEnv) != "" {
+		fmt.Fprintln(stderr, "bot-sessions release: run it in a terminal outside the sessions that bot-sessions opens")
+		return 1
+	}
 	if !e.preflight("release", stderr) {
 		return 1
 	}
@@ -88,7 +94,9 @@ func (e *env) releaseStage(tag string, stdout io.Writer) error {
 		return fmt.Errorf("git ls-remote %s: %v", remote, err)
 	}
 	if pushed != "" {
-		return fmt.Errorf("%s already exists on %s", tag, remote)
+		// A run that pushed the tag and failed to close the session leaves
+		// the closing to this run.
+		return errors.Join(fmt.Errorf("%s already exists on %s", tag, remote), e.endRelease(root, tag, stdout))
 	}
 	branch := session.ReleaseBranch(tag)
 	prs, err := e.fetchReleasePRs(e, root, remote, branch)
@@ -123,12 +131,24 @@ func (e *env) releaseStage(tag string, stdout io.Writer) error {
 	if err := e.ciCheck(root, remote, base); err != nil {
 		return err
 	}
-	if recorded {
-		if err := e.end([]endTarget{{label: filepath.Base(dir)}}, stdout); err != nil {
-			return err
-		}
+	if err := e.endRelease(root, tag, stdout); err != nil {
+		return err
 	}
 	return e.cutRelease(root, remote, tag, base, stdout)
+}
+
+// endRelease closes tag's release session and removes its worktree, when a
+// session is recorded there.
+func (e *env) endRelease(root, tag string, stdout io.Writer) error {
+	records, err := e.loadSessions()
+	if err != nil {
+		return err
+	}
+	dir := session.ReleaseDir(root, tag)
+	if !slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, dir) }) {
+		return nil
+	}
+	return e.end([]endTarget{{label: filepath.Base(dir)}}, stdout)
 }
 
 // containsCommit reports whether pull request pr's head contains commit. It
@@ -214,9 +234,13 @@ func (e *env) cutRelease(root, remote, tag, base string, stdout io.Writer) (err 
 		return err
 	}
 	// launch keeps an existing worktree when the tab fails to open, so the
-	// deferred cleanup removes it.
+	// deferred cleanup removes it. A tab that opened keeps its record, and
+	// its worktree stays with it.
 	err = e.launch(root, self, base, []opening{{Session: s, promptFile: promptFile, existing: true}}, stdout)
-	launched = err == nil
+	if err != nil {
+		records, lerr := e.loadSessions()
+		launched = lerr != nil || slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, s.Worktree) })
+	}
 	return err
 }
 
@@ -240,15 +264,7 @@ func (e *env) tagRelease(root, remote, tag, sha string, stdout io.Writer) error 
 		return fmt.Errorf("git push %s %s: %v: %s", remote, tag, err, strings.TrimSpace(string(out)))
 	}
 	fmt.Fprintf(stdout, "tagged %s at %s and pushed it to %s\n", tag, shortSHA(sha), remote)
-	records, err := e.loadSessions()
-	if err != nil {
-		return err
-	}
-	dir := session.ReleaseDir(root, tag)
-	if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, dir) }) {
-		return e.end([]endTarget{{label: filepath.Base(dir)}}, stdout)
-	}
-	return nil
+	return e.endRelease(root, tag, stdout)
 }
 
 // defaultFetchReleasePRs lists the pull requests in remote's repository

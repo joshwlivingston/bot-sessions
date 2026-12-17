@@ -293,3 +293,28 @@ func TestReleaseNotesAndUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseClosesSessionAfterTagExists(t *testing.T) {
+	t.Parallel()
+	f := newReleaseFixture(t)
+	f.cut(t)
+	mustGit(t, f.worktree(), "push", "-q", "origin", "HEAD:refs/heads/chore/release-v0.2.0")
+	mustGit(t, f.root, "tag", "v0.2.0", "origin/main")
+	mustGit(t, f.root, "push", "-q", "origin", "refs/tags/v0.2.0")
+	code, stdout, stderr := f.run("v0.2.0")
+	if code != 1 || stderr != "bot-sessions release: v0.2.0 already exists on origin\n" || !strings.HasPrefix(stdout, "closing the release session for release-v0.2.0\n") {
+		t.Errorf("release = %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if _, err := os.Stat(f.worktree()); !os.IsNotExist(err) {
+		t.Errorf("the release worktree stayed: %v", err)
+	}
+}
+
+func TestReleaseRefusesInsideSession(t *testing.T) {
+	t.Setenv(worktreeEnv, t.TempDir())
+	e := testEnv(t, t.TempDir())
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"release", "v0.2.0"}, &stdout, &stderr); code != 1 || stderr.String() != "bot-sessions release: run it in a terminal outside the sessions that bot-sessions opens\n" {
+		t.Errorf("release = %d, stderr %q", code, stderr.String())
+	}
+}
