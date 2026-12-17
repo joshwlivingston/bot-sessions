@@ -20,7 +20,6 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
-	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -428,17 +427,16 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 		t.Fatalf("plan 16: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	other := worktreeOf(t, e, 16)
-	oldWrapper, _ := startHelper(t, "sleep")
-	oldClaude, _ := startHelper(t, "sleep")
-	otherWrapper, _ := startHelper(t, "sleep")
-	started := time.Now()
+	oldWrapper := startSleeper(t)
+	oldClaude := startSleeper(t)
+	otherWrapper := startSleeper(t)
 	err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
 			switch {
 			case e.samePath(records[i].Worktree, wt):
-				records[i].WrapperPID, records[i].ClaudePID, records[i].Started = oldWrapper, oldClaude, started
+				records[i].WrapperPID, records[i].ClaudePID, records[i].Started = oldWrapper.pid, oldClaude.pid, oldClaude.started
 			case e.samePath(records[i].Worktree, other):
-				records[i].WrapperPID, records[i].Started = otherWrapper, started
+				records[i].WrapperPID, records[i].Started = otherWrapper.pid, otherWrapper.started
 			}
 		}
 		return records, nil
@@ -454,10 +452,10 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 	if code := e.run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
-	if runner.Alive(oldWrapper, time.Time{}) || runner.Alive(oldClaude, time.Time{}) {
+	if oldWrapper.running() || oldClaude.running() {
 		t.Error("the old session still runs")
 	}
-	if !runner.Alive(otherWrapper, time.Time{}) {
+	if !otherWrapper.running() {
 		t.Error("the session in another worktree ended")
 	}
 	var during []session.Session
@@ -497,8 +495,8 @@ func TestSessionReplaceDropsStoppedSession(t *testing.T) {
 
 func TestSessionRefusesWhenAnotherWrapperRuns(t *testing.T) {
 	e, wt := startedSession(t)
-	other, _ := startHelper(t, "sleep")
-	setWrapper(t, e, wt, other, time.Now())
+	other := startSleeper(t)
+	setWrapper(t, e, wt, other.pid, other.started)
 	before, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
@@ -506,7 +504,7 @@ func TestSessionRefusesWhenAnotherWrapperRuns(t *testing.T) {
 	setStdin(e, "\n")
 	copied := filepath.Join(t.TempDir(), "records.json")
 	code, stdout, stderr := runSessionCode(t, e, wt, "claude-copy", copied)
-	if want := fmt.Sprintf("bot-sessions session: #14 already has a plan session in %s (process %d)\n", wt, other); code != 0 || stderr != want {
+	if want := fmt.Sprintf("bot-sessions session: #14 already has a plan session in %s (process %d)\n", wt, other.pid); code != 0 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and %q", code, stderr, want)
 	}
 	if want := "Press Enter to close this tab."; stdout != want {

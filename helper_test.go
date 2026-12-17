@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 // TestMain lets tests run the test binary as a helper process, chosen by
@@ -194,4 +195,22 @@ func startHelper(t *testing.T, mode string) (int, *bufio.Reader) {
 	go cmd.Wait()
 	t.Cleanup(func() { cmd.Process.Kill() })
 	return cmd.Process.Pid, bufio.NewReader(out)
+}
+
+// sleeper is a sleeping helper process and a start time taken after it
+// started, which a test records as a session's Started.
+type sleeper struct {
+	pid     int
+	started time.Time
+}
+
+func startSleeper(t *testing.T) sleeper {
+	t.Helper()
+	pid, _ := startHelper(t, "sleep")
+	return sleeper{pid, time.Now()}
+}
+
+// running ignores a later process that Windows gives the same PID.
+func (s sleeper) running() bool {
+	return runner.Alive(s.pid, s.started)
 }

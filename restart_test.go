@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -23,12 +22,12 @@ func runRestartCode(e *env, args ...string) (int, string, string) {
 // runningSession records a running session of issue n in mode, in a new
 // worktree on branch, and returns the worktree and the wrapper and Claude
 // processes.
-func runningSession(t *testing.T, e *env, dir string, n int, mode, branch string) (wt string, wrapper, claude int) {
+func runningSession(t *testing.T, e *env, dir string, n int, mode, branch string) (wt string, wrapper, claude sleeper) {
 	t.Helper()
 	wt = branchWorktree(t, e, dir, n, branch)
-	wrapper, _ = startHelper(t, "sleep")
-	claude, _ = startHelper(t, "sleep")
-	addRecord(t, e, session.Session{Issue: n, Mode: mode, WrapperPID: wrapper, ClaudePID: claude, Worktree: wt, Started: time.Now()})
+	wrapper = startSleeper(t)
+	claude = startSleeper(t)
+	addRecord(t, e, session.Session{Issue: n, Mode: mode, WrapperPID: wrapper.pid, ClaudePID: claude.pid, Worktree: wt, Started: claude.started})
 	return wt, wrapper, claude
 }
 
@@ -61,7 +60,7 @@ func TestRestartKeepsWorktreeBranchAndMode(t *testing.T) {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	// The new tab's wrapper ends the old session.
-	if !runner.Alive(wrapper, time.Time{}) || !runner.Alive(claude, time.Time{}) {
+	if !wrapper.running() || !claude.running() {
 		t.Error("restart ended the old session")
 	}
 	if got, want := tabs(*argvs), []string{"--issue 14 --mode plan --replace plan 14"}; !slices.Equal(got, want) {
@@ -312,7 +311,7 @@ func TestRestartInsideWorktree(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if !runner.Alive(wrapper, time.Time{}) {
+	if !wrapper.running() {
 		t.Error("restart ended the session that it runs in")
 	}
 	want := []string{"--issue 16 --mode plan --replace plan 16", "--issue 14 --mode plan --replace plan 14"}
@@ -339,7 +338,7 @@ func TestRestartHandsOffInsideReadySession(t *testing.T) {
 	if len(*argvs) != 0 {
 		t.Errorf("tabs = %q, want none", tabs(*argvs))
 	}
-	if !runner.Alive(wrapper, time.Time{}) {
+	if !wrapper.running() {
 		t.Error("restart ended the session that it runs in")
 	}
 	records, err := e.loadSessions()

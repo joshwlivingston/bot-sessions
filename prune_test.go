@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -56,10 +55,10 @@ func TestPrune(t *testing.T) {
 	if code, _, stderr := runPlanCode(e, "12", "14", "16"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	closedWrapper, _ := startHelper(t, "sleep")
-	openWrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, e, worktreeOf(t, e, 12), closedWrapper, time.Now())
-	setWrapper(t, e, worktreeOf(t, e, 14), openWrapper, time.Now())
+	closedWrapper := startSleeper(t)
+	openWrapper := startSleeper(t)
+	setWrapper(t, e, worktreeOf(t, e, 12), closedWrapper.pid, closedWrapper.started)
+	setWrapper(t, e, worktreeOf(t, e, 14), openWrapper.pid, openWrapper.started)
 	setWrapper(t, e, worktreeOf(t, e, 16), 0, time.Now().Add(-time.Hour))
 	unrecorded := worktreeOf(t, e, 20)
 	mustGit(t, dir, "worktree", "add", "-q", "--detach", unrecorded)
@@ -74,10 +73,10 @@ func TestPrune(t *testing.T) {
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if runner.Alive(closedWrapper, time.Time{}) {
+	if closedWrapper.running() {
 		t.Error("the closed issue's wrapper still runs")
 	}
-	if !runner.Alive(openWrapper, time.Time{}) {
+	if !openWrapper.running() {
 		t.Error("the open issue's wrapper ended")
 	}
 	for n, exists := range map[int]bool{12: false, 14: true, 16: false, 20: true} {
@@ -146,13 +145,13 @@ func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, e, 14)
-	wrapper, _ := startHelper(t, "sleep")
+	wrapper := startSleeper(t)
 	dead := helperCommand("exit")
 	if err := dead.Run(); err != nil {
 		t.Fatal(err)
 	}
 	err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
-		records[0].WrapperPID, records[0].ClaudePID, records[0].Started = wrapper, dead.Process.Pid, time.Now()
+		records[0].WrapperPID, records[0].ClaudePID, records[0].Started = wrapper.pid, dead.Process.Pid, wrapper.started
 		return records, nil
 	})
 	if err != nil {
@@ -164,7 +163,7 @@ func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
 	if code, _, stderr := runPruneCode(t, e); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if runner.Alive(wrapper, time.Time{}) {
+	if wrapper.running() {
 		t.Error("the wrapper still runs")
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
@@ -182,8 +181,8 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	wt := worktreeOf(t, e, 14)
 	commitAll(t, wt, "local work")
 	writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
-	wrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, e, wt, wrapper, time.Now())
+	wrapper := startSleeper(t)
+	setWrapper(t, e, wt, wrapper.pid, wrapper.started)
 	setIssueStates(t, e, map[int]string{14: "CLOSED"})
 	question := "closing the plan session for #14: the issue is closed\n" + wt + " has uncommitted changes and 1 unpushed commit. Remove it anyway? [y/N] "
 
@@ -195,7 +194,7 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, "notes.txt")); err != nil {
 		t.Errorf("no: the work is gone: %v", err)
 	}
-	if !runner.Alive(wrapper, time.Time{}) {
+	if !wrapper.running() {
 		t.Error("no: the session was ended")
 	}
 	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].ClosingPID != 0 {
@@ -210,7 +209,7 @@ func TestPruneAsksBeforeRemovingWork(t *testing.T) {
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("yes: worktree still exists: %v", err)
 	}
-	if runner.Alive(wrapper, time.Time{}) {
+	if wrapper.running() {
 		t.Error("yes: the session still runs")
 	}
 	if records, err := e.loadSessions(); err != nil || len(records) != 0 {

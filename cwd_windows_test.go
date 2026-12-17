@@ -267,8 +267,8 @@ func TestOtherProcessesKeepsAnotherSession(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	dir := t.TempDir()
 	_, child := startWrapper(t, e, dir, 14, "plan")
-	recorded, _ := startHelper(t, "sleep")
-	rec := session.Session{Worktree: dir, WrapperPID: recorded, Started: time.Now()}
+	recorded := startSleeper(t)
+	rec := session.Session{Worktree: dir, WrapperPID: recorded.pid, Started: recorded.started}
 	listed := func(p process) bool { return p.pid == child }
 
 	if got := e.otherProcesses(rec); !slices.ContainsFunc(got, listed) {
@@ -359,8 +359,8 @@ func TestEndStopsTheSessionsOwnCommands(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, e, 14)
-	wrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, e, wt, wrapper, time.Now())
+	wrapper := startSleeper(t)
+	setWrapper(t, e, wt, wrapper.pid, wrapper.started)
 	spawn := helperCommand("spawn")
 	spawn.Dir = wt
 	spawn.Env = append(spawn.Env, worktreeEnv+"="+wt)
@@ -498,8 +498,8 @@ func TestEndStopsIdleShell(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, e, 14)
-	wrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, e, wt, wrapper, time.Now())
+	wrapper := startSleeper(t)
+	setWrapper(t, e, wt, wrapper.pid, wrapper.started)
 	shell := startShell(t, wt, "/k")
 	waitForIdleShell(t, e, wt, shell)
 
@@ -627,8 +627,8 @@ func TestEndNamesBlockingSession(t *testing.T) {
 	}
 	wt := worktreeOf(t, e, 14)
 	root := filepath.Dir(filepath.Dir(filepath.Dir(wt)))
-	recorded, _ := startHelper(t, "sleep")
-	setWrapper(t, e, wt, recorded, time.Now())
+	recorded := startSleeper(t)
+	setWrapper(t, e, wt, recorded.pid, recorded.started)
 	_, child := startWrapper(t, e, wt, 15, "plan")
 
 	code, _, stderr := runEndCode(t, e, "14")
@@ -636,7 +636,7 @@ func TestEndNamesBlockingSession(t *testing.T) {
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
-	if !runner.Alive(recorded, time.Time{}) {
+	if !recorded.running() {
 		t.Error("the recorded session was ended")
 	}
 }
@@ -649,15 +649,18 @@ func TestEndStopsSecondSessionForIssue(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, e, 14)
-	recorded, _ := startHelper(t, "sleep")
-	setWrapper(t, e, wt, recorded, time.Now())
+	recorded := startSleeper(t)
+	setWrapper(t, e, wt, recorded.pid, recorded.started)
 	wrapper, child := startWrapper(t, e, wt, 14, "build")
 
 	code, stdout, stderr := runEndCode(t, e, "14")
 	if code != 0 || !strings.Contains(stdout, "removed "+wt) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and removed %s", code, stdout, stderr, wt)
 	}
-	for _, pid := range []int{recorded, wrapper, child} {
+	if recorded.running() {
+		t.Errorf("the recorded session, process %d, still runs", recorded.pid)
+	}
+	for _, pid := range []int{wrapper, child} {
 		if runner.Alive(pid, time.Time{}) {
 			t.Errorf("process %d still runs", pid)
 		}

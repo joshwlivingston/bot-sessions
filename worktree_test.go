@@ -10,9 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -191,8 +189,8 @@ func TestContinueSessionsClosesPlanSession(t *testing.T) {
 		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	wt := worktreeOf(t, e, 14)
-	planWrapper, _ := startHelper(t, "sleep")
-	setWrapper(t, e, wt, planWrapper, time.Now())
+	planWrapper := startSleeper(t)
+	setWrapper(t, e, wt, planWrapper.pid, planWrapper.started)
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 
 	code, stdout, stderr := runContinueSessions(e, "14")
@@ -203,7 +201,7 @@ func TestContinueSessionsClosesPlanSession(t *testing.T) {
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if runner.Alive(planWrapper, time.Time{}) {
+	if planWrapper.running() {
 		t.Error("the plan session still runs")
 	}
 	records, err := e.loadSessions()
@@ -248,8 +246,8 @@ func TestBuildKeepsPlanSessionOnFailure(t *testing.T) {
 				t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 			}
 			wt := worktreeOf(t, e, 14)
-			planWrapper, _ := startHelper(t, "sleep")
-			setWrapper(t, e, wt, planWrapper, time.Now())
+			planWrapper := startSleeper(t)
+			setWrapper(t, e, wt, planWrapper.pid, planWrapper.started)
 			writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 			tt.setup(t, e, dir, wt)
 
@@ -269,7 +267,7 @@ func TestBuildKeepsPlanSessionOnFailure(t *testing.T) {
 			if code != 1 || !strings.HasPrefix(stderr, want) {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 			}
-			if !runner.Alive(planWrapper, time.Time{}) {
+			if !planWrapper.running() {
 				t.Error("the plan session was ended")
 			}
 			if _, err := os.Stat(wt); err != nil {
@@ -287,11 +285,11 @@ func TestContinueSessionsKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testin
 	if code, _, stderr := runPlanCode(e, "14", "16"); code != 0 {
 		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	var wrappers []int
+	var wrappers []sleeper
 	for _, n := range []int{14, 16} {
-		pid, _ := startHelper(t, "sleep")
-		setWrapper(t, e, worktreeOf(t, e, n), pid, time.Now())
-		wrappers = append(wrappers, pid)
+		wrapper := startSleeper(t)
+		setWrapper(t, e, worktreeOf(t, e, n), wrapper.pid, wrapper.started)
+		wrappers = append(wrappers, wrapper)
 		writeFile(t, filepath.Join(dir, "plans", strconv.Itoa(n)+".md"), "# Plan\n")
 	}
 	writeFile(t, filepath.Join(worktreeOf(t, e, 16), "notes.txt"), "draft\n")
@@ -302,7 +300,7 @@ func TestContinueSessionsKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testin
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	for i, n := range []int{14, 16} {
-		if !runner.Alive(wrappers[i], time.Time{}) {
+		if !wrappers[i].running() {
 			t.Errorf("the plan session for %d was ended", n)
 		}
 		if _, err := os.Stat(worktreeOf(t, e, n)); err != nil {
@@ -319,11 +317,11 @@ func TestContinueSessionsAsksOnceBeforeClosingPlanSessions(t *testing.T) {
 	if code, _, stderr := runPlanCode(e, "14", "16"); code != 0 {
 		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	var wrappers []int
+	var wrappers []sleeper
 	for _, n := range []int{14, 16} {
-		pid, _ := startHelper(t, "sleep")
-		setWrapper(t, e, worktreeOf(t, e, n), pid, time.Now())
-		wrappers = append(wrappers, pid)
+		wrapper := startSleeper(t)
+		setWrapper(t, e, worktreeOf(t, e, n), wrapper.pid, wrapper.started)
+		wrappers = append(wrappers, wrapper)
 		writeFile(t, filepath.Join(dir, "plans", strconv.Itoa(n)+".md"), "# Plan\n")
 	}
 	writeFile(t, filepath.Join(worktreeOf(t, e, 16), "notes.txt"), "draft\n")
@@ -337,7 +335,7 @@ func TestContinueSessionsAsksOnceBeforeClosingPlanSessions(t *testing.T) {
 		t.Errorf("asked %d times, want once; stdout:\n%s", n, stdout)
 	}
 	for i, n := range []int{14, 16} {
-		if runner.Alive(wrappers[i], time.Time{}) {
+		if wrappers[i].running() {
 			t.Errorf("the plan session for %d still runs", n)
 		}
 	}

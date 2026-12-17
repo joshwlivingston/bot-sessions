@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
-	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -80,7 +79,7 @@ func TestBuildHandsOffInsidePlanSession(t *testing.T) {
 	if len(*argvs) != 0 {
 		t.Errorf("commands = %q, want none", *argvs)
 	}
-	if !runner.Alive(pids[14], time.Time{}) {
+	if !pids[14].running() {
 		t.Error("the plan session was ended")
 	}
 	if _, err := os.Stat(wt); err != nil {
@@ -234,7 +233,7 @@ func runContinueSessions(e *env, args ...string) (int, string, string) {
 // continuePlans starts plan sessions for each issue, each with a running
 // wrapper, and saves a plan for each issue in saved. newStartRepo saves the
 // plan for 12.
-func continuePlans(t *testing.T, issues, saved []int) (*env, string, map[int]int, *[][]string) {
+func continuePlans(t *testing.T, issues, saved []int) (*env, string, map[int]sleeper, *[][]string) {
 	t.Helper()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -247,10 +246,10 @@ func continuePlans(t *testing.T, issues, saved []int) (*env, string, map[int]int
 		t.Fatalf("plan: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	*argvs = nil
-	pids := map[int]int{}
+	pids := map[int]sleeper{}
 	for _, n := range issues {
-		pids[n], _ = startHelper(t, "sleep")
-		setWrapper(t, e, worktreeOf(t, e, n), pids[n], time.Now())
+		pids[n] = startSleeper(t)
+		setWrapper(t, e, worktreeOf(t, e, n), pids[n].pid, pids[n].started)
 	}
 	if !slices.Contains(saved, 12) {
 		if err := os.Remove(filepath.Join(dir, "plans", "12.md")); err != nil {
@@ -290,8 +289,8 @@ func TestContinueSessionsAll(t *testing.T) {
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	for n, pid := range pids {
-		if runner.Alive(pid, time.Time{}) {
+	for n, wrapper := range pids {
+		if wrapper.running() {
 			t.Errorf("the plan session for %d still runs", n)
 		}
 	}
@@ -312,7 +311,7 @@ func TestContinueSessionsNamedIssue(t *testing.T) {
 	if got, want := prompts(*argvs), "build 14"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
 	}
-	if !runner.Alive(pids[16], time.Time{}) {
+	if !pids[16].running() {
 		t.Error("the plan session for 16 ended")
 	}
 	if got, want := recordedModes(t, e), "16 plan, 14 build"; got != want {
@@ -341,13 +340,13 @@ func TestContinueSessionsLeavesPlanningSessions(t *testing.T) {
 			if !strings.HasPrefix(stdout, tt.want) {
 				t.Errorf("stdout = %q, want it to start with %q", stdout, tt.want)
 			}
-			if !runner.Alive(pids[16], time.Time{}) {
+			if !pids[16].running() {
 				t.Error("the plan session for 16 ended")
 			}
 			wantPrompts := "build 14"
 			if tt.changed > 0 {
 				wantPrompts = ""
-				if !runner.Alive(pids[14], time.Time{}) {
+				if !pids[14].running() {
 					t.Error("the plan session for 14 ended")
 				}
 			}
@@ -438,7 +437,7 @@ func TestContinueSessionsKeepsPlanSession(t *testing.T) {
 			if want := strings.ReplaceAll(tt.wantErr, "<wt>", wt); code != 1 || stderr != want {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 			}
-			if !runner.Alive(pids[14], time.Time{}) {
+			if !pids[14].running() {
 				t.Error("the plan session was ended")
 			}
 			if _, err := os.Stat(wt); err != nil {
@@ -515,7 +514,7 @@ func TestContinueSessionsKeepsUnsavedApproval(t *testing.T) {
 			if got := planFiles(t, dir); got != tt.files {
 				t.Errorf("plan files = %q, want %q", got, tt.files)
 			}
-			if len(*argvs) != 0 || !runner.Alive(pids[14], time.Time{}) {
+			if len(*argvs) != 0 || !pids[14].running() {
 				t.Errorf("commands = %q, want none and a running plan session", *argvs)
 			}
 		})
@@ -586,7 +585,7 @@ func TestContinueSessionsAllHandsOffBeforeRestarting(t *testing.T) {
 		t.Errorf("commands = %q, want none", *argvs)
 	}
 	for _, n := range []int{14, 16} {
-		if !runner.Alive(pids[n], time.Time{}) {
+		if !pids[n].running() {
 			t.Errorf("the plan session for %d was ended", n)
 		}
 	}
@@ -619,10 +618,10 @@ func TestContinueSessionsKeepsRestartedPlanSessionWorktree(t *testing.T) {
 	if got := readFile(t, filepath.Join(dir, "plans", "14.md")); got != "# Plan 14\n" {
 		t.Errorf("plans/14.md = %q, want the approved draft", got)
 	}
-	if !runner.Alive(pids[14], time.Time{}) {
+	if !pids[14].running() {
 		t.Error("continue ended the plan session on a branch; its new tab's wrapper ends it")
 	}
-	if runner.Alive(pids[16], time.Time{}) {
+	if pids[16].running() {
 		t.Error("the detached plan session for 16 still runs")
 	}
 }
@@ -721,7 +720,7 @@ func TestContinueSessionsChangeLookupFails(t *testing.T) {
 	if len(*argvs) != 0 {
 		t.Errorf("commands = %q, want none", *argvs)
 	}
-	if !runner.Alive(pids[12], time.Time{}) {
+	if !pids[12].running() {
 		t.Error("the plan session for 12 ended")
 	}
 }
@@ -736,8 +735,8 @@ func TestContinueSessionsFromWorktreeBuildsMainPlan(t *testing.T) {
 	// Sessions open in their own worktrees under the main worktree, wherever
 	// continue runs.
 	want := filepath.Join(mainWT, ".claude", "worktrees", "issue-12")
-	pid, _ := startHelper(t, "sleep")
-	setWrapper(t, e, want, pid, time.Now())
+	wrapper := startSleeper(t)
+	setWrapper(t, e, want, wrapper.pid, wrapper.started)
 	writeFile(t, filepath.Join(mainWT, "plans", "12.md"), "# Plan\n")
 	code, stdout, stderr := runContinueSessions(e, "12")
 	if code != 0 {
