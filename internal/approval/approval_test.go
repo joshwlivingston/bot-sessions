@@ -287,6 +287,42 @@ func unshownReason(t *testing.T, stdout string) string {
 	return reason
 }
 
+// unshownDenial returns the reason when stdout denies with the unshown draft
+// denial, and fails otherwise.
+func unshownDenial(t *testing.T, stdout string) string {
+	t.Helper()
+	reason := denyReason(t, stdout)
+	if !strings.HasPrefix(reason, chatcheck.DenyUnshown+"\n\n") {
+		t.Errorf("reason = %q, want it to start with the unshown draft denial", reason)
+	}
+	return reason
+}
+
+// afterDenial copies the transcript at path and adds a Bash tool use that
+// ran command, with the error result that Claude Code writes when the hook
+// denies it with reason. It returns the copy's path.
+func afterDenial(t *testing.T, path, command, reason string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, m := range []map[string]any{
+		{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": map[string]string{"command": command}}}}},
+		{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": true, "content": "PreToolUse:Bash hook error: " + reason}}}},
+	} {
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(b))
+	}
+	copied := filepath.Join(t.TempDir(), "session.jsonl")
+	writeFile(t, copied, string(data)+strings.Join(lines, "\n")+"\n")
+	return copied
+}
+
 // denyReason returns the reason when stdout denies, and fails otherwise.
 func denyReason(t *testing.T, stdout string) string {
 	t.Helper()
@@ -996,15 +1032,23 @@ func TestRequiresShownDraft(t *testing.T) {
 	} {
 		t.Run(command, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", command, unshownChat)
-			if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: ") {
+			reason := unshownDenial(t, stdout)
+			if !strings.Contains(reason, "\nMissing: ") {
 				t.Errorf("reason = %q, want a Missing line", reason)
 			}
+			_, stdout, _ = decide(t, "PreToolUse", command, afterDenial(t, unshownChat, command, reason))
+			unshownReason(t, stdout)
 			_, stdout, _ = decide(t, "PreToolUse", command, shown)
 			askReason(t, stdout)
 		})
 	}
 	t.Run("ask message", func(t *testing.T) {
-		_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue create --repo o/r -t "Fix the approval hook" -F body.md`, chatTranscript(t, "Title: Fix the approval hook"))
+		const command = `bot-sessions issue create --repo o/r -t "Fix the approval hook" -F body.md`
+		chat := chatTranscript(t, "Title: Fix the approval hook")
+		_, stdout, _ := decide(t, "PreToolUse", command, chat)
+		denial := unshownDenial(t, stdout)
+		assertGolden(t, "approval-draft-unshown-deny", denial)
+		_, stdout, _ = decide(t, "PreToolUse", command, afterDenial(t, chat, command, denial))
 		reason := unshownReason(t, stdout)
 		if !strings.Contains(reason, "\nMissing: body\n") || !strings.HasSuffix(reason, "Body (from body.md):\nBody text.") {
 			t.Errorf("reason = %q, want Missing: body and the body text", reason)
@@ -1013,7 +1057,7 @@ func TestRequiresShownDraft(t *testing.T) {
 	})
 	t.Run("title missing", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue create --repo o/r -t "Fix it" -F body.md`, shown)
-		if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: title\n") {
+		if reason := unshownDenial(t, stdout); !strings.HasSuffix(reason, "\nMissing: title") {
 			t.Errorf("reason = %q, want Missing: title", reason)
 		}
 	})
@@ -1071,7 +1115,7 @@ func TestRequiresShownDraft(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue create --repo o/r -t "Fix the approval hook" -F crlf.md`, chatTranscript(t, tc.chat))
-			if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: body\n") {
+			if reason := unshownDenial(t, stdout); !strings.HasSuffix(reason, "\nMissing: body") {
 				t.Errorf("reason = %q, want Missing: body", reason)
 			}
 		})
@@ -1087,7 +1131,7 @@ func TestRequiresShownDraft(t *testing.T) {
 		}
 		prompt := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "file it"}}
 		_, stdout, _ := decide(t, "PreToolUse", create, writeJSONL(t, prompt, say("Fix the approval hook\n\nDraft:\n```"), say("Body text.")))
-		if reason := unshownReason(t, stdout); !strings.Contains(reason, "\nMissing: body\n") {
+		if reason := unshownDenial(t, stdout); !strings.HasSuffix(reason, "\nMissing: body") {
 			t.Errorf("reason = %q, want Missing: body", reason)
 		}
 		_, stdout, _ = decide(t, "PreToolUse", create, writeJSONL(t, prompt, say("Fix the approval hook\n\nDraft:"), say("```\nBody text.\n```")))
@@ -1103,12 +1147,12 @@ func TestRequiresShownDraft(t *testing.T) {
 			map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Filing it."}}}},
 		)
 		_, stdout, _ := decide(t, "PreToolUse", create, earlier)
-		unshownReason(t, stdout)
+		unshownDenial(t, stdout)
 	})
 	t.Run("skill", func(t *testing.T) {
 		code, stdout, stderr := decide(t, "PreSkillShellCommand", create, unshownChat)
-		if code != 2 || stdout != "" || !strings.Contains(stderr, chatcheck.UnshownWarning) {
-			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want the unshown draft warning", code, stdout, stderr)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, chatcheck.DenyUnshown) {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want the unshown draft denial", code, stdout, stderr)
 		}
 	})
 	for name, transcript := range map[string]string{"no transcript path": "", "missing transcript": filepath.Join(dir, "missing.jsonl")} {
