@@ -60,7 +60,8 @@ func TestSessionHookDraft(t *testing.T) {
 		want  bool
 	}{
 		{"filed", true, "Filed #9.", true},
-		{"unfiled", false, "Filed #9.", false},
+		{"unfiled", false, "#7 covers the message.", true},
+		{"unfiled with a question", false, "#7 covers the message. Shall I draft another?", false},
 		{"question", true, "Filed #9. Shall I draft another?\n", false},
 		{"question in markdown", true, "Filed #9. **Shall I draft another?**", false},
 		{"question in parentheses", true, "Filed #9. (Shall I draft another?)", false},

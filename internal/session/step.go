@@ -249,8 +249,9 @@ func (d Draft) StopHooks(string) []string { return nil }
 
 func (d Draft) NextCommand(args []string) []string { return nextCommand(args) }
 
-// Done reports whether the session filed an issue.
-func (d Draft) Done(Checks) (bool, error) { return d.filed, nil }
+// Done reports true. A draft session may end without filing, such as when an
+// existing issue covers the message, so the turn's last message decides.
+func (d Draft) Done(Checks) (bool, error) { return true, nil }
 
 func (d Draft) Prepare(Checks) error { return nil }
 
@@ -264,10 +265,14 @@ func (d Draft) Replaces(string) bool { return false }
 func (d Draft) Issues() []int { return d.FiledIssues() }
 
 // Over reports whether the session filed issues and each one has a
-// recorded session or is closed.
+// recorded session or is closed. A session that filed nothing is over once
+// it is ready.
 func (d Draft) Over(c EndChecks) (string, bool) {
+	if !d.filed {
+		return "draft session that filed no issue", d.Ready()
+	}
 	open := func(n int) bool { return !c.HasSession(n) && !c.Closed(n) }
-	return "draft session; each filed issue has a session or is closed", d.filed && len(d.filedIssues) > 0 && !slices.ContainsFunc(d.filedIssues, open)
+	return "draft session; each filed issue has a session or is closed", len(d.filedIssues) > 0 && !slices.ContainsFunc(d.filedIssues, open)
 }
 
 // MarkFiled records that the session filed an issue. With here, it records

@@ -435,6 +435,7 @@ func TestEndCandidates(t *testing.T) {
 		withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, "draft-1")}, recordState{filed: true, filedIssues: []int{16, 20}}),
 		withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, "draft-2")}, recordState{filed: true, filedIssues: []int{16, 22}}),
 		{Mode: "draft", Worktree: filepath.Join(root, "draft-3")},
+		withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, "draft-4")}, recordState{ready: true}),
 	} {
 		addRecord(t, e, r)
 	}
@@ -448,6 +449,7 @@ func TestEndCandidates(t *testing.T) {
 		{issue: 12, text: "the issue is closed"},
 		{issue: 14, worktree: filepath.Join(root, "issue-14"), text: "plan session in " + filepath.Join(root, "issue-14") + "; a later session runs in another worktree"},
 		{label: "draft-1", text: "draft session; each filed issue has a session or is closed"},
+		{label: "draft-4", text: "draft session that filed no issue"},
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("endCandidates = %+v, %v; want %+v", got, err, want)

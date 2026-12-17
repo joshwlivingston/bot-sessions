@@ -38,7 +38,7 @@ const endInsideHelp = "Run inside a session whose step is done, end waits for a 
 
 const endUsage = "usage: " + endSynopsis
 
-const endHelp = selectionHelp + " " + prClosesHelp + " N may also be a draft session's label, such as draft-1. --all names each recorded session whose issue is closed, each session of an open issue that has a session started later in another worktree, and each draft session whose filed issues all have a recorded session or are closed."
+const endHelp = selectionHelp + " " + prClosesHelp + " N may also be a draft session's label, such as draft-1. --all names each recorded session whose issue is closed, each session of an open issue that has a session started later in another worktree, each draft session whose filed issues all have a recorded session or are closed, and each ready draft session that filed no issue."
 
 // runEnd closes sessions on request. Claude Code records nothing when a
 // session is archived, so after an archive you run end.
@@ -108,8 +108,9 @@ func (t endTarget) name() string {
 
 // endCandidates lists the sessions whose work is over: each session of a
 // closed issue, each session of an open issue that has a session started
-// later in another worktree, and each draft session whose filed issues all
-// have a recorded session or are closed.
+// later in another worktree, each draft session whose filed issues all have
+// a recorded session or are closed, and each ready draft session that filed
+// no issue.
 func (e *env) endCandidates() ([]candidate, error) {
 	records, err := e.loadSessions()
 	if err != nil {
