@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -35,7 +36,7 @@ const planSynopsis = "bot-sessions plan (--all | N...)"
 
 const planUsage = "usage: " + planSynopsis
 
-const planHelp = selectionHelp + " " + prClosesHelp + " --all names each issue under Ready now in bot-sessions status that lacks a recorded session and is unplanned or has a stale plan."
+const planHelp = selectionHelp + " " + prClosesHelp + " --all names each issue under Ready now in bot-sessions status that lacks a recorded session and is unplanned or has a stale plan. Ready now holds only issues with the " + gh.ReadyLabel + " label. An open issue without it stops the command before it opens any session."
 
 func (e *env) runPlan(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
 	s := selector{name: "plan", usage: planUsage, kinds: kinds, candidates: (*env).planCandidates}
@@ -43,11 +44,56 @@ func (e *env) runPlan(all bool, kinds kindFlags, args []string, stdout, stderr i
 	if !ok {
 		return code
 	}
+	if len(sel.picked) == 0 && !e.checkLabeled(sel.issues, stderr) {
+		return 1
+	}
 	if err := e.planSessions(sel.issues, true, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions plan: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// checkLabeled reports whether every open issue among issues has
+// gh.ReadyLabel. It prints each issue without it, and each error, on stderr.
+func (e *env) checkLabeled(issues []int, stderr io.Writer) bool {
+	if len(issues) == 0 {
+		return true
+	}
+	root, remote, err := e.endRemote()
+	var unlabeled []int
+	var repo string
+	if err == nil {
+		unlabeled, repo, err = e.fetchUnlabeled(e, root, remote, issues)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions plan: %v\n", err)
+		return false
+	}
+	for _, n := range unlabeled {
+		fmt.Fprintf(stderr, "bot-sessions plan: #%d lacks the %s label; a person with write access adds it with: gh issue edit %d --repo %s --add-label %s\n", n, gh.ReadyLabel, n, repo, gh.ReadyLabel)
+	}
+	return len(unlabeled) == 0
+}
+
+// defaultFetchUnlabeled asks GitHub for each issue's state and labels.
+func defaultFetchUnlabeled(e *env, root, remote string, issues []int) ([]int, string, error) {
+	host, repo, err := e.ghRepo(e, root, remote)
+	if err != nil {
+		return nil, "", err
+	}
+	targets, err := e.gh.MergeTargets(context.Background(), host, repo, issues)
+	if err != nil {
+		return nil, "", err
+	}
+	var unlabeled []int
+	for _, n := range issues {
+		t, ok := targets[n]
+		if ok && !t.IsPR && t.State == "OPEN" && !slices.ContainsFunc(t.Labels, func(l string) bool { return strings.EqualFold(l, gh.ReadyLabel) }) {
+			unlabeled = append(unlabeled, n)
+		}
+	}
+	return unlabeled, strings.TrimPrefix(repo, "github.com/"), nil
 }
 
 // planCandidates lists each issue under Ready now in bot-sessions status
@@ -64,7 +110,7 @@ func (e *env) planCandidates() ([]candidate, error) {
 	var cands []candidate
 	for _, it := range items {
 		recorded := slices.ContainsFunc(records, func(r session.Session) bool { return r.Issue == it.Number })
-		if !it.parent && !recorded && (it.state == stateUnplanned || it.state == stateStale) {
+		if it.labeled && !it.parent && !recorded && (it.state == stateUnplanned || it.state == stateStale) {
 			cands = append(cands, candidate{issue: it.Number, text: it.Title})
 		}
 	}

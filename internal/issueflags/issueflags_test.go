@@ -17,7 +17,7 @@ func TestParse(t *testing.T) {
 	want := Request{
 		Title:    "Fix it",
 		BodyFile: "b.md",
-		Labels:   []string{"bug", "a, b"},
+		Labels:   []string{"bug", "a, b", "bot-sessions"},
 		Blockers: []Target{{Repo: "o/r", Number: "3"}},
 		Parent:   "9",
 	}
@@ -32,6 +32,23 @@ func TestParse(t *testing.T) {
 	want.Blockers = []Target{{Repo: "o/r", Number: "3"}, {Number: "5"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Parse with short flags = %+v, want %+v", got, want)
+	}
+}
+
+func TestParseAddsReadyLabelOnce(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		labels []string
+		want   []string
+	}{
+		{nil, []string{"bot-sessions"}},
+		{[]string{"--label", "bot-sessions", "--label", "bug"}, []string{"bot-sessions", "bug"}},
+		{[]string{"--label", "Bot-Sessions"}, []string{"Bot-Sessions"}},
+	} {
+		got, err := Parse(append([]string{"--title", "x", "--body-file", "b.md"}, tc.labels...))
+		if err != nil || !reflect.DeepEqual(got.Labels, tc.want) {
+			t.Errorf("Parse(%q) labels = %q, %v, want %q", tc.labels, got.Labels, err, tc.want)
+		}
 	}
 }
 

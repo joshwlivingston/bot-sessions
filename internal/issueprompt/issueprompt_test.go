@@ -22,7 +22,7 @@ func call(dir, body string, args ...string) Call {
 func TestDescribe(t *testing.T) {
 	t.Parallel()
 	got, draft := Describe(call("", "Line one.\r\n", "--repo", "o/r", "-t", "Fix the thing", "-F", "body.md", "-l", "bug", "-l", "docs", "-B", "84", "-B", "a/b#12", "-P", "135"))
-	want := "Action: bot-sessions issue create\nRepository: o/r\nTitle: Fix the thing\nLabels: bug, docs\nBody (from body.md):\nLine one.\nBlocked by: #84, a/b#12\nParent: #135"
+	want := "Action: bot-sessions issue create\nRepository: o/r\nTitle: Fix the thing\nLabels: bug, docs, bot-sessions\nBody (from body.md):\nLine one.\nBlocked by: #84, a/b#12\nParent: #135"
 	if got != want {
 		t.Errorf("prompt = %q, want %q", got, want)
 	}

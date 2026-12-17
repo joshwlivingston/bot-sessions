@@ -114,6 +114,10 @@ type env struct {
 	fetchNumbers func(e *env, root, remote string, numbers []int) (map[int][]int, error)
 	// fetchChanged asks GitHub when each issue last changed.
 	fetchChanged func(e *env, root, remote string, issues []int) (map[int]time.Time, error)
+	// fetchUnlabeled asks GitHub which of the issues are open and lack
+	// gh.ReadyLabel, and returns them with the repository as gh's --repo
+	// takes it: OWNER/NAME on github.com, and HOST/OWNER/NAME elsewhere.
+	fetchUnlabeled func(e *env, root, remote string, issues []int) (unlabeled []int, repo string, err error)
 	// askOptIn asks whether to opt the repository in.
 	askOptIn func(e *env, root string, stdout io.Writer) error
 	// runCommand runs one command that continue prints. With ask false, plan
@@ -251,6 +255,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		killWait:           runner.DefaultKillWait,
 		fetchNumbers:       defaultFetchNumbers,
 		fetchChanged:       defaultFetchChanged,
+		fetchUnlabeled:     defaultFetchUnlabeled,
 		askOptIn:           (*env).offerOptIn,
 		runCommand:         (*env).runContinueCommand,
 		now:                time.Now,

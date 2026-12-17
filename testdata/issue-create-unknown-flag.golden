@@ -6,7 +6,7 @@ Flags:
   -B, --blocked-by issue    an open issue that blocks this one, as a number or owner/repo#number; repeat it for more
   -F, --body-file string    the file that holds the issue's body
   -h, --help                help for create
-  -l, --label stringArray   a label to add; repeat it for more
+  -l, --label stringArray   a label to add; repeat it for more; the command also adds bot-sessions
   -P, --parent string       the parent issue's number
   -R, --repo string         the repository as owner/repo; gh picks it from the folder when it is left out
   -t, --title string        the issue's title

@@ -51,7 +51,8 @@ const continueHelp = selectionHelp + " " + prClosesHelp + ` N may also be a draf
   7. A plan session is recorded, and its plan is approved or saved: continue runs bot-sessions build N.
   8. A session is recorded: continue prints that the session is still in progress.
   9. The issue has open blockers or open sub-issues: continue prints them.
-  10. Otherwise, continue runs bot-sessions plan N.
+  10. The issue lacks the bot-sessions label: continue prints that it lacks the label.
+  11. Otherwise, continue runs bot-sessions plan N.
 
 A session is ready as bot-sessions wait -h describes. For a draft session's label, continue prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed.
 
@@ -136,6 +137,8 @@ type stageFacts struct {
 	blockers []string
 	// subs are the issue's open sub-issues.
 	subs []int
+	// labeled is whether the issue has gh.ReadyLabel.
+	labeled bool
 }
 
 // nextStep applies continue's rules, in order, to issue n.
@@ -173,6 +176,8 @@ func (e *env) nextStep(n int, f stageFacts) step {
 		return step{note: fmt.Sprintf("#%d is blocked by %s", n, strings.Join(f.blockers, ", "))}
 	case len(f.subs) > 0:
 		return step{note: fmt.Sprintf("#%d has open sub-issues: %s", n, refs(f.subs))}
+	case !f.labeled:
+		return step{note: fmt.Sprintf("#%d lacks the %s label", n, gh.ReadyLabel)}
 	}
 	return step{args: []string{"plan", num}}
 }
@@ -462,7 +467,7 @@ func (e *env) loadStageFacts(root string, numbers []int, records []session.Sessi
 		}
 		it := byNum[n]
 		if it != nil {
-			f.blockers, f.subs = it.blockers, it.subs
+			f.blockers, f.subs, f.labeled = it.blockers, it.subs, it.labeled
 		}
 		if f.open && len(f.openPRs) == 1 {
 			f.reviewPassed = e.branchReviewPassed(e, root, remote, f.openPRs[0])

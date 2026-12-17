@@ -190,18 +190,71 @@ func TestOutputMissingGh(t *testing.T) {
 func TestParseChanged(t *testing.T) {
 	t.Parallel()
 	out := `{"data":{"repository":{` +
-		`"n12":{"updatedAt":"2026-01-01T00:00:00Z","lastEditedAt":null,"timelineItems":{"updatedAt":"2026-01-03T00:00:00Z"}},` +
-		`"n14":{"updatedAt":"2026-01-02T00:00:00Z","lastEditedAt":null,"timelineItems":{"updatedAt":null}}}}}`
-	got, err := parseChanged([]byte(out), []int{12, 14})
+		`"n12":{"lastEditedAt":null,"comments":{"nodes":[]},"timelineItems":{"updatedAt":"2026-01-03T00:00:00Z"}},` +
+		`"n14":{"lastEditedAt":"2026-01-02T00:00:00Z","comments":{"nodes":[]},"timelineItems":{"updatedAt":null}},` +
+		`"n16":{"lastEditedAt":null,"comments":{"nodes":[` +
+		`{"authorAssociation":"OWNER","createdAt":"2026-01-04T00:00:00Z","lastEditedAt":null},` +
+		`{"authorAssociation":"NONE","createdAt":"2026-01-09T00:00:00Z","lastEditedAt":null}]},"timelineItems":{"updatedAt":"2026-01-01T00:00:00Z"}},` +
+		`"n18":{"lastEditedAt":null,"comments":{"nodes":[` +
+		`{"authorAssociation":"COLLABORATOR","createdAt":"2026-01-01T00:00:00Z","lastEditedAt":"2026-01-05T00:00:00Z"},` +
+		`{"authorAssociation":"CONTRIBUTOR","createdAt":"2026-01-02T00:00:00Z","lastEditedAt":"2026-01-09T00:00:00Z"}]},"timelineItems":{"updatedAt":"2026-01-03T00:00:00Z"}}}}}`
+	got, err := parseChanged([]byte(out), []int{12, 14, 16, 18})
 	want := map[int]time.Time{
 		12: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC),
 		14: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
+		16: time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC),
+		18: time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC),
 	}
 	if err != nil || !maps.EqualFunc(got, want, time.Time.Equal) {
 		t.Errorf("parseChanged = %v, %v, want %v", got, err, want)
 	}
 	if got, err := parseChanged([]byte(out), []int{12, 99}); err == nil || err.Error() != "the gh api graphql output lacks #99" {
 		t.Errorf("parseChanged = %v, %v, want the missing issue error", got, err)
+	}
+}
+
+func TestOpenWorkReadsAuthors(t *testing.T) {
+	t.Parallel()
+	issue := func(n int, association, editor, edited, labeled string) string {
+		return fmt.Sprintf(`{"number":%d,"title":"Issue %d","lastEditedAt":%s,"comments":{"nodes":[`+
+			`{"authorAssociation":"NONE","createdAt":"2026-01-09T00:00:00Z","lastEditedAt":null}]},"timelineItems":{"updatedAt":"2026-01-01T00:00:00Z"},`+
+			`"author":{"login":"alice"},"authorAssociation":"%s","editor":%s,`+
+			`"labels":{"nodes":[{"name":"bot-sessions"}]},`+
+			`"labelEvents":{"nodes":[{"createdAt":"%s","label":{"name":"bot-sessions"}},{"createdAt":"2026-01-08T00:00:00Z","label":{"name":"bug"}}]}}`,
+			n, n, edited, association, editor, labeled)
+	}
+	out := `{"data":{"repository":{"nameWithOwner":"o/r","issues":{"pageInfo":{"hasNextPage":false},"nodes":[` +
+		issue(1, "NONE", `{"login":"alice"}`, `"2026-01-03T00:00:00Z"`, "2026-01-02T00:00:00Z") + `,` +
+		issue(2, "NONE", `{"login":"alice"}`, `"2026-01-03T00:00:00Z"`, "2026-01-04T00:00:00Z") + `,` +
+		issue(3, "OWNER", `{"login":"alice"}`, `"2026-01-03T00:00:00Z"`, "2026-01-02T00:00:00Z") + `,` +
+		issue(4, "CONTRIBUTOR", `{"login":"bob"}`, `"2026-01-03T00:00:00Z"`, "2026-01-02T00:00:00Z") + `,` +
+		issue(5, "NONE", `null`, `null`, "2026-01-02T00:00:00Z") +
+		`]},"pullRequests":{"nodes":[]}}}}`
+	r, err := stubGh("GH_TEST_STDOUT="+out).OpenWork(context.Background(), "", "o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var editors []string
+	for _, is := range r.Issues {
+		editors = append(editors, is.OutsideEditor())
+		if !is.HasLabel(ReadyLabel) {
+			t.Errorf("#%d lacks %s", is.Number, ReadyLabel)
+		}
+	}
+	if want := []string{"alice", "", "", "", ""}; !slices.Equal(editors, want) {
+		t.Errorf("OutsideEditor = %q, want %q", editors, want)
+	}
+	if got, want := r.Issues[4].Changed(), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("Changed = %v, want %v, without the outside comment", got, want)
+	}
+}
+
+func TestWriteAccess(t *testing.T) {
+	t.Parallel()
+	for association, want := range map[string]bool{"OWNER": true, "MEMBER": true, "COLLABORATOR": true, "CONTRIBUTOR": false, "FIRST_TIMER": false, "NONE": false, "": false} {
+		if got := WriteAccess(association); got != want {
+			t.Errorf("WriteAccess(%q) = %v, want %v", association, got, want)
+		}
 	}
 }
 
@@ -245,7 +298,7 @@ func TestParseMergeTargets(t *testing.T) {
 	t.Parallel()
 	// gh prints this, and exits with status 1, when one number names nothing.
 	out := `{"data":{"repository":{"nameWithOwner":"o/app",` +
-		`"n12":{"__typename":"Issue","state":"OPEN","closedByPullRequestsReferences":{"nodes":[` +
+		`"n12":{"__typename":"Issue","state":"OPEN","labels":{"nodes":[{"name":"bot-sessions"},{"name":"bug"}]},"closedByPullRequestsReferences":{"nodes":[` +
 		`{"number":20,"state":"OPEN","repository":{"nameWithOwner":"O/App"}},` +
 		`{"number":21,"state":"CLOSED","repository":{"nameWithOwner":"o/app"}},` +
 		`{"number":23,"state":"MERGED","repository":{"nameWithOwner":"o/app"}},` +
@@ -255,7 +308,7 @@ func TestParseMergeTargets(t *testing.T) {
 		`"errors":[{"type":"NOT_FOUND","path":["repository","n99999"],"message":"Could not resolve to an issue or pull request with the number of 99999."}]}`
 	got, err := parseMergeTargets([]byte(out), []int{12, 14, 22, 99999})
 	want := map[int]MergeTarget{
-		12: {State: "OPEN", OpenPRs: []int{20}},
+		12: {State: "OPEN", OpenPRs: []int{20}, Labels: []string{"bot-sessions", "bug"}},
 		14: {State: "CLOSED"},
 		22: {IsPR: true, State: "MERGED"},
 	}
