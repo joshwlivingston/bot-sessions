@@ -58,7 +58,7 @@ func newStatusCmd(e *env) *cobra.Command {
 const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [--all | N...]"
 
 // statusHelp explains the numbers that status accepts.
-const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready now lists only issues with the " + gh.ReadyLabel + " label, which a person with write access adds to approve an issue for bot-sessions. Not ready lists the open issues without it. An issue whose author lacks write access and edited its body after the label was added shows edited by @LOGIN after labeling."
+const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready now lists only issues with the " + gh.ReadyLabel + " label, which a person with write access adds to approve an issue for bot-sessions. Not ready lists the open issues without it that are neither building nor blocked. An issue whose author lacks write access and edited its body after the label was added shows edited by @LOGIN after labeling."
 
 type statusOptions struct {
 	md, watch bool
@@ -763,10 +763,10 @@ func groups(items []*item) []group {
 		if it.parent {
 			continue
 		}
-		switch it.state {
-		case stateBuilding:
+		switch {
+		case it.state == stateBuilding:
 			building = append(building, it)
-		case stateBlocked:
+		case it.state == stateBlocked:
 			blocked = append(blocked, it)
 		case !it.labeled:
 			notReady = append(notReady, it)
