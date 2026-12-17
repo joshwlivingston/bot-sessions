@@ -891,9 +891,9 @@ var (
 	botSkip  = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\breview-gate\b[^\n]*--skip`)
 	// A dash continues a word, so review-gate leaves review unmatched.
 	botSession = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\s(` + strings.Join(sessionCommands, "|") + `)([^\w-]|$)`)
-	// botNext matches bot-sessions N: an issue number, a range or a draft
-	// label, or a flag that acts, after any -C DIR pairs.
-	botNext = regexp.MustCompile(`\bbot-sessions(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+([0-9]+(:[0-9]+)?|draft-[1-9][0-9]*|--all|--mode|-[amy]+)([^\w:-]|$)`)
+	// botNext matches bot-sessions N: an issue number, a range, a draft label
+	// or a flag other than -C, after any -C DIR pairs.
+	botNext = regexp.MustCompile(`\bbot-sessions(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+([0-9]+(:[0-9]+)?|draft-[1-9][0-9]*|-[^C\s-]\S*|--\S+)([^\w:-]|$)`)
 )
 
 // createCall matches bot-sessions issue create. It needs the program word,
