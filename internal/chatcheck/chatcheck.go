@@ -82,7 +82,8 @@ var Wait = 5 * time.Second
 // chatMissing reads the current turn's chat from the transcript at path and
 // describes each draft it lacks, as unshown does. While a draft that the hook
 // can read is missing, it reads the transcript again every 100 ms until wait
-// has passed. results holds the turn's shell command results.
+// has passed. results holds the turn's results for tool uses that have a
+// command.
 func chatMissing(path string, drafts []Draft, wait time.Duration) (missing string, unread, unknown bool, results []claude.ToolResult, err error) {
 	deadline := time.Now().Add(wait)
 	for {
