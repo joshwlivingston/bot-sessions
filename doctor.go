@@ -135,6 +135,15 @@ func (e *env) tokenCheck() doctorCheck {
 // githubRepo is a repository on a GitHub host, as OWNER/NAME.
 type githubRepo struct{ host, nwo string }
 
+// name is the repository's name in doctor's output: OWNER/NAME on
+// github.com, and HOST/OWNER/NAME on another host.
+func (r githubRepo) name() string {
+	if r.host == "github.com" {
+		return r.nwo
+	}
+	return r.host + "/" + r.nwo
+}
+
 // doctorRepos returns the upstream repository and the push repository, or
 // one repository when both remotes name it. It returns nil outside a Git
 // repository, when git or gh is missing, and when the upstream remote lacks
@@ -199,13 +208,13 @@ func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 		access := readAccess(e, true, r.host, r.nwo, writeAccesses)
 		switch {
 		case len(access.has) > 0:
-			writable[source] = append(writable[source], r.nwo)
+			writable[source] = append(writable[source], r.name())
 		case access.unread != "":
 			if unread == "" {
 				unread = "can't read the access of " + source + ": " + access.unread
 			}
 		default:
-			readOnly[source] = append(readOnly[source], r.nwo)
+			readOnly[source] = append(readOnly[source], r.name())
 		}
 	}
 	var parts []string
@@ -231,10 +240,10 @@ func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 func (e *env) botTokenCheck(repos []githubRepo) doctorCheck {
 	const name = "bot token"
 	accesses := append(slices.Clone(readAccesses), writeAccesses...)
-	var missing, nwos []string
+	var missing, names []string
 	var unread string
 	for _, r := range repos {
-		nwos = append(nwos, r.nwo)
+		names = append(names, r.name())
 		access := readAccess(e, false, r.host, r.nwo, accesses)
 		if unread == "" && access.unread != "" {
 			unread = access.unread
@@ -252,7 +261,7 @@ func (e *env) botTokenCheck(repos []githubRepo) doctorCheck {
 			}
 		}
 		if len(levels) > 0 {
-			missing = append(missing, strings.Join(levels, " and ")+" on "+r.nwo)
+			missing = append(missing, strings.Join(levels, " and ")+" on "+r.name())
 		}
 	}
 	switch {
@@ -261,7 +270,7 @@ func (e *env) botTokenCheck(repos []githubRepo) doctorCheck {
 	case unread != "":
 		return doctorCheck{mark: markWarn, name: name, text: "can't read the access of " + gh.TokenEnv + ": " + unread}
 	}
-	return doctorCheck{mark: markOK, name: name, text: gh.TokenEnv + " has read and write access to contents, issues and pull requests, and write access to workflows, on " + joinList(nwos, "and")}
+	return doctorCheck{mark: markOK, name: name, text: gh.TokenEnv + " has read and write access to contents, issues and pull requests, and write access to workflows, on " + joinList(names, "and")}
 }
 
 // joinList joins items as a sentence does: a, b and c.
