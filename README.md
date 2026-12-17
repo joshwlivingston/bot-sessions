@@ -30,12 +30,13 @@ flowchart TD
     end
 
     %% Happy path (must come before maintainer edges so DFS breaks review ==> main)
+    review e006@==> main
     draft e001@==> issue
     issue e002@==> plan
-    plan e003@==> build
     build e004@==> pr
     pr e005@==> review
-    review e006@==> main
+    plan e003@==> build
+    
 
     %% Restarts
     main e110@==> draft
