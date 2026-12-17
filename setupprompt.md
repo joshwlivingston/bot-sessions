@@ -20,7 +20,10 @@ Report whether GitHub Issues is turned on, with `gh repo view --json hasIssuesEn
 
 ## Blockers and parents
 
-Report whether the token that bot-sessions uses can read blockers and parents. Read one open issue's blockers with `gh api --method GET "repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by"` and its parent with `gh api --method GET "repos/{owner}/{repo}/issues/<n>/parent"`, where a 404 from the parent request means that the issue lacks a parent. Report whether the token can set them, from `gh api --method GET "repos/{owner}/{repo}" --jq .permissions`: setting a blocker or a parent needs `triage` or higher.
+Report whether the token that bot-sessions uses can read and set blockers and parents. Reading them needs read access to issues, and setting them needs write access to issues.
+
+- When the `bot-sessions doctor` report has a `bot token` line, bot-sessions uses the token in `BOT_SESSIONS_GH_TOKEN`. Report its access to issues from that line. The session's own `gh` commands use a different token, so they leave that token untested.
+- Otherwise, bot-sessions uses the session's token. Read one open issue's blockers with `gh api --method GET "repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by"` and its parent with `gh api --method GET "repos/{owner}/{repo}/issues/<n>/parent"`, where a 404 from the parent request means that the issue lacks a parent. Report whether the token can set them from the `session token` line: a token that can't write to the repository can't set them. When the line says that the token can write, say that it may still lack write access to issues, because only a GitHub write tests that access.
 
 ## Issue templates
 
