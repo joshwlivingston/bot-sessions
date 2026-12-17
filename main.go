@@ -577,7 +577,7 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		root.InitDefaultHelpCmd()
 		root.InitDefaultCompletionCmd(args...)
 		if cmd, _, err := root.Find(args); err == nil && cmd == root {
-			if word := firstArg(root.Flags(), args); word != "" {
+			if word := singledash.FirstArg(root.Flags(), args); word != "" {
 				if err := root.Args(root, []string{word}); err != nil {
 					fmt.Fprintf(stderr, "bot-sessions: %v\n%s", err, root.UsageString())
 					return 2

@@ -37,6 +37,34 @@ func Check(flags *pflag.FlagSet, args []string) error {
 	return nil
 }
 
+// FirstArg returns the first word in args that is neither a flag nor a
+// flag's value, as pflag reads them, or "" when every word is one. Cobra
+// reads that word as the command's name.
+func FirstArg(flags *pflag.FlagSet, args []string) string {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+			return ""
+		case strings.HasPrefix(a, "--"):
+			name, _, hasValue := strings.Cut(a[2:], "=")
+			if f := flags.Lookup(name); f != nil && !hasValue && takesValue(f) {
+				i++
+			}
+		case len(a) > 1 && a[0] == '-':
+			if valueFollows(flags, a[1:]) {
+				i++
+			}
+		default:
+			return a
+		}
+	}
+	return ""
+}
+
 // valueFollows reports whether the short-flag group body, such as wi in
 // -wi, ends in a flag whose value is the next word.
 func valueFollows(flags *pflag.FlagSet, body string) bool {
