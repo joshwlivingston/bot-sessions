@@ -70,15 +70,16 @@ func (e *env) build(issues []int, all, ask bool, earlier error, stdout io.Writer
 	if !all && len(issues) == 0 {
 		return earlier
 	}
-	return e.buildSessions(issues, all, ask, earlier, stdout)
+	return e.startBuildSessions(issues, all, ask, earlier, stdout)
 }
 
-// buildSessions opens a build session for each recorded plan session
+// startBuildSessions opens a build session for each recorded plan session
 // whose plan file is saved and current, among the named issues or, with all,
 // among every recorded plan session. A plan session that another process is
 // closing stays as it is. With ask false, it skips the opt-in question.
-// earlier is an error from before buildSessions, which it reports with its own.
-func (e *env) buildSessions(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
+// earlier is an error from before startBuildSessions, which it reports with
+// its own.
+func (e *env) startBuildSessions(issues []int, all, ask bool, earlier error, stdout io.Writer) error {
 	ready, onBranch, err := e.readyToBuild(issues, all, stdout)
 	if err != nil {
 		return errors.Join(earlier, err)

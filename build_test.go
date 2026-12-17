@@ -201,7 +201,7 @@ func TestBuildInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
 	}
 }
 
-// runBuildSessions runs buildSessions, the part of build that opens
+// runBuildSessions runs startBuildSessions, the part of build that opens
 // build sessions, on args: an optional -C DIR, then --all or issue numbers.
 // A session that it runs in records bot-sessions with args as its hand-off
 // command.
@@ -225,7 +225,7 @@ func runBuildSessions(e *env, args ...string) (int, string, string) {
 		}
 		issues = append(issues, n)
 	}
-	if err := e.buildSessions(issues, all, true, nil, &stdout); err != nil {
+	if err := e.startBuildSessions(issues, all, true, nil, &stdout); err != nil {
 		fmt.Fprintf(&stderr, "bot-sessions: %v\n", err)
 		return 1, stdout.String(), stderr.String()
 	}
@@ -621,7 +621,7 @@ func TestBuildSessionsKeepsRestartedPlanSessionWorktree(t *testing.T) {
 		t.Errorf("plans/14.md = %q, want the approved draft", got)
 	}
 	if !pids[14].running() {
-		t.Error("buildSessions ended the plan session on a branch; its new tab's wrapper ends it")
+		t.Error("startBuildSessions ended the plan session on a branch; its new tab's wrapper ends it")
 	}
 	if pids[16].running() {
 		t.Error("the detached plan session for 16 still runs")
@@ -656,7 +656,7 @@ func TestBuildSessionsSkipsWorktreeThatGitCantRead(t *testing.T) {
 				t.Errorf("stdout = %q, want #14 kept in planning with %q and the hint %q", stdout, tc.want, hint)
 			}
 			if len(*argvs) != 0 {
-				t.Errorf("buildSessions opened tabs: %q", *argvs)
+				t.Errorf("startBuildSessions opened tabs: %q", *argvs)
 			}
 		})
 	}
@@ -754,6 +754,6 @@ func TestBuildSessionsFromWorktreeBuildsMainPlan(t *testing.T) {
 		t.Errorf("argv = %q, want -d %s", (*argvs)[0], want)
 	}
 	if wt == mainWT {
-		t.Fatal("buildSessions ran in the main worktree")
+		t.Fatal("startBuildSessions ran in the main worktree")
 	}
 }
