@@ -77,7 +77,8 @@ func TestBranchReviewPrompt(t *testing.T) {
 	comment.Author.Login = "octo"
 	withCriteria.Comments = []gh.Comment{comment}
 	withoutCriteria := gh.IssueThread{Number: 8, Title: "Fix a typo", Body: "The README spells receive as recieve."}
-	got := branchReviewPrompt([]gh.IssueThread{withCriteria, withoutCriteria}, "origin/main", "abc123", "diff --git a/a.md b/a.md\n+````go\n+x\n+````")
+	pr := gh.BranchPR{Number: 30, Title: "feat: export reports to CSV", Body: "`report --csv` prints CSV.\n\nCloses #7\n"}
+	got := branchReviewPrompt(pr, "feat/csv", []gh.IssueThread{withCriteria, withoutCriteria}, "origin/main", "abc123", "diff --git a/a.md b/a.md\n+````go\n+x\n+````")
 	assertGolden(t, "branch-review-prompt", got)
 }
 
@@ -109,17 +110,49 @@ func TestReviewBranchUsesThePullRequestsIssues(t *testing.T) {
 	}
 }
 
-func TestReviewBranchWithoutPullRequestUsesTheSessionsIssue(t *testing.T) {
+func TestReviewBranchRefusesWithoutPullRequest(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
 	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{}
+	f.install(t, e)
+	code, stdout, stderr := runReviewBranchIn(t, e, dir)
+	if want := "bot-sessions review-branch: feat/x has no open pull request; run bot-sessions submit N first\n"; code != 1 || stdout != "" || stderr != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and %q", code, stdout, stderr, want)
+	}
+	if f.queued {
+		t.Error("the review was queued")
+	}
+}
+
+func TestReviewBranchAddsTheSessionsIssue(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	addRecord(t, e, session.Session{Issue: 8, Mode: "review", Worktree: dir})
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Title: "feat: x", Body: "Closes #7", Issues: []int{7}}}}
 	f.install(t, e)
 	sub := filepath.Join(dir, "sub")
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, stderr := runReviewBranchIn(t, e, sub); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if !slices.Equal(f.issues, []int{7, 8}) {
+		t.Errorf("issues = %v, want [7 8]", f.issues)
+	}
+	if want := "<pull-request number=\"30\" branch=\"feat/x\">\n# feat: x\n\nCloses #7\n</pull-request>\n"; !strings.Contains(f.prompt, want) {
+		t.Errorf("prompt lacks %q:\n%s", want, f.prompt)
+	}
+}
+
+func TestReviewBranchUsesTheSessionsIssueWhenThePullRequestClosesNone(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	addRecord(t, e, session.Session{Issue: 9, Mode: "review", Worktree: dir})
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30}}}
+	f.install(t, e)
+	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if !slices.Equal(f.issues, []int{9}) {
@@ -131,7 +164,7 @@ func TestReviewBranchRoborevArgs(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
 	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
-	f := &fakeBranchReview{}
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
 	f.install(t, e)
 	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 || len(f.roborevArgs) != 0 {
 		t.Fatalf("without the flag: exit code = %d, flags = %q, stderr:\n%s", code, f.roborevArgs, stderr)
@@ -148,7 +181,7 @@ func TestReviewBranchRoborevArgsUnclosedQuote(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
 	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
-	f := &fakeBranchReview{}
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
 	f.install(t, e)
 	code, _, stderr := runReviewBranchIn(t, e, dir, "--roborev-args", `--agent "codex`)
 	if want := "bot-sessions review-branch: --roborev-args has an unclosed \" quote\n"; code != 2 || !strings.HasPrefix(stderr, want) {
@@ -176,10 +209,6 @@ func TestReviewBranchRefuses(t *testing.T) {
 			name:    "uncommitted changes",
 			prepare: func(t *testing.T, dir string) { writeFile(t, filepath.Join(dir, "a.txt"), "b\n") },
 			want:    "bot-sessions review-branch: the worktree has uncommitted changes; commit each fix first, because the review covers commits only\n",
-		},
-		{
-			name: "no pull request or session",
-			want: "has no recorded session; open a pull request that closes the issue\n",
 		},
 		{
 			name: "several pull requests",
