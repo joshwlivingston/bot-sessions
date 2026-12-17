@@ -11,30 +11,33 @@
 %%{init: {'flowchart': {'nodeSpacing': 50, 'rankSpacing': 50, 'subGraphTitleMargin': {'top': 10, 'bottom': 15}}}}%%
 
 flowchart TD
-    subgraph Definition ["1. Scope"]
-        direction LR
-        draft["Draft"]
-        issue(["Issue"])
-        plan["Plan"]
-    end
-
-    subgraph Execution ["2. Execution"]
-        direction LR
-        build["Build"]
-        pr(["PR"])
-        review["Review"]
-    end
 
     main(["main"])
+    maintainer{"You"}
+
+    subgraph workflow [" "]
+        subgraph Definition ["1. Scope"]
+            draft["Draft"]
+            issue(["Issue"])
+            plan["Plan"]
+        end
+
+        subgraph Execution ["2. Execution"]
+            build["Build"]
+            pr(["PR"])
+            review["Review"]
+        end
+    end
+    
 
     %% Happy path
-    draft e001@==>|issue| issue
-    issue e002@==>|plan| plan
-    plan e003@==>|build| build
-    build e004@==>|submit| pr
-    pr e005@==>|review| review
-    review e006@==>|merge| main
-    main e007@==>|draft| draft
+    main e007@==> draft
+    draft e001@==> issue
+    issue e002@==> plan
+    plan e003@==> build
+    build e004@==> pr
+    pr e005@==> review
+    review e006@==> main
 
     %% Restarts
     review e101@-.-> build
@@ -49,16 +52,23 @@ flowchart TD
     build e108@-.-> build
     review e109@-.-> review
 
+    %% Entry points from You (placed last to bias the fan to the right side)
+    maintainer==>|draft| draft
+    maintainer==>|plan| plan
+    maintainer==>|build| build
+    maintainer==>|review| review
+
     %% Styling
     classDef sessionNode fill:#1f6feb22,stroke:#1f6feb,stroke-width:2px
     classDef ghNode fill:#23863622,stroke:#238636,stroke-width:2px
     class draft,plan,build,review sessionNode
     class issue,pr,main ghNode
-    
+
+    style workflow fill:none,stroke:none
     style Definition fill:#8b949e11,stroke:#8b949e66,stroke-dasharray: 5 5
     style Execution fill:#8b949e11,stroke:#8b949e66,stroke-dasharray: 5 5
 
-    %% Mute restart lines so they stay in the background
+    %% Mute restart and self-loop lines (indices 7-15)
     linkStyle 7,8,9,10,11,12,13,14,15 stroke-opacity:0.35,stroke-width:1.5px
 
     %% Animations
