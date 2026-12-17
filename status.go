@@ -1050,11 +1050,14 @@ func (e entry) note() string {
 }
 
 // stateNote is the note without the queue's mark. An outside edit shows in
-// every state, because sessions check status for it.
+// every state and on parent headings, because sessions check status for it.
 func (e entry) stateNote() string {
 	note := e.baseNote()
-	if e.outsideEditor == "" || e.heading {
+	switch {
+	case e.outsideEditor == "":
 		return note
+	case note == "":
+		return "edited by @" + e.outsideEditor + " after labeling"
 	}
 	return note + ", edited by @" + e.outsideEditor + " after labeling"
 }

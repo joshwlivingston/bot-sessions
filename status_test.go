@@ -525,6 +525,8 @@ func TestStatusReadyLabel(t *testing.T) {
 			issue(5, editedBy("owner", "OWNER", after, labeledAt)),
 			issue(6, unlabeled, labeled("bug"), blockedBy(ref(2, "OPEN"))),
 			issue(7, editedBy("stranger", "NONE", after, labeledAt)),
+			issue(8, editedBy("stranger", "NONE", after, labeledAt), subIssues(ref(9, "OPEN"))),
+			issue(9, parentOf(8)),
 		}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(7, "OPEN")}}}})
 		return e
 	}
