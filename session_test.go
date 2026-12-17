@@ -923,6 +923,37 @@ func TestSessionHooksFallBackToPath(t *testing.T) {
 	}
 }
 
+func TestLiveProgramFallsBackToPath(t *testing.T) {
+	dir := t.TempDir()
+	self := filepath.Join(dir, "self")
+	writeFile(t, self, "")
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	onPath := filepath.Join(bin, "bot-sessions")
+	if runtime.GOOS == "windows" {
+		onPath += ".exe"
+	}
+	if err := os.WriteFile(onPath, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if got := liveProgram(self); got != self {
+		t.Errorf("liveProgram with self present = %q, want %q", got, self)
+	}
+	if err := os.Remove(self); err != nil {
+		t.Fatal(err)
+	}
+	if got := liveProgram(self); got != onPath {
+		t.Errorf("liveProgram without self = %q, want %q", got, onPath)
+	}
+	t.Setenv("PATH", dir)
+	if got := liveProgram(self); got != self {
+		t.Errorf("liveProgram without self or bot-sessions on PATH = %q, want %q", got, self)
+	}
+}
+
 func TestBuildSessionRunsReviewGate(t *testing.T) {
 	checkTurnHooks(t, parseSessionArgv(t, sessionArgv(t, "build")), sessionProgram+" review-gate")
 }
