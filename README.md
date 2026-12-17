@@ -32,9 +32,9 @@ flowchart TD
     draft e001@==> issue
     issue e002@==> plan
     plan e003@==> build
-    build e004@==> pr
     pr e005@==> review
     review e006@==> main
+    build e004@==> pr
 
     %% Restarts
     main e110@==> draft
