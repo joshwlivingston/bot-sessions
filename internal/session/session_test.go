@@ -154,6 +154,9 @@ func TestSteps(t *testing.T) {
 	if l := New("/r/app", 3, "plan").Label(); l != "#3" {
 		t.Errorf("plan Label() = %q", l)
 	}
+	if s := (Session{Worktree: "/r/app"}); s.HasIssue() || s.Known() || s.Label() != "app" {
+		t.Errorf("a session without a mode: HasIssue() = %v, Known() = %v, Label() = %q; want false, false, app", s.HasIssue(), s.Known(), s.Label())
+	}
 	for mode, want := range map[string]*Session{
 		"draft":  {Mode: "draft", Worktree: filepath.Join("/r", ".claude", "worktrees", "draft-3")},
 		"review": {Issue: 3, Mode: "review", Worktree: filepath.Join("/r", ".claude", "worktrees", "issue-3")},
