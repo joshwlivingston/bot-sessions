@@ -8,6 +8,8 @@
 </div>
 
 ```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 50, 'rankSpacing': 50, 'subGraphTitleMargin': {'top': 10, 'bottom': 15}}}}%%
+
 flowchart TD
 
     main(["main"])
@@ -26,15 +28,14 @@ flowchart TD
             review["Review"]
         end
     end
-    
 
-    %% Happy path
+    %% Happy path (must come before maintainer edges so DFS breaks review ==> main)
     draft e001@==> issue
     issue e002@==> plan
     plan e003@==> build
+    build e004@==> pr
     pr e005@==> review
     review e006@==> main
-    build e004@==> pr
 
     %% Restarts
     main e110@==> draft
@@ -44,18 +45,20 @@ flowchart TD
     build e103@-.-> plan
     build e105@-.-> draft
     plan e106@-.-> draft
-    
 
     %% Self-loops
     plan e107@-.-> plan
     build e108@-.-> build
     review e109@-.-> review
 
-    %% Entry points from You (placed last to bias the fan to the right side)
-    maintainer==>|draft| draft
-    maintainer==>|build| build
+    %% Entry points from You (ordered longest-span first to fan cleanly down the left)
     maintainer==>|review| review
+    maintainer==>|build| build
     maintainer==>|plan| plan
+    maintainer==>|draft| draft
+
+    %% Invisible anchor: forces You to rank 0 so initOrder places the fan left of main
+    maintainer ~~~ main
 
     %% Styling
     classDef sessionNode fill:#1f6feb22,stroke:#1f6feb,stroke-width:2px
@@ -67,7 +70,7 @@ flowchart TD
     style Definition fill:#8b949e11,stroke:#8b949e66,stroke-dasharray: 5 5
     style Execution fill:#8b949e11,stroke:#8b949e66,stroke-dasharray: 5 5
 
-    %% Mute restart and self-loop lines (indices 6-15)
+    %% Mute restart and self-loop lines (indices 6-15; invisible link is index 20)
     linkStyle 6,7,8,9,10,11,12,13,14,15 stroke-opacity:0.35,stroke-width:1.5px
 
     %% Animations
@@ -87,6 +90,7 @@ flowchart TD
     e108@{ animation: slow }
     e109@{ animation: slow }
     e110@{ animation: slow }
+
 ```
 
 ## Install
