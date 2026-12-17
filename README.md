@@ -28,7 +28,6 @@ flowchart TD
     review .-> build
     review & build .-> plan
     review & build & plan .-> draft
-    draft .-> review & build & plan
 ```
 
 ## Install
