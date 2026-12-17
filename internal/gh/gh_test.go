@@ -296,7 +296,7 @@ func TestParseMergeTargets(t *testing.T) {
 	t.Parallel()
 	// gh prints this, and exits with status 1, when one number names nothing.
 	out := `{"data":{"repository":{"nameWithOwner":"o/app",` +
-		`"n12":{"__typename":"Issue","state":"OPEN","closedByPullRequestsReferences":{"nodes":[` +
+		`"n12":{"__typename":"Issue","state":"OPEN","labels":{"nodes":[{"name":"bot-sessions"},{"name":"bug"}]},"closedByPullRequestsReferences":{"nodes":[` +
 		`{"number":20,"state":"OPEN","repository":{"nameWithOwner":"O/App"}},` +
 		`{"number":21,"state":"CLOSED","repository":{"nameWithOwner":"o/app"}},` +
 		`{"number":23,"state":"MERGED","repository":{"nameWithOwner":"o/app"}},` +
@@ -306,7 +306,7 @@ func TestParseMergeTargets(t *testing.T) {
 		`"errors":[{"type":"NOT_FOUND","path":["repository","n99999"],"message":"Could not resolve to an issue or pull request with the number of 99999."}]}`
 	got, err := parseMergeTargets([]byte(out), []int{12, 14, 22, 99999})
 	want := map[int]MergeTarget{
-		12: {State: "OPEN", OpenPRs: []int{20}},
+		12: {State: "OPEN", OpenPRs: []int{20}, Labels: []string{"bot-sessions", "bug"}},
 		14: {State: "CLOSED"},
 		22: {IsPR: true, State: "MERGED"},
 	}

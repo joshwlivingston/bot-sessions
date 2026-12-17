@@ -136,6 +136,8 @@ func testEnv(t *testing.T, dir string) *env {
 	// that needs a pull request sets its own lookup.
 	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return nil, nil }
 	e.rangePRs = func(*env, int, int) ([]int, error) { return nil, nil }
+	// Every issue has gh.ReadyLabel, unless a test sets its own lookup.
+	e.fetchUnlabeled = func(*env, string, string, []int) ([]int, string, error) { return nil, "o/r", nil }
 	// The developer's own rules would change what rules prints.
 	e.userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
 	e.machineRulesDir = func() string { return filepath.Join(os.TempDir(), "bot-sessions-tests-lack-a-machine-level") }

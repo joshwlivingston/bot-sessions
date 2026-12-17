@@ -170,6 +170,8 @@ type MergeTarget struct {
 	// OpenPRs lists, for an issue, the open pull requests in this repository
 	// that close it.
 	OpenPRs []int
+	// Labels are an issue's labels.
+	Labels []string
 }
 
 const refFields = `number state repository { nameWithOwner }`
@@ -440,7 +442,7 @@ func (g GH) MergeTargets(ctx context.Context, host, repo string, numbers []int) 
 	var fields strings.Builder
 	fields.WriteString(" nameWithOwner")
 	for _, n := range numbers {
-		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { state } ... on Issue { state closedByPullRequestsReferences(first: 50, includeClosedPrs: false) { nodes { number state repository { nameWithOwner } } } } }", n, n)
+		fmt.Fprintf(&fields, " n%d: issueOrPullRequest(number: %d) { __typename ... on PullRequest { state } ... on Issue { state labels(first: 20) { nodes { name } } closedByPullRequestsReferences(first: 50, includeClosedPrs: false) { nodes { number state repository { nameWithOwner } } } } }", n, n)
 	}
 	return partial(ctx, g, host, repo, repositoryQuery(fields.String()), func(out []byte) (map[int]MergeTarget, error) {
 		return parseMergeTargets(out, numbers)
@@ -457,6 +459,11 @@ func parseMergeTargets(out []byte, numbers []int) (map[int]MergeTarget, error) {
 		var item *struct {
 			Typename string `json:"__typename"`
 			State    string `json:"state"`
+			Labels   struct {
+				Nodes []struct {
+					Name string `json:"name"`
+				} `json:"nodes"`
+			} `json:"labels"`
 			ClosedBy struct {
 				Nodes []struct {
 					Number     int    `json:"number"`
@@ -480,6 +487,9 @@ func parseMergeTargets(out []byte, numbers []int) (map[int]MergeTarget, error) {
 			targets[n] = MergeTarget{IsPR: true, State: item.State}
 		case item.Typename == "Issue":
 			t := MergeTarget{State: item.State}
+			for _, l := range item.Labels.Nodes {
+				t.Labels = append(t.Labels, l.Name)
+			}
 			for _, pr := range item.ClosedBy.Nodes {
 				if pr.State == "OPEN" && strings.EqualFold(pr.Repository.NameWithOwner, repo) {
 					t.OpenPRs = append(t.OpenPRs, pr.Number)

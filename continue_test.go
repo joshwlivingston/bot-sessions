@@ -331,6 +331,24 @@ func TestContinueRunsEachIssuesNextStep(t *testing.T) {
 	}
 }
 
+func TestContinueSkipsUnlabeledIssues(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{12: openIssue, 14: openIssue}, []gh.Issue{issue(12), issue(14, unlabeled)})
+	ran := recordCommands(t, e)
+	code, stdout, stderr := runContinueCode(e, "12", "14")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := "bot-sessions plan 12\n#14 lacks the bot-sessions label\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if want := []string{"plan 12"}; !slices.Equal(*ran, want) {
+		t.Errorf("commands = %q, want %q", *ran, want)
+	}
+}
+
 func TestContinueRange(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))

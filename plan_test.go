@@ -174,6 +174,38 @@ func TestPlanWindowsTerminal(t *testing.T) {
 	}
 }
 
+func TestPlanStopsAtUnlabeledIssue(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		code    int
+		stderr  string
+		prompts string
+	}{
+		{"labeled", []string{"12"}, 0, "", "plan 12"},
+		{"unlabeled", []string{"12", "14"}, 1, "bot-sessions plan: #14 lacks the bot-sessions label; a person with write access adds it with: gh issue edit 14 --repo o/r --add-label bot-sessions\n", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := testEnv(t, newStartRepo(t))
+			argvs := fakeStart(t, e, "windows")
+			e.fetchUnlabeled = func(_ *env, _, _ string, issues []int) ([]int, string, error) {
+				if slices.Contains(issues, 14) {
+					return []int{14}, "o/r", nil
+				}
+				return nil, "o/r", nil
+			}
+			code, _, stderr := runPlanCode(e, tt.args...)
+			if code != tt.code || stderr != tt.stderr {
+				t.Errorf("exit code = %d, stderr = %q, want %d and %q", code, stderr, tt.code, tt.stderr)
+			}
+			if got := prompts(*argvs); got != tt.prompts {
+				t.Errorf("prompts = %q, want %q", got, tt.prompts)
+			}
+		})
+	}
+}
+
 func TestPlanByPullRequest(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
@@ -574,11 +606,11 @@ func TestPlanAll(t *testing.T) {
 	argvs := fakeStart(t, e, "windows")
 	setProjects(t, e, t.TempDir())
 	// #12 is unplanned, #14 has a session, #16 is planned, #18 is blocked,
-	// and #20 is a parent.
+	// #20 is a parent, and #22 lacks gh.ReadyLabel.
 	e.loadRepo = func(*env, context.Context, string, string) (gh.Repo, error) {
 		return gh.Repo{Name: "o/r", Issues: []gh.Issue{issue(12), issue(14), issue(16), issue(18, blockedBy(ref(12, "OPEN"))), issue(20, func(is *gh.Issue) {
 			is.SubIssues.Nodes = []gh.IssueRef{ref(18, "OPEN")}
-		})}}, nil
+		}), issue(22, unlabeled)}}, nil
 	}
 	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: filepath.Join(t.TempDir(), "issue-14")})
 	if err := os.Remove(filepath.Join(dir, "plans", "12.md")); err != nil {
