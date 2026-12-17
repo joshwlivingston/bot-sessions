@@ -757,7 +757,7 @@ func TestSessionCommandPrompt(t *testing.T) {
 	mustGit(t, fork, "remote", "add", "upstream", "https://github.com/them/r.git")
 	_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions -C "+filepath.ToSlash(fork)+" build 3", repo))
 	assertGolden(t, "approval-bot-sessions-build", askReason(t, stdout))
-	for _, sub := range []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "review"} {
+	for _, sub := range []string{"approve", "build", "end", "merge", "plan", "prune", "review"} {
 		for _, tc := range []struct{ tool, command string }{
 			{"Bash", "bot-sessions " + sub + " 3"},
 			{"PowerShell", "& 'C:/bin/bot-sessions.exe' " + sub + " 3"},
@@ -774,9 +774,14 @@ func TestSessionCommandPrompt(t *testing.T) {
 	for _, tc := range []struct{ name, tool, command, cwd, want string }{
 		{"several numbers", "PowerShell", "& 'C:/bin/bot-sessions.exe' merge 3 4", repo, "Arguments: #3, #4"},
 		{"all", "Bash", "bot-sessions approve --all", repo, "Arguments: --all"},
-		{"range", "Bash", "bot-sessions continue 380 395:397", repo, "Arguments: #380, issues #395 to #397"},
+		{"range", "Bash", "bot-sessions 380 395:397", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: #380, issues #395 to #397"},
 		{"reversed range", "Bash", "bot-sessions merge 400:395", repo, "Arguments: 400:395"},
-		{"mode", "Bash", "bot-sessions continue --mode build 3", repo, "Arguments: --mode, build, #3"},
+		{"mode", "Bash", "bot-sessions --mode build 3", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --mode, build, #3"},
+		{"draft label", "Bash", "bot-sessions draft-1", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: draft-1"},
+		{"next step with dash C", "Bash", "bot-sessions -C " + filepath.ToSlash(fork) + " 42", repo, "Action: bot-sessions N (the next workflow step)\nRepository: them/r (from the upstream remote)\nArguments: #42"},
+		{"next step for all", "Bash", "bot-sessions --all", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --all"},
+		{"next step in PowerShell", "PowerShell", "& 'C:/bin/bot-sessions.exe' 3", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: #3"},
+		{"unparsed next step", "Bash", "cat <<EOF\n$(bot-sessions 42)\nEOF", repo, "bot-sessions approval doesn't read the commands that the shell expands in this text"},
 		{"without arguments", "Bash", "bot-sessions prune", repo, "Action: bot-sessions prune\nRepository: o/r (from the origin remote)\nArguments: none"},
 		{"upstream remote", "Bash", "bot-sessions merge 3", fork, "Repository: them/r (from the upstream remote)"},
 		{"expanded number", "Bash", "bot-sessions merge $N", repo, "Warning: the shell expands some of the arguments"},
@@ -807,6 +812,11 @@ func TestSessionCommandPrompt(t *testing.T) {
 		}
 	})
 	for _, command := range []string{
+		"bot-sessions",
+		"bot-sessions -h",
+		"bot-sessions --help",
+		"bot-sessions --version",
+		"bot-sessions -v",
 		"bot-sessions merge -h",
 		"bot-sessions merge --help",
 		"bot-sessions build --help",
@@ -837,6 +847,8 @@ func TestHandOffPrompt(t *testing.T) {
 		want                bool
 	}{
 		{"plan in a session", "draft", "bot-sessions plan 50", true},
+		{"next step in a session", "plan", "bot-sessions 50", true},
+		{"next step outside a session", "", "bot-sessions 50", false},
 		{"restart in a session", "build", "bot-sessions restart --mode review 14", true},
 		{"restart that doesn't parse", "build", "bot-sessions restart 14 --mode", false},
 		{"approve in a session", "draft", "bot-sessions approve 50", false},

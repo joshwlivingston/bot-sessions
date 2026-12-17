@@ -201,6 +201,11 @@ func walkLine(command, psExe, cwd string, depth int) (parts []string, drafts []c
 				parts = append(parts, text)
 			}
 		}
+		if call, ok := botSessionsNextArgs(c, dir, !powershell); ok {
+			if text := nextPrompt(c, call); text != "" {
+				parts = append(parts, text)
+			}
+		}
 		for _, sub := range sessionCommands {
 			if call, ok := botSessionsSubArgs(c, dir, !powershell, sub); ok {
 				var text string
@@ -886,6 +891,9 @@ var (
 	botSkip  = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\breview-gate\b[^\n]*--skip`)
 	// A dash continues a word, so review-gate leaves review unmatched.
 	botSession = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\s(` + strings.Join(sessionCommands, "|") + `)([^\w-]|$)`)
+	// botNext matches bot-sessions N: an issue number, a range or a draft
+	// label, or a flag that acts, after any -C DIR pairs.
+	botNext = regexp.MustCompile(`\bbot-sessions(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+([0-9]+(:[0-9]+)?|draft-[1-9][0-9]*|--all|--mode|-[amy]+)([^\w:-]|$)`)
 )
 
 // createCall matches bot-sessions issue create. It needs the program word,
@@ -898,9 +906,9 @@ func mayCreate(text string) bool {
 }
 
 // mayAsk guesses whether text that the hook can't parse files an issue, skips a
-// failed review, or runs one of sessionCommands.
+// failed review, or runs one of sessionCommands or bot-sessions N.
 func mayAsk(text string) bool {
-	return botIssue.MatchString(text) || botSkip.MatchString(text) || botSession.MatchString(text)
+	return botIssue.MatchString(text) || botSkip.MatchString(text) || botSession.MatchString(text) || botNext.MatchString(text)
 }
 
 var gitBashDrive = regexp.MustCompile(`^/([a-zA-Z])(/.*)?$`)
@@ -1176,12 +1184,65 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 // sessionCommands are the bot-sessions commands that push a branch, open,
 // edit or merge a pull request, approve a plan, or open or close a session.
 // A session that runs one acts for the maintainer, so the hook asks first.
-var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "submit"}
+var sessionCommands = []string{"approve", "build", "end", "merge", "plan", "prune", "restart", "review", "submit"}
 
-// addHandOff says when a session that runs bot-sessions sub hands its tab
-// to the command. Outside a session, the command runs at once.
-func addHandOff(p *promptLines, sub string) {
-	if os.Getenv(session.ModeEnv) != "" && slices.Contains(session.HandOffCommands, sub) {
+// botSessionsNextArgs finds bot-sessions N in c, run from dir: a call whose
+// first word after any -C DIR pairs is a flag, an issue number, a range or a
+// draft label. botSessionsIssueArgs already asks when the shell expands that
+// word.
+func botSessionsNextArgs(c shellCommand, dir string, posix bool) (botSessionsCall, bool) {
+	for i, w := range c.words {
+		if !isProgram(w, "bot-sessions") {
+			continue
+		}
+		call := botSessionsCall{botSessionsDir: botSessionsDir{dir: dir}}
+		j := call.skipDirs(c, i+1, posix)
+		if j < len(c.words) && !c.changes(j) && (strings.HasPrefix(c.words[j], "-") || issuerange.IsArg(c.words[j])) {
+			call.first = j
+			return call, true
+		}
+	}
+	return botSessionsCall{}, false
+}
+
+// nextPrompt describes bot-sessions N, which runs each issue's next
+// workflow step: the repository and each argument, with issue numbers as
+// #N. It returns "" for --help and --version, which print text and act on
+// nothing.
+func nextPrompt(c shellCommand, call botSessionsCall) string {
+	args, expanded := c.words[call.first:], c.changesFrom(call.start)
+	// Cobra parses the root command's flags with pflag too.
+	flags := pflag.NewFlagSet("bot-sessions", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	help := flags.BoolP("help", "h", false, "")
+	version := flags.BoolP("version", "v", false, "")
+	flags.StringP("mode", "m", "", "")
+	flags.BoolP("all", "a", false, "")
+	flags.BoolP("yes", "y", false, "")
+	flags.BoolP("dry-run", "n", false, "")
+	flags.Bool("issues-only", false, "")
+	flags.Bool("prs-only", false, "")
+	flags.String("claude-args", "", "")
+	if flags.Parse(args) == nil && (*help || *version) && !expanded {
+		return ""
+	}
+	p := &promptLines{}
+	p.add("Action", "bot-sessions N (the next workflow step)")
+	p.add("Warning", argWarnings(c, call.start, "act on something other than this prompt shows")...)
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
+	}
+	p.add("Repository", upstreamRepo(call.dir))
+	addArguments(p, args)
+	addHandOff(p, true)
+	return p.String()
+}
+
+// addHandOff says when a session that runs a command that hands off, such
+// as bot-sessions plan, hands its tab to the command. Outside a session, the
+// command runs at once.
+func addHandOff(p *promptLines, handsOff bool) {
+	if os.Getenv(session.ModeEnv) != "" && handsOff {
 		p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
 	}
 }
@@ -1209,7 +1270,7 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 	}
 	p.add("Repository", upstreamRepo(dir))
 	addArguments(p, args)
-	addHandOff(p, sub)
+	addHandOff(p, slices.Contains(session.HandOffCommands, sub))
 	return p.String()
 }
 
@@ -1428,7 +1489,7 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v)", err))
 		return p.String()
 	}
-	addHandOff(p, "restart")
+	addHandOff(p, true)
 	var numbers []string
 	for _, a := range flags.Args() {
 		numbers = append(numbers, issueRef(a))
