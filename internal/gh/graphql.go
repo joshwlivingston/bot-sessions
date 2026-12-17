@@ -37,42 +37,12 @@ type Issue struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
-	Author            *Actor `json:"author"`
-	AuthorAssociation string `json:"authorAssociation"`
-	// Editor is the person who last edited the body.
-	Editor *Actor `json:"editor"`
-	// LabelEvents are the issue's latest labeled events.
-	LabelEvents struct {
-		Nodes []struct {
-			CreatedAt time.Time `json:"createdAt"`
-			Label     struct {
-				Name string `json:"name"`
-			} `json:"label"`
-		} `json:"nodes"`
-	} `json:"labelEvents"`
 	ChangeTimes
-}
-
-// Actor is a GitHub account.
-type Actor struct {
-	Login string `json:"login"`
 }
 
 // ReadyLabel marks an issue that a person with write access approved for
 // bot-sessions.
 const ReadyLabel = "bot-sessions"
-
-// WriteAccess reports whether bot-sessions treats an author with GitHub's
-// authorAssociation association as having write access. MEMBER and
-// COLLABORATOR can include people with less access, but one field covers
-// every issue without a permission lookup for each login.
-func WriteAccess(association string) bool {
-	switch association {
-	case "OWNER", "MEMBER", "COLLABORATOR":
-		return true
-	}
-	return false
-}
 
 // HasLabel reports whether the issue has the label name.
 func (is Issue) HasLabel(name string) bool {
@@ -82,27 +52,6 @@ func (is Issue) HasLabel(name string) bool {
 		}
 	}
 	return false
-}
-
-// OutsideEditor returns the login of an author without write access who
-// edited the issue's body after ReadyLabel was last added, or "". Only the
-// author or a person with write access can edit the body, so an edit by
-// the author is the only outside edit. When the labeled event is missing
-// from the latest events, every outside edit counts.
-func (is Issue) OutsideEditor() string {
-	if is.Editor == nil || is.Author == nil || is.LastEditedAt == nil || is.Editor.Login != is.Author.Login || WriteAccess(is.AuthorAssociation) {
-		return ""
-	}
-	var labeled time.Time
-	for _, ev := range is.LabelEvents.Nodes {
-		if strings.EqualFold(ev.Label.Name, ReadyLabel) && ev.CreatedAt.After(labeled) {
-			labeled = ev.CreatedAt
-		}
-	}
-	if !is.LastEditedAt.After(labeled) {
-		return ""
-	}
-	return is.Editor.Login
 }
 
 // ChangeTimes are the GitHub fields that together tell when an issue last
@@ -184,17 +133,13 @@ const changeItemTypes = `ADDED_TO_PROJECT_EVENT ADDED_TO_PROJECT_V2_EVENT ASSIGN
 // comments, which comments(last: 100) reads.
 const changeFields = `lastEditedAt comments(last: 100) { nodes { createdAt lastEditedAt } } timelineItems(last: 1, itemTypes: [` + changeItemTypes + `]) { updatedAt }`
 
-// authorFields read an issue's author, its last editor and the times that
-// labels were added.
-const authorFields = `author { login } authorAssociation editor { login } labelEvents: timelineItems(last: 20, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } }`
-
 const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     issues(states: OPEN, first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title ` + changeFields + ` ` + authorFields + `
+        number title ` + changeFields + `
         parent { ` + refFields + ` }
         blockedBy(first: 50) { nodes { ` + refFields + ` } }
         subIssues(first: 100) { nodes { ` + refFields + ` } }

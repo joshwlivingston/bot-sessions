@@ -213,48 +213,30 @@ func TestParseChanged(t *testing.T) {
 	}
 }
 
-func TestOpenWorkReadsAuthors(t *testing.T) {
+func TestOpenWorkReadsLabelsAndComments(t *testing.T) {
 	t.Parallel()
-	issue := func(n int, association, editor, edited, labeled string) string {
-		return fmt.Sprintf(`{"number":%d,"title":"Issue %d","lastEditedAt":%s,"comments":{"nodes":[`+
-			`{"authorAssociation":"NONE","createdAt":"2026-01-09T00:00:00Z","lastEditedAt":null}]},"timelineItems":{"updatedAt":"2026-01-01T00:00:00Z"},`+
-			`"author":{"login":"alice"},"authorAssociation":"%s","editor":%s,`+
-			`"labels":{"nodes":[{"name":"bot-sessions"}]},`+
-			`"labelEvents":{"nodes":[{"createdAt":"%s","label":{"name":"bot-sessions"}},{"createdAt":"2026-01-08T00:00:00Z","label":{"name":"bug"}}]}}`,
-			n, n, edited, association, editor, labeled)
-	}
 	out := `{"data":{"repository":{"nameWithOwner":"o/r","issues":{"pageInfo":{"hasNextPage":false},"nodes":[` +
-		issue(1, "NONE", `{"login":"alice"}`, `"2026-01-03T00:00:00Z"`, "2026-01-02T00:00:00Z") + `,` +
-		issue(2, "NONE", `{"login":"alice"}`, `"2026-01-03T00:00:00Z"`, "2026-01-04T00:00:00Z") + `,` +
-		issue(3, "OWNER", `{"login":"alice"}`, `"2026-01-03T00:00:00Z"`, "2026-01-02T00:00:00Z") + `,` +
-		issue(4, "CONTRIBUTOR", `{"login":"bob"}`, `"2026-01-03T00:00:00Z"`, "2026-01-02T00:00:00Z") + `,` +
-		issue(5, "NONE", `null`, `null`, "2026-01-02T00:00:00Z") +
+		`{"number":1,"title":"Issue 1","lastEditedAt":null,"comments":{"nodes":[` +
+		`{"createdAt":"2026-01-09T00:00:00Z","lastEditedAt":null}]},"timelineItems":{"updatedAt":"2026-01-01T00:00:00Z"},` +
+		`"labels":{"nodes":[{"name":"bot-sessions"}]}},` +
+		`{"number":2,"title":"Issue 2","lastEditedAt":null,"comments":{"nodes":[]},"timelineItems":{"updatedAt":"2026-01-01T00:00:00Z"},` +
+		`"labels":{"nodes":[{"name":"bug"}]}}` +
 		`]},"pullRequests":{"nodes":[]}}}}`
 	r, err := stubGh("GH_TEST_STDOUT="+out).OpenWork(context.Background(), "", "o/r")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var editors []string
-	for _, is := range r.Issues {
-		editors = append(editors, is.OutsideEditor())
-		if !is.HasLabel(ReadyLabel) {
-			t.Errorf("#%d lacks %s", is.Number, ReadyLabel)
-		}
+	if len(r.Issues) != 2 {
+		t.Fatalf("OpenWork read %d issues, want 2", len(r.Issues))
 	}
-	if want := []string{"alice", "", "", "", ""}; !slices.Equal(editors, want) {
-		t.Errorf("OutsideEditor = %q, want %q", editors, want)
+	if !r.Issues[0].HasLabel(ReadyLabel) || r.Issues[1].HasLabel(ReadyLabel) {
+		t.Errorf("HasLabel(%s) = %v, %v, want true, false", ReadyLabel, r.Issues[0].HasLabel(ReadyLabel), r.Issues[1].HasLabel(ReadyLabel))
 	}
-	if got, want := r.Issues[4].Changed(), time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
-		t.Errorf("Changed = %v, want %v, with the comment from NONE", got, want)
+	if got, want := r.Issues[0].Changed(), time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("Changed = %v, want %v, with the comment", got, want)
 	}
-}
-
-func TestWriteAccess(t *testing.T) {
-	t.Parallel()
-	for association, want := range map[string]bool{"OWNER": true, "MEMBER": true, "COLLABORATOR": true, "CONTRIBUTOR": false, "FIRST_TIMER": false, "NONE": false, "": false} {
-		if got := WriteAccess(association); got != want {
-			t.Errorf("WriteAccess(%q) = %v, want %v", association, got, want)
-		}
+	if got, want := r.Issues[1].Changed(), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("Changed = %v, want %v, from the timeline", got, want)
 	}
 }
 
