@@ -18,16 +18,16 @@ flowchart TD
     review
     end
 
-    issue(["Issue N"]) ==> plan
-    plan["Plan"] ==> build
-    build["Build"] ==> review
-    review["Review"] ==> main
-    main([main]) ==> draft
-    draft["Draft"] ==> issue
+    issue(["Issue #N"]) == "plan N" ==> plan
+    plan["Plan"] == "build N"  ==> build
+    build["Build"] == "review N"  ==> review
+    review["Review"] == "plan N"  ==> main
+    main([main]) == "draft"  ==> draft
+    draft["Draft"] == "issue create"  ==> issue
    
-    review .-> build
-    review & build .-> plan
-    review & build & plan .-> draft
+    review -. "restart -m build" .-> build
+    review & build -. "restart -m plan" .-> plan
+    review & build & plan -. "draft" .-> draft
 ```
 
 ## Install
