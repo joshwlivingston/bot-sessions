@@ -110,19 +110,36 @@ func contentText(raw json.RawMessage) string {
 	return strings.Join(texts, "\n")
 }
 
-// TurnTexts reads a transcript and returns the text of each of Claude Code's
-// messages after the last prompt. Chat renders each message on its own, so a
-// code block can't span two of them. Thinking parts and tool inputs are left
-// out.
-func TurnTexts(path string) ([]string, error) {
+// Turn is what a transcript records after the last prompt.
+type Turn struct {
+	// Texts holds the text of each of Claude Code's messages. Chat renders
+	// each message on its own, so a code block can't span two of them.
+	// Thinking parts and tool inputs are left out.
+	Texts []string
+	// Results holds the command of each tool use whose input has one, such
+	// as Bash or PowerShell, and its result, in order. A tool use that lacks
+	// a result yet stays out.
+	Results []ToolResult
+}
+
+// ToolResult is the command in a tool use's input, and the text of its
+// result.
+type ToolResult struct {
+	Command, Text string
+}
+
+// ReadTurn reads a transcript and returns what it records after the last
+// prompt. A subagent's messages stay out.
+func ReadTurn(path string) (Turn, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return Turn{}, err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 64<<20)
-	var texts []string
+	var turn Turn
+	commands := map[string]string{}
 	for sc.Scan() {
 		var line struct {
 			Type   string `json:"type"`
@@ -136,16 +153,36 @@ func TurnTexts(path string) ([]string, error) {
 		if json.Unmarshal(sc.Bytes(), &line) != nil || line.IsSidechain {
 			continue
 		}
+		var parts []struct {
+			Type      string                   `json:"type"`
+			ID        string                   `json:"id"`
+			ToolUseID string                   `json:"tool_use_id"`
+			Input     struct{ Command string } `json:"input"`
+			Content   json.RawMessage          `json:"content"`
+		}
+		json.Unmarshal(line.Message.Content, &parts)
 		switch {
 		case line.Type == "user" && !line.IsMeta && isPrompt(line.Message.Content):
-			texts = nil
+			turn = Turn{}
+			commands = map[string]string{}
+		case line.Type == "user":
+			for _, p := range parts {
+				if c, ok := commands[p.ToolUseID]; ok && p.Type == "tool_result" {
+					turn.Results = append(turn.Results, ToolResult{Command: c, Text: contentText(p.Content)})
+				}
+			}
 		case line.Type == "assistant":
 			if t := contentText(line.Message.Content); t != "" {
-				texts = append(texts, t)
+				turn.Texts = append(turn.Texts, t)
+			}
+			for _, p := range parts {
+				if p.Type == "tool_use" && p.ID != "" && p.Input.Command != "" {
+					commands[p.ID] = p.Input.Command
+				}
 			}
 		}
 	}
-	return texts, sc.Err()
+	return turn, sc.Err()
 }
 
 // isPrompt reports whether a user message holds more than tool results.

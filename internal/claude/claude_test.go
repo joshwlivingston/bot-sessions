@@ -186,29 +186,42 @@ func TestFirstPrompts(t *testing.T) {
 	}
 }
 
-func TestTurnTexts(t *testing.T) {
+func TestReadTurn(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	transcript := `{"type":"user","message":{"content":"plan 9"}}
 {"type":"assistant","message":{"content":[{"type":"text","text":"old draft"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t0","name":"Bash","input":{"command":"old command"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t0","content":"old result"}]}}
 {"type":"user","message":{"content":[{"type":"text","text":"build 9"}]}}
 {"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Title: x"}]}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"gh issue create"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"gh issue create"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"PreToolUse:Bash hook error: denied"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"PowerShell","input":{"command":"ls"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"a.txt"}]}]}}
 {"type":"user","isMeta":true,"message":{"content":"<system-reminder>"}}
 {"type":"user","isSidechain":true,"message":{"content":"subagent task"}}
 {"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"subagent text"}]}}
 not json
 {"type":"assistant","message":{"content":[{"type":"text","text":"Body: y"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t3","name":"Bash","input":{"command":"pending"}}]}}
 `
 	if err := os.WriteFile(path, []byte(transcript), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := TurnTexts(path); !slices.Equal(got, []string{"Title: x", "Body: y"}) || err != nil {
-		t.Errorf("TurnTexts = %q, %v, want the last turn's messages", got, err)
+	got, err := ReadTurn(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := TurnTexts(filepath.Join(t.TempDir(), "missing.jsonl")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("TurnTexts with a missing file returned error %v, want fs.ErrNotExist", err)
+	if want := []string{"Title: x", "Body: y"}; !slices.Equal(got.Texts, want) {
+		t.Errorf("ReadTurn Texts = %q, want %q", got.Texts, want)
+	}
+	want := []ToolResult{{Command: "gh issue create", Text: "PreToolUse:Bash hook error: denied"}, {Command: "ls", Text: "a.txt"}}
+	if !slices.Equal(got.Results, want) {
+		t.Errorf("ReadTurn Results = %q, want %q", got.Results, want)
+	}
+	if _, err := ReadTurn(filepath.Join(t.TempDir(), "missing.jsonl")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ReadTurn with a missing file returned error %v, want fs.ErrNotExist", err)
 	}
 }
 
