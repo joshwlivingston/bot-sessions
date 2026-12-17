@@ -24,5 +24,5 @@ func tryLock(path string) (unlock func(), busy bool, err error) {
 	if err != nil {
 		return nil, false, &os.PathError{Op: "lock", Path: path, Err: err}
 	}
-	return func() { syscall.CloseHandle(h) }, false, nil
+	return func() { _ = syscall.CloseHandle(h) }, false, nil
 }

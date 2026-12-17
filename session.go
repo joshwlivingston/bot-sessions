@@ -79,7 +79,7 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 	// afterward, so a caller in the same process, such as a test, keeps its
 	// folder.
 	if prev, err := os.Getwd(); err == nil {
-		defer os.Chdir(prev)
+		defer func() { _ = os.Chdir(prev) }()
 	}
 	if err := e.wrapSession(opts, args, stdout, stderr); err != nil {
 		if _, serr := os.Stat(e.path(opts.promptFile)); opts.promptFile != "" && serr == nil {
@@ -103,9 +103,9 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		// A session without a mode leaves another session's record alone,
 		// and removes its own record, which no command but prune would.
 		case opts.Mode == "":
-			e.dropOwnRecord(worktree, os.Getpid())
+			_ = e.dropOwnRecord(worktree, os.Getpid())
 		default:
-			e.failRecord(worktree, os.Getpid(), err.Error())
+			_ = e.failRecord(worktree, os.Getpid(), err.Error())
 		}
 	}()
 	if opts.promptFile != "" {
@@ -183,7 +183,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		e.watchHandOff(rec, exited, stderr)
 		close(watched)
 	}()
-	cmd.Wait()
+	_ = cmd.Wait()
 	close(exited)
 	// A late Ctrl+C from endClaude would reach the next command.
 	<-watched
@@ -553,7 +553,7 @@ func (e *env) register(rec session.Session) error {
 // pause keeps the tab open until Enter, so an error stays readable.
 func (e *env) pause(stdout io.Writer) {
 	fmt.Fprint(stdout, "Press Enter to close this tab.")
-	bufio.NewReader(e.stdin).ReadString('\n')
+	_, _ = bufio.NewReader(e.stdin).ReadString('\n')
 }
 
 // handOff records this run's command on the session that it runs in, for

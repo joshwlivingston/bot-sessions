@@ -129,7 +129,7 @@ func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
 	if err := wrapper.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { wrapper.Process.Kill() })
+	t.Cleanup(func() { _ = wrapper.Process.Kill() })
 	exited := make(chan error, 1)
 	go func() { exited <- wrapper.Wait() }()
 	deadline := time.Now().Add(10 * time.Second)
@@ -447,8 +447,8 @@ func runIn(t *testing.T, dir string) (int, func()) {
 		t.Fatal(err)
 	}
 	release := func() {
-		holder.Process.Kill()
-		holder.Wait()
+		_ = holder.Process.Kill()
+		_ = holder.Wait()
 	}
 	t.Cleanup(release)
 	return holder.Process.Pid, release
@@ -476,7 +476,7 @@ func holdFolder(t *testing.T, wt string) (int, func()) {
 	if err := os.Chmod(parent, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	release := func() { os.Chmod(parent, 0o755) }
+	release := func() { _ = os.Chmod(parent, 0o755) }
 	t.Cleanup(release)
 	return 0, release
 }

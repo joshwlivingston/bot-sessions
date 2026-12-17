@@ -21,7 +21,7 @@ func TestKillTree(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		if Alive(child, time.Time{}) {
-			killTree(child, time.Time{}, interruptHelper, DefaultKillWait)
+			_ = killTree(child, time.Time{}, interruptHelper, DefaultKillWait)
 		}
 	})
 	for _, pid := range []int{control, parent, child} {

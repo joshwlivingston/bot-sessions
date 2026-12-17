@@ -1,0 +1,12 @@
+version: "2"
+
+linters:
+  exclusions:
+    # Close, Remove and print calls drop their errors on purpose.
+    presets:
+      - std-error-handling
+
+issues:
+  # Each CI run lists every issue instead of the first few of each kind.
+  max-issues-per-linter: 0
+  max-same-issues: 0

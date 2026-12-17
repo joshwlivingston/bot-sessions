@@ -46,7 +46,7 @@ func TestProcessesIn(t *testing.T) {
 	if err := inside.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { inside.Process.Kill(); inside.Wait() })
+	t.Cleanup(func() { _ = inside.Process.Kill(); _ = inside.Wait() })
 	outside, _ := startHelper(t, "sleep")
 
 	found := waitForProcessIn(t, e, dir, inside.Process.Pid)
@@ -71,7 +71,7 @@ func TestProcessesIn(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	found = waitForProcessIn(t, e, dir, cmd.Process.Pid)
 	if !slices.ContainsFunc(found, func(p process) bool { return p.pid == cmd.Process.Pid && p.name == "PING.EXE" }) {
 		t.Errorf("processesIn = %v, want it to hold the 32-bit PING.EXE, process %d", found, cmd.Process.Pid)
@@ -167,7 +167,7 @@ func TestOtherProcessesAsksTheRunner(t *testing.T) {
 	if err := wrapper.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { wrapper.Process.Kill(); wrapper.Wait() })
+	t.Cleanup(func() { _ = wrapper.Process.Kill(); _ = wrapper.Wait() })
 	pid := wrapper.Process.Pid
 	waitForProcessIn(t, e, dir, pid)
 	rec := session.Session{Worktree: dir, WrapperPID: pid, ClaudePID: pid}
@@ -201,7 +201,7 @@ func TestReadCommandLine(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	waitForProcessIn(t, e, dir, cmd.Process.Pid)
 	if got, ok := processArgs(cmd.Process.Pid); !ok || !slices.Equal(got, cmd.Args) {
 		t.Errorf("processArgs = %q, %v, want %q, true", got, ok, cmd.Args)
@@ -223,7 +223,7 @@ func startWrapper(t *testing.T, e *env, dir string, issue int, mode string) (wra
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	line, err := bufio.NewReader(out).ReadString('\n')
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +234,7 @@ func startWrapper(t *testing.T, e *env, dir string, issue int, mode string) (wra
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { runner.Force(child, started) })
+	t.Cleanup(func() { _ = runner.Force(child, started) })
 	waitForProcessIn(t, e, dir, child)
 	return cmd.Process.Pid, child, started
 }
@@ -249,7 +249,7 @@ func TestProcessesInNamesSession(t *testing.T) {
 	if err := plain.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { plain.Process.Kill(); plain.Wait() })
+	t.Cleanup(func() { _ = plain.Process.Kill(); _ = plain.Wait() })
 
 	found := waitForProcessIn(t, e, dir, plain.Process.Pid)
 	want := map[int]*session.Session{child: {Issue: 422, Mode: "plan", WrapperPID: wrapper}, plain.Process.Pid: nil}
@@ -297,7 +297,7 @@ func TestSessionWorktree(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 		waitForProcessIn(t, e, dir, cmd.Process.Pid)
 		return cmd.Process.Pid
 	}
@@ -374,7 +374,7 @@ func TestEndStopsTheSessionsOwnCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	orphan := sleeper{pid, started}
-	t.Cleanup(func() { runner.Force(orphan.pid, orphan.started) })
+	t.Cleanup(func() { _ = runner.Force(orphan.pid, orphan.started) })
 	waitForProcessIn(t, e, wt, orphan.pid)
 
 	code, stdout, stderr := runEndCode(t, e, "14")
@@ -408,8 +408,8 @@ func startShell(t *testing.T, dir string, args ...string) int {
 	started, _ := runner.Created(pid)
 	t.Cleanup(func() {
 		in.Close()
-		runner.Force(pid, started)
-		shell.Wait()
+		_ = runner.Force(pid, started)
+		_ = shell.Wait()
 	})
 	return pid
 }
@@ -689,7 +689,7 @@ func TestSessionFreshNamesBlockingSession(t *testing.T) {
 		if code != 0 || stderr != want {
 			t.Errorf("#%d: exit code = %d, stderr = %q, want 0 and %q", tt.issue, code, stderr, want)
 		}
-		runner.Force(child, started)
+		_ = runner.Force(child, started)
 	}
 }
 

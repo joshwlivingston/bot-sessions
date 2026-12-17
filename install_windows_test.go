@@ -29,7 +29,7 @@ func TestInstallReportsLockedBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer syscall.CloseHandle(h)
+	defer func() { _ = syscall.CloseHandle(h) }()
 	_, stderr, err := runInstall(t, releaseServer(t, true), dir)
 	if err == nil {
 		t.Fatal("install succeeded, want an error")
@@ -62,7 +62,7 @@ func TestInstallReplacesRunningBinary(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer cmd.Process.Kill()
+	defer func() { _ = cmd.Process.Kill() }()
 	srv := releaseServer(t, true)
 	if _, stderr, err := runInstall(t, srv, dir); err != nil {
 		t.Fatalf("install: %v\n%s", err, stderr)
@@ -79,7 +79,7 @@ func TestInstallReplacesRunningBinary(t *testing.T) {
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	cmd.Wait()
+	_ = cmd.Wait()
 	if _, stderr, err := runInstall(t, srv, dir); err != nil {
 		t.Fatalf("second install: %v\n%s", err, stderr)
 	}
