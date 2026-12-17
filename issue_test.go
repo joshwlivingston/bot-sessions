@@ -163,7 +163,7 @@ func TestIssueWithoutSubcommandFilesNothing(t *testing.T) {
 	calls := fakeGh(t, e, nil, nil)
 	var stdout, stderr bytes.Buffer
 	code := e.run([]string{"issue", "--title", "T", "--body-file", "b.md"}, &stdout, &stderr)
-	want := "bot-sessions issue: name a subcommand before its flags, as in bot-sessions issue create --title ...\n"
+	want := "bot-sessions issue: name a subcommand before its flags, as in bot-sessions issue create --title <title>\n"
 	if code != 2 || !strings.HasPrefix(stderr.String(), want) {
 		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr.String(), want)
 	}

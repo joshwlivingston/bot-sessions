@@ -27,7 +27,7 @@ func Parse(s string) (Version, bool) {
 	}
 	var v Version
 	for i := range v.Core {
-		fmt.Sscan(m[i+1], &v.Core[i])
+		_, _ = fmt.Sscan(m[i+1], &v.Core[i])
 	}
 	v.Pre = m[4]
 	return v, true

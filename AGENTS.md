@@ -11,7 +11,7 @@ Weight is what a change adds for someone to maintain: code, files, formats and c
 
 - Check claims before acting on them or repeating them. That includes your assumptions, what you tell the maintainer, and findings from roborev, the tool that reviews each commit.
 - Report what the evidence shows and nothing more.
-- Tests pass in the scheduled run on `main`. A change stays untested until that run passes on a commit that holds it.
+- Tests pass in the CI run on `main`. A change stays untested until that run passes on a commit that holds it.
 - If you can't verify something, say so.
 
 ## Comments
@@ -21,7 +21,7 @@ Weight is what a change adds for someone to maintain: code, files, formats and c
 ## Spending
 
 - Any paid model call needs the maintainer's go-ahead each time.
-- A failed scheduled run on `main` starts one draft session without the go-ahead.
+- A failed CI run on `main` starts one draft session without the go-ahead.
 
 ## Proofreading
 

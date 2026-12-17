@@ -33,7 +33,7 @@ func Alive(pid int, started time.Time) bool {
 	if err != nil {
 		return false
 	}
-	defer syscall.CloseHandle(h)
+	defer func() { _ = syscall.CloseHandle(h) }()
 	// A process handle is signaled once the process ends. The exit code
 	// can't tell, because a process may exit with STILL_ACTIVE's value.
 	if ev, err := syscall.WaitForSingleObject(h, 0); err != nil || ev != waitTimeout {
@@ -105,7 +105,7 @@ func Descendants(pid int) map[int]time.Time {
 	if err != nil {
 		return nil
 	}
-	defer syscall.CloseHandle(snap)
+	defer func() { _ = syscall.CloseHandle(snap) }()
 	children := map[int][]int{}
 	e := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
 	for err := syscall.Process32First(snap, &e); err == nil; err = syscall.Process32Next(snap, &e) {
@@ -148,7 +148,7 @@ func processCreated(pid int) (time.Time, bool) {
 	if err != nil {
 		return time.Time{}, false
 	}
-	defer syscall.CloseHandle(h)
+	defer func() { _ = syscall.CloseHandle(h) }()
 	var created, exited, kernel, user syscall.Filetime
 	if err := syscall.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
 		return time.Time{}, false
