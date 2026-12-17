@@ -206,6 +206,24 @@ func TestPlanStopsAtUnlabeledIssue(t *testing.T) {
 	}
 }
 
+func TestDefaultFetchUnlabeled(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	stubGhRepo(t, e)
+	e.gh.GraphQL = func(context.Context, string, string, string, map[string]string) ([]byte, error) {
+		return []byte(`{"data":{"repository":{"nameWithOwner":"o/r",` +
+			`"n1":{"__typename":"Issue","state":"OPEN","labels":{"nodes":[{"name":"bot-sessions"}]}},` +
+			`"n2":{"__typename":"Issue","state":"OPEN","labels":{"nodes":[{"name":"Bot-Sessions"}]}},` +
+			`"n3":{"__typename":"Issue","state":"OPEN","labels":{"nodes":[{"name":"bug"}]}},` +
+			`"n4":{"__typename":"Issue","state":"CLOSED","labels":{"nodes":[]}},` +
+			`"n5":{"__typename":"PullRequest","state":"OPEN"}}}}`), nil
+	}
+	unlabeled, repo, err := defaultFetchUnlabeled(e, "", "", []int{1, 2, 3, 4, 5})
+	if err != nil || !slices.Equal(unlabeled, []int{3}) || repo != "o/r" {
+		t.Errorf("defaultFetchUnlabeled = %v, %q, %v, want [3], o/r and no error", unlabeled, repo, err)
+	}
+}
+
 func TestPlanByPullRequest(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
