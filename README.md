@@ -45,12 +45,18 @@ flowchart TD
 
     %% Restarts
     review e8@-.->|restart -m build| build
-    review & build e9@-.->|restart -m plan| plan
-    review & build & plan e10@-.->|draft| draft
+    review e9@-.->|restart -m plan| plan
+    build e10@-.->|restart -m plan| plan
+    review e11@-.->|draft| draft
+    build e12@-.->|draft| draft
+    plan e13@-.->|draft| draft
 
     e8@{ animation: slow }
     e9@{ animation: slow }
     e10@{ animation: slow }
+    e11@{ animation: slow }
+    e12@{ animation: slow }
+    e13@{ animation: slow }
 
     %% Github light/dark mode-friendly styling
     classDef sessionNode fill:#1f6feb22,stroke:#1f6feb,stroke-width:2px
