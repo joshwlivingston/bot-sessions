@@ -638,7 +638,7 @@ func findCommand(path string) *cobra.Command {
 }
 
 // commandLine is the command line of the command at path, such as
-// "bot-sessions issue create", or "bot-sessions" for "".
+// "bot-sessions rules export", or "bot-sessions" for "".
 func commandLine(path string) string {
 	if path == "" {
 		return "bot-sessions"
