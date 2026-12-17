@@ -15,6 +15,8 @@ import (
 func TestSetupRunsSessionInCallersFolder(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, runtime.GOOS)
+	// The session's bot-sessions doctor check reports gh.
+	e.lookPath = missingTool("gh")
 	sub := filepath.Join(e.dir, "docs")
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
@@ -45,6 +47,16 @@ func TestSetupRunsSessionInCallersFolder(t *testing.T) {
 	}
 	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
 		t.Errorf("records after = %+v, %v, want none", records, err)
+	}
+}
+
+func TestSetupStopsWithoutClaude(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, runtime.GOOS)
+	e.lookPath = missingTool("claude")
+	var stdout, stderr strings.Builder
+	if code := e.run([]string{"setup"}, &stdout, &stderr); code != 1 || !strings.HasPrefix(stderr.String(), "bot-sessions setup: ") || !strings.Contains(stderr.String(), "claude") {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and the missing claude", code, stderr.String())
 	}
 }
 
