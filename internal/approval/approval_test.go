@@ -862,6 +862,7 @@ func TestSetupDraftPrompt(t *testing.T) {
 		{"message", `bot-sessions draft "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nMessage:\nAdd the bug label."},
 		{"file", "bot-sessions draft --file " + filepath.ToSlash(file), "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nFile: " + filepath.ToSlash(file) + "\nMessage:\nAdd the bug label."},
 		{"issue draft", `bot-sessions issue draft "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nMessage:\nAdd the bug label."},
+		{"codex args", `bot-sessions draft --agent codex --codex-args "--model gpt-5" "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nAgent: codex\nCodex CLI flags: --model gpt-5\nMessage:\nAdd the bug label."},
 		{"claude args", `bot-sessions draft --claude-args "--model opus" "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nClaude Code flags: --model opus\nMessage:\nAdd the bug label."},
 		{"two messages", "bot-sessions draft Add label", "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nProblem: the command gives 2 messages, and bot-sessions draft takes one"},
 		{"message and file", "bot-sessions draft --file " + filepath.ToSlash(file) + " x", "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nProblem: the command gives a message and --file, and bot-sessions draft refuses both"},

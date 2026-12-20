@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -158,8 +159,10 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err != nil {
 		return err
 	}
-	repoApproval, repoRules := e.repoHooks(worktree, self)
-	argv = withSessionSettings(argv, self, opts.Step(), repoApproval, repoRules)
+	if argv[0] != codex.Program {
+		repoApproval, repoRules := e.repoHooks(worktree, self)
+		argv = withSessionSettings(argv, self, opts.Step(), repoApproval, repoRules)
+	}
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer

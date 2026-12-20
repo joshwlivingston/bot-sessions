@@ -8,8 +8,10 @@ Usage:
   bot-sessions restart [--mode plan|build|review] [--fresh] [--reason TEXT] (--all | N...)
 
 Flags:
+      --agent string         choose claude or codex for this workflow (default claude for new workflows)
   -a, --all                  restart every recorded plan, build and review session
       --claude-args string   pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument
+      --codex-args string    pass flags to each Codex CLI session this command opens as one quoted argument
       --fresh                with --mode plan, start over: delete the issue's plan files, and recreate each worktree from the default branch, which discards its uncommitted files
   -h, --help                 help for restart
       --issues-only          leave pull requests out of the numbers and ranges

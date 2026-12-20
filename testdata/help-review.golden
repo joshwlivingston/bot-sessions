@@ -6,8 +6,10 @@ Usage:
   bot-sessions review (--all | N...)
 
 Flags:
+      --agent string         choose claude or codex for this workflow (default claude for new workflows)
   -a, --all                  review every issue whose recorded build session is ready
       --claude-args string   pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument
+      --codex-args string    pass flags to each Codex CLI session this command opens as one quoted argument
   -h, --help                 help for review
       --issues-only          leave pull requests out of the numbers and ranges
       --prs-only             leave issues out of the numbers and ranges

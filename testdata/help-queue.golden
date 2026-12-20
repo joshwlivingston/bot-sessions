@@ -22,6 +22,7 @@ Usage:
   bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop]
 
 Flags:
+      --agent string        choose claude or codex for this workflow (default claude for new workflows)
   -a, --all                 queue every open issue without a recorded session that continue --all skips as blocked; with --remove, empty the queue
   -h, --help                help for queue
       --interval DURATION   wait DURATION between the poller's checks, such as 30s, 2m or 1h30m; the queue keeps it (default 5m0s)

@@ -1205,6 +1205,8 @@ func (g *lineWalk) draftPrompt(c shellCommand, call botSessionsCall) string {
 	flags := pflag.NewFlagSet("draft", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	file := flags.String("file", "", "")
+	agent := flags.String("agent", "", "")
+	codexArgs := flags.String("codex-args", "", "")
 	claudeArgs := flags.String("claude-args", "", "")
 	help := flags.BoolP("help", "h", false, "")
 	err := flags.Parse(args)
@@ -1219,6 +1221,12 @@ func (g *lineWalk) draftPrompt(c shellCommand, call botSessionsCall) string {
 		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
 	}
 	p.add("Repository", upstreamRepo(call.dir))
+	if *agent != "" {
+		p.add("Agent", *agent)
+	}
+	if *codexArgs != "" {
+		p.add("Codex CLI flags", *codexArgs)
+	}
 	if *claudeArgs != "" {
 		p.add("Claude Code flags", *claudeArgs)
 	}

@@ -31,6 +31,7 @@ func newQueueCmd(e *env) *cobra.Command {
 		opts.intervalSet = cmd.Flags().Changed("interval")
 		return e.runQueue(opts, args, stdout, stderr)
 	})
+	addAgentFlags(cmd, e)
 	flags := cmd.Flags()
 	flags.BoolVarP(&opts.all, "all", "a", false, "queue every open issue without a recorded session that continue --all skips as blocked; with --remove, empty the queue")
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, queue the issues without asking")

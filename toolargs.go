@@ -64,16 +64,50 @@ func splitWords(flag, value string) ([]string, error) {
 	return words, nil
 }
 
-// addClaudeArgsFlag adds --claude-args to a command that opens Claude Code
-// sessions. The value is split before the command runs, so a bad value
-// fails before any worktree or tab exists.
-func addClaudeArgsFlag(cmd *cobra.Command, e *env) {
-	cmd.Flags().StringVar(&e.claudeArgsText, "claude-args", "", `pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument`)
-	cmd.PreRunE = func(*cobra.Command, []string) error {
-		var err error
-		e.claudeArgs, err = splitWords("--claude-args", e.claudeArgsText)
-		return err
+type agentOptions struct {
+	agent string
+	flag  string
+	text  string
+	extra []string
+}
+
+func addAgentFlags(cmd *cobra.Command, e *env) {
+	f := cmd.Flags()
+	choice := f.String("agent", "", "choose claude or codex for this workflow (default claude for new workflows)")
+	if cmd.Name() != "queue" {
+		f.String("claude-args", "", `pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument`)
+		f.String("codex-args", "", "pass flags to each Codex CLI session this command opens as one quoted argument")
 	}
+	cmd.PreRunE = func(*cobra.Command, []string) error {
+		e.agentOptions = agentOptions{agent: *choice}
+		if f.Changed("agent") && *choice != "claude" && *choice != "codex" {
+			return fmt.Errorf("unknown agent %q; choose claude or codex", *choice)
+		}
+		for _, name := range []string{"claude", "codex"} {
+			flag := name + "-args"
+			if !f.Changed(flag) {
+				continue
+			}
+			if name != e.selectedAgent() {
+				return fmt.Errorf("--%s requires --agent %s", flag, name)
+			}
+			e.flag = "--" + flag
+			e.text, _ = f.GetString(flag)
+			var err error
+			e.extra, err = splitWords(e.flag, e.text)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+func (e *env) selectedAgent() string {
+	if e.agent != "" {
+		return e.agent
+	}
+	return "claude"
 }
 
 // addRoborevArgsFlag adds --roborev-args to a command that queues a
@@ -89,19 +123,20 @@ func addRoborevArgsFlag(cmd *cobra.Command, e *env) {
 	}
 }
 
-// withClaudeArgs adds this run's --claude-args to args, the command that a
-// session's tab runs later in place of this run, so that the command opens
-// its session with the same flags. A command that opens no Claude Code
-// session refuses the flag, so it gets args as they are.
-func (e *env) withClaudeArgs(args []string) []string {
-	if e.claudeArgsText == "" || len(args) == 0 || !slices.Contains([]string{"plan", "build", "review", "restart"}, args[0]) {
+func (e *env) withAgentArgs(args []string) []string {
+	if len(args) == 0 || !slices.Contains([]string{"plan", "build", "review", "restart"}, args[0]) {
 		return args
 	}
-	return append(slices.Clone(args), "--claude-args", e.claudeArgsText)
+	args = slices.Clone(args)
+	if e.agent != "" {
+		args = append(args, "--agent", e.agent)
+	}
+	if e.flag != "" {
+		args = append(args, e.flag, e.text)
+	}
+	return args
 }
 
-// stepCommand is the command line that continue prints for a step that runs
-// args, with this run's --claude-args.
 func (e *env) stepCommand(args []string) string {
-	return e.selfCommand(quoteWords(e.withClaudeArgs(args)))
+	return e.selfCommand(quoteWords(e.withAgentArgs(args)))
 }

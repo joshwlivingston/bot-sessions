@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -22,14 +23,14 @@ func newSetupCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "setup",
 		Short:       summary,
-		Long:        summary + "\n\nThe session runs Claude Code in this terminal and folder, with the shared rules and the bot-sessions hooks. It reports the bot-sessions doctor warnings and failures, the rules and hooks that conflict with bot-sessions, the repository's issue settings and labels, the token's access to blockers and parents, the issue templates that conflict with the shared rules, and the open issues without the bot-sessions label. It changes no file and makes no GitHub write. It ends with one bot-sessions draft command for each change that it proposes, and bot-sessions approval asks before each one runs.",
+		Long:        summary + "\n\nThe session runs the selected agent in this terminal and folder. It reports the bot-sessions doctor warnings and failures, the rules and hooks that conflict with bot-sessions, the repository's issue settings and labels, the token's access to blockers and parents, the issue templates that conflict with the shared rules, and the open issues without the bot-sessions label. It changes no file and makes no GitHub write. It ends with one bot-sessions draft command for each change that it proposes, and bot-sessions approval asks before each one runs.",
 		Args:        cobra.NoArgs,
 		Annotations: toolsAnnotation("git", "claude"),
 		RunE: runE(func(_ []string, stdout, stderr io.Writer) int {
 			return e.runSetup(stdout, stderr)
 		}),
 	}
-	addClaudeArgsFlag(cmd, e)
+	addAgentFlags(cmd, e)
 	return cmd
 }
 
@@ -46,7 +47,10 @@ func (e *env) runSetup(stdout, stderr io.Writer) int {
 	if prev, err := os.Getwd(); err == nil {
 		defer func() { _ = os.Chdir(prev) }()
 	}
-	argv := append(append([]string{claude.Program}, e.claudeArgs...), setupPrompt)
+	argv := append(append([]string{claude.Program}, e.extra...), setupPrompt)
+	if e.selectedAgent() == codex.Program {
+		argv = codex.Args(setupPrompt, e.extra...)
+	}
 	opts := opening{Session: &session.Session{Mode: session.SetupMode}}
 	if err := e.wrapSession(opts, argv, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)

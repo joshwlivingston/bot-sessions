@@ -34,7 +34,7 @@ func newContinueCmd(e *env) *cobra.Command {
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, run the commands without asking, and skip the opt-in question")
 	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that continue would run, and run none of them")
 	addKindFlags(flags, &opts.kinds)
-	addClaudeArgsFlag(cmd, e)
+	addAgentFlags(cmd, e)
 	return cmd
 }
 
@@ -510,7 +510,7 @@ func (e *env) runContinueCommand(s step, ask bool, stdout, stderr io.Writer) err
 	// turn ends. continue's own command line would take the step again from
 	// the beginning, and build would then find no draft to approve.
 	old := e.runArgs
-	e.runArgs = e.withClaudeArgs(args)
+	e.runArgs = e.withAgentArgs(args)
 	defer func() { e.runArgs = old }()
 	words, mode := args[1:], ""
 	if args[0] == "restart" {

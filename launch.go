@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -25,6 +26,7 @@ import (
 // tab, and sessions.json never holds them.
 type opening struct {
 	*session.Session
+	agent string
 	// promptFile holds the session's first prompt, in place of the step's
 	// first prompt. The wrapper reads it, instead of taking the prompt as
 	// an argument, so a message with newlines skips the quoting that wt and
@@ -60,7 +62,7 @@ func (o opening) firstPrompt() string {
 // With ask, it asks the opt-in question first. before runs after every
 // check, just before the worktrees are created, and may be nil.
 func (e *env) openNew(root string, sessions []opening, ask bool, before func() error, stdout io.Writer) error {
-	if ask {
+	if ask && e.selectedAgent() == "claude" {
 		if err := e.askOptIn(e, root, stdout); err != nil {
 			return err
 		}
@@ -159,7 +161,8 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 
 	windows := make([]runner.Window, len(sessions))
 	for i, s := range sessions {
-		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, e.claudeArgs...)}
+		s.agent = e.selectedAgent()
+		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, e.extra...)}
 	}
 	opened := e.now()
 	opening = true
@@ -323,14 +326,6 @@ func (e *env) addWorktree(root string, s opening, base string) error {
 	return nil
 }
 
-// claudeArgs is the command line that starts Claude Code for session s
-// under root, the main worktree, with extra flags for Claude Code.
-func claudeArgs(root string, s opening, extra []string) []string {
-	return claude.Args(s.title(root), s.firstPrompt(), extra...)
-}
-
-// sessionArgs runs Claude Code through the session wrapper, which records
-// the session and cleans up after it. extra holds flags for Claude Code.
 func sessionArgs(root, self string, s opening, extra ...string) []string {
 	argv := []string{self, "session"}
 	if s.Step().HasIssue() {
@@ -347,7 +342,10 @@ func sessionArgs(root, self string, s opening, extra ...string) []string {
 		argv = append(argv, "--fresh", s.fresh)
 	}
 	argv = append(argv, "--")
-	return append(argv, claudeArgs(root, s, extra)...)
+	if s.agent == codex.Program {
+		return append(argv, codex.Args(s.firstPrompt(), extra...)...)
+	}
+	return append(argv, claude.Args(s.title(root), s.firstPrompt(), extra...)...)
 }
 
 // parseSessionArgs reads the issue and mode from a session wrapper's

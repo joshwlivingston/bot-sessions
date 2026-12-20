@@ -667,7 +667,7 @@ func TestPlanClaudeArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
-	if code, _, stderr := runPlanCode(e, "14", "--claude-args", "--model opus"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "14", "--agent", "claude", "--claude-args", "--model opus"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
@@ -700,5 +700,35 @@ func TestPlanClaudeArgsUnclosedQuote(t *testing.T) {
 	}
 	if _, err := os.Stat(worktreeOf(t, e, 14)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("worktree for 14: %v, want it missing", err)
+	}
+}
+
+func TestPlanAgents(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	launches := fakeStart(t, e, "windows")
+	for _, tc := range []struct {
+		flags []string
+		want  string
+	}{
+		{[]string{"--agent", "other"}, "choose claude or codex"},
+		{[]string{"--agent", "codex", "--claude-args", "x"}, "--claude-args requires"},
+		{[]string{"--codex-args", "x"}, "--codex-args requires"},
+		{[]string{"--agent", "codex", "--codex-args", "'x"}, "--codex-args has an unclosed"},
+	} {
+		code, _, stderr := runPlanCode(e, append([]string{"12", "14"}, tc.flags...)...)
+		if code == 0 || !strings.Contains(stderr, tc.want) || len(*launches) != 0 {
+			t.Fatalf("%q: code %d, stderr %q, launches %q", tc.flags, code, stderr, *launches)
+		}
+	}
+	if code, _, stderr := runPlanCode(e, "12", "14", "--agent", "codex", "--codex-args", "--add-dir 'my dir'"); code != 0 || len(*launches) != 2 {
+		t.Fatalf("code %d, stderr %q, launches %q", code, stderr, *launches)
+	}
+	for i, prompt := range []string{"plan 12", "plan 14"} {
+		argv := (*launches)[i]
+		start := slices.Index(argv, "codex")
+		if start < 0 || !slices.Equal(argv[start:], []string{"codex", "--add-dir", "my dir", prompt}) {
+			t.Errorf("launch = %q", argv)
+		}
 	}
 }
