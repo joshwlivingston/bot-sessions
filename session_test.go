@@ -619,28 +619,28 @@ func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 }
 
 func TestSessionReplaceEndsOldSession(t *testing.T) {
-	t.Run("Claude replaces Codex", func(t *testing.T) { replaceSession(t, "codex", os.Args[0]) })
+	t.Run("Claude replaces Codex", func(t *testing.T) { replaceSession(t, "codex", "claude", os.Args[0]) })
 	t.Run("Codex replaces Claude", func(t *testing.T) {
 		installCodexHelper(t)
-		replaceSession(t, "claude", "codex")
+		replaceSession(t, "claude", "codex", "codex")
 	})
 }
 
-func replaceSession(t *testing.T, oldProvider, program string) {
+func replaceSession(t *testing.T, oldProvider, newProvider, program string) {
 	e, wt := startedSession(t)
 	if code, _, stderr := runPlanCode(e, "16"); code != 0 {
 		t.Fatalf("plan 16: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	other := worktreeOf(t, e, 16)
 	oldWrapper := startSleeper(t)
-	oldClaude := startSleeper(t)
+	oldAgent := startSleeper(t)
 	otherWrapper := startSleeper(t)
 	err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
 			switch {
 			case e.samePath(records[i].Worktree, wt):
 				records[i].Provider = oldProvider
-				records[i].WrapperPID, records[i].AgentPID, records[i].Started = oldWrapper.pid, oldClaude.pid, oldClaude.started
+				records[i].WrapperPID, records[i].AgentPID, records[i].Started = oldWrapper.pid, oldAgent.pid, oldAgent.started
 			case e.samePath(records[i].Worktree, other):
 				records[i].WrapperPID, records[i].Started = otherWrapper.pid, otherWrapper.started
 			}
@@ -658,7 +658,7 @@ func replaceSession(t *testing.T, oldProvider, program string) {
 	if code := e.run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
-	if oldWrapper.running() || oldClaude.running() {
+	if oldWrapper.running() || oldAgent.running() {
 		t.Error("the old session still runs")
 	}
 	if !otherWrapper.running() {
@@ -674,7 +674,8 @@ func replaceSession(t *testing.T, oldProvider, program string) {
 			mine = append(mine, r)
 		}
 	}
-	if len(during) != 2 || len(mine) != 1 || mine[0].WrapperPID != os.Getpid() || mine[0].ClosingPID != 0 {
+	if len(during) != 2 || len(mine) != 1 || mine[0].WrapperPID != os.Getpid() || mine[0].ClosingPID != 0 ||
+		mine[0].AgentPID <= 0 || providerName(mine[0].Provider) != newProvider {
 		t.Errorf("records while the agent ran = %+v, want the new wrapper's record and the other session's", during)
 	}
 }
@@ -783,7 +784,7 @@ func TestRegistrationPreservesReplacement(t *testing.T) {
 	if code := e.run(args, io.Discard, &stderr); code != 0 || !strings.Contains(stderr.String(), "lost the session claim") {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
-	if pid == 0 || runner.Alive(pid, time.Now()) || readFile(t, prompt) != "build 14" {
+	if pid == 0 || runner.Alive(pid, time.Now()) || readFile(t, file) != fmt.Sprint(pid) || readFile(t, prompt) != "build 14" {
 		t.Fatalf("failed registration of child %d must stop it and preserve the prompt", pid)
 	}
 	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != replacement.pid || !replacement.running() {

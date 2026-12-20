@@ -28,7 +28,10 @@ func TestMain(m *testing.M) {
 		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS"), []byte(fmt.Sprint(os.Getpid())), 0o644); err != nil {
 			os.Exit(1)
 		}
-		fallthrough
+		time.Sleep(time.Minute)
+		if err := os.Remove(os.Getenv("BOT_SESSIONS_ARGS")); err != nil {
+			os.Exit(1)
+		}
 	case "sleep":
 		time.Sleep(time.Minute)
 	case "spawn":

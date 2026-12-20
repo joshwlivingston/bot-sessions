@@ -561,6 +561,9 @@ func TestAdoptCodexSession(t *testing.T) {
 	if err := e.endAgent(rec); err != nil || !unrelated.running() {
 		t.Fatalf("stale PID affected a later process, error %v", err)
 	}
+	if err := e.endAgent(records[0]); err != nil || runner.Alive(child, records[0].Started) || !runner.Alive(wrapper, records[0].Started) || !unrelated.running() {
+		t.Fatalf("wrong processes after hand-off, error %v", err)
+	}
 	if err := e.endSession(records[0]); err != nil || runner.Alive(child, records[0].Started) || runner.Alive(wrapper, records[0].Started) || !unrelated.running() {
 		t.Fatalf("wrong processes after end, error %v", err)
 	}
