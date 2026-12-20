@@ -1009,6 +1009,26 @@ func TestLaunchWaitsForTheWrapperToClaim(t *testing.T) {
 	}
 }
 
+func TestPartialLaunchKeepsProviderForStartedIssue(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setQueue(t, e, 14, 16)
+	wrapperRun(t, e, time.Second, func(r *session.Session) {
+		r.Started = time.Now()
+		if r.Issue == 14 {
+			r.WrapperPID = os.Getpid()
+		} else {
+			r.Error = "boom"
+		}
+	})
+	code, _, stderr := runPlanCode(e, "14", "16", "--provider", "codex")
+	q := loadQueue(t, e)
+	if code != 1 || !strings.Contains(stderr, "boom") || q.Providers[14] != "codex" || q.Providers[16] != "claude" {
+		t.Fatalf("providers %v, stderr %q", q.Providers, stderr)
+	}
+}
+
 func TestLaunchReportsTheWrappersError(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
