@@ -231,7 +231,7 @@ func (e *env) enqueue(issues []int, stdout, stderr io.Writer) int {
 	if len(added) == 0 {
 		return code
 	}
-	e.indexProviders(records)
+	e.indexProviders(records, nil)
 	if err := e.addToQueue(added); err != nil {
 		return fail(err)
 	}
@@ -291,7 +291,7 @@ func (e *env) queueAll(yes bool, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "queued no issue")
 		return 0
 	}
-	e.indexProviders(records)
+	e.indexProviders(records, nil)
 	if err := e.addToQueue(issues); err != nil {
 		return fail(err)
 	}
@@ -739,7 +739,9 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 				code = fail(fmt.Errorf("#%d: %w", n, err))
 				return true
 			}
-			providers[n] = q.Providers[n]
+			if name := q.Providers[n]; name != "" {
+				providers[n] = name
+			}
 			return false
 		})
 		dropped = slices.DeleteFunc(dropped, func(n int) bool { return !queued(n) })
@@ -761,18 +763,16 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 		return code
 	}
 	fmt.Fprintf(stdout, "took %s off the queue\n", refs(ready))
-	steps, ok := e.continueSteps(ready, nil, "", stderr)
+	run := *e
+	run.dequeuedProviders = providers
+	steps, ok := run.continueSteps(ready, nil, "", stderr)
 	if !ok {
 		return 1
 	}
 	// Every question that a step asks reads no.
-	run := *e
 	run.stdin = strings.NewReader("")
-	for _, s := range steps {
-		run.provider = providers[s.issue]
-		if run.runSteps([]step{s}, false, false, stdout, stderr) != 0 {
-			code = 1
-		}
+	if run.runSteps(steps, false, false, stdout, stderr) != 0 {
+		return 1
 	}
 	return code
 }

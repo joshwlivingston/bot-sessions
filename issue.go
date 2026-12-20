@@ -101,7 +101,8 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := e.resolveProviders(records, []int{0}); err != nil {
+	e.indexProviders(records, nil)
+	if err := e.checkProvider(e.selectedProvider(0)); err != nil {
 		return err
 	}
 	dir, err := e.sessionsDir(e)

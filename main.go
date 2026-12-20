@@ -67,6 +67,8 @@ type env struct {
 	// session's wrapper can run the command again after the session ends.
 	runArgs []string
 	providerOptions
+	// A poll removes ready issues before running their shared handoff.
+	dequeuedProviders map[int]string
 	// roborevArgs holds the words of this run's --roborev-args, which the
 	// roborev review that the run queues gets.
 	roborevArgs []string

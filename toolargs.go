@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -111,7 +112,16 @@ func addProviderFlags(cmd *cobra.Command, e *env) {
 }
 
 func (e *env) resolveProviders(records []session.Session, issues []int) error {
-	e.indexProviders(records)
+	var queued map[int]string
+	if e.provider == "" {
+		q, err := e.loadQueue()
+		if err != nil {
+			return err
+		}
+		queued = q.Providers
+	}
+	e.indexProviders(records, queued)
+	maps.Copy(e.providers, e.dequeuedProviders)
 	for _, n := range issues {
 		if err := e.checkProvider(e.selectedProvider(n)); err != nil {
 			return err
@@ -120,7 +130,7 @@ func (e *env) resolveProviders(records []session.Session, issues []int) error {
 	return nil
 }
 
-func (e *env) indexProviders(records []session.Session) {
+func (e *env) indexProviders(records []session.Session, queued map[int]string) {
 	e.providers = make(map[int]string)
 	origin := os.Getenv(worktreeEnv)
 	fallback := "claude"
@@ -134,6 +144,8 @@ func (e *env) indexProviders(records []session.Session) {
 			}
 		}
 	}
+	// A manual launch may already have replaced the queued choice.
+	maps.Copy(e.providers, queued)
 	for _, r := range records {
 		if r.Known() && r.HasIssue() {
 			e.providers[r.Issue] = providerName(r.Provider)

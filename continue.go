@@ -300,7 +300,9 @@ func (e *env) nextSteps(root string, records []session.Session) (steps []step, i
 	if err != nil {
 		return nil, nil, err
 	}
-	e.indexProviders(records)
+	if err := e.resolveProviders(records, nil); err != nil {
+		return nil, nil, err
+	}
 	var handOffs []string
 	for _, n := range numbers {
 		if slices.Contains(missing, n) {
@@ -402,7 +404,10 @@ func (e *env) continueSteps(numbers []int, labels []string, mode string, stderr 
 	if !ok {
 		return nil, false
 	}
-	e.indexProviders(records)
+	if err := e.resolveProviders(records, nil); err != nil {
+		fail("%v", err)
+		return nil, false
+	}
 	var handOffs []string
 	for _, n := range numbers {
 		if mode != "" {

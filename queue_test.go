@@ -475,7 +475,7 @@ func TestPollRunsUnblockedIssues(t *testing.T) {
 	if want := []string{"plan 61 without asking"}; !slices.Equal(*ran, want) {
 		t.Errorf("commands = %q, want %q", *ran, want)
 	}
-	for _, want := range []string{" took #60, #61 off the queue\n", " #60 is done\n", " bot-sessions plan 61 --provider claude\n"} {
+	for _, want := range []string{" took #60, #61 off the queue\n", " #60 is done\n", " bot-sessions plan 61\n"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout = %q, want it to hold %q", stdout, want)
 		}
@@ -813,6 +813,27 @@ func TestQueueProvidersAfterRestart(t *testing.T) {
 	}
 	if q := loadQueue(t, fresh); len(q.Issues)+len(q.Providers) != 0 {
 		t.Errorf("queue = %+v", q)
+	}
+}
+
+func TestQueuedProvidersOnContinue(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	if err := e.updateQueue(func(q *queueState) {
+		q.Issues = []int{14, 16}
+		q.Providers = map[int]string{14: "claude", 16: "codex"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, stderr := runContinueCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions plan 16 --provider codex\n" {
+		t.Fatalf("preview %q, stderr %q", out, stderr)
+	}
+	next := []string{"continue", "14", "16"}
+	addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14, 16}}))
+	if code, _, stderr := runQueueCode(e, "--refresh"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
+		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
 }
 
