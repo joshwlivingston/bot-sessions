@@ -620,7 +620,6 @@ func TestToolArgsFlagsOnlyWhereToolStarts(t *testing.T) {
 		{"plan", "1", "--claude-args", "x"},
 		{"plan", "1", "--codex-args", "x"},
 		{"review-branch", "--roborev-args", "x"},
-		{"queue", "1", "--provider-args", "x"},
 		{"end", "1", "--provider-args", "x"},
 		{"status", "--provider-args", "x"},
 		{"review-branch", "--provider-args", "x"},

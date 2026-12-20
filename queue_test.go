@@ -679,6 +679,26 @@ func TestPollSkipsIssuesThatLeaveTheQueueDuringCheck(t *testing.T) {
 	}
 }
 
+func TestQueueRefreshProviderArgs(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	if code, _, stderr := runQueueCode(e, "14", "--provider-args", "--model test"); code != 2 || !strings.Contains(stderr, "--provider-args needs --refresh") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	setQueue(t, e, 14, 16)
+	if code, _, stderr := runQueueCode(e, "--refresh", "--provider-args", "--add-dir 'my dir'"); code != 0 || len(*tabs) != 2 {
+		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+	}
+	for _, tab := range *tabs {
+		i := slices.Index(tab, "--add-dir")
+		if i < 0 || i+1 >= len(tab) || tab[i+1] != "my dir" {
+			t.Errorf("tab %q", tab)
+		}
+	}
+}
+
 func TestQueueRefreshRunsUnblockedIssues(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)

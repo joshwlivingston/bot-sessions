@@ -82,9 +82,11 @@ type providerOptions struct {
 func addProviderFlags(cmd *cobra.Command, e *env) {
 	f := cmd.Flags()
 	choice := f.String("provider", "", "choose claude or codex for this workflow (default claude for new workflows)")
-	if cmd.Name() != "queue" {
-		f.String("provider-args", "", `pass flags to each session this command opens as one quoted argument, such as "--model opus"`)
+	help := `pass flags to each session this command opens as one quoted argument, such as "--model opus"`
+	if cmd.Name() == "queue" {
+		help = "with --refresh, " + help
 	}
+	f.String("provider-args", "", help)
 	cmd.PreRunE = func(*cobra.Command, []string) error {
 		e.providerOptions = providerOptions{provider: *choice}
 		if f.Changed("provider") {

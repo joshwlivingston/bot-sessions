@@ -139,6 +139,8 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 		return 2
 	}
 	switch {
+	case e.argsSet && !opts.refresh:
+		return usage("--provider-args needs --refresh")
 	case e.provider != "" && (opts.remove || !opts.all && len(args) == 0):
 		return usage("--provider needs issues to queue or --all")
 	case opts.poll && (opts.all || opts.yes || opts.remove || opts.refresh || opts.stop || opts.intervalSet || len(args) > 0):
