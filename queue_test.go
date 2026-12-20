@@ -688,12 +688,12 @@ func TestQueueRefreshProviderArgs(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
 	setQueue(t, e, 14, 16)
-	if code, _, stderr := runQueueCode(e, "--refresh", "--provider-args", "--add-dir 'my dir'"); code != 0 || len(*tabs) != 2 {
+	if code, _, stderr := runQueueCode(e, "--refresh", "--provider", "codex", "--provider-args", "--add-dir 'my dir'"); code != 0 || len(*tabs) != 2 {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
 	for _, tab := range *tabs {
 		i := slices.Index(tab, "--add-dir")
-		if i < 0 || i+1 >= len(tab) || tab[i+1] != "my dir" {
+		if i < 1 || tab[i-1] != "codex" || i+1 >= len(tab) || tab[i+1] != "my dir" {
 			t.Errorf("tab %q", tab)
 		}
 	}

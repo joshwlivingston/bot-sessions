@@ -141,8 +141,8 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 	switch {
 	case e.argsSet && !opts.refresh:
 		return usage("--provider-args needs --refresh")
-	case e.provider != "" && (opts.remove || !opts.all && len(args) == 0):
-		return usage("--provider needs issues to queue or --all")
+	case e.provider != "" && !opts.refresh && (opts.remove || !opts.all && len(args) == 0):
+		return usage("--provider needs issues to queue, --all or --refresh")
 	case opts.poll && (opts.all || opts.yes || opts.remove || opts.refresh || opts.stop || opts.intervalSet || len(args) > 0):
 		return usage("--poll can't be used with other flags or numbers")
 	case opts.refresh && (opts.all || opts.yes || opts.remove || opts.stop || opts.intervalSet || len(args) > 0):
@@ -736,6 +736,9 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 		ready = slices.DeleteFunc(ready, func(n int) bool {
 			if !queued(n) {
 				return true
+			}
+			if e.provider != "" {
+				return false
 			}
 			if err := validateProvider(providerName(q.Providers[n])); err != nil {
 				code = fail(fmt.Errorf("#%d: %w", n, err))
