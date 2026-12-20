@@ -1117,17 +1117,18 @@ func TestLaunchKeepsAFailedRecordsErrorWhenAnotherSessionFails(t *testing.T) {
 }
 
 func TestContinueDraftProviders(t *testing.T) {
-	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	tabs := fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{41: openIssue, 42: openIssue, 43: openIssue}, []gh.Issue{issue(41), issue(42), issue(43)})
 	draft := session.New(e.dir, 1, "draft")
 	draft.Provider = "codex"
+	t.Setenv(worktreeEnv, draft.Worktree)
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{41, 42}}))
 	code, out, stderr := runContinueCode(e, "--dry-run", "43", "draft-1")
 	if code != 0 || out != "bot-sessions plan 43 --provider claude\nbot-sessions plan 41 --provider codex\nbot-sessions plan 42 --provider codex\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
+	t.Setenv(worktreeEnv, "")
 	if code, _, stderr := runContinueCode(e, "43", "draft-1"); code != 0 || len(*tabs) != 3 {
 		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
 	}

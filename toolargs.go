@@ -163,7 +163,7 @@ func (e *env) selectedProvider(n int) string {
 	if name := e.providers[n]; name != "" {
 		return name
 	}
-	return providerName(e.providers[0])
+	return "claude"
 }
 
 // addReviewerArgsFlag adds --reviewer-args to a command that queues a
