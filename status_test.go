@@ -97,6 +97,43 @@ func userMessage(cwd string, content any) map[string]any {
 	}
 }
 
+func TestStatusCodexBuild(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, want string
+		change     func(*session.Session)
+	}{
+		{"running", "session", nil},
+		{"pull request", "PR #30", nil},
+		{"starting", "unplanned", func(r *session.Session) { r.WrapperPID = 0 }},
+		{"claimed", "unplanned", func(r *session.Session) { r.AgentPID = 0 }},
+		{"failed", "unplanned, session failed", func(r *session.Session) { r.Error = "boom" }},
+		{"stopped", "unplanned", func(r *session.Session) { r.WrapperPID = 1 << 30 }},
+		{"child exited", "unplanned", func(r *session.Session) { r.AgentPID = 1 << 30 }},
+		{"closing", "unplanned", func(r *session.Session) { r.ClosingPID, r.ClosingStarted = os.Getpid(), r.Started }},
+		{"plan", "unplanned", func(r *session.Session) { r.Mode = "plan" }},
+		{"elsewhere", "unplanned", func(r *session.Session) { r.Worktree += "-other" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := testEnv(t, newRepo(t))
+			setProjects(t, e, t.TempDir())
+			var prs []gh.PR
+			if tc.name == "pull request" {
+				prs = []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(9, "OPEN")}}}}
+			}
+			setRepo(t, e, []gh.Issue{issue(9)}, prs)
+			r := session.Session{Provider: "codex", Issue: 9, Mode: "build", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()}
+			if tc.change != nil {
+				tc.change(&r)
+			}
+			addRecord(t, e, r)
+			if got, want := statusLine(t, runStatusOK(t, e), 9), "#9 "+tc.want+" Issue 9"; got != want {
+				t.Errorf("row = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestStatusBuildSessions(t *testing.T) {
 	t.Parallel()
 	meta := userMessage("", "<command-name>/clear</command-name>")

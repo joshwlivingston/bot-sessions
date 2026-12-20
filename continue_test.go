@@ -999,13 +999,24 @@ func wrapperRun(t *testing.T, e *env, wait time.Duration, change func(r *session
 	}
 }
 
-func TestLaunchWaitsForTheWrapperToClaim(t *testing.T) {
+func TestLaunchWaitsForRegistration(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
-	wrapperRun(t, e, time.Minute, func(r *session.Session) { r.WrapperPID, r.Started = os.Getpid(), time.Now() })
+	wrapperRun(t, e, time.Minute, func(r *session.Session) { r.WrapperPID, r.AgentPID, r.Started = os.Getpid(), 42, time.Now() })
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 || stderr != "" {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
+	}
+}
+
+func TestLaunchRejectsClaimWithoutChild(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	wrapperRun(t, e, time.Millisecond, func(r *session.Session) {
+		r.WrapperPID, r.Started = os.Getpid(), time.Now()
+	})
+	if code, _, stderr := runPlanCode(e, "14", "--provider", "codex"); code != 1 || !strings.Contains(stderr, "didn't start") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
 }
 
@@ -1017,7 +1028,7 @@ func TestPartialLaunchKeepsProviderForStartedIssue(t *testing.T) {
 	wrapperRun(t, e, time.Second, func(r *session.Session) {
 		r.Started = time.Now()
 		if r.Issue == 14 {
-			r.WrapperPID = os.Getpid()
+			r.WrapperPID, r.AgentPID = os.Getpid(), 42
 		} else {
 			r.Error = "boom"
 		}

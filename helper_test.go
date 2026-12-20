@@ -24,6 +24,14 @@ func TestMain(m *testing.M) {
 	case "":
 		os.Unsetenv(gh.TokenEnv)
 		os.Exit(runWithFixtures(m))
+	case "report-pid":
+		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS"), []byte(fmt.Sprint(os.Getpid())), 0o644); err != nil {
+			os.Exit(1)
+		}
+		time.Sleep(time.Minute)
+		if err := os.Remove(os.Getenv("BOT_SESSIONS_ARGS")); err != nil {
+			os.Exit(1)
+		}
 	case "sleep":
 		time.Sleep(time.Minute)
 	case "spawn":
@@ -94,6 +102,12 @@ func TestMain(m *testing.M) {
 			os.Exit(runMain())
 		}
 		os.Exit(fakeDraftHandOff(os.Args[2]))
+	case "codex-args":
+		wd, err := os.Getwd()
+		if err != nil || os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS")+".cwd", []byte(wd), 0o644) != nil {
+			os.Exit(1)
+		}
+		fallthrough
 	case "claude-args":
 		// The arguments go to the file that BOT_SESSIONS_ARGS names, and
 		// the session's mode variable to that name plus .mode, its

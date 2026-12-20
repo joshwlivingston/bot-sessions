@@ -1,13 +1,13 @@
-ISSUE    MODE   ISSUE STATE  PROCESS   WORKTREE
-plain    -      -            running   .claude/worktrees/plain
-broken   -      -            failed    .claude/worktrees/broken
-draft-1  draft  -            running   .claude/worktrees/draft-1
-#12      build  closed       ended     .claude/worktrees/issue-12
-#14      plan   open         running   .claude/worktrees/issue-14
-#16      plan   open         starting  .claude/worktrees/issue-16
-#18      build  unknown      ended     .claude/worktrees/issue-18
-#20      plan   open         running   <elsewhere>
-#22      plan   closed       closing   .claude/worktrees/issue-22
-#24      build  open         failed    .claude/worktrees/issue-24
+ISSUE    MODE   PROVIDER  ISSUE STATE  PROCESS   WORKTREE
+plain    -      claude    -            running   .claude/worktrees/plain
+broken   -      claude    -            failed    .claude/worktrees/broken
+draft-1  draft  claude    -            running   .claude/worktrees/draft-1
+#12      build  claude    closed       ended     .claude/worktrees/issue-12
+#14      plan   codex     open         running   .claude/worktrees/issue-14
+#16      plan   claude    open         starting  .claude/worktrees/issue-16
+#18      build  claude    unknown      ended     .claude/worktrees/issue-18
+#20      plan   claude    open         running   <elsewhere>
+#22      plan   claude    closed       closing   .claude/worktrees/issue-22
+#24      build  claude    open         failed    .claude/worktrees/issue-24
 broken: claude: not found
 #24 build: its tab opened, but the session didn't start within 30s
