@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // splitWords splits a flag's value into words, as a shell would. Spaces and
@@ -83,8 +85,10 @@ func addAgentFlags(cmd *cobra.Command, e *env) {
 	}
 	cmd.PreRunE = func(*cobra.Command, []string) error {
 		e.agentOptions = agentOptions{agent: *choice}
-		if f.Changed("agent") && *choice != "claude" && *choice != "codex" {
-			return fmt.Errorf("unknown agent %q; choose claude or codex", *choice)
+		if f.Changed("agent") {
+			if err := validateAgent(*choice); err != nil {
+				return err
+			}
 		}
 		for _, name := range []string{"claude", "codex"} {
 			flag := name + "-args"
@@ -145,7 +149,17 @@ func agentName(name string) string {
 	return name
 }
 
+func validateAgent(name string) error {
+	if name != "claude" && name != "codex" {
+		return fmt.Errorf("unknown agent %q; choose claude or codex", name)
+	}
+	return nil
+}
+
 func (o agentOptions) checkAgent(name string) error {
+	if err := validateAgent(name); err != nil {
+		return err
+	}
 	if o.flag != "" && o.flag != "--"+name+"-args" {
 		return fmt.Errorf("%s requires --agent %s", o.flag, strings.TrimSuffix(strings.TrimPrefix(o.flag, "--"), "-args"))
 	}
@@ -193,44 +207,57 @@ func (e *env) withAgentArgs(args []string) []string {
 	return args
 }
 
-// A stopped handoff keeps its flags until an override replaces them.
-// Keep the original arguments for takeStoppedNext.
-func (e *env) pendingArgs(args []string, agent string) ([]string, string) {
-	words := []string{args[0]}
-	var saved, flag, value string
-	for i := 1; i < len(args); i++ {
-		name, v, inline := strings.Cut(args[i], "=")
-		switch name {
-		case "--agent", "--claude-args", "--codex-args":
-			if !inline && i+1 < len(args) {
-				i++
-				v = args[i]
-			}
-			if name == "--agent" {
-				saved = v
-			} else {
-				flag, value = name, v
+// Keep the recorded arguments intact for takeStoppedNext. A shared handoff
+// can name issues with different agents, even when continue names only one.
+func (e *env) prepareHandOff(s *step) error {
+	flags := findCommand(s.args[0]).Flags()
+	if err := flags.Parse(s.args[1:]); err != nil {
+		return err
+	}
+	run := *e
+	if run.agent == "" {
+		run.agent, _ = flags.GetString("agent")
+	}
+	words := []string{s.args[0]}
+	flags.Visit(func(f *pflag.Flag) {
+		switch f.Name {
+		case "agent":
+		case "codex-args", "claude-args":
+			if run.flag == "" && (run.agent == "" || f.Name == run.agent+"-args") {
+				run.flag = "--" + f.Name
+				run.text = f.Value.String()
 			}
 		default:
-			words = append(words, args[i])
-			if !inline && (name == "--reason" || name == "--mode" || name == "-m") && i+1 < len(args) {
-				i++
-				words = append(words, args[i])
-			}
+			words = append(words, "--"+f.Name+"="+f.Value.String())
 		}
+	})
+	words = append(words, flags.Args()...)
+	s.pending = run.withAgentArgs(words)
+	var choices []string
+	mixed := false
+	for _, arg := range flags.Args() {
+		n, err := strconv.Atoi(arg)
+		if err != nil {
+			continue
+		}
+		name := run.selectedAgent(n)
+		if err := run.checkAgent(name); err != nil {
+			return err
+		}
+		if len(choices) > 0 && name != s.agent {
+			mixed = true
+		}
+		s.agent = name
+		choices = append(choices, fmt.Sprintf("  #%d --agent %s", n, name))
 	}
-	if e.agent != "" {
-		saved = e.agent
+	if mixed {
+		s.preview = e.selfCommand(quoteWords(s.pending)) + "\n" + strings.Join(choices, "\n")
+	} else {
+		if len(choices) == 0 {
+			s.agent = run.selectedAgent(s.issue)
+		}
+		run.agent = s.agent
+		s.preview = e.selfCommand(quoteWords(run.withAgentArgs(words)))
 	}
-	if saved != "" {
-		agent = saved
-		words = append(words, "--agent", saved)
-	}
-	if e.flag != "" {
-		flag, value = e.flag, e.text
-	}
-	if flag == "--"+agent+"-args" {
-		words = append(words, flag, value)
-	}
-	return words, agent
+	return nil
 }

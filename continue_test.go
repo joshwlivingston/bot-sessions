@@ -1136,3 +1136,24 @@ func TestContinueOverridesStoppedHandOff(t *testing.T) {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
 }
+
+func TestMixedAgentHandOff(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	next := []string{"continue", "14", "16"}
+	addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14}}))
+	draft := session.New(e.dir, 2, "draft")
+	draft.Agent = "codex"
+	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{16}}))
+	if code, out, stderr := runContinueCode(e, "14", "--dry-run"); code != 0 || out != "bot-sessions continue 14 16\n  #14 --agent claude\n  #16 --agent codex\n" {
+		t.Fatalf("preview %q, stderr %q", out, stderr)
+	}
+	if code, _, stderr := runContinueCode(e, "14", "--claude-args", "--model opus"); code == 0 || !strings.Contains(stderr, "--claude-args requires") || !slices.Equal(recordedNext(t, e), next) {
+		t.Fatalf("next %q, stderr %q", recordedNext(t, e), stderr)
+	}
+	if code, _, stderr := runContinueCode(e, "14"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
+		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+	}
+}

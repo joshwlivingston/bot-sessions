@@ -732,3 +732,15 @@ func TestPlanAgents(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidStoredAgent(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeStart(t, e, "windows")
+	draft := session.New(e.dir, 1, "draft")
+	draft.Agent = "other"
+	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{14}}))
+	if code, _, stderr := runPlanCode(e, "14"); code == 0 || !strings.Contains(stderr, "unknown agent \"other\"; choose claude or codex") || len(*tabs) != 0 {
+		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
+	}
+}

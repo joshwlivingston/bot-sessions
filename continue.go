@@ -114,6 +114,7 @@ type step struct {
 	issue   int
 	agent   string
 	pending []string
+	preview string
 	args    []string
 	note    string
 	handOff string
@@ -594,7 +595,9 @@ func (e *env) prepareSteps(steps []step) error {
 		}
 		s.agent = e.selectedAgent(s.issue)
 		if s.handOff != "" {
-			s.pending, s.agent = e.pendingArgs(s.args, s.agent)
+			if err := e.prepareHandOff(s); err != nil {
+				return err
+			}
 		}
 		if err := e.checkAgent(s.agent); err != nil {
 			return err
@@ -610,9 +613,8 @@ func (e *env) stepLine(s step, preview bool) string {
 		if s.pending != nil {
 			args = s.pending
 		}
-		if preview && launches(args) {
-			run.agent = s.agent
-			args, _ = run.pendingArgs(args, s.agent)
+		if preview && s.preview != "" {
+			return s.preview
 		}
 	} else {
 		if preview {
