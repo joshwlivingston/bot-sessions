@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
+
+const ProviderEnv = "BOT_SESSIONS_PROVIDER_PID"
 
 // Tmux builds a tmux command, such as the one that doctor runs for tmux's
 // version.
@@ -41,6 +44,11 @@ func (t Terminal) Open(windows []Window, opened func(i int)) (attach string, err
 	argvs, attach := Commands(t.GOOS, inTmux, haveSession, windows)
 	for i, argv := range argvs {
 		cmd := exec.Command(argv[0], argv[1:]...)
+		// A new terminal server can outlive the provider that opened it.
+		cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool {
+			name, _, _ := strings.Cut(v, "=")
+			return strings.EqualFold(name, ProviderEnv)
+		})
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {

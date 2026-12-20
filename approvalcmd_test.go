@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -149,6 +151,65 @@ func TestApprovalChangedTargets(t *testing.T) {
 	}
 }
 
+func TestChangedApprovalEffects(t *testing.T) {
+	t.Parallel()
+	t.Run("merge", func(t *testing.T) {
+		targets := map[int]gh.MergeTarget{3: {OpenPRs: []int{5}}}
+		e, merged := setMerge(t, targets)
+		d := approval.Evaluate("bot-sessions merge 3", "", e.dir, "build", e.approvalTargets)
+		if len(d.Actions) != 1 {
+			t.Fatal(d)
+		}
+		e.approved = &d.Actions[0]
+		targets[3] = gh.MergeTarget{OpenPRs: []int{6}}
+		var stderr bytes.Buffer
+		if e.merge([]int{3}, io.Discard, &stderr) != 1 || len(*merged) != 0 || !strings.Contains(stderr.String(), "fresh maintainer approval") {
+			t.Fatalf("merged %v, stderr %s", *merged, stderr.String())
+		}
+	})
+	t.Run("continue", func(t *testing.T) {
+		e, _ := handOffPlan(t, false)
+		d := approval.Evaluate("bot-sessions continue 14", "", e.dir, "build", e.approvalTargets)
+		if len(d.Actions) != 1 {
+			t.Fatal(d)
+		}
+		e.approved = &d.Actions[0]
+		ran := recordCommands(t, e)
+		var stderr bytes.Buffer
+		if e.runSteps([]step{{issue: 14, args: []string{"plan", "14"}}}, false, false, io.Discard, &stderr) != 1 || len(*ran) != 0 || !strings.Contains(stderr.String(), "fresh maintainer approval") {
+			t.Fatalf("ran %v, stderr %s", *ran, stderr.String())
+		}
+	})
+	t.Run("drafts", func(t *testing.T) {
+		e, f, root := submitRepo(t)
+		writePRDraft(t, root, 12, "feat: add a\n\nAdds a.\n")
+		d := approval.Evaluate("bot-sessions submit 12", "", root, "build", e.approvalTargets)
+		if len(d.Actions) != 1 {
+			t.Fatal(d)
+		}
+		e.approved = &d.Actions[0]
+		writePRDraft(t, root, 12, "feat: add b\n\nAdds b.\n")
+		if err := e.submit(root, 12, io.Discard, io.Discard); err == nil || len(f.calls) != 0 || remoteHead(t, root, "feat/x") != "" {
+			t.Fatalf("published changed PR: %v %v", err, f.calls)
+		}
+		draft := filepath.Join(root, draftFile(12))
+		writeFile(t, draft, "first")
+		writeFile(t, filepath.Join(root, approvalFile(12)), blobHashBytes([]byte("first")))
+		d = approval.Evaluate("bot-sessions build 12", "", root, "build", e.approvalTargets)
+		if len(d.Actions) != 1 {
+			t.Fatal(d)
+		}
+		e.approved = &d.Actions[0]
+		writeFile(t, draft, "changed")
+		if err := e.saveApproved(root, 12, io.Discard); err == nil {
+			t.Fatal("accepted a changed plan")
+		}
+		if _, err := os.Stat(filepath.Join(root, planFile(12))); !os.IsNotExist(err) {
+			t.Fatalf("saved plan: %v", err)
+		}
+	})
+}
+
 func TestChangedDraftAndSessionMode(t *testing.T) {
 	t.Setenv(modeEnv, "draft")
 	dir := t.TempDir()
@@ -170,5 +231,17 @@ func TestChangedDraftAndSessionMode(t *testing.T) {
 	stderr.Reset()
 	if approval.Matches(*e.approved, dir, e.approved.Args, "draft", nil) || e.runIssue(req, io.Discard, &stderr) != 1 || !strings.Contains(stderr.String(), "fresh maintainer approval") || len(*calls) != 0 {
 		t.Fatalf("changed draft: %s %v", stderr.String(), *calls)
+	}
+	writeFile(t, filepath.Join(dir, "body.md"), "first")
+	e.gh.Command = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+		if !strings.Contains(strings.Join(args, " "), "--body-file -") {
+			t.Fatalf("reopened a file: %v", args)
+		}
+		writeFile(t, filepath.Join(dir, "body.md"), "changed before gh")
+		return helperCommand("issue-stdin", "first")
+	}
+	stderr.Reset()
+	if code := e.runIssue(req, io.Discard, &stderr); code != 0 {
+		t.Fatalf("approved body: %s", stderr.String())
 	}
 }

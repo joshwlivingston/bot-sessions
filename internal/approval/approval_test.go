@@ -939,6 +939,9 @@ func TestReviewGatePrompt(t *testing.T) {
 	t.Cleanup(func() { findJob = old })
 	findJob = func(dir string, id int) (roborev.Job, error) {
 		lookedIn = dir
+		if id == 5 {
+			return roborev.Job{ID: 5, Status: "failed", GitRef: "abc"}, nil
+		}
 		if id != 4 {
 			return roborev.Job{}, errors.New("roborev list: exit status 1: daemon is not running")
 		}
@@ -950,6 +953,11 @@ func TestReviewGatePrompt(t *testing.T) {
 		return askReason(t, stdout)
 	}
 	assertGolden(t, "approval-review-gate-skip", prompt("bot-sessions review-gate --skip 4"))
+	otherIssue := filepath.Join(other, "issue-15")
+	mustGit(t, cwd, "worktree", "add", "--detach", otherIssue, "HEAD")
+	if got := prompt("bot-sessions -C \"" + filepath.ToSlash(otherIssue) + "\" review-gate --skip 5"); strings.Contains(got, "Issue:") || !strings.Contains(got, "Job: 5") {
+		t.Fatalf("job without a known worktree: %s", got)
+	}
 	for _, tc := range []struct{ name, command, want string }{
 		{"equals sign", "bot-sessions review-gate --skip=4", "Job: 4\nRef: dba83c31e77cf9bd0c8b929ca90e55655523c0a3"},
 		{"expanded id", "bot-sessions review-gate --skip $ID", "Warning: the shell expands some of the arguments"},

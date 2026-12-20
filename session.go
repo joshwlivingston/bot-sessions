@@ -18,6 +18,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -192,7 +193,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
-	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, "BOT_SESSIONS_PROVIDER_PID="+broker.Endpoint())
+	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.ProviderEnv+"="+broker.Endpoint())
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err

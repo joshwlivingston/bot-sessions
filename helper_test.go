@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -107,7 +108,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(fakeDraftHandOff(os.Args[2]))
 	case "codex-args", "claude-args":
-		if os.Getenv("BOT_SESSIONS_PROVIDER_PID") != "" {
+		if os.Getenv(runner.ProviderEnv) != "" {
 			wd, err := os.Getwd()
 			if err != nil || os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS")+".cwd", []byte(wd), 0o644) != nil {
 				os.Exit(1)
@@ -171,6 +172,12 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "issue-stdin":
+		body, err := io.ReadAll(os.Stdin)
+		if err != nil || string(body) != os.Args[1] {
+			os.Exit(1)
+		}
+		fmt.Println("https://github.com/o/r/issues/3")
 	case "stdout":
 		fmt.Println(strings.Join(os.Args[1:], " "))
 	case "stderr":

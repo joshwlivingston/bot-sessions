@@ -48,14 +48,14 @@ func NewBroker(program, mode, self string) (*Broker, error) {
 		return nil, err
 	}
 	b := &Broker{Listener: l, wrapper: p, program: program, mode: mode, self: self, tickets: map[string]*ticket{}}
-	b.shell = os.Getenv("SHELL")
+	b.shell = "/bin/bash"
 	if runtime.GOOS == "windows" {
 		b.shell, err = exec.LookPath("pwsh")
 		if err != nil {
 			b.shell = "powershell.exe"
 		}
-	} else if b.shell == "" {
-		b.shell = "/bin/bash"
+	} else if _, err := os.Stat(b.shell); err != nil {
+		b.shell = "/bin/sh"
 	}
 	return b, nil
 }
@@ -246,11 +246,10 @@ func connect(r request, key string) (net.Conn, response, error) {
 	if len(chain) == 0 {
 		return nil, response{}, err
 	}
-	provider := false
+	codex, claude := false, false
 	for i, p := range chain[1:] {
-		if p.Program() == Program || p.Program() == "claude" {
-			provider = true
-		}
+		codex = codex || p.Program() == Program
+		claude = claude || p.Program() == "claude"
 		if !p.SameProgram(chain[0]) || key != "" && p.Key() != key {
 			continue
 		}
@@ -259,7 +258,7 @@ func connect(r request, key string) (net.Conn, response, error) {
 			continue
 		}
 		// A runner below the provider cannot stand in for its wrapper.
-		if !provider && slices.ContainsFunc(chain[i+2:], func(a runner.Process) bool {
+		if !codex && !claude && slices.ContainsFunc(chain[i+2:], func(a runner.Process) bool {
 			return a.Program() == Program || a.Program() == "claude"
 		}) {
 			c.Close()
@@ -272,7 +271,9 @@ func connect(r request, key string) (net.Conn, response, error) {
 		c.Close()
 		return nil, response{}, ErrApproval
 	}
-	if r.Role != "invoke" || provider || os.Getenv("BOT_SESSIONS_PROVIDER_PID") != "" {
+	// Standalone Claude Code still uses its native approval hook. Only a
+	// live wrapper can attest that the provider is in draft mode.
+	if r.Role != "invoke" || codex || os.Getenv(runner.ProviderEnv) != "" || claude && len(r.Args) > 0 && r.Args[0] == "issue" {
 		return nil, response{}, ErrApproval
 	}
 	return nil, response{}, nil
@@ -293,6 +294,8 @@ func Helper(ctx context.Context, key string, resolve approval.Resolver) error {
 	}
 	defer c.Close()
 	_ = c.SetDeadline(time.Time{})
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var mu sync.Mutex
 	enc, dec := json.NewEncoder(c), json.NewDecoder(c)
 	return Serve(ctx, r.Mode, r.Shell, resolve, func(g Grant) (string, error) {
@@ -302,6 +305,7 @@ func Helper(ctx context.Context, key string, resolve approval.Resolver) error {
 		defer func() { _ = c.SetDeadline(time.Time{}) }()
 		var out response
 		if enc.Encode(g) != nil || dec.Decode(&out) != nil || !out.OK {
+			cancel()
 			c.Close()
 			return "", ErrApproval
 		}

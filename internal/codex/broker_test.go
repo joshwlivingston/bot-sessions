@@ -3,6 +3,7 @@ package codex
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -62,9 +63,40 @@ func TestOneUse(t *testing.T) {
 }
 
 func TestLostWrapper(t *testing.T) {
-	t.Setenv("BOT_SESSIONS_PROVIDER_PID", "missing")
+	t.Setenv(runner.ProviderEnv, "missing")
 	if _, _, _, err := Invoke(t.TempDir(), []string{"plan", "4"}, false); err != ErrApproval {
 		t.Fatalf("lost wrapper: %v", err)
+	}
+}
+
+func TestStandaloneClaude(t *testing.T) {
+	switch stage := os.Getenv("BOT_SESSIONS_STANDALONE"); stage {
+	case "child":
+		if _, _, live, err := Invoke(t.TempDir(), []string{"plan", "4"}, false); err != nil || live {
+			t.Fatalf("standalone Claude: live %v, error %v", live, err)
+		}
+		if _, _, _, err := Invoke(t.TempDir(), []string{"issue"}, false); err == nil {
+			t.Fatal("filed from an unverified draft session")
+		}
+	case "":
+		t.Setenv(runner.ProviderEnv, "")
+		t.Setenv("BOT_SESSIONS_STANDALONE", os.Args[0])
+		program := filepath.Join(t.TempDir(), "claude.exe")
+		data, err := os.ReadFile(os.Args[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(program, data, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(program, "-test.run", "^TestStandaloneClaude$").CombinedOutput(); err != nil {
+			t.Fatalf("standalone Claude: %v %s", err, out)
+		}
+	default:
+		t.Setenv("BOT_SESSIONS_STANDALONE", "child")
+		if out, err := exec.Command(stage, "-test.run", "^TestStandaloneClaude$").CombinedOutput(); err != nil {
+			t.Fatalf("child: %v %s", err, out)
+		}
 	}
 }
 
