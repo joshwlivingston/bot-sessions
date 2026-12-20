@@ -780,8 +780,8 @@ func TestRegistrationPreservesReplacement(t *testing.T) {
 	}
 	e.moveTo(wt)
 	var stderr strings.Builder
-	args := []string{"session", "--issue", "14", "--mode", "build", "--prompt-file", prompt, "--", os.Args[0]}
-	if code := e.run(args, io.Discard, &stderr); code != 0 || !strings.Contains(stderr.String(), "lost the session claim") {
+	opts := opening{Session: &session.Session{Issue: 14, Mode: "build"}, promptFile: prompt}
+	if code := e.runSession(opts, []string{os.Args[0]}, io.Discard, &stderr); code != 0 || !strings.Contains(stderr.String(), "lost the session claim") {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
 	if pid == 0 || runner.Alive(pid, time.Now()) || readFile(t, file) != fmt.Sprint(pid) || readFile(t, prompt) != "build 14" {
