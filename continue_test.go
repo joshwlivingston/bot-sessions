@@ -670,7 +670,7 @@ func TestContinueRunsHandOffOnceForEachSession(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--dry-run", "14", "16"}, {"--dry-run", "--all"}} {
 		code, stdout, stderr := runContinueCode(e, args...)
-		if want := "bot-sessions continue 14 16 --agent claude\n"; code != 0 || !strings.HasSuffix(stdout, want) || strings.Count(stdout, "bot-sessions ") != 1 {
+		if want := "bot-sessions continue 14 16 --provider claude\n"; code != 0 || !strings.HasSuffix(stdout, want) || strings.Count(stdout, "bot-sessions ") != 1 {
 			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want 0 and only %q", args, code, stdout, stderr, want)
 		}
 	}
@@ -684,7 +684,7 @@ func TestContinueDryRun(t *testing.T) {
 	ran := recordCommands(t, e)
 	for _, flag := range []string{"--dry-run", "-n"} {
 		code, stdout, stderr := runContinueCode(e, flag, "12")
-		if code != 0 || stdout != "bot-sessions review 12 --agent claude\n" || stderr != "" {
+		if code != 0 || stdout != "bot-sessions review 12 --provider claude\n" || stderr != "" {
 			t.Errorf("%s: exit code = %d, stdout = %q, stderr = %q, want 0 and the review command", flag, code, stdout, stderr)
 		}
 	}
@@ -699,11 +699,11 @@ func TestContinueDryRunPrintsClaudeArgs(t *testing.T) {
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
 	code, stdout, stderr := runContinueCode(e, "--dry-run", "--claude-args", "--model opus", "12")
-	if want := `bot-sessions review 12 --agent claude --claude-args "--model opus"` + "\n"; code != 0 || stdout != want || stderr != "" {
+	if want := `bot-sessions review 12 --provider claude --claude-args "--model opus"` + "\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 	code, stdout, stderr = runContinueCode(e, "--dry-run", "--claude-args", `--append-system-prompt "be brief"`, "12")
-	if want := `bot-sessions review 12 --agent claude --claude-args '--append-system-prompt "be brief"'` + "\n"; code != 0 || stdout != want || stderr != "" {
+	if want := `bot-sessions review 12 --provider claude --claude-args '--append-system-prompt "be brief"'` + "\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 }
@@ -1096,16 +1096,16 @@ func TestLaunchKeepsAFailedRecordsErrorWhenAnotherSessionFails(t *testing.T) {
 	}
 }
 
-func TestContinueDraftAgents(t *testing.T) {
+func TestContinueDraftProviders(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	tabs := fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{41: openIssue, 42: openIssue, 43: openIssue}, []gh.Issue{issue(41), issue(42), issue(43)})
 	draft := session.New(e.dir, 1, "draft")
-	draft.Agent = "codex"
+	draft.Provider = "codex"
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{41, 42}}))
 	code, out, stderr := runContinueCode(e, "--dry-run", "43", "draft-1")
-	if code != 0 || out != "bot-sessions plan 43 --agent claude\nbot-sessions plan 41 --agent codex\nbot-sessions plan 42 --agent codex\n" {
+	if code != 0 || out != "bot-sessions plan 43 --provider claude\nbot-sessions plan 41 --provider codex\nbot-sessions plan 42 --provider codex\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
 	if code, _, stderr := runContinueCode(e, "43", "draft-1", "--claude-args", "--model opus"); code == 0 || !strings.Contains(stderr, "--claude-args requires") || len(*tabs) != 0 {
@@ -1126,10 +1126,10 @@ func TestContinueOverridesStoppedHandOff(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	tabs := fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
-	next := []string{"plan", "14", "--agent", "claude", "--claude-args", "--model opus"}
+	next := []string{"plan", "14", "--provider", "claude", "--claude-args", "--model opus"}
 	addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14}}))
-	args := []string{"14", "--agent", "codex", "--codex-args", "--model test"}
-	if code, out, stderr := runContinueCode(e, append(args, "--dry-run")...); code != 0 || out != "bot-sessions plan 14 --agent codex --codex-args \"--model test\"\n" || !slices.Equal(recordedNext(t, e), next) {
+	args := []string{"14", "--provider", "codex", "--codex-args", "--model test"}
+	if code, out, stderr := runContinueCode(e, append(args, "--dry-run")...); code != 0 || out != "bot-sessions plan 14 --provider codex --codex-args \"--model test\"\n" || !slices.Equal(recordedNext(t, e), next) {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
 	if code, _, stderr := runContinueCode(e, args...); code != 0 || len(*tabs) != 1 || !slices.Equal((*tabs)[0][len((*tabs)[0])-4:], []string{"codex", "--model", "test", "plan 14"}) {
@@ -1137,7 +1137,7 @@ func TestContinueOverridesStoppedHandOff(t *testing.T) {
 	}
 }
 
-func TestMixedAgentHandOff(t *testing.T) {
+func TestMixedProviderHandOff(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	tabs := fakeStart(t, e, "windows")
@@ -1145,9 +1145,9 @@ func TestMixedAgentHandOff(t *testing.T) {
 	next := []string{"continue", "14", "16"}
 	addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14}}))
 	draft := session.New(e.dir, 2, "draft")
-	draft.Agent = "codex"
+	draft.Provider = "codex"
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{16}}))
-	if code, out, stderr := runContinueCode(e, "14", "--dry-run"); code != 0 || out != "bot-sessions continue 14 16\n  #14 --agent claude\n  #16 --agent codex\n" {
+	if code, out, stderr := runContinueCode(e, "14", "--dry-run"); code != 0 || out != "bot-sessions continue 14 16\n  #14 --provider claude\n  #16 --provider codex\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
 	if code, _, stderr := runContinueCode(e, "14", "--claude-args", "--model opus"); code == 0 || !strings.Contains(stderr, "--claude-args requires") || !slices.Equal(recordedNext(t, e), next) {

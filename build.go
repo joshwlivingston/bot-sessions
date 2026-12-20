@@ -33,7 +33,7 @@ func newBuildCmd(e *env) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "approve and continue every recorded plan session")
 	addKindFlags(cmd.Flags(), &kinds)
-	addAgentFlags(cmd, e)
+	addProviderFlags(cmd, e)
 	return cmd
 }
 
@@ -96,7 +96,7 @@ func (e *env) continueSessions(issues []int, all, ask bool, earlier error, stdou
 			words = append(words, strconv.Itoa(n))
 		}
 		old := e.runArgs
-		e.runArgs = e.withAgentArgs(words)
+		e.runArgs = e.withProviderArgs(words)
 		defer func() { e.runArgs = old }()
 	}
 	if len(ready) > 0 {

@@ -34,7 +34,7 @@ func newContinueCmd(e *env) *cobra.Command {
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, run the commands without asking, and skip the opt-in question")
 	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that continue would run, and run none of them")
 	addKindFlags(flags, &opts.kinds)
-	addAgentFlags(cmd, e)
+	addProviderFlags(cmd, e)
 	return cmd
 }
 
@@ -111,13 +111,13 @@ func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io
 // args, or print note. handOff is the worktree of the session that recorded
 // args as its hand-off command.
 type step struct {
-	issue   int
-	agent   string
-	pending []string
-	preview string
-	args    []string
-	note    string
-	handOff string
+	issue    int
+	provider string
+	pending  []string
+	preview  string
+	args     []string
+	note     string
+	handOff  string
 }
 
 // stageFacts is what continue knows about one issue.
@@ -300,7 +300,7 @@ func (e *env) nextSteps(root string, records []session.Session) (steps []step, i
 	if err != nil {
 		return nil, nil, err
 	}
-	e.indexAgents(records)
+	e.indexProviders(records)
 	var handOffs []string
 	for _, n := range numbers {
 		if slices.Contains(missing, n) {
@@ -402,7 +402,7 @@ func (e *env) continueSteps(numbers []int, labels []string, mode string, stderr 
 	if !ok {
 		return nil, false
 	}
-	e.indexAgents(records)
+	e.indexProviders(records)
 	var handOffs []string
 	for _, n := range numbers {
 		if mode != "" {
@@ -523,7 +523,7 @@ func (e *env) runContinueCommand(s step, ask bool, stdout, stderr io.Writer) err
 	// turn ends. continue's own command line would take the step again from
 	// the beginning, and build would then find no draft to approve.
 	old := e.runArgs
-	e.runArgs = e.withAgentArgs(args)
+	e.runArgs = e.withProviderArgs(args)
 	defer func() { e.runArgs = old }()
 	words, mode := args[1:], ""
 	if args[0] == "restart" {
@@ -590,16 +590,16 @@ func (e *env) prepareSteps(steps []step) error {
 		if s.handOff != "" && s.pending == nil {
 			s.pending = s.args
 		}
-		if !launches(s.args) || s.agent != "" {
+		if !launches(s.args) || s.provider != "" {
 			continue
 		}
-		s.agent = e.selectedAgent(s.issue)
+		s.provider = e.selectedProvider(s.issue)
 		if s.handOff != "" {
 			if err := e.prepareHandOff(s); err != nil {
 				return err
 			}
 		}
-		if err := e.checkAgent(s.agent); err != nil {
+		if err := e.checkProvider(s.provider); err != nil {
 			return err
 		}
 	}
@@ -618,9 +618,9 @@ func (e *env) stepLine(s step, preview bool) string {
 		}
 	} else {
 		if preview {
-			run.agent = s.agent
+			run.provider = s.provider
 		}
-		args = run.withAgentArgs(args)
+		args = run.withProviderArgs(args)
 	}
 	return e.selfCommand(quoteWords(args))
 }
@@ -644,8 +644,8 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 			continue
 		}
 		run := *e
-		if s.agent == "codex" || e.agent != "" {
-			run.agent = s.agent
+		if s.provider == "codex" || e.provider != "" {
+			run.provider = s.provider
 		}
 		if err := run.runCommand(&run, s, ask, stdout, stderr); err != nil {
 			if !errors.Is(err, errReported) {

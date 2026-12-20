@@ -66,7 +66,7 @@ type env struct {
 	// runArgs holds this run's arguments after the -C options, so that a
 	// session's wrapper can run the command again after the session ends.
 	runArgs []string
-	agentOptions
+	providerOptions
 	// roborevArgs holds the words of this run's --roborev-args, which the
 	// roborev review that the run queues gets.
 	roborevArgs []string

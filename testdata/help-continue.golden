@@ -26,7 +26,6 @@ Usage:
   bot-sessions continue [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)
 
 Flags:
-      --agent string         choose claude or codex for this workflow (default claude for new workflows)
   -a, --all                  run the next step for every open issue, every issue with a recorded session and every ready draft session
       --claude-args string   pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument
       --codex-args string    pass flags to each Codex CLI session this command opens as one quoted argument
@@ -34,6 +33,7 @@ Flags:
   -h, --help                 help for continue
       --issues-only          leave pull requests out of the numbers and ranges
   -m, --mode string          run this stage's command for each issue instead: plan, build, review, merge or end
+      --provider string      choose claude or codex for this workflow (default claude for new workflows)
       --prs-only             leave issues out of the numbers and ranges
   -y, --yes                  with --all, run the commands without asking, and skip the opt-in question
 

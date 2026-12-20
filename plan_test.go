@@ -667,7 +667,7 @@ func TestPlanClaudeArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
-	if code, _, stderr := runPlanCode(e, "14", "--agent", "claude", "--claude-args", "--model opus"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "14", "--provider", "claude", "--claude-args", "--model opus"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
@@ -703,7 +703,7 @@ func TestPlanClaudeArgsUnclosedQuote(t *testing.T) {
 	}
 }
 
-func TestPlanAgents(t *testing.T) {
+func TestPlanProviders(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	launches := fakeStart(t, e, "windows")
@@ -711,17 +711,17 @@ func TestPlanAgents(t *testing.T) {
 		flags []string
 		want  string
 	}{
-		{[]string{"--agent", "other"}, "choose claude or codex"},
-		{[]string{"--agent", "codex", "--claude-args", "x"}, "--claude-args requires"},
+		{[]string{"--provider", "other"}, "choose claude or codex"},
+		{[]string{"--provider", "codex", "--claude-args", "x"}, "--claude-args requires"},
 		{[]string{"--codex-args", "x"}, "--codex-args requires"},
-		{[]string{"--agent", "codex", "--codex-args", "'x"}, "--codex-args has an unclosed"},
+		{[]string{"--provider", "codex", "--codex-args", "'x"}, "--codex-args has an unclosed"},
 	} {
 		code, _, stderr := runPlanCode(e, append([]string{"12", "14"}, tc.flags...)...)
 		if code == 0 || !strings.Contains(stderr, tc.want) || len(*launches) != 0 {
 			t.Fatalf("%q: code %d, stderr %q, launches %q", tc.flags, code, stderr, *launches)
 		}
 	}
-	if code, _, stderr := runPlanCode(e, "12", "14", "--agent", "codex", "--codex-args", "--add-dir 'my dir'"); code != 0 || len(*launches) != 2 {
+	if code, _, stderr := runPlanCode(e, "12", "14", "--provider", "codex", "--codex-args", "--add-dir 'my dir'"); code != 0 || len(*launches) != 2 {
 		t.Fatalf("code %d, stderr %q, launches %q", code, stderr, *launches)
 	}
 	for i, prompt := range []string{"plan 12", "plan 14"} {
@@ -733,14 +733,14 @@ func TestPlanAgents(t *testing.T) {
 	}
 }
 
-func TestInvalidStoredAgent(t *testing.T) {
+func TestInvalidStoredProvider(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	tabs := fakeStart(t, e, "windows")
 	draft := session.New(e.dir, 1, "draft")
-	draft.Agent = "other"
+	draft.Provider = "other"
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{14}}))
-	if code, _, stderr := runPlanCode(e, "14"); code == 0 || !strings.Contains(stderr, "unknown agent \"other\"; choose claude or codex") || len(*tabs) != 0 {
+	if code, _, stderr := runPlanCode(e, "14"); code == 0 || !strings.Contains(stderr, "unknown provider \"other\"; choose claude or codex") || len(*tabs) != 0 {
 		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
 	}
 }

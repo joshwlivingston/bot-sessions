@@ -273,6 +273,33 @@ func TestReviewBranchRoborevArgs(t *testing.T) {
 	}
 }
 
+func TestReviewerProvider(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir, Provider: "codex"})
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
+	f.install(t, e)
+	for _, tc := range []struct{ provider, args, problem string }{
+		{"other", "", "choose claude or codex"},
+		{"claude", "--agent=codex", "either --reviewer-provider"},
+	} {
+		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-provider", tc.provider, "--roborev-args", tc.args); code == 0 || !strings.Contains(stderr, tc.problem) || len(f.runs) != 0 {
+			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
+		}
+	}
+	for provider, name := range map[string]string{"claude": "claude-code", "codex": "codex"} {
+		f.runs = nil
+		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-provider", provider, "--roborev-args", "--model test"); code != 0 || len(f.runs) != 2 {
+			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
+		}
+		for _, r := range f.runs {
+			if !slices.Equal(r.roborevArgs, []string{"--agent", name, "--model", "test"}) {
+				t.Errorf("%s flags = %q", r.label, r.roborevArgs)
+			}
+		}
+	}
+}
+
 func TestReviewBranchRoborevArgsUnclosedQuote(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)

@@ -68,25 +68,25 @@ func splitWords(flag, value string) ([]string, error) {
 	return words, nil
 }
 
-type agentOptions struct {
-	agent  string
-	agents map[int]string
-	flag   string
-	text   string
-	extra  []string
+type providerOptions struct {
+	provider  string
+	providers map[int]string
+	flag      string
+	text      string
+	extra     []string
 }
 
-func addAgentFlags(cmd *cobra.Command, e *env) {
+func addProviderFlags(cmd *cobra.Command, e *env) {
 	f := cmd.Flags()
-	choice := f.String("agent", "", "choose claude or codex for this workflow (default claude for new workflows)")
+	choice := f.String("provider", "", "choose claude or codex for this workflow (default claude for new workflows)")
 	if cmd.Name() != "queue" {
 		f.String("claude-args", "", `pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument`)
 		f.String("codex-args", "", "pass flags to each Codex CLI session this command opens as one quoted argument")
 	}
 	cmd.PreRunE = func(*cobra.Command, []string) error {
-		e.agentOptions = agentOptions{agent: *choice}
-		if f.Changed("agent") {
-			if err := validateAgent(*choice); err != nil {
+		e.providerOptions = providerOptions{provider: *choice}
+		if f.Changed("provider") {
+			if err := validateProvider(*choice); err != nil {
 				return err
 			}
 		}
@@ -95,8 +95,8 @@ func addAgentFlags(cmd *cobra.Command, e *env) {
 			if !f.Changed(flag) {
 				continue
 			}
-			if e.flag != "" || (e.agent != "" && name != e.agent) {
-				return fmt.Errorf("--%s requires --agent %s", flag, name)
+			if e.flag != "" || (e.provider != "" && name != e.provider) {
+				return fmt.Errorf("--%s requires --provider %s", flag, name)
 			}
 			e.flag = "--" + flag
 			e.text, _ = f.GetString(flag)
@@ -110,70 +110,70 @@ func addAgentFlags(cmd *cobra.Command, e *env) {
 	}
 }
 
-func (e *env) resolveAgents(records []session.Session, issues []int) error {
-	e.indexAgents(records)
+func (e *env) resolveProviders(records []session.Session, issues []int) error {
+	e.indexProviders(records)
 	for _, n := range issues {
-		if err := e.checkAgent(e.selectedAgent(n)); err != nil {
+		if err := e.checkProvider(e.selectedProvider(n)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (e *env) indexAgents(records []session.Session) {
-	e.agents = make(map[int]string)
+func (e *env) indexProviders(records []session.Session) {
+	e.providers = make(map[int]string)
 	origin := os.Getenv(worktreeEnv)
 	fallback := "claude"
 	for _, r := range records {
 		if r.Mode == "draft" || r.Mode == session.SetupMode {
 			if origin != "" && e.samePath(origin, r.Worktree) {
-				fallback = agentName(r.Agent)
+				fallback = providerName(r.Provider)
 			}
 			for _, n := range r.Step().Issues() {
-				e.agents[n] = agentName(r.Agent)
+				e.providers[n] = providerName(r.Provider)
 			}
 		}
 	}
 	for _, r := range records {
 		if r.Known() && r.HasIssue() {
-			e.agents[r.Issue] = agentName(r.Agent)
+			e.providers[r.Issue] = providerName(r.Provider)
 		}
 	}
-	e.agents[0] = fallback
+	e.providers[0] = fallback
 }
 
-func agentName(name string) string {
+func providerName(name string) string {
 	if name == "" {
 		return "claude"
 	}
 	return name
 }
 
-func validateAgent(name string) error {
+func validateProvider(name string) error {
 	if name != "claude" && name != "codex" {
-		return fmt.Errorf("unknown agent %q; choose claude or codex", name)
+		return fmt.Errorf("unknown provider %q; choose claude or codex", name)
 	}
 	return nil
 }
 
-func (o agentOptions) checkAgent(name string) error {
-	if err := validateAgent(name); err != nil {
+func (o providerOptions) checkProvider(name string) error {
+	if err := validateProvider(name); err != nil {
 		return err
 	}
 	if o.flag != "" && o.flag != "--"+name+"-args" {
-		return fmt.Errorf("%s requires --agent %s", o.flag, strings.TrimSuffix(strings.TrimPrefix(o.flag, "--"), "-args"))
+		return fmt.Errorf("%s requires --provider %s", o.flag, strings.TrimSuffix(strings.TrimPrefix(o.flag, "--"), "-args"))
 	}
 	return nil
 }
 
-func (e *env) selectedAgent(n int) string {
-	if e.agent != "" {
-		return e.agent
+func (e *env) selectedProvider(n int) string {
+	if e.provider != "" {
+		return e.provider
 	}
-	if name := e.agents[n]; name != "" {
+	if name := e.providers[n]; name != "" {
 		return name
 	}
-	return agentName(e.agents[0])
+	return providerName(e.providers[0])
 }
 
 // addRoborevArgsFlag adds --roborev-args to a command that queues a
@@ -181,11 +181,28 @@ func (e *env) selectedAgent(n int) string {
 // value fails before the review is queued.
 func addRoborevArgsFlag(cmd *cobra.Command, e *env) {
 	var text string
-	cmd.Flags().StringVar(&text, "roborev-args", "", `pass these flags to roborev run, such as "--agent codex --model gpt-5", as one quoted argument`)
+	reviewer := cmd.Flags().String("reviewer-provider", "", "choose claude or codex for both roborev reviews (default from roborev)")
+	cmd.Flags().StringVar(&text, "roborev-args", "", `pass these flags to roborev run, such as "--model gpt-5", as one quoted argument`)
 	cmd.PreRunE = func(*cobra.Command, []string) error {
 		var err error
 		e.roborevArgs, err = splitWords("--roborev-args", text)
-		return err
+		if err != nil || !cmd.Flags().Changed("reviewer-provider") {
+			return err
+		}
+		if err := validateProvider(*reviewer); err != nil {
+			return err
+		}
+		for _, arg := range e.roborevArgs {
+			if arg == "--agent" || strings.HasPrefix(arg, "--agent=") {
+				return fmt.Errorf("choose the reviewer with either --reviewer-provider or --agent in --roborev-args")
+			}
+		}
+		name := *reviewer
+		if name == "claude" {
+			name = "claude-code"
+		}
+		e.roborevArgs = append([]string{"--agent", name}, e.roborevArgs...)
+		return nil
 	}
 }
 
@@ -193,13 +210,13 @@ func launches(args []string) bool {
 	return len(args) > 0 && slices.Contains([]string{"plan", "build", "review", "restart", "continue"}, args[0])
 }
 
-func (e *env) withAgentArgs(args []string) []string {
+func (e *env) withProviderArgs(args []string) []string {
 	if !launches(args) {
 		return args
 	}
 	args = slices.Clone(args)
-	if e.agent != "" {
-		args = append(args, "--agent", e.agent)
+	if e.provider != "" {
+		args = append(args, "--provider", e.provider)
 	}
 	if e.flag != "" {
 		args = append(args, e.flag, e.text)
@@ -208,22 +225,22 @@ func (e *env) withAgentArgs(args []string) []string {
 }
 
 // Keep the recorded arguments intact for takeStoppedNext. A shared handoff
-// can name issues with different agents, even when continue names only one.
+// can name issues with different providers, even when continue names only one.
 func (e *env) prepareHandOff(s *step) error {
 	flags := findCommand(s.args[0]).Flags()
 	if err := flags.Parse(s.args[1:]); err != nil {
 		return err
 	}
 	run := *e
-	if run.agent == "" {
-		run.agent, _ = flags.GetString("agent")
+	if run.provider == "" {
+		run.provider, _ = flags.GetString("provider")
 	}
 	words := []string{s.args[0]}
 	flags.Visit(func(f *pflag.Flag) {
 		switch f.Name {
-		case "agent":
+		case "provider":
 		case "codex-args", "claude-args":
-			if run.flag == "" && (run.agent == "" || f.Name == run.agent+"-args") {
+			if run.flag == "" && (run.provider == "" || f.Name == run.provider+"-args") {
 				run.flag = "--" + f.Name
 				run.text = f.Value.String()
 			}
@@ -232,7 +249,7 @@ func (e *env) prepareHandOff(s *step) error {
 		}
 	})
 	words = append(words, flags.Args()...)
-	s.pending = run.withAgentArgs(words)
+	s.pending = run.withProviderArgs(words)
 	var choices []string
 	mixed := false
 	for _, arg := range flags.Args() {
@@ -240,24 +257,24 @@ func (e *env) prepareHandOff(s *step) error {
 		if err != nil {
 			continue
 		}
-		name := run.selectedAgent(n)
-		if err := run.checkAgent(name); err != nil {
+		name := run.selectedProvider(n)
+		if err := run.checkProvider(name); err != nil {
 			return err
 		}
-		if len(choices) > 0 && name != s.agent {
+		if len(choices) > 0 && name != s.provider {
 			mixed = true
 		}
-		s.agent = name
-		choices = append(choices, fmt.Sprintf("  #%d --agent %s", n, name))
+		s.provider = name
+		choices = append(choices, fmt.Sprintf("  #%d --provider %s", n, name))
 	}
 	if mixed {
 		s.preview = e.selfCommand(quoteWords(s.pending)) + "\n" + strings.Join(choices, "\n")
 	} else {
 		if len(choices) == 0 {
-			s.agent = run.selectedAgent(s.issue)
+			s.provider = run.selectedProvider(s.issue)
 		}
-		run.agent = s.agent
-		s.preview = e.selfCommand(quoteWords(run.withAgentArgs(words)))
+		run.provider = s.provider
+		s.preview = e.selfCommand(quoteWords(run.withProviderArgs(words)))
 	}
 	return nil
 }

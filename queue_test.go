@@ -475,7 +475,7 @@ func TestPollRunsUnblockedIssues(t *testing.T) {
 	if want := []string{"plan 61 without asking"}; !slices.Equal(*ran, want) {
 		t.Errorf("commands = %q, want %q", *ran, want)
 	}
-	for _, want := range []string{" took #60, #61 off the queue\n", " #60 is done\n", " bot-sessions plan 61 --agent claude\n"} {
+	for _, want := range []string{" took #60, #61 off the queue\n", " #60 is done\n", " bot-sessions plan 61 --provider claude\n"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout = %q, want it to hold %q", stdout, want)
 		}
@@ -769,8 +769,8 @@ func TestQueueRefreshTakesOffNumbersThatArentIssues(t *testing.T) {
 	ran := recordCommands(t, e)
 	setQueue(t, e, 40, 99)
 	code, stdout, stderr := runQueueCode(e, "--refresh")
-	if _, ok := loadQueue(t, e).Agents[99]; ok {
-		t.Error("missing issue kept its agent")
+	if _, ok := loadQueue(t, e).Providers[99]; ok {
+		t.Error("missing issue kept its provider")
 	}
 	if want := "bot-sessions queue: #99 isn't an issue in o/r; took it off the queue\n"; code != 0 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and %q", code, stderr, want)
@@ -783,19 +783,19 @@ func TestQueueRefreshTakesOffNumbersThatArentIssues(t *testing.T) {
 	}
 }
 
-func TestQueueAgentsAfterRestart(t *testing.T) {
+func TestQueueProvidersAfterRestart(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
 	draft := session.New(e.dir, 1, "draft")
-	draft.Agent = "codex"
+	draft.Provider = "codex"
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{61}}))
 	e.rangeIssues = func(*env, int, int) ([]int, error) { return []int{40, 41}, nil }
-	for _, args := range [][]string{{"--all", "--yes", "--agent", "codex"}, {"40:41"}, {"41", "--agent", "claude"}, {"--remove", "52"}, {"61"}} {
+	for _, args := range [][]string{{"--all", "--yes", "--provider", "codex"}, {"40:41"}, {"41", "--provider", "claude"}, {"--remove", "52"}, {"61"}} {
 		if code, _, stderr := runQueueCode(e, args...); code != 0 {
 			t.Fatalf("%q: %s", args, stderr)
 		}
 	}
-	if q := loadQueue(t, e); len(q.Agents) != 3 || q.Agents[61] != "codex" || q.Agents[40] != "codex" || q.Agents[41] != "claude" {
+	if q := loadQueue(t, e); len(q.Providers) != 3 || q.Providers[61] != "codex" || q.Providers[40] != "codex" || q.Providers[41] != "claude" {
 		t.Fatalf("queue = %+v", q)
 	}
 	if err := e.dropRecord(draft.Worktree); err != nil {
@@ -811,19 +811,19 @@ func TestQueueAgentsAfterRestart(t *testing.T) {
 	if !slices.Contains((*tabs)[0], "codex") || !slices.Contains((*tabs)[1], "claude") || !slices.Contains((*tabs)[2], "codex") {
 		t.Errorf("tabs = %q", *tabs)
 	}
-	if q := loadQueue(t, fresh); len(q.Issues)+len(q.Agents) != 0 {
+	if q := loadQueue(t, fresh); len(q.Issues)+len(q.Providers) != 0 {
 		t.Errorf("queue = %+v", q)
 	}
 }
 
-func TestQueueKeepsUnsupportedAgent(t *testing.T) {
+func TestQueueKeepsUnsupportedProvider(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
 	setQueue(t, e, 61)
-	if err := e.updateQueue(func(q *queueState) { q.Agents[61] = "other" }); err != nil {
+	if err := e.updateQueue(func(q *queueState) { q.Providers[61] = "other" }); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, stderr := runQueueCode(e, "--refresh"); code == 0 || !strings.Contains(stderr, "#61: unknown agent \"other\"") || !slices.Equal(queuedIssues(t, e), []int{61}) {
+	if code, _, stderr := runQueueCode(e, "--refresh"); code == 0 || !strings.Contains(stderr, "#61: unknown provider \"other\"") || !slices.Equal(queuedIssues(t, e), []int{61}) {
 		t.Fatalf("queue %v, stderr %q", queuedIssues(t, e), stderr)
 	}
 }

@@ -90,7 +90,7 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 	}
 	// Build must reject mismatched flags before approving any draft.
 	if !hint {
-		if err := e.resolveAgents(records, issues); err != nil {
+		if err := e.resolveProviders(records, issues); err != nil {
 			return nil, err
 		}
 	}

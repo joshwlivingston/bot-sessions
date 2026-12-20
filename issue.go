@@ -32,7 +32,7 @@ func newDraftCmd(e *env) *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "read the message from this file")
-	addAgentFlags(cmd, e)
+	addProviderFlags(cmd, e)
 	return cmd
 }
 
@@ -101,7 +101,7 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := e.resolveAgents(records, []int{0}); err != nil {
+	if err := e.resolveProviders(records, []int{0}); err != nil {
 		return err
 	}
 	dir, err := e.sessionsDir(e)
