@@ -475,7 +475,7 @@ func TestPollRunsUnblockedIssues(t *testing.T) {
 	if want := []string{"plan 61 without asking"}; !slices.Equal(*ran, want) {
 		t.Errorf("commands = %q, want %q", *ran, want)
 	}
-	for _, want := range []string{" took #60, #61 off the queue\n", " #60 is done\n", " bot-sessions plan 61\n"} {
+	for _, want := range []string{" took #60, #61 off the queue\n", " #60 is done\n", " bot-sessions plan 61 --agent claude\n"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout = %q, want it to hold %q", stdout, want)
 		}
@@ -684,7 +684,9 @@ func TestQueueRefreshRunsUnblockedIssues(t *testing.T) {
 	e := newQueueEnv(t)
 	starts := fakePoller(e)
 	ran := recordCommands(t, e)
-	setQueue(t, e, 40, 60, 61)
+	if err := e.updateQueue(func(q *queueState) { q.Issues = []int{40, 60, 61} }); err != nil {
+		t.Fatal(err)
+	}
 	code, stdout, stderr := runQueueCode(e, "--refresh")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -767,6 +769,9 @@ func TestQueueRefreshTakesOffNumbersThatArentIssues(t *testing.T) {
 	ran := recordCommands(t, e)
 	setQueue(t, e, 40, 99)
 	code, stdout, stderr := runQueueCode(e, "--refresh")
+	if _, ok := loadQueue(t, e).Agents[99]; ok {
+		t.Error("missing issue kept its agent")
+	}
 	if want := "bot-sessions queue: #99 isn't an issue in o/r; took it off the queue\n"; code != 0 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and %q", code, stderr, want)
 	}
@@ -775,5 +780,32 @@ func TestQueueRefreshTakesOffNumbersThatArentIssues(t *testing.T) {
 	}
 	if got, want := queuedIssues(t, e), []int{40}; !slices.Equal(got, want) || len(*ran) != 0 {
 		t.Errorf("queue = %v, commands = %q, want %v and none", got, *ran, want)
+	}
+}
+
+func TestQueueAgentsAfterRestart(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	e.rangeIssues = func(*env, int, int) ([]int, error) { return []int{40, 41}, nil }
+	for _, args := range [][]string{{"--all", "--yes", "--agent", "codex"}, {"40:41"}, {"41", "--agent", "claude"}, {"--remove", "52"}} {
+		if code, _, stderr := runQueueCode(e, args...); code != 0 {
+			t.Fatalf("%q: %s", args, stderr)
+		}
+	}
+	if q := loadQueue(t, e); len(q.Agents) != 2 || q.Agents[40] != "codex" || q.Agents[41] != "claude" {
+		t.Fatalf("queue = %+v", q)
+	}
+	fresh := testEnv(t, e.dir)
+	tabs := fakeStart(t, fresh, "windows")
+	setStages(t, fresh, map[int]gh.MergeTarget{40: openIssue, 41: openIssue}, []gh.Issue{issue(40), issue(41)})
+	setPoller(t, fresh, nil)
+	if code, _, stderr := runPoll(t, fresh, 1); code != 0 || len(*tabs) != 2 {
+		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+	}
+	if !slices.Contains((*tabs)[0], "codex") || !slices.Contains((*tabs)[1], "claude") {
+		t.Errorf("tabs = %q", *tabs)
+	}
+	if q := loadQueue(t, fresh); len(q.Issues)+len(q.Agents) != 0 {
+		t.Errorf("queue = %+v", q)
 	}
 }
