@@ -68,8 +68,8 @@ flowchart TD
     class issue,pr,main ghNode
 
     style workflow fill:none,stroke:none
-    style Definition fill:#8b949e11,stroke:#8b949e66,stroke-dasharray: 5 5
-    style Execution fill:#8b949e11,stroke:#8b949e66,stroke-dasharray: 5 5
+    style Definition fill:#8b949e11
+    style Execution fill:#8b949e11
 
     %% Mute restart and self-loop lines (indices 6-15; invisible link is index 20)
     linkStyle 6,7,8,9,10,11,12,13,14,15 stroke-opacity:0.35,stroke-width:1.5px
