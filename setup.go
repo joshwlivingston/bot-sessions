@@ -23,9 +23,9 @@ func newSetupCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "setup",
 		Short:       summary,
-		Long:        summary + "\n\nThe session runs the selected provider in this terminal and folder. It reports the bot-sessions doctor warnings and failures, the rules and hooks that conflict with bot-sessions, the repository's issue settings and labels, the token's access to blockers and parents, the issue templates that conflict with the shared rules, and the open issues without the bot-sessions label. It changes no file and makes no GitHub write. It ends with one bot-sessions draft command for each change that it proposes. In Claude Code, bot-sessions approval asks before each one runs.",
+		Long:        summary + "\n\nThe session runs the selected provider in this terminal and folder. It reports the bot-sessions doctor warnings and failures, the rules and hooks that conflict with bot-sessions, the repository's issue settings and labels, the token's access to blockers and parents, the issue templates that conflict with the shared rules, and the open issues without the bot-sessions label. It changes no file and makes no GitHub write. It ends with one bot-sessions draft command for each change that it proposes. The selected provider asks for approval before each one runs.",
 		Args:        cobra.NoArgs,
-		Annotations: toolsAnnotation("git", "claude"),
+		Annotations: toolsAnnotation("git"),
 		RunE: runE(func(_ []string, stdout, stderr io.Writer) int {
 			return e.runSetup(stdout, stderr)
 		}),
@@ -38,7 +38,7 @@ func newSetupCmd(e *env) *cobra.Command {
 // bot-sessions runs in. Its preflight leaves gh out, because the session's
 // bot-sessions doctor check reports a gh problem with its fix.
 func (e *env) runSetup(stdout, stderr io.Writer) int {
-	if err := validateProvider(e.selectedProvider(0)); err != nil {
+	if err := e.requireProviders(e.selectedProvider(0)); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)
 		return 1
 	}

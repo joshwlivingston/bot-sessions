@@ -21,7 +21,7 @@ func newPlanCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(planSynopsis, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\n" + planHelp,
-		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		Annotations: toolsAnnotation("git", "gh", "roborev", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runPlan(all, kinds, args, stdout, stderr)
 		}),

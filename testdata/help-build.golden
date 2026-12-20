@@ -9,7 +9,7 @@ Flags:
   -a, --all                    approve and continue every recorded plan session
   -h, --help                   help for build
       --issues-only            leave pull requests out of the numbers and ranges
-      --provider string        choose claude or codex for this workflow (default claude for new workflows)
+      --provider string        choose claude or codex (default claude). Codex CLI 0.173.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
       --provider-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
       --prs-only               leave issues out of the numbers and ranges
 

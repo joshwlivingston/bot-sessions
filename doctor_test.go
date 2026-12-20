@@ -23,6 +23,7 @@ var versionOutputs = map[string]string{
 	"gh":      "gh version 2.86.0 (2026-01-21)\nhttps://github.com/cli/cli/releases/tag/v2.86.0\n",
 	"roborev": "roborev v0.69.0\n",
 	"claude":  "2.1.332 (Claude Code)\n",
+	"codex":   "codex-cli 0.173.0\n",
 	"tmux":    "tmux 3.4\n",
 }
 
@@ -110,7 +111,7 @@ func TestDoctorProblems(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "darwin")
-	e.lookPath = missingTool("claude", "git")
+	e.lookPath = missingTool("claude", "codex", "git")
 	e.ghAuth = ghSignedOut
 	code, stdout, stderr := runDoctorCode(t, e)
 	if code != 1 || stderr != "" {

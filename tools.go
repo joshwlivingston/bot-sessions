@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 
 	// main.go's version variable holds the build's own version.
@@ -68,6 +71,36 @@ const (
 	roborevInstall = `curl -fsSL https://roborev.io/install.sh | bash`
 	claudeInstall  = `curl -fsSL https://claude.ai/install.sh | bash`
 )
+
+const codexInstall = "https://developers.openai.com/codex/cli/"
+
+var codexTool = tool{name: codex.Program, versionArgs: []string{"--version"}, minVersion: "0.173.0", fix: map[string]string{"linux": codexInstall}, update: map[string]string{"linux": codexInstall}}
+
+func (e *env) requireProviders(names ...string) error {
+	var problems []error
+	for i, name := range names {
+		if slices.Contains(names[:i], name) {
+			continue
+		}
+		if err := validateProvider(name); err != nil {
+			return err
+		}
+		t := codexTool
+		if name == claude.Program {
+			t = e.toolsNamed(claude.Program)[0]
+		} else if err := codex.ValidateArgs(e.extra); err != nil {
+			return err
+		}
+		if _, err := e.lookPath(name); err != nil {
+			problems = append(problems, errors.New(t.missing(e).String()))
+			continue
+		}
+		if _, p := t.versionCheck(e); !p.isZero() {
+			problems = append(problems, errors.New(p.String()))
+		}
+	}
+	return errors.Join(problems...)
+}
 
 var tools = []tool{
 	{
@@ -156,6 +189,8 @@ func defaultToolVersion(e *env, name string) (vers.Info, error) {
 		return e.gh.Version()
 	case "roborev":
 		return e.roborev.Version()
+	case codex.Program:
+		return codex.Version()
 	case claude.Program:
 		return e.claude.Version()
 	case "tmux":

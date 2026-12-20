@@ -28,7 +28,7 @@ func newDraftCmd(e *env) *cobra.Command {
 		Use:         `draft ("MESSAGE" | --file PATH)`,
 		Short:       "open a session that drafts an issue, or a set of linked issues, from a message and files them",
 		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions plan does. bot-sessions approval lets only a session that bot-sessions draft opened file an issue.",
-		Annotations: toolsAnnotation("git", "claude", "wt", "tmux"),
+		Annotations: toolsAnnotation("git", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runDraft(file, args, stdout, stderr)
 		}),
@@ -88,6 +88,14 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	records, err := e.loadSessions()
+	if err != nil {
+		return err
+	}
+	e.indexProviders(records)
+	if err := e.requireProviders(e.selectedProvider(0)); err != nil {
+		return err
+	}
 	if err := e.ensureIgnored(root, session.WorktreesFolder, stdout); err != nil {
 		return err
 	}
@@ -97,14 +105,6 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	}
 	base, err := e.freshBase(root, e.upstreamRemote(root))
 	if err != nil {
-		return err
-	}
-	records, err := e.loadSessions()
-	if err != nil {
-		return err
-	}
-	e.indexProviders(records)
-	if err := validateProvider(e.selectedProvider(0)); err != nil {
 		return err
 	}
 	dir, err := e.sessionsDir(e)

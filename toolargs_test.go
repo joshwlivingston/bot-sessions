@@ -2,7 +2,10 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func TestSplitWords(t *testing.T) {
@@ -33,5 +36,22 @@ func TestSplitWords(t *testing.T) {
 		if got, err := splitWords("--provider-args", value); err == nil || err.Error() != want {
 			t.Errorf("splitWords(%q) = %q, %v, want error %q", value, got, err, want)
 		}
+	}
+}
+
+func TestMixedProviderCheck(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	e.lookPath = missingTool("claude", "codex")
+	records := []session.Session{{Mode: "build", Issue: 14, Provider: "codex"}}
+	err := e.resolveProviders(records, []int{12, 14})
+	if err == nil || !strings.Contains(err.Error(), "claude is not installed") || !strings.Contains(err.Error(), codexInstall) {
+		t.Fatalf("mixed selection: %v", err)
+	}
+	e.provider = "codex"
+	e.lookPath = missingTool("claude")
+	if err := e.resolveProviders(records, []int{12, 14}); err != nil {
+		t.Fatal(err)
 	}
 }

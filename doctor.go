@@ -52,7 +52,14 @@ func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	for _, t := range tools {
-		if t.onThisSystem(e) && toolUsed(t.name) {
+		if t.name == claude.Program {
+			if _, err := e.lookPath(claude.Program); err != nil {
+				if _, err := e.lookPath(codexTool.name); err == nil {
+					t = codexTool
+				}
+			}
+			report(e.toolCheck(t))
+		} else if t.onThisSystem(e) && toolUsed(t.name) {
 			report(e.toolCheck(t))
 		}
 	}

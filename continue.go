@@ -24,7 +24,7 @@ func newContinueCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(continueSynopsis, "bot-sessions "),
 		Short:       continueSummary,
 		Long:        continueSummary + "\n\n" + continueHelp,
-		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		Annotations: toolsAnnotation("git", "gh", "roborev", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runContinue(opts, args, stdout, stderr)
 		}),
@@ -111,14 +111,15 @@ func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io
 // args, or print note. handOff is the worktree of the session that recorded
 // args as its hand-off command.
 type step struct {
-	issue    int
-	provider string
-	saved    string
-	pending  []string
-	preview  string
-	args     []string
-	note     string
-	handOff  string
+	providers []string
+	issue     int
+	provider  string
+	saved     string
+	pending   []string
+	preview   string
+	args      []string
+	note      string
+	handOff   string
 }
 
 // stageFacts is what continue knows about one issue.
@@ -660,6 +661,19 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 				fmt.Fprintln(stderr, codex.ErrApproval)
 				return 1
 			}
+		}
+	}
+	if !dryRun {
+		var providers []string
+		for _, s := range steps {
+			if s.provider != "" && launches(s.args) {
+				providers = append(providers, s.provider)
+				providers = append(providers, s.providers...)
+			}
+		}
+		if err := e.requireProviders(providers...); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
+			return 1
 		}
 	}
 	code, index := 0, 0

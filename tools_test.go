@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	// main.go's version variable holds the build's own version.
@@ -170,5 +171,30 @@ func TestToolVersionUsesAdapters(t *testing.T) {
 	}
 	if _, err := e.toolVersion(e, "wt"); err == nil {
 		t.Error("toolVersion(wt) succeeded, want an error because wt has no version command")
+	}
+}
+
+func TestProviderPrerequisites(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ provider, missing, version, want string }{
+		{"codex", "claude", "", ""},
+		{"claude", "codex", "", ""},
+		{"codex", "codex", "", codexInstall},
+		{"codex", "claude", "codex-cli 0.172.0", "0.173.0"},
+	} {
+		e := testEnv(t, newStartRepo(t))
+		tabs := fakeStart(t, e, "windows")
+		e.lookPath = missingTool(tt.missing)
+		if tt.version != "" {
+			e.toolVersion = fakeVersionOutput("codex", tt.version)
+		}
+		code, _, stderr := runPlanCode(e, "14", "--provider", tt.provider)
+		if tt.want == "" {
+			if code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tt.provider) {
+				t.Errorf("provider %s: %v %s", tt.provider, *tabs, stderr)
+			}
+		} else if code != 1 || !strings.Contains(stderr, tt.want) || len(*tabs) != 0 {
+			t.Errorf("expected %s, got %s, %v", tt.want, stderr, *tabs)
+		}
 	}
 }

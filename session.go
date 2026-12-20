@@ -132,6 +132,9 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	e.dir = root
 	if argv[0] == codex.Program {
 		opts.Provider = codex.Program
+		if err := e.requireProviders(codex.Program); err != nil {
+			return err
+		}
 	}
 	if opts.replace {
 		if err := e.takeOver(worktree); err != nil {
@@ -163,7 +166,8 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err != nil {
 		return err
 	}
-	if _, err := e.sessionRules(worktree); err != nil {
+	rules, err := e.sessionRules(worktree)
+	if err != nil {
 		return fmt.Errorf("loading session rules: %w", err)
 	}
 	broker, err := codex.NewBroker(argv[0], opts.Mode, self)
@@ -175,7 +179,12 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 			_ = broker.Close()
 		}
 	}()
-	if argv[0] != codex.Program {
+	if argv[0] == codex.Program {
+		argv, err = codex.Settings(worktree, self, broker.Endpoint(), argv, rules, managedCalls, func(missing map[string]string) string { return contextCommand(self, missing) })
+		if err != nil {
+			return fmt.Errorf("loading Codex session hooks: %w", err)
+		}
+	} else {
 		repoApproval, repoRules := e.repoHooks(worktree, self)
 		argv = withSessionSettings(argv, self, opts.Step(), repoApproval, repoRules)
 	}

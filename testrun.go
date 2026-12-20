@@ -85,7 +85,7 @@ func (e *env) runTest(opts testOptions, stdout, stderr io.Writer) int {
 	if opts.repo != "" && !e.checkTools("test", e.toolsNamed("gh"), stderr) {
 		return 1
 	}
-	if opts.draft && !e.checkTools("test", e.toolsFor("draft"), stderr) {
+	if opts.draft && !e.checkTools("test", append(e.toolsFor("draft"), e.toolsNamed("claude")...), stderr) {
 		return 1
 	}
 	if _, err := e.lookPath("go"); err != nil {
