@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -272,7 +273,7 @@ func configFlags(args []string) ([]string, error) {
 	return flags, nil
 }
 
-func Settings(dir string, argv []string, rules map[string]string, identify func(string) []string, contextCommand func(map[string]string) string) ([]string, error) {
+func Settings(dir, self, endpoint string, argv []string, rules map[string]string, identify func(string) []string, contextCommand func(map[string]string) string) ([]string, error) {
 	flags, err := configFlags(argv[1:])
 	if err != nil {
 		return nil, err
@@ -286,12 +287,21 @@ func Settings(dir string, argv []string, rules map[string]string, identify func(
 		return nil, err
 	}
 	n := len(flags)
-	var required []RequiredHook
+	name := "bot_sessions_" + rand.Text()[:10]
+	flags = append(flags, "-c", `approvals_reviewer="user"`, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",omit_tools_from=["direct","deferred","code_mode"]}`)
+	required := approvalHooks(name)
 	if len(missing) > 0 {
 		command := contextCommand(missing)
 		required = append(required, RequiredHook{Event: "SessionStart", Matcher: "^startup$", Command: command, Definition: `{type="command",command=` + quote(command) + `,additionalContextLimit=0,onFailure="block"}`})
 	}
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
+		if final.Config.Reviewer != "user" {
+			return errors.New("Codex requires approvals_reviewer = user for maintainer approval. Check managed settings.")
+		}
+		server := final.Config.Servers[name]
+		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) || !slices.Contains(server.Omit, "direct") || !slices.Contains(server.Omit, "deferred") || !slices.Contains(server.Omit, "code_mode") {
+			return errors.New("Codex couldn't enable the private approval server. Check managed MCP settings.")
+		}
 		remaining, duplicates, err := missingRules(final.Hooks, rules, identify)
 		if err != nil {
 			return err
