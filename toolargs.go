@@ -81,7 +81,7 @@ type providerOptions struct {
 
 func addProviderFlags(cmd *cobra.Command, e *env) {
 	f := cmd.Flags()
-	choice := f.String("provider", "", "choose claude or codex (default claude). Codex CLI 0.173.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/")
+	choice := f.String("provider", "", "choose claude or codex (default claude for new workflows). Codex CLI 0.173.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/")
 	help := `pass flags to each session this command opens as one quoted argument, such as "--model opus"`
 	if cmd.Name() == "queue" {
 		help = "with --refresh, " + help

@@ -107,6 +107,17 @@ func TestDoctorAllTools(t *testing.T) {
 	}
 }
 
+func TestDoctorCodexOnly(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	fakeStart(t, e, "linux")
+	e.lookPath = missingTool("claude")
+	code, out, stderr := runDoctorCode(t, e)
+	if code != 0 || !strings.Contains(out, "ok   codex: codex-cli 0.173.0") || strings.Contains(out, "fail claude:") {
+		t.Fatalf("doctor: %d %s %s", code, out, stderr)
+	}
+}
+
 func TestDoctorProblems(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
