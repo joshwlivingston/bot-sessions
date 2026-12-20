@@ -20,6 +20,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -753,12 +754,39 @@ func TestSessionReleasesClaimWhenClaudeFailsToStart(t *testing.T) {
 
 func TestRegistrationPreservesReplacement(t *testing.T) {
 	e, wt := startedSession(t)
-	setWrapper(t, e, wt, os.Getpid(), time.Now())
-	err := e.register(session.Session{Worktree: wt, WrapperPID: 999999, AgentPID: 42})
-	if err == nil || !strings.Contains(err.Error(), "lost the session claim") {
-		t.Fatalf("registration error %v", err)
+	replacement := startSleeper(t)
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	writeFile(t, prompt, "build 14")
+	file := filepath.Join(t.TempDir(), "pid")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	t.Setenv("BOT_SESSIONS_HELPER", "report-pid")
+	var pid int
+	e.selfPath = func() (string, error) {
+		// Registration timestamps the child after Start.
+		e.now = func() time.Time {
+			e.now = time.Now
+			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+				data, _ := os.ReadFile(file)
+				if _, err := fmt.Sscan(string(data), &pid); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			setWrapper(t, e, wt, replacement.pid, replacement.started)
+			return time.Now()
+		}
+		return sessionSelf, nil
 	}
-	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != os.Getpid() {
+	e.moveTo(wt)
+	var stderr strings.Builder
+	args := []string{"session", "--issue", "14", "--mode", "build", "--prompt-file", prompt, "--", os.Args[0]}
+	if code := e.run(args, io.Discard, &stderr); code != 0 || !strings.Contains(stderr.String(), "lost the session claim") {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	if pid == 0 || runner.Alive(pid, time.Now()) || readFile(t, prompt) != "build 14" {
+		t.Fatalf("failed registration of child %d must stop it and preserve the prompt", pid)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != replacement.pid || !replacement.running() {
 		t.Fatalf("records %+v, %v", records, err)
 	}
 }

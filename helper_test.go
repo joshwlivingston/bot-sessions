@@ -24,6 +24,11 @@ func TestMain(m *testing.M) {
 	case "":
 		os.Unsetenv(gh.TokenEnv)
 		os.Exit(runWithFixtures(m))
+	case "report-pid":
+		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS"), []byte(fmt.Sprint(os.Getpid())), 0o644); err != nil {
+			os.Exit(1)
+		}
+		fallthrough
 	case "sleep":
 		time.Sleep(time.Minute)
 	case "spawn":
