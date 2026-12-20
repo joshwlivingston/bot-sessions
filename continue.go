@@ -488,7 +488,7 @@ func (e *env) loadStageFacts(root string, numbers []int, records []session.Sessi
 			if r.Issue == n && r.Known() && r.HasIssue() {
 				f.records = append(f.records, r)
 			}
-			if next := r.Next(); len(next) > 0 && r.Known() && (r.Issue == n && r.HasIssue() || slices.Contains(next[1:], strconv.Itoa(n))) {
+			if next := r.Next(); len(next) > 0 && r.Known() && !slices.Contains(e.resolvedHandOffs, r.Worktree) && (r.Issue == n && r.HasIssue() || slices.Contains(next[1:], strconv.Itoa(n))) {
 				f.handOffs = append(f.handOffs, r)
 			}
 		}

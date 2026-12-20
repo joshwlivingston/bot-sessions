@@ -75,7 +75,9 @@ type env struct {
 	dequeuedProviders map[int]string
 	// A queued choice takes precedence over an older stopped handoff.
 	handOffProvider string
-	handOffArgsOnly bool
+	// A nested continue sees hand-offs its parent will already have taken.
+	resolvedHandOffs []string
+	handOffArgsOnly  bool
 	// reviewerArgs holds the words of this run's --reviewer-args, which the
 	// roborev review that the run queues gets.
 	reviewerArgs []string

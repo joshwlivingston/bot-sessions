@@ -14,6 +14,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -149,7 +150,7 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 			return t, errors.New(strings.TrimSpace(details.String()))
 		}
 		if sel.lookupErr != nil {
-			return t, sel.lookupErr
+			fmt.Fprintln(&details, "Warning: only recorded issues are available.", sel.lookupErr)
 		}
 	}
 	t.Issues = append([]int{}, sel.issues...)
@@ -197,8 +198,10 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 			words := step.args
 			if step.handOff != "" {
 				words = step.pending
+				// takeStoppedNext clears this record before the nested command runs.
+				e.resolvedHandOffs = append(e.resolvedHandOffs, step.handOff)
 			}
-			if len(words) == 0 || !slices.Contains([]string{"plan", "build", "review", "merge", "end", "restart"}, words[0]) {
+			if len(words) == 0 || words[0] != "merge" && !slices.Contains(session.HandOffCommands, words[0]) {
 				return t, errors.New("unrecognized next step")
 			}
 			targets, err := e.approvalTargets(root, words)

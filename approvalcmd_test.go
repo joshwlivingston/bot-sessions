@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func runApprovalCommand(t *testing.T, e *env, command string) (int, string) {
@@ -94,6 +96,35 @@ func TestApprovalSelectedIssues(t *testing.T) {
 	decision, reason := hookDecision(t, out)
 	if code != 0 || decision != "ask" || !strings.Contains(reason, "PR #13 closes #14") || !strings.Contains(reason, "Issues: "+refs([]int{12, 14})) {
 		t.Fatalf("code %d, output %s", code, out)
+	}
+}
+
+func TestApprovalStoppedContinue(t *testing.T) {
+	t.Parallel()
+	e, wt := handOffPlan(t, false)
+	if _, err := e.updateRecord(wt, func(r *session.Session) {
+		r.TakeNext()
+		r.RecordNext([]string{"continue", "14"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := approval.Evaluate("bot-sessions continue 14", "", e.dir, "build", e.approvalTargets)
+	if got.Denial != "" || !strings.Contains(got.Request, "bot-sessions continue 14") || len(recordedNext(t, e)) == 0 {
+		t.Fatalf("hand-off changed or missing: %+v", got)
+	}
+}
+
+func TestApprovalLookupFailure(t *testing.T) {
+	t.Parallel()
+	e, _ := handOffPlan(t, false)
+	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return nil, errors.New("offline") }
+	got := approval.Evaluate("bot-sessions end 14 15", "", e.dir, "build", e.approvalTargets)
+	if got.Denial != "" || !strings.Contains(got.Request, "offline") || !strings.Contains(got.Request, "Issues: #14") {
+		t.Fatalf("recorded issue: %+v", got)
+	}
+	got = approval.Evaluate("bot-sessions plan 15", "", e.dir, "build", e.approvalTargets)
+	if !strings.Contains(got.Denial, "offline") || got.Request != "" {
+		t.Fatalf("unresolved selection: %+v", got)
 	}
 }
 

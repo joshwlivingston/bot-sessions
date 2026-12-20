@@ -1213,11 +1213,7 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 		return p.String()
 	}
 	p.add("Ref", job.GitRef)
-	worktree := job.WorktreePath
-	if worktree == "" {
-		worktree, _ = (git.Git{}).Root(call.dir)
-	}
-	if n, ok := strings.CutPrefix(filepath.Base(worktree), "issue-"); ok && isDigits(n) {
+	if n, ok := strings.CutPrefix(filepath.Base(job.WorktreePath), "issue-"); ok && isDigits(n) {
 		p.add("Issue", "#"+n)
 	}
 	p.add("Error", roborev.ErrorLine(job.Error))
