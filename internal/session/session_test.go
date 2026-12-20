@@ -50,7 +50,7 @@ func TestHandOverMethods(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	base := func() *Session {
-		return &Session{Issue: 7, Mode: "plan", WrapperPID: 1, ClaudePID: 2, Worktree: "w", Started: at}
+		return &Session{Issue: 7, Mode: "plan", WrapperPID: 1, AgentPID: 2, Worktree: "w", Started: at}
 	}
 
 	s := base()
@@ -87,7 +87,7 @@ func TestHandOverMethods(t *testing.T) {
 	if got := s.TakeNext(); !reflect.DeepEqual(got, []string{"build", "7"}) {
 		t.Errorf("TakeNext() = %q", got)
 	}
-	if s.Next() != nil || !s.HandedOff() || s.WrapperPID != 0 || s.ClaudePID != 0 || s.Issue != 7 || s.Worktree != "w" {
+	if s.Next() != nil || !s.HandedOff() || s.WrapperPID != 0 || s.AgentPID != 0 || s.Issue != 7 || s.Worktree != "w" {
 		t.Errorf("after TakeNext: %+v", *s)
 	}
 

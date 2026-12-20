@@ -53,10 +53,10 @@ func withState(r session.Session, st recordState) session.Session {
 	}
 	r.SetRestarted(st.restarted)
 	if st.handOff && len(st.next) == 0 {
-		wrapper, claude := r.WrapperPID, r.ClaudePID
+		wrapper, claude := r.WrapperPID, r.AgentPID
 		r.RecordNext([]string{"end"})
 		r.TakeNext()
-		r.WrapperPID, r.ClaudePID = wrapper, claude
+		r.WrapperPID, r.AgentPID = wrapper, claude
 	}
 	if len(st.next) > 0 {
 		r.RecordNext(st.next)
@@ -93,7 +93,7 @@ func TestSessionsRoundTrip(t *testing.T) {
 		Issue:          12,
 		Mode:           "plan",
 		WrapperPID:     100,
-		ClaudePID:      101,
+		AgentPID:       101,
 		Worktree:       filepath.Join("repo", ".claude", "worktrees", "issue-12"),
 		Started:        time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		ClosingPID:     102,

@@ -47,14 +47,14 @@ type pebLayout struct {
 }
 
 // otherProcesses lists the processes that work in rec's worktree, other than
-// bot-sessions, the session's running wrapper and Claude Code, the processes
+// bot-sessions, the session's running wrapper and the agent, the processes
 // those two started, and the session's own processes that ownProcesses
 // lists. Closing the session ends those. Another session's wrapper and
-// Claude Code inherit the worktree variable too, and stay in the list.
+// the agent inherit the worktree variable too, and stay in the list.
 func (e *env) otherProcesses(rec session.Session) []process {
 	skip := map[int]bool{os.Getpid(): true}
 	r := e.newRunner(e)
-	for _, pid := range []int{rec.WrapperPID, rec.ClaudePID} {
+	for _, pid := range []int{rec.WrapperPID, rec.AgentPID} {
 		if !r.Running(pid, rec.Started) {
 			continue
 		}
@@ -75,8 +75,8 @@ func (e *env) otherProcesses(rec session.Session) []process {
 // ownProcesses lists the processes in rec's worktree that the session
 // started: their BOT_SESSIONS_WORKTREE names the worktree. Git Bash runs
 // each command as a process whose parent has already exited, so the
-// command's process is missing from Claude Code's descendants. A session's
-// wrapper and Claude Code are left out, because another session may have
+// command's process is missing from the agent's descendants. A session's
+// wrapper and the agent are left out, because another session may have
 // started them.
 func (e *env) ownProcesses(rec session.Session) []process {
 	var own []process
@@ -125,10 +125,10 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error {
 			continue
 		}
 		p := found[j]
-		rec := session.Session{Issue: n, Mode: p.session.Mode, WrapperPID: p.session.WrapperPID, Worktree: dir, Started: e.now()}
-		// Without a Claude Code PID, endSession ends the wrapper's tree.
+		rec := session.Session{Provider: p.session.Provider, Issue: n, Mode: p.session.Mode, WrapperPID: p.session.WrapperPID, Worktree: dir, Started: e.now()}
+		// Without an agent PID, endSession ends the wrapper's tree.
 		if p.pid != p.session.WrapperPID {
-			rec.ClaudePID = p.pid
+			rec.AgentPID = p.pid
 		}
 		err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 			records = slices.DeleteFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, dir) })
@@ -147,7 +147,7 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error {
 }
 
 // endLeftovers ends the session's own processes that still work in rec's
-// worktree after Claude Code has ended, and the processes they started.
+// worktree after the agent has ended, and the processes they started.
 // A leftover shares the session's console, so Ctrl+C can't reach it alone.
 // It names each process that it ends on stdout.
 func (e *env) endLeftovers(rec session.Session, stdout io.Writer) error {

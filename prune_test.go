@@ -52,7 +52,7 @@ func TestPrune(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
-	if code, _, stderr := runPlanCode(e, "12", "14", "16"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "12", "14", "16", "--provider", "codex"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	closedWrapper := startSleeper(t)
@@ -135,7 +135,7 @@ func TestPruneEndsWrapperWithStatusZero(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		records, err := e.loadSessions()
-		if err == nil && len(records) == 1 && records[0].WrapperPID == wrapper.Process.Pid && records[0].ClaudePID != 0 {
+		if err == nil && len(records) == 1 && records[0].WrapperPID == wrapper.Process.Pid && records[0].AgentPID != 0 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -175,7 +175,7 @@ func TestPruneEndsWrapperThatOutlivesClaude(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
-		records[0].WrapperPID, records[0].ClaudePID, records[0].Started = wrapper.pid, dead.Process.Pid, wrapper.started
+		records[0].WrapperPID, records[0].AgentPID, records[0].Started = wrapper.pid, dead.Process.Pid, wrapper.started
 		return records, nil
 	})
 	if err != nil {

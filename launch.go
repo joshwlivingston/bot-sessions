@@ -239,7 +239,7 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) (started []int, 
 				errs = append(errs, failed(s, r.Error))
 				return true
 			// A replacing wrapper may spend minutes closing the old session.
-			case r.WrapperPID > 0 && r.ClaudePID > 0 && !r.Started.Before(opened),
+			case r.WrapperPID > 0 && r.AgentPID > 0 && !r.Started.Before(opened),
 				r.ClosingPID > 0 && !r.ClosingStarted.Before(opened):
 				started = append(started, s.Issue)
 				return true
@@ -381,7 +381,13 @@ func parseSessionArgs(argv []string) (*session.Session, bool) {
 	}
 	s := &session.Session{}
 	issue := ""
-	for i := 2; i < len(argv) && argv[i] != "--"; i++ {
+	for i := 2; i < len(argv); i++ {
+		if argv[i] == "--" {
+			if i+1 < len(argv) && program(argv[i+1]) == codex.Program {
+				s.Provider = codex.Program
+			}
+			break
+		}
 		name, value, inline := strings.Cut(argv[i], "=")
 		if name != "--issue" && name != "--mode" {
 			continue

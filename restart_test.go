@@ -28,7 +28,7 @@ func runningSession(t *testing.T, e *env, dir string, n int, mode, branch string
 	wt = branchWorktree(t, e, dir, n, branch)
 	wrapper = startSleeper(t)
 	claude = startSleeper(t)
-	addRecord(t, e, session.Session{Issue: n, Mode: mode, WrapperPID: wrapper.pid, ClaudePID: claude.pid, Worktree: wt, Started: claude.started})
+	addRecord(t, e, session.Session{Issue: n, Mode: mode, WrapperPID: wrapper.pid, AgentPID: claude.pid, Worktree: wt, Started: claude.started})
 	return wt, wrapper, claude
 }
 

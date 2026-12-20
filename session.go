@@ -56,7 +56,7 @@ const modeEnv = session.ModeEnv
 const worktreeEnv = "BOT_SESSIONS_WORKTREE"
 
 // runSession is the program in each tab that bot-sessions opens. It
-// records its own PID and Claude Code's, waits for Claude Code to exit and
+// records both PIDs, waits for the agent to exit and
 // cleans up. It exits with status 0 so the terminal closes the tab.
 func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) int {
 	st, known := session.Lookup(opts.Mode)
@@ -155,7 +155,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		return err
 	}
 
-	// Ctrl+C belongs to Claude Code. Notify, unlike Ignore, leaves the
+	// Ctrl+C belongs to the agent. Notify, unlike Ignore, leaves the
 	// child's handling as it is.
 	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 
@@ -176,9 +176,9 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	rec.ClaudePID = cmd.Process.Pid
+	rec.AgentPID = cmd.Process.Pid
 	// On Windows, the PID checks treat a process created after Started as a
-	// reused PID, so Started follows Claude Code's creation.
+	// reused PID, so Started follows the agent's creation.
 	rec.Started = e.now()
 	if err := e.register(rec); err != nil {
 		killErr := cmd.Process.Kill()
@@ -196,7 +196,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	}()
 	_ = cmd.Wait()
 	close(exited)
-	// A late Ctrl+C from endClaude would reach the next command.
+	// A late Ctrl+C from endAgent would reach the next command.
 	<-watched
 	// A session without a mode, or a setup session, runs in a folder that
 	// bot-sessions didn't create, and has no next step.
@@ -301,7 +301,7 @@ func (e *env) removeEphemeral(root string, stdout io.Writer) error {
 // handOffPoll is how often the wrapper checks its record for a hand-off.
 const handOffPoll = time.Second
 
-// watchHandOff ends rec's Claude Code once its record says the turn that
+// watchHandOff ends rec's agent once its record says the turn that
 // recorded a next command has ended. It returns when exited closes.
 func (e *env) watchHandOff(rec session.Session, exited <-chan struct{}, stderr io.Writer) {
 	tick := time.NewTicker(e.handOffPoll)
@@ -320,8 +320,8 @@ func (e *env) watchHandOff(rec session.Session, exited <-chan struct{}, stderr i
 		if i < 0 || !records[i].HandedOff() || len(records[i].Next()) == 0 || records[i].Closing() {
 			continue
 		}
-		if err := e.endClaude(rec); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions session: %v; %s runs after Claude Code exits\n", err, quoteWords(append([]string{"bot-sessions"}, records[i].Next()...)))
+		if err := e.endAgent(rec); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions session: %v; %s runs after the agent exits\n", err, quoteWords(append([]string{"bot-sessions"}, records[i].Next()...)))
 		}
 		return
 	}
@@ -389,10 +389,10 @@ func (e *env) failHandOff(rec session.Session, reason string) error {
 	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, rec.Worktree) })
 		if i < 0 {
-			return append(records, session.Session{Issue: rec.Issue, Mode: rec.Mode, Worktree: rec.Worktree, Started: e.now(), Error: reason}), nil
+			return append(records, session.Session{Provider: rec.Provider, Issue: rec.Issue, Mode: rec.Mode, Worktree: rec.Worktree, Started: e.now(), Error: reason}), nil
 		}
 		if r := &records[i]; r.WrapperPID == 0 && r.Error == "" && !r.Closing() {
-			r.Error, r.ClaudePID, r.Started = reason, 0, e.now()
+			r.Error, r.AgentPID, r.Started = reason, 0, e.now()
 		}
 		return records, nil
 	})
@@ -564,7 +564,7 @@ func (e *env) register(rec session.Session) error {
 	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
 			if e.samePath(records[i].Worktree, rec.Worktree) && records[i].WrapperPID == rec.WrapperPID {
-				records[i].ClaudePID = rec.ClaudePID
+				records[i].AgentPID = rec.AgentPID
 				records[i].Started = rec.Started
 				return records, nil
 			}

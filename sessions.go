@@ -52,7 +52,7 @@ func (e *env) failRecord(worktree string, pid int, reason string) error {
 	_, err := e.updateRecord(worktree, func(r *session.Session) {
 		// updateRecord also matches a record of an enclosing folder.
 		if e.samePath(r.Worktree, worktree) && (r.WrapperPID == 0 || r.WrapperPID == pid) {
-			r.WrapperPID, r.ClaudePID, r.Error, r.Started = 0, 0, reason, e.now()
+			r.WrapperPID, r.AgentPID, r.Error, r.Started = 0, 0, reason, e.now()
 		}
 	})
 	return err

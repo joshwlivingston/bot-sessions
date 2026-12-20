@@ -19,12 +19,12 @@ type Session struct {
 	Provider string
 	Issue    int
 	Mode     string
-	// WrapperPID is the bot-sessions session process that runs Claude Code
+	// WrapperPID is the bot-sessions session process that runs the agent
 	// in the session's tab. It stays 0 until the wrapper starts.
 	WrapperPID int
-	ClaudePID  int
+	AgentPID   int
 	Worktree   string
-	// Started follows the creation of the wrapper and Claude Code, because
+	// Started follows the creation of the wrapper and the agent, because
 	// the PID checks reject a process created after it.
 	Started time.Time
 	// ClosingPID is the process that is cleaning up the session, and
@@ -66,7 +66,7 @@ type record struct {
 	Issue          int       `json:"issue"`
 	Mode           string    `json:"mode"`
 	WrapperPID     int       `json:"wrapperPid"`
-	ClaudePID      int       `json:"claudePid"`
+	AgentPID       int       `json:"claudePid"`
 	Worktree       string    `json:"worktree"`
 	Started        time.Time `json:"started"`
 	ClosingPID     int       `json:"closingPid,omitempty"`
@@ -87,7 +87,7 @@ func (s Session) MarshalJSON() ([]byte, error) {
 		Issue:          s.Issue,
 		Mode:           s.Mode,
 		WrapperPID:     s.WrapperPID,
-		ClaudePID:      s.ClaudePID,
+		AgentPID:       s.AgentPID,
 		Worktree:       s.Worktree,
 		Started:        s.Started,
 		ClosingPID:     s.ClosingPID,
@@ -113,7 +113,7 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		Issue:          r.Issue,
 		Mode:           r.Mode,
 		WrapperPID:     r.WrapperPID,
-		ClaudePID:      r.ClaudePID,
+		AgentPID:       r.AgentPID,
 		Worktree:       r.Worktree,
 		Started:        r.Started,
 		ClosingPID:     r.ClosingPID,
@@ -180,7 +180,7 @@ func (s *Session) RecordNext(args []string) bool {
 // that still runs.
 func (s *Session) TakeNext() []string {
 	next := s.next
-	s.next, s.handOff, s.WrapperPID, s.ClaudePID = nil, true, 0, 0
+	s.next, s.handOff, s.WrapperPID, s.AgentPID = nil, true, 0, 0
 	return next
 }
 
@@ -198,7 +198,7 @@ func (s Session) Known() bool {
 
 // InPlace reports whether the session runs in a folder that bot-sessions
 // didn't create: a session without a mode, or a setup session. The wrapper
-// drops its record when Claude Code exits, and the folder stays.
+// drops its record when the agent exits, and the folder stays.
 func (s Session) InPlace() bool {
 	return s.Mode == "" || s.Mode == SetupMode
 }

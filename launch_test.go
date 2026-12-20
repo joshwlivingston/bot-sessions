@@ -13,11 +13,11 @@ func TestParseSessionArgs(t *testing.T) {
 	t.Parallel()
 	for _, s := range []opening{
 		{Session: &session.Session{Issue: 422, Mode: "plan"}},
-		{Session: &session.Session{Issue: 7, Mode: "build"}, replace: true, fresh: "abc"},
+		{Session: &session.Session{Provider: "codex", Issue: 7, Mode: "build"}, replace: true, fresh: "abc"},
 		{Session: &session.Session{Mode: "draft", Worktree: "/r/.claude/worktrees/draft-1"}, promptFile: "p.txt"},
 	} {
 		got, ok := parseSessionArgs(sessionArgs("/r", os.Args[0], s))
-		if want := (session.Session{Issue: s.Issue, Mode: s.Mode}); !ok || !reflect.DeepEqual(*got, want) {
+		if want := (session.Session{Provider: s.Provider, Issue: s.Issue, Mode: s.Mode}); !ok || !reflect.DeepEqual(*got, want) {
 			t.Errorf("parseSessionArgs(sessionArgs(%+v)) = %+v, %v, want %+v, true", s, got, ok, want)
 		}
 	}

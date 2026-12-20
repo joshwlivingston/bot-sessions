@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -170,7 +171,7 @@ func TestOtherProcessesAsksTheRunner(t *testing.T) {
 	t.Cleanup(func() { _ = wrapper.Process.Kill(); _ = wrapper.Wait() })
 	pid := wrapper.Process.Pid
 	waitForProcessIn(t, e, dir, pid)
-	rec := session.Session{Worktree: dir, WrapperPID: pid, ClaudePID: pid}
+	rec := session.Session{Worktree: dir, WrapperPID: pid, AgentPID: pid}
 	listed := func(p process) bool { return p.pid == pid }
 
 	e.newRunner = func(*env) runner.Runner { return &countdownRunner{checks: 1 << 30} }
@@ -214,7 +215,12 @@ func TestReadCommandLine(t *testing.T) {
 // started.
 func startWrapper(t *testing.T, e *env, dir string, issue int, mode string) (wrapper, child int, started time.Time) {
 	t.Helper()
-	cmd := helperCommand("wrapper", sessionArgs(dir, os.Args[0], opening{Session: &session.Session{Issue: issue, Mode: mode}})[1:]...)
+	return startProviderWrapper(t, e, dir, issue, mode, "claude")
+}
+
+func startProviderWrapper(t *testing.T, e *env, dir string, issue int, mode, provider string) (wrapper, child int, started time.Time) {
+	t.Helper()
+	cmd := helperCommand("wrapper", sessionArgs(dir, os.Args[0], opening{Session: &session.Session{Issue: issue, Mode: mode, Provider: provider}})[1:]...)
 	cmd.Env = append(cmd.Env, "BOT_SESSIONS_HELPER_DIR="+dir)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -533,6 +539,30 @@ func TestSessionFreshStopsIdleShell(t *testing.T) {
 	}
 	if err := exec.Command("git", "-C", wt, "symbolic-ref", "-q", "HEAD").Run(); err == nil {
 		t.Error("the worktree has a branch checked out, want it recreated detached")
+	}
+}
+
+func TestAdoptCodexSession(t *testing.T) {
+	e, wt := startedSession(t)
+	if err := e.dropRecord(wt); err != nil {
+		t.Fatal(err)
+	}
+	wrapper, child, _ := startProviderWrapper(t, e, wt, 14, "build", "codex")
+	if err := e.adoptSessions(e.dir, 14, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 || records[0].Provider != "codex" || records[0].WrapperPID != wrapper || records[0].AgentPID != child {
+		t.Fatalf("adopted %+v, %v", records, err)
+	}
+	unrelated := startSleeper(t)
+	rec := records[0]
+	rec.AgentPID, rec.Started = unrelated.pid, unrelated.started.Add(-time.Hour)
+	if err := e.endAgent(rec); err != nil || !unrelated.running() {
+		t.Fatalf("stale PID affected a later process, error %v", err)
+	}
+	if err := e.endSession(records[0]); err != nil || runner.Alive(child, records[0].Started) || runner.Alive(wrapper, records[0].Started) || !unrelated.running() {
+		t.Fatalf("wrong processes after end, error %v", err)
 	}
 }
 

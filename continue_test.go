@@ -1003,7 +1003,7 @@ func TestLaunchWaitsForRegistration(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
-	wrapperRun(t, e, time.Minute, func(r *session.Session) { r.WrapperPID, r.ClaudePID, r.Started = os.Getpid(), 42, time.Now() })
+	wrapperRun(t, e, time.Minute, func(r *session.Session) { r.WrapperPID, r.AgentPID, r.Started = os.Getpid(), 42, time.Now() })
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 || stderr != "" {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
 	}
@@ -1028,7 +1028,7 @@ func TestPartialLaunchKeepsProviderForStartedIssue(t *testing.T) {
 	wrapperRun(t, e, time.Second, func(r *session.Session) {
 		r.Started = time.Now()
 		if r.Issue == 14 {
-			r.WrapperPID, r.ClaudePID = os.Getpid(), 42
+			r.WrapperPID, r.AgentPID = os.Getpid(), 42
 		} else {
 			r.Error = "boom"
 		}

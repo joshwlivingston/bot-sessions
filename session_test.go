@@ -81,7 +81,7 @@ func waitRecorded(e *env, wd string) ([]session.Session, error) {
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
+		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wd) && r.AgentPID == os.Getpid() }) {
 			return records, nil
 		}
 		if time.Now().After(deadline) {
@@ -116,7 +116,8 @@ func runSessionCode(t *testing.T, e *env, wt, mode string, args ...string) (int,
 	return code, stdout.String(), stderr.String()
 }
 
-func TestCodexSession(t *testing.T) {
+func installCodexHelper(t *testing.T) {
+	t.Helper()
 	dir := t.TempDir()
 	program := filepath.Join(dir, "codex")
 	if runtime.GOOS == "windows" {
@@ -133,6 +134,10 @@ func TestCodexSession(t *testing.T) {
 	if path, err := exec.LookPath("codex"); err != nil || path != program {
 		t.Fatalf("stand-in path %q, %v", path, err)
 	}
+}
+
+func TestCodexSession(t *testing.T) {
+	installCodexHelper(t)
 	for _, tc := range []struct {
 		mode, prompt string
 		file         bool
@@ -184,7 +189,7 @@ func TestSessionRecordsAndCleansUp(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
 		t.Fatal(err)
 	}
-	if len(during) != 1 || during[0].Issue != 14 || during[0].Mode != "plan" || during[0].WrapperPID != os.Getpid() || during[0].ClaudePID == 0 || !e.samePath(during[0].Worktree, wt) {
+	if len(during) != 1 || during[0].Issue != 14 || during[0].Mode != "plan" || during[0].WrapperPID != os.Getpid() || during[0].AgentPID == 0 || !e.samePath(during[0].Worktree, wt) {
 		t.Errorf("records while Claude Code ran = %+v, want issue 14 with both PIDs", during)
 	}
 	if want := "removed " + wt + "\n"; stdout != want {
@@ -539,7 +544,7 @@ func TestSessionRecordsTheErrorOfAFailedNextCommand(t *testing.T) {
 			if err != nil || len(records) != 1 {
 				t.Fatalf("records = %+v, %v, want one", records, err)
 			}
-			if r := records[0]; r.Error != tc.want || r.WrapperPID != 0 || r.ClaudePID != 0 {
+			if r := records[0]; r.Error != tc.want || r.WrapperPID != 0 || r.AgentPID != 0 {
 				t.Errorf("record = %+v, want error %q", r, tc.want)
 			}
 		})
@@ -582,7 +587,7 @@ func TestTakeNextLeavesEnclosingFolderRecord(t *testing.T) {
 	setSessionsDir(t, e)
 	parent := t.TempDir()
 	child := filepath.Join(parent, "sub")
-	addRecord(t, e, withState(session.Session{Issue: 14, Mode: "review", Worktree: parent, WrapperPID: 7, ClaudePID: 8}, recordState{next: []string{"end", "14"}, handOff: true}))
+	addRecord(t, e, withState(session.Session{Issue: 14, Mode: "review", Worktree: parent, WrapperPID: 7, AgentPID: 8}, recordState{next: []string{"end", "14"}, handOff: true}))
 	if next, err := e.takeNext(child); err != nil || next != nil {
 		t.Errorf("e.takeNext(child) = %q, %v, want none", next, err)
 	}
@@ -590,7 +595,7 @@ func TestTakeNextLeavesEnclosingFolderRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := records[0]; !slices.Equal(r.Next(), []string{"end", "14"}) || r.WrapperPID != 7 || r.ClaudePID != 8 {
+	if r := records[0]; !slices.Equal(r.Next(), []string{"end", "14"}) || r.WrapperPID != 7 || r.AgentPID != 8 {
 		t.Errorf("record = %+v, want it unchanged", r)
 	}
 	if next, err := e.takeNext(parent); err != nil || !slices.Equal(next, []string{"end", "14"}) {
@@ -613,6 +618,14 @@ func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 }
 
 func TestSessionReplaceEndsOldSession(t *testing.T) {
+	t.Run("Claude replaces Codex", func(t *testing.T) { replaceSession(t, "codex", os.Args[0]) })
+	t.Run("Codex replaces Claude", func(t *testing.T) {
+		installCodexHelper(t)
+		replaceSession(t, "claude", "codex")
+	})
+}
+
+func replaceSession(t *testing.T, oldProvider, program string) {
 	e, wt := startedSession(t)
 	if code, _, stderr := runPlanCode(e, "16"); code != 0 {
 		t.Fatalf("plan 16: exit code = %d, stderr:\n%s", code, stderr)
@@ -625,7 +638,8 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 		for i := range records {
 			switch {
 			case e.samePath(records[i].Worktree, wt):
-				records[i].WrapperPID, records[i].ClaudePID, records[i].Started = oldWrapper.pid, oldClaude.pid, oldClaude.started
+				records[i].Provider = oldProvider
+				records[i].WrapperPID, records[i].AgentPID, records[i].Started = oldWrapper.pid, oldClaude.pid, oldClaude.started
 			case e.samePath(records[i].Worktree, other):
 				records[i].WrapperPID, records[i].Started = otherWrapper.pid, otherWrapper.started
 			}
@@ -639,7 +653,7 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 	e.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
 	var stdout, stderr strings.Builder
-	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--", os.Args[0], copied}
+	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--", program, copied}
 	if code := e.run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
@@ -660,7 +674,7 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 		}
 	}
 	if len(during) != 2 || len(mine) != 1 || mine[0].WrapperPID != os.Getpid() || mine[0].ClosingPID != 0 {
-		t.Errorf("records while Claude Code ran = %+v, want the new wrapper's record and the other session's", during)
+		t.Errorf("records while the agent ran = %+v, want the new wrapper's record and the other session's", during)
 	}
 }
 
@@ -688,6 +702,9 @@ func TestSessionRefusesWhenAnotherWrapperRuns(t *testing.T) {
 	e, wt := startedSession(t)
 	other := startSleeper(t)
 	setWrapper(t, e, wt, other.pid, other.started)
+	if _, err := e.updateRecord(wt, func(r *session.Session) { r.Provider = "codex" }); err != nil {
+		t.Fatal(err)
+	}
 	before, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
@@ -722,7 +739,7 @@ func TestSessionReleasesClaimWhenClaudeFailsToStart(t *testing.T) {
 	if code := e.run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "missing-claude") {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and the start error", code, stderr.String())
 	}
-	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].ClaudePID != 0 || !strings.Contains(records[0].Error, "missing-claude") {
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].AgentPID != 0 || !strings.Contains(records[0].Error, "missing-claude") {
 		t.Errorf("records = %+v, %v, want the record without a wrapper and with the start error", records, err)
 	}
 	copied := filepath.Join(t.TempDir(), "retry.json")
@@ -737,7 +754,7 @@ func TestSessionReleasesClaimWhenClaudeFailsToStart(t *testing.T) {
 func TestRegistrationPreservesReplacement(t *testing.T) {
 	e, wt := startedSession(t)
 	setWrapper(t, e, wt, os.Getpid(), time.Now())
-	err := e.register(session.Session{Worktree: wt, WrapperPID: 999999, ClaudePID: 42})
+	err := e.register(session.Session{Worktree: wt, WrapperPID: 999999, AgentPID: 42})
 	if err == nil || !strings.Contains(err.Error(), "lost the session claim") {
 		t.Fatalf("registration error %v", err)
 	}
@@ -1070,7 +1087,7 @@ func TestSessionWithoutIssueRecordsAndDropsRecord(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
 		t.Fatal(err)
 	}
-	if len(during) != 1 || during[0].Issue != 0 || during[0].Mode != "" || during[0].WrapperPID != os.Getpid() || during[0].ClaudePID == 0 || !e.samePath(during[0].Worktree, main) {
+	if len(during) != 1 || during[0].Issue != 0 || during[0].Mode != "" || during[0].WrapperPID != os.Getpid() || during[0].AgentPID == 0 || !e.samePath(during[0].Worktree, main) {
 		t.Errorf("records while Claude Code ran = %+v, want one record without an issue or a mode, with both PIDs, in %s", during, main)
 	}
 	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
@@ -1110,7 +1127,7 @@ func TestSetupSessionRecordsAndDropsRecord(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
 		t.Fatal(err)
 	}
-	if len(during) != 1 || during[0].Issue != 0 || during[0].Mode != "setup" || during[0].WrapperPID != os.Getpid() || during[0].ClaudePID == 0 || !e.samePath(during[0].Worktree, main) {
+	if len(during) != 1 || during[0].Issue != 0 || during[0].Mode != "setup" || during[0].WrapperPID != os.Getpid() || during[0].AgentPID == 0 || !e.samePath(during[0].Worktree, main) {
 		t.Errorf("records while Claude Code ran = %+v, want one setup record without an issue, with both PIDs, in %s", during, main)
 	}
 	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
