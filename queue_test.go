@@ -832,11 +832,14 @@ func TestQueuedProvidersOnContinue(t *testing.T) {
 	}
 	next := []string{"continue", "14", "16", "--provider", "claude", "--provider-args", "--model opus"}
 	addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14, 16}}))
-	if code, out, stderr := runContinueCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions continue 14 16\n  #14 --provider claude\n  #16 --provider codex\n" {
+	if code, out, stderr := runContinueCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions continue 14 16\n  #14 --provider claude --provider-args \"--model opus\"\n  #16 --provider codex\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
 	if code, _, stderr := runQueueCode(e, "--refresh"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+	}
+	if !slices.Contains((*tabs)[0], "opus") || slices.Contains((*tabs)[1], "opus") {
+		t.Fatalf("tabs %q", *tabs)
 	}
 }
 

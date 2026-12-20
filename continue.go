@@ -585,6 +585,7 @@ func (e *env) runHandOff(s step, ask bool, stdout, stderr io.Writer) error {
 		run.askOptIn = func(*env, string, io.Writer) error { return nil }
 	}
 	run.handOffProvider = s.saved
+	run.handOffArgsOnly = !e.argsSet && s.saved != ""
 	if run.run(append([]string{"-C", root}, s.pending...), stdout, stderr) != 0 {
 		return errReported
 	}
@@ -651,6 +652,9 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 			continue
 		}
 		run := *e
+		if run.handOffArgsOnly && s.provider != run.handOffProvider {
+			run.text, run.extra = "", nil
+		}
 		if s.provider == "codex" || e.provider != "" {
 			run.provider = s.provider
 		}

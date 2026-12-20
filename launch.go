@@ -163,7 +163,11 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 
 	windows := make([]runner.Window, len(sessions))
 	for i, s := range sessions {
-		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, e.extra...)}
+		extra := e.extra
+		if e.handOffArgsOnly && e.selectedProvider(s.Issue) != e.handOffProvider {
+			extra = nil
+		}
+		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, extra...)}
 	}
 	opened := e.now()
 	opening = true

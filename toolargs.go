@@ -267,9 +267,6 @@ func (e *env) prepareHandOff(s *step) error {
 			continue
 		}
 		name := run.selectedProvider(n)
-		if !e.argsSet && saved != "" && name != saved {
-			run.text = ""
-		}
 		if err := validateProvider(name); err != nil {
 			return err
 		}
@@ -277,15 +274,26 @@ func (e *env) prepareHandOff(s *step) error {
 			mixed = true
 		}
 		s.provider = name
-		choices = append(choices, fmt.Sprintf("  #%d --provider %s", n, name))
+		line := fmt.Sprintf("  #%d --provider %s", n, name)
+		if !e.argsSet && saved == name && run.text != "" {
+			line += " --provider-args " + quoteWords([]string{run.text})
+		}
+		choices = append(choices, line)
 	}
-	s.pending = run.withProviderArgs(words)
 	if mixed {
-		s.preview = e.selfCommand(quoteWords(s.pending)) + "\n" + strings.Join(choices, "\n")
+		s.pending = run.withProviderArgs(words)
+		if !e.argsSet && saved != "" {
+			run.text = ""
+		}
+		s.preview = e.selfCommand(quoteWords(run.withProviderArgs(words))) + "\n" + strings.Join(choices, "\n")
 	} else {
 		if len(choices) == 0 {
 			s.provider = run.selectedProvider(s.issue)
 		}
+		if !e.argsSet && saved != "" && s.provider != saved {
+			run.text = ""
+		}
+		s.pending = run.withProviderArgs(words)
 		run.provider = s.provider
 		s.preview = e.selfCommand(quoteWords(run.withProviderArgs(words)))
 	}
