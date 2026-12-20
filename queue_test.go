@@ -786,26 +786,44 @@ func TestQueueRefreshTakesOffNumbersThatArentIssues(t *testing.T) {
 func TestQueueAgentsAfterRestart(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
+	draft := session.New(e.dir, 1, "draft")
+	draft.Agent = "codex"
+	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{61}}))
 	e.rangeIssues = func(*env, int, int) ([]int, error) { return []int{40, 41}, nil }
-	for _, args := range [][]string{{"--all", "--yes", "--agent", "codex"}, {"40:41"}, {"41", "--agent", "claude"}, {"--remove", "52"}} {
+	for _, args := range [][]string{{"--all", "--yes", "--agent", "codex"}, {"40:41"}, {"41", "--agent", "claude"}, {"--remove", "52"}, {"61"}} {
 		if code, _, stderr := runQueueCode(e, args...); code != 0 {
 			t.Fatalf("%q: %s", args, stderr)
 		}
 	}
-	if q := loadQueue(t, e); len(q.Agents) != 2 || q.Agents[40] != "codex" || q.Agents[41] != "claude" {
+	if q := loadQueue(t, e); len(q.Agents) != 3 || q.Agents[61] != "codex" || q.Agents[40] != "codex" || q.Agents[41] != "claude" {
 		t.Fatalf("queue = %+v", q)
+	}
+	if err := e.dropRecord(draft.Worktree); err != nil {
+		t.Fatal(err)
 	}
 	fresh := testEnv(t, e.dir)
 	tabs := fakeStart(t, fresh, "windows")
-	setStages(t, fresh, map[int]gh.MergeTarget{40: openIssue, 41: openIssue}, []gh.Issue{issue(40), issue(41)})
+	setStages(t, fresh, map[int]gh.MergeTarget{40: openIssue, 41: openIssue, 61: openIssue}, []gh.Issue{issue(40), issue(41), issue(61)})
 	setPoller(t, fresh, nil)
-	if code, _, stderr := runPoll(t, fresh, 1); code != 0 || len(*tabs) != 2 {
+	if code, _, stderr := runPoll(t, fresh, 1); code != 0 || len(*tabs) != 3 {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
-	if !slices.Contains((*tabs)[0], "codex") || !slices.Contains((*tabs)[1], "claude") {
+	if !slices.Contains((*tabs)[0], "codex") || !slices.Contains((*tabs)[1], "claude") || !slices.Contains((*tabs)[2], "codex") {
 		t.Errorf("tabs = %q", *tabs)
 	}
 	if q := loadQueue(t, fresh); len(q.Issues)+len(q.Agents) != 0 {
 		t.Errorf("queue = %+v", q)
+	}
+}
+
+func TestQueueKeepsUnsupportedAgent(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	setQueue(t, e, 61)
+	if err := e.updateQueue(func(q *queueState) { q.Agents[61] = "other" }); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runQueueCode(e, "--refresh"); code == 0 || !strings.Contains(stderr, "#61: unknown agent \"other\"") || !slices.Equal(queuedIssues(t, e), []int{61}) {
+		t.Fatalf("queue %v, stderr %q", queuedIssues(t, e), stderr)
 	}
 }

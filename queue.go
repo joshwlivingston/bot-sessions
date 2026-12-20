@@ -699,6 +699,7 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 	if err != nil {
 		return fail(err)
 	}
+	code := 0
 	agents := make(map[int]string)
 	var ready, dropped []int
 	for _, n := range issues {
@@ -730,11 +731,18 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 			q.Poller.Checked = e.now()
 		}
 		queued := func(n int) bool { return slices.Contains(q.Issues, n) }
-		ready = slices.DeleteFunc(ready, func(n int) bool { return !queued(n) })
-		dropped = slices.DeleteFunc(dropped, func(n int) bool { return !queued(n) })
-		for _, n := range ready {
+		ready = slices.DeleteFunc(ready, func(n int) bool {
+			if !queued(n) {
+				return true
+			}
+			if err := validateAgent(agentName(q.Agents[n])); err != nil {
+				code = fail(fmt.Errorf("#%d: %w", n, err))
+				return true
+			}
 			agents[n] = q.Agents[n]
-		}
+			return false
+		})
+		dropped = slices.DeleteFunc(dropped, func(n int) bool { return !queued(n) })
 		q.Issues = slices.DeleteFunc(q.Issues, func(n int) bool {
 			if slices.Contains(ready, n) || slices.Contains(dropped, n) {
 				delete(q.Agents, n)
@@ -750,7 +758,7 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 		fmt.Fprintf(stderr, "bot-sessions queue: #%d isn't an issue in %s; took it off the queue\n", n, repo)
 	}
 	if len(ready) == 0 {
-		return 0
+		return code
 	}
 	fmt.Fprintf(stdout, "took %s off the queue\n", refs(ready))
 	steps, ok := e.continueSteps(ready, nil, "", stderr)
@@ -760,7 +768,6 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 	// Every question that a step asks reads no.
 	run := *e
 	run.stdin = strings.NewReader("")
-	code := 0
 	for _, s := range steps {
 		run.agent = agents[s.issue]
 		if run.runSteps([]step{s}, false, false, stdout, stderr) != 0 {
