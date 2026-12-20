@@ -73,17 +73,16 @@ type providerOptions struct {
 	provider  string
 	providers map[int]string
 	queued    map[int]string
-	flag      string
-	text      string
-	extra     []string
+
+	text  string
+	extra []string
 }
 
 func addProviderFlags(cmd *cobra.Command, e *env) {
 	f := cmd.Flags()
 	choice := f.String("provider", "", "choose claude or codex for this workflow (default claude for new workflows)")
 	if cmd.Name() != "queue" {
-		f.String("claude-args", "", `pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument`)
-		f.String("codex-args", "", "pass flags to each Codex CLI session this command opens as one quoted argument")
+		f.String("provider-args", "", `pass flags to each session this command opens as one quoted argument, such as "--model opus"`)
 	}
 	cmd.PreRunE = func(*cobra.Command, []string) error {
 		e.providerOptions = providerOptions{provider: *choice}
@@ -92,23 +91,13 @@ func addProviderFlags(cmd *cobra.Command, e *env) {
 				return err
 			}
 		}
-		for _, name := range []string{"claude", "codex"} {
-			flag := name + "-args"
-			if !f.Changed(flag) {
-				continue
-			}
-			if e.flag != "" || (e.provider != "" && name != e.provider) {
-				return fmt.Errorf("--%s requires --provider %s", flag, name)
-			}
-			e.flag = "--" + flag
-			e.text, _ = f.GetString(flag)
-			var err error
-			e.extra, err = splitWords(e.flag, e.text)
-			if err != nil {
-				return err
-			}
+		if !f.Changed("provider-args") {
+			return nil
 		}
-		return nil
+		e.text, _ = f.GetString("provider-args")
+		var err error
+		e.extra, err = splitWords("--provider-args", e.text)
+		return err
 	}
 }
 
@@ -122,7 +111,7 @@ func (e *env) resolveProviders(records []session.Session, issues []int) error {
 	maps.Copy(e.providers, e.queued)
 	maps.Copy(e.providers, e.dequeuedProviders)
 	for _, n := range issues {
-		if err := e.checkProvider(e.selectedProvider(n)); err != nil {
+		if err := validateProvider(e.selectedProvider(n)); err != nil {
 			return err
 		}
 	}
@@ -165,16 +154,6 @@ func validateProvider(name string) error {
 	return nil
 }
 
-func (o providerOptions) checkProvider(name string) error {
-	if err := validateProvider(name); err != nil {
-		return err
-	}
-	if o.flag != "" && o.flag != "--"+name+"-args" {
-		return fmt.Errorf("%s requires --provider %s", o.flag, strings.TrimSuffix(strings.TrimPrefix(o.flag, "--"), "-args"))
-	}
-	return nil
-}
-
 func (e *env) selectedProvider(n int) string {
 	if e.provider != "" {
 		return e.provider
@@ -185,32 +164,32 @@ func (e *env) selectedProvider(n int) string {
 	return providerName(e.providers[0])
 }
 
-// addRoborevArgsFlag adds --roborev-args to a command that queues a
+// addReviewerArgsFlag adds --reviewer-args to a command that queues a
 // roborev review. The value is split before the command runs, so a bad
 // value fails before the review is queued.
-func addRoborevArgsFlag(cmd *cobra.Command, e *env) {
+func addReviewerArgsFlag(cmd *cobra.Command, e *env) {
 	var text string
 	reviewer := cmd.Flags().String("reviewer-provider", "", "choose claude or codex for both roborev reviews (default from roborev)")
-	cmd.Flags().StringVar(&text, "roborev-args", "", `pass these flags to roborev run, such as "--model gpt-5", as one quoted argument`)
+	cmd.Flags().StringVar(&text, "reviewer-args", "", `pass these flags to roborev run, such as "--model gpt-5", as one quoted argument`)
 	cmd.PreRunE = func(*cobra.Command, []string) error {
 		var err error
-		e.roborevArgs, err = splitWords("--roborev-args", text)
+		e.reviewerArgs, err = splitWords("--reviewer-args", text)
 		if err != nil || !cmd.Flags().Changed("reviewer-provider") {
 			return err
 		}
 		if err := validateProvider(*reviewer); err != nil {
 			return err
 		}
-		for _, arg := range e.roborevArgs {
+		for _, arg := range e.reviewerArgs {
 			if arg == "--agent" || strings.HasPrefix(arg, "--agent=") {
-				return fmt.Errorf("choose the reviewer with either --reviewer-provider or --agent in --roborev-args")
+				return fmt.Errorf("choose the reviewer with either --reviewer-provider or --agent in --reviewer-args")
 			}
 		}
 		name := *reviewer
 		if name == "claude" {
 			name = "claude-code"
 		}
-		e.roborevArgs = append([]string{"--agent", name}, e.roborevArgs...)
+		e.reviewerArgs = append([]string{"--agent", name}, e.reviewerArgs...)
 		return nil
 	}
 }
@@ -227,8 +206,8 @@ func (e *env) withProviderArgs(args []string) []string {
 	if e.provider != "" {
 		args = append(args, "--provider", e.provider)
 	}
-	if e.flag != "" {
-		args = append(args, e.flag, e.text)
+	if e.text != "" {
+		args = append(args, "--provider-args", e.text)
 	}
 	return args
 }
@@ -241,16 +220,16 @@ func (e *env) prepareHandOff(s *step) error {
 		return err
 	}
 	run := *e
+	saved, _ := flags.GetString("provider")
 	if run.provider == "" {
-		run.provider, _ = flags.GetString("provider")
+		run.provider = saved
 	}
 	words := []string{s.args[0]}
 	flags.Visit(func(f *pflag.Flag) {
 		switch f.Name {
 		case "provider":
-		case "codex-args", "claude-args":
-			if run.flag == "" && (run.provider == "" || f.Name == run.provider+"-args") {
-				run.flag = "--" + f.Name
+		case "provider-args":
+			if e.text == "" && (e.provider == "" || e.provider == saved) {
 				run.text = f.Value.String()
 			}
 		default:
@@ -267,7 +246,7 @@ func (e *env) prepareHandOff(s *step) error {
 			continue
 		}
 		name := run.selectedProvider(n)
-		if err := run.checkProvider(name); err != nil {
+		if err := validateProvider(name); err != nil {
 			return err
 		}
 		if len(choices) > 0 && name != s.provider {

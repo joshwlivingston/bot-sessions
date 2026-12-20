@@ -604,7 +604,7 @@ func (e *env) prepareSteps(steps []step) error {
 				return err
 			}
 		}
-		if err := e.checkProvider(s.provider); err != nil {
+		if err := validateProvider(s.provider); err != nil {
 			return err
 		}
 	}

@@ -513,12 +513,12 @@ func TestContinueHandsOffInsidePlanSession(t *testing.T) {
 	}
 }
 
-func TestContinueClaudeArgs(t *testing.T) {
+func TestContinueProviderArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
-	if code, _, stderr := runContinueCode(e, "--claude-args", "--model opus", "14"); code != 0 {
+	if code, _, stderr := runContinueCode(e, "--provider-args", "--model opus", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if len(*argvs) != 1 || prompts(*argvs) != "plan 14" {
@@ -529,21 +529,21 @@ func TestContinueClaudeArgs(t *testing.T) {
 	}
 }
 
-func TestContinueHandOffKeepsClaudeArgs(t *testing.T) {
+func TestContinueHandOffKeepsProviderArgs(t *testing.T) {
 	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	writeApprovedDraft(t, dir, 14)
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
-	code, stdout, stderr := runContinueCode(e, "--claude-args", "--model opus", "14")
-	if want := `then bot-sessions continue 14 --claude-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
+	code, stdout, stderr := runContinueCode(e, "--provider-args", "--model opus", "14")
+	if want := `then bot-sessions continue 14 --provider-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
 	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"continue", "14", "--claude-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next(), want) {
+	if want := []string{"continue", "14", "--provider-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next(), want) {
 		t.Fatalf("records = %+v, want the plan session with next command %q", records, want)
 	}
 
@@ -693,17 +693,17 @@ func TestContinueDryRun(t *testing.T) {
 	}
 }
 
-func TestContinueDryRunPrintsClaudeArgs(t *testing.T) {
+func TestContinueDryRunPrintsProviderArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
-	code, stdout, stderr := runContinueCode(e, "--dry-run", "--claude-args", "--model opus", "12")
-	if want := `bot-sessions review 12 --provider claude --claude-args "--model opus"` + "\n"; code != 0 || stdout != want || stderr != "" {
+	code, stdout, stderr := runContinueCode(e, "--dry-run", "--provider-args", "--model opus", "12")
+	if want := `bot-sessions review 12 --provider claude --provider-args "--model opus"` + "\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
-	code, stdout, stderr = runContinueCode(e, "--dry-run", "--claude-args", `--append-system-prompt "be brief"`, "12")
-	if want := `bot-sessions review 12 --provider claude --claude-args '--append-system-prompt "be brief"'` + "\n"; code != 0 || stdout != want || stderr != "" {
+	code, stdout, stderr = runContinueCode(e, "--dry-run", "--provider-args", `--append-system-prompt "be brief"`, "12")
+	if want := `bot-sessions review 12 --provider claude --provider-args '--append-system-prompt "be brief"'` + "\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 }
@@ -1108,9 +1108,6 @@ func TestContinueDraftProviders(t *testing.T) {
 	if code != 0 || out != "bot-sessions plan 43 --provider claude\nbot-sessions plan 41 --provider codex\nbot-sessions plan 42 --provider codex\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
-	if code, _, stderr := runContinueCode(e, "43", "draft-1", "--claude-args", "--model opus"); code == 0 || !strings.Contains(stderr, "--claude-args requires") || len(*tabs) != 0 {
-		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
-	}
 	if code, _, stderr := runContinueCode(e, "43", "draft-1"); code != 0 || len(*tabs) != 3 {
 		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
 	}
@@ -1126,10 +1123,10 @@ func TestContinueOverridesStoppedHandOff(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	tabs := fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
-	next := []string{"plan", "14", "--provider", "claude", "--claude-args", "--model opus"}
+	next := []string{"plan", "14", "--provider", "claude", "--provider-args", "--model opus"}
 	addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14}}))
-	args := []string{"14", "--provider", "codex", "--codex-args", "--model test"}
-	if code, out, stderr := runContinueCode(e, append(args, "--dry-run")...); code != 0 || out != "bot-sessions plan 14 --provider codex --codex-args \"--model test\"\n" || !slices.Equal(recordedNext(t, e), next) {
+	args := []string{"14", "--provider", "codex", "--provider-args", "--model test"}
+	if code, out, stderr := runContinueCode(e, append(args, "--dry-run")...); code != 0 || out != "bot-sessions plan 14 --provider codex --provider-args \"--model test\"\n" || !slices.Equal(recordedNext(t, e), next) {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
 	if code, _, stderr := runContinueCode(e, args...); code != 0 || len(*tabs) != 1 || !slices.Equal((*tabs)[0][len((*tabs)[0])-4:], []string{"codex", "--model", "test", "plan 14"}) {
@@ -1149,9 +1146,6 @@ func TestMixedProviderHandOff(t *testing.T) {
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{16}}))
 	if code, out, stderr := runContinueCode(e, "14", "--dry-run"); code != 0 || out != "bot-sessions continue 14 16\n  #14 --provider claude\n  #16 --provider codex\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
-	}
-	if code, _, stderr := runContinueCode(e, "14", "--claude-args", "--model opus"); code == 0 || !strings.Contains(stderr, "--claude-args requires") || !slices.Equal(recordedNext(t, e), next) {
-		t.Fatalf("next %q, stderr %q", recordedNext(t, e), stderr)
 	}
 	if code, _, stderr := runContinueCode(e, "14"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)

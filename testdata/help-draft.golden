@@ -6,11 +6,10 @@ Usage:
   bot-sessions draft ("MESSAGE" | --file PATH)
 
 Flags:
-      --claude-args string   pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument
-      --codex-args string    pass flags to each Codex CLI session this command opens as one quoted argument
-      --file string          read the message from this file
-  -h, --help                 help for draft
-      --provider string      choose claude or codex for this workflow (default claude for new workflows)
+      --file string            read the message from this file
+  -h, --help                   help for draft
+      --provider string        choose claude or codex for this workflow (default claude for new workflows)
+      --provider-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

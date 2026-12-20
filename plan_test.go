@@ -663,11 +663,11 @@ func claudeFlags(argv []string) string {
 	return strings.Join(argv[start+1:end], " ")
 }
 
-func TestPlanClaudeArgs(t *testing.T) {
+func TestPlanProviderArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
-	if code, _, stderr := runPlanCode(e, "14", "--provider", "claude", "--claude-args", "--model opus"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "14", "--provider", "claude", "--provider-args", "--model opus"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
@@ -684,12 +684,12 @@ func TestPlanClaudeArgs(t *testing.T) {
 	}
 }
 
-func TestPlanClaudeArgsUnclosedQuote(t *testing.T) {
+func TestPlanProviderArgsUnclosedQuote(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
-	code, stdout, stderr := runPlanCode(e, "14", "--claude-args", "--model 'opus")
-	if want := "bot-sessions plan: --claude-args has an unclosed ' quote\n"; code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
+	code, stdout, stderr := runPlanCode(e, "14", "--provider-args", "--model 'opus")
+	if want := "bot-sessions plan: --provider-args has an unclosed ' quote\n"; code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, empty and %q", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -712,16 +712,14 @@ func TestPlanProviders(t *testing.T) {
 		want  string
 	}{
 		{[]string{"--provider", "other"}, "choose claude or codex"},
-		{[]string{"--provider", "codex", "--claude-args", "x"}, "--claude-args requires"},
-		{[]string{"--codex-args", "x"}, "--codex-args requires"},
-		{[]string{"--provider", "codex", "--codex-args", "'x"}, "--codex-args has an unclosed"},
+		{[]string{"--provider", "codex", "--provider-args", "'x"}, "--provider-args has an unclosed"},
 	} {
 		code, _, stderr := runPlanCode(e, append([]string{"12", "14"}, tc.flags...)...)
 		if code == 0 || !strings.Contains(stderr, tc.want) || len(*launches) != 0 {
 			t.Fatalf("%q: code %d, stderr %q, launches %q", tc.flags, code, stderr, *launches)
 		}
 	}
-	if code, _, stderr := runPlanCode(e, "12", "14", "--provider", "codex", "--codex-args", "--add-dir 'my dir'"); code != 0 || len(*launches) != 2 {
+	if code, _, stderr := runPlanCode(e, "12", "14", "--provider", "codex", "--provider-args", "--add-dir 'my dir'"); code != 0 || len(*launches) != 2 {
 		t.Fatalf("code %d, stderr %q, launches %q", code, stderr, *launches)
 	}
 	for i, prompt := range []string{"plan 12", "plan 14"} {

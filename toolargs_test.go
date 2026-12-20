@@ -20,17 +20,17 @@ func TestSplitWords(t *testing.T) {
 		{"", nil},
 	}
 	for _, tt := range tests {
-		got, err := splitWords("--claude-args", tt.value)
+		got, err := splitWords("--provider-args", tt.value)
 		if err != nil || !slices.Equal(got, tt.want) {
 			t.Errorf("splitWords(%q) = %q, %v, want %q", tt.value, got, err, tt.want)
 		}
 	}
 	for value, want := range map[string]string{
-		"--model 'opus": "--claude-args has an unclosed ' quote",
-		`--model "opus`: `--claude-args has an unclosed " quote`,
-		`--model "op\"`: `--claude-args has an unclosed " quote`,
+		"--model 'opus": "--provider-args has an unclosed ' quote",
+		`--model "opus`: `--provider-args has an unclosed " quote`,
+		`--model "op\"`: `--provider-args has an unclosed " quote`,
 	} {
-		if got, err := splitWords("--claude-args", value); err == nil || err.Error() != want {
+		if got, err := splitWords("--provider-args", value); err == nil || err.Error() != want {
 			t.Errorf("splitWords(%q) = %q, %v, want error %q", value, got, err, want)
 		}
 	}

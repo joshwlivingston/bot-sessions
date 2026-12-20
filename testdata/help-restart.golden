@@ -8,16 +8,15 @@ Usage:
   bot-sessions restart [--mode plan|build|review] [--fresh] [--reason TEXT] (--all | N...)
 
 Flags:
-  -a, --all                  restart every recorded plan, build and review session
-      --claude-args string   pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument
-      --codex-args string    pass flags to each Codex CLI session this command opens as one quoted argument
-      --fresh                with --mode plan, start over: delete the issue's plan files, and recreate each worktree from the default branch, which discards its uncommitted files
-  -h, --help                 help for restart
-      --issues-only          leave pull requests out of the numbers and ranges
-  -m, --mode string          open every new session in this mode instead: plan, build or review
-      --provider string      choose claude or codex for this workflow (default claude for new workflows)
-      --prs-only             leave issues out of the numbers and ranges
-      --reason string        add this reason for going back to each new session's first prompt
+  -a, --all                    restart every recorded plan, build and review session
+      --fresh                  with --mode plan, start over: delete the issue's plan files, and recreate each worktree from the default branch, which discards its uncommitted files
+  -h, --help                   help for restart
+      --issues-only            leave pull requests out of the numbers and ranges
+  -m, --mode string            open every new session in this mode instead: plan, build or review
+      --provider string        choose claude or codex for this workflow (default claude for new workflows)
+      --provider-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
+      --prs-only               leave issues out of the numbers and ranges
+      --reason string          add this reason for going back to each new session's first prompt
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

@@ -1206,8 +1206,7 @@ func (g *lineWalk) draftPrompt(c shellCommand, call botSessionsCall) string {
 	flags.SetOutput(io.Discard)
 	file := flags.String("file", "", "")
 	provider := flags.String("provider", "", "")
-	codexArgs := flags.String("codex-args", "", "")
-	claudeArgs := flags.String("claude-args", "", "")
+	providerArgs := flags.String("provider-args", "", "")
 	help := flags.BoolP("help", "h", false, "")
 	err := flags.Parse(args)
 	if err == nil && *help && !expanded {
@@ -1224,11 +1223,8 @@ func (g *lineWalk) draftPrompt(c shellCommand, call botSessionsCall) string {
 	if *provider != "" {
 		p.add("Provider", *provider)
 	}
-	if *codexArgs != "" {
-		p.add("Codex CLI flags", *codexArgs)
-	}
-	if *claudeArgs != "" {
-		p.add("Claude Code flags", *claudeArgs)
+	if *providerArgs != "" {
+		p.add("Provider flags", *providerArgs)
 	}
 	// runDraft refuses the same arguments.
 	switch {

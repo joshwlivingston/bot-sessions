@@ -69,9 +69,9 @@ type env struct {
 	providerOptions
 	// A poll removes ready issues before running their shared handoff.
 	dequeuedProviders map[int]string
-	// roborevArgs holds the words of this run's --roborev-args, which the
+	// reviewerArgs holds the words of this run's --reviewer-args, which the
 	// roborev review that the run queues gets.
-	roborevArgs []string
+	reviewerArgs []string
 	// stdin is the input that commands read, such as the answers to
 	// cleanup's questions and the approval hook's input.
 	stdin io.Reader
@@ -448,7 +448,7 @@ func posixQuote(s string) string {
 
 // quoteWords joins words into a command line, with each word quoted as
 // shellQuote quotes it. A word with a double quote and without a single
-// quote goes in single quotes instead, such as a --claude-args value that
+// quote goes in single quotes instead, such as a --provider-args value that
 // quotes a phrase. Single quotes keep a double quote as written in
 // PowerShell and POSIX shells.
 func quoteWords(words []string) string {

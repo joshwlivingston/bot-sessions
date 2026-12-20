@@ -38,7 +38,7 @@ func newSetupCmd(e *env) *cobra.Command {
 // bot-sessions runs in. Its preflight leaves gh out, because the session's
 // bot-sessions doctor check reports a gh problem with its fix.
 func (e *env) runSetup(stdout, stderr io.Writer) int {
-	if err := e.checkProvider(e.selectedProvider(0)); err != nil {
+	if err := validateProvider(e.selectedProvider(0)); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)
 		return 1
 	}

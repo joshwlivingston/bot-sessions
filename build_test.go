@@ -767,7 +767,7 @@ func TestBuildValidatesProvidersBeforeApproval(t *testing.T) {
 	if _, err := e.updateRecord(worktreeOf(t, e, 16), func(r *session.Session) { r.Provider = "codex" }); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, stderr := runBuildCode(e, "--all", "--claude-args", "--model opus"); code == 0 || !strings.Contains(stderr, "--claude-args requires") || len(*tabs) != 0 || planFiles(t, dir) != "14.draft.md, 16.draft.md" {
+	if code, _, stderr := runBuildCode(e, "--all", "--provider-args", "--model 'opus"); code == 0 || !strings.Contains(stderr, "--provider-args has an unclosed") || len(*tabs) != 0 || planFiles(t, dir) != "14.draft.md, 16.draft.md" {
 		t.Fatalf("stderr %q, tabs %q, plans %s", stderr, *tabs, planFiles(t, dir))
 	}
 	if code, _, stderr := runBuildCode(e, "--all"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
