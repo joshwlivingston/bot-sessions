@@ -117,6 +117,13 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 	if err != nil {
 		return err
 	}
+	records, err := e.loadSessions()
+	if err != nil {
+		return err
+	}
+	if err := e.resolveAgents(records, issues); err != nil {
+		return err
+	}
 	inside := os.Getenv(worktreeEnv)
 	own := slices.IndexFunc(issues, func(n int) bool { return inside != "" && e.samePath(session.IssueDir(root, n), inside) })
 	var errs []error

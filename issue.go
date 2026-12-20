@@ -101,6 +101,9 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := e.resolveAgents(records, []int{0}); err != nil {
+		return err
+	}
 	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return err

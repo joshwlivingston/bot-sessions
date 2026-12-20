@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -65,10 +67,11 @@ func splitWords(flag, value string) ([]string, error) {
 }
 
 type agentOptions struct {
-	agent string
-	flag  string
-	text  string
-	extra []string
+	agent  string
+	agents map[int]string
+	flag   string
+	text   string
+	extra  []string
 }
 
 func addAgentFlags(cmd *cobra.Command, e *env) {
@@ -88,7 +91,7 @@ func addAgentFlags(cmd *cobra.Command, e *env) {
 			if !f.Changed(flag) {
 				continue
 			}
-			if name != e.selectedAgent() {
+			if e.flag != "" || (e.agent != "" && name != e.agent) {
 				return fmt.Errorf("--%s requires --agent %s", flag, name)
 			}
 			e.flag = "--" + flag
@@ -103,11 +106,60 @@ func addAgentFlags(cmd *cobra.Command, e *env) {
 	}
 }
 
-func (e *env) selectedAgent() string {
+func (e *env) resolveAgents(records []session.Session, issues []int) error {
+	e.indexAgents(records)
+	for _, n := range issues {
+		if err := e.checkAgent(e.selectedAgent(n)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *env) indexAgents(records []session.Session) {
+	e.agents = make(map[int]string)
+	origin := os.Getenv(worktreeEnv)
+	fallback := "claude"
+	for _, r := range records {
+		if r.Mode == "draft" || r.Mode == session.SetupMode {
+			if origin != "" && e.samePath(origin, r.Worktree) {
+				fallback = agentName(r.Agent)
+			}
+			for _, n := range r.Step().Issues() {
+				e.agents[n] = agentName(r.Agent)
+			}
+		}
+	}
+	for _, r := range records {
+		if r.Known() && r.HasIssue() {
+			e.agents[r.Issue] = agentName(r.Agent)
+		}
+	}
+	e.agents[0] = fallback
+}
+
+func agentName(name string) string {
+	if name == "" {
+		return "claude"
+	}
+	return name
+}
+
+func (o agentOptions) checkAgent(name string) error {
+	if o.flag != "" && o.flag != "--"+name+"-args" {
+		return fmt.Errorf("%s requires --agent %s", o.flag, strings.TrimSuffix(strings.TrimPrefix(o.flag, "--"), "-args"))
+	}
+	return nil
+}
+
+func (e *env) selectedAgent(n int) string {
 	if e.agent != "" {
 		return e.agent
 	}
-	return "claude"
+	if name := e.agents[n]; name != "" {
+		return name
+	}
+	return agentName(e.agents[0])
 }
 
 // addRoborevArgsFlag adds --roborev-args to a command that queues a
@@ -123,8 +175,12 @@ func addRoborevArgsFlag(cmd *cobra.Command, e *env) {
 	}
 }
 
+func launches(args []string) bool {
+	return len(args) > 0 && slices.Contains([]string{"plan", "build", "review", "restart", "continue"}, args[0])
+}
+
 func (e *env) withAgentArgs(args []string) []string {
-	if len(args) == 0 || !slices.Contains([]string{"plan", "build", "review", "restart"}, args[0]) {
+	if !launches(args) {
 		return args
 	}
 	args = slices.Clone(args)
@@ -137,6 +193,44 @@ func (e *env) withAgentArgs(args []string) []string {
 	return args
 }
 
-func (e *env) stepCommand(args []string) string {
-	return e.selfCommand(quoteWords(e.withAgentArgs(args)))
+// A stopped handoff keeps its flags until an override replaces them.
+// Keep the original arguments for takeStoppedNext.
+func (e *env) pendingArgs(args []string, agent string) ([]string, string) {
+	words := []string{args[0]}
+	var saved, flag, value string
+	for i := 1; i < len(args); i++ {
+		name, v, inline := strings.Cut(args[i], "=")
+		switch name {
+		case "--agent", "--claude-args", "--codex-args":
+			if !inline && i+1 < len(args) {
+				i++
+				v = args[i]
+			}
+			if name == "--agent" {
+				saved = v
+			} else {
+				flag, value = name, v
+			}
+		default:
+			words = append(words, args[i])
+			if !inline && (name == "--reason" || name == "--mode" || name == "-m") && i+1 < len(args) {
+				i++
+				words = append(words, args[i])
+			}
+		}
+	}
+	if e.agent != "" {
+		saved = e.agent
+	}
+	if saved != "" {
+		agent = saved
+		words = append(words, "--agent", saved)
+	}
+	if e.flag != "" {
+		flag, value = e.flag, e.text
+	}
+	if flag == "--"+agent+"-args" {
+		words = append(words, flag, value)
+	}
+	return words, agent
 }

@@ -588,3 +588,22 @@ func TestRestartAll(t *testing.T) {
 		t.Errorf("queue = %v, want %v", got, want)
 	}
 }
+
+func TestRestartFreshAgent(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, e.dir, 14, "build", "feat/x")
+	if _, err := e.updateRecord(worktreeOf(t, e, 14), func(r *session.Session) { r.Agent = "codex" }); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		flags []string
+		want  string
+	}{{nil, "codex"}, {[]string{"--agent", "claude"}, "claude"}} {
+		*tabs = nil
+		if code, _, stderr := runRestartCode(e, append([]string{"--mode", "plan", "--fresh", "14"}, tc.flags...)...); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tc.want) {
+			t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+		}
+	}
+}

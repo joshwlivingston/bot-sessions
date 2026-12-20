@@ -88,6 +88,12 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 			return nil, nil
 		}
 	}
+	// Build must reject mismatched flags before approving any draft.
+	if !hint {
+		if err := e.resolveAgents(records, issues); err != nil {
+			return nil, err
+		}
+	}
 	for _, n := range issues {
 		if !isPlan(n) {
 			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)

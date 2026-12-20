@@ -85,6 +85,9 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 		return errors.Join(earlier, err)
 	}
 	errs := []error{earlier}
+	if err := e.resolveAgents(records, issues); err != nil {
+		return errors.Join(earlier, err)
+	}
 	var targets []session.Session
 	for _, n := range issues {
 		found := false

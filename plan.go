@@ -133,6 +133,9 @@ func (e *env) planSessions(issues []int, ask bool, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := e.resolveAgents(records, issues); err != nil {
+		return err
+	}
 	sessions := make([]opening, len(issues))
 	for i, n := range issues {
 		sessions[i] = opening{Session: session.New(root, n, "plan")}

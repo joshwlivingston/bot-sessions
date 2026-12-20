@@ -16,6 +16,7 @@ import (
 // it. Its hand-over state and a draft session's filed issues change only
 // through its methods.
 type Session struct {
+	Agent string
 	Issue int
 	Mode  string
 	// WrapperPID is the bot-sessions session process that runs Claude Code
@@ -61,6 +62,7 @@ type Session struct {
 // record is a Session's entry in sessions.json. Its field names and order
 // match what earlier releases wrote.
 type record struct {
+	Agent          string    `json:"agent,omitempty"`
 	Issue          int       `json:"issue"`
 	Mode           string    `json:"mode"`
 	WrapperPID     int       `json:"wrapperPid"`
@@ -81,6 +83,7 @@ type record struct {
 
 func (s Session) MarshalJSON() ([]byte, error) {
 	return json.Marshal(record{
+		Agent:          s.Agent,
 		Issue:          s.Issue,
 		Mode:           s.Mode,
 		WrapperPID:     s.WrapperPID,
@@ -106,6 +109,7 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*s = Session{
+		Agent:          r.Agent,
 		Issue:          r.Issue,
 		Mode:           r.Mode,
 		WrapperPID:     r.WrapperPID,

@@ -26,7 +26,6 @@ import (
 // tab, and sessions.json never holds them.
 type opening struct {
 	*session.Session
-	agent string
 	// promptFile holds the session's first prompt, in place of the step's
 	// first prompt. The wrapper reads it, instead of taking the prompt as
 	// an argument, so a message with newlines skips the quoting that wt and
@@ -62,7 +61,7 @@ func (o opening) firstPrompt() string {
 // With ask, it asks the opt-in question first. before runs after every
 // check, just before the worktrees are created, and may be nil.
 func (e *env) openNew(root string, sessions []opening, ask bool, before func() error, stdout io.Writer) error {
-	if ask && e.selectedAgent() == "claude" {
+	if ask && slices.ContainsFunc(sessions, func(s opening) bool { return e.selectedAgent(s.Issue) == claude.Program }) {
 		if err := e.askOptIn(e, root, stdout); err != nil {
 			return err
 		}
@@ -135,6 +134,9 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 		}
 	}()
 	for _, s := range sessions {
+		if e.selectedAgent(s.Issue) == codex.Program {
+			s.Agent = codex.Program
+		}
 		switch {
 		case s.replace:
 			// A failed record lets every command replace the session.
@@ -148,7 +150,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			})
 		case s.existing:
 			err = e.updateSessions(func(r []session.Session) ([]session.Session, error) {
-				return append(r, session.Session{Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
+				return append(r, session.Session{Agent: s.Agent, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
 			})
 		default:
 			err = e.addWorktree(root, s, base)
@@ -161,7 +163,6 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 
 	windows := make([]runner.Window, len(sessions))
 	for i, s := range sessions {
-		s.agent = e.selectedAgent()
 		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, e.extra...)}
 	}
 	opened := e.now()
@@ -313,7 +314,7 @@ func (e *env) addWorktree(root string, s opening, base string) error {
 		// Left in place, it would share the path, and prune or end would
 		// remove the new session's worktree with it.
 		r = slices.DeleteFunc(r, func(old session.Session) bool { return e.samePath(old.Worktree, s.Worktree) })
-		return append(r, session.Session{Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
+		return append(r, session.Session{Agent: s.Agent, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
 	})
 	if err != nil {
 		return err
@@ -342,7 +343,7 @@ func sessionArgs(root, self string, s opening, extra ...string) []string {
 		argv = append(argv, "--fresh", s.fresh)
 	}
 	argv = append(argv, "--")
-	if s.agent == codex.Program {
+	if s.Agent == codex.Program {
 		return append(argv, codex.Args(s.firstPrompt(), extra...)...)
 	}
 	return append(argv, claude.Args(s.title(root), s.firstPrompt(), extra...)...)

@@ -359,3 +359,15 @@ func TestDenyIssueCreate(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentRecord(t *testing.T) {
+	t.Parallel()
+	data, err := json.Marshal(Session{Agent: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s Session
+	if err := json.Unmarshal(data, &s); err != nil || s.Agent != "codex" {
+		t.Errorf("agent = %q, error %v", s.Agent, err)
+	}
+}
