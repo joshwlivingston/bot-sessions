@@ -1154,6 +1154,23 @@ func TestContinueOverridesStoppedHandOff(t *testing.T) {
 	}
 }
 
+func TestContinueSavedProviderArgs(t *testing.T) {
+	t.Parallel()
+	for _, flag := range []string{"--claude-args", "--provider-args"} {
+		e := testEnv(t, newStartRepo(t))
+		tabs := fakeStart(t, e, "windows")
+		setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+		next := []string{"plan", "14", flag, "--model opus"}
+		addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14}}))
+		if code, out, stderr := runContinueCode(e, "14", "--provider-args=", "--dry-run"); code != 0 || out != "bot-sessions plan 14 --provider claude\n" {
+			t.Fatalf("preview %q, stderr %q", out, stderr)
+		}
+		if code, _, stderr := runContinueCode(e, "14", "--provider", "claude"); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], "opus") {
+			t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+		}
+	}
+}
+
 func TestMixedProviderHandOff(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))

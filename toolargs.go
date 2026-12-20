@@ -74,8 +74,9 @@ type providerOptions struct {
 	providers map[int]string
 	queued    map[int]string
 
-	text  string
-	extra []string
+	argsSet bool
+	text    string
+	extra   []string
 }
 
 func addProviderFlags(cmd *cobra.Command, e *env) {
@@ -91,7 +92,8 @@ func addProviderFlags(cmd *cobra.Command, e *env) {
 				return err
 			}
 		}
-		if !f.Changed("provider-args") {
+		e.argsSet = f.Changed("provider-args")
+		if !e.argsSet {
 			return nil
 		}
 		e.text, _ = f.GetString("provider-args")
@@ -216,20 +218,27 @@ func (e *env) withProviderArgs(args []string) []string {
 // can name issues with different providers, even when continue names only one.
 func (e *env) prepareHandOff(s *step) error {
 	flags := findCommand(s.args[0]).Flags()
+	// Older sessions saved Claude flags in the pending command.
+	flags.String("claude-args", "", "")
 	if err := flags.Parse(s.args[1:]); err != nil {
 		return err
 	}
 	run := *e
 	saved, _ := flags.GetString("provider")
+	if flags.Changed("claude-args") {
+		saved = "claude"
+	}
 	if run.provider == "" {
 		run.provider = saved
 	}
+	original := *e
+	original.provider = saved
 	words := []string{s.args[0]}
 	flags.Visit(func(f *pflag.Flag) {
 		switch f.Name {
 		case "provider":
-		case "provider-args":
-			if e.text == "" && (e.provider == "" || e.provider == saved) {
+		case "provider-args", "claude-args":
+			if !e.argsSet && (e.provider == "" || e.provider == original.selectedProvider(s.issue)) {
 				run.text = f.Value.String()
 			}
 		default:
