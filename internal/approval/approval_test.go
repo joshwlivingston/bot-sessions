@@ -101,7 +101,7 @@ func branchRepo(t *testing.T, branch string) string {
 func runInput(t *testing.T, input string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := Run(strings.NewReader(input), &stdout, &stderr)
+	code := Run(strings.NewReader(input), &stdout, &stderr, nil)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -113,7 +113,7 @@ func hookInput(t *testing.T, event, tool, command, cwd string) string {
 	if tool == "PowerShell" {
 		psExe = toolPowerShell()
 	}
-	_, drafts, _ := lineReason(command, psExe, cwd)
+	drafts := Evaluate(command, psExe, cwd, os.Getenv(session.ModeEnv), nil).drafts
 	var shown []string
 	for _, d := range drafts {
 		for _, title := range d.Titles {
@@ -932,7 +932,8 @@ func TestRestartPrompt(t *testing.T) {
 }
 
 func TestReviewGatePrompt(t *testing.T) {
-	cwd, other := t.TempDir(), t.TempDir()
+	cwd, other := branchRepo(t, "main"), t.TempDir()
+	mustGit(t, cwd, "remote", "add", "origin", "https://github.com/o/r.git")
 	var lookedIn string
 	old := findJob
 	t.Cleanup(func() { findJob = old })
@@ -941,7 +942,7 @@ func TestReviewGatePrompt(t *testing.T) {
 		if id != 4 {
 			return roborev.Job{}, errors.New("roborev list: exit status 1: daemon is not running")
 		}
-		return roborev.Job{ID: 4, Status: "failed", GitRef: "dba83c31e77cf9bd0c8b929ca90e55655523c0a3", Error: "agent: claude exited:\nexit status 1 (stderr: )"}, nil
+		return roborev.Job{ID: 4, Status: "failed", WorktreePath: filepath.Join(dir, "issue-14"), GitRef: "dba83c31e77cf9bd0c8b929ca90e55655523c0a3", Error: "agent: claude exited:\nexit status 1 (stderr: )"}, nil
 	}
 	prompt := func(command string) string {
 		t.Helper()
@@ -1211,4 +1212,27 @@ func writeJSONL(t *testing.T, messages ...map[string]any) string {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	writeFile(t, path, strings.Join(lines, "\n")+"\n")
 	return path
+}
+
+func TestSharedDecision(t *testing.T) {
+	dir := branchRepo(t, "main")
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+	other := branchRepo(t, "main")
+	mustGit(t, other, "remote", "add", "origin", "https://github.com/o/other.git")
+	command := "bot-sessions status && bash -c 'bot-sessions plan 4; bot-sessions plan 4'; bot-sessions -C \"" + filepath.ToSlash(other) + "\" merge 5"
+	plan := "Action: bot-sessions plan\nRepository: o/r (from the origin remote)\nArguments: #4"
+	merge := "Action: bot-sessions merge\nRepository: o/other (from the origin remote)\nArguments: #5"
+	want := strings.Join([]string{plan, plan, merge}, "\n\n")
+	t.Setenv(session.ModeEnv, "")
+	d := Evaluate(command, "", dir, "", nil)
+	_, out, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", command, dir))
+	if d.Denial != "" || d.Request != want || len(d.Actions) != 3 || d.Actions[2].Dir != other || askReason(t, out) != want {
+		t.Fatalf("decision %+v, Claude %s, want %s", d, out, want)
+	}
+	if d := Evaluate(command+"; bot-sessions issue --title T --body-file x", "", dir, "build", nil); d.Denial != session.DenyIssueCreate("build") || d.Request != "" {
+		t.Errorf("forbidden compound: %+v", d)
+	}
+	if d := Evaluate("bot-sessions status", "", dir, "build", nil); d.Request != "" || d.Denial != "" || len(d.Actions) != 0 {
+		t.Errorf("read: %+v", d)
+	}
 }

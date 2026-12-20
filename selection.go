@@ -115,6 +115,38 @@ type selection struct {
 	ranges []issuerange.Range
 }
 
+// The approval prompt and the command must agree on which records and
+// pull requests count, particularly for --all.
+func actionSelector(name string, kinds kindFlags) selector {
+	switch name {
+	case "approve":
+		return planSelector(name, approveUsage, kinds)
+	case "build":
+		return planSelector(name, buildUsage, kinds)
+	case "merge":
+		return selector{name: "merge", usage: mergeUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
+			return e.stepCandidates(func(s step) bool { return s.args[0] == "merge" })
+		}}
+	case "plan":
+		return selector{name: "plan", usage: planUsage, kinds: kinds, candidates: (*env).planCandidates}
+	case "review":
+		return selector{name: "review", usage: reviewUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
+			return recordCandidates(e, func(r session.Session) bool { return r.Mode == "build" && r.Ready() })
+		}}
+	case "restart":
+		return selector{name: "restart", usage: restartUsage, kinds: kinds, recorded: true, candidates: func(e *env) ([]candidate, error) {
+			return recordCandidates(e, session.Session.HasIssue)
+		}}
+	case "continue":
+		return selector{name: "continue", usage: continueUsage, labels: true, ownAll: true, candidates: (*env).continueCandidates, kinds: kinds}
+	case "end":
+		return selector{name: "end", usage: endUsage, labels: true, kinds: kinds, recorded: true, candidates: (*env).endCandidates}
+	case "submit":
+		return selector{name: "submit", usage: submitUsage, kinds: kinds, candidates: submitCandidates}
+	}
+	panic("unknown selection for " + name)
+}
+
 // selectIssues reads a command's --all and arguments, and checks the
 // command's tools before it asks GitHub or shows the picker. When ok is
 // false, the command returns code: 2 after a usage error, 1 after another
@@ -165,6 +197,10 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 		}
 		return candidateSelection(true, cands), 0, true
 	}
+	return e.selectNumbers(s, items, stdout, stderr)
+}
+
+func (e *env) selectNumbers(s selector, items issuerange.Selection, stdout, stderr io.Writer) (sel selection, code int, ok bool) {
 	var ranges []issuerange.Range
 	if s.filterRanges && !s.kinds.prsOnly {
 		items = slices.DeleteFunc(items, func(it issuerange.Item) bool {

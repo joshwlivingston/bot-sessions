@@ -1,9 +1,16 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/spf13/cobra"
 )
 
@@ -14,7 +21,188 @@ func newApprovalCmd(e *env) *cobra.Command {
 		Long:   "show a bot-sessions command in the permission prompt\n\nClaude Code runs this command as a PreToolUse hook. It reads the hook's JSON from standard input.",
 		Hidden: true,
 		RunE: runE(func(_ []string, stdout, stderr io.Writer) int {
-			return approval.Run(e.stdin, stdout, stderr)
+			return approval.Run(e.stdin, stdout, stderr, e.approvalTargets)
 		}),
 	}
+}
+
+// Approval cannot run a command's preflight or interactive picker. Parse
+// its flags with Cobra and use only the read side of its selector.
+func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err error) {
+	e.dir = dir
+	e.callerDirs = nil
+	e.stdinIsTerminal = func() bool { return false }
+	cmd, rest, err := newRootCmd(&e, io.Discard, io.Discard).Find(args)
+	if err != nil {
+		return t, err
+	}
+	cmd.InitDefaultHelpFlag()
+	if err := cmd.ParseFlags(rest); err != nil {
+		return t, err
+	}
+	flags := cmd.Flags()
+	if help, _ := flags.GetBool("help"); help {
+		return t, nil
+	}
+	name := cmd.Name()
+	if name == "prune" {
+		records, err := e.loadSessions()
+		if err != nil {
+			return t, err
+		}
+		root, err := e.startRoot()
+		if err != nil {
+			return t, err
+		}
+		states, err := e.issueStates(root, records)
+		if err != nil {
+			return t, err
+		}
+		for _, r := range records {
+			if !e.sessionRunning(r) || !r.InPlace() && states[r.Issue] == "CLOSED" {
+				t.Labels = append(t.Labels, r.Label()+" in "+r.Worktree)
+			}
+		}
+		t.Details = strings.Join(t.Labels, "\n")
+		return t, nil
+	}
+	all, _ := flags.GetBool("all")
+	var kinds kindFlags
+	kinds.issuesOnly, _ = flags.GetBool("issues-only")
+	kinds.prsOnly, _ = flags.GetBool("prs-only")
+	s := actionSelector(name, kinds)
+	var sel selection
+	var details strings.Builder
+	if all && name == "continue" {
+		sel.all = true
+	} else if all {
+		cands, err := s.candidates(&e)
+		if err != nil {
+			return t, err
+		}
+		sel = candidateSelection(true, cands)
+	} else {
+		if flags.NArg() == 0 {
+			return t, errors.New("Name the issues or use --all.")
+		}
+		items, err := issuerange.ParseArgs(flags.Args(), s.labels)
+		if err != nil {
+			return t, err
+		}
+		var ok bool
+		sel, _, ok = e.selectNumbers(s, items, &details, &details)
+		if !ok {
+			return t, errors.New(strings.TrimSpace(details.String()))
+		}
+		if sel.lookupErr != nil {
+			return t, sel.lookupErr
+		}
+	}
+	t.Issues = append([]int{}, sel.issues...)
+	t.Labels = sel.labels
+	t.Files = make(map[string]string)
+	if len(t.Issues) > 0 {
+		fmt.Fprintln(&details, "Issues:", refs(t.Issues))
+	}
+	for _, l := range t.Labels {
+		fmt.Fprintln(&details, "Session:", l)
+	}
+	if name == "continue" {
+		if err := cmd.PreRunE(cmd, flags.Args()); err != nil {
+			return t, err
+		}
+		root, err := e.startRoot()
+		if err != nil {
+			return t, err
+		}
+		var steps []step
+		if sel.all {
+			records, err := e.loadSessions()
+			if err != nil {
+				return t, err
+			}
+			steps, _, err = e.nextSteps(root, records)
+			if err != nil {
+				return t, err
+			}
+		} else {
+			mode, _ := flags.GetString("mode")
+			var ok bool
+			steps, ok = e.continueSteps(sel.issues, sel.labels, mode, &details)
+			if !ok {
+				return t, errors.New(strings.TrimSpace(details.String()))
+			}
+		}
+		if err := e.prepareSteps(steps); err != nil {
+			return t, err
+		}
+		for _, step := range steps {
+			if step.note != "" {
+				continue
+			}
+			words := step.args
+			if step.handOff != "" {
+				words = step.pending
+			}
+			if len(words) == 0 || !slices.Contains([]string{"plan", "build", "review", "merge", "end", "restart"}, words[0]) {
+				return t, errors.New("unrecognized next step")
+			}
+			targets, err := e.approvalTargets(root, words)
+			if err != nil {
+				return t, err
+			}
+			line := e.stepLine(step, true)
+			t.Steps = append(t.Steps, approval.Action{Dir: root, Args: words, Targets: targets, Prompt: line})
+			fmt.Fprintln(&details, line)
+			if targets.Details != "" {
+				fmt.Fprintln(&details, targets.Details)
+			}
+		}
+	}
+	if name == "merge" {
+		root, remote, err := e.endRemote()
+		if err != nil {
+			return t, err
+		}
+		numbers := sel.mergeNumbers()
+		targets, err := e.fetchMergeTargets(&e, root, remote, numbers)
+		if err != nil {
+			return t, err
+		}
+		for _, n := range numbers {
+			target := targets[n]
+			switch {
+			case target.IsPR:
+			case len(target.OpenPRs) == 1:
+				n = target.OpenPRs[0]
+			default:
+				continue
+			}
+			if !slices.Contains(t.PRs, n) {
+				t.PRs = append(t.PRs, n)
+			}
+		}
+		if len(t.PRs) > 0 {
+			fmt.Fprintln(&details, "Pull requests:", refs(t.PRs))
+		}
+	}
+	if name == "approve" || name == "build" {
+		root, err := e.startRoot()
+		if err != nil {
+			return t, err
+		}
+		for _, n := range t.Issues {
+			path := filepath.Join(root, filepath.FromSlash(draftFile(n)))
+			data, err := os.ReadFile(path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return t, err
+			}
+			t.Files[path] = string(data)
+		}
+	}
+	t.Details = strings.TrimSpace(details.String())
+	return t, nil
 }

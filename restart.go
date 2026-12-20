@@ -53,10 +53,7 @@ func (e *env) runRestart(mode, reason string, fresh, all bool, kinds kindFlags, 
 		fmt.Fprintf(stderr, "bot-sessions restart: --fresh needs --mode plan\n%s\n", restartUsage)
 		return 2
 	}
-	s := selector{name: "restart", usage: restartUsage, kinds: kinds, recorded: true, candidates: func(e *env) ([]candidate, error) {
-		return recordCandidates(e, session.Session.HasIssue)
-	}}
-	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("restart", kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}

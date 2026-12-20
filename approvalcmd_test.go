@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 )
 
 func runApprovalCommand(t *testing.T, e *env, command string) (int, string) {
@@ -29,7 +31,7 @@ func runApprovalCommandWith(t *testing.T, e *env, command, chat string) (int, st
 		"hook_event_name": "PreToolUse",
 		"tool_name":       "Bash",
 		"tool_input":      map[string]string{"command": command},
-		"cwd":             t.TempDir(),
+		"cwd":             e.dir,
 		"transcript_path": transcript,
 	})
 	e.stdin = bytes.NewReader(input)
@@ -57,8 +59,12 @@ func hookDecision(t *testing.T, stdout string) (decision, reason string) {
 func TestApprovalCommand(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
+	mustGit(t, e.dir, "init", "-q")
+	e.fetchMergeTargets = func(*env, string, string, []int) (map[int]gh.MergeTarget, error) {
+		return map[int]gh.MergeTarget{3: {OpenPRs: []int{5}}}, nil
+	}
 	code, out := runApprovalCommand(t, e, "bot-sessions merge 3")
-	if code != 0 || !strings.Contains(out, `"permissionDecision":"ask"`) || !strings.Contains(out, `"hookEventName":"PreToolUse"`) {
+	if code != 0 || !strings.Contains(out, "Pull requests: #5") || !strings.Contains(out, `"permissionDecision":"ask"`) || !strings.Contains(out, `"hookEventName":"PreToolUse"`) {
 		t.Errorf("merge: code %d, stdout %q, want a PreToolUse ask", code, out)
 	}
 	// Tests run outside a draft session, where the approval hook denies filing an issue.
@@ -71,5 +77,19 @@ func TestApprovalCommand(t *testing.T) {
 		if code != 0 || out != "" {
 			t.Errorf("%s: code %d, stdout %q, want exit 0 and nothing", command, code, out)
 		}
+	}
+}
+
+func TestApprovalSelectedIssues(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	mustGit(t, e.dir, "init", "-q")
+	e.rangeIssues = func(*env, int, int) ([]int, error) { return []int{12}, nil }
+	e.rangePRs = func(*env, int, int) ([]int, error) { return []int{13}, nil }
+	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return map[int][]int{13: {14}}, nil }
+	code, out := runApprovalCommand(t, e, "bot-sessions plan 12:13")
+	decision, reason := hookDecision(t, out)
+	if code != 0 || decision != "ask" || !strings.Contains(reason, "PR #13 closes #14") || !strings.Contains(reason, "Issues: "+refs([]int{12, 14})) {
+		t.Fatalf("code %d, output %s", code, out)
 	}
 }

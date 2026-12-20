@@ -62,10 +62,7 @@ func defaultPushRepository(e *env, root string) (remote, repo string, err error)
 }
 
 func (e *env) runReview(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	s := selector{name: "review", usage: reviewUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
-		return recordCandidates(e, func(r session.Session) bool { return r.Mode == "build" && r.Ready() })
-	}}
-	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("review", kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}

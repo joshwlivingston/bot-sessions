@@ -92,8 +92,7 @@ func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io
 	case opts.mode != "" && slices.ContainsFunc(args, issuerange.IsDraftLabel):
 		return usage("--mode can't be used with a draft label")
 	}
-	s := selector{name: "continue", usage: continueUsage, labels: true, ownAll: true, candidates: (*env).continueCandidates, kinds: opts.kinds}
-	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("continue", opts.kinds), opts.all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
