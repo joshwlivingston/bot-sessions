@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
@@ -113,6 +114,24 @@ func TestApprovalStoppedContinue(t *testing.T) {
 	got := approval.Evaluate("bot-sessions continue 14", "", e.dir, "build", e.approvalTargets)
 	if got.Denial != "" || !strings.Contains(got.Request, "bot-sessions continue 14") || len(recordedNext(t, e)) == 0 {
 		t.Fatalf("hand-off changed or missing: %+v", got)
+	}
+}
+
+func TestApprovalSequentialHandOffs(t *testing.T) {
+	t.Parallel()
+	e, _, _, _ := continuePlans(t, []int{14, 16}, []int{14, 16})
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	for n, next := range map[int][]string{14: {"end", "14"}, 16: {"continue", "16", "14"}} {
+		if _, err := e.updateRecord(worktreeOf(t, e, n), func(r *session.Session) {
+			r.WrapperPID, r.Started = 0, time.Now().Add(-time.Hour)
+			r.RecordNext(next)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := approval.Evaluate("bot-sessions continue 14 16", "", e.dir, "build", e.approvalTargets)
+	if d.Denial != "" || strings.Count(d.Request, "bot-sessions end 14") != 1 || !strings.Contains(d.Request, "bot-sessions continue 16 14") {
+		t.Fatalf("hand-offs: %+v", d)
 	}
 }
 

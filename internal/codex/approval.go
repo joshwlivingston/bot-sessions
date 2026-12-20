@@ -103,18 +103,22 @@ func approvalServer(mode, shell string, resolve approval.Resolver, authorize Aut
 		if err != nil || ctx.Err() != nil || reply == nil || reply.Action != "accept" || len(reply.Content) != 1 || reply.Content["confirmation"] != confirmation {
 			return decision(false, "The maintainer didn't confirm this command. Request fresh approval to run it."), nil
 		}
-		run, err := authorize(Grant{Call: c, Actions: d.Actions})
-		if ctx.Err() != nil && run != "" {
-			c.Event = "PostToolUse"
-			_, _ = authorize(Grant{Call: c})
-			run = ""
-		}
-		if err != nil || run == "" {
-			return decision(false, "The session couldn't authorize execution. Request fresh approval."), nil
-		}
-		return decision(true, run), nil
+		return authorizeOnce(ctx, Grant{Call: c, Actions: d.Actions}, authorize), nil
 	})
 	return s
+}
+
+func authorizeOnce(ctx context.Context, g Grant, authorize Authorize) *mcp.CallToolResult {
+	run, err := authorize(g)
+	if ctx.Err() != nil && run != "" {
+		g.Call.Event = "PostToolUse"
+		_, _ = authorize(Grant{Call: g.Call})
+		run = ""
+	}
+	if err != nil || run == "" {
+		return decision(false, "The session couldn't authorize execution. Request fresh approval.")
+	}
+	return decision(true, run)
 }
 
 func isPowerShell(shell string) bool {

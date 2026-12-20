@@ -29,6 +29,26 @@ func TestRuleCoverage(t *testing.T) {
 	}
 }
 
+func TestCombinedRuleHooks(t *testing.T) {
+	t.Parallel()
+	rules := map[string]string{"rules tests": "first\n", "rules checklists": "second\n"}
+	identify := func(c string) []string { return strings.Split(c, "; ") }
+	limit := 10
+	h := hook{EventName: "sessionStart", Key: "combined", Enabled: true, TrustStatus: "trusted", AdditionalContextLimit: &limit}
+	for _, cmd := range []string{"rules tests; rules checklists", "rules tests; rules tests"} {
+		h.Command = cmd
+		missing, off, err := missingRules([]hook{h}, rules, identify)
+		if err != nil || len(missing) != 2 || len(off) != 1 {
+			t.Fatalf("%s: missing %v, disabled %v, error %v", cmd, missing, off, err)
+		}
+		limit = 0
+	}
+	h.Matcher = "["
+	if _, _, err := missingRules([]hook{h}, rules, identify); err == nil || !strings.Contains(err.Error(), h.Key) {
+		t.Fatalf("bad matcher: %v", err)
+	}
+}
+
 func TestManagedRules(t *testing.T) {
 	t.Parallel()
 	rules := map[string]string{"rules tests": "active"}
