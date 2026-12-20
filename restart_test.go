@@ -588,3 +588,41 @@ func TestRestartAll(t *testing.T) {
 		t.Errorf("queue = %v, want %v", got, want)
 	}
 }
+
+func TestRestartQueuedProvider(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, e.dir, 14, "build", "feat/x")
+	if err := e.updateQueue(func(q *queueState) {
+		q.Issues = []int{14}
+		q.Providers = map[int]string{14: "codex"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runRestartCode(e, "14"); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], "codex") {
+		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+	}
+	if code, _, stderr := runRestartCode(e, "14", "--provider", "claude"); code != 0 || loadQueue(t, e).Providers[14] != "claude" {
+		t.Fatalf("queue %v, stderr %q", loadQueue(t, e), stderr)
+	}
+}
+
+func TestRestartFreshProvider(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, e.dir, 14, "build", "feat/x")
+	if _, err := e.updateRecord(worktreeOf(t, e, 14), func(r *session.Session) { r.Provider = "codex" }); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		flags []string
+		want  string
+	}{{nil, "codex"}, {[]string{"--provider", "claude"}, "claude"}} {
+		*tabs = nil
+		if code, _, stderr := runRestartCode(e, append([]string{"--mode", "plan", "--fresh", "14"}, tc.flags...)...); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tc.want) {
+			t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+		}
+	}
+}

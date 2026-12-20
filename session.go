@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -134,12 +135,16 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 			return err
 		}
 	}
+	if argv[0] == codex.Program {
+		opts.Provider = codex.Program
+	}
 	if opts.fresh != "" {
-		if err := e.startOver(root, opts.Issue, opts.Mode, worktree, opts.fresh, stdout); err != nil {
+		if err := e.startOver(root, opts.Issue, opts.Mode, opts.Provider, worktree, opts.fresh, stdout); err != nil {
 			return err
 		}
 	}
 	rec := session.Session{
+		Provider:   opts.Provider,
 		Issue:      opts.Issue,
 		Mode:       opts.Mode,
 		WrapperPID: os.Getpid(),
@@ -158,8 +163,10 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err != nil {
 		return err
 	}
-	repoApproval, repoRules := e.repoHooks(worktree, self)
-	argv = withSessionSettings(argv, self, opts.Step(), repoApproval, repoRules)
+	if argv[0] != codex.Program {
+		repoApproval, repoRules := e.repoHooks(worktree, self)
+		argv = withSessionSettings(argv, self, opts.Step(), repoApproval, repoRules)
+	}
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
@@ -412,7 +419,7 @@ func (e *env) takeOver(worktree string) error {
 // base, with a record in mode. The worktree's branch stays in the
 // repository. The old session's record is gone by then, so an error after
 // the worktree goes names the command that starts the issue again.
-func (e *env) startOver(root string, n int, mode, worktree, base string, stdout io.Writer) error {
+func (e *env) startOver(root string, n int, mode, provider, worktree, base string, stdout io.Writer) error {
 	for _, rel := range []string{planFile(n), draftFile(n), approvalFile(n)} {
 		if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -440,7 +447,7 @@ func (e *env) startOver(root string, n int, mode, worktree, base string, stdout 
 		// worktree remove then refuses to work without.
 		return fmt.Errorf("git worktree remove %s: %v: %s; delete the folder, run git -C %s worktree prune, then run %s", worktree, err, strings.TrimSpace(string(out)), shellQuote(root), again)
 	}
-	if err := e.addWorktree(root, opening{Session: &session.Session{Issue: n, Mode: mode, Worktree: worktree}}, base); err != nil {
+	if err := e.addWorktree(root, opening{Session: &session.Session{Provider: provider, Issue: n, Mode: mode, Worktree: worktree}}, base); err != nil {
 		return fmt.Errorf("%v; run %s", err, again)
 	}
 	return nil

@@ -23,7 +23,7 @@ func newRestartCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(restartSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before Claude Code starts, so a session can restart itself. Without --fresh, the worktree's branch, commits and uncommitted files stay as they are. A new build session starts without the pull request draft plans/N.pr.md, and writes its own. A session that already stopped restarts too.\n\n" + restartHelp,
+		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before the new session starts, so a session can restart itself. Without --fresh, the worktree's branch, commits and uncommitted files stay as they are. A new build session starts without the pull request draft plans/N.pr.md, and writes its own. A session that already stopped restarts too.\n\n" + restartHelp,
 		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runRestart(mode, reason, fresh, all, kinds, args, stdout, stderr)
@@ -34,7 +34,7 @@ func newRestartCmd(e *env) *cobra.Command {
 	cmd.Flags().StringVar(&reason, "reason", "", "add this reason for going back to each new session's first prompt")
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "restart every recorded plan, build and review session")
 	addKindFlags(cmd.Flags(), &kinds)
-	addClaudeArgsFlag(cmd, e)
+	addProviderFlags(cmd, e)
 	return cmd
 }
 
@@ -69,7 +69,7 @@ func (e *env) runRestart(mode, reason string, fresh, all bool, kinds kindFlags, 
 
 // restart opens a new session in each issue's recorded worktree, in mode or
 // else in the recorded session's mode. The new tab's wrapper ends the
-// recorded session before Claude Code starts, so restart can run inside the
+// recorded session before the new session starts, so restart can run inside the
 // session that it replaces. An issue that can't restart is reported in the
 // error, and the other issues restart. A reason goes into each new
 // session's first prompt. With fresh, each new session's wrapper recreates
@@ -85,6 +85,9 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 		return errors.Join(earlier, err)
 	}
 	errs := []error{earlier}
+	if err := e.resolveProviders(records, issues); err != nil {
+		return errors.Join(earlier, err)
+	}
 	var targets []session.Session
 	for _, n := range issues {
 		found := false

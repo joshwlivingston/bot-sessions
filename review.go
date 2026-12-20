@@ -30,7 +30,7 @@ func newReviewCmd(e *env) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "review every issue whose recorded build session is ready")
 	addKindFlags(cmd.Flags(), &kinds)
-	addClaudeArgsFlag(cmd, e)
+	addProviderFlags(cmd, e)
 	return cmd
 }
 
@@ -117,6 +117,13 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 	if err != nil {
 		return err
 	}
+	records, err := e.loadSessions()
+	if err != nil {
+		return err
+	}
+	if err := e.resolveProviders(records, issues); err != nil {
+		return err
+	}
 	inside := os.Getenv(worktreeEnv)
 	own := slices.IndexFunc(issues, func(n int) bool { return inside != "" && e.samePath(session.IssueDir(root, n), inside) })
 	var errs []error
@@ -134,7 +141,7 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 	}
 	// The session's tab reviews only its own issue after the turn ends.
 	old := e.runArgs
-	e.runArgs = e.withClaudeArgs([]string{"review", strconv.Itoa(n)})
+	e.runArgs = e.withProviderArgs([]string{"review", strconv.Itoa(n)})
 	defer func() { e.runArgs = old }()
 	return e.review(root, n, fromPR[n], true, stdout)
 }

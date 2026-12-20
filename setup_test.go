@@ -29,7 +29,7 @@ func TestSetupRunsSessionInCallersFolder(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "args.json")
 	t.Setenv("BOT_SESSIONS_ARGS", file)
 	var stdout, stderr strings.Builder
-	if code := e.run([]string{"setup", "--claude-args", "--model opus"}, &stdout, &stderr); code != 0 || stderr.String() != "" {
+	if code := e.run([]string{"setup", "--provider-args", "--model opus"}, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
 	var args []string

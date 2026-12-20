@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -60,7 +61,7 @@ func (o opening) firstPrompt() string {
 // With ask, it asks the opt-in question first. before runs after every
 // check, just before the worktrees are created, and may be nil.
 func (e *env) openNew(root string, sessions []opening, ask bool, before func() error, stdout io.Writer) error {
-	if ask {
+	if ask && slices.ContainsFunc(sessions, func(s opening) bool { return e.selectedProvider(s.Issue) == claude.Program }) {
 		if err := e.askOptIn(e, root, stdout); err != nil {
 			return err
 		}
@@ -133,6 +134,9 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 		}
 	}()
 	for _, s := range sessions {
+		if e.selectedProvider(s.Issue) == codex.Program {
+			s.Provider = codex.Program
+		}
 		switch {
 		case s.replace:
 			// A failed record lets every command replace the session.
@@ -146,7 +150,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			})
 		case s.existing:
 			err = e.updateSessions(func(r []session.Session) ([]session.Session, error) {
-				return append(r, session.Session{Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
+				return append(r, session.Session{Provider: s.Provider, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
 			})
 		default:
 			err = e.addWorktree(root, s, base)
@@ -159,7 +163,11 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 
 	windows := make([]runner.Window, len(sessions))
 	for i, s := range sessions {
-		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, e.claudeArgs...)}
+		extra := e.extra
+		if e.handOffArgsOnly && e.selectedProvider(s.Issue) != e.handOffProvider {
+			extra = nil
+		}
+		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, extra...)}
 	}
 	opened := e.now()
 	opening = true
@@ -171,13 +179,24 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].title(root), prompt)
 		}
 	})
-	if err != nil {
-		return err
-	}
 	if attach != "" {
 		fmt.Fprintf(stdout, "to see the sessions, run: %s\n", attach)
 	}
-	return e.waitStarted(sessions, opened)
+	started, waitErr := e.waitStarted(sessions[:launched], opened)
+	err = errors.Join(err, waitErr)
+	// A later refresh must honor a manual override of a queued workflow.
+	if e.provider != "" && slices.ContainsFunc(started, func(n int) bool {
+		return e.queued[n] != "" && e.queued[n] != e.provider
+	}) {
+		err = errors.Join(err, e.updateQueue(func(q *queueState) {
+			for _, n := range started {
+				if old := q.Providers[n]; old != "" && old == e.queued[n] {
+					q.Providers[n] = e.provider
+				}
+			}
+		}))
+	}
+	return err
 }
 
 // launchWait is how long launch waits for a new tab's wrapper by default.
@@ -191,9 +210,12 @@ const launchPoll = 200 * time.Millisecond
 // whose command never runs, and nothing else would report it. A session
 // whose wrapper never starts gets an error on its record, unless an older
 // wrapper that may still run holds the record.
-func (e *env) waitStarted(sessions []opening, opened time.Time) error {
-	if e.launchWait <= 0 {
-		return nil
+func (e *env) waitStarted(sessions []opening, opened time.Time) (started []int, err error) {
+	if e.launchWait <= 0 || len(sessions) == 0 {
+		for _, s := range sessions {
+			started = append(started, s.Issue)
+		}
+		return started, nil
 	}
 	failed := func(s opening, reason string) error {
 		return fmt.Errorf("%s's %s session failed to start: %s", s.Label(), s.Mode, reason)
@@ -204,7 +226,7 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) error {
 	for {
 		records, err := e.loadSessions()
 		if err != nil {
-			return errors.Join(append(errs, err)...)
+			return started, errors.Join(append(errs, err)...)
 		}
 		pending = slices.DeleteFunc(pending, func(s opening) bool {
 			i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, s.Worktree) })
@@ -216,12 +238,13 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) error {
 			case r.Error != "" && !r.Started.Before(opened):
 				errs = append(errs, failed(s, r.Error))
 				return true
-			case r.WrapperPID > 0 && !r.Started.Before(opened):
+			// A replacing wrapper may spend minutes closing the old session.
+			case r.WrapperPID > 0 && !r.Started.Before(opened),
+				r.ClosingPID > 0 && !r.ClosingStarted.Before(opened):
+				started = append(started, s.Issue)
 				return true
 			default:
-				// A replacing wrapper first ends the session that it
-				// replaces, which can take minutes.
-				return r.ClosingPID > 0 && !r.ClosingStarted.Before(opened)
+				return false
 			}
 		})
 		if len(pending) == 0 || time.Now().After(deadline) {
@@ -236,7 +259,7 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) error {
 		}
 		errs = append(errs, failed(s, reason))
 	}
-	return errors.Join(errs...)
+	return started, errors.Join(errs...)
 }
 
 // within reports whether path is dir or inside it.
@@ -310,7 +333,7 @@ func (e *env) addWorktree(root string, s opening, base string) error {
 		// Left in place, it would share the path, and prune or end would
 		// remove the new session's worktree with it.
 		r = slices.DeleteFunc(r, func(old session.Session) bool { return e.samePath(old.Worktree, s.Worktree) })
-		return append(r, session.Session{Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
+		return append(r, session.Session{Provider: s.Provider, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
 	})
 	if err != nil {
 		return err
@@ -323,14 +346,6 @@ func (e *env) addWorktree(root string, s opening, base string) error {
 	return nil
 }
 
-// claudeArgs is the command line that starts Claude Code for session s
-// under root, the main worktree, with extra flags for Claude Code.
-func claudeArgs(root string, s opening, extra []string) []string {
-	return claude.Args(s.title(root), s.firstPrompt(), extra...)
-}
-
-// sessionArgs runs Claude Code through the session wrapper, which records
-// the session and cleans up after it. extra holds flags for Claude Code.
 func sessionArgs(root, self string, s opening, extra ...string) []string {
 	argv := []string{self, "session"}
 	if s.Step().HasIssue() {
@@ -347,7 +362,10 @@ func sessionArgs(root, self string, s opening, extra ...string) []string {
 		argv = append(argv, "--fresh", s.fresh)
 	}
 	argv = append(argv, "--")
-	return append(argv, claudeArgs(root, s, extra)...)
+	if s.Provider == codex.Program {
+		return append(argv, codex.Args(s.firstPrompt(), extra...)...)
+	}
+	return append(argv, claude.Args(s.title(root), s.firstPrompt(), extra...)...)
 }
 
 // parseSessionArgs reads the issue and mode from a session wrapper's

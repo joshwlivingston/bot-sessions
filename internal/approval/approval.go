@@ -1205,7 +1205,8 @@ func (g *lineWalk) draftPrompt(c shellCommand, call botSessionsCall) string {
 	flags := pflag.NewFlagSet("draft", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	file := flags.String("file", "", "")
-	claudeArgs := flags.String("claude-args", "", "")
+	provider := flags.String("provider", "", "")
+	providerArgs := flags.String("provider-args", "", "")
 	help := flags.BoolP("help", "h", false, "")
 	err := flags.Parse(args)
 	if err == nil && *help && !expanded {
@@ -1219,8 +1220,11 @@ func (g *lineWalk) draftPrompt(c shellCommand, call botSessionsCall) string {
 		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
 	}
 	p.add("Repository", upstreamRepo(call.dir))
-	if *claudeArgs != "" {
-		p.add("Claude Code flags", *claudeArgs)
+	if *provider != "" {
+		p.add("Provider", *provider)
+	}
+	if *providerArgs != "" {
+		p.add("Provider flags", *providerArgs)
 	}
 	// runDraft refuses the same arguments.
 	switch {

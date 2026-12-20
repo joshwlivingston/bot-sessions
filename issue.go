@@ -32,7 +32,7 @@ func newDraftCmd(e *env) *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "read the message from this file")
-	addClaudeArgsFlag(cmd, e)
+	addProviderFlags(cmd, e)
 	return cmd
 }
 
@@ -99,6 +99,10 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	}
 	records, err := e.loadSessions()
 	if err != nil {
+		return err
+	}
+	e.indexProviders(records)
+	if err := validateProvider(e.selectedProvider(0)); err != nil {
 		return err
 	}
 	dir, err := e.sessionsDir(e)

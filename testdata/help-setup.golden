@@ -1,13 +1,14 @@
 open a session that checks this repository before it adopts bot-sessions
 
-The session runs Claude Code in this terminal and folder, with the shared rules and the bot-sessions hooks. It reports the bot-sessions doctor warnings and failures, the rules and hooks that conflict with bot-sessions, the repository's issue settings and labels, the token's access to blockers and parents, the issue templates that conflict with the shared rules, and the open issues without the bot-sessions label. It changes no file and makes no GitHub write. It ends with one bot-sessions draft command for each change that it proposes, and bot-sessions approval asks before each one runs.
+The session runs the selected provider in this terminal and folder. It reports the bot-sessions doctor warnings and failures, the rules and hooks that conflict with bot-sessions, the repository's issue settings and labels, the token's access to blockers and parents, the issue templates that conflict with the shared rules, and the open issues without the bot-sessions label. It changes no file and makes no GitHub write. It ends with one bot-sessions draft command for each change that it proposes. In Claude Code, bot-sessions approval asks before each one runs.
 
 Usage:
   bot-sessions setup
 
 Flags:
-      --claude-args string   pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument
-  -h, --help                 help for setup
+  -h, --help                   help for setup
+      --provider string        choose claude or codex for this workflow (default claude for new workflows)
+      --provider-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

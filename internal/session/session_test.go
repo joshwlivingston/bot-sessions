@@ -359,3 +359,15 @@ func TestDenyIssueCreate(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderRecord(t *testing.T) {
+	t.Parallel()
+	data, err := json.Marshal(Session{Provider: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s Session
+	if err := json.Unmarshal(data, &s); err != nil || s.Provider != "codex" {
+		t.Errorf("provider = %q, error %v", s.Provider, err)
+	}
+}

@@ -22,7 +22,7 @@ func newReviewBranchCmd(e *env) *cobra.Command {
 		Annotations: toolsAnnotation("git", "gh", "roborev"),
 		RunE:        runE(e.runReviewBranch),
 	}
-	addRoborevArgsFlag(cmd, e)
+	addReviewerArgsFlag(cmd, e)
 	return cmd
 }
 
@@ -75,7 +75,7 @@ func defaultFetchIssueTexts(e *env, root, remote string, issues []int) ([]gh.Iss
 // defaultEnqueueRun queues prompt as a roborev task labeled label, from dir,
 // and returns the job's id.
 func defaultEnqueueRun(e *env, dir, prompt, label string) (int, error) {
-	return e.roborev.Enqueue(dir, prompt, label, e.roborevArgs...)
+	return e.roborev.Enqueue(dir, prompt, label, e.reviewerArgs...)
 }
 
 func (e *env) runReviewBranch(args []string, stdout, stderr io.Writer) int {
