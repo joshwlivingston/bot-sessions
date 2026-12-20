@@ -11,13 +11,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/changes"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 )
 
@@ -220,9 +220,7 @@ func defaultStartDraft(e *env, dir, message string, stdout, stderr io.Writer) er
 	cmd := exec.Command(self, "-C", dir, "draft", "--file", file.Name())
 	// A test that runs inside a session would pass on that session's
 	// worktree and mode.
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, worktreeEnv+"=") || strings.HasPrefix(kv, modeEnv+"=")
-	})
+	cmd.Env = runner.OutsideSession()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("bot-sessions draft: %v", err)

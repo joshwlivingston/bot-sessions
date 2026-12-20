@@ -136,6 +136,7 @@ func TestRunnerProcess(t *testing.T) {
 		return
 	}
 	t.Setenv("BOT_SESSIONS_TEST_CHILD", "")
+	t.Setenv("SHELL", "/missing/login-shell")
 	dir := t.TempDir()
 	b, err := NewBroker(Program, "build", os.Args[0])
 	if err != nil {

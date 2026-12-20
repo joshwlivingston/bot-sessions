@@ -54,7 +54,7 @@ const modeEnv = session.ModeEnv
 // worktreeEnv holds the session's worktree. Every process that Claude Code
 // starts inherits it, so end can tell the session's own processes from
 // other programs, even after their parent has exited.
-const worktreeEnv = "BOT_SESSIONS_WORKTREE"
+const worktreeEnv = runner.WorktreeEnv
 
 // runSession is the program in each tab that bot-sessions opens. It
 // records both PIDs, waits for the agent to exit and
@@ -393,9 +393,7 @@ func (e *env) takeStoppedNext(worktree string, next []string) (taken bool, err e
 // session has ended.
 func runNext(self, root string, args []string) error {
 	cmd := exec.Command(liveProgram(self), append([]string{"-C", root}, args...)...)
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, worktreeEnv+"=") || strings.HasPrefix(kv, modeEnv+"=")
-	})
+	cmd.Env = runner.OutsideSession()
 	var errOut strings.Builder
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, io.MultiWriter(os.Stderr, &errOut)
 	if err := cmd.Run(); err != nil {
