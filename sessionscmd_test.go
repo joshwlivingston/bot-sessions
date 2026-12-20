@@ -30,7 +30,7 @@ func TestSessionsCommand(t *testing.T) {
 	}
 	for _, r := range []session.Session{
 		{Issue: 18, Mode: "build", WrapperPID: dead.Process.Pid, Started: time.Now().Add(-time.Hour)},
-		{Issue: 14, Mode: "plan", WrapperPID: running, Started: time.Now()},
+		{Provider: "codex", Issue: 14, Mode: "plan", WrapperPID: running, Started: time.Now()},
 		{Issue: 12, Mode: "build", Started: time.Now().Add(-time.Hour)},
 		{Issue: 16, Mode: "plan", Started: time.Now()},
 		{Issue: 24, Mode: "build", Started: time.Now(), Error: "its tab opened, but the session didn't start within 30s"},
@@ -61,7 +61,7 @@ func TestSessionsCommandWithoutGitHub(t *testing.T) {
 		return nil, errors.New("gh api graphql: offline")
 	}
 	code, stdout, stderr := runSessionsCode(t, e)
-	if code != 0 || !strings.Contains(stdout, "#12    plan  unknown") || stderr != "bot-sessions sessions: issue states are unknown: gh api graphql: offline\n" {
+	if code != 0 || !strings.Contains(stdout, "#12    plan  claude    unknown") || stderr != "bot-sessions sessions: issue states are unknown: gh api graphql: offline\n" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 }

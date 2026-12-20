@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
@@ -527,7 +528,6 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 	if err != nil {
 		return nil, err
 	}
-	items := classify(repo, planSaved, sessions)
 	records, err := e.loadSessions()
 	if err != nil {
 		return nil, err
@@ -537,7 +537,13 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 		if r.Known() && r.HasIssue() && r.Error != "" {
 			failed[r.Issue] = true
 		}
+		if r.Provider == codex.Program && r.Mode == "build" && r.Issue > 0 &&
+			r.WrapperPID > 0 && r.AgentPID > 0 && inWorktree(r.Worktree, worktrees) &&
+			!r.Closing() && e.sessionRunning(r) && e.newRunner(e).Running(r.AgentPID, r.Started) {
+			sessions[r.Issue] = true
+		}
 	}
+	items := classify(repo, planSaved, sessions)
 	q, err := e.loadQueue()
 	if err != nil {
 		return nil, err
