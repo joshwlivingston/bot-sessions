@@ -287,6 +287,17 @@ func TestReviewerProvider(t *testing.T) {
 			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
 		}
 	}
+	for _, args := range []string{"--agent codex", "--agent=codex"} {
+		f.runs = nil
+		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-provider", "codex", "--reviewer-args", args); code != 0 || len(f.runs) != 2 {
+			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
+		}
+		for _, r := range f.runs {
+			if strings.Join(r.reviewerArgs, " ") != args {
+				t.Errorf("%s flags = %q", r.label, r.reviewerArgs)
+			}
+		}
+	}
 	for provider, name := range map[string]string{"claude": "claude-code", "codex": "codex"} {
 		f.runs = nil
 		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-provider", provider, "--reviewer-args", "--model test"); code != 0 || len(f.runs) != 2 {

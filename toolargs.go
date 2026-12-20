@@ -182,14 +182,25 @@ func addReviewerArgsFlag(cmd *cobra.Command, e *env) {
 		if err := validateProvider(*reviewer); err != nil {
 			return err
 		}
-		for _, arg := range e.reviewerArgs {
-			if arg == "--agent" || strings.HasPrefix(arg, "--agent=") {
-				return fmt.Errorf("choose the reviewer with either --reviewer-provider or --agent in --reviewer-args")
-			}
-		}
 		name := *reviewer
 		if name == "claude" {
 			name = "claude-code"
+		}
+		matched := false
+		for i, arg := range e.reviewerArgs {
+			value, ok := strings.CutPrefix(arg, "--agent=")
+			if arg == "--agent" && i+1 < len(e.reviewerArgs) {
+				value = e.reviewerArgs[i+1]
+			} else if !ok && arg != "--agent" {
+				continue
+			}
+			if value != name {
+				return fmt.Errorf("choose the reviewer with either --reviewer-provider or --agent in --reviewer-args")
+			}
+			matched = true
+		}
+		if matched {
+			return nil
 		}
 		e.reviewerArgs = append([]string{"--agent", name}, e.reviewerArgs...)
 		return nil
