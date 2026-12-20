@@ -57,9 +57,9 @@ func TestWithSettings(t *testing.T) {
 	t.Parallel()
 	got := WithSettings([]string{"claude", "--name", "x"}, Hooks{Shell: "g", Start: []string{"r1", "r2"}, Stop: []string{"s1", "s2"}, Prompt: []string{"p"}})
 	settings := `{"hooks":{` +
-		`"PreSkillShellCommand":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell"}],` +
-		`"PreToolUse":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell|Monitor"}],` +
-		`"SessionStart":[{"hooks":[{"command":"r1","shell":"bash","type":"command"},{"command":"r2","shell":"bash","type":"command"}]}],` +
+		`"PreSkillShellCommand":[{"hooks":[{"command":"g","onFailure":"block","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell"}],` +
+		`"PreToolUse":[{"hooks":[{"command":"g","onFailure":"block","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell|Monitor"}],` +
+		`"SessionStart":[{"hooks":[{"command":"r1","onFailure":"block","shell":"bash","type":"command"},{"command":"r2","onFailure":"block","shell":"bash","type":"command"}]}],` +
 		`"Stop":[{"hooks":[{"command":"s1","shell":"bash","type":"command"},{"command":"s2","shell":"bash","type":"command"}]}],` +
 		`"UserPromptSubmit":[{"hooks":[{"command":"p","shell":"bash","type":"command"}]}]}}`
 	if want := []string{"claude", "--settings", settings, "--name", "x"}; !slices.Equal(got, want) {
@@ -83,7 +83,7 @@ func TestMergeProjectSettings(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("MergeProjectSettings = changed %v, error %v, want a change", changed, err)
 	}
-	approval := `{"type": "command", "command": "new approval", "shell": "bash"}`
+	approval := `{"type": "command", "command": "new approval", "onFailure": "block", "shell": "bash"}`
 	want := `{"hooks": {
 		"PreToolUse": [
 			{"matcher": "Bash", "hooks": [{"type": "command", "command": "lint"}]},

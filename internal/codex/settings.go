@@ -1,0 +1,312 @@
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+type hook struct {
+	Key, EventName, HandlerType, Command, Matcher, Server, Tool string
+	Source, SourcePath, CurrentHash, TrustStatus                string
+	Async, Enabled, IsManaged                                   bool
+	AdditionalContextLimit                                      *int
+}
+
+type settings struct {
+	Config struct {
+		Features map[string]any
+		Reviewer string `json:"approvals_reviewer"`
+		Servers  map[string]struct {
+			Command           string
+			Args              []string
+			Enabled, Required bool
+			Omit              []string `json:"omit_tools_from"`
+		} `json:"mcp_servers"`
+	}
+	Hooks []hook
+}
+
+// Inspect the effective layers in the provider's working directory. Starting
+// a thread just to inspect hooks would itself run the hooks.
+func inspect(dir string, flags []string) (s settings, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, Program, append(slices.Clone(flags), "app-server", "--listen", "stdio://")...)
+	cmd.Dir = dir
+	cmd.WaitDelay = time.Second
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return s, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return s, err
+	}
+	var diagnostic strings.Builder
+	cmd.Stderr = &diagnostic
+	if err := cmd.Start(); err != nil {
+		return s, err
+	}
+	defer func() {
+		in.Close()
+		cancel()
+		_ = cmd.Wait()
+		if err != nil && diagnostic.Len() > 0 {
+			err = fmt.Errorf("%w (%s)", err, strings.TrimSpace(diagnostic.String()))
+		}
+	}()
+	enc, dec := json.NewEncoder(in), json.NewDecoder(out)
+	call := func(id int, method string, params any, dest any) error {
+		if err := enc.Encode(map[string]any{"method": method, "id": id, "params": params}); err != nil {
+			return err
+		}
+		for {
+			var r struct {
+				ID     int
+				Result json.RawMessage
+				Error  *struct{ Message string }
+			}
+			if err := dec.Decode(&r); err != nil {
+				return fmt.Errorf("codex %s: %w", method, err)
+			}
+			if r.ID != id {
+				continue
+			}
+			if r.Error != nil {
+				return fmt.Errorf("codex %s: %s", method, r.Error.Message)
+			}
+			if dest == nil {
+				return nil
+			}
+			return json.Unmarshal(r.Result, dest)
+		}
+	}
+	if err = call(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "bot-sessions", "version": "1"}, "capabilities": map[string]bool{"experimentalApi": true}}, nil); err != nil {
+		return s, err
+	}
+	if err = enc.Encode(map[string]string{"method": "initialized"}); err != nil {
+		return s, err
+	}
+	if err = call(2, "config/read", map[string]string{"cwd": dir}, &s); err != nil {
+		return s, err
+	}
+	if s.Config.Features["hooks"] == false || s.Config.Features["codex_hooks"] == false {
+		return s, errors.New("Codex hooks are disabled. Enable features.hooks to start a session.")
+	}
+	var list struct {
+		Data []struct {
+			Hooks  []hook
+			Errors []json.RawMessage
+		}
+	}
+	if err = call(3, "hooks/list", map[string]any{"cwds": []string{dir}}, &list); err != nil {
+		return s, err
+	}
+	if len(list.Data) != 1 || len(list.Data[0].Errors) != 0 {
+		return s, errors.New("Codex couldn't load the worktree's hooks. Check /hooks.")
+	}
+	s.Hooks = list.Data[0].Hooks
+	return s, nil
+}
+
+func quote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func (h hook) active() bool {
+	return h.Enabled && (h.IsManaged || h.TrustStatus == "trusted")
+}
+
+// A truncated preview cannot replace a complete rule. Keep one eligible
+// handler per topic and disable duplicates only for this process.
+func missingRules(hooks []hook, rules map[string]string, identify func(string) []string) (map[string]string, []string, error) {
+	missing := make(map[string]string)
+	for k, v := range rules {
+		missing[k] = v
+	}
+	var disabled []string
+	hooks = slices.Clone(hooks)
+	slices.SortStableFunc(hooks, func(a, b hook) int {
+		if a.IsManaged == b.IsManaged {
+			return 0
+		}
+		if a.IsManaged {
+			return -1
+		}
+		return 1
+	})
+	for _, h := range hooks {
+		if h.EventName != "sessionStart" || !h.active() {
+			continue
+		}
+		if h.Matcher != "" {
+			if ok, _ := regexp.MatchString(h.Matcher, "startup"); !ok {
+				continue
+			}
+		}
+		calls := identify(h.Command)
+		if len(calls) == 0 || !strings.HasPrefix(calls[0], "rules ") {
+			continue
+		}
+		keep := !h.Async
+		for _, call := range calls {
+			text, ok := missing[call]
+			if !ok || h.AdditionalContextLimit == nil && len(text) > 5000 || h.AdditionalContextLimit != nil && *h.AdditionalContextLimit != 0 && len(text) > *h.AdditionalContextLimit {
+				keep = false
+			}
+		}
+		if !keep {
+			if h.IsManaged {
+				return nil, nil, fmt.Errorf("Codex policy prevents loading the complete rules once. Check hook %s.", h.Key)
+			}
+			disabled = append(disabled, quote(h.Key)+"={enabled=false}")
+			continue
+		}
+		for _, call := range calls {
+			delete(missing, call)
+		}
+	}
+	return missing, disabled, nil
+}
+
+type RequiredHook struct {
+	Event, Definition              string
+	Command, Server, Tool, Matcher string
+}
+
+func (r RequiredHook) match(h hook) bool {
+	return h.Source == "sessionFlags" && h.SourcePath != "" && strings.HasPrefix(h.Key, h.SourcePath+":") && h.CurrentHash != "" &&
+		strings.EqualFold(h.EventName, r.Event) && h.Command == r.Command && h.Server == r.Server && h.Tool == r.Tool && h.Matcher == r.Matcher && h.Enabled && !h.Async &&
+		(r.Command == "" && h.HandlerType == "mcpTool" || r.Command != "" && h.HandlerType == "command" && h.AdditionalContextLimit != nil && *h.AdditionalContextLimit == 0)
+}
+
+// Only trust definitions introduced by this launch. In particular a
+// repository hook with identical text has a different source and key.
+func configure(dir string, flags, state []string, required []RequiredHook, read func(string, []string) (settings, error), verify func(settings) error) ([]string, error) {
+	for _, r := range required {
+		matcher := ""
+		if r.Matcher != "" {
+			matcher = "matcher=" + quote(r.Matcher) + ","
+		}
+		flags = append(flags, "-c", "hooks."+r.Event+"=[{"+matcher+"hooks=["+r.Definition+"]}]")
+	}
+	merged, err := read(dir, flags)
+	if err != nil {
+		return nil, err
+	}
+	type identity struct{ key, hash string }
+	var ids []identity
+	for _, r := range required {
+		i := slices.IndexFunc(merged.Hooks, r.match)
+		if i < 0 {
+			return nil, fmt.Errorf("Codex couldn't enable the required %s hook. Check the Codex version and managed settings.", r.Event)
+		}
+		h := merged.Hooks[i]
+		ids = append(ids, identity{h.Key, h.CurrentHash})
+		state = append(state, quote(h.Key)+"={trusted_hash="+quote(h.CurrentHash)+"}")
+	}
+	if len(state) > 0 {
+		flags = append(flags, "-c", "hooks.state={"+strings.Join(state, ",")+"}")
+	}
+	final, err := read(dir, flags)
+	if err != nil {
+		return nil, err
+	}
+	for i, r := range required {
+		if !slices.ContainsFunc(final.Hooks, func(h hook) bool { return r.match(h) && h.active() && ids[i] == (identity{h.Key, h.CurrentHash}) }) {
+			return nil, fmt.Errorf("Codex didn't trust the required %s hook. Check /hooks and managed settings.", r.Event)
+		}
+	}
+	return flags, verify(final)
+}
+
+func ValidateArgs(args []string) error {
+	_, err := configFlags(args)
+	return err
+}
+
+// The prompt and ordinary provider options stay on the interactive CLI.
+func configFlags(args []string) ([]string, error) {
+	var flags []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		if len(arg) > 2 && (strings.HasPrefix(arg, "-c") || strings.HasPrefix(arg, "-p") || strings.HasPrefix(arg, "-C")) && arg[2] != '=' {
+			arg = arg[:2] + "=" + arg[2:]
+		}
+		key, value, inline := strings.Cut(arg, "=")
+		switch key {
+		case "--dangerously-bypass-hook-trust", "--remote", "--cd", "-C":
+			return nil, fmt.Errorf("Codex option %s conflicts with session hook verification", key)
+		case "-c", "--config", "--enable", "--disable", "--profile", "-p":
+			flags = append(flags, arg)
+			if !inline {
+				i++
+				if i >= len(args) {
+					return nil, fmt.Errorf("%s needs a value", arg)
+				}
+				value = args[i]
+				flags = append(flags, value)
+			}
+			if key == "-c" || key == "--config" {
+				field, _, _ := strings.Cut(value, "=")
+				switch strings.TrimSpace(strings.Split(field, ".")[0]) {
+				case "hooks", "approvals_reviewer", "mcp_servers", "shell_environment_policy":
+					return nil, fmt.Errorf("Codex setting %s conflicts with session approval", field)
+				}
+			}
+		}
+	}
+	return flags, nil
+}
+
+func Settings(dir string, argv []string, rules map[string]string, identify func(string) []string, contextCommand func(map[string]string) string) ([]string, error) {
+	flags, err := configFlags(argv[1:])
+	if err != nil {
+		return nil, err
+	}
+	base, err := inspect(dir, flags)
+	if err != nil {
+		return nil, err
+	}
+	missing, state, err := missingRules(base.Hooks, rules, identify)
+	if err != nil {
+		return nil, err
+	}
+	n := len(flags)
+	var required []RequiredHook
+	if len(missing) > 0 {
+		command := contextCommand(missing)
+		required = append(required, RequiredHook{Event: "SessionStart", Matcher: "^startup$", Command: command, Definition: `{type="command",command=` + quote(command) + `,additionalContextLimit=0,onFailure="block"}`})
+	}
+	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
+		remaining, duplicates, err := missingRules(final.Hooks, rules, identify)
+		if err != nil {
+			return err
+		}
+		if len(duplicates) > 0 || !maps.Equal(remaining, missing) {
+			return errors.New("Codex changed the enabled rule hooks. Check /hooks for conflicts.")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return slices.Insert(argv, 1, flags[n:]...), nil
+}
+
+func WriteContext(out io.Writer, text string) error {
+	return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": text}})
+}

@@ -5,6 +5,7 @@
         "hooks": [
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           }
@@ -17,6 +18,7 @@
         "hooks": [
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           }
@@ -29,101 +31,121 @@
         "hooks": [
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules shared-rules; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules writing-style; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules what-a-person-reads; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules issue-plan-build; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules who-does-what; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules issues-plans-prs-commits; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules branch-review; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules incidental-findings; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules checklists; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules tests; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 1; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 2; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 3; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 4; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 5; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 6; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 7; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 8; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 9; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           },
           {
             "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 10; fi",
+            "onFailure": "block",
             "shell": "bash",
             "type": "command"
           }

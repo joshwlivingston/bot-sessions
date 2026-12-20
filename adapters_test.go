@@ -20,6 +20,7 @@ var adapters = map[string]string{
 	"git":      "internal/git",
 	"gh":       "internal/gh",
 	"claude":   "internal/claude",
+	"codex":    "internal/codex",
 	"roborev":  "internal/roborev",
 	"tmux":     "internal/runner",
 	"wt":       "internal/runner",
@@ -144,8 +145,8 @@ func programName(arg ast.Expr) (string, bool) {
 			return name, true
 		}
 	case *ast.SelectorExpr:
-		if pkg, ok := a.X.(*ast.Ident); ok && pkg.Name == "claude" && a.Sel.Name == "Program" {
-			return "claude", true
+		if pkg, ok := a.X.(*ast.Ident); ok && (pkg.Name == "claude" || pkg.Name == "codex") && a.Sel.Name == "Program" {
+			return pkg.Name, true
 		}
 	}
 	return "", false
@@ -178,10 +179,10 @@ func TestAdapterViolations(t *testing.T) {
 	}
 }
 
-// claudeFormats lists string literals that only Claude Code's formats use.
+// The provider adapters share hook event names and JSON fields.
 var claudeFormats = []string{"--settings", "hookSpecificOutput", "hook_event_name", "tool_input", "PreToolUse", "PreSkillShellCommand", "SessionStart", "Stop", "UserPromptSubmit", ".claude/settings.json", ".jsonl"}
 
-// TestClaudeFormats fails when code outside internal/claude holds a string
+// TestClaudeFormats fails when code outside a provider adapter holds a string
 // literal that names one of Claude Code's flags, settings, hook fields or
 // transcript files. It matches whole literals, because help text names
 // .claude/settings.json and PreToolUse for people to read.
@@ -194,7 +195,7 @@ func TestClaudeFormats(t *testing.T) {
 		}
 		slash := filepath.ToSlash(path)
 		if d.IsDir() {
-			if slash == "internal/claude" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
+			if slash == "internal/claude" || slash == "internal/codex" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
 				return filepath.SkipDir
 			}
 			return nil

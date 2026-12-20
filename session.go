@@ -163,6 +163,9 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err != nil {
 		return err
 	}
+	if _, err := e.sessionRules(worktree); err != nil {
+		return fmt.Errorf("loading session rules: %w", err)
+	}
 	if argv[0] != codex.Program {
 		repoApproval, repoRules := e.repoHooks(worktree, self)
 		argv = withSessionSettings(argv, self, opts.Step(), repoApproval, repoRules)

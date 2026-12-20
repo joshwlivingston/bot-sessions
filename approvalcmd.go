@@ -1,21 +1,24 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/spf13/cobra"
 )
 
 func newApprovalCmd(e *env) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:    "approval",
 		Short:  "show a bot-sessions command in the permission prompt",
 		Long:   "show a bot-sessions command in the permission prompt\n\nClaude Code runs this command as a PreToolUse hook. It reads the hook's JSON from standard input.",
@@ -24,6 +27,48 @@ func newApprovalCmd(e *env) *cobra.Command {
 			return approval.Run(e.stdin, stdout, stderr, e.approvalTargets)
 		}),
 	}
+	cmd.AddCommand(&cobra.Command{Use: "context SLOTS HASH", Hidden: true, Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
+		rules, err := e.sessionRules(e.dir)
+		if err != nil {
+			return err
+		}
+		if len(args[0]) != len(rulesCalls()) {
+			return errors.New("invalid session rule selection")
+		}
+		text := ruleContext(rules, args[0])
+		if fmt.Sprintf("%x", sha256.Sum256([]byte(text))) != args[1] {
+			return errors.New("The session rules changed during startup. Restart the session.")
+		}
+		return codex.WriteContext(cmd.OutOrStdout(), text)
+	}})
+	return cmd
+}
+
+func ruleContext(rules map[string]string, slots string) string {
+	var parts []string
+	for i, call := range rulesCalls() {
+		if slots[i] == '1' {
+			parts = append(parts, rules[call])
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func contextCommand(self string, rules map[string]string) string {
+	program := posixQuote(self)
+	if runtime.GOOS == "windows" {
+		program = `"` + self + `"`
+	}
+	var slots strings.Builder
+	for _, call := range rulesCalls() {
+		if rules[call] != "" {
+			slots.WriteByte('1')
+		} else {
+			slots.WriteByte('0')
+		}
+	}
+	text := ruleContext(rules, slots.String())
+	return fmt.Sprintf("%s approval context %s %x", program, slots.String(), sha256.Sum256([]byte(text)))
 }
 
 // Approval cannot run a command's preflight or interactive picker. Parse

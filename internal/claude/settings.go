@@ -47,13 +47,13 @@ func (h Hooks) events() map[string]any {
 		// The hooks run on every shell command, because an if filter misses
 		// forms that the approval hook reads, such as git -C dir push and bash -c "gh ...".
 		for event, matcher := range shellMatchers {
-			hooks[event] = []any{map[string]any{"matcher": matcher, "hooks": []any{bashHandler(h.Shell)}}}
+			hooks[event] = []any{map[string]any{"matcher": matcher, "hooks": []any{requiredHandler(h.Shell)}}}
 		}
 	}
 	if len(h.Start) > 0 {
 		var handlers []any
 		for _, c := range h.Start {
-			handlers = append(handlers, bashHandler(c))
+			handlers = append(handlers, requiredHandler(c))
 		}
 		// The group lacks a matcher, so the hooks run again after /compact.
 		hooks["SessionStart"] = []any{map[string]any{"hooks": handlers}}
@@ -69,6 +69,12 @@ func (h Hooks) events() map[string]any {
 		hooks[event] = []any{map[string]any{"hooks": handlers}}
 	}
 	return hooks
+}
+
+func requiredHandler(command string) map[string]any {
+	h := bashHandler(command)
+	h["onFailure"] = "block"
+	return h
 }
 
 func bashHandler(command string) map[string]any {
@@ -261,7 +267,7 @@ func ReadProjectHooks(dir string, calls func(command string) []string) (shell, s
 			for _, h := range g.Hooks {
 				m, _ := h.(map[string]any)
 				// An if filter skips commands that the approval hook reads.
-				if _, filtered := m["if"]; filtered {
+				if _, filtered := m["if"]; filtered || m["async"] == true {
 					continue
 				}
 				c, _ := m["command"].(string)
