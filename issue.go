@@ -101,7 +101,7 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	e.indexProviders(records, nil)
+	e.indexProviders(records)
 	if err := e.checkProvider(e.selectedProvider(0)); err != nil {
 		return err
 	}

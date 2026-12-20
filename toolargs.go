@@ -72,6 +72,7 @@ func splitWords(flag, value string) ([]string, error) {
 type providerOptions struct {
 	provider  string
 	providers map[int]string
+	queued    map[int]string
 	flag      string
 	text      string
 	extra     []string
@@ -112,15 +113,13 @@ func addProviderFlags(cmd *cobra.Command, e *env) {
 }
 
 func (e *env) resolveProviders(records []session.Session, issues []int) error {
-	var queued map[int]string
-	if e.provider == "" {
-		q, err := e.loadQueue()
-		if err != nil {
-			return err
-		}
-		queued = q.Providers
+	q, err := e.loadQueue()
+	if err != nil {
+		return err
 	}
-	e.indexProviders(records, queued)
+	e.queued = q.Providers
+	e.indexProviders(records)
+	maps.Copy(e.providers, e.queued)
 	maps.Copy(e.providers, e.dequeuedProviders)
 	for _, n := range issues {
 		if err := e.checkProvider(e.selectedProvider(n)); err != nil {
@@ -130,7 +129,7 @@ func (e *env) resolveProviders(records []session.Session, issues []int) error {
 	return nil
 }
 
-func (e *env) indexProviders(records []session.Session, queued map[int]string) {
+func (e *env) indexProviders(records []session.Session) {
 	e.providers = make(map[int]string)
 	origin := os.Getenv(worktreeEnv)
 	fallback := "claude"
@@ -144,8 +143,6 @@ func (e *env) indexProviders(records []session.Session, queued map[int]string) {
 			}
 		}
 	}
-	// A manual launch may already have replaced the queued choice.
-	maps.Copy(e.providers, queued)
 	for _, r := range records {
 		if r.Known() && r.HasIssue() {
 			e.providers[r.Issue] = providerName(r.Provider)

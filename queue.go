@@ -231,7 +231,7 @@ func (e *env) enqueue(issues []int, stdout, stderr io.Writer) int {
 	if len(added) == 0 {
 		return code
 	}
-	e.indexProviders(records, nil)
+	e.indexProviders(records)
 	if err := e.addToQueue(added); err != nil {
 		return fail(err)
 	}
@@ -291,7 +291,7 @@ func (e *env) queueAll(yes bool, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "queued no issue")
 		return 0
 	}
-	e.indexProviders(records, nil)
+	e.indexProviders(records)
 	if err := e.addToQueue(issues); err != nil {
 		return fail(err)
 	}

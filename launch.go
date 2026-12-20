@@ -181,7 +181,22 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 	if attach != "" {
 		fmt.Fprintf(stdout, "to see the sessions, run: %s\n", attach)
 	}
-	return e.waitStarted(sessions, opened)
+	if err := e.waitStarted(sessions, opened); err != nil {
+		return err
+	}
+	// A later refresh must honor a manual override of a queued workflow.
+	if e.provider != "" && slices.ContainsFunc(sessions, func(s opening) bool {
+		return e.queued[s.Issue] != "" && e.queued[s.Issue] != e.provider
+	}) {
+		return e.updateQueue(func(q *queueState) {
+			for _, s := range sessions {
+				if old := q.Providers[s.Issue]; old != "" && old == e.queued[s.Issue] {
+					q.Providers[s.Issue] = e.provider
+				}
+			}
+		})
+	}
+	return nil
 }
 
 // launchWait is how long launch waits for a new tab's wrapper by default.

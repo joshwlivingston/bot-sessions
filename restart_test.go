@@ -589,6 +589,25 @@ func TestRestartAll(t *testing.T) {
 	}
 }
 
+func TestRestartQueuedProvider(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, e.dir, 14, "build", "feat/x")
+	if err := e.updateQueue(func(q *queueState) {
+		q.Issues = []int{14}
+		q.Providers = map[int]string{14: "codex"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runRestartCode(e, "14"); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], "codex") {
+		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+	}
+	if code, _, stderr := runRestartCode(e, "14", "--provider", "claude"); code != 0 || loadQueue(t, e).Providers[14] != "claude" {
+		t.Fatalf("queue %v, stderr %q", loadQueue(t, e), stderr)
+	}
+}
+
 func TestRestartFreshProvider(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
