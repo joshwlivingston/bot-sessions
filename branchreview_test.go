@@ -293,7 +293,7 @@ func TestReviewerProvider(t *testing.T) {
 			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
 		}
 		for _, r := range f.runs {
-			if strings.Join(r.reviewerArgs, " ") != args {
+			if !slices.Equal(r.reviewerArgs, strings.Fields(args)) {
 				t.Errorf("%s flags = %q", r.label, r.reviewerArgs)
 			}
 		}
