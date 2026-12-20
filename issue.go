@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -52,7 +54,7 @@ func (e *env) runDraft(file string, args []string, stdout, stderr io.Writer) int
 	case len(args) > 1:
 		return fail("quote the message, so it is one argument")
 	case file != "":
-		data, err := os.ReadFile(e.path(file))
+		data, err := e.checkedFile(e.path(file))
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions draft: %v\n", err)
 			return 1
@@ -190,6 +192,10 @@ func defaultRunGh(e *env, args ...string) ([]byte, error) {
 // calls it makes never reach the approval hook, so the maintainer approves the whole
 // issue in the prompt for this one command.
 func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
+	if denial := session.DenyIssueCreate(e.liveMode); e.liveSession && denial != "" {
+		fmt.Fprintln(stderr, denial)
+		return 1
+	}
 	if !e.preflight("issue", stderr) {
 		return 1
 	}
@@ -224,11 +230,36 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	if req.Repo != "" {
 		create = append(create, "--repo", req.Repo)
 	}
+	var body []byte
+	if e.approved != nil {
+		if len(e.approved.Drafts) != 1 || len(e.approved.Drafts[0].Bodies) != 1 {
+			fmt.Fprintln(stderr, codex.ErrApproval)
+			return 1
+		}
+		want := e.approved.Drafts[0].Bodies[0]
+		var err error
+		if req.BodyFile == "-" {
+			body, err = io.ReadAll(e.stdin)
+		} else {
+			body, err = os.ReadFile(e.path(req.BodyFile))
+		}
+		if err != nil || !want.Known || string(body) != want.Text {
+			fmt.Fprintln(stderr, codex.ErrApproval)
+			return 1
+		}
+		req.BodyFile = "-"
+	}
 	create = append(create, "--title", req.Title, "--body-file", req.BodyFile)
 	for _, l := range req.Labels {
 		create = append(create, "--label", l)
 	}
-	out, err := e.runGh(e, create...)
+	var out []byte
+	var err error
+	if e.approved != nil {
+		out, err = e.gh.Input(e.dir, bytes.NewReader(body), create...)
+	} else {
+		out, err = e.runGh(e, create...)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions issue: gh issue create: %v\n", err)
 		return 1
@@ -240,7 +271,11 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	}
 	created := issueflags.Target{Number: number}
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
-	if st, ok := session.Lookup(os.Getenv(modeEnv)); ok && st.FilesIssues() {
+	mode := os.Getenv(modeEnv)
+	if e.liveSession {
+		mode = e.liveMode
+	}
+	if st, ok := session.Lookup(mode); ok && st.FilesIssues() {
 		here, err := e.filedHere(url)
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions issue: warning: checking #%s's repository for bot-sessions continue: %v\n", number, err)

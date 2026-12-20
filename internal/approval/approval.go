@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -1694,4 +1695,37 @@ func (g *lineWalk) gitChanges(c shellCommand, dir string) {
 	if up, err := (git.Git{}).Output(gitDir, "rev-parse", "--show-cdup"); err == nil && up != "" {
 		g.markChanged(gitDir, filepath.FromSlash(up))
 	}
+}
+
+// Matches compares the arguments the shell actually delivered and the
+// current repository, selection and drafts with the approved invocation.
+// Quote each argv element literally so shell metacharacters stay data.
+func Matches(a Action, dir string, args []string, mode string, resolve Resolver) bool {
+	if len(args) == 0 || !slices.Equal(args, a.Args) {
+		return false
+	}
+	if args[0] == "issue" {
+		if session.DenyIssueCreate(mode) != "" || len(a.Drafts) != 1 || len(a.Drafts[0].Bodies) != 1 {
+			return false
+		}
+		// runIssue checks the bytes on stdin immediately before filing.
+		stdin := a.Drafts[0].Bodies[0]
+		prompt, draft := issueprompt.Describe(issueprompt.Call{
+			Args: args[1:], ArgExpands: make([]bool, len(args)-1), Dir: dir,
+			Body: func(file string) (string, bool) {
+				return (&lineWalk{}).fileBody(shellCommand{stdin: stdin.Text, hasStdin: stdin.Known}, file, dir)
+			},
+		})
+		return prompt == a.Prompt && reflect.DeepEqual(draft, &a.Drafts[0])
+	}
+	words := []string{"bot-sessions"}
+	for _, arg := range args {
+		words = append(words, "'"+strings.ReplaceAll(arg, "'", "'\\''")+"'")
+	}
+	d := Evaluate(strings.Join(words, " "), "", dir, mode, resolve)
+	if d.Denial != "" || len(d.Actions) != 1 {
+		return false
+	}
+	got := d.Actions[0]
+	return got.Prompt == a.Prompt && reflect.DeepEqual(got.Targets, a.Targets) && reflect.DeepEqual(got.Drafts, a.Drafts)
 }

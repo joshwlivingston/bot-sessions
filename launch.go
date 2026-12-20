@@ -452,11 +452,15 @@ func blobHash(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return blobHashBytes(data), nil
+}
+
+func blobHashBytes(data []byte) string {
 	h := sha1.New()
 	fmt.Fprintf(h, "blob %d", len(data))
 	h.Write([]byte{0})
 	h.Write(data)
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // ensurePlanFolder creates a missing plan folder and gitignores it, because

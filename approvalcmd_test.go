@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
 )
 
 func runApprovalCommand(t *testing.T, e *env, command string) (int, string) {
@@ -91,5 +94,50 @@ func TestApprovalSelectedIssues(t *testing.T) {
 	decision, reason := hookDecision(t, out)
 	if code != 0 || decision != "ask" || !strings.Contains(reason, "PR #13 closes #14") || !strings.Contains(reason, "Issues: "+refs([]int{12, 14})) {
 		t.Fatalf("code %d, output %s", code, out)
+	}
+}
+
+func TestApprovalChangedTargets(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	issue := 3
+	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) {
+		return map[int][]int{7: {issue}}, nil
+	}
+	d := approval.Evaluate("bot-sessions plan 7", "", e.dir, "build", e.approvalTargets)
+	if len(d.Actions) != 1 {
+		t.Fatal(d)
+	}
+	a := d.Actions[0]
+	if !approval.Matches(a, e.dir, a.Args, "build", e.approvalTargets) {
+		t.Fatal("unchanged pull request was rejected")
+	}
+	issue = 4
+	if approval.Matches(a, e.dir, a.Args, "build", e.approvalTargets) {
+		t.Fatal("a different issue was accepted")
+	}
+}
+
+func TestChangedDraftAndSessionMode(t *testing.T) {
+	t.Setenv(modeEnv, "draft")
+	dir := t.TempDir()
+	e := testEnv(t, dir)
+	calls := fakeGh(t, e, nil, nil)
+	writeFile(t, filepath.Join(dir, "body.md"), "first")
+	d := approval.Evaluate("bot-sessions issue --repo o/r --title T --body-file body.md", "", dir, "draft", nil)
+	if len(d.Actions) != 1 || !approval.Matches(d.Actions[0], dir, d.Actions[0].Args, "draft", nil) {
+		t.Fatalf("unchanged: %+v", d)
+	}
+	req := issueflags.Request{Repo: "o/r", Title: "T", BodyFile: "body.md"}
+	e.liveSession, e.liveMode = true, "build"
+	var stderr bytes.Buffer
+	if code := e.runIssue(req, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "bot-sessions draft") || len(*calls) != 0 {
+		t.Fatalf("forged mode: %s %v", stderr.String(), *calls)
+	}
+	e.liveMode, e.approved = "draft", &d.Actions[0]
+	writeFile(t, filepath.Join(dir, "body.md"), "second")
+	stderr.Reset()
+	if approval.Matches(*e.approved, dir, e.approved.Args, "draft", nil) || e.runIssue(req, io.Discard, &stderr) != 1 || !strings.Contains(stderr.String(), "fresh maintainer approval") || len(*calls) != 0 {
+		t.Fatalf("changed draft: %s %v", stderr.String(), *calls)
 	}
 }

@@ -98,7 +98,7 @@ func removePRDraft(root string, n int) error {
 // submit pushes issue n's branch, and opens or updates its pull request
 // from the draft that its build or review session wrote.
 func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(prDraftFile(n))))
+	data, err := e.checkedFile(filepath.Join(root, filepath.FromSlash(prDraftFile(n))))
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("#%d has no pull request draft: %s is missing", n, prDraftFile(n))
 	}

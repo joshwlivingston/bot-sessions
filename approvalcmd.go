@@ -27,6 +27,15 @@ func newApprovalCmd(e *env) *cobra.Command {
 			return approval.Run(e.stdin, stdout, stderr, e.approvalTargets)
 		}),
 	}
+	cmd.AddCommand(&cobra.Command{Use: "serve WRAPPER", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		return codex.Helper(cmd.Context(), args[0], e.approvalTargets)
+	}}, &cobra.Command{Use: "run REFERENCE", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		code, err := codex.Run(args[0], e.dir)
+		if err == nil && code != 0 {
+			return exitCodeError{code}
+		}
+		return err
+	}})
 	cmd.AddCommand(&cobra.Command{Use: "context SLOTS HASH", Hidden: true, Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
 		rules, err := e.sessionRules(e.dir)
 		if err != nil {
@@ -250,4 +259,45 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 	}
 	t.Details = strings.TrimSpace(details.String())
 	return t, nil
+}
+
+func (e *env) checkApproval(cmd *cobra.Command) error {
+	name := cmd.Name()
+	skip := cmd.Flags().Changed("skip")
+	if name != "session" && !approval.Protected(name, "setup", skip) {
+		return nil
+	}
+	// A stopped session's hand-off re-enters Cobra in the same process.
+	if e.approved != nil {
+		if e.samePath(e.approved.Dir, e.dir) && slices.Equal(e.approved.Args, e.runArgs) {
+			return nil
+		}
+		return codex.ErrApproval
+	}
+	a, mode, live, err := codex.Invoke(e.dir, e.runArgs, skip)
+	if err != nil {
+		return err
+	}
+	e.liveSession, e.liveMode, e.approved = live, mode, a
+	if a == nil {
+		return nil
+	}
+	if !approval.Matches(*a, e.dir, e.runArgs, mode, e.approvalTargets) {
+		return codex.ErrApproval
+	}
+	return nil
+}
+
+func (e *env) checkedFile(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if e.approved != nil {
+		want, found := e.approved.Targets.Files[path]
+		if !found && errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if !found || err != nil || string(b) != want {
+			return nil, codex.ErrApproval
+		}
+	}
+	return b, err
 }

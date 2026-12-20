@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -640,7 +641,28 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
 		return 1
 	}
-	code := 0
+	if e.approved != nil {
+		var commands []string
+		check := *e
+		check.callerDirs = nil
+		for _, s := range steps {
+			if s.note == "" {
+				commands = append(commands, check.stepLine(s, true))
+			}
+		}
+		want := e.approved.Targets.Steps
+		if len(commands) != len(want) {
+			fmt.Fprintln(stderr, codex.ErrApproval)
+			return 1
+		}
+		for i, line := range commands {
+			if line != want[i].Prompt {
+				fmt.Fprintln(stderr, codex.ErrApproval)
+				return 1
+			}
+		}
+	}
+	code, index := 0, 0
 	for _, s := range steps {
 		if s.note != "" {
 			fmt.Fprintln(stdout, s.note)
@@ -651,6 +673,10 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 			continue
 		}
 		run := *e
+		if e.approved != nil {
+			run.approved = &e.approved.Targets.Steps[index]
+			index++
+		}
 		if run.handOffArgsOnly && s.provider != run.handOffProvider {
 			run.text, run.extra = "", nil
 		}

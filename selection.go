@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/picker"
@@ -177,6 +178,18 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 	}
 	if !e.preflight(s.name, stderr) {
 		return selection{}, 1, false
+	}
+	if e.approved != nil {
+		want := e.approved.Targets
+		defer func() {
+			if ok && (!slices.Equal(sel.issues, want.Issues) || !slices.Equal(sel.labels, want.Labels)) {
+				fmt.Fprintln(stderr, codex.ErrApproval)
+				ok, code = false, 1
+			}
+		}()
+		if all && s.ownAll && s.name != "continue" {
+			return selection{issues: slices.Clone(want.Issues)}, 0, true
+		}
 	}
 	switch {
 	case pick:

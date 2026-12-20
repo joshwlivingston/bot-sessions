@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
@@ -100,6 +102,9 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 			seen[pr] = true
 			prs = append(prs, pr)
 		}
+	}
+	if e.approved != nil && !slices.Equal(prs, e.approved.Targets.PRs) {
+		fail("%v", codex.ErrApproval)
 	}
 	var heads map[int]string
 	if !failed {
