@@ -116,6 +116,63 @@ func runSessionCode(t *testing.T, e *env, wt, mode string, args ...string) (int,
 	return code, stdout.String(), stderr.String()
 }
 
+func TestCodexSession(t *testing.T) {
+	dir := t.TempDir()
+	program := filepath.Join(dir, "codex")
+	if runtime.GOOS == "windows" {
+		program += ".exe"
+	}
+	data, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(program, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if path, err := exec.LookPath("codex"); err != nil || path != program {
+		t.Fatalf("stand-in path %q, %v", path, err)
+	}
+	for _, tc := range []struct {
+		mode, prompt string
+		file         bool
+	}{
+		{"plan", "plan 14", false},
+		{"build", "build 14", false},
+		{"review", "review 14", false},
+		{"draft", "draft an issue\nMessage: \"one\"\ntwo", true},
+		{"build", "build 14\nReason: \"one\"\ntwo", true},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			e, wt := startedSession(t)
+			s := opening{Session: &session.Session{Provider: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
+			if tc.mode == "draft" {
+				s.Issue = 0
+			}
+			if tc.file {
+				s.promptFile = filepath.Join(t.TempDir(), "prompt")
+				writeFile(t, s.promptFile, tc.prompt)
+			}
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			args := sessionArgs(e.dir, sessionSelf, s, "--model", "test")
+			e.moveTo(wt)
+			var stderr strings.Builder
+			if code := e.run(args[1:], io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+				t.Fatalf("exit %d, stderr %q", code, stderr.String())
+			}
+			var got []string
+			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || !slices.Equal(got, []string{"--model", "test", tc.prompt}) {
+				t.Fatalf("args %q, %v", got, err)
+			}
+			if wd := readFile(t, file+".cwd"); !e.samePath(wd, wt) {
+				t.Fatalf("working directory %q, want %q", wd, wt)
+			}
+		})
+	}
+}
+
 func TestSessionRecordsAndCleansUp(t *testing.T) {
 	e, wt := startedSession(t)
 	copied := filepath.Join(t.TempDir(), "records.json")
@@ -667,6 +724,25 @@ func TestSessionReleasesClaimWhenClaudeFailsToStart(t *testing.T) {
 	}
 	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].ClaudePID != 0 || !strings.Contains(records[0].Error, "missing-claude") {
 		t.Errorf("records = %+v, %v, want the record without a wrapper and with the start error", records, err)
+	}
+	copied := filepath.Join(t.TempDir(), "retry.json")
+	if code, _, stderr := runSessionCode(t, e, wt, "claude-copy", copied); code != 0 || stderr != "" {
+		t.Fatalf("retry exit %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(readFile(t, copied), "claudePid") {
+		t.Fatal("retry failed to register")
+	}
+}
+
+func TestRegistrationPreservesReplacement(t *testing.T) {
+	e, wt := startedSession(t)
+	setWrapper(t, e, wt, os.Getpid(), time.Now())
+	err := e.register(session.Session{Worktree: wt, WrapperPID: 999999, ClaudePID: 42})
+	if err == nil || !strings.Contains(err.Error(), "lost the session claim") {
+		t.Fatalf("registration error %v", err)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != os.Getpid() {
+		t.Fatalf("records %+v, %v", records, err)
 	}
 }
 

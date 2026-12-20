@@ -24,7 +24,7 @@ import (
 
 func newSessionCmd(e *env) *cobra.Command {
 	opts := opening{Session: &session.Session{}}
-	const summary = "run Claude Code in a session's tab and clean up when it exits"
+	const summary = "run Claude Code or Codex CLI in a session's tab and clean up when it exits"
 	cmd := &cobra.Command{
 		Use:    strings.TrimPrefix(sessionSynopsis, "bot-sessions "),
 		Short:  summary,
@@ -35,17 +35,17 @@ func newSessionCmd(e *env) *cobra.Command {
 		}),
 	}
 	flags := cmd.Flags()
-	// Claude Code's own flags follow its name.
+	// The agent's own flags follow its name.
 	flags.SetInterspersed(false)
 	flags.IntVar(&opts.Issue, "issue", 0, "the session's issue")
 	flags.StringVar(&opts.Mode, "mode", "", "the session's mode: plan, build, review or draft; without it, the session lacks an issue and a step")
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "the file that holds the first prompt, which draft mode needs")
-	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before Claude Code starts")
+	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before the agent starts")
 	flags.StringVar(&opts.fresh, "fresh", "", "with --replace, recreate the worktree at this commit and delete the issue's plan files")
 	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session [--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH] -- claude ARGS..."
+const sessionSynopsis = "bot-sessions session [--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH] -- claude|codex ARGS..."
 
 // modeEnv holds the session's mode, which the approval hook reads.
 const modeEnv = session.ModeEnv
@@ -97,7 +97,7 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 
 func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer) (err error) {
 	worktree := e.dir
-	// A wrapper that fails before Claude Code starts waits for Enter. Its
+	// A wrapper that fails before the agent starts waits for Enter. Its
 	// record shows the error, and its claim would otherwise block the next
 	// command in the worktree until then.
 	started := false
@@ -176,18 +176,18 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	started = true
-	// The file stays until Claude Code starts, so a failed start keeps the
-	// message.
-	if opts.promptFile != "" {
-		os.Remove(e.path(opts.promptFile))
-	}
 	rec.ClaudePID = cmd.Process.Pid
 	// On Windows, the PID checks treat a process created after Started as a
 	// reused PID, so Started follows Claude Code's creation.
 	rec.Started = e.now()
 	if err := e.register(rec); err != nil {
-		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
+		killErr := cmd.Process.Kill()
+		_ = cmd.Wait()
+		return errors.Join(err, killErr)
+	}
+	started = true
+	if opts.promptFile != "" {
+		os.Remove(e.path(opts.promptFile))
 	}
 	exited, watched := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -559,17 +559,17 @@ func (e *env) dropOwnRecord(worktree string, pid int) error {
 	})
 }
 
-// register fills in Claude Code's process on the record that claim wrote,
-// or adds the record when it is missing.
+// A delayed wrapper must leave a replacement's claim alone.
 func (e *env) register(rec session.Session) error {
 	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
-			if e.samePath(records[i].Worktree, rec.Worktree) {
-				records[i] = rec
+			if e.samePath(records[i].Worktree, rec.Worktree) && records[i].WrapperPID == rec.WrapperPID {
+				records[i].ClaudePID = rec.ClaudePID
+				records[i].Started = rec.Started
 				return records, nil
 			}
 		}
-		return append(records, rec), nil
+		return nil, fmt.Errorf("lost the session claim in %s", rec.Worktree)
 	})
 }
 

@@ -205,7 +205,7 @@ const launchWait = 30 * time.Second
 // launchPoll is how often launch reads the records while it waits.
 const launchPoll = 200 * time.Millisecond
 
-// waitStarted waits until the wrapper in each session's tab has started
+// waitStarted waits until each wrapper has registered its child
 // since opened, or has recorded why it failed. A terminal can open a tab
 // whose command never runs, and nothing else would report it. A session
 // whose wrapper never starts gets an error on its record, unless an older
@@ -239,7 +239,7 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) (started []int, 
 				errs = append(errs, failed(s, r.Error))
 				return true
 			// A replacing wrapper may spend minutes closing the old session.
-			case r.WrapperPID > 0 && !r.Started.Before(opened),
+			case r.WrapperPID > 0 && r.ClaudePID > 0 && !r.Started.Before(opened),
 				r.ClosingPID > 0 && !r.ClosingStarted.Before(opened):
 				started = append(started, s.Issue)
 				return true
