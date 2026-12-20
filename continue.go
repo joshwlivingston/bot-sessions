@@ -113,6 +113,7 @@ func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io
 type step struct {
 	issue    int
 	provider string
+	saved    string
 	pending  []string
 	preview  string
 	args     []string
@@ -583,6 +584,7 @@ func (e *env) runHandOff(s step, ask bool, stdout, stderr io.Writer) error {
 	if !ask {
 		run.askOptIn = func(*env, string, io.Writer) error { return nil }
 	}
+	run.handOffProvider = s.saved
 	if run.run(append([]string{"-C", root}, s.pending...), stdout, stderr) != 0 {
 		return errReported
 	}

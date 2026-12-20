@@ -69,6 +69,8 @@ type env struct {
 	providerOptions
 	// A poll removes ready issues before running their shared handoff.
 	dequeuedProviders map[int]string
+	// A queued choice takes precedence over an older stopped handoff.
+	handOffProvider string
 	// reviewerArgs holds the words of this run's --reviewer-args, which the
 	// roborev review that the run queues gets.
 	reviewerArgs []string

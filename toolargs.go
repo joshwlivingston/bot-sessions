@@ -160,6 +160,9 @@ func (e *env) selectedProvider(n int) string {
 	if e.provider != "" {
 		return e.provider
 	}
+	if e.handOffProvider != "" && e.queued[n] == "" && e.dequeuedProviders[n] == "" {
+		return e.handOffProvider
+	}
 	if name := e.providers[n]; name != "" {
 		return name
 	}
@@ -239,9 +242,8 @@ func (e *env) prepareHandOff(s *step) error {
 	if flags.Changed("claude-args") {
 		saved = "claude"
 	}
-	if run.provider == "" {
-		run.provider = saved
-	}
+	s.saved = saved
+	run.handOffProvider = saved
 	original := *e
 	original.provider = saved
 	words := []string{s.args[0]}
@@ -257,7 +259,6 @@ func (e *env) prepareHandOff(s *step) error {
 		}
 	})
 	words = append(words, flags.Args()...)
-	s.pending = run.withProviderArgs(words)
 	var choices []string
 	mixed := false
 	for _, arg := range flags.Args() {
@@ -266,6 +267,9 @@ func (e *env) prepareHandOff(s *step) error {
 			continue
 		}
 		name := run.selectedProvider(n)
+		if !e.argsSet && saved != "" && name != saved {
+			run.text = ""
+		}
 		if err := validateProvider(name); err != nil {
 			return err
 		}
@@ -275,6 +279,7 @@ func (e *env) prepareHandOff(s *step) error {
 		s.provider = name
 		choices = append(choices, fmt.Sprintf("  #%d --provider %s", n, name))
 	}
+	s.pending = run.withProviderArgs(words)
 	if mixed {
 		s.preview = e.selfCommand(quoteWords(s.pending)) + "\n" + strings.Join(choices, "\n")
 	} else {
