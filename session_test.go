@@ -185,25 +185,31 @@ func TestCodexSession(t *testing.T) {
 	}
 }
 
-func TestCodexSessionRejectsUntrustedHook(t *testing.T) {
+func TestCodexSessionRejectsUnsafeSettings(t *testing.T) {
 	installCodexHelper(t)
-	e, wt := startedSession(t)
-	e.moveTo(wt)
-	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
-	t.Setenv("BOT_SESSIONS_UNTRUSTED", "1")
-	file := filepath.Join(t.TempDir(), "args")
-	t.Setenv("BOT_SESSIONS_ARGS", file)
-	var stderr strings.Builder
-	e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "plan 14"}, io.Discard, &stderr)
-	if !strings.Contains(stderr.String(), "trust") {
-		t.Fatalf("stderr %q", stderr.String())
-	}
-	if _, err := os.Stat(file); !os.IsNotExist(err) {
-		t.Fatalf("provider started: %v", err)
-	}
-	records, err := e.loadSessions()
-	if err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].AgentPID != 0 {
-		t.Fatalf("records %v, error %v", records, err)
+	for _, tt := range []struct{ problem, want string }{
+		{"trust", "trust"}, {"reviewer", "approvals_reviewer"}, {"optional", "private approval server"},
+	} {
+		t.Run(tt.problem, func(t *testing.T) {
+			e, wt := startedSession(t)
+			e.moveTo(wt)
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", tt.problem)
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			var stderr strings.Builder
+			e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "plan 14"}, io.Discard, &stderr)
+			if !strings.Contains(stderr.String(), tt.want) {
+				t.Fatalf("stderr %q", stderr.String())
+			}
+			if _, err := os.Stat(file); !os.IsNotExist(err) {
+				t.Fatalf("provider started: %v", err)
+			}
+			records, err := e.loadSessions()
+			if err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].AgentPID != 0 {
+				t.Fatalf("records %v, error %v", records, err)
+			}
+		})
 	}
 }
 

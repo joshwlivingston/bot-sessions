@@ -264,8 +264,13 @@ func fakeCodexConfig(args []string) {
 	if strings.Contains(strings.Join(args, " "), "trusted_hash=") {
 		trust = "trusted"
 	}
-	if os.Getenv("BOT_SESSIONS_UNTRUSTED") != "" {
+	problem := os.Getenv("BOT_SESSIONS_HOOK_FAILURE")
+	reviewer := "user"
+	switch problem {
+	case "trust":
 		trust = "untrusted"
+	case "reviewer":
+		reviewer = "auto_review"
 	}
 	for _, arg := range args {
 		key, definition, _ := strings.Cut(arg, "=")
@@ -273,7 +278,7 @@ func fakeCodexConfig(args []string) {
 			name = strings.TrimPrefix(key, "mcp_servers.")
 			program, rest, _ := strings.Cut(strings.TrimPrefix(definition, "{command="), ",args=")
 			raw, _, _ := strings.Cut(rest, ",enabled=")
-			servers[name] = map[string]any{"command": json.RawMessage(program), "args": json.RawMessage(raw), "enabled": true, "required": true, "omit_tools_from": []string{"direct", "deferred", "code_mode"}}
+			servers[name] = map[string]any{"command": json.RawMessage(program), "args": json.RawMessage(raw), "enabled": true, "required": problem != "optional", "omit_tools_from": []string{"direct", "deferred", "code_mode"}}
 		}
 		if !strings.HasPrefix(key, "hooks.") || key == "hooks.state" {
 			continue
@@ -310,7 +315,7 @@ func fakeCodexConfig(args []string) {
 		case "initialized":
 			continue
 		case "config/read":
-			result["config"] = map[string]any{"approvals_reviewer": "user", "mcp_servers": servers}
+			result["config"] = map[string]any{"approvals_reviewer": reviewer, "mcp_servers": servers}
 		case "hooks/list":
 			result["data"] = []any{map[string]any{"hooks": hooks}}
 		}

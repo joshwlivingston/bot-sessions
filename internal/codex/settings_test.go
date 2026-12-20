@@ -34,9 +34,12 @@ func TestManagedRules(t *testing.T) {
 	rules := map[string]string{"rules tests": "active"}
 	identify := func(c string) []string { return []string{c} }
 	required := hook{EventName: "sessionStart", Command: "rules tests", Key: "managed", Enabled: true, IsManaged: true}
+	required.Matcher = "*"
+	empty := required
+	empty.Key, empty.Command = "unused", "rules added 10"
 	other := required
 	other.Key, other.IsManaged, other.TrustStatus = "user", false, "trusted"
-	got, off, err := missingRules([]hook{other, required}, rules, identify)
+	got, off, err := missingRules([]hook{other, required, empty}, rules, identify)
 	if err != nil || len(got) != 0 || len(off) != 1 || !strings.Contains(off[0], "user") {
 		t.Fatalf("required topic: missing %v, disabled %v, error %v", got, off, err)
 	}

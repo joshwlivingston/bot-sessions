@@ -150,19 +150,31 @@ func missingRules(hooks []hook, rules map[string]string, identify func(string) [
 		if h.EventName != "sessionStart" || !h.active() {
 			continue
 		}
-		if h.Matcher != "" {
-			if ok, _ := regexp.MatchString(h.Matcher, "startup"); !ok {
-				continue
-			}
-		}
 		calls := identify(h.Command)
 		if len(calls) == 0 || !strings.HasPrefix(calls[0], "rules ") {
 			continue
 		}
-		keep := !h.Async
-		for _, call := range calls {
+		if h.Matcher != "" && h.Matcher != "*" {
+			ok, err := regexp.MatchString(h.Matcher, "startup")
+			if err != nil {
+				return nil, nil, fmt.Errorf("checking Codex hook %s: %w", h.Key, err)
+			}
+			if !ok {
+				continue
+			}
+		}
+		limit, size := 5000, 0
+		if h.AdditionalContextLimit != nil {
+			limit = *h.AdditionalContextLimit
+		}
+		keep := true
+		for i, call := range calls {
+			if rules[call] == "" {
+				continue
+			}
 			text, ok := missing[call]
-			if !ok || h.AdditionalContextLimit == nil && len(text) > 5000 || h.AdditionalContextLimit != nil && *h.AdditionalContextLimit != 0 && len(text) > *h.AdditionalContextLimit {
+			size += len(text)
+			if h.Async || !ok || slices.Contains(calls[:i], call) || limit != 0 && size > limit {
 				keep = false
 			}
 		}

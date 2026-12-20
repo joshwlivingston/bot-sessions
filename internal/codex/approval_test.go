@@ -18,6 +18,9 @@ func TestApprovalForm(t *testing.T) {
 		forms, grants        int
 	}{
 		{"read", "bot-sessions status", "{}", 0, 0},
+		{"PostToolUse", "", "{}", 0, 1},
+		{"Stop", "", "{}", 0, 1},
+		{"Interrupt", "", "{}", 0, 1},
 		{"accept", both, "allow", 1, 1},
 		{"cancel", both, "deny", 1, 0},
 		{"decline", both, "deny", 1, 0},
@@ -33,6 +36,12 @@ func TestApprovalForm(t *testing.T) {
 			forms, grants := 0, 0
 			server := approvalServer("draft", "bash", nil, func(g Grant) (string, error) {
 				grants++
+				if tt.command == "" {
+					if g.Call.ID != "call" || g.Call.Event != tt.reply || len(g.Actions) != 0 {
+						t.Errorf("cleanup: %+v", g)
+					}
+					return "", nil
+				}
 				if g.Call.Command != both || len(g.Actions) != 2 {
 					t.Errorf("unexpected grant: %+v", g)
 				}
@@ -72,7 +81,11 @@ func TestApprovalForm(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = cs.Close() }()
-			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "check", Arguments: Call{Event: "PreToolUse", Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: tt.command}})
+			event := "PreToolUse"
+			if tt.command == "" {
+				event = tt.reply
+			}
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "check", Arguments: Call{Event: event, Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: tt.command}})
 			if err != nil {
 				t.Fatal(err)
 			}

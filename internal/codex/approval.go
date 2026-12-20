@@ -104,7 +104,12 @@ func approvalServer(mode, shell string, resolve approval.Resolver, authorize Aut
 			return decision(false, "The maintainer didn't confirm this command. Request fresh approval to run it."), nil
 		}
 		run, err := authorize(Grant{Call: c, Actions: d.Actions})
-		if err != nil || run == "" || ctx.Err() != nil {
+		if ctx.Err() != nil && run != "" {
+			c.Event = "PostToolUse"
+			_, _ = authorize(Grant{Call: c})
+			run = ""
+		}
+		if err != nil || run == "" {
 			return decision(false, "The session couldn't authorize execution. Request fresh approval."), nil
 		}
 		return decision(true, run), nil
