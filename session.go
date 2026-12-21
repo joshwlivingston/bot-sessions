@@ -172,7 +172,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err != nil {
 		return fmt.Errorf("loading session rules: %w", err)
 	}
-	broker, err := codex.NewBroker(argv[0], opts.Mode, self)
+	broker, err := codex.NewBroker(a.Name(), opts.Mode, self)
 	if err != nil {
 		return err
 	}
