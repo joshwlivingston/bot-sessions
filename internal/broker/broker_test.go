@@ -119,9 +119,20 @@ func TestBranchBuildTicket(t *testing.T) {
 
 // TestBranchBuild runs copies of the test binary as a branch build of
 // bot-sessions under a Claude Code session's broker, which approves through
-// the hook's prompt. A copy with another name is refused.
+// the hook's prompt. A copy with another name is refused. Neither copy may
+// claim a ticket as its runner.
 func TestBranchBuild(t *testing.T) {
 	if os.Getenv("BOT_SESSIONS_BRANCH_CHILD") != "" {
+		dir, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c, _, err := Dial(agents, Request{Role: "run", Ref: os.Getenv("BOT_SESSIONS_TEST_REF"), Dir: dir}, ""); err != ErrApproval {
+			if c != nil {
+				c.Close()
+			}
+			t.Fatalf("run from a copy: error %v, want ErrApproval", err)
+		}
 		r, live, err := Invoke(agents, t.TempDir(), []string{"draft", "x"}, false)
 		if strings.HasPrefix(filepath.Base(os.Args[0]), "bot-sessions") {
 			if err != nil || !live || r.Self != os.Getenv("BOT_SESSIONS_TEST_EXE") {
@@ -137,6 +148,13 @@ func TestBranchBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = b.Close() }()
+	dir := t.TempDir()
+	call := Call{Session: "s", Turn: "t", ID: "one", Event: "PreToolUse", Cwd: dir, Command: "x", Shell: b.shell}
+	b.register(Grant{call, []approval.Action{{Dir: dir, Args: []string{"draft", "x"}}}})
+	var ref string
+	for key := range b.tickets {
+		ref = key
+	}
 	exe := ""
 	if runtime.GOOS == "windows" {
 		exe = ".exe"
@@ -156,7 +174,8 @@ func TestBranchBuild(t *testing.T) {
 	if IsPowerShell(b.shell) {
 		shell = exec.Command(b.shell, "-NoProfile", "-Command", `& $env:BOT_SESSIONS_TEST_BRANCH -test.run '^TestBranchBuild$'; if ($LASTEXITCODE) { exit 1 }; & $env:BOT_SESSIONS_TEST_FOO -test.run '^TestBranchBuild$'; exit $LASTEXITCODE`)
 	}
-	shell.Env = append(os.Environ(), "BOT_SESSIONS_BRANCH_CHILD=1", "BOT_SESSIONS_TEST_EXE="+os.Args[0],
+	shell.Dir = dir
+	shell.Env = append(os.Environ(), "BOT_SESSIONS_BRANCH_CHILD=1", "BOT_SESSIONS_TEST_EXE="+os.Args[0], "BOT_SESSIONS_TEST_REF="+ref,
 		"BOT_SESSIONS_TEST_BRANCH="+copies["bot-sessions"], "BOT_SESSIONS_TEST_FOO="+copies["foo"], runner.ProviderEnv+"="+b.Endpoint())
 	var output strings.Builder
 	shell.Stdout, shell.Stderr = &output, &output
@@ -168,6 +187,9 @@ func TestBranchBuild(t *testing.T) {
 	}
 	if err := shell.Wait(); err != nil {
 		t.Fatalf("child: %v, %s", err, output.String())
+	}
+	if tk := b.tickets[ref]; tk == nil || tk.runner.PID != 0 {
+		t.Fatal("a copy claimed the ticket")
 	}
 }
 
