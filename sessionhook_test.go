@@ -339,6 +339,10 @@ func TestCodexReviewStops(t *testing.T) {
 	stop("Job 1 is running", false)
 	jobs[0].Status = "done"
 	stop("Job 1 is done and open", false)
+	if rec, reason := codexTurn(t, e, turnInput("Stop", dir, "**Accept the finding?**")); rec.Ready() || reason != "" {
+		t.Fatalf("question ready %v, blocked %q", rec.Ready(), reason)
+	}
+	stop("Job 1 is done and open", false)
 	jobs[0].Closed = true
 	stop("", true)
 	codexTurn(t, e, turnInput("UserPromptSubmit", dir, ""))

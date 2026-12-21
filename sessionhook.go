@@ -69,13 +69,15 @@ func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 		}
 		rec := records[i]
 		checks := &stepChecks{e: e}
-		if fromCodex && (rec.Mode == "build" || rec.Mode == "review") {
+		done := turnEndsDone(ev.LastMessage)
+		// A review question needs a maintainer reply before work can resume.
+		if fromCodex && (done || strings.TrimSpace(ev.LastMessage) == "") && (rec.Mode == "build" || rec.Mode == "review") {
 			if reason := checks.reviewReason(rec.Worktree, rec.Mode == "review", stderr); reason != "" {
 				codex.BlockStop(stdout, reason)
 				return 0
 			}
 		}
-		ready := turnEndsDone(ev.LastMessage) && checks.done(rec, stderr)
+		ready := done && checks.done(rec, stderr)
 		change = func(r *session.Session) { r.EndTurn(ready) }
 	default:
 		return fail(fmt.Errorf("hook event %q is neither Stop nor UserPromptSubmit", ev.Event))
