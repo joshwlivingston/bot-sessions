@@ -120,6 +120,10 @@ func HookProgram(self string) string {
 	return "'" + strings.ReplaceAll(self, "'", `'\''`) + "'"
 }
 
+// Interruptible reports false, because Codex CLI and the commands it runs
+// share the session's console.
+func (Codex) Interruptible() bool { return false }
+
 // OptIn reports false, because Codex CLI ignores the hooks that opt-in
 // writes to Claude Code's settings.
 func (Codex) OptIn() bool { return false }

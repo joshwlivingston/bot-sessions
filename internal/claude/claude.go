@@ -79,6 +79,10 @@ func (Claude) Args(name, prompt string, extra []string) []string {
 	return argv
 }
 
+// Interruptible reports true, because Ctrl+C lets Claude Code end its
+// Remote Control session.
+func (Claude) Interruptible() bool { return true }
+
 // ValidateArgs accepts every flag, because Claude Code checks its own.
 func (Claude) ValidateArgs([]string) error { return nil }
 

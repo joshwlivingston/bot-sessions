@@ -438,6 +438,9 @@ func (e *env) endAgent(rec session.Session) error {
 // elsewhere the wrapper's process group is ended.
 func (e *env) endSession(rec session.Session) error {
 	r := e.newRunner(e)
+	if e.goos == "windows" && !agentOrDefault(agentList(e.claude), recordedAgent(rec.Provider)).Interruptible() {
+		r = runner.Terminal{KillWait: e.killWait}
+	}
 	if e.goos == "windows" && rec.AgentPID > 0 {
 		if err := e.endAgent(rec); err != nil {
 			return err

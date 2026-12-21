@@ -64,6 +64,9 @@ type Agent interface {
 	// End ends the agent's process and the processes it started, and
 	// leaves the session's wrapper running.
 	End(p Process) error
+	// Interruptible reports whether Ctrl+C may reach the session's console
+	// on Windows, where it reaches every process on the console.
+	Interruptible() bool
 }
 
 // Process is a session's running agent.
