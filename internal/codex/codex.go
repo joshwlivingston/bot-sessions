@@ -115,13 +115,16 @@ func (Codex) Args(_, prompt string, extra []string) []string {
 // HookProgram is self, quoted for the shell that runs a Codex hook's
 // command: PowerShell on Windows and sh -lc elsewhere. PowerShell reads a
 // quoted path as a string unless the call operator & comes first, and
-// single quotes keep it from expanding $ in the path.
+// single quotes keep it from expanding $ in the path. PowerShell reads
+// each typographic single quote as ' too.
 func HookProgram(self string) string {
 	if runtime.GOOS == "windows" {
-		return "& '" + strings.ReplaceAll(self, "'", "''") + "'"
+		return "& '" + powershellQuotes.Replace(self) + "'"
 	}
 	return "'" + strings.ReplaceAll(self, "'", `'\''`) + "'"
 }
+
+var powershellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
 
 // Interruptible reports false, because Codex CLI and the commands it runs
 // share the session's console.

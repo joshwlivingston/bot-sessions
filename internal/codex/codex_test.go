@@ -75,7 +75,7 @@ func TestHookProgramRunsInHookShell(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(t.TempDir(), "it's here")
+	dir := filepath.Join(t.TempDir(), "it's O\u2019Brien's")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
