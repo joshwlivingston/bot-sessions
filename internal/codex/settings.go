@@ -425,7 +425,13 @@ func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[str
 	if err != nil {
 		return nil, err
 	}
-	return slices.Insert(argv, 1, flags[n:]...), nil
+	added := flags[n:]
+	// Codex runs in embedded mode under -c overrides. --no-daemon asks for
+	// it, so Codex skips the warning about the shared background server.
+	if !slices.Contains(argv[1:], "--no-daemon") {
+		added = append(added, "--no-daemon")
+	}
+	return slices.Insert(argv, 1, added...), nil
 }
 
 // checkReviewer refuses a reviewer other than the maintainer. Codex reports
