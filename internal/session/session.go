@@ -48,6 +48,10 @@ type Session struct {
 	// after the wrapper takes next.
 	next    []string
 	handOff bool
+	// reminded is true once the Stop hook has kept the current turn going
+	// to run a hand-off command that the turn's last message shows. The
+	// maintainer's next message clears it.
+	reminded bool
 	// restarted is true once restart, run inside the session, has opened
 	// the tab that replaces it. The review gate then lets the session's turn
 	// end without a branch review of HEAD. The new session's record starts
@@ -77,6 +81,7 @@ type record struct {
 	Prompted       time.Time `json:"prompted,omitzero"`
 	Next           []string  `json:"next,omitempty"`
 	HandOff        bool      `json:"handOff,omitempty"`
+	Reminded       bool      `json:"handOffReminded,omitempty"`
 	Restarted      bool      `json:"restarted,omitempty"`
 	Error          string    `json:"error,omitempty"`
 }
@@ -98,6 +103,7 @@ func (s Session) MarshalJSON() ([]byte, error) {
 		Prompted:       s.prompted,
 		Next:           s.next,
 		HandOff:        s.handOff,
+		Reminded:       s.reminded,
 		Restarted:      s.restarted,
 		Error:          s.Error,
 	})
@@ -123,6 +129,7 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		prompted:       r.Prompted,
 		next:           r.Next,
 		handOff:        r.HandOff,
+		reminded:       r.Reminded,
 		restarted:      r.Restarted,
 		filed:          r.Filed,
 		filedIssues:    r.FiledIssues,
@@ -151,7 +158,19 @@ func (s Session) Restarted() bool { return s.restarted }
 // Prompt records a message from the maintainer at at. The session waits
 // for its next turn to end.
 func (s *Session) Prompt(at time.Time) {
-	s.ready, s.prompted = false, at
+	s.ready, s.prompted, s.reminded = false, at, false
+}
+
+// RemindHandOff records that the Stop hook keeps the current turn going
+// once, to run a hand-off command that the turn's last message shows. It
+// reports false, and records nothing, when the hook already kept the turn
+// going or the session has a next command.
+func (s *Session) RemindHandOff() bool {
+	if s.reminded || len(s.next) > 0 {
+		return false
+	}
+	s.reminded = true
+	return true
 }
 
 // EndTurn records the end of a turn. ready is whether the step's work is

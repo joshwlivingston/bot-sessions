@@ -371,3 +371,31 @@ func TestProviderRecord(t *testing.T) {
 		t.Errorf("provider = %q, error %v", s.Provider, err)
 	}
 }
+
+func TestRemindHandOff(t *testing.T) {
+	t.Parallel()
+	s := &Session{Issue: 7, Mode: "plan"}
+	if !s.RemindHandOff() || s.RemindHandOff() {
+		t.Fatal("RemindHandOff reminded other than once")
+	}
+	data, err := json.Marshal(s)
+	if err != nil || !strings.Contains(string(data), `"handOffReminded":true`) {
+		t.Fatalf("JSON %s: %v", data, err)
+	}
+	var back Session
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.RemindHandOff() {
+		t.Error("RemindHandOff reminded again after a JSON round trip")
+	}
+	back.Prompt(time.Now())
+	if !back.RemindHandOff() {
+		t.Error("RemindHandOff stayed off after Prompt")
+	}
+	next := &Session{}
+	next.RecordNext([]string{"end"})
+	if next.RemindHandOff() {
+		t.Error("RemindHandOff reminded a session with a next command")
+	}
+}

@@ -106,13 +106,20 @@ func startedSession(t *testing.T) (*env, string) {
 
 func runSessionCode(t *testing.T, e *env, wt, mode string, args ...string) (int, string, string) {
 	t.Helper()
+	return runAgentSession(t, e, wt, mode, os.Args[0], args...)
+}
+
+// runAgentSession runs a session whose agent is program, with the helper
+// mode, from wt.
+func runAgentSession(t *testing.T, e *env, wt, mode, program string, args ...string) (int, string, string) {
+	t.Helper()
 	// The session removes wt, and e stays in the main worktree for the
 	// test's later commands.
 	inside := *e
 	inside.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", mode)
 	var stdout, stderr strings.Builder
-	argv := append([]string{"session", "--issue", "14", "--mode", "plan", "--", os.Args[0]}, args...)
+	argv := append([]string{"session", "--issue", "14", "--mode", "plan", "--", program}, args...)
 	code := inside.run(argv, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
@@ -546,23 +553,36 @@ func TestDraftSessionHandsOffToPlanAfterItsProgramMoves(t *testing.T) {
 }
 
 func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
-	e, wt := startedSession(t)
-	e.selfPath = func() (string, error) { return os.Args[0], nil }
-	// Ctrl+C on the test's console would reach go test too.
-	e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
-	began := time.Now()
-	code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
-	if code != 0 || stderr != "" {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
-	}
-	if took := time.Since(began); took > 30*time.Second {
-		t.Errorf("the session took %s, so the wrapper waited for Claude Code instead of ending it", took)
-	}
-	if _, err := os.Stat(wt); !os.IsNotExist(err) {
-		t.Errorf("worktree still exists after end 14: %v", err)
-	}
-	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
-		t.Errorf("records after = %+v, %v, want none", after, err)
+	for _, tc := range []struct {
+		helper, program string
+		args            []string
+	}{
+		{"claude-handoff", os.Args[0], nil},
+		{"codex-handoff", "codex", []string{"plan 14"}},
+	} {
+		t.Run(tc.helper, func(t *testing.T) {
+			if tc.program == "codex" {
+				installCodexHelper(t)
+			}
+			e, wt := startedSession(t)
+			e.selfPath = func() (string, error) { return os.Args[0], nil }
+			// Ctrl+C on the test's console would reach go test too.
+			e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
+			began := time.Now()
+			code, _, stderr := runAgentSession(t, e, wt, tc.helper, tc.program, tc.args...)
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if took := time.Since(began); took > 30*time.Second {
+				t.Errorf("the session took %s, so the wrapper waited for the agent instead of ending it", took)
+			}
+			if _, err := os.Stat(wt); !os.IsNotExist(err) {
+				t.Errorf("worktree still exists after end 14: %v", err)
+			}
+			if after, err := e.loadSessions(); err != nil || len(after) != 0 {
+				t.Errorf("records after = %+v, %v, want none", after, err)
+			}
+		})
 	}
 }
 
