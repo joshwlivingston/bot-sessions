@@ -11,6 +11,7 @@ import (
 
 const (
 	ProviderEnv = "BOT_SESSIONS_PROVIDER_PID"
+	ProgramEnv  = "BOT_SESSIONS_PROGRAM"
 	ModeEnv     = "BOT_SESSIONS_MODE"
 	WorktreeEnv = "BOT_SESSIONS_WORKTREE"
 )
@@ -19,7 +20,7 @@ const (
 func OutsideSession() []string {
 	return slices.DeleteFunc(os.Environ(), func(v string) bool {
 		name, _, _ := strings.Cut(v, "=")
-		return strings.EqualFold(name, ProviderEnv) || strings.EqualFold(name, ModeEnv) || strings.EqualFold(name, WorktreeEnv)
+		return strings.EqualFold(name, ProviderEnv) || strings.EqualFold(name, ProgramEnv) || strings.EqualFold(name, ModeEnv) || strings.EqualFold(name, WorktreeEnv)
 	})
 }
 

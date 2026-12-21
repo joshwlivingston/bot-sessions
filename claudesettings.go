@@ -9,7 +9,7 @@ import (
 )
 
 // Contributors without bot-sessions can still work in an opted-in repository.
-const repoApprovalCommand = "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi"
+const repoApprovalCommand = `if [ -n "$BOT_SESSIONS_PROGRAM" ]; then "$BOT_SESSIONS_PROGRAM" approval; elif command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi`
 
 // repoRulesCommand runs call, one of rulesCalls, when bot-sessions is on
 // the PATH.

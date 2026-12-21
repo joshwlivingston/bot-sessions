@@ -192,7 +192,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
-	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.ProviderEnv+"="+broker.Endpoint())
+	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.ProviderEnv+"="+broker.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err

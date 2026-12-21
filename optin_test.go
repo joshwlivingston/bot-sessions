@@ -182,7 +182,7 @@ func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
 	_ = os.Chmod(filepath.Join(stubs, "bot-sessions"), 0o755)
 	runHook := func(command, path string) string {
 		cmd := exec.Command(bash, "-c", command)
-		cmd.Env = append(os.Environ(), "PATH="+path, "BOT_SESSIONS_PROVIDER_PID=active")
+		cmd.Env = append(os.Environ(), "PATH="+path, "BOT_SESSIONS_PROGRAM=")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s with PATH=%s: %v\n%s", command, path, err, out)
@@ -196,6 +196,22 @@ func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
 		if out := runHook(c, stubs); !strings.HasPrefix(out, "ran ") {
 			t.Errorf("%s with bot-sessions printed %q, want the stub's line", c, out)
 		}
+	}
+}
+
+func TestRepositoryApprovalUsesSessionProgram(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	program := filepath.Join(dir, "session program")
+	for path, message := range map[string]string{program: "session", filepath.Join(dir, "bot-sessions"): "other"} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\necho "+message+" \"$@\"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(hookBash(t), "-c", repoApprovalCommand)
+	cmd.Env = append(os.Environ(), "PATH="+dir, "BOT_SESSIONS_PROGRAM="+filepath.ToSlash(program))
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "session approval" {
+		t.Fatalf("repository approval: %s, %v", out, err)
 	}
 }
 
