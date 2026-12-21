@@ -208,10 +208,22 @@ func TestRepositoryApprovalUsesSessionProgram(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command(hookBash(t), "-c", repoApprovalCommand)
-	cmd.Env = append(os.Environ(), "PATH="+dir, "BOT_SESSIONS_PROGRAM="+filepath.ToSlash(program))
-	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "session approval" {
-		t.Fatalf("repository approval: %s, %v", out, err)
+	bash := hookBash(t)
+	for _, tc := range []struct{ self, path, want string }{
+		{program, dir, "session approval"},
+		{program + ".moved", dir, "other approval"},
+		{program + ".moved", t.TempDir(), ""},
+	} {
+		cmd := exec.Command(bash, "-c", repoApprovalCommand)
+		cmd.Env = append(os.Environ(), "PATH="+tc.path, "BOT_SESSIONS_PROGRAM="+filepath.ToSlash(tc.self))
+		out, err := cmd.CombinedOutput()
+		if tc.want == "" {
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 127 {
+				t.Fatalf("missing approval program: %s, %v", out, err)
+			}
+		} else if err != nil || strings.TrimSpace(string(out)) != tc.want {
+			t.Fatalf("repository approval: %s, %v, want %s", out, err, tc.want)
+		}
 	}
 }
 

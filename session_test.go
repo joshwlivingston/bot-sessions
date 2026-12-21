@@ -1024,6 +1024,14 @@ func TestSessionKeepsItsOwnGhToken(t *testing.T) {
 	}
 }
 
+func TestSessionReplacesInheritedApprovalProgram(t *testing.T) {
+	t.Setenv(runner.ProgramEnv, "outer")
+	_, file := runWrappedSessionFile(t, []string{"--issue", "14", "--mode", "build"}, func(*env, string) {})
+	if got := readFile(t, file+".program"); got != filepath.ToSlash(sessionSelf) {
+		t.Errorf("session program = %q, want %q", got, filepath.ToSlash(sessionSelf))
+	}
+}
+
 func TestSessionSetsWorktreeVariable(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	var wt string
