@@ -21,6 +21,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // ErrApproval is the error of a protected command that lacks the
@@ -125,19 +126,26 @@ type Request struct {
 	Skip           bool
 }
 
-// Response is the broker's answer to a request.
+// Response is the broker's answer to a request. Self is the installed
+// bot-sessions that the wrapper runs.
 type Response struct {
-	OK               bool
-	Mode, Shell, Run string
-	Call             Call
-	Action           *approval.Action
+	OK                     bool
+	Mode, Shell, Run, Self string
+	Call                   Call
+	Action                 *approval.Action
 }
 
 func (b *Broker) handle(c net.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 	peer, err := runner.Peer(c, true)
-	if err != nil || !peer.SameProgram(b.wrapper) {
+	if err != nil {
+		return
+	}
+	// A peer that runs another file named bot-sessions, such as a branch
+	// build, may only ask whether a command may run.
+	same := peer.SameProgram(b.wrapper)
+	if !same && peer.Program() != "bot-sessions" {
 		return
 	}
 	chain, _ := runner.Ancestry(peer.PID)
@@ -147,7 +155,7 @@ func (b *Broker) handle(c net.Conn) {
 	}
 	enc, dec := json.NewEncoder(c), json.NewDecoder(c)
 	var r Request
-	if dec.Decode(&r) != nil {
+	if dec.Decode(&r) != nil || !same && r.Role != "invoke" {
 		return
 	}
 	if r.Role == "helper" {
@@ -181,7 +189,7 @@ func (b *Broker) handle(c net.Conn) {
 		}
 	}
 	b.mu.Lock()
-	out := b.consume(r, chain[:i])
+	out := b.consume(r, chain[:i], same)
 	b.mu.Unlock()
 	_ = enc.Encode(out)
 }
@@ -233,7 +241,10 @@ func (b *Broker) register(g Grant) Response {
 	return Response{OK: true, Run: run}
 }
 
-func (b *Broker) consume(r Request, chain []runner.Process) Response {
+// consume answers a runner or a bot-sessions command. chain runs from the
+// peer up to the provider. same reports whether the peer runs the wrapper's
+// file.
+func (b *Broker) consume(r Request, chain []runner.Process, same bool) Response {
 	switch r.Role {
 	case "run":
 		t := b.tickets[r.Ref]
@@ -254,22 +265,43 @@ func (b *Broker) consume(r Request, chain []runner.Process) Response {
 		if r.Args[0] == "session" {
 			return Response{}
 		}
-		if len(b.agent.HelperPrograms()) == 0 || !approval.Protected(r.Args[0], b.mode, r.Skip) {
-			return Response{OK: true, Mode: b.mode}
+		// The hook asks before another bot-sessions file runs any command
+		// that a setup session protects.
+		mode := b.mode
+		if !same {
+			mode = session.SetupMode
+		}
+		if len(b.agent.HelperPrograms()) == 0 || !approval.Protected(r.Args[0], mode, r.Skip) {
+			return Response{OK: true, Mode: b.mode, Self: b.self}
 		}
 		for _, t := range b.tickets {
 			if time.Now().After(t.expires) || !slices.Contains(chain[1:], t.runner) {
 				continue
 			}
 			for i, a := range t.Actions {
-				if slices.Equal(a.Args, r.Args) && sameDir(a.Dir, r.Dir) {
+				if slices.Equal(a.Args, r.Args) && sameDir(a.Dir, r.Dir) && b.runs(a, chain[0], same) {
 					t.Actions = slices.Delete(t.Actions, i, i+1)
-					return Response{OK: true, Mode: b.mode, Action: &a}
+					return Response{OK: true, Mode: b.mode, Self: b.self, Action: &a}
 				}
 			}
 		}
 	}
 	return Response{}
+}
+
+// runs reports whether peer is the program that the approved action a
+// names. same reports whether peer runs the wrapper's file.
+func (b *Broker) runs(a approval.Action, peer runner.Process, same bool) bool {
+	if same {
+		return a.Program == "" || sameFile(a.Program, b.self)
+	}
+	return a.Program != "" && sameFile(a.Program, peer.Name)
+}
+
+func sameFile(a, b string) bool {
+	x, err := os.Stat(a)
+	y, e := os.Stat(b)
+	return err == nil && e == nil && os.SameFile(x, y)
 }
 
 func sameDir(a, b string) bool {
@@ -283,9 +315,12 @@ func sameDir(a, b string) bool {
 
 // Dial sends r to the wrapper of the session that runs this process, and
 // returns the connection with the broker's response. It locates the wrapper
-// by process ancestry even after cd, -C or a clean environment. key, an
-// endpoint, is a locator, never authorization. agents lists every agent.
+// by process ancestry even after cd, -C or a clean environment, and a
+// branch build of bot-sessions by the endpoint in runner.ProviderEnv. key
+// and that endpoint are locators, never authorization: the broker checks
+// each peer. agents lists every agent.
 func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, error) {
+	provider := os.Getenv(runner.ProviderEnv)
 	chain, err := runner.Ancestry(os.Getpid())
 	if len(chain) == 0 {
 		return nil, Response{}, err
@@ -304,7 +339,7 @@ func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, erro
 				hooked = hooked || len(a.HelperPrograms()) == 0
 			}
 		}
-		if !p.SameProgram(chain[0]) || key != "" && p.Key() != key {
+		if !p.SameProgram(chain[0]) && p.Key() != provider || key != "" && p.Key() != key {
 			continue
 		}
 		c, err := runner.Connect(p)
@@ -325,21 +360,22 @@ func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, erro
 	}
 	// A standalone agent that asks through its own hook still uses it. Only
 	// a live wrapper can attest that the agent is in draft mode.
-	if r.Role != "invoke" || helped || os.Getenv(runner.ProviderEnv) != "" || hooked && len(r.Args) > 0 && r.Args[0] == "issue" {
+	if r.Role != "invoke" || helped || provider != "" || hooked && len(r.Args) > 0 && r.Args[0] == "issue" {
 		return nil, Response{}, ErrApproval
 	}
 	return nil, Response{}, nil
 }
 
 // Invoke asks the session's broker whether the protected bot-sessions
-// command args may run in dir. It returns the approved action, the
-// session's mode, and whether a live session answered.
-func Invoke(agents []agent.Agent, dir string, args []string, skip bool) (*approval.Action, string, bool, error) {
+// command args may run in dir. It returns the broker's answer, with the
+// approved action and the session's mode, and whether a live session
+// answered.
+func Invoke(agents []agent.Agent, dir string, args []string, skip bool) (Response, bool, error) {
 	c, r, err := Dial(agents, Request{Role: "invoke", Dir: dir, Args: args, Skip: skip}, "")
 	if c != nil {
 		c.Close()
 	}
-	return r.Action, r.Mode, c != nil, err
+	return r, c != nil, err
 }
 
 // Run runs the approved command that the ticket ref names, once, and

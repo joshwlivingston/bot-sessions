@@ -271,16 +271,17 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		}
 		return broker.ErrApproval
 	}
-	a, mode, live, err := broker.Invoke(agentList(e.claude), e.dir, e.runArgs, skip)
+	r, live, err := broker.Invoke(agentList(e.claude), e.dir, e.runArgs, skip)
 	if err != nil {
 		return err
 	}
+	a, mode := r.Action, r.Mode
 	e.liveSession, e.liveMode, e.approved = live, mode, a
 	if a == nil {
 		return nil
 	}
-	self, _ := e.selfPath()
-	if !approval.Matches(*a, self, e.dir, e.runArgs, mode, e.approvalTargets) {
+	// r.Self is the installed bot-sessions, which a branch build is not.
+	if !approval.Matches(*a, r.Self, e.dir, e.runArgs, mode, e.approvalTargets) {
 		return broker.ErrApproval
 	}
 	return nil
