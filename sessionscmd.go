@@ -80,7 +80,7 @@ func (e *env) writeSessionsTable(w io.Writer, root string, records []session.Ses
 		if mode == "" {
 			mode = "-"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Label(), mode, providerName(r.Provider), state, e.processState(r), displayPath(root, r.Worktree))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Label(), mode, recordedAgent(r.Provider), state, e.processState(r), displayPath(root, r.Worktree))
 	}
 	tw.Flush()
 	for _, r := range records {

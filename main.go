@@ -153,9 +153,6 @@ type env struct {
 	// watchKeys turns on raw input and returns the keys that the status
 	// watch reads, with a function that restores the console.
 	watchKeys func() (<-chan keys.Key, func())
-	// claudeProjectsDir is the folder where Claude Code keeps its
-	// transcripts.
-	claudeProjectsDir func() string
 	// termWidth and termHeight are the size of w's terminal, or 0 when w
 	// isn't a terminal.
 	termWidth, termHeight func(w io.Writer) int
@@ -274,7 +271,6 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		stdinIsTerminal:    stdinTerminal,
 		pickInput:          terminalInput,
 		watchKeys:          terminalKeys,
-		claudeProjectsDir:  claude.ProjectsDir,
 		termWidth:          terminalWidth,
 		termHeight:         terminalHeight,
 		isTerminal:         writesToTerminal,
@@ -447,12 +443,6 @@ func shellQuote(s string) string {
 	// "C:\My dir\". Doubling the trailing backslashes keeps the quote.
 	trimmed := strings.TrimRight(s, `\`)
 	return `"` + trimmed + strings.Repeat(`\\`, len(s)-len(trimmed)) + `"`
-}
-
-// posixQuote wraps s in single quotes for a POSIX shell, which reads
-// nothing inside them specially.
-func posixQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // quoteWords joins words into a command line, with each word quoted as

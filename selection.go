@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/picker"
@@ -183,7 +183,7 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 		want := e.approved.Targets
 		defer func() {
 			if ok && (!slices.Equal(sel.issues, want.Issues) || !slices.Equal(sel.labels, want.Labels)) {
-				fmt.Fprintln(stderr, codex.ErrApproval)
+				fmt.Fprintln(stderr, broker.ErrApproval)
 				ok, code = false, 1
 			}
 		}()

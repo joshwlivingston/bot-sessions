@@ -740,7 +740,7 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 			if e.provider != "" {
 				return false
 			}
-			if err := validateProvider(providerName(q.Providers[n])); err != nil {
+			if err := validateAgent(recordedAgent(q.Providers[n])); err != nil {
 				code = fail(fmt.Errorf("#%d: %w", n, err))
 				return true
 			}

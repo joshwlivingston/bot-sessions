@@ -713,7 +713,7 @@ func replaceSession(t *testing.T, oldProvider, newProvider, program string) {
 		}
 	}
 	if len(during) != 2 || len(mine) != 1 || mine[0].WrapperPID != os.Getpid() || mine[0].ClosingPID != 0 ||
-		mine[0].AgentPID <= 0 || providerName(mine[0].Provider) != newProvider {
+		mine[0].AgentPID <= 0 || recordedAgent(mine[0].Provider) != newProvider {
 		t.Errorf("records while the agent ran = %+v, want the new wrapper's record and the other session's", during)
 	}
 }
@@ -1365,7 +1365,7 @@ func TestSessionHooksFallBackToPath(t *testing.T) {
 	run := func() string {
 		t.Helper()
 		os.Remove(calls)
-		if out, err := exec.Command(bash, "-c", hookProgram(self)+" session-hook").CombinedOutput(); err != nil {
+		if out, err := exec.Command(bash, "-c", claude.HookProgram(self)+" session-hook").CombinedOutput(); err != nil {
 			t.Fatalf("hook: %v\n%s", err, out)
 		}
 		return readFile(t, calls)
@@ -1845,7 +1845,7 @@ func levelSettings(level string, managedOnly bool) string {
 func TestSessionCommandUsesClaudeAdapter(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	e.claude.Command = func(ctx context.Context, args ...string) *exec.Cmd {
+	e.claude.NewCmd = func(ctx context.Context, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "adapter-claude", args...)
 	}
 	for _, tc := range []struct{ argv, want []string }{

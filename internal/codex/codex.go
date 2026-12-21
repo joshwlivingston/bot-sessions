@@ -2,36 +2,138 @@ package codex
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"runtime"
+	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
-func Version() (version.Info, error) {
+// Version runs codex --version and reads its output.
+func (Codex) Version() (version.Info, error) {
 	out, err := exec.Command(Program, "--version").Output()
 	return version.Parse(string(out)), err
 }
 
 const Program = "codex"
 
-func ReadTurnEvent(r io.Reader) (event, last string, err error) {
+// ReadTurnEvent reads the input of a Stop or UserPromptSubmit hook. Codex
+// runs the hook in the session's worktree, whose folder the session's
+// variable holds.
+func (Codex) ReadTurnEvent(r io.Reader) (agent.TurnEvent, error) {
+	cwd := os.Getenv(runner.WorktreeEnv)
+	if cwd == "" {
+		return agent.TurnEvent{}, agent.ErrNoWorktree
+	}
 	var in struct {
 		Event string `json:"hook_event_name"`
 		Last  string `json:"last_assistant_message"`
 	}
-	err = json.NewDecoder(r).Decode(&in)
-	return in.Event, in.Last, err
+	err := json.NewDecoder(r).Decode(&in)
+	return agent.TurnEvent{Event: in.Event, Cwd: cwd, LastMessage: in.Last, Ends: in.Event == "Stop", Prompted: in.Event == "UserPromptSubmit"}, err
 }
 
-func BlockStop(w io.Writer, reason string) {
-	_ = json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": reason})
+// ReadStop returns the session's worktree, because Codex runs the hook
+// there.
+func (c Codex) ReadStop(r io.Reader) (string, error) {
+	ev, err := c.ReadTurnEvent(r)
+	return ev.Cwd, err
 }
 
-func Args(prompt string, extra ...string) []string {
+// ReadToolUse reads the approval server's call, which Codex's hook before
+// a shell command sends.
+func (Codex) ReadToolUse(r io.Reader) (agent.ToolUse, error) {
+	data, err := io.ReadAll(r)
+	var c broker.Call
+	if err == nil {
+		err = json.Unmarshal(data, &c)
+	}
+	return agent.ToolUse{Event: c.Event, Command: c.Command, HasCommand: c.Command != "", Cwd: c.Cwd, ToolInput: string(data)}, err
+}
+
+// WriteDecision writes the approval server's reply. An allowed command
+// runs as d's text in place of the original command.
+func (Codex) WriteDecision(w io.Writer, _ agent.ToolUse, d agent.Decision) int {
+	out := map[string]any{"hookEventName": "PreToolUse", "permissionDecision": d.Kind}
+	if d.Kind == agent.Allow {
+		out["updatedInput"] = map[string]string{"command": d.Text}
+	} else {
+		out["permissionDecisionReason"] = d.Text
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": out})
+	return 0
+}
+
+// ReadTurn fails, because Codex keeps no transcript that bot-sessions
+// reads.
+func (Codex) ReadTurn(string) (agent.Turn, error) {
+	return agent.Turn{}, errors.ErrUnsupported
+}
+
+// FirstPrompts reports false, because Codex keeps no transcript that
+// bot-sessions reads.
+func (Codex) FirstPrompts([]string) ([]agent.Prompt, bool, error) {
+	return nil, false, nil
+}
+
+// InstallPage is the page that explains how to install and update Codex
+// CLI.
+const InstallPage = "https://developers.openai.com/codex/cli/"
+
+// Requirement is Codex CLI's prerequisite check.
+func (Codex) Requirement() agent.Requirement {
+	return agent.Requirement{
+		VersionArgs: []string{"--version"},
+		MinVersion:  "0.173.0",
+		Install:     map[string]string{"linux": InstallPage},
+		Update:      map[string]string{"linux": InstallPage},
+	}
+}
+
+// Codex runs Codex CLI.
+type Codex struct{}
+
+// Name is Codex CLI's --provider value and executable.
+func (Codex) Name() string { return Program }
+
+// Args is the command line that starts a Codex session with an optional
+// first prompt. Codex sessions lack a title, so name stays unused.
+func (Codex) Args(_, prompt string, extra []string) []string {
 	argv := append([]string{Program}, extra...)
 	if prompt != "" {
 		argv = append(argv, prompt)
 	}
 	return argv
+}
+
+// HookProgram is self, quoted for the shell that runs a Codex hook's
+// command.
+func HookProgram(self string) string {
+	if runtime.GOOS == "windows" {
+		return `"` + self + `"`
+	}
+	return "'" + strings.ReplaceAll(self, "'", `'\''`) + "'"
+}
+
+// Interruptible reports false, because Codex CLI and the commands it runs
+// share the session's console.
+func (Codex) Interruptible() bool { return false }
+
+// OptIn reports false, because Codex CLI ignores the hooks that opt-in
+// writes to Claude Code's settings.
+func (Codex) OptIn() bool { return false }
+
+// HelperPrograms names the programs that may sit between Codex CLI and the
+// approval helper.
+func (Codex) HelperPrograms() []string { return []string{Program, "node"} }
+
+// Command builds the command that runs argv.
+func (Codex) Command(argv []string) *exec.Cmd {
+	return exec.Command(argv[0], argv[1:]...)
 }

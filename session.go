@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
@@ -131,9 +130,11 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		return err
 	}
 	e.dir = root
-	if argv[0] == codex.Program {
-		opts.Provider = codex.Program
-		if err := e.requireProviders(codex.Program); err != nil {
+	a := e.agentFor(argv[0])
+	opts.Provider = recordAgent(a.Name())
+	// The caller checked the default agent before it opened the tab.
+	if a.Name() != defaultAgent {
+		if err := e.requireProviders(a.Name()); err != nil {
 			return err
 		}
 	}
@@ -171,38 +172,42 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err != nil {
 		return fmt.Errorf("loading session rules: %w", err)
 	}
-	broker, err := codex.NewBroker(argv[0], opts.Mode, self)
+	approvals, err := broker.NewBroker(a, opts.Mode, self)
 	if err != nil {
 		return err
 	}
 	defer func() {
 		if !started {
-			_ = broker.Close()
+			_ = approvals.Close()
 		}
 	}()
-	if argv[0] == codex.Program {
-		turn := ""
-		if opts.Step() != nil && !opts.InPlace() {
-			turn = codexProgram(self) + " session-hook --codex"
-		}
-		argv, err = codex.Settings(worktree, self, broker.Endpoint(), turn, argv, rules, managedCalls, func(missing map[string]string) string { return contextCommand(self, missing) })
-		if err != nil {
-			return fmt.Errorf("loading Codex session hooks: %w", err)
-		}
-	} else {
-		argv = withSessionSettings(argv, self, opts.Step(), e.repoRules(worktree))
+	argv, err = a.Settings(agent.Launch{
+		Worktree:       worktree,
+		Self:           self,
+		Endpoint:       approvals.Endpoint(),
+		Argv:           argv,
+		Step:           opts.Step(),
+		InPlace:        opts.InPlace(),
+		Rules:          rules,
+		RuleCalls:      rulesCalls(),
+		RepoRules:      func() map[string]bool { return e.repoRules(worktree) },
+		Identify:       managedCalls,
+		ContextCommand: func(missing map[string]string) string { return contextCommand(self, missing) },
+	})
+	if err != nil {
+		return err
 	}
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
-	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.ProviderEnv+"="+broker.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
+	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.ProviderEnv+"="+approvals.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	rec.AgentPID = cmd.Process.Pid
-	if err := broker.Start(rec.AgentPID); err != nil {
+	if err := approvals.Start(rec.AgentPID); err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		return err
@@ -226,7 +231,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	}()
 	_ = cmd.Wait()
 	// A hand-off runs after the provider exits and must not inherit its approvals.
-	_ = broker.Close()
+	_ = approvals.Close()
 	close(exited)
 	// A late Ctrl+C from endAgent would reach the next command.
 	<-watched
@@ -484,54 +489,14 @@ func (e *env) startOver(root string, n int, mode, provider, worktree, base strin
 	return nil
 }
 
-// sessionCommand builds the command that runs argv. Claude Code starts
-// through internal/claude. Tests put a fake Claude Code in argv[0].
+// sessionCommand builds the command that runs argv through its agent.
+// Tests put a fake Claude Code in argv[0].
 func (e *env) sessionCommand(argv []string) *exec.Cmd {
-	if argv[0] == claude.Program {
-		return e.claude.Cmd(context.Background(), argv[1:]...)
-	}
-	return exec.Command(argv[0], argv[1:]...)
-}
-
-// The wrapper adds settings after wt and tmux have parsed the arguments.
-// Repository rules can run once, but approval must use this executable.
-func withSessionSettings(argv []string, self string, st session.Step, repoRules map[string]bool) []string {
-	program := hookProgram(self)
-	h := claude.Hooks{Shell: program + " approval"}
-	for _, call := range rulesCalls() {
-		if !repoRules[call] {
-			h.Start = append(h.Start, program+" "+call)
-		}
-	}
-	// A session without a mode has no step.
-	if st != nil {
-		h.Stop = st.StopHooks(program)
-	}
-	h.Stop = append(h.Stop, program+" session-hook")
-	h.Prompt = []string{program + " session-hook"}
-	argv = claude.WithSettings(argv, h)
-	if _, ok := st.(session.Setup); ok {
-		// --disallowedTools takes every word up to the next flag, so it goes
-		// before --settings instead of before the prompt.
-		argv = slices.Insert(argv, 1, setupDeniedTools...)
-	}
-	return argv
-}
-
-// setupDeniedTools is the Claude Code flag that turns off the file-editing
-// tools in a setup session. Its shell commands rely on the session's prompt
-// to stay read-only.
-var setupDeniedTools = []string{"--disallowedTools", "Edit", "Write", "NotebookEdit"}
-
-// hookProgram is the bash prefix that runs bot-sessions in each of a
-// session's hooks. An install or rebuild can move self while the session
-// runs, and the hooks then run the bot-sessions on PATH.
-func hookProgram(self string) string {
-	return "p=" + posixQuote(filepath.ToSlash(self)) + `; [ -f "$p" ] || p=bot-sessions; "$p"`
+	return e.agentFor(argv[0]).Command(argv)
 }
 
 // liveProgram returns self when its file exists, and otherwise the
-// bot-sessions on PATH, as hookProgram does. Without either, it returns
+// bot-sessions on PATH, as claude.HookProgram does. Without either, it returns
 // self, whose start then fails with the missing file.
 func liveProgram(self string) string {
 	if _, err := os.Stat(self); err == nil {

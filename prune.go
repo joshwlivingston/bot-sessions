@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -69,7 +69,7 @@ func (e *env) prune(stdout io.Writer) error {
 	}
 	selected, labels := e.pruneCandidates(records, states)
 	if e.approved != nil && !slices.Equal(labels, e.approved.Targets.Labels) {
-		return codex.ErrApproval
+		return broker.ErrApproval
 	}
 	confirm := newConfirm(e.stdin, stdout)
 	var errs []error

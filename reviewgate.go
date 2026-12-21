@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -53,13 +53,13 @@ func defaultListReviews(e *env, dir string, args ...string) ([]roborev.Job, erro
 // both branch reviews of HEAD are done and closed. Any failure lets the turn end,
 // so a broken roborev or git can't trap the session.
 func (e *env) runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
-	cwd, err := claude.ReadStop(e.stdin)
+	cwd, err := e.hookAgent(false).ReadStop(e.stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: reading the hook input: %v\n", err)
 		return 0
 	}
 	if reason := (&stepChecks{e: e}).reviewReason(cwd, branchReview, stderr); reason != "" {
-		claude.BlockStop(stdout, reason)
+		agent.BlockStop(stdout, reason)
 	}
 	return 0
 }

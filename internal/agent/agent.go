@@ -1,0 +1,126 @@
+// Package agent names each job that differs between the programs that run
+// a session: Claude Code and Codex CLI. An agent is one of those programs.
+package agent
+
+import (
+	"io"
+	"os/exec"
+	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
+	"github.com/joshwlivingston/bot-sessions/internal/version"
+)
+
+// Agent is one program that runs a session. internal/claude and
+// internal/codex each implement it.
+type Agent interface {
+	// Name is the agent's --provider value and the name of its executable.
+	Name() string
+
+	// Args is the command line that starts the agent, with extra right
+	// after the program and an optional first prompt. A named session gets
+	// name as its title, where the agent shows one.
+	Args(name, prompt string, extra []string) []string
+	// ValidateArgs reports flags in extra that the agent's sessions refuse.
+	ValidateArgs(extra []string) error
+	// Command builds the command that runs argv, whose first word is the
+	// program.
+	Command(argv []string) *exec.Cmd
+
+	// Version runs the agent's version command and reads its output.
+	Version() (version.Info, error)
+	// Requirement is what the agent's prerequisite check needs.
+	Requirement() Requirement
+
+	// Settings adds the session's hooks and rules to l.Argv.
+	Settings(l Launch) ([]string, error)
+	// OptIn reports whether the agent reads the hooks that opt-in writes
+	// to the repository.
+	OptIn() bool
+	// HelperPrograms names the programs that may sit between the agent and
+	// the approval helper. An empty list means that the agent asks through
+	// its own hook, and the approval broker lets every command pass.
+	HelperPrograms() []string
+
+	// ReadToolUse reads the input of a hook that runs before a shell
+	// command. On an error, the fields that decoded are kept.
+	ReadToolUse(r io.Reader) (ToolUse, error)
+	// WriteDecision writes d as the hook's output for u, and returns the
+	// hook's exit status.
+	WriteDecision(w io.Writer, u ToolUse, d Decision) int
+	// ReadTurnEvent reads the input of a hook that runs when a turn ends or
+	// when the maintainer sends a message.
+	ReadTurnEvent(r io.Reader) (TurnEvent, error)
+	// ReadStop reads the input of the hook at the end of a turn, and returns
+	// its working directory.
+	ReadStop(r io.Reader) (cwd string, err error)
+	// ReadTurn reads the transcript at path, and returns what it records
+	// after the last prompt.
+	ReadTurn(path string) (Turn, error)
+	// FirstPrompts returns the first prompt of each session that worked in
+	// one of worktrees. ok is false when the agent keeps no transcripts.
+	FirstPrompts(worktrees []string) (prompts []Prompt, ok bool, err error)
+
+	// End ends the agent's process and the processes it started, and
+	// leaves the session's wrapper running.
+	End(p Process) error
+	// Interruptible reports whether Ctrl+C may reach the session's console
+	// on Windows, where it reaches every process on the console.
+	Interruptible() bool
+}
+
+// Process is a session's running agent.
+type Process struct {
+	PID     int
+	Started time.Time
+	// Interrupt sends Ctrl+C to a process's console on Windows. It may be
+	// nil.
+	Interrupt func(pid int) error
+	// KillWait is how long ending waits for a process to end.
+	KillWait time.Duration
+	// End ends a process and every process it started, as the session's
+	// runner does. Agents use it outside Windows, where the agent doesn't
+	// lead the wrapper's process group.
+	End func(pid int, started time.Time) error
+}
+
+// Launch is what an agent's session settings need.
+type Launch struct {
+	// Worktree is the folder that the session works in.
+	Worktree string
+	// Self is the bot-sessions program that the session's hooks run.
+	Self string
+	// Endpoint locates the approval broker.
+	Endpoint string
+	// Argv is the agent's command line.
+	Argv []string
+	// Step is the session's step. A session without a mode lacks one.
+	Step session.Step
+	// InPlace reports whether the session runs in a folder that
+	// bot-sessions didn't create, as a session without a mode does.
+	InPlace bool
+	// Rules maps each rule call, such as "rules writing", to its text.
+	Rules map[string]string
+	// RuleCalls lists the rule calls in the order the session loads them.
+	RuleCalls []string
+	// RepoRules returns the rule calls that the repository's own settings
+	// already load.
+	RepoRules func() map[string]bool
+	// Identify lists the bot-sessions calls in a hook's command.
+	Identify func(command string) []string
+	// ContextCommand is the hook command that prints the rules in missing.
+	ContextCommand func(missing map[string]string) string
+}
+
+// Requirement holds an agent's version command, the oldest version that
+// bot-sessions works with, and how to install and update the agent.
+type Requirement struct {
+	// VersionArgs are the arguments of the version command, as messages
+	// show them.
+	VersionArgs []string
+	MinVersion  string
+	// Install and Update map an operating system to the command that
+	// installs or updates the agent. A URL is a page to read instead.
+	// Other systems use the linux entry.
+	Install, Update map[string]string
+}

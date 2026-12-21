@@ -7,11 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -25,13 +25,13 @@ func newApprovalCmd(e *env) *cobra.Command {
 		Long:   "show a bot-sessions command in the permission prompt\n\nClaude Code runs this command as a PreToolUse hook. It reads the hook's JSON from standard input.",
 		Hidden: true,
 		RunE: runE(func(_ []string, stdout, stderr io.Writer) int {
-			return approval.Run(e.stdin, stdout, stderr, e.approvalTargets)
+			return approval.Run(e.hookAgent(false), e.stdin, stdout, stderr, e.approvalTargets)
 		}),
 	}
 	cmd.AddCommand(&cobra.Command{Use: "serve WRAPPER", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return codex.Helper(cmd.Context(), args[0], e.approvalTargets)
+		return codex.Helper(cmd.Context(), agentList(e.claude), args[0], e.approvalTargets)
 	}}, &cobra.Command{Use: "run REFERENCE", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		code, err := codex.Run(args[0], e.dir)
+		code, err := broker.Run(agentList(e.claude), args[0], e.dir)
 		if err == nil && code != 0 {
 			return exitCodeError{code}
 		}
@@ -64,15 +64,8 @@ func ruleContext(rules map[string]string, slots string) string {
 	return strings.Join(parts, "\n")
 }
 
-func codexProgram(self string) string {
-	if runtime.GOOS == "windows" {
-		return `"` + self + `"`
-	}
-	return posixQuote(self)
-}
-
 func contextCommand(self string, rules map[string]string) string {
-	program := codexProgram(self)
+	program := codex.HookProgram(self)
 	var slots strings.Builder
 	for _, call := range rulesCalls() {
 		if rules[call] != "" {
@@ -275,9 +268,9 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		if e.samePath(e.approved.Dir, e.dir) && slices.Equal(e.approved.Args, e.runArgs) {
 			return nil
 		}
-		return codex.ErrApproval
+		return broker.ErrApproval
 	}
-	a, mode, live, err := codex.Invoke(e.dir, e.runArgs, skip)
+	a, mode, live, err := broker.Invoke(agentList(e.claude), e.dir, e.runArgs, skip)
 	if err != nil {
 		return err
 	}
@@ -286,7 +279,7 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		return nil
 	}
 	if !approval.Matches(*a, e.dir, e.runArgs, mode, e.approvalTargets) {
-		return codex.ErrApproval
+		return broker.ErrApproval
 	}
 	return nil
 }
@@ -299,7 +292,7 @@ func (e *env) checkedFile(path string) ([]byte, error) {
 			return nil, err
 		}
 		if !found || err != nil || string(b) != want {
-			return nil, codex.ErrApproval
+			return nil, broker.ErrApproval
 		}
 	}
 	return b, err

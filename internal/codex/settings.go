@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 )
 
 type hook struct {
@@ -304,7 +306,9 @@ func configure(dir string, flags, state []string, required []RequiredHook, read 
 	return flags, verify(final)
 }
 
-func ValidateArgs(args []string) error {
+// ValidateArgs refuses the flags that conflict with the session's hooks and
+// approval.
+func (Codex) ValidateArgs(args []string) error {
 	_, err := configFlags(args)
 	return err
 }
@@ -360,7 +364,20 @@ func commandHook(event, matcher, command string) RequiredHook {
 	return RequiredHook{Event: event, Matcher: matcher, Command: command, ContextLimit: limit, Definition: `{type="command",command=` + quote(command) + extra + "}"}
 }
 
-func Settings(dir, self, endpoint, turn string, argv []string, rules map[string]string, identify func(string) []string, contextCommand func(map[string]string) string) ([]string, error) {
+// Settings adds the session's hooks, rules and approval server to l.Argv.
+func (Codex) Settings(l agent.Launch) ([]string, error) {
+	turn := ""
+	if l.Step != nil && !l.InPlace {
+		turn = HookProgram(l.Self) + " session-hook --codex"
+	}
+	argv, err := sessionFlags(l.Worktree, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.Identify, l.ContextCommand)
+	if err != nil {
+		return nil, fmt.Errorf("loading Codex session hooks: %w", err)
+	}
+	return argv, nil
+}
+
+func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[string]string, identify func(string) []string, contextCommand func(map[string]string) string) ([]string, error) {
 	flags, err := configFlags(argv[1:])
 	if err != nil {
 		return nil, err

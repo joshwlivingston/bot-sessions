@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -421,6 +421,16 @@ func (e *env) dropRecord(worktree string) error {
 	})
 }
 
+// endAgent ends rec's agent and the processes it started, and leaves the
+// wrapper running.
+func (e *env) endAgent(rec session.Session) error {
+	p := agent.Process{PID: rec.AgentPID, Started: rec.Started, KillWait: e.killWait, End: e.newRunner(e).End}
+	if e.interrupt != nil {
+		p.Interrupt = func(pid int) error { return e.interrupt(e, pid) }
+	}
+	return agentOrDefault(agentList(e.claude), recordedAgent(rec.Provider)).End(p)
+}
+
 // endSession ends a session's agent and its wrapper, which closes the
 // tab. Windows Terminal keeps a tab open when its program fails, so on
 // Windows only the agent's tree is ended: the wrapper then sees the claim
@@ -428,11 +438,12 @@ func (e *env) dropRecord(worktree string) error {
 // elsewhere the wrapper's process group is ended.
 func (e *env) endSession(rec session.Session) error {
 	r := e.newRunner(e)
-	// Ctrl+C would reach every process on the console.
-	if e.goos == "windows" && rec.Provider == codex.Program {
+	if e.goos == "windows" && !agentOrDefault(agentList(e.claude), recordedAgent(rec.Provider)).Interruptible() {
 		r = runner.Terminal{KillWait: e.killWait}
 	}
 	if e.goos == "windows" && rec.AgentPID > 0 {
+		// The runner skips Ctrl+C when the agent shares this process's
+		// console, as it does when a session ends itself.
 		if err := r.End(rec.AgentPID, rec.Started); err != nil {
 			return err
 		}
