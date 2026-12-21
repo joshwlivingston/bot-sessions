@@ -202,10 +202,12 @@ func (b *Broker) register(g Grant) Response {
 			delete(b.tickets, ref)
 		}
 	}
-	if c.Event != "PreToolUse" {
+	// A grant without actions ends its call, such as after the command ran
+	// or the turn stopped, and only drops the call's tickets.
+	if len(g.Actions) == 0 {
 		return Response{OK: true}
 	}
-	if len(g.Actions) == 0 || c.Shell != b.shell {
+	if c.Shell != b.shell {
 		return Response{}
 	}
 	ref := rand.Text()

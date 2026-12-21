@@ -196,8 +196,7 @@ func TestClaudeFormats(t *testing.T) {
 		}
 		slash := filepath.ToSlash(path)
 		if d.IsDir() {
-			// The broker reads the hook calls of Codex sessions.
-			if slash == "internal/claude" || slash == "internal/codex" || slash == "internal/broker" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
+			if slash == "internal/claude" || slash == "internal/codex" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
 				return filepath.SkipDir
 			}
 			return nil
