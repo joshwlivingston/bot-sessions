@@ -169,3 +169,32 @@ func TestMatchersAvoidCaret(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingHookNamesField(t *testing.T) {
+	t.Parallel()
+	zero := 0
+	required := commandHook("SessionStart", startupMatcher, "load")
+	listed := hook{EventName: "sessionStart", Key: "flags:0", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "hash", Enabled: true, TrustStatus: "trusted", HandlerType: "command", Command: "load", Matcher: startupMatcher, AdditionalContextLimit: &zero}
+	for _, c := range []struct {
+		name   string
+		change func(*hook)
+		want   string
+	}{
+		{"match", func(*hook) {}, ""},
+		{"matcher", func(h *hook) { h.Matcher = "startup$" }, `couldn't enable the required Codex SessionStart hook: matcher is "startup$" instead of "\\Astartup\\z"`},
+		{"limit", func(h *hook) { h.AdditionalContextLimit = nil }, "couldn't enable the required Codex SessionStart hook: additionalContextLimit is null instead of 0"},
+		{"missing", func(h *hook) { h.EventName = "stop" }, "couldn't enable the required Codex SessionStart hook: Codex lists no SessionStart command hook from the session flags"},
+	} {
+		h := listed
+		c.change(&h)
+		read := func(string, []string) (settings, error) { return settings{Hooks: []hook{h}}, nil }
+		_, err := configure("", nil, nil, []RequiredHook{required}, read, func(settings) error { return nil })
+		got := ""
+		if err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
