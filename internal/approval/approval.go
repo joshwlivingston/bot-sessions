@@ -173,8 +173,7 @@ type Action struct {
 	Args []string
 	// Program is the full path of the bot-sessions program that the command
 	// names, or "" when it names bot-sessions bare, which the shell finds on
-	// PATH. Once the line may change PATH, Program is the bare word, which
-	// counts as another program.
+	// PATH.
 	Program string
 	Prompt  string
 	Targets Targets
@@ -186,9 +185,9 @@ type Decision struct {
 	Actions         []Action
 	drafts          []chatcheck.Draft
 	creates         bool
-	// pathSet is set once a command, in the line or a script it runs, may
-	// change PATH.
-	pathSet bool
+	// lookupChanged is set once a command, in the line or a script it runs,
+	// may change which file a bare bot-sessions runs.
+	lookupChanged bool
 }
 
 // Evaluate decides whether command needs the maintainer's approval. self is
@@ -233,17 +232,12 @@ func (d *Decision) walkLine(command, psExe, cwd, mode, self string, resolve Reso
 			continue
 		}
 		dir := g.dir(g.scopeOf(c))
-		if changesPath(c.words) {
-			d.pathSet = true
+		if changesLookup(c.words) {
+			d.lookupChanged = true
 		}
 		// program is the path of the bot-sessions word before at's -C pairs.
 		program := func(at botSessionsDir) string {
-			word := c.words[at.start-1]
-			if p := programPath(word, dir, !powershell); p != "" || !d.pathSet {
-				return p
-			}
-			// A changed PATH may find a branch build under the bare name.
-			return word
+			return programPath(c.words[at.start-1], dir, !powershell)
 		}
 		add := func(at botSessionsDir, first int, prompt string, targets Targets, drafts ...chatcheck.Draft) {
 			if prompt == "" {
@@ -253,6 +247,10 @@ func (d *Decision) walkLine(command, psExe, cwd, mode, self string, resolve Reso
 				prompt += "\n" + targets.Details
 			}
 			p := program(at)
+			if p == "" && d.lookupChanged {
+				d.Denial = denyChangedLookup
+				return
+			}
 			prompt = withProgram(prompt, p, self)
 			d.Actions = append(d.Actions, Action{Dir: at.dir, Args: c.words[first-1:], Program: p, Prompt: prompt, Targets: targets, Drafts: drafts})
 			d.drafts = append(d.drafts, drafts...)
@@ -295,7 +293,7 @@ func (d *Decision) walkLine(command, psExe, cwd, mode, self string, resolve Reso
 			}
 			add(call.botSessionsDir, call.first, text, targets, drafts...)
 		}
-		if call, ok := draftCall(c, dir, !powershell); ok && (mode == session.SetupMode || isOther(program(call.botSessionsDir), self)) {
+		if call, ok := draftCall(c, dir, !powershell); ok && (mode == session.SetupMode || isOther(program(call.botSessionsDir), self) || program(call.botSessionsDir) == "" && d.lookupChanged) {
 			var targets Targets
 			text := g.draftPrompt(c, call, &targets)
 			add(call.botSessionsDir, call.first, text, targets)
@@ -337,11 +335,25 @@ func runsGh(words []string) bool {
 // $PATH or $env:Path, and skips a file path such as docs/path.md.
 var pathWord = regexp.MustCompile(`(?i)(^|[^\w/.\\-])PATH([^\w/.\\-]|$)`)
 
-// changesPath reports whether words may change PATH for the line's later
-// commands. Any mention counts, because a shell has many ways to set it.
-func changesPath(words []string) bool {
-	return slices.ContainsFunc(words, pathWord.MatchString)
+// lookupCommands may make a bare name run another file: an alias, a hash
+// entry, a function, or a script that the shell sources.
+var lookupCommands = []string{"alias", "hash", "set-alias", "new-alias", "sal", "nal", "source", ".", "function"}
+
+// changesLookup reports whether words may change which file a bare
+// bot-sessions runs in the line's later commands. Any mention of PATH
+// counts, because a shell has many ways to set it.
+func changesLookup(words []string) bool {
+	if len(words) > 0 && slices.Contains(lookupCommands, strings.ToLower(words[0])) {
+		return true
+	}
+	return slices.ContainsFunc(words, func(w string) bool {
+		return pathWord.MatchString(w) || strings.HasPrefix(strings.ToLower(w), "bot-sessions(")
+	})
 }
+
+// denyChangedLookup is the denial for a bare bot-sessions that runs after
+// the line may change which file the name runs.
+const denyChangedLookup = "bot-sessions approval can't tell which bot-sessions file this command runs, because an earlier command in the line may change PATH, an alias or a function. Run bot-sessions by its full path, or in a command line without that change."
 
 // setsGhRepo reports whether words may set GH_REPO for the line's later
 // commands. Any mention counts, because a shell has many ways to set it.
