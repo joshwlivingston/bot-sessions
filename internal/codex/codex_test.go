@@ -86,7 +86,7 @@ func TestHookProgramRunsInHookShell(t *testing.T) {
 	if err := os.WriteFile(self, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	command := HookProgram(self) + " -test.run=TestHookHelper session-hook --codex"
+	command := HookProgram(self) + " '-test.run=TestHookHelper' session-hook --codex"
 	shells := map[string][]string{"sh": {"-lc", command}}
 	if runtime.GOOS == "windows" {
 		// Codex appends these lines to a hook's command on Windows.
