@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -89,6 +90,13 @@ func TestMain(m *testing.M) {
 				fmt.Fprintln(os.Stderr, "bot-sessions review: the terminal refused the tab")
 				os.Exit(1)
 			}
+			os.Exit(runMain())
+		}
+		os.Exit(fakeHandOff())
+	case "codex-handoff":
+		// The wrapper runs the stand-in named codex. Any other call runs
+		// bot-sessions, such as the next command.
+		if !strings.HasPrefix(filepath.Base(os.Args[0]), "codex") {
 			os.Exit(runMain())
 		}
 		os.Exit(fakeHandOff())
