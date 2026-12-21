@@ -139,7 +139,8 @@ func approvalHooks(name string) []RequiredHook {
 		input := `session="${session_id}",turn="${turn_id}",event=` + quote(event)
 		matcher := ""
 		if event == "PreToolUse" || event == "PostToolUse" {
-			matcher = "^Bash$"
+			// The npm shim passes arguments through cmd.exe, which drops ^.
+			matcher = `\ABash\z`
 			input += `,id="${tool_use_id}"`
 		}
 		failure := ""

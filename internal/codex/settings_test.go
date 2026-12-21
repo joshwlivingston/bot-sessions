@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -72,7 +73,7 @@ func TestTrustOnlyGeneratedHook(t *testing.T) {
 	t.Parallel()
 	zero := 0
 	h := hook{HandlerType: "command", EventName: "sessionStart", Key: "flags:session:0", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "hash", Command: "load", AdditionalContextLimit: &zero, Enabled: true}
-	required := []RequiredHook{{Event: "SessionStart", Command: "load"}}
+	required := []RequiredHook{{Event: "SessionStart", Command: "load", ContextLimit: true}}
 	for _, change := range []string{"", "hash", "source", "disabled"} {
 		read := func(_ string, args []string) (settings, error) {
 			current := h
@@ -101,14 +102,13 @@ func TestStopHooksRequireBothHandlers(t *testing.T) {
 	cleanup := approvalHooks("server")
 	required := []RequiredHook{cleanup[len(cleanup)-1], commandHook("Stop", "", "turn")}
 	trust := false
-	zero := 0
 	read := func(_ string, args []string) (settings, error) {
 		flags := strings.Join(args, " ")
 		if strings.Count(flags, "hooks.Stop=") != 1 || strings.Count(flags, "mcp_tool") != 1 || !strings.Contains(flags, "turn") {
 			t.Fatalf("flags %s", flags)
 		}
 		h := hook{EventName: "stop", Key: "flags:0", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "cleanup", Enabled: true, TrustStatus: "trusted", HandlerType: "mcpTool", Server: "server", Tool: "check"}
-		cmd := hook{EventName: "stop", Key: "flags:1", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "turn", Enabled: true, HandlerType: "command", Command: "turn", AdditionalContextLimit: &zero}
+		cmd := hook{EventName: "stop", Key: "flags:1", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "turn", Enabled: true, HandlerType: "command", Command: "turn"}
 		if trust && strings.Contains(flags, "trusted_hash") {
 			cmd.TrustStatus = "trusted"
 		}
@@ -120,5 +120,82 @@ func TestStopHooksRequireBothHandlers(t *testing.T) {
 	trust = true
 	if _, err := configure("", nil, nil, required, read, func(settings) error { return nil }); err != nil {
 		t.Fatalf("trusted Stop: %v", err)
+	}
+}
+
+func TestContextLimitOnlyForEventsThatEmitContext(t *testing.T) {
+	t.Parallel()
+	zero := 0
+	for _, c := range []struct {
+		event string
+		limit *int
+		ok    bool
+	}{
+		{"Stop", nil, true},
+		{"Stop", &zero, false},
+		{"SessionStart", &zero, true},
+		{"SessionStart", nil, false},
+	} {
+		required := commandHook(c.event, "", "run")
+		if strings.Contains(required.Definition, "additionalContextLimit") != (c.event != "Stop") {
+			t.Errorf("%s definition %s", c.event, required.Definition)
+		}
+		h := hook{EventName: strings.ToLower(c.event[:1]) + c.event[1:], Key: "flags:0", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "hash", Enabled: true, TrustStatus: "trusted", HandlerType: "command", Command: "run", AdditionalContextLimit: c.limit}
+		read := func(string, []string) (settings, error) { return settings{Hooks: []hook{h}}, nil }
+		_, err := configure("", nil, nil, []RequiredHook{required}, read, func(settings) error { return nil })
+		if c.ok && err != nil || !c.ok && (err == nil || !strings.Contains(err.Error(), c.event)) {
+			t.Errorf("%s with limit %v: %v", c.event, c.limit, err)
+		}
+	}
+}
+
+func TestMatchersAvoidCaret(t *testing.T) {
+	t.Parallel()
+	required := append(approvalHooks("server"), commandHook("SessionStart", startupMatcher, "load"))
+	for _, r := range required {
+		if strings.Contains(r.Definition+r.Matcher, "^") {
+			t.Errorf("%s hook has a caret: %s %s", r.Event, r.Matcher, r.Definition)
+		}
+		if r.Matcher == "" {
+			continue
+		}
+		want, other := "Bash", "mcp__x__Bash"
+		if r.Event == "SessionStart" {
+			want, other = "startup", "resume"
+		}
+		re := regexp.MustCompile(r.Matcher)
+		if !re.MatchString(want) || re.MatchString(other) || re.MatchString(want+"x") {
+			t.Errorf("%s matcher %s", r.Event, r.Matcher)
+		}
+	}
+}
+
+func TestMissingHookNamesField(t *testing.T) {
+	t.Parallel()
+	zero := 0
+	required := commandHook("SessionStart", startupMatcher, "load")
+	listed := hook{EventName: "sessionStart", Key: "flags:0", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "hash", Enabled: true, TrustStatus: "trusted", HandlerType: "command", Command: "load", Matcher: startupMatcher, AdditionalContextLimit: &zero}
+	for _, c := range []struct {
+		name   string
+		change func(*hook)
+		want   string
+	}{
+		{"match", func(*hook) {}, ""},
+		{"matcher", func(h *hook) { h.Matcher = "startup$" }, `couldn't enable the required Codex SessionStart hook: matcher is "startup$" instead of "\\Astartup\\z"`},
+		{"key", func(h *hook) { h.Key = "other:0" }, `couldn't enable the required Codex SessionStart hook: key "other:0" lacks the source path "flags"`},
+		{"limit", func(h *hook) { h.AdditionalContextLimit = nil }, "couldn't enable the required Codex SessionStart hook: additionalContextLimit is null instead of 0"},
+		{"missing", func(h *hook) { h.EventName = "stop" }, "couldn't enable the required Codex SessionStart hook: Codex lists no SessionStart command hook from the session flags"},
+	} {
+		h := listed
+		c.change(&h)
+		read := func(string, []string) (settings, error) { return settings{Hooks: []hook{h}}, nil }
+		_, err := configure("", nil, nil, []RequiredHook{required}, read, func(settings) error { return nil })
+		got := ""
+		if err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
 	}
 }

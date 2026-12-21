@@ -195,12 +195,68 @@ func missingRules(hooks []hook, rules map[string]string, identify func(string) [
 type RequiredHook struct {
 	Event, Definition              string
 	Command, Server, Tool, Matcher string
+	// Codex drops the limit for events that can't emit additional context.
+	ContextLimit bool
 }
 
-func (r RequiredHook) match(h hook) bool {
-	return h.Source == "sessionFlags" && h.SourcePath != "" && strings.HasPrefix(h.Key, h.SourcePath+":") && h.CurrentHash != "" &&
-		strings.EqualFold(h.EventName, r.Event) && h.Command == r.Command && h.Server == r.Server && h.Tool == r.Tool && h.Matcher == r.Matcher && h.Enabled && !h.Async &&
-		(r.Command == "" && h.HandlerType == "mcpTool" || r.Command != "" && h.HandlerType == "command" && h.AdditionalContextLimit != nil && *h.AdditionalContextLimit == 0)
+func (r RequiredHook) handlerType() string {
+	if r.Command == "" {
+		return "mcpTool"
+	}
+	return "command"
+}
+
+func limitText(limit *int) string {
+	if limit == nil {
+		return "null"
+	}
+	return fmt.Sprint(*limit)
+}
+
+// diff names the first field that differs, or returns "" when h matches.
+func (r RequiredHook) diff(h hook) string {
+	wantLimit := "null"
+	if r.ContextLimit {
+		wantLimit = "0"
+	}
+	switch {
+	case h.Source != "sessionFlags":
+		return fmt.Sprintf("source is %q instead of \"sessionFlags\"", h.Source)
+	case h.SourcePath == "" || !strings.HasPrefix(h.Key, h.SourcePath+":"):
+		return fmt.Sprintf("key %q lacks the source path %q", h.Key, h.SourcePath)
+	case !strings.EqualFold(h.EventName, r.Event):
+		return fmt.Sprintf("event is %q instead of %q", h.EventName, r.Event)
+	case h.CurrentHash == "":
+		return "hash is empty"
+	case h.HandlerType != r.handlerType():
+		return fmt.Sprintf("handler type is %q instead of %q", h.HandlerType, r.handlerType())
+	case h.Command != r.Command:
+		return fmt.Sprintf("command is %q instead of %q", h.Command, r.Command)
+	case h.Server != r.Server:
+		return fmt.Sprintf("server is %q instead of %q", h.Server, r.Server)
+	case h.Tool != r.Tool:
+		return fmt.Sprintf("tool is %q instead of %q", h.Tool, r.Tool)
+	case h.Matcher != r.Matcher:
+		return fmt.Sprintf("matcher is %q instead of %q", h.Matcher, r.Matcher)
+	case !h.Enabled:
+		return "enabled is false instead of true"
+	case h.Async:
+		return "async is true instead of false"
+	case r.Command != "" && limitText(h.AdditionalContextLimit) != wantLimit:
+		return fmt.Sprintf("additionalContextLimit is %s instead of %s", limitText(h.AdditionalContextLimit), wantLimit)
+	}
+	return ""
+}
+
+// missing explains why no hook in hooks matches r, from the first hook
+// that the session flags added for the same event and handler type.
+func (r RequiredHook) missing(hooks []hook) error {
+	for _, h := range hooks {
+		if h.Source == "sessionFlags" && strings.EqualFold(h.EventName, r.Event) && h.HandlerType == r.handlerType() {
+			return fmt.Errorf("couldn't enable the required Codex %s hook: %s", r.Event, r.diff(h))
+		}
+	}
+	return fmt.Errorf("couldn't enable the required Codex %s hook: Codex lists no %s %s hook from the session flags", r.Event, r.Event, r.handlerType())
 }
 
 // Only trust definitions introduced by this launch. In particular a
@@ -225,9 +281,9 @@ func configure(dir string, flags, state []string, required []RequiredHook, read 
 	type identity struct{ key, hash string }
 	var ids []identity
 	for _, r := range required {
-		i := slices.IndexFunc(merged.Hooks, r.match)
+		i := slices.IndexFunc(merged.Hooks, func(h hook) bool { return r.diff(h) == "" })
 		if i < 0 {
-			return nil, fmt.Errorf("couldn't enable the required %s hook, check the Codex version and managed settings", r.Event)
+			return nil, r.missing(merged.Hooks)
 		}
 		h := merged.Hooks[i]
 		ids = append(ids, identity{h.Key, h.CurrentHash})
@@ -241,7 +297,7 @@ func configure(dir string, flags, state []string, required []RequiredHook, read 
 		return nil, err
 	}
 	for i, r := range required {
-		if !slices.ContainsFunc(final.Hooks, func(h hook) bool { return r.match(h) && h.active() && ids[i] == (identity{h.Key, h.CurrentHash}) }) {
+		if !slices.ContainsFunc(final.Hooks, func(h hook) bool { return r.diff(h) == "" && h.active() && ids[i] == (identity{h.Key, h.CurrentHash}) }) {
 			return nil, fmt.Errorf("the required Codex %s hook lacks trust, check /hooks and managed settings", r.Event)
 		}
 	}
@@ -290,12 +346,18 @@ func configFlags(args []string) ([]string, error) {
 	return flags, nil
 }
 
+const startupMatcher = `\Astartup\z`
+
 func commandHook(event, matcher, command string) RequiredHook {
-	failure := ""
-	if event == "SessionStart" {
-		failure = `,onFailure="block"`
+	extra := ""
+	limit := event != "Stop"
+	if limit {
+		extra = `,additionalContextLimit=0`
 	}
-	return RequiredHook{Event: event, Matcher: matcher, Command: command, Definition: `{type="command",command=` + quote(command) + `,additionalContextLimit=0` + failure + "}"}
+	if event == "SessionStart" {
+		extra += `,onFailure="block"`
+	}
+	return RequiredHook{Event: event, Matcher: matcher, Command: command, ContextLimit: limit, Definition: `{type="command",command=` + quote(command) + extra + "}"}
 }
 
 func Settings(dir, self, endpoint, turn string, argv []string, rules map[string]string, identify func(string) []string, contextCommand func(map[string]string) string) ([]string, error) {
@@ -319,7 +381,8 @@ func Settings(dir, self, endpoint, turn string, argv []string, rules map[string]
 		required = append(required, commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
 	}
 	if len(missing) > 0 {
-		required = append(required, commandHook("SessionStart", "^startup$", contextCommand(missing)))
+		// The npm shim passes arguments through cmd.exe, which drops ^.
+		required = append(required, commandHook("SessionStart", startupMatcher, contextCommand(missing)))
 	}
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
 		if final.Config.Reviewer != "user" {
