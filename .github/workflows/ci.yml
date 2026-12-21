@@ -98,6 +98,7 @@ jobs:
           test -n "$version"
           archive="git-$version.tar.gz"
           curl -fsSL --retry 3 "$source/$archive" -o "$archive"
+          # Catch download corruption before building Git.
           printf '%s\n' "$checksums" | awk -v archive="$archive" '$2 == archive' | shasum -a 256 -c -
           tar -xzf "$archive"
           prefix="$RUNNER_TEMP/latest-git"
@@ -140,9 +141,12 @@ jobs:
             throw "Expected GitHub CLI $env:LATEST_GH_VERSION on PATH."
           }
       - run: go test ./...
+      # The fixtures require an initial commit and squash merges in a dedicated
+      # repository. The token needs write access to its contents, issues,
+      # pull requests, and workflows.
       - name: Check GitHub CLI against a dedicated test repository
         env:
           LATEST_TOOLS_INTEGRATION: '1'
           LATEST_TOOLS_TEST_REPO: ${{ vars.LATEST_TOOLS_TEST_REPO }}
           LATEST_TOOLS_TEST_TOKEN: ${{ secrets.LATEST_TOOLS_TEST_TOKEN }}
-        run: go test -count=1 -run '^TestLatestTools' ./...
+        run: go test -count=1 -run '^TestLatestTools' . ./internal/gh

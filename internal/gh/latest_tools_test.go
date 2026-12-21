@@ -1,7 +1,6 @@
 package gh
 
 import (
-	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -18,27 +17,17 @@ func TestLatestToolsGraphQL(t *testing.T) {
 	t.Setenv(TokenEnv, token)
 	g := GH{}
 	info, err := g.Version()
-	if want := os.Getenv("LATEST_GH_VERSION"); err != nil || info.Number == "" || (want != "" && info.Number != want) {
+	if err != nil {
+		t.Fatalf("gh --version: %s", strings.ReplaceAll(err.Error(), token, "[redacted]"))
+	}
+	if want := os.Getenv("LATEST_GH_VERSION"); info.Number == "" || (want != "" && info.Number != want) {
 		t.Fatalf("gh --version parsed version %q, want %q when set", info.Number, want)
 	}
-	out, err := g.Query(t.Context(), "github.com", "github.com/"+repo,
-		`query($owner:String!, $name:String!) {
-			repository(owner:$owner, name:$name) { nameWithOwner }
-		}`, nil)
-	var result struct {
-		Data struct {
-			Repository struct {
-				Name string `json:"nameWithOwner"`
-			}
-		}
-	}
+	work, err := g.OpenWork(t.Context(), "github.com", "github.com/"+repo)
 	if err != nil {
-		t.Fatal("gh api graphql failed for LATEST_TOOLS_TEST_REPO.")
+		t.Fatalf("gh api graphql: %s", strings.ReplaceAll(err.Error(), token, "[redacted]"))
 	}
-	if err := json.Unmarshal(out, &result); err != nil {
-		t.Fatal("gh api graphql returned invalid JSON.")
-	}
-	if !strings.EqualFold(result.Data.Repository.Name, repo) {
-		t.Errorf("gh api graphql returned repository %q, want %q", result.Data.Repository.Name, repo)
+	if !strings.EqualFold(work.Name, repo) {
+		t.Errorf("gh api graphql returned repository %q, want %q", work.Name, repo)
 	}
 }
