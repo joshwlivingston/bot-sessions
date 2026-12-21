@@ -181,7 +181,11 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		}
 	}()
 	if argv[0] == codex.Program {
-		argv, err = codex.Settings(worktree, self, broker.Endpoint(), argv, rules, managedCalls, func(missing map[string]string) string { return contextCommand(self, missing) })
+		turn := ""
+		if opts.Step() != nil && !opts.InPlace() {
+			turn = codexProgram(self) + " session-hook --codex"
+		}
+		argv, err = codex.Settings(worktree, self, broker.Endpoint(), turn, argv, rules, managedCalls, func(missing map[string]string) string { return contextCommand(self, missing) })
 		if err != nil {
 			return fmt.Errorf("loading Codex session hooks: %w", err)
 		}
@@ -237,6 +241,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	}
 	if next != nil {
 		if err := runNext(self, root, next); err != nil {
+			err = fmt.Errorf("%w\nretry with %s", err, quoteWords(append([]string{"bot-sessions", "-C", root}, next...)))
 			// Only this tab shows the error otherwise, and nobody may be
 			// at it. end opens no session, so its failure is no failed
 			// start.

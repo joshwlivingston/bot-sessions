@@ -9,34 +9,47 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
 func newSessionHookCmd(e *env) *cobra.Command {
-	return &cobra.Command{
+	var fromCodex bool
+	cmd := &cobra.Command{
 		Use:    "session-hook",
 		Short:  "record whether a session is ready for the next step",
-		Long:   "record whether a session is ready for the next step\n\nClaude Code runs this command as a Stop hook and as a UserPromptSubmit hook. It reads the hook's JSON from standard input, and bot-sessions wait reads what it records.",
 		Hidden: true,
 		Args:   cobra.NoArgs,
-		RunE: runE(func(_ []string, _, stderr io.Writer) int {
-			return e.runSessionHook(stderr)
+		RunE: runE(func(_ []string, stdout, stderr io.Writer) int {
+			return e.runSessionHook(fromCodex, stdout, stderr)
 		}),
 	}
+	cmd.Flags().BoolVar(&fromCodex, "codex", false, "read a Codex turn in the wrapper's worktree")
+	return cmd
 }
 
 // runSessionHook marks the session in the hook's folder ready when a turn
 // ends with the step's work done, and unready when the maintainer sends a
 // message. Any failure leaves the record as it is and exits 0, so a broken
 // hook never traps a session.
-func (e *env) runSessionHook(stderr io.Writer) int {
+func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
 		return 0
 	}
-	ev, err := claude.ReadTurnEvent(e.stdin)
+	var ev claude.TurnEvent
+	var err error
+	if fromCodex {
+		ev.Cwd = os.Getenv(worktreeEnv)
+		if ev.Cwd == "" {
+			return fail(fmt.Errorf("missing %s", worktreeEnv))
+		}
+		ev.Event, ev.LastMessage, err = codex.ReadTurnEvent(e.stdin)
+	} else {
+		ev, err = claude.ReadTurnEvent(e.stdin)
+	}
 	if err != nil {
 		return fail(fmt.Errorf("reading the hook input: %v", err))
 	}
@@ -54,7 +67,17 @@ func (e *env) runSessionHook(stderr io.Writer) int {
 		if i < 0 {
 			return 0
 		}
-		ready := turnEndsDone(ev.LastMessage) && e.stepDone(records[i], stderr)
+		rec := records[i]
+		checks := &stepChecks{e: e}
+		done := turnEndsDone(ev.LastMessage)
+		// A review question needs a maintainer reply before work can resume.
+		if fromCodex && (done || strings.TrimSpace(ev.LastMessage) == "") && (rec.Mode == "build" || rec.Mode == "review") {
+			if reason := checks.reviewReason(rec.Worktree, rec.Mode == "review", stderr); reason != "" {
+				codex.BlockStop(stdout, reason)
+				return 0
+			}
+		}
+		ready := done && checks.done(rec, stderr)
 		change = func(r *session.Session) { r.EndTurn(ready) }
 	default:
 		return fail(fmt.Errorf("hook event %q is neither Stop nor UserPromptSubmit", ev.Event))
@@ -83,11 +106,15 @@ func turnEndsDone(last string) bool {
 // stepDone reports whether rec's session finished its step's work. A
 // failure counts as unfinished, and so does a mode that no step has.
 func (e *env) stepDone(rec session.Session, stderr io.Writer) bool {
+	return (&stepChecks{e: e}).done(rec, stderr)
+}
+
+func (c *stepChecks) done(rec session.Session, stderr io.Writer) bool {
 	st := rec.Step()
 	if st == nil {
 		return false
 	}
-	done, err := st.Done(&stepChecks{e: e})
+	done, err := st.Done(c)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
 		return false

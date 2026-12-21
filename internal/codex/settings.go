@@ -206,12 +206,17 @@ func (r RequiredHook) match(h hook) bool {
 // Only trust definitions introduced by this launch. In particular a
 // repository hook with identical text has a different source and key.
 func configure(dir string, flags, state []string, required []RequiredHook, read func(string, []string) (settings, error), verify func(settings) error) ([]string, error) {
+	// A second override for Stop would replace approval cleanup.
+	groups := make(map[string][]string)
 	for _, r := range required {
 		matcher := ""
 		if r.Matcher != "" {
 			matcher = "matcher=" + quote(r.Matcher) + ","
 		}
-		flags = append(flags, "-c", "hooks."+r.Event+"=[{"+matcher+"hooks=["+r.Definition+"]}]")
+		groups[r.Event] = append(groups[r.Event], "{"+matcher+"hooks=["+r.Definition+"]}")
+	}
+	for _, event := range slices.Sorted(maps.Keys(groups)) {
+		flags = append(flags, "-c", "hooks."+event+"=["+strings.Join(groups[event], ",")+"]")
 	}
 	merged, err := read(dir, flags)
 	if err != nil {
@@ -285,7 +290,15 @@ func configFlags(args []string) ([]string, error) {
 	return flags, nil
 }
 
-func Settings(dir, self, endpoint string, argv []string, rules map[string]string, identify func(string) []string, contextCommand func(map[string]string) string) ([]string, error) {
+func commandHook(event, matcher, command string) RequiredHook {
+	failure := ""
+	if event == "SessionStart" {
+		failure = `,onFailure="block"`
+	}
+	return RequiredHook{Event: event, Matcher: matcher, Command: command, Definition: `{type="command",command=` + quote(command) + `,additionalContextLimit=0` + failure + "}"}
+}
+
+func Settings(dir, self, endpoint, turn string, argv []string, rules map[string]string, identify func(string) []string, contextCommand func(map[string]string) string) ([]string, error) {
 	flags, err := configFlags(argv[1:])
 	if err != nil {
 		return nil, err
@@ -302,9 +315,11 @@ func Settings(dir, self, endpoint string, argv []string, rules map[string]string
 	name := "bot_sessions_" + rand.Text()[:10]
 	flags = append(flags, "-c", `approvals_reviewer="user"`, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",omit_tools_from=["direct","deferred","code_mode"]}`)
 	required := approvalHooks(name)
+	if turn != "" {
+		required = append(required, commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
+	}
 	if len(missing) > 0 {
-		command := contextCommand(missing)
-		required = append(required, RequiredHook{Event: "SessionStart", Matcher: "^startup$", Command: command, Definition: `{type="command",command=` + quote(command) + `,additionalContextLimit=0,onFailure="block"}`})
+		required = append(required, commandHook("SessionStart", "^startup$", contextCommand(missing)))
 	}
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
 		if final.Config.Reviewer != "user" {

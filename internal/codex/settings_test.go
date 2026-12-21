@@ -95,3 +95,30 @@ func TestTrustOnlyGeneratedHook(t *testing.T) {
 		}
 	}
 }
+
+func TestStopHooksRequireBothHandlers(t *testing.T) {
+	t.Parallel()
+	cleanup := approvalHooks("server")
+	required := []RequiredHook{cleanup[len(cleanup)-1], commandHook("Stop", "", "turn")}
+	trust := false
+	zero := 0
+	read := func(_ string, args []string) (settings, error) {
+		flags := strings.Join(args, " ")
+		if strings.Count(flags, "hooks.Stop=") != 1 || strings.Count(flags, "mcp_tool") != 1 || !strings.Contains(flags, "turn") {
+			t.Fatalf("flags %s", flags)
+		}
+		h := hook{EventName: "stop", Key: "flags:0", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "cleanup", Enabled: true, TrustStatus: "trusted", HandlerType: "mcpTool", Server: "server", Tool: "check"}
+		cmd := hook{EventName: "stop", Key: "flags:1", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "turn", Enabled: true, HandlerType: "command", Command: "turn", AdditionalContextLimit: &zero}
+		if trust && strings.Contains(flags, "trusted_hash") {
+			cmd.TrustStatus = "trusted"
+		}
+		return settings{Hooks: []hook{h, cmd}}, nil
+	}
+	if _, err := configure("", nil, nil, required, read, func(settings) error { return nil }); err == nil || !strings.Contains(err.Error(), "Stop hook lacks trust") {
+		t.Fatalf("untrusted Stop: %v", err)
+	}
+	trust = true
+	if _, err := configure("", nil, nil, required, read, func(settings) error { return nil }); err != nil {
+		t.Fatalf("trusted Stop: %v", err)
+	}
+}

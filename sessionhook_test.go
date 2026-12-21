@@ -271,3 +271,109 @@ func TestSessionHookStopMarksHandOff(t *testing.T) {
 		})
 	}
 }
+
+func codexTurn(t *testing.T, e *env, input string) (session.Session, string) {
+	t.Helper()
+	e.stdin = strings.NewReader(input)
+	var out, diag bytes.Buffer
+	if code := e.run([]string{"session-hook", "--codex"}, &out, &diag); code != 0 || diag.Len() != 0 {
+		t.Fatalf("session-hook: %d, %s", code, diag.String())
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records %v: %v", records, err)
+	}
+	var result struct{ Decision, Reason string }
+	if out.Len() != 0 && (json.Unmarshal(out.Bytes(), &result) != nil || result.Decision != "block" || result.Reason == "") {
+		t.Fatalf("unexpected output %s", out.String())
+	}
+	return records[0], result.Reason
+}
+
+func TestCodexPlanTurns(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "main")
+	t.Setenv(worktreeEnv, dir)
+	waitRecords(t, e, session.Session{Provider: "codex", Issue: 14, Mode: "plan", Worktree: dir})
+	setIssueStates(t, e, map[int]string{14: "OPEN"})
+	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan")
+	done := turnInput("Stop", t.TempDir(), "Ready.")
+	check := func(input string, want bool) {
+		t.Helper()
+		if rec, reason := codexTurn(t, e, input); rec.Ready() != want || reason != "" {
+			t.Fatalf("%s: ready %v, reason %q", input, rec.Ready(), reason)
+		}
+	}
+	for _, input := range []string{turnInput("Stop", dir, "**Proceed?**"), `{"hook_event_name":"Stop"}`, `{"hook_event_name":"Stop","last_assistant_message":null}`} {
+		check(done, true)
+		check(input, false)
+	}
+	check(done, true)
+	checkWait(t, e, []string{"14", "--timeout", "1s"}, 0, "#14 plan session is ready\n", "")
+	e.now = func() time.Time { return time.Now().Add(time.Minute) }
+	check(turnInput("UserPromptSubmit", dir, ""), false)
+	check(done, false)
+}
+
+func TestCodexReviewStops(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "feat/x")
+	t.Setenv(worktreeEnv, dir)
+	waitRecords(t, e, session.Session{Provider: "codex", Issue: 14, Mode: "build", Worktree: dir})
+	setIssueStates(t, e, map[int]string{14: "OPEN"})
+	merged := false
+	e.mergedPR = func(*env, string, string) (bool, error) { return merged, nil }
+	var jobs []roborev.Job
+	e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return jobs, nil }
+	stop := func(want string, ready bool) {
+		t.Helper()
+		rec, reason := codexTurn(t, e, turnInput("Stop", dir, "Done."))
+		if rec.Ready() != ready || (want == "") != (reason == "") || !strings.Contains(reason, want) {
+			t.Fatalf("ready %v, reason %q, want %v, %q", rec.Ready(), reason, ready, want)
+		}
+	}
+	jobs = []roborev.Job{{ID: 1, Status: "running"}}
+	stop("Job 1 is running", false)
+	jobs[0].Status = "done"
+	stop("Job 1 is done and open", false)
+	if rec, reason := codexTurn(t, e, turnInput("Stop", dir, "**Accept the finding?**")); rec.Ready() || reason != "" {
+		t.Fatalf("question ready %v, blocked %q", rec.Ready(), reason)
+	}
+	stop("Job 1 is done and open", false)
+	jobs[0].Closed = true
+	stop("", true)
+	codexTurn(t, e, turnInput("UserPromptSubmit", dir, ""))
+	if _, err := e.updateRecord(dir, func(r *session.Session) { r.Mode = "review" }); err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	diff := roborev.Job{ID: 2, GitRef: branchReviewRef(head), Status: "done", Closed: true}
+	pr := roborev.Job{ID: 3, GitRef: prReviewRef(head), Status: "done", Closed: true}
+	jobs = []roborev.Job{diff}
+	stop("lacks a branch review", false)
+	jobs = []roborev.Job{pr}
+	stop("lacks a branch review", false)
+	jobs = []roborev.Job{diff, pr}
+	jobs[0].Status, jobs[1].Status = "failed", "failed"
+	jobs[0].Closed, jobs[1].Closed = false, false
+	writeFile(t, filepath.Join(dir, ".git", "bot-sessions-skipped-jobs"), "2\n")
+	stop("Job 3 failed", false)
+	jobs[1] = pr
+	stop("", false)
+	jobs[0] = diff
+	stop("", false)
+	merged = true
+	stop("", true)
+	checkWait(t, e, []string{"14", "--timeout", "1s"}, 0, "#14 review session is ready\n", "")
+	codexTurn(t, e, turnInput("UserPromptSubmit", dir, ""))
+	commitAll(t, dir, "fix")
+	stop("lacks a branch review", false)
+	if _, err := e.updateRecord(dir, func(r *session.Session) { r.SetRestarted(true) }); err != nil {
+		t.Fatal(err)
+	}
+	merged = false
+	stop("", false)
+}

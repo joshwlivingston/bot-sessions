@@ -605,3 +605,44 @@ func TestReviewInsideBuildSessionGoesLast(t *testing.T) {
 		})
 	}
 }
+
+func TestSwitchProviderForReview(t *testing.T) {
+	for _, to := range []string{"claude", "codex"} {
+		t.Run(to, func(t *testing.T) {
+			root := newStartRepo(t)
+			e := testEnv(t, root)
+			tabs := fakeReview(t, e, nil, map[int][]int{14: {27}}, map[int]string{27: "feat/x"})
+			wt := branchWorktree(t, e, root, 14, "feat/x")
+			from := "claude"
+			if to == "claude" {
+				from = "codex"
+			}
+			wrapper := startSleeper(t)
+			addRecord(t, e, session.Session{Provider: from, Issue: 14, Mode: "build", WrapperPID: wrapper.pid, Worktree: wt, Started: wrapper.started})
+			readyReviews(t, e, wt)
+			t.Setenv(worktreeEnv, wt)
+			if code, _, diag := runReviewCode(e, "14", "--provider", to); code != 0 {
+				t.Fatal(diag)
+			}
+			input := turnInput("Stop", wt, "Done.")
+			if from == "codex" {
+				codexTurn(t, e, input)
+			} else {
+				runSessionHookWith(t, e, input)
+			}
+			os.Unsetenv(worktreeEnv)
+			next, err := e.takeNext(wt)
+			if err != nil || len(next) == 0 {
+				t.Fatalf("handoff %v: %v", next, err)
+			}
+			var out, diag bytes.Buffer
+			if code := e.run(next, &out, &diag); code != 0 {
+				t.Fatal(diag.String())
+			}
+			assertReviewSession(t, e, *tabs, wt, 14)
+			if !slices.Contains((*tabs)[0], to) || strings.TrimSpace(mustGit(t, wt, "branch", "--show-current")) != "feat/x" {
+				t.Fatalf("review %q", *tabs)
+			}
+		})
+	}
+}

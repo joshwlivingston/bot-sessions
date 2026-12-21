@@ -774,3 +774,69 @@ func TestBuildValidatesProvidersBeforeApproval(t *testing.T) {
 		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
 	}
 }
+
+func TestCodexBuildHandOff(t *testing.T) {
+	for _, tc := range []struct{ from, to string }{{"codex", "codex"}, {"codex", "claude"}, {"claude", "codex"}} {
+		t.Run(tc.from+" to "+tc.to, func(t *testing.T) {
+			root := newStartRepo(t)
+			e := testEnv(t, root)
+			tabs := fakeStart(t, e, "windows")
+			if code, _, diag := runPlanCode(e, "14", "--provider", tc.from, "--provider-args", "--model old"); code != 0 {
+				t.Fatal(diag)
+			}
+			if len(*tabs) != 1 || !slices.Contains((*tabs)[0], "old") {
+				t.Fatalf("plan %q", *tabs)
+			}
+			*tabs = nil
+			setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+			wt := worktreeOf(t, e, 14)
+			wrapper := startSleeper(t)
+			setWrapper(t, e, wt, wrapper.pid, wrapper.started)
+			t.Setenv(worktreeEnv, wt)
+			writeFile(t, filepath.Join(root, "plans", "14.draft.md"), "# Approved")
+			stop := func() {
+				input := turnInput("Stop", wt, "Done.")
+				if tc.from == "codex" {
+					codexTurn(t, e, input)
+				} else {
+					runSessionHookWith(t, e, input)
+				}
+			}
+			// Denial leaves the draft and the session available for another prompt.
+			stop()
+			if next, err := e.takeNext(wt); err != nil || next != nil || !wrapper.running() {
+				t.Fatalf("premature handoff %v: %v", next, err)
+			}
+			args := []string{"14"}
+			if tc.to != tc.from {
+				args = append(args, "--provider", tc.to)
+			}
+			if code, _, diag := runBuildCode(e, args...); code != 0 {
+				t.Fatal(diag)
+			}
+			if next, err := e.takeNext(wt); err != nil || next != nil || len(*tabs) != 0 {
+				t.Fatalf("premature launch %v: %v", next, err)
+			}
+			stop()
+			stop()
+			os.Unsetenv(worktreeEnv)
+			next, err := e.takeNext(wt)
+			if err != nil || len(next) == 0 {
+				t.Fatalf("handoff %v: %v", next, err)
+			}
+			if again, err := e.takeNext(wt); err != nil || again != nil {
+				t.Fatalf("duplicate %v: %v", again, err)
+			}
+			var out, diag bytes.Buffer
+			if code := e.run(next, &out, &diag); code != 0 {
+				t.Fatal(diag.String())
+			}
+			if len(*tabs) != 1 || prompts(*tabs) != "build 14" || !slices.Contains((*tabs)[0], tc.to) || slices.Contains((*tabs)[0], "--model") {
+				t.Fatalf("tabs %q", *tabs)
+			}
+			if got := readFile(t, filepath.Join(root, "plans", "14.md")); got != "# Approved" {
+				t.Fatalf("plan %q", got)
+			}
+		})
+	}
+}
