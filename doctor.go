@@ -52,13 +52,8 @@ func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	for _, t := range tools {
-		if t.name == claude.Program {
-			if _, err := e.lookPath(claude.Program); err != nil {
-				if _, err := e.lookPath(codexTool.name); err == nil {
-					t = codexTool
-				}
-			}
-			report(e.toolCheck(t))
+		if t.name == defaultAgent {
+			report(e.toolCheck(e.doctorAgent()))
 		} else if t.onThisSystem(e) && toolUsed(t.name) {
 			report(e.toolCheck(t))
 		}
@@ -330,6 +325,20 @@ func joinList(items []string, conj string) string {
 // optInCheck warns when the repository's .claude/settings.json lacks the
 // current opt-in hooks. It reports false outside a Git repository, and
 // when git is missing, because the git line already names the fix.
+// doctorAgent is the agent tool that doctor checks: the default agent, or
+// the first other agent on PATH when the default agent is missing.
+func (e *env) doctorAgent() tool {
+	list := agentList(e.claude)
+	if _, err := e.lookPath(list[0].Name()); err != nil {
+		for _, a := range list[1:] {
+			if _, err := e.lookPath(a.Name()); err == nil {
+				return agentTool(a)
+			}
+		}
+	}
+	return agentTool(list[0])
+}
+
 func (e *env) optInCheck() (doctorCheck, bool) {
 	const name = "opt-in"
 	if _, err := e.lookPath("git"); err != nil {

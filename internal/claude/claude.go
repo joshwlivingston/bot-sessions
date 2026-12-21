@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
@@ -36,6 +37,23 @@ func (c Claude) Cmd(ctx context.Context, args ...string) *exec.Cmd {
 func (c Claude) Version() (version.Info, error) {
 	out, err := c.Cmd(context.Background(), "--version").Output()
 	return version.Parse(string(out)), err
+}
+
+const install = `curl -fsSL https://claude.ai/install.sh | bash`
+
+// Requirement is Claude Code's prerequisite check.
+func (Claude) Requirement() agent.Requirement {
+	return agent.Requirement{
+		VersionArgs: []string{"--version"},
+		// The PreSkillShellCommand hook event came in 2.1.332.
+		MinVersion: "2.1.332",
+		Install: map[string]string{
+			"windows": `powershell -ExecutionPolicy ByPass -c "irm https://claude.ai/install.ps1 | iex"`,
+			"darwin":  install,
+			"linux":   install,
+		},
+		Update: map[string]string{"linux": "claude update"},
+	}
 }
 
 // Name is Claude Code's --provider value and executable.

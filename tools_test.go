@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
+
 	// main.go's version variable holds the build's own version.
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -174,12 +176,30 @@ func TestToolVersionUsesAdapters(t *testing.T) {
 	}
 }
 
+func TestAgentRequirements(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.lookPath = missingTool("claude", "codex")
+	for _, a := range agentList(e.claude) {
+		err := e.requireProviders(a.Name())
+		fix := e.fixFor(a.Requirement().Install)
+		if err == nil || !strings.HasPrefix(err.Error(), a.Name()+" is not installed") || !strings.Contains(err.Error(), fix) {
+			t.Errorf("requireProviders(%s) = %v, want %s missing with fix %q", a.Name(), err, a.Name(), fix)
+		}
+	}
+	e.lookPath = missingTool()
+	e.toolVersion = fakeVersionOutput("codex", "codex-cli 0.173.0")
+	if err := e.requireProviders("codex"); err != nil {
+		t.Errorf("requireProviders(codex) with codex 0.173.0 = %v, want nil", err)
+	}
+}
+
 func TestProviderPrerequisites(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ provider, missing, version, want string }{
 		{"codex", "claude", "", ""},
 		{"claude", "codex", "", ""},
-		{"codex", "codex", "", codexInstall},
+		{"codex", "codex", "", codex.InstallPage},
 		{"codex", "claude", "codex-cli 0.172.0", "0.173.0"},
 	} {
 		e := testEnv(t, newStartRepo(t))

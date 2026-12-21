@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -46,7 +47,7 @@ func TestMixedProviderCheck(t *testing.T) {
 	e.lookPath = missingTool("claude", "codex")
 	records := []session.Session{{Mode: "build", Issue: 14, Provider: "codex"}}
 	err := e.resolveProviders(records, []int{12, 14})
-	if err == nil || !strings.Contains(err.Error(), "claude is not installed") || !strings.Contains(err.Error(), codexInstall) {
+	if err == nil || !strings.Contains(err.Error(), "claude is not installed") || !strings.Contains(err.Error(), codex.InstallPage) {
 		t.Fatalf("mixed selection: %v", err)
 	}
 	e.provider = "codex"

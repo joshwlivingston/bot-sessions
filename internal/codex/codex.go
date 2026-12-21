@@ -5,10 +5,12 @@ import (
 	"io"
 	"os/exec"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
-func Version() (version.Info, error) {
+// Version runs codex --version and reads its output.
+func (Codex) Version() (version.Info, error) {
 	out, err := exec.Command(Program, "--version").Output()
 	return version.Parse(string(out)), err
 }
@@ -26,6 +28,20 @@ func ReadTurnEvent(r io.Reader) (event, last string, err error) {
 
 func BlockStop(w io.Writer, reason string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": reason})
+}
+
+// InstallPage is the page that explains how to install and update Codex
+// CLI.
+const InstallPage = "https://developers.openai.com/codex/cli/"
+
+// Requirement is Codex CLI's prerequisite check.
+func (Codex) Requirement() agent.Requirement {
+	return agent.Requirement{
+		VersionArgs: []string{"--version"},
+		MinVersion:  "0.173.0",
+		Install:     map[string]string{"linux": InstallPage},
+		Update:      map[string]string{"linux": InstallPage},
+	}
 }
 
 // Codex runs Codex CLI.
