@@ -700,6 +700,7 @@ func TestSubmitPrompt(t *testing.T) {
 	writeFile(t, filepath.Join(repo, "plans", "3.pr.md"), "feat: add x\r\n\r\nAdds x.\r\n\r\nCloses #3.\r\n")
 	// Issue 5's draft outlived its worktree, so submit --all leaves it out.
 	writeFile(t, filepath.Join(repo, "plans", "5.pr.md"), "feat: add y\n\nCloses #5.\n")
+	writeFile(t, filepath.Join(repo, "plans", "6.pr.md"), "feat: add z\n\nCloses #6.\n")
 	shown := "Repository: o/r (from the origin remote)\nArguments: %s\nIssue: #3\nPush: feat/x to origin (o/r)\nTitle: feat: add x\nBody:\nAdds x.\n\nCloses #3."
 	for _, tc := range []struct{ name, command, want string }{
 		{"number", "bot-sessions submit 3", strings.Replace(shown, "%s", "#3", 1)},
@@ -711,13 +712,12 @@ func TestSubmitPrompt(t *testing.T) {
 			if !strings.Contains(reason, "Action: bot-sessions submit\n"+tc.want) {
 				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
 			}
-			if strings.Contains(reason, "#5") {
-				t.Errorf("reason = %q, want it to leave out #5", reason)
+			if strings.Contains(reason, "#5") || strings.Contains(reason, "#6") {
+				t.Errorf("reason = %q, want it to leave out #5 and #6", reason)
 			}
 		})
 	}
 	t.Run("worktree under .claude/worktrees", func(t *testing.T) {
-		writeFile(t, filepath.Join(repo, "plans", "6.pr.md"), "feat: add z\n\nCloses #6.\n")
 		_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions submit 6", repo))
 		if want := "Push: (git lists no worktree for #6, so submit stops for it) to origin"; !strings.Contains(askReason(t, stdout), want) {
 			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
