@@ -2,13 +2,16 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -166,7 +169,7 @@ func TestPermissionRequest(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	forms := 0
-	server := approvalServer("draft", "bash", "", nil, func(g broker.Grant) (string, error) {
+	server := approvalServer("build", "bash", "", nil, func(g broker.Grant) (string, error) {
 		t.Errorf("unexpected grant: %+v", g)
 		return "", nil
 	}, nil)
@@ -185,20 +188,35 @@ func TestPermissionRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = cs.Close() }()
-	const allow = `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`
-	for _, tt := range []struct{ command, cwd, want string }{
-		{"gh pr list", dir, allow},
-		{"bot-sessions approval run ref", dir, allow},
-		{"bot-sessions plan 4", dir, `{"hookSpecificOutput":{"decision":{"behavior":"deny","message":"This bot-sessions command needs the maintainer's approval in the bot-sessions approval form. Run it again to request approval."},"hookEventName":"PermissionRequest"}}`},
-		{"", dir, `{"hookSpecificOutput":{"decision":{"behavior":"deny","message":"Codex omitted the command or directory."},"hookEventName":"PermissionRequest"}}`},
-		{"gh pr list", "relative", `{"hookSpecificOutput":{"decision":{"behavior":"deny","message":"Codex omitted the command or directory."},"hookEventName":"PermissionRequest"}}`},
+	const omitted = "Codex omitted the command or directory."
+	for _, tt := range []struct{ command, cwd, behavior, message string }{
+		{"gh pr list", dir, "allow", ""},
+		{"bot-sessions approval run ref", dir, "allow", ""},
+		{"bot-sessions plan 4", dir, "deny", "This bot-sessions command needs the maintainer's approval in the bot-sessions approval form. Run it again to request approval."},
+		{"bot-sessions issue --title T --body-file b.md", dir, "deny", session.DenyIssueCreate("build")},
+		{"", dir, "deny", omitted},
+		{"gh pr list", "relative", "deny", omitted},
 	} {
 		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: "PermissionRequest", Session: "s", Turn: "t", Cwd: tt.cwd, Command: tt.command}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := res.Content[0].(*mcp.TextContent).Text; got != tt.want {
-			t.Errorf("%q in %q:\n%s\nwant\n%s", tt.command, tt.cwd, got, tt.want)
+		text := res.Content[0].(*mcp.TextContent).Text
+		var out struct {
+			HookSpecificOutput struct {
+				HookEventName string
+				Decision      map[string]string
+			}
+		}
+		if err := json.Unmarshal([]byte(text), &out); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{"behavior": tt.behavior}
+		if tt.message != "" {
+			want["message"] = tt.message
+		}
+		if out.HookSpecificOutput.HookEventName != "PermissionRequest" || !maps.Equal(out.HookSpecificOutput.Decision, want) {
+			t.Errorf("%q in %q: %s", tt.command, tt.cwd, text)
 		}
 	}
 	if forms != 0 {
