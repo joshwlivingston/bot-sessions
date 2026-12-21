@@ -50,7 +50,7 @@ func buildFixtures(dir string) error {
 	if err := buildOriginFixture(fixtures.pushed, nil); err != nil {
 		return err
 	}
-	ignore := map[string]string{".gitignore": "/plans/\n/.claude/worktrees/\n"}
+	ignore := map[string]string{".gitignore": "/plans/\n/.bot-sessions/worktrees/\n"}
 	if err := buildOriginFixture(fixtures.start, ignore); err != nil {
 		return err
 	}

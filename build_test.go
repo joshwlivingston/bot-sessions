@@ -736,7 +736,7 @@ func TestContinueSessionsFromWorktreeBuildsMainPlan(t *testing.T) {
 	*argvs = nil
 	// Sessions open in their own worktrees under the main worktree, wherever
 	// continue runs.
-	want := filepath.Join(mainWT, ".claude", "worktrees", "issue-12")
+	want := filepath.Join(mainWT, ".bot-sessions", "worktrees", "issue-12")
 	wrapper := startSleeper(t)
 	setWrapper(t, e, want, wrapper.pid, wrapper.started)
 	writeFile(t, filepath.Join(mainWT, "plans", "12.md"), "# Plan\n")

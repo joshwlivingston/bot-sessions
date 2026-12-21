@@ -165,9 +165,9 @@ func TestSteps(t *testing.T) {
 		t.Error("InPlace: want false for draft and plan")
 	}
 	for mode, want := range map[string]*Session{
-		"draft":  {Mode: "draft", Worktree: filepath.Join("/r", ".claude", "worktrees", "draft-3")},
-		"review": {Issue: 3, Mode: "review", Worktree: filepath.Join("/r", ".claude", "worktrees", "issue-3")},
-		"start":  {Issue: 3, Mode: "start", Worktree: filepath.Join("/r", ".claude", "worktrees", "issue-3")},
+		"draft":  {Mode: "draft", Worktree: filepath.Join("/r", ".bot-sessions", "worktrees", "draft-3")},
+		"review": {Issue: 3, Mode: "review", Worktree: filepath.Join("/r", ".bot-sessions", "worktrees", "issue-3")},
+		"start":  {Issue: 3, Mode: "start", Worktree: filepath.Join("/r", ".bot-sessions", "worktrees", "issue-3")},
 	} {
 		if got := New("/r", 3, mode); !reflect.DeepEqual(got, want) {
 			t.Errorf("New(%s) = %+v, want %+v", mode, got, want)

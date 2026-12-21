@@ -691,13 +691,16 @@ func TestSubmitPrompt(t *testing.T) {
 	}
 	repo = filepath.FromSlash(strings.TrimSpace(string(top)))
 	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
-	mustGit(t, repo, "worktree", "add", "-q", "-b", "feat/x", filepath.Join(repo, ".claude", "worktrees", "issue-3"))
+	mustGit(t, repo, "worktree", "add", "-q", "-b", "feat/x", session.IssueDir(repo, 3))
+	// The hook finds issue worktrees only under session.WorktreesFolder.
+	mustGit(t, repo, "worktree", "add", "-q", "-b", "feat/y", filepath.Join(repo, ".claude", "worktrees", "issue-6"))
 	if err := os.Mkdir(filepath.Join(repo, "plans"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(repo, "plans", "3.pr.md"), "feat: add x\r\n\r\nAdds x.\r\n\r\nCloses #3.\r\n")
 	// Issue 5's draft outlived its worktree, so submit --all leaves it out.
 	writeFile(t, filepath.Join(repo, "plans", "5.pr.md"), "feat: add y\n\nCloses #5.\n")
+	writeFile(t, filepath.Join(repo, "plans", "6.pr.md"), "feat: add z\n\nCloses #6.\n")
 	shown := "Repository: o/r (from the origin remote)\nArguments: %s\nIssue: #3\nPush: feat/x to origin (o/r)\nTitle: feat: add x\nBody:\nAdds x.\n\nCloses #3."
 	for _, tc := range []struct{ name, command, want string }{
 		{"number", "bot-sessions submit 3", strings.Replace(shown, "%s", "#3", 1)},
@@ -709,11 +712,17 @@ func TestSubmitPrompt(t *testing.T) {
 			if !strings.Contains(reason, "Action: bot-sessions submit\n"+tc.want) {
 				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
 			}
-			if strings.Contains(reason, "#5") {
-				t.Errorf("reason = %q, want it to leave out #5", reason)
+			if strings.Contains(reason, "#5") || strings.Contains(reason, "#6") {
+				t.Errorf("reason = %q, want it to leave out #5 and #6", reason)
 			}
 		})
 	}
+	t.Run("worktree under .claude/worktrees", func(t *testing.T) {
+		_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions submit 6", repo))
+		if want := "Push: (git lists no worktree for #6, so submit stops for it) to origin"; !strings.Contains(askReason(t, stdout), want) {
+			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
+		}
+	})
 	t.Run("draft written earlier in the line", func(t *testing.T) {
 		command := "cat > plans/3.pr.md <<'EOF'\nfix: other\n\nOther.\nEOF\nbot-sessions submit 3"
 		_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", command, repo))

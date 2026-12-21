@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -335,14 +336,14 @@ func TestPlanInFreshClone(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	root := strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel"))
-	want := "created " + filepath.Join(filepath.FromSlash(root), "plans") + "\ncreated plans/.gitignore\ncreated .claude/worktrees/.gitignore\n"
+	want := "created " + filepath.Join(filepath.FromSlash(root), "plans") + "\ncreated plans/.gitignore\ncreated .bot-sessions/worktrees/.gitignore\n"
 	if !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
 	}
 	if len(*argvs) != 1 {
 		t.Errorf("commands = %q, want one", *argvs)
 	}
-	for _, name := range []string{"plans/.gitignore", ".claude/worktrees/.gitignore"} {
+	for _, name := range []string{"plans/.gitignore", ".bot-sessions/worktrees/.gitignore"} {
 		if got := readFile(t, filepath.Join(dir, filepath.FromSlash(name))); got != "*\n" {
 			t.Errorf("%s = %q, want %q", name, got, "*\n")
 		}
@@ -352,6 +353,12 @@ func TestPlanInFreshClone(t *testing.T) {
 	}
 	if got := mustGit(t, dir, "status", "--porcelain"); got != "" {
 		t.Errorf("git status = %q, want a clean tree", got)
+	}
+	mustGit(t, dir, "check-ignore", "-q", ".bot-sessions/worktrees/x")
+	rules := exec.Command("git", "check-ignore", "-q", ".bot-sessions/rules/x")
+	rules.Dir = dir
+	if err := rules.Run(); rules.ProcessState == nil || rules.ProcessState.ExitCode() != 1 {
+		t.Errorf("git check-ignore .bot-sessions/rules/x: err = %v, want exit code 1", err)
 	}
 
 	code, stdout, stderr = runPlanCode(e, "16")
@@ -380,8 +387,8 @@ func TestPlanLeavesFolderIgnoredByRootGitignore(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "plans", ".gitignore")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("plans/.gitignore: err = %v, want it missing", err)
 	}
-	if got := readFile(t, filepath.Join(dir, ".claude", "worktrees", ".gitignore")); got != "*\n" {
-		t.Errorf(".claude/worktrees/.gitignore = %q, want %q", got, "*\n")
+	if got := readFile(t, filepath.Join(dir, ".bot-sessions", "worktrees", ".gitignore")); got != "*\n" {
+		t.Errorf(".bot-sessions/worktrees/.gitignore = %q, want %q", got, "*\n")
 	}
 	if got := readFile(t, filepath.Join(dir, ".gitignore")); got != "/plans/\n" {
 		t.Errorf(".gitignore = %q, want it as it was", got)
@@ -403,7 +410,7 @@ func TestPlanBareRepositoryCreatesPlanFolder(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(other, "plans")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("plans in the other worktree: err = %v, want it missing", err)
 	}
-	want := filepath.Join(mainWT, ".claude", "worktrees", "issue-14")
+	want := filepath.Join(mainWT, ".bot-sessions", "worktrees", "issue-14")
 	if len(*argvs) != 1 {
 		t.Fatalf("commands = %q, want one", *argvs)
 	}

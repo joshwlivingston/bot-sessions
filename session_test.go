@@ -288,7 +288,7 @@ func TestSessionKeepsUnmarkedRepository(t *testing.T) {
 
 func TestSessionKeepsMarkedCloneWithAnotherSession(t *testing.T) {
 	e, wt, root := markedSession(t, true)
-	addRecord(t, e, session.Session{Issue: 15, Mode: "plan", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), Started: time.Now()})
+	addRecord(t, e, session.Session{Issue: 15, Mode: "plan", Worktree: filepath.Join(root, ".bot-sessions", "worktrees", "issue-15"), Started: time.Now()})
 	code, stdout, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" || stdout != "removed "+wt+"\n" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
@@ -300,7 +300,7 @@ func TestSessionKeepsMarkedCloneWithAnotherSession(t *testing.T) {
 
 func TestSessionRemovesMarkedCloneWithEndedSession(t *testing.T) {
 	e, wt, root := markedSession(t, true)
-	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, ".claude", "worktrees", "draft-1"), Started: time.Now()}, recordState{handOff: true}))
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, ".bot-sessions", "worktrees", "draft-1"), Started: time.Now()}, recordState{handOff: true}))
 	code, _, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -314,7 +314,7 @@ func TestSessionKeepsMarkedCloneWithStoppedSession(t *testing.T) {
 	e, wt, root := markedSession(t, true)
 	// closeSession keeps the record of a worktree with unsaved work, and
 	// its wrapper has exited.
-	addRecord(t, e, session.Session{Issue: 15, Mode: "build", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), WrapperPID: 1 << 30, Started: time.Now().Add(-time.Hour)})
+	addRecord(t, e, session.Session{Issue: 15, Mode: "build", Worktree: filepath.Join(root, ".bot-sessions", "worktrees", "issue-15"), WrapperPID: 1 << 30, Started: time.Now().Add(-time.Hour)})
 	code, _, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
