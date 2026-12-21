@@ -1437,7 +1437,7 @@ func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall, targets Ta
 	// bot-sessions opens issue n's worktree in this folder. Git in a folder
 	// that it doesn't list acts on the main checkout.
 	worktree := func(n int) (string, bool) {
-		wt := filepath.Join(root, ".claude", "worktrees", "issue-"+strconv.Itoa(n))
+		wt := session.IssueDir(root, n)
 		return wt, slices.ContainsFunc(paths, func(p string) bool {
 			a, b := filepath.Clean(filepath.FromSlash(p)), filepath.Clean(wt)
 			return a == b || goos == "windows" && strings.EqualFold(a, b)
