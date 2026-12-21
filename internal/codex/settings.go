@@ -304,7 +304,9 @@ func configure(dir string, flags, state []string, required []RequiredHook, read 
 	return flags, verify(final)
 }
 
-func ValidateArgs(args []string) error {
+// ValidateArgs refuses the flags that conflict with the session's hooks and
+// approval.
+func (Codex) ValidateArgs(args []string) error {
 	_, err := configFlags(args)
 	return err
 }

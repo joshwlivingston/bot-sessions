@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -131,9 +130,11 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		return err
 	}
 	e.dir = root
-	if argv[0] == codex.Program {
-		opts.Provider = codex.Program
-		if err := e.requireProviders(codex.Program); err != nil {
+	a := e.agentFor(argv[0])
+	opts.Provider = recordAgent(a.Name())
+	// The caller checked the default agent before it opened the tab.
+	if a.Name() != defaultAgent {
+		if err := e.requireProviders(a.Name()); err != nil {
 			return err
 		}
 	}
@@ -484,13 +485,10 @@ func (e *env) startOver(root string, n int, mode, provider, worktree, base strin
 	return nil
 }
 
-// sessionCommand builds the command that runs argv. Claude Code starts
-// through internal/claude. Tests put a fake Claude Code in argv[0].
+// sessionCommand builds the command that runs argv through its agent.
+// Tests put a fake Claude Code in argv[0].
 func (e *env) sessionCommand(argv []string) *exec.Cmd {
-	if argv[0] == claude.Program {
-		return e.claude.Cmd(context.Background(), argv[1:]...)
-	}
-	return exec.Command(argv[0], argv[1:]...)
+	return e.agentFor(argv[0]).Command(argv)
 }
 
 // The wrapper adds settings after wt and tmux have parsed the arguments.

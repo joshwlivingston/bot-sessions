@@ -38,17 +38,35 @@ func (c Claude) Version() (version.Info, error) {
 	return version.Parse(string(out)), err
 }
 
-// Args is the command line that starts a named Claude Code session with an
-// optional first prompt. extra comes right after the program, so that a
-// flag in extra whose value is optional can't take the prompt. It uses
-// --remote-control=name for the same reason.
-func Args(name, prompt string, extra ...string) []string {
+// Name is Claude Code's --provider value and executable.
+func (Claude) Name() string { return Program }
+
+// Args is the command line that starts a Claude Code session with an
+// optional first prompt. A name adds Remote Control and the session's
+// title. extra comes right after the program, so that a flag in extra whose
+// value is optional can't take the prompt. It uses --remote-control=name
+// for the same reason.
+func (Claude) Args(name, prompt string, extra []string) []string {
 	argv := append([]string{Program}, extra...)
-	argv = append(argv, "--remote-control="+name, "--name", name)
+	if name != "" {
+		argv = append(argv, "--remote-control="+name, "--name", name)
+	}
 	if prompt != "" {
 		argv = append(argv, prompt)
 	}
 	return argv
+}
+
+// ValidateArgs accepts every flag, because Claude Code checks its own.
+func (Claude) ValidateArgs([]string) error { return nil }
+
+// Command builds the command that runs argv. Claude Code starts through
+// Cmd. Any other program, such as a test's fake Claude Code, runs as it is.
+func (c Claude) Command(argv []string) *exec.Cmd {
+	if argv[0] == Program {
+		return c.Cmd(context.Background(), argv[1:]...)
+	}
+	return exec.Command(argv[0], argv[1:]...)
 }
 
 // ProjectsDir returns the folder where Claude Code keeps one folder of

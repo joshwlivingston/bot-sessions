@@ -82,14 +82,16 @@ func (e *env) requireProviders(names ...string) error {
 		if slices.Contains(names[:i], name) {
 			continue
 		}
-		if err := validateProvider(name); err != nil {
+		a, err := agentIn(agentList(e.claude), name)
+		if err != nil {
+			return err
+		}
+		if err := a.ValidateArgs(e.extra); err != nil {
 			return err
 		}
 		t := codexTool
 		if name == claude.Program {
 			t = e.toolsNamed(claude.Program)[0]
-		} else if err := codex.ValidateArgs(e.extra); err != nil {
-			return err
 		}
 		if _, err := e.lookPath(name); err != nil {
 			problems = append(problems, errors.New(t.missing(e).String()))

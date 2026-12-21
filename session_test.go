@@ -713,7 +713,7 @@ func replaceSession(t *testing.T, oldProvider, newProvider, program string) {
 		}
 	}
 	if len(during) != 2 || len(mine) != 1 || mine[0].WrapperPID != os.Getpid() || mine[0].ClosingPID != 0 ||
-		mine[0].AgentPID <= 0 || providerName(mine[0].Provider) != newProvider {
+		mine[0].AgentPID <= 0 || recordedAgent(mine[0].Provider) != newProvider {
 		t.Errorf("records while the agent ran = %+v, want the new wrapper's record and the other session's", during)
 	}
 }

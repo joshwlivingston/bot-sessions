@@ -608,7 +608,7 @@ func (e *env) prepareSteps(steps []step) error {
 				return err
 			}
 		}
-		if err := validateProvider(s.provider); err != nil {
+		if err := validateAgent(s.provider); err != nil {
 			return err
 		}
 	}
@@ -694,7 +694,7 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		if run.handOffArgsOnly && s.provider != run.handOffProvider {
 			run.text, run.extra = "", nil
 		}
-		if s.provider == "codex" || e.provider != "" {
+		if s.provider != defaultAgent || e.provider != "" {
 			run.provider = s.provider
 		}
 		if err := run.runCommand(&run, s, ask, stdout, stderr); err != nil {

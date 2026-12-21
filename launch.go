@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -134,9 +133,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 		}
 	}()
 	for _, s := range sessions {
-		if e.selectedProvider(s.Issue) == codex.Program {
-			s.Provider = codex.Program
-		}
+		s.Provider = recordAgent(e.selectedProvider(s.Issue))
 		switch {
 		case s.replace:
 			// A failed record lets every command replace the session.
@@ -362,29 +359,23 @@ func sessionArgs(root, self string, s opening, extra ...string) []string {
 		argv = append(argv, "--fresh", s.fresh)
 	}
 	argv = append(argv, "--")
-	if s.Provider == codex.Program {
-		return append(argv, codex.Args(s.firstPrompt(), extra...)...)
-	}
-	return append(argv, claude.Args(s.title(root), s.firstPrompt(), extra...)...)
+	a := agentOrDefault(agentList(claude.Claude{}), recordedAgent(s.Provider))
+	return append(argv, a.Args(s.title(root), s.firstPrompt(), extra)...)
 }
 
 // parseSessionArgs reads the issue and mode from a session wrapper's
 // command line, as sessionArgs builds it. The program must be bot-sessions,
 // by the name that this process runs under. A draft session lacks an issue.
 func parseSessionArgs(argv []string) (*session.Session, bool) {
-	program := func(path string) string {
-		base := strings.ToLower(filepath.Base(strings.ReplaceAll(path, `\`, "/")))
-		return strings.TrimSuffix(base, ".exe")
-	}
-	if len(argv) < 2 || program(argv[0]) != program(os.Args[0]) || argv[1] != "session" {
+	if len(argv) < 2 || executableName(argv[0]) != executableName(os.Args[0]) || argv[1] != "session" {
 		return nil, false
 	}
 	s := &session.Session{}
 	issue := ""
 	for i := 2; i < len(argv); i++ {
 		if argv[i] == "--" {
-			if i+1 < len(argv) && program(argv[i+1]) == codex.Program {
-				s.Provider = codex.Program
+			if i+1 < len(argv) {
+				s.Provider = recordAgent(agentName(argv[i+1]))
 			}
 			break
 		}

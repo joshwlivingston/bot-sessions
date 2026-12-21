@@ -6,8 +6,6 @@ import (
 	"io"
 	"os"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -51,10 +49,12 @@ func (e *env) runSetup(stdout, stderr io.Writer) int {
 	if prev, err := os.Getwd(); err == nil {
 		defer func() { _ = os.Chdir(prev) }()
 	}
-	argv := append(append([]string{claude.Program}, e.extra...), setupPrompt)
-	if e.selectedProvider(0) == codex.Program {
-		argv = codex.Args(setupPrompt, e.extra...)
+	a, err := e.agentNamed(e.selectedProvider(0))
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)
+		return 1
 	}
+	argv := a.Args("", setupPrompt, e.extra)
 	opts := opening{Session: &session.Session{Mode: session.SetupMode}}
 	if err := e.wrapSession(opts, argv, stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)

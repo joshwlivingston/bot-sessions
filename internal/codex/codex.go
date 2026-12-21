@@ -28,10 +28,23 @@ func BlockStop(w io.Writer, reason string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": reason})
 }
 
-func Args(prompt string, extra ...string) []string {
+// Codex runs Codex CLI.
+type Codex struct{}
+
+// Name is Codex CLI's --provider value and executable.
+func (Codex) Name() string { return Program }
+
+// Args is the command line that starts a Codex session with an optional
+// first prompt. Codex sessions lack a title, so name stays unused.
+func (Codex) Args(_, prompt string, extra []string) []string {
 	argv := append([]string{Program}, extra...)
 	if prompt != "" {
 		argv = append(argv, prompt)
 	}
 	return argv
+}
+
+// Command builds the command that runs argv.
+func (Codex) Command(argv []string) *exec.Cmd {
+	return exec.Command(argv[0], argv[1:]...)
 }

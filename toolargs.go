@@ -90,7 +90,7 @@ func addProviderFlags(cmd *cobra.Command, e *env) {
 	cmd.PreRunE = func(*cobra.Command, []string) error {
 		e.providerOptions = providerOptions{provider: *choice}
 		if f.Changed("provider") {
-			if err := validateProvider(*choice); err != nil {
+			if err := validateAgent(*choice); err != nil {
 				return err
 			}
 		}
@@ -124,37 +124,23 @@ func (e *env) resolveProviders(records []session.Session, issues []int) error {
 func (e *env) indexProviders(records []session.Session) {
 	e.providers = make(map[int]string)
 	origin := os.Getenv(worktreeEnv)
-	fallback := "claude"
+	fallback := defaultAgent
 	for _, r := range records {
 		if r.Mode == "draft" || r.Mode == session.SetupMode {
 			if origin != "" && e.samePath(origin, r.Worktree) {
-				fallback = providerName(r.Provider)
+				fallback = recordedAgent(r.Provider)
 			}
 			for _, n := range r.Step().Issues() {
-				e.providers[n] = providerName(r.Provider)
+				e.providers[n] = recordedAgent(r.Provider)
 			}
 		}
 	}
 	for _, r := range records {
 		if r.Known() && r.HasIssue() {
-			e.providers[r.Issue] = providerName(r.Provider)
+			e.providers[r.Issue] = recordedAgent(r.Provider)
 		}
 	}
 	e.providers[0] = fallback
-}
-
-func providerName(name string) string {
-	if name == "" {
-		return "claude"
-	}
-	return name
-}
-
-func validateProvider(name string) error {
-	if name != "claude" && name != "codex" {
-		return fmt.Errorf("unknown provider %q; choose claude or codex", name)
-	}
-	return nil
 }
 
 func (e *env) selectedProvider(n int) string {
@@ -167,7 +153,7 @@ func (e *env) selectedProvider(n int) string {
 	if name := e.providers[n]; name != "" {
 		return name
 	}
-	return "claude"
+	return defaultAgent
 }
 
 // addReviewerArgsFlag adds --reviewer-args to a command that queues a
@@ -183,13 +169,10 @@ func addReviewerArgsFlag(cmd *cobra.Command, e *env) {
 		if err != nil || !cmd.Flags().Changed("reviewer-provider") {
 			return err
 		}
-		if err := validateProvider(*reviewer); err != nil {
+		if err := validateAgent(*reviewer); err != nil {
 			return err
 		}
-		name := *reviewer
-		if name == "claude" {
-			name = "claude-code"
-		}
+		name := roborevAgent(*reviewer)
 		matched := false
 		for i, arg := range e.reviewerArgs {
 			value, ok := strings.CutPrefix(arg, "--agent=")
@@ -241,7 +224,7 @@ func (e *env) prepareHandOff(s *step) error {
 	run := *e
 	saved, _ := flags.GetString("provider")
 	if flags.Changed("claude-args") {
-		saved = "claude"
+		saved = defaultAgent
 	}
 	s.saved = saved
 	run.handOffProvider = saved
@@ -268,7 +251,7 @@ func (e *env) prepareHandOff(s *step) error {
 			continue
 		}
 		name := run.selectedProvider(n)
-		if err := validateProvider(name); err != nil {
+		if err := validateAgent(name); err != nil {
 			return err
 		}
 		if len(choices) > 0 && name != s.provider {
