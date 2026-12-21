@@ -19,7 +19,7 @@ func TestCancelledApproval(t *testing.T) {
 	call := broker.Call{Session: "s", Turn: "t", ID: "call", Event: "PreToolUse", Command: "bot-sessions plan 4", Cwd: t.TempDir(), Shell: "bash"}
 	g := broker.Grant{Call: call, Actions: []approval.Action{{Dir: call.Cwd, Args: []string{"plan", "4"}}}}
 	var events []string
-	result := authorizeOnce(ctx, g, func(g broker.Grant) (string, error) {
+	result, run := authorizeOnce(ctx, g, func(g broker.Grant) (string, error) {
 		events = append(events, g.Call.Event)
 		if g.Call.Event == "PreToolUse" {
 			cancel()
@@ -27,7 +27,7 @@ func TestCancelledApproval(t *testing.T) {
 		}
 		return "", nil
 	})
-	if out := result.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "deny") || strings.Contains(out, "approval run") || !slices.Equal(events, []string{"PreToolUse", "PostToolUse"}) {
+	if out := result.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "deny") || strings.Contains(out, "approval run") || run != "" || !slices.Equal(events, []string{"PreToolUse", "PostToolUse"}) {
 		t.Fatalf("late approval: %s, grants %v, want a denial that withdraws the ticket", out, events)
 	}
 }
@@ -159,5 +159,67 @@ func TestApprovalForm(t *testing.T) {
 				t.Fatalf("%s, %d forms, %d grants", got, forms, grants)
 			}
 		})
+	}
+}
+
+func TestPermissionRequest(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	forms := 0
+	server := approvalServer("build", "bash", "", nil, func(broker.Grant) (string, error) {
+		return "bot-sessions approval run ref1", nil
+	}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		forms++
+		_, tail, _ := strings.Cut(req.Params.Message, "Type ")
+		confirmation, _, _ := strings.Cut(tail, " to run")
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirmation": confirmation}}, nil
+	}})
+	a, b := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss.Close() }()
+	cs, err := client.Connect(t.Context(), b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	check := func(event, turn, command string) string {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: event, Session: "s", Turn: turn, ID: "call", Cwd: dir, Command: command}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	const run = "bot-sessions approval run ref1"
+	for _, command := range []string{"gh pr list", "bot-sessions plan 4", run} {
+		if got := check("PermissionRequest", "t", command); got != "{}" {
+			t.Errorf("%q before approval: %s", command, got)
+		}
+	}
+	if forms != 0 {
+		t.Errorf("%d forms before approval, want none", forms)
+	}
+	const allow = `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`
+	for _, tt := range []struct{ end, turn, command, want string }{
+		{"", "t", "bot-sessions approval run ref2", "{}"},
+		{"", "other", run, "{}"},
+		{"", "t", run, allow},
+		{"PermissionRequest", "t", run, "{}"},
+		{"PostToolUse", "t", run, "{}"},
+		{"Stop", "t", run, "{}"},
+		{"Interrupt", "t", run, "{}"},
+	} {
+		if got := check("PreToolUse", "t", "bot-sessions plan 4"); !strings.Contains(got, `"command":"`+run+`"`) {
+			t.Fatalf("approval: %s", got)
+		}
+		if tt.end != "" {
+			check(tt.end, "t", run)
+		}
+		if got := check("PermissionRequest", tt.turn, tt.command); got != tt.want {
+			t.Errorf("%q in turn %q after %q: %s, want %s", tt.command, tt.turn, tt.end, got, tt.want)
+		}
 	}
 }

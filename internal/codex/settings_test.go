@@ -224,6 +224,18 @@ func TestMatchersAvoidCaret(t *testing.T) {
 	}
 }
 
+func TestPermissionRequestHook(t *testing.T) {
+	t.Parallel()
+	i := slices.IndexFunc(approvalHooks("server"), func(r RequiredHook) bool { return r.Event == "PermissionRequest" })
+	if i < 0 {
+		t.Fatal("approval hooks lack PermissionRequest")
+	}
+	r := approvalHooks("server")[i]
+	if want := `{type="mcp_tool",server="server",tool="check",input={session="${session_id}",turn="${turn_id}",event="PermissionRequest",command="${tool_input.command}",cwd="${cwd}"}}`; r.Definition != want || r.Matcher != `\ABash\z` || r.Tool != "check" {
+		t.Errorf("hook %+v, want definition %s", r, want)
+	}
+}
+
 func TestMissingHookNamesField(t *testing.T) {
 	t.Parallel()
 	zero := 0

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -70,6 +71,8 @@ func rulesTool(rules Rules) mcp.ToolHandler {
 // command. A reply out of order or from a prior form must never suffice.
 func approvalServer(mode, shell, self string, resolve approval.Resolver, authorize Authorize, rules Rules) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bot-sessions", Version: "1"}, nil)
+	var mu sync.Mutex
+	issued := map[string]broker.Call{}
 	s.AddTool(&mcp.Tool{Name: "rules", InputSchema: json.RawMessage(`{"type":"object"}`)}, rulesTool(rules))
 	s.AddTool(&mcp.Tool{Name: "check", InputSchema: json.RawMessage(`{"type":"object"}`)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var c broker.Call
@@ -79,8 +82,21 @@ func approvalServer(mode, shell, self string, resolve approval.Resolver, authori
 		c.Shell = shell
 		switch c.Event {
 		case "Stop", "Interrupt", "PostToolUse":
+			mu.Lock()
+			maps.DeleteFunc(issued, func(_ string, i broker.Call) bool {
+				return i.Session == c.Session && i.Turn == c.Turn && (c.Event != "PostToolUse" || i.ID == c.ID)
+			})
+			mu.Unlock()
 			_, err := authorize(broker.Grant{Call: c})
 			return result(map[string]any{}), err
+		case "PermissionRequest":
+			mu.Lock()
+			defer mu.Unlock()
+			if i, ok := issued[c.Command]; !ok || i.Session != c.Session || i.Turn != c.Turn {
+				return result(map[string]any{}), nil
+			}
+			delete(issued, c.Command)
+			return result(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": map[string]string{"behavior": "allow"}}}), nil
 		case "PreToolUse":
 		default:
 			return nil, errors.New("unexpected approval event")
@@ -89,8 +105,8 @@ func approvalServer(mode, shell, self string, resolve approval.Resolver, authori
 			return decision(false, "Codex omitted the tool call, command or directory."), nil
 		}
 		ps := ""
-		if broker.IsPowerShell(shell) {
-			ps = strings.TrimSuffix(strings.ToLower(filepath.Base(shell)), ".exe")
+		if broker.IsPowerShell(c.Shell) {
+			ps = strings.TrimSuffix(strings.ToLower(filepath.Base(c.Shell)), ".exe")
 		}
 		d := approval.Evaluate(c.Command, ps, c.Cwd, mode, self, resolve)
 		if d.Denial != "" {
@@ -126,12 +142,21 @@ func approvalServer(mode, shell, self string, resolve approval.Resolver, authori
 		if err != nil || ctx.Err() != nil || reply == nil || reply.Action != "accept" || len(reply.Content) != 1 || reply.Content["confirmation"] != confirmation {
 			return decision(false, "The maintainer didn't confirm this command. Request fresh approval to run it."), nil
 		}
-		return authorizeOnce(ctx, broker.Grant{Call: c, Actions: d.Actions}, authorize), nil
+		res, run := authorizeOnce(ctx, broker.Grant{Call: c, Actions: d.Actions}, authorize)
+		if run != "" {
+			// Codex can still raise its own prompt for the rewritten
+			// command. The maintainer already confirmed it in the form.
+			mu.Lock()
+			issued[run] = c
+			mu.Unlock()
+		}
+		return res, nil
 	})
 	return s
 }
 
-func authorizeOnce(ctx context.Context, g broker.Grant, authorize Authorize) *mcp.CallToolResult {
+// authorizeOnce also returns the run command when it allows the call.
+func authorizeOnce(ctx context.Context, g broker.Grant, authorize Authorize) (*mcp.CallToolResult, string) {
 	run, err := authorize(g)
 	if ctx.Err() != nil && run != "" {
 		g.Call.Event = "PostToolUse"
@@ -139,9 +164,9 @@ func authorizeOnce(ctx context.Context, g broker.Grant, authorize Authorize) *mc
 		run = ""
 	}
 	if err != nil || run == "" {
-		return decision(false, "The session couldn't authorize execution. Request fresh approval.")
+		return decision(false, "The session couldn't authorize execution. Request fresh approval."), ""
 	}
-	return decision(true, run)
+	return decision(true, run), run
 }
 
 // Serve runs the approval server on stdin and stdout. self is the installed
@@ -181,17 +206,22 @@ func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve
 
 func approvalHooks(name string) []RequiredHook {
 	var hooks []RequiredHook
-	for _, event := range []string{"PreToolUse", "PostToolUse", "Interrupt", "Stop"} {
+	for _, event := range []string{"PreToolUse", "PermissionRequest", "PostToolUse", "Interrupt", "Stop"} {
 		input := `session="${session_id}",turn="${turn_id}",event=` + quote(event)
 		matcher := ""
-		if event == "PreToolUse" || event == "PostToolUse" {
+		if event != "Interrupt" && event != "Stop" {
 			// The npm shim passes arguments through cmd.exe, which drops ^.
 			matcher = `\ABash\z`
+		}
+		// Codex sends PermissionRequest hooks without a tool call id.
+		if event == "PreToolUse" || event == "PostToolUse" {
 			input += `,id="${tool_use_id}"`
+		}
+		if event == "PreToolUse" || event == "PermissionRequest" {
+			input += `,command="${tool_input.command}",cwd="${cwd}"`
 		}
 		failure := ""
 		if event == "PreToolUse" {
-			input += `,command="${tool_input.command}",cwd="${cwd}"`
 			failure = `,onFailure="block"`
 		}
 		hooks = append(hooks, RequiredHook{Event: event, Matcher: matcher, Server: name, Tool: "check", Definition: `{type="mcp_tool",server=` + quote(name) + `,tool="check",input={` + input + "}" + failure + "}"})
