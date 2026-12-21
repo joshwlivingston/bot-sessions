@@ -161,3 +161,47 @@ func TestApprovalForm(t *testing.T) {
 		})
 	}
 }
+
+func TestPermissionRequest(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	forms := 0
+	server := approvalServer("draft", "bash", "", nil, func(g broker.Grant) (string, error) {
+		t.Errorf("unexpected grant: %+v", g)
+		return "", nil
+	}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		forms++
+		return &mcp.ElicitResult{Action: "decline"}, nil
+	}})
+	a, b := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss.Close() }()
+	cs, err := client.Connect(t.Context(), b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	const allow = `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`
+	for _, tt := range []struct{ command, cwd, want string }{
+		{"gh pr list", dir, allow},
+		{"bot-sessions approval run ref", dir, allow},
+		{"bot-sessions plan 4", dir, `{"hookSpecificOutput":{"decision":{"behavior":"deny","message":"This bot-sessions command needs the maintainer's approval in the bot-sessions approval form. Run it again to request approval."},"hookEventName":"PermissionRequest"}}`},
+		{"", dir, `{"hookSpecificOutput":{"decision":{"behavior":"deny","message":"Codex omitted the command or directory."},"hookEventName":"PermissionRequest"}}`},
+		{"gh pr list", "relative", `{"hookSpecificOutput":{"decision":{"behavior":"deny","message":"Codex omitted the command or directory."},"hookEventName":"PermissionRequest"}}`},
+	} {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: "PermissionRequest", Session: "s", Turn: "t", Cwd: tt.cwd, Command: tt.command}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Content[0].(*mcp.TextContent).Text; got != tt.want {
+			t.Errorf("%q in %q:\n%s\nwant\n%s", tt.command, tt.cwd, got, tt.want)
+		}
+	}
+	if forms != 0 {
+		t.Errorf("%d forms, want none", forms)
+	}
+}

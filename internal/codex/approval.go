@@ -81,6 +81,8 @@ func approvalServer(mode, shell, self string, resolve approval.Resolver, authori
 		case "Stop", "Interrupt", "PostToolUse":
 			_, err := authorize(broker.Grant{Call: c})
 			return result(map[string]any{}), err
+		case "PermissionRequest":
+			return permissionRequest(c, mode, self, resolve), nil
 		case "PreToolUse":
 		default:
 			return nil, errors.New("unexpected approval event")
@@ -88,11 +90,7 @@ func approvalServer(mode, shell, self string, resolve approval.Resolver, authori
 		if c.ID == "" || c.Command == "" || !filepath.IsAbs(c.Cwd) {
 			return decision(false, "Codex omitted the tool call, command or directory."), nil
 		}
-		ps := ""
-		if broker.IsPowerShell(shell) {
-			ps = strings.TrimSuffix(strings.ToLower(filepath.Base(shell)), ".exe")
-		}
-		d := approval.Evaluate(c.Command, ps, c.Cwd, mode, self, resolve)
+		d := evaluate(c, mode, self, resolve)
 		if d.Denial != "" {
 			return decision(false, d.Denial), nil
 		}
@@ -129,6 +127,34 @@ func approvalServer(mode, shell, self string, resolve approval.Resolver, authori
 		return authorizeOnce(ctx, broker.Grant{Call: c, Actions: d.Actions}, authorize), nil
 	})
 	return s
+}
+
+func evaluate(c broker.Call, mode, self string, resolve approval.Resolver) approval.Decision {
+	ps := ""
+	if broker.IsPowerShell(c.Shell) {
+		ps = strings.TrimSuffix(strings.ToLower(filepath.Base(c.Shell)), ".exe")
+	}
+	return approval.Evaluate(c.Command, ps, c.Cwd, mode, self, resolve)
+}
+
+// permissionRequest answers Codex's own approval prompt, which its sandbox
+// raises for routine commands, from the shared policy. A protected command
+// reaches the maintainer only through the PreToolUse form, so that each
+// protected command gets one prompt.
+func permissionRequest(c broker.Call, mode, self string, resolve approval.Resolver) *mcp.CallToolResult {
+	message := ""
+	if c.Command == "" || !filepath.IsAbs(c.Cwd) {
+		message = "Codex omitted the command or directory."
+	} else if d := evaluate(c, mode, self, resolve); d.Denial != "" {
+		message = d.Denial
+	} else if d.Request != "" {
+		message = "This bot-sessions command needs the maintainer's approval in the bot-sessions approval form. Run it again to request approval."
+	}
+	out := map[string]string{"behavior": "allow"}
+	if message != "" {
+		out = map[string]string{"behavior": "deny", "message": message}
+	}
+	return result(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": out}})
 }
 
 func authorizeOnce(ctx context.Context, g broker.Grant, authorize Authorize) *mcp.CallToolResult {
@@ -181,17 +207,22 @@ func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve
 
 func approvalHooks(name string) []RequiredHook {
 	var hooks []RequiredHook
-	for _, event := range []string{"PreToolUse", "PostToolUse", "Interrupt", "Stop"} {
+	for _, event := range []string{"PreToolUse", "PermissionRequest", "PostToolUse", "Interrupt", "Stop"} {
 		input := `session="${session_id}",turn="${turn_id}",event=` + quote(event)
 		matcher := ""
-		if event == "PreToolUse" || event == "PostToolUse" {
+		if event != "Interrupt" && event != "Stop" {
 			// The npm shim passes arguments through cmd.exe, which drops ^.
 			matcher = `\ABash\z`
+		}
+		// Codex sends PermissionRequest hooks without a tool call id.
+		if event == "PreToolUse" || event == "PostToolUse" {
 			input += `,id="${tool_use_id}"`
+		}
+		if event == "PreToolUse" || event == "PermissionRequest" {
+			input += `,command="${tool_input.command}",cwd="${cwd}"`
 		}
 		failure := ""
 		if event == "PreToolUse" {
-			input += `,command="${tool_input.command}",cwd="${cwd}"`
 			failure = `,onFailure="block"`
 		}
 		hooks = append(hooks, RequiredHook{Event: event, Matcher: matcher, Server: name, Tool: "check", Definition: `{type="mcp_tool",server=` + quote(name) + `,tool="check",input={` + input + "}" + failure + "}"})
