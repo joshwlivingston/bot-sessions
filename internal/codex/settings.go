@@ -463,6 +463,9 @@ func readOnly(l sandboxLayer, key, fix string) *agent.AccessError {
 	case l.File == "":
 		return &agent.AccessError{Cause: "A device policy sets " + key + " to read-only.", Fix: "Ask the administrator who manages it."}
 	}
+	if l.Type == "system" || l.Type == "legacyManagedConfigTomlFromFile" {
+		fix += " If you can't edit the file, ask the administrator who manages it."
+	}
 	return &agent.AccessError{Cause: "Codex starts the session read-only because of " + key + ".", File: l.File, Fix: fix}
 }
 
@@ -674,6 +677,10 @@ func permissionFlags(name string, b base, folders []string) (flags []string, pro
 // own and the permissions profile. An error is an *agent.AccessError that
 // names file, the user's config file.
 func probe(dir string, flags, own []string, profile string, folders []string, file string) error {
+	fix := "Check the [permissions] tables in the file, then retry."
+	if runtime.GOOS == "windows" {
+		fix = "Check windows.sandbox and the [permissions] tables in the file, then retry."
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	for _, folder := range folders {
@@ -687,7 +694,7 @@ func probe(dir string, flags, own []string, profile string, folders []string, fi
 			if output == "" {
 				output = err.Error()
 			}
-			return &agent.AccessError{Cause: "Codex's sandbox refused a test file in " + folder + ".", File: file, Fix: "Check windows.sandbox and the [permissions] tables in the file, then retry.", Output: output}
+			return &agent.AccessError{Cause: "Codex's sandbox refused a test file in " + folder + ".", File: file, Fix: fix, Output: output}
 		}
 	}
 	return nil

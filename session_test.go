@@ -234,7 +234,11 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 			e.run(args[1:], io.Discard, &stderr)
 			got := stderr.String()
 			want := "bot-sessions session: the session can't save its drafts\n  Cause:  Codex's sandbox refused a test file in "
-			end := ".\n  File:   " + filepath.Join(os.Getenv("CODEX_HOME"), "config.toml") + "\n  Fix:    Check windows.sandbox and the [permissions] tables in the file, then retry.\n  Output: Access is denied.\n  Retry:  " + retry + "\n"
+			fix := "Check the [permissions] tables in the file, then retry."
+			if runtime.GOOS == "windows" {
+				fix = "Check windows.sandbox and the [permissions] tables in the file, then retry."
+			}
+			end := ".\n  File:   " + filepath.Join(os.Getenv("CODEX_HOME"), "config.toml") + "\n  Fix:    " + fix + "\n  Output: Access is denied.\n  Retry:  " + retry + "\n"
 			if !strings.HasPrefix(got, want) || !strings.HasSuffix(got, end) {
 				t.Fatalf("stderr %q, want %q and %q", got, want, end)
 			}
