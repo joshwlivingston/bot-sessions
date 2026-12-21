@@ -186,32 +186,40 @@ func TestPermissionRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = cs.Close() }()
-	check := func(event, command string) string {
-		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: event, Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: command}})
+	check := func(event, turn, command string) string {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: event, Session: "s", Turn: turn, ID: "call", Cwd: dir, Command: command}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return res.Content[0].(*mcp.TextContent).Text
 	}
-	const allow = `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`
-	for _, command := range []string{"gh pr list", "bot-sessions plan 4", "bot-sessions approval run ref1"} {
-		if got := check("PermissionRequest", command); got != "{}" {
+	const run = "bot-sessions approval run ref1"
+	for _, command := range []string{"gh pr list", "bot-sessions plan 4", run} {
+		if got := check("PermissionRequest", "t", command); got != "{}" {
 			t.Errorf("%q before approval: %s", command, got)
 		}
 	}
 	if forms != 0 {
 		t.Errorf("%d forms before approval, want none", forms)
 	}
-	if got := check("PreToolUse", "bot-sessions plan 4"); !strings.Contains(got, `"command":"bot-sessions approval run ref1"`) || forms != 1 {
-		t.Fatalf("approval: %s, %d forms", got, forms)
-	}
-	for _, tt := range []struct{ command, want string }{
-		{"bot-sessions approval run ref2", "{}"},
-		{"bot-sessions approval run ref1", allow},
-		{"bot-sessions approval run ref1", "{}"},
+	const allow = `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`
+	for _, tt := range []struct{ end, turn, command, want string }{
+		{"", "t", "bot-sessions approval run ref2", "{}"},
+		{"", "other", run, "{}"},
+		{"", "t", run, allow},
+		{"PermissionRequest", "t", run, "{}"},
+		{"PostToolUse", "t", run, "{}"},
+		{"Stop", "t", run, "{}"},
+		{"Interrupt", "t", run, "{}"},
 	} {
-		if got := check("PermissionRequest", tt.command); got != tt.want {
-			t.Errorf("%q after approval: %s, want %s", tt.command, got, tt.want)
+		if got := check("PreToolUse", "t", "bot-sessions plan 4"); !strings.Contains(got, `"command":"`+run+`"`) {
+			t.Fatalf("approval: %s", got)
+		}
+		if tt.end != "" {
+			check(tt.end, "t", run)
+		}
+		if got := check("PermissionRequest", tt.turn, tt.command); got != tt.want {
+			t.Errorf("%q in turn %q after %q: %s, want %s", tt.command, tt.turn, tt.end, got, tt.want)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -71,7 +72,7 @@ func rulesTool(rules Rules) mcp.ToolHandler {
 func approvalServer(mode, shell, self string, resolve approval.Resolver, authorize Authorize, rules Rules) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bot-sessions", Version: "1"}, nil)
 	var mu sync.Mutex
-	issued := map[string]bool{}
+	issued := map[string]broker.Call{}
 	s.AddTool(&mcp.Tool{Name: "rules", InputSchema: json.RawMessage(`{"type":"object"}`)}, rulesTool(rules))
 	s.AddTool(&mcp.Tool{Name: "check", InputSchema: json.RawMessage(`{"type":"object"}`)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var c broker.Call
@@ -81,12 +82,17 @@ func approvalServer(mode, shell, self string, resolve approval.Resolver, authori
 		c.Shell = shell
 		switch c.Event {
 		case "Stop", "Interrupt", "PostToolUse":
+			mu.Lock()
+			maps.DeleteFunc(issued, func(_ string, i broker.Call) bool {
+				return i.Session == c.Session && i.Turn == c.Turn && (c.Event != "PostToolUse" || i.ID == c.ID)
+			})
+			mu.Unlock()
 			_, err := authorize(broker.Grant{Call: c})
 			return result(map[string]any{}), err
 		case "PermissionRequest":
 			mu.Lock()
 			defer mu.Unlock()
-			if !issued[c.Command] {
+			if i, ok := issued[c.Command]; !ok || i.Session != c.Session || i.Turn != c.Turn {
 				return result(map[string]any{}), nil
 			}
 			delete(issued, c.Command)
@@ -141,7 +147,7 @@ func approvalServer(mode, shell, self string, resolve approval.Resolver, authori
 			// Codex can still raise its own prompt for the rewritten
 			// command. The maintainer already confirmed it in the form.
 			mu.Lock()
-			issued[run] = true
+			issued[run] = c
 			mu.Unlock()
 		}
 		return res, nil
