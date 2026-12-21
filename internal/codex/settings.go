@@ -363,7 +363,7 @@ type options struct {
 	// Codex's app server refuses it.
 	profile []string
 	// sandbox is the value of -s or --sandbox, or "" without one.
-	// --dangerously-bypass-approvals-and-sandbox makes it
+	// --dangerously-bypass-approvals-and-sandbox or --yolo makes it
 	// "danger-full-access".
 	sandbox string
 	// sandboxArgs lists the indexes of the sandbox options and their
@@ -385,7 +385,7 @@ func configFlags(args []string) (o options, err error) {
 		}
 		key, value, inline := strings.Cut(arg, "=")
 		switch key {
-		case "--dangerously-bypass-approvals-and-sandbox":
+		case "--dangerously-bypass-approvals-and-sandbox", "--yolo":
 			bypass = true
 		case "--dangerously-bypass-hook-trust", "--remote", "--cd", "-C":
 			return options{}, fmt.Errorf("the Codex option %s conflicts with session hook verification", key)
