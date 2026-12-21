@@ -70,11 +70,10 @@ jobs:
           $archive = Join-Path $env:RUNNER_TEMP $name
           $directory = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP latest-gh)
           Invoke-WebRequest $asset.browser_download_url -OutFile $archive
-          if ($extension -eq 'zip') {
-            Expand-Archive -LiteralPath $archive -DestinationPath $directory.FullName
-          } else {
-            tar -xzf $archive -C $directory.FullName
+          if ("sha256:$((Get-FileHash -LiteralPath $archive).Hash)" -ne $asset.digest) {
+            throw "GitHub CLI archive digest verification failed."
           }
+          tar -xf $archive -C $directory.FullName
           $executable = Get-ChildItem $directory.FullName -File -Recurse |
             Where-Object Name -In gh, gh.exe
           if (@($executable).Count -ne 1) { throw "Expected one gh executable in $name." }
@@ -91,14 +90,16 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           source=https://www.kernel.org/pub/software/scm/git
-          index=$(curl -fsSL --retry 3 "$source/")
-          version=$(printf '%s\n' "$index" |
-            sed -nE 's/.*href="git-([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?)\.tar\.gz".*/\1/p' |
+          checksums=$(curl -fsSL --retry 3 "$source/sha256sums.asc")
+          version=$(printf '%s\n' "$checksums" |
+            sed -nE 's/^[[:xdigit:]]+[[:space:]]+git-([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?)\.tar\.gz$/\1/p' |
             sort -t . -k1,1nr -k2,2nr -k3,3nr -k4,4nr |
             sed -n '1p')
           test -n "$version"
-          curl -fsSL --retry 3 "$source/git-$version.tar.gz" -o git-source.tar.gz
-          tar -xzf git-source.tar.gz
+          archive="git-$version.tar.gz"
+          curl -fsSL --retry 3 "$source/$archive" -o "$archive"
+          printf '%s\n' "$checksums" | awk -v archive="$archive" '$2 == archive' | shasum -a 256 -c -
+          tar -xzf "$archive"
           prefix="$RUNNER_TEMP/latest-git"
           make -C "git-$version" -j 4 prefix="$prefix" NO_GETTEXT=YesPlease install
           printf '%s\n' "$prefix/bin" >> "$GITHUB_PATH"
@@ -117,6 +118,9 @@ jobs:
           $archive = Join-Path $env:RUNNER_TEMP $asset.name
           $directory = Join-Path $env:RUNNER_TEMP latest-git
           Invoke-WebRequest $asset.browser_download_url -OutFile $archive
+          if ("sha256:$((Get-FileHash -LiteralPath $archive).Hash)" -ne $asset.digest) {
+            throw "Portable Git archive digest verification failed."
+          }
           & "$env:ProgramFiles/7-Zip/7z.exe" x $archive "-o$directory" -y
           (Join-Path $directory cmd) >> $env:GITHUB_PATH
           "LATEST_GIT_VERSION=$($release.tag_name.TrimStart('v'))" >> $env:GITHUB_ENV
