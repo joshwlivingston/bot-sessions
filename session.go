@@ -183,6 +183,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	}()
 	argv, err = a.Settings(agent.Launch{
 		Worktree:     worktree,
+		Root:         root,
 		Self:         self,
 		Endpoint:     approvals.Endpoint(),
 		Argv:         argv,

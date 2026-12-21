@@ -93,6 +93,8 @@ type Process struct {
 type Launch struct {
 	// Worktree is the folder that the session works in.
 	Worktree string
+	// Root is the repository's main worktree.
+	Root string
 	// Self is the bot-sessions program that the session's hooks run.
 	Self string
 	// Endpoint locates the approval broker.

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -281,7 +282,7 @@ func fakeCodexSandbox(args []string) int {
 		return 2
 	}
 	profile, command := args[p+1], args[i+1:]
-	allowed := profile == ":danger-full-access"
+	allowed := profile == ":danger-full-access" && os.Getenv("BOT_SESSIONS_HOOK_FAILURE") != "denied"
 	for _, arg := range args[:i] {
 		table, ok := strings.CutPrefix(arg, "permissions."+profile+".filesystem=")
 		if !ok {
@@ -290,7 +291,7 @@ func fakeCodexSandbox(args []string) int {
 		var entries map[string]string
 		_ = json.Unmarshal([]byte(strings.ReplaceAll(table, `"="`, `":"`)), &entries)
 		for folder, access := range entries {
-			if access == "write" && strings.Contains(strings.Join(command, " "), folder) {
+			if access == "write" && strings.Contains(strings.Join(command, " "), folder) && os.Getenv("BOT_SESSIONS_HOOK_FAILURE") != "denied" {
 				allowed = true
 			}
 		}
@@ -309,7 +310,9 @@ func fakeCodexSandbox(args []string) int {
 }
 
 // The stand-in exposes the effective definitions through the same two
-// read-only requests as Codex. It never runs a model or a hook.
+// read-only requests as Codex. It never runs a model or a hook. Its user
+// layer holds BOT_SESSIONS_FAKE_CODEX_USER, as JSON, and by default trusts
+// the folder that config/read names and sets windows.sandbox.
 func fakeCodexConfig(args []string) {
 	// Codex's app server refuses a profile option.
 	if slices.Contains(args, "-p") {
@@ -326,14 +329,12 @@ func fakeCodexConfig(args []string) {
 		trust = "trusted"
 	}
 	problem := os.Getenv("BOT_SESSIONS_HOOK_FAILURE")
-	var reviewer, sandbox any
+	var reviewer any
 	switch problem {
 	case "trust":
 		trust = "untrusted"
 	case "reviewer":
 		reviewer = "auto_review"
-	case "read-only":
-		sandbox = "read-only"
 	}
 	for _, arg := range args {
 		key, definition, _ := strings.Cut(arg, "=")
@@ -381,6 +382,7 @@ func fakeCodexConfig(args []string) {
 		var req struct {
 			ID     int
 			Method string
+			Params struct{ Cwd string }
 		}
 		if in.Decode(&req) != nil {
 			return
@@ -390,7 +392,19 @@ func fakeCodexConfig(args []string) {
 		case "initialized":
 			continue
 		case "config/read":
-			result["config"] = map[string]any{"approvals_reviewer": reviewer, "mcp_servers": servers, "default_permissions": defaultPermissions, "permissions": permissions, "sandbox_mode": sandbox}
+			result["config"] = map[string]any{"approvals_reviewer": reviewer, "mcp_servers": servers, "default_permissions": defaultPermissions, "permissions": permissions}
+			user := map[string]any{"projects": map[string]any{req.Params.Cwd: map[string]string{"trust_level": "trusted"}}, "windows": map[string]string{"sandbox": "elevated"}}
+			if v := os.Getenv("BOT_SESSIONS_FAKE_CODEX_USER"); v != "" {
+				user = nil
+				if err := json.Unmarshal([]byte(v), &user); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
+			}
+			result["layers"] = []any{
+				map[string]any{"name": map[string]string{"type": "sessionFlags"}, "config": map[string]any{}},
+				map[string]any{"name": map[string]string{"type": "user", "file": filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")}, "config": user},
+			}
 		case "hooks/list":
 			result["data"] = []any{map[string]any{"hooks": hooks}}
 		}

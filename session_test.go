@@ -133,6 +133,7 @@ func installCodexHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CODEX_HOME", t.TempDir())
 	if path, err := exec.LookPath("codex"); err != nil || path != program {
 		t.Fatalf("stand-in path %q, %v", path, err)
 	}
@@ -218,7 +219,7 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 			}
 			file := filepath.Join(t.TempDir(), "args")
 			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
-			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "read-only")
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "denied")
 			t.Setenv("BOT_SESSIONS_ARGS", file)
 			args := sessionArgs(root, sessionSelf, s)
 			e.moveTo(wt)
@@ -226,7 +227,7 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 			e.run(args[1:], io.Discard, &stderr)
 			got := stderr.String()
 			want := "bot-sessions session: the session can't save its drafts: a shell command that creates a file in "
-			if !strings.HasPrefix(got, want) || !strings.Contains(got, " failed in Codex's sandbox with the permissions profile :read-only: Access is denied.; after you fix the access, run "+retry) {
+			if !strings.HasPrefix(got, want) || !strings.Contains(got, " failed in Codex's sandbox with the permissions profile bot_sessions_") || !strings.Contains(got, ": Access is denied.; after you fix the access, run "+retry) {
 				t.Fatalf("stderr %q, want %q and %q", got, want, retry)
 			}
 			if _, err := os.Stat(file); !os.IsNotExist(err) {
@@ -241,6 +242,64 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 			records, err := e.loadSessions()
 			if err != nil || len(records) != 1 || records[0].AgentPID != 0 || !strings.HasSuffix(records[0].Error, retry) {
 				t.Fatalf("records %+v, error %v", records, err)
+			}
+		})
+	}
+}
+
+func TestCodexSessionDropsWorkspaceWriteOption(t *testing.T) {
+	installCodexHelper(t)
+	e, wt := startedSession(t)
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	e.moveTo(wt)
+	var stderr strings.Builder
+	if code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "-s", "workspace-write", "plan 14"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	argv, profile, folders := codexPermissions(t, file)
+	if !strings.HasPrefix(profile, "bot_sessions_") || len(folders) != 1 {
+		t.Fatalf("profile %q, folders %q", profile, folders)
+	}
+	if slices.Contains(argv, "-s") || slices.Contains(argv, "workspace-write") {
+		t.Errorf("args %q keep -s workspace-write", argv)
+	}
+}
+
+func TestCodexSessionReadOnly(t *testing.T) {
+	installCodexHelper(t)
+	for _, tc := range []struct {
+		name, user string
+		args       []string
+		want       string
+	}{
+		{"-s read-only", "", []string{"-s", "read-only"}, "Codex runs it under -s read-only"},
+		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, nil, "Codex runs it read-only without sandbox_mode or a trust_level for "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, wt := startedSession(t)
+			root := e.dir
+			draft := filepath.Join(root, "plans", "14.draft.md")
+			writeFile(t, draft, "kept")
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", tc.user)
+			e.moveTo(wt)
+			var stderr strings.Builder
+			args := append(append([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex"}, tc.args...), "plan 14")
+			e.run(args, io.Discard, &stderr)
+			got := stderr.String()
+			retry := "; after you fix the access, run bot-sessions -C " + quoteWords([]string{root}) + " restart 14"
+			if !strings.HasPrefix(got, "bot-sessions session: the session can't save its drafts: "+tc.want) || !strings.HasSuffix(strings.TrimSpace(got), retry) {
+				t.Fatalf("stderr %q, want %q and %q", got, tc.want, retry)
+			}
+			if _, err := os.Stat(file); !os.IsNotExist(err) {
+				t.Fatalf("provider started: %v", err)
+			}
+			if readFile(t, draft) != "kept" {
+				t.Errorf("14.draft.md changed")
 			}
 		})
 	}
