@@ -442,7 +442,9 @@ func (e *env) endSession(rec session.Session) error {
 		r = runner.Terminal{KillWait: e.killWait}
 	}
 	if e.goos == "windows" && rec.AgentPID > 0 {
-		if err := e.endAgent(rec); err != nil {
+		// The runner skips Ctrl+C when the agent shares this process's
+		// console, as it does when a session ends itself.
+		if err := r.End(rec.AgentPID, rec.Started); err != nil {
 			return err
 		}
 		// A wrapper that stays, for example to show an error, is ended too.
