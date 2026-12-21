@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -139,8 +140,199 @@ func installCodexHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CODEX_HOME", t.TempDir())
 	if path, err := exec.LookPath("codex"); err != nil || path != program {
 		t.Fatalf("stand-in path %q, %v", path, err)
+	}
+}
+
+// codexPermissions returns the permissions profile that Codex's argv in
+// file selects, and the folders that the profile makes writable.
+func codexPermissions(t *testing.T, file string) (argv []string, profile string, folders []string) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(readFile(t, file)), &argv); err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range argv {
+		if v, ok := strings.CutPrefix(arg, "default_permissions="); ok {
+			profile, _ = strconv.Unquote(v)
+		}
+	}
+	for _, arg := range argv {
+		table, ok := strings.CutPrefix(arg, "permissions."+profile+".filesystem=")
+		if !ok || profile == "" {
+			continue
+		}
+		var entries map[string]string
+		if err := json.Unmarshal([]byte(strings.ReplaceAll(table, `"="write"`, `":"write"`)), &entries); err != nil {
+			t.Fatalf("filesystem table %s: %v", table, err)
+		}
+		for folder, access := range entries {
+			if access == "write" {
+				folders = append(folders, folder)
+			}
+		}
+	}
+	return argv, profile, folders
+}
+
+func TestCodexSessionDraftPermissions(t *testing.T) {
+	installCodexHelper(t)
+	for _, own := range [][]string{nil, {"-p", "mine"}} {
+		e, wt := startedSession(t)
+		root := e.dir
+		file := filepath.Join(t.TempDir(), "args")
+		t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+		t.Setenv("BOT_SESSIONS_ARGS", file)
+		e.moveTo(wt)
+		var stderr strings.Builder
+		args := append(append([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex"}, own...), "plan 14")
+		if code := e.run(args, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+			t.Fatalf("%q: exit %d, stderr %q", own, code, stderr.String())
+		}
+		argv, profile, folders := codexPermissions(t, file)
+		plans, _ := filepath.EvalSymlinks(filepath.Join(root, "plans"))
+		if !strings.HasPrefix(profile, "bot_sessions_") || len(folders) != 1 {
+			t.Fatalf("%q: profile %q, folders %q", own, profile, folders)
+		}
+		if folder, err := filepath.EvalSymlinks(folders[0]); err != nil || !e.samePath(folder, plans) {
+			t.Errorf("%q: folder %q, %v, want the plan folder in %s", own, folders[0], err, root)
+		}
+		if own != nil && !slices.Equal(argv[len(argv)-3:], []string{"-p", "mine", "plan 14"}) {
+			t.Errorf("args %q, want the maintainer's profile", argv)
+		}
+	}
+}
+
+func TestCodexSessionWithoutDraftAccess(t *testing.T) {
+	installCodexHelper(t)
+	for _, tc := range []struct{ mode, draft string }{
+		{"plan", "14.draft.md"}, {"build", "14.pr.md"}, {"review", "14.pr.md"}, {"draft", ""},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			e, wt := startedSession(t)
+			root := e.dir
+			s := opening{Session: &session.Session{Provider: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
+			retry := "bot-sessions -C " + quoteWords([]string{root}) + " restart 14"
+			if tc.mode == "draft" {
+				s.Issue = 0
+				s.promptFile = filepath.Join(t.TempDir(), "prompt")
+				writeFile(t, s.promptFile, "a finding")
+				retry = "bot-sessions -C " + quoteWords([]string{root}) + " draft --file " + quoteWords([]string{s.promptFile})
+			}
+			draft := filepath.Join(root, "plans", tc.draft)
+			if tc.draft != "" {
+				writeFile(t, draft, "kept")
+			}
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "denied")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			args := sessionArgs(root, sessionSelf, s)
+			e.moveTo(wt)
+			var stderr strings.Builder
+			e.run(args[1:], io.Discard, &stderr)
+			got := stderr.String()
+			want := "bot-sessions session: the session can't save its drafts: a shell command that creates a file in "
+			if !strings.HasPrefix(got, want) || !strings.Contains(got, " failed in Codex's sandbox with the permissions profile bot_sessions_") || !strings.Contains(got, ": Access is denied.; after you fix the access, run "+retry) {
+				t.Fatalf("stderr %q, want %q and %q", got, want, retry)
+			}
+			if _, err := os.Stat(file); !os.IsNotExist(err) {
+				t.Fatalf("provider started: %v", err)
+			}
+			if tc.draft != "" && readFile(t, draft) != "kept" {
+				t.Errorf("%s changed", tc.draft)
+			}
+			if tc.mode == "draft" && readFile(t, s.promptFile) != "a finding" {
+				t.Errorf("prompt file changed")
+			}
+			records, err := e.loadSessions()
+			if err != nil || len(records) != 1 || records[0].AgentPID != 0 || !strings.HasSuffix(records[0].Error, retry) {
+				t.Fatalf("records %+v, error %v", records, err)
+			}
+		})
+	}
+}
+
+func TestCodexSessionDropsWorkspaceWriteOption(t *testing.T) {
+	installCodexHelper(t)
+	e, wt := startedSession(t)
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	e.moveTo(wt)
+	var stderr strings.Builder
+	if code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "-s", "workspace-write", "plan 14"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	argv, profile, folders := codexPermissions(t, file)
+	if !strings.HasPrefix(profile, "bot_sessions_") || len(folders) != 1 {
+		t.Fatalf("profile %q, folders %q", profile, folders)
+	}
+	if slices.Contains(argv, "-s") || slices.Contains(argv, "workspace-write") {
+		t.Errorf("args %q keep -s workspace-write", argv)
+	}
+}
+
+func TestCodexSessionProfileRoots(t *testing.T) {
+	installCodexHelper(t)
+	shared := t.TempDir()
+	writeFile(t, filepath.Join(os.Getenv("CODEX_HOME"), "mine.config.toml"), "[sandbox_workspace_write]\nwritable_roots = ["+strconv.Quote(shared)+"]\n")
+	e, wt := startedSession(t)
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	e.moveTo(wt)
+	var stderr strings.Builder
+	if code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "-p", "mine", "plan 14"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	argv, _, folders := codexPermissions(t, file)
+	if len(folders) != 2 || folders[0] != shared && folders[1] != shared {
+		t.Errorf("folders %q, want %s and the plan folder", folders, shared)
+	}
+	if !slices.Equal(argv[len(argv)-3:], []string{"-p", "mine", "plan 14"}) {
+		t.Errorf("args %q, want the maintainer's profile", argv)
+	}
+}
+
+func TestCodexSessionReadOnly(t *testing.T) {
+	installCodexHelper(t)
+	for _, tc := range []struct {
+		name, user, failure string
+		args                []string
+		want                string
+	}{
+		{"-s read-only", "", "", []string{"-s", "read-only"}, "Codex runs it under -s read-only"},
+		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", nil, "Codex runs it read-only without sandbox_mode or a trust_level for "},
+		{"managed", "", "permissions", nil, `default_permissions is ":read-only" instead of the profile that lets the session save its drafts, check managed settings`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, wt := startedSession(t)
+			root := e.dir
+			draft := filepath.Join(root, "plans", "14.draft.md")
+			writeFile(t, draft, "kept")
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", tc.user)
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", tc.failure)
+			e.moveTo(wt)
+			var stderr strings.Builder
+			args := append(append([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex"}, tc.args...), "plan 14")
+			e.run(args, io.Discard, &stderr)
+			got := stderr.String()
+			retry := "; after you fix the access, run bot-sessions -C " + quoteWords([]string{root}) + " restart 14"
+			if !strings.HasPrefix(got, "bot-sessions session: the session can't save its drafts: "+tc.want) || !strings.HasSuffix(strings.TrimSpace(got), retry) {
+				t.Fatalf("stderr %q, want %q and %q", got, tc.want, retry)
+			}
+			if _, err := os.Stat(file); !os.IsNotExist(err) {
+				t.Fatalf("provider started: %v", err)
+			}
+			if readFile(t, draft) != "kept" {
+				t.Errorf("14.draft.md changed")
+			}
+		})
 	}
 }
 
@@ -154,7 +346,7 @@ func TestCodexSession(t *testing.T) {
 		{"plan", "plan 14", false, true},
 		{"build", "build 14", false, false},
 		{"review", "review 14", false, false},
-		{"draft", "draft an issue\nMessage: \"one\"\ntwo", true, false},
+		{"draft", "\"one\"\ntwo", true, false},
 		{"build", "build 14\nReason: \"one\"\ntwo", true, false},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -180,8 +372,12 @@ func TestCodexSession(t *testing.T) {
 			if code := e.run(args[1:], io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
 				t.Fatalf("exit %d, stderr %q", code, stderr.String())
 			}
+			prompt := tc.prompt
+			if tc.mode == "draft" {
+				prompt = session.Draft{}.MessagePrompt(prompt)
+			}
 			var got []string
-			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || len(got) < 3 || !slices.Equal(got[len(got)-3:], []string{"--model", "test", tc.prompt}) {
+			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || len(got) < 3 || !slices.Equal(got[len(got)-3:], []string{"--model", "test", prompt}) {
 				t.Fatalf("args %q, %v", got, err)
 			}
 			settings := strings.Join(got[:len(got)-3], " ")
@@ -1084,8 +1280,9 @@ func draftSession(t *testing.T, prompt string) ([]string, string, string) {
 }
 
 func TestDraftSessionPassesThePromptLast(t *testing.T) {
-	prompt := "draft an issue.\n\nMessage:\n\nline one\nline two"
-	args, mode, file := draftSession(t, prompt)
+	message := "line one\nline two"
+	prompt := session.Draft{}.MessagePrompt(message)
+	args, mode, file := draftSession(t, message)
 	if mode != "draft" {
 		t.Errorf("%s = %q, want draft", modeEnv, mode)
 	}

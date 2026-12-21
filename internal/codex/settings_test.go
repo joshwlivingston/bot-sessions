@@ -2,6 +2,10 @@ package codex
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -276,5 +280,238 @@ func TestReviewer(t *testing.T) {
 	err := checkReviewer("auto_review")
 	if err == nil || !strings.Contains(err.Error(), `"auto_review"`) || !strings.Contains(err.Error(), "config.toml") {
 		t.Fatalf("checkReviewer(auto_review) = %v", err)
+	}
+}
+
+func TestPermissionFlags(t *testing.T) {
+	t.Parallel()
+	const plans = `C:\projects\app\plans`
+	for _, c := range []struct {
+		name    string
+		base    base
+		want    []string
+		profile string
+	}{
+		{name: "custom", base: base{parent: "mine"}, want: []string{`p.extends="mine"`, `p.filesystem={"C:\\projects\\app\\plans"="write"}`}, profile: "p"},
+		{name: "workspace", base: base{parent: ":workspace"}, want: []string{`p.extends=":workspace"`, `p.filesystem={"C:\\projects\\app\\plans"="write"}`}, profile: "p"},
+		{name: "workspace-write keys", base: base{parent: ":workspace", roots: []string{"/srv/shared"}, network: true, excludeTmp: true, excludeSlashTmp: true}, want: []string{`p.extends=":workspace"`, `p.filesystem={"/srv/shared"="write","C:\\projects\\app\\plans"="write",":tmpdir"="read",":slash_tmp"="read"}`, "p.network.enabled=true"}, profile: "p"},
+		{name: "full access", base: base{parent: ":danger-full-access"}, profile: ":danger-full-access"},
+	} {
+		flags, profile := permissionFlags("p", c.base, []string{plans})
+		var want []string
+		for _, w := range c.want {
+			want = append(want, "-c", "permissions."+w)
+		}
+		if want != nil {
+			want = append(want, "-c", `default_permissions="p"`)
+		}
+		if !slices.Equal(flags, want) || profile != c.profile {
+			t.Errorf("%s: flags %q, profile %q, want %q, %q", c.name, flags, profile, want, c.profile)
+		}
+	}
+}
+
+func TestSandboxBase(t *testing.T) {
+	t.Parallel()
+	text := func(v string) *string { return &v }
+	yes := true
+	const wt, root = "/repo/.bot-sessions/worktrees/x", "/repo"
+	trust := func(folder, level string) sandboxLayer {
+		var l sandboxLayer
+		l.Projects = map[string]struct {
+			Trust *string `json:"trust_level" toml:"trust_level"`
+		}{folder: {Trust: text(level)}}
+		return l
+	}
+	windows := sandboxLayer{}
+	windows.Windows.Sandbox = text("elevated")
+	workspace := sandboxLayer{Sandbox: text("workspace-write")}
+	keys := workspace
+	keys.Write.Roots = &[]string{"/srv"}
+	keys.Write.Network, keys.Write.ExcludeTmp = &yes, &yes
+	lower := sandboxLayer{Sandbox: text("read-only")}
+	lower.Write.Roots, lower.Write.ExcludeSlashTmp = &[]string{"/ignored"}, &yes
+	for _, c := range []struct {
+		name   string
+		layers []sandboxLayer
+		flag   string
+		goos   string
+		want   base
+	}{
+		{"-s over default_permissions", []sandboxLayer{{Permissions: text(":workspace")}}, "read-only", "linux", base{parent: ":read-only", readOnly: "Codex runs it under -s read-only"}},
+		{"default_permissions over sandbox_mode", []sandboxLayer{{Sandbox: text("read-only")}, {Permissions: text("mine")}}, "", "linux", base{parent: "mine"}},
+		{"read-only default_permissions", []sandboxLayer{{Permissions: text(":read-only")}}, "", "linux", base{parent: ":read-only", readOnly: `Codex runs it under default_permissions = ":read-only"`}},
+		{"higher layer wins per key", []sandboxLayer{keys, lower}, "", "linux", base{parent: ":workspace", roots: []string{"/srv"}, network: true, excludeTmp: true, excludeSlashTmp: true}},
+		{"sandbox_mode read-only", []sandboxLayer{lower, workspace}, "", "linux", base{parent: ":read-only", readOnly: `Codex runs it under sandbox_mode = "read-only"`}},
+		{"full access", nil, "danger-full-access", "windows", base{parent: ":danger-full-access"}},
+		{"trusted worktree", []sandboxLayer{trust(wt, "trusted")}, "", "linux", base{parent: ":workspace"}},
+		{"trusted main worktree", []sandboxLayer{trust(root+"/", "trusted")}, "", "linux", base{parent: ":workspace"}},
+		{"untrusted", []sandboxLayer{trust(root, "untrusted")}, "", "linux", base{parent: ":workspace"}},
+		{"case on Windows", []sandboxLayer{trust(`C:\Repo`, "trusted"), windows}, "", "windows", base{parent: ":workspace"}},
+		{"missing trust_level", []sandboxLayer{trust("/other", "trusted")}, "", "linux", base{parent: ":read-only", readOnly: "Codex runs it read-only without sandbox_mode or a trust_level for " + wt + " or " + root + " in projects"}},
+		{"Windows without windows.sandbox", []sandboxLayer{workspace}, "", "windows", base{parent: ":read-only", readOnly: `Codex runs sandbox_mode = "workspace-write" read-only on Windows while windows.sandbox is unset`}},
+		{"Windows -s without windows.sandbox", nil, "workspace-write", "windows", base{parent: ":read-only", readOnly: "Codex runs -s workspace-write read-only on Windows while windows.sandbox is unset"}},
+		{"Windows with windows.sandbox", []sandboxLayer{workspace, windows}, "", "windows", base{parent: ":workspace"}},
+		{"Windows default_permissions", []sandboxLayer{{Permissions: text(":workspace")}}, "", "windows", base{parent: ":workspace"}},
+	} {
+		w, r := wt, root
+		if c.goos == "windows" && c.name == "case on Windows" {
+			w, r = `C:\Repo\.bot-sessions\worktrees\x`, `c:\repo`
+		}
+		got, err := sandboxBase(c.layers, c.flag, w, r, c.goos)
+		if err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v, %v, want %+v", c.name, got, err, c.want)
+		}
+	}
+	if _, err := sandboxBase(nil, "open", wt, root, "linux"); err == nil || err.Error() != `Codex lacks the sandbox mode "open" from -s open` {
+		t.Errorf("unknown mode: %v", err)
+	}
+}
+
+func TestProfileLayer(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	user := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(filepath.Join(dir, "p1.config.toml"), []byte("sandbox_mode = \"read-only\"\n[sandbox_workspace_write]\nwritable_roots = [\"/srv\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mode := func(v string) sandboxLayer { return sandboxLayer{Sandbox: &v} }
+	layers := []layer{
+		{Name: struct{ Type, File string }{Type: "project"}, Config: mode("danger-full-access"), DisabledReason: "untrusted"},
+		{Name: struct{ Type, File string }{Type: "user", File: user}, Config: mode("workspace-write")},
+	}
+	for _, c := range []struct {
+		name, profile string
+		layers        []layer
+		want          string
+	}{
+		{"profile over user", "p1", layers, "read-only"},
+		{"project over profile", "p1", append([]layer{{Name: struct{ Type, File string }{Type: "project"}, Config: mode("danger-full-access")}}, layers...), "danger-full-access"},
+		{"missing profile", "p2", layers, "workspace-write"},
+		{"without profile", "", layers, "workspace-write"},
+	} {
+		keys, err := sandboxLayers(c.layers, c.profile)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := first(keys, func(l sandboxLayer) *string { return l.Sandbox }); got == nil || *got != c.want {
+			t.Errorf("%s: sandbox_mode %v, want %s", c.name, got, c.want)
+		}
+	}
+	keys, _ := sandboxLayers(layers, "p1")
+	if roots := first(keys, func(l sandboxLayer) *[]string { return l.Write.Roots }); roots == nil || !slices.Equal(*roots, []string{"/srv"}) {
+		t.Errorf("writable_roots %v", roots)
+	}
+}
+
+func TestProfileRefusesApprovalSettings(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	user := filepath.Join(dir, "config.toml")
+	for _, c := range []struct{ text, want string }{
+		{"model = \"x\"\n", ""},
+		{"[hooks]\n", "the Codex setting hooks in %s conflicts with session approval"},
+		{"approvals_reviewer = \"auto_review\"\n", "the Codex setting approvals_reviewer in %s conflicts with session approval"},
+		{"[mcp_servers.x]\ncommand = \"x\"\n", "the Codex setting mcp_servers in %s conflicts with session approval"},
+		{"[shell_environment_policy]\ninherit = \"all\"\n", "the Codex setting shell_environment_policy in %s conflicts with session approval"},
+		{"[features]\nhooks = false\n", "features.hooks is false in %s; enable features.hooks to start a Codex session"},
+		{"[features]\ncodex_hooks = false\n", "features.codex_hooks is false in %s; enable features.hooks to start a Codex session"},
+	} {
+		file := filepath.Join(dir, "p.config.toml")
+		if err := os.WriteFile(file, []byte(c.text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := readProfile(user, "p")
+		got, want := fmt.Sprint(err), "<nil>"
+		if c.want != "" {
+			want = fmt.Sprintf(c.want, file)
+		}
+		if got != want {
+			t.Errorf("%q: %s, want %s", c.text, got, want)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "p.config.toml"), []byte("sandbox_mode = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readProfile(user, "p"); err == nil || !strings.HasPrefix(err.Error(), "reading the Codex profile "+filepath.Join(dir, "p.config.toml")+": toml: ") {
+		t.Errorf("wrong type: %v", err)
+	}
+}
+
+func TestProfileName(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		own  []string
+		want string
+	}{
+		{nil, ""}, {[]string{"-p", "mine"}, "mine"}, {[]string{"-p=mine"}, "mine"}, {[]string{"--profile=mine"}, "mine"}, {[]string{"--profile", "mine"}, "mine"},
+	} {
+		if got := profileName(c.own); got != c.want {
+			t.Errorf("profileName(%q) = %q, want %q", c.own, got, c.want)
+		}
+	}
+}
+
+func TestConfigFlagsProfile(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ args, profile []string }{
+		{[]string{"-p", "mine", "-c", "model=x", "go"}, []string{"-p", "mine"}},
+		{[]string{"--profile=mine", "-c", "model=x"}, []string{"--profile=mine"}},
+		{[]string{"-pmine", "-c", "model=x"}, []string{"-p=mine"}},
+		{[]string{"-c", "model=x", "--model", "test"}, nil},
+	} {
+		o, err := configFlags(c.args)
+		if err != nil || !slices.Equal(o.flags, []string{"-c", "model=x"}) || !slices.Equal(o.profile, c.profile) || o.sandbox != "" {
+			t.Errorf("%q: %+v, %v", c.args, o, err)
+		}
+	}
+}
+
+func TestConfigFlagsSandbox(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		args []string
+		at   []int
+	}{
+		{[]string{"-c", "model=x", "-s", "workspace-write", "go"}, []int{2, 3}},
+		{[]string{"-c", "model=x", "-sworkspace-write"}, []int{2}},
+		{[]string{"-c", "model=x", "-s=workspace-write"}, []int{2}},
+		{[]string{"-c", "model=x", "--sandbox", "workspace-write"}, []int{2, 3}},
+		{[]string{"-c", "model=x", "--sandbox=workspace-write"}, []int{2}},
+	} {
+		o, err := configFlags(c.args)
+		if err != nil || o.sandbox != "workspace-write" || !slices.Equal(o.sandboxArgs, c.at) || !slices.Equal(o.flags, []string{"-c", "model=x"}) {
+			t.Errorf("%q: %+v, %v", c.args, o, err)
+		}
+	}
+	for _, bypass := range []string{"--dangerously-bypass-approvals-and-sandbox", "--yolo"} {
+		if o, err := configFlags([]string{"-s", "workspace-write", bypass}); err != nil || o.sandbox != "danger-full-access" || o.sandboxArgs != nil {
+			t.Errorf("%s: %+v, %v", bypass, o, err)
+		}
+	}
+	if o, err := configFlags([]string{"--", "-s", "read-only"}); err != nil || o.sandbox != "" {
+		t.Errorf("after --: %+v, %v", o, err)
+	}
+}
+
+func TestProbeCommandKeepsExistingFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "plan.md"), []byte("kept"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	argv := probeCommand(dir, "plan.md")
+	if err := exec.Command(argv[0], argv[1:]...).Run(); err == nil {
+		t.Fatal("the probe overwrote an existing file")
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "plan.md")); err != nil || string(data) != "kept" {
+		t.Fatalf("file after the probe: %q, %v", data, err)
+	}
+	argv = probeCommand(dir, "new.md")
+	if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
+		t.Fatalf("new file: %v: %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.md")); !os.IsNotExist(err) {
+		t.Fatalf("the probe left its file: %v", err)
 	}
 }

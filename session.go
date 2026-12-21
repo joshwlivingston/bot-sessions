@@ -114,11 +114,17 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		}
 	}()
 	if opts.promptFile != "" {
-		prompt, err := os.ReadFile(e.path(opts.promptFile))
+		data, err := os.ReadFile(e.path(opts.promptFile))
 		if err != nil {
 			return err
 		}
-		argv = append(argv, string(prompt))
+		prompt := string(data)
+		// A draft's prompt file holds the message alone, so draft --file
+		// can start it again.
+		if opts.Mode == "draft" {
+			prompt = session.Draft{}.MessagePrompt(prompt)
+		}
+		argv = append(argv, prompt)
 	}
 	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
@@ -182,17 +188,22 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		}
 	}()
 	argv, err = a.Settings(agent.Launch{
-		Worktree:  worktree,
-		Self:      self,
-		Endpoint:  approvals.Endpoint(),
-		Argv:      argv,
-		Step:      opts.Step(),
-		InPlace:   opts.InPlace(),
-		Rules:     rules,
-		RuleCalls: rulesCalls(),
-		RepoRules: func() map[string]bool { return e.repoRules(worktree) },
-		Identify:  managedCalls,
+		Worktree:     worktree,
+		Root:         root,
+		Self:         self,
+		Endpoint:     approvals.Endpoint(),
+		Argv:         argv,
+		Step:         opts.Step(),
+		InPlace:      opts.InPlace(),
+		Rules:        rules,
+		RuleCalls:    rulesCalls(),
+		RepoRules:    func() map[string]bool { return e.repoRules(worktree) },
+		Identify:     managedCalls,
+		DraftFolders: draftFolders(root, opts.Mode),
 	})
+	if errors.Is(err, agent.ErrAccess) {
+		return fmt.Errorf("%w; after you fix the access, run %s", err, quoteWords(e.retryStart(root, opts)))
+	}
 	if err != nil {
 		return err
 	}
@@ -271,6 +282,16 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		return errors.New(missedHandOff(self, root, pending))
 	}
 	return nil
+}
+
+// retryStart is the command that starts opts's session again after a
+// failed start, with root as the main worktree. A draft session reads its
+// kept prompt file.
+func (e *env) retryStart(root string, opts opening) []string {
+	if opts.Mode == "draft" {
+		return []string{"bot-sessions", "-C", root, "draft", "--file", e.path(opts.promptFile)}
+	}
+	return []string{"bot-sessions", "-C", root, "restart", strconv.Itoa(opts.Issue)}
 }
 
 // pendingNext returns the next command that worktree's session recorded and
