@@ -48,8 +48,14 @@ type settings struct {
 	Hooks  []hook
 }
 
+type layerName struct {
+	Type, File string
+	// DotCodexFolder is a project layer's .codex folder.
+	DotCodexFolder string
+}
+
 type layer struct {
-	Name struct{ Type, File string }
+	Name layerName
 	// DisabledReason is set when Codex skips the layer, such as the
 	// .codex folder of an untrusted project.
 	DisabledReason string
@@ -59,6 +65,11 @@ type layer struct {
 // sandboxLayer holds the keys of one config layer that decide the session's
 // sandbox. A nil pointer marks an unset key.
 type sandboxLayer struct {
+	// Type is the layer's type, such as "user" or "sessionFlags", and File
+	// is its config file, or "" without one.
+	Type string `json:"-" toml:"-"`
+	File string `json:"-" toml:"-"`
+
 	Permissions *string `json:"default_permissions" toml:"default_permissions"`
 	Sandbox     *string `json:"sandbox_mode" toml:"sandbox_mode"`
 	Write       struct {
@@ -424,8 +435,8 @@ type base struct {
 	// parent is the permissions profile that the session's profile
 	// extends, such as ":workspace", ":read-only" or ":danger-full-access".
 	parent string
-	// readOnly explains why the session runs read-only.
-	readOnly string
+	// access explains why the session runs read-only, or is nil.
+	access *agent.AccessError
 	// The sandbox_workspace_write keys, which a parent from a legacy
 	// workspace-write sandbox copies.
 	roots                                []string
@@ -433,14 +444,42 @@ type base struct {
 }
 
 // first returns the value of the first layer in layers, highest first, that
-// sets a key, or nil when every layer leaves it unset.
-func first[T any](layers []sandboxLayer, key func(sandboxLayer) *T) *T {
+// sets a key, and that layer, or nil when every layer leaves it unset.
+func first[T any](layers []sandboxLayer, key func(sandboxLayer) *T) (*T, sandboxLayer) {
 	for _, l := range layers {
 		if v := key(l); v != nil {
-			return v
+			return v, l
 		}
 	}
-	return nil
+	return nil, sandboxLayer{}
+}
+
+// readOnly is the access error for the layer l that sets key to read-only.
+// fix is the change to the config file.
+func readOnly(l sandboxLayer, key, fix string) *agent.AccessError {
+	switch {
+	case l.Type == "sessionFlags":
+		return &agent.AccessError{Cause: "Codex starts the session read-only because of a -c flag.", Fix: "Remove the -c flag that sets " + key + " from the Codex command."}
+	case l.File == "":
+		return &agent.AccessError{Cause: "A device policy sets " + key + " to read-only.", Fix: "Ask the administrator who manages it."}
+	}
+	return &agent.AccessError{Cause: "Codex starts the session read-only because of " + key + ".", File: l.File, Fix: fix}
+}
+
+// userFile returns the user layer's file in layers, or the config.toml
+// that Codex reads from CODEX_HOME or ~/.codex.
+func userFile(layers []sandboxLayer) string {
+	for _, l := range layers {
+		if l.Type == "user" && l.File != "" {
+			return l.File
+		}
+	}
+	home := os.Getenv("CODEX_HOME")
+	if home == "" {
+		dir, _ := os.UserHomeDir()
+		home = filepath.Join(dir, ".codex")
+	}
+	return filepath.Join(home, "config.toml")
 }
 
 // sandboxBase resolves the session's sandbox from the -s option's value
@@ -448,35 +487,37 @@ func first[T any](layers []sandboxLayer, key func(sandboxLayer) *T) *T {
 // worktree and root, the main worktree, as Codex does on goos.
 func sandboxBase(layers []sandboxLayer, flag, worktree, root, goos string) (base, error) {
 	mode, source := flag, "-s "+flag
+	access := &agent.AccessError{Cause: "Codex starts the session read-only because of -s read-only.", Fix: "Remove -s read-only from the Codex command, or use -s workspace-write."}
 	if flag == "" {
-		if p := first(layers, func(l sandboxLayer) *string { return l.Permissions }); p != nil {
+		if p, l := first(layers, func(l sandboxLayer) *string { return l.Permissions }); p != nil {
 			if *p == ":read-only" {
-				return base{parent: *p, readOnly: `Codex runs it under default_permissions = ":read-only"`}, nil
+				return base{parent: *p, access: readOnly(l, "default_permissions", `Set default_permissions = ":workspace", or remove the line.`)}, nil
 			}
 			return base{parent: *p}, nil
 		}
-		if m := first(layers, func(l sandboxLayer) *string { return l.Sandbox }); m != nil {
+		if m, l := first(layers, func(l sandboxLayer) *string { return l.Sandbox }); m != nil {
 			mode, source = *m, "sandbox_mode = "+quote(*m)
+			access = readOnly(l, "sandbox_mode", `Set sandbox_mode = "workspace-write".`)
 		} else if folder := trusted(layers, goos, worktree, root); folder != "" {
 			mode, source = "workspace-write", "the trust_level for "+folder
 		} else {
-			return base{parent: ":read-only", readOnly: fmt.Sprintf("Codex runs it read-only without sandbox_mode or a trust_level for %s or %s in projects", worktree, root)}, nil
+			return base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex runs an untrusted project read-only.", File: userFile(layers), Fix: "Add these lines:\n  [projects.'" + root + "']\n  trust_level = \"trusted\""}}, nil
 		}
 	}
 	switch mode {
 	case "read-only":
-		return base{parent: ":read-only", readOnly: "Codex runs it under " + source}, nil
+		return base{parent: ":read-only", access: access}, nil
 	case "danger-full-access":
 		return base{parent: ":danger-full-access"}, nil
 	case "workspace-write":
 	default:
 		return base{}, fmt.Errorf("Codex lacks the sandbox mode %q from %s", mode, source)
 	}
-	if goos == "windows" && first(layers, func(l sandboxLayer) *string { return l.Windows.Sandbox }) == nil {
-		return base{parent: ":read-only", readOnly: "Codex runs " + source + " read-only on Windows while windows.sandbox is unset"}, nil
+	if v, _ := first(layers, func(l sandboxLayer) *string { return l.Windows.Sandbox }); goos == "windows" && v == nil {
+		return base{parent: ":read-only", access: &agent.AccessError{Cause: "Codex runs this project read-only on Windows until windows.sandbox is set.", File: userFile(layers), Fix: "Add these lines:\n  [windows]\n  sandbox = \"elevated\""}}, nil
 	}
 	b := base{parent: ":workspace"}
-	if r := first(layers, func(l sandboxLayer) *[]string { return l.Write.Roots }); r != nil {
+	if r, _ := first(layers, func(l sandboxLayer) *[]string { return l.Write.Roots }); r != nil {
 		b.roots = *r
 	}
 	for _, k := range []struct {
@@ -487,7 +528,7 @@ func sandboxBase(layers []sandboxLayer, flag, worktree, root, goos string) (base
 		{&b.excludeTmp, func(l sandboxLayer) *bool { return l.Write.ExcludeTmp }},
 		{&b.excludeSlashTmp, func(l sandboxLayer) *bool { return l.Write.ExcludeSlashTmp }},
 	} {
-		if v := first(layers, k.key); v != nil {
+		if v, _ := first(layers, k.key); v != nil {
 			*k.value = *v
 		}
 	}
@@ -498,8 +539,8 @@ func sandboxBase(layers []sandboxLayer, flag, worktree, root, goos string) (base
 // from its file next to userFile, the user's config.toml. A missing file is
 // an empty layer. The file can't change the session's hooks or approval.
 func readProfile(userFile, name string) (sandboxLayer, error) {
-	var l sandboxLayer
 	path := filepath.Join(filepath.Dir(userFile), name+".config.toml")
+	l := sandboxLayer{Type: "profile", File: path}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return l, nil
@@ -543,9 +584,25 @@ func sandboxLayers(layers []layer, profile string) ([]sandboxLayer, error) {
 			}
 			keys = append(keys, p)
 		}
-		keys = append(keys, l.Config)
+		c := l.Config
+		c.Type, c.File = l.Name.Type, l.Name.File
+		if l.Name.DotCodexFolder != "" {
+			c.File = filepath.Join(l.Name.DotCodexFolder, "config.toml")
+		}
+		keys = append(keys, c)
 	}
 	return keys, nil
+}
+
+// replaced is the access error for final, whose default_permissions
+// replaces the session's permissions profile name.
+func replaced(final []layer, name string) *agent.AccessError {
+	layers, _ := sandboxLayers(final, "")
+	p, l := first(layers, func(l sandboxLayer) *string { return l.Permissions })
+	if p == nil || *p == name || l.File == "" {
+		return &agent.AccessError{Cause: "A device policy replaces the session's permissions profile.", Fix: "Ask the administrator who manages it."}
+	}
+	return &agent.AccessError{Cause: "A managed config replaces the session's permissions profile.", File: l.File, Fix: "Remove default_permissions from the file, or ask the administrator who manages it."}
 }
 
 // profileName returns the profile that the profile option own, such as
@@ -614,8 +671,9 @@ func permissionFlags(name string, b base, folders []string) (flags []string, pro
 
 // probe runs a shell command that creates a file in each folder and removes
 // it, through Codex's sandbox with flags, the maintainer's profile option
-// own and the permissions profile. An error is an *agent.AccessError.
-func probe(dir string, flags, own []string, profile string, folders []string) error {
+// own and the permissions profile. An error is an *agent.AccessError that
+// names file, the user's config file.
+func probe(dir string, flags, own []string, profile string, folders []string, file string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	for _, folder := range folders {
@@ -629,7 +687,7 @@ func probe(dir string, flags, own []string, profile string, folders []string) er
 			if output == "" {
 				output = err.Error()
 			}
-			return &agent.AccessError{Cause: fmt.Sprintf("a shell command that creates a file in %s failed in Codex's sandbox with the permissions profile %s: %s", folder, profile, output)}
+			return &agent.AccessError{Cause: "Codex's sandbox refused a test file in " + folder + ".", File: file, Fix: "Check windows.sandbox and the [permissions] tables in the file, then retry.", Output: output}
 		}
 	}
 	return nil
@@ -678,8 +736,8 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		if err != nil {
 			return nil, err
 		}
-		if b.readOnly != "" {
-			return nil, &agent.AccessError{Cause: b.readOnly}
+		if b.access != nil {
+			return nil, b.access
 		}
 		permissions, profile = permissionFlags(name, b, folders)
 		flags = append(flags, permissions...)
@@ -710,7 +768,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 			return err
 		}
 		if len(permissions) > 0 && final.Config.Permissions != name {
-			return &agent.AccessError{Cause: fmt.Sprintf("default_permissions is %q instead of the profile that lets the session save its drafts, check managed settings", final.Config.Permissions)}
+			return replaced(final.Layers, name)
 		}
 		server := final.Config.Servers[name]
 		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) || !slices.Contains(server.Omit, "direct") || !slices.Contains(server.Omit, "deferred") || !slices.Contains(server.Omit, "code_mode") {
@@ -729,7 +787,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		return nil, err
 	}
 	if len(folders) > 0 {
-		if err := probe(dir, flags, own, profile, folders); err != nil {
+		if err := probe(dir, flags, own, profile, folders, userFile(layers)); err != nil {
 			return nil, err
 		}
 	}

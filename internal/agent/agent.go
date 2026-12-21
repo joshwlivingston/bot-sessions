@@ -86,15 +86,17 @@ type AccessError struct {
 	File string
 	// Fix is the change that removes the cause. It may span lines.
 	Fix string
+	// Output is the agent's own output about the cause, or "".
+	Output string
 }
 
 // Error prints the error as labeled lines, one for each field that is set.
 func (e *AccessError) Error() string {
 	var b strings.Builder
 	b.WriteString(ErrAccess.Error())
-	for _, f := range []struct{ label, value string }{{"Cause:", e.Cause}, {"File:", e.File}, {"Fix:", e.Fix}} {
+	for _, f := range []struct{ label, value string }{{"Cause:", e.Cause}, {"File:", e.File}, {"Fix:", e.Fix}, {"Output:", e.Output}} {
 		if f.value != "" {
-			fmt.Fprintf(&b, "\n  %-6s %s", f.label, strings.ReplaceAll(f.value, "\n", "\n         "))
+			fmt.Fprintf(&b, "\n  %-7s %s", f.label, strings.ReplaceAll(f.value, "\n", "\n          "))
 		}
 	}
 	return b.String()
