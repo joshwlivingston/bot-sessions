@@ -322,8 +322,8 @@ func TestCodexSessionReadOnly(t *testing.T) {
 			args := append(append([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex"}, tc.args...), "plan 14")
 			e.run(args, io.Discard, &stderr)
 			got := stderr.String()
-			retry := "; after you fix the access, run bot-sessions -C " + quoteWords([]string{root}) + " restart 14"
-			if !strings.HasPrefix(got, "bot-sessions session: the session can't save its drafts: "+tc.want) || !strings.HasSuffix(strings.TrimSpace(got), retry) {
+			retry := "\n  Retry: bot-sessions -C " + quoteWords([]string{root}) + " restart 14\n"
+			if !strings.HasPrefix(got, "bot-sessions session: the session can't save its drafts\n  Cause: "+tc.want) || !strings.HasSuffix(got, retry) {
 				t.Fatalf("stderr %q, want %q and %q", got, tc.want, retry)
 			}
 			if _, err := os.Stat(file); !os.IsNotExist(err) {

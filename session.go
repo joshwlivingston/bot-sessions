@@ -202,7 +202,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		DraftFolders: draftFolders(root, opts.Mode),
 	})
 	if errors.Is(err, agent.ErrAccess) {
-		return fmt.Errorf("%w; after you fix the access, run %s", err, quoteWords(e.retryStart(root, opts)))
+		return fmt.Errorf("%w\n  Retry: %s", err, quoteWords(e.retryStart(root, opts)))
 	}
 	if err != nil {
 		return err

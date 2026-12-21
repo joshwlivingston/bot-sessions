@@ -614,7 +614,7 @@ func permissionFlags(name string, b base, folders []string) (flags []string, pro
 
 // probe runs a shell command that creates a file in each folder and removes
 // it, through Codex's sandbox with flags, the maintainer's profile option
-// own and the permissions profile. An error wraps agent.ErrAccess.
+// own and the permissions profile. An error is an *agent.AccessError.
 func probe(dir string, flags, own []string, profile string, folders []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -629,7 +629,7 @@ func probe(dir string, flags, own []string, profile string, folders []string) er
 			if output == "" {
 				output = err.Error()
 			}
-			return fmt.Errorf("%w: a shell command that creates a file in %s failed in Codex's sandbox with the permissions profile %s: %s", agent.ErrAccess, folder, profile, output)
+			return &agent.AccessError{Cause: fmt.Sprintf("a shell command that creates a file in %s failed in Codex's sandbox with the permissions profile %s: %s", folder, profile, output)}
 		}
 	}
 	return nil
@@ -679,7 +679,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 			return nil, err
 		}
 		if b.readOnly != "" {
-			return nil, fmt.Errorf("%w: %s", agent.ErrAccess, b.readOnly)
+			return nil, &agent.AccessError{Cause: b.readOnly}
 		}
 		permissions, profile = permissionFlags(name, b, folders)
 		flags = append(flags, permissions...)
@@ -710,7 +710,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 			return err
 		}
 		if len(permissions) > 0 && final.Config.Permissions != name {
-			return fmt.Errorf("%w: default_permissions is %q instead of the profile that lets the session save its drafts, check managed settings", agent.ErrAccess, final.Config.Permissions)
+			return &agent.AccessError{Cause: fmt.Sprintf("default_permissions is %q instead of the profile that lets the session save its drafts, check managed settings", final.Config.Permissions)}
 		}
 		server := final.Config.Servers[name]
 		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) || !slices.Contains(server.Omit, "direct") || !slices.Contains(server.Omit, "deferred") || !slices.Contains(server.Omit, "code_mode") {

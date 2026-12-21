@@ -4,8 +4,10 @@ package agent
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -73,6 +75,32 @@ type Agent interface {
 // ErrAccess marks a session that can't run shell commands or write to one
 // of its draft folders. The session's start stops before the agent opens.
 var ErrAccess = errors.New("the session can't save its drafts")
+
+// AccessError is an ErrAccess that names its cause and the change that
+// removes it.
+type AccessError struct {
+	// Cause names the reason in a few words.
+	Cause string
+	// File is the full path of the config file to change, or "" when the
+	// cause sits on the agent's command line.
+	File string
+	// Fix is the change that removes the cause. It may span lines.
+	Fix string
+}
+
+// Error prints the error as labeled lines, one for each field that is set.
+func (e *AccessError) Error() string {
+	var b strings.Builder
+	b.WriteString(ErrAccess.Error())
+	for _, f := range []struct{ label, value string }{{"Cause:", e.Cause}, {"File:", e.File}, {"Fix:", e.Fix}} {
+		if f.value != "" {
+			fmt.Fprintf(&b, "\n  %-6s %s", f.label, strings.ReplaceAll(f.value, "\n", "\n         "))
+		}
+	}
+	return b.String()
+}
+
+func (e *AccessError) Is(target error) bool { return target == ErrAccess }
 
 // Process is a session's running agent.
 type Process struct {
