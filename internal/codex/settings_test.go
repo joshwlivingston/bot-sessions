@@ -2,6 +2,8 @@ package codex
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -264,5 +266,35 @@ func TestReviewer(t *testing.T) {
 	err := checkReviewer("auto_review")
 	if err == nil || !strings.Contains(err.Error(), `"auto_review"`) || !strings.Contains(err.Error(), "config.toml") {
 		t.Fatalf("checkReviewer(auto_review) = %v", err)
+	}
+}
+
+func TestWriteProfile(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	name, err := writeProfile(home, []string{"/srv/shared", `C:\projects\app\plans`})
+	if err != nil || !strings.HasPrefix(name, "bot-sessions-") {
+		t.Fatalf("name %q, %v", name, err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, name+".config.toml"))
+	if want := "[sandbox_workspace_write]\nwritable_roots = [\"/srv/shared\", \"C:\\\\projects\\\\app\\\\plans\"]\n"; err != nil || string(data) != want {
+		t.Fatalf("profile %q, %v, want %q", data, err, want)
+	}
+	if other, err := writeProfile(home, nil); err != nil || other == name {
+		t.Fatalf("second profile %q, %v", other, err)
+	}
+}
+
+func TestOwnProfileConflictsWithDraftFolders(t *testing.T) {
+	t.Parallel()
+	for _, argv := range [][]string{{"codex", "-p", "mine"}, {"codex", "--profile=mine"}, {"codex", "-pmine"}} {
+		var profile string
+		_, err := sessionFlags(t.TempDir(), "self", "endpoint", "", argv, nil, nil, nil, []string{"plans"}, &profile)
+		if err == nil || !strings.Contains(err.Error(), "the Codex option") || !strings.Contains(err.Error(), "conflicts with the profile that lets the session save its drafts") || profile != "" {
+			t.Errorf("%q: %v, profile %q", argv, err, profile)
+		}
+	}
+	if _, own, err := configFlags([]string{"--model", "test"}); own != "" || err != nil {
+		t.Errorf("without a profile: %q, %v", own, err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -146,6 +147,17 @@ func TestMain(m *testing.M) {
 		if err := os.WriteFile(file+".tokens", []byte(tokens), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
+		}
+		// A Codex session's -p profile goes to that name plus .profile.
+		if i := slices.Index(os.Args, "-p"); i > 0 && i+1 < len(os.Args) {
+			profile, err := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), os.Args[i+1]+".config.toml"))
+			if err == nil {
+				err = os.WriteFile(file+".profile", profile, 0o644)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
 		}
 	case "mark":
 		// A settings level's hook: append the level and its env value to

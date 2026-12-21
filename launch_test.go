@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,5 +76,26 @@ func TestFreshBaseRemoteWithoutMainOrHead(t *testing.T) {
 	base, err := e.freshBase(dir, "origin")
 	if want := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD")); err != nil || base != want {
 		t.Errorf("after set-head, freshBase() = %q, %v, want %q", base, err, want)
+	}
+}
+
+func TestDraftFolders(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join("repo", "main")
+	plans := []string{filepath.Join(root, "plans")}
+	for _, c := range []struct {
+		mode string
+		want []string
+	}{
+		{"draft", []string{os.TempDir()}},
+		{"plan", plans},
+		{"build", plans},
+		{"review", plans},
+		{"setup", nil},
+		{"", nil},
+	} {
+		if got := draftFolders(root, c.mode); !slices.Equal(got, c.want) {
+			t.Errorf("draftFolders(%q) = %q, want %q", c.mode, got, c.want)
+		}
 	}
 }

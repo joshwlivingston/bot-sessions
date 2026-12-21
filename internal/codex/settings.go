@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -28,7 +30,11 @@ type settings struct {
 	Config struct {
 		Features map[string]any
 		Reviewer string `json:"approvals_reviewer"`
-		Servers  map[string]struct {
+		Sandbox  string `json:"sandbox_mode"`
+		Write    struct {
+			Roots []string `json:"writable_roots"`
+		} `json:"sandbox_workspace_write"`
+		Servers map[string]struct {
 			Command           string
 			Args              []string
 			Enabled, Required bool
@@ -312,13 +318,14 @@ func configure(dir string, flags, state []string, required []RequiredHook, read 
 // ValidateArgs refuses the flags that conflict with the session's hooks and
 // approval.
 func (Codex) ValidateArgs(args []string) error {
-	_, err := configFlags(args)
+	_, _, err := configFlags(args)
 	return err
 }
 
-// The prompt and ordinary provider options stay on the interactive CLI.
-func configFlags(args []string) ([]string, error) {
-	var flags []string
+// configFlags returns the options in args that change Codex's settings, and
+// the profile option among them, such as -p. The prompt and ordinary
+// provider options stay on the interactive CLI.
+func configFlags(args []string) (flags []string, profile string, err error) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -330,13 +337,16 @@ func configFlags(args []string) ([]string, error) {
 		key, value, inline := strings.Cut(arg, "=")
 		switch key {
 		case "--dangerously-bypass-hook-trust", "--remote", "--cd", "-C":
-			return nil, fmt.Errorf("the Codex option %s conflicts with session hook verification", key)
+			return nil, "", fmt.Errorf("the Codex option %s conflicts with session hook verification", key)
 		case "-c", "--config", "--enable", "--disable", "--profile", "-p":
+			if key == "--profile" || key == "-p" {
+				profile = key
+			}
 			flags = append(flags, arg)
 			if !inline {
 				i++
 				if i >= len(args) {
-					return nil, fmt.Errorf("%s needs a value", arg)
+					return nil, "", fmt.Errorf("%s needs a value", arg)
 				}
 				value = args[i]
 				flags = append(flags, value)
@@ -345,12 +355,12 @@ func configFlags(args []string) ([]string, error) {
 				field, _, _ := strings.Cut(value, "=")
 				switch strings.TrimSpace(strings.Split(field, ".")[0]) {
 				case "hooks", "approvals_reviewer", "mcp_servers", "shell_environment_policy":
-					return nil, fmt.Errorf("the Codex setting %s conflicts with session approval", field)
+					return nil, "", fmt.Errorf("the Codex setting %s conflicts with session approval", field)
 				}
 			}
 		}
 	}
-	return flags, nil
+	return flags, profile, nil
 }
 
 const startupMatcher = `\Astartup\z`
@@ -385,23 +395,82 @@ func rulesHook(server, call, text string) (RequiredHook, error) {
 		Definition: fmt.Sprintf(`{type="mcp_tool",server=%s,tool="rules",input=%s,statusMessage=%s,additionalContextLimit=%d,onFailure="block"}`, quote(server), input, quote(status), limit)}, nil
 }
 
-// Settings adds the session's hooks, rules and approval server to l.Argv.
-func (Codex) Settings(l agent.Launch) ([]string, error) {
+// Settings adds the session's hooks, rules and approval server to l.Argv,
+// and the profile that lets the session write to l.DraftFolders. cleanup
+// removes the profile.
+func (Codex) Settings(l agent.Launch) ([]string, func(), error) {
 	turn := ""
 	if l.Step != nil && !l.InPlace {
 		turn = HookProgram(l.Self) + " session-hook --codex"
 	}
-	argv, err := sessionFlags(l.Worktree, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify)
-	if err != nil {
-		return nil, fmt.Errorf("loading Codex session hooks: %w", err)
+	var profile string
+	cleanup := func() {
+		if profile != "" {
+			_ = os.Remove(profile)
+		}
 	}
-	return argv, nil
+	argv, err := sessionFlags(l.Worktree, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, l.DraftFolders, &profile)
+	if err != nil {
+		return nil, cleanup, fmt.Errorf("loading Codex session hooks: %w", err)
+	}
+	return argv, cleanup, nil
 }
 
-func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string) ([]string, error) {
-	flags, err := configFlags(argv[1:])
+// codexHome is the folder that holds Codex's config.toml and its profiles.
+func codexHome() (string, error) {
+	if home := os.Getenv("CODEX_HOME"); home != "" {
+		return home, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".codex"), nil
+}
+
+// writeProfile writes a Codex profile in home that makes roots writable,
+// and returns the profile's name. -p <name> loads it.
+func writeProfile(home string, roots []string) (string, error) {
+	quoted := make([]string, len(roots))
+	for i, r := range roots {
+		quoted[i] = quote(r)
+	}
+	name := "bot-sessions-" + strings.ToLower(rand.Text()[:10])
+	text := "[sandbox_workspace_write]\nwritable_roots = [" + strings.Join(quoted, ", ") + "]\n"
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return "", err
+	}
+	// The random name keeps sessions that start together apart.
+	f, err := os.OpenFile(profilePath(home, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(text)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return name, err
+}
+
+func profilePath(home, name string) string {
+	return filepath.Join(home, name+".config.toml")
+}
+
+// sessionFlags returns argv with the session's flags. When folders lists
+// draft folders, it writes a profile and sets *profile to its path, also
+// when it fails afterward.
+func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string, folders []string, profile *string) ([]string, error) {
+	flags, own, err := configFlags(argv[1:])
 	if err != nil {
 		return nil, err
+	}
+	// Codex loads one profile, and the session's profile grants its draft
+	// folders.
+	if own != "" && len(folders) > 0 {
+		return nil, fmt.Errorf("the Codex option %s conflicts with the profile that lets the session save its drafts; set the profile's options in config.toml instead", own)
 	}
 	base, err := inspect(dir, flags)
 	if err != nil {
@@ -412,6 +481,19 @@ func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[str
 		return nil, err
 	}
 	n := len(flags)
+	if len(folders) > 0 {
+		home, err := codexHome()
+		if err != nil {
+			return nil, err
+		}
+		// A profile's list replaces the list in config.toml.
+		name, err := writeProfile(home, append(slices.Clone(base.Config.Write.Roots), folders...))
+		if err != nil {
+			return nil, fmt.Errorf("writing the Codex profile for the session's drafts: %w", err)
+		}
+		*profile = profilePath(home, name)
+		flags = append(flags, "-p", name)
+	}
 	name := "bot_sessions_" + rand.Text()[:10]
 	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",omit_tools_from=["direct","deferred","code_mode"]}`)
 	required := approvalHooks(name)

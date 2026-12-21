@@ -17,7 +17,7 @@ import (
 // Settings adds the session's hooks to l.Argv. The wrapper adds them after
 // wt and tmux have parsed the arguments. Repository rules can run once, but
 // approval must use this executable.
-func (Claude) Settings(l agent.Launch) ([]string, error) {
+func (Claude) Settings(l agent.Launch) ([]string, func(), error) {
 	program := HookProgram(l.Self)
 	h := Hooks{Shell: program + " approval"}
 	repo := l.RepoRules()
@@ -38,7 +38,7 @@ func (Claude) Settings(l agent.Launch) ([]string, error) {
 		// before --settings instead of before the prompt.
 		argv = slices.Insert(argv, 1, setupDeniedTools...)
 	}
-	return argv, nil
+	return argv, func() {}, nil
 }
 
 // setupDeniedTools is the Claude Code flag that turns off the file-editing

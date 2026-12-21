@@ -32,8 +32,10 @@ type Agent interface {
 	// Requirement is what the agent's prerequisite check needs.
 	Requirement() Requirement
 
-	// Settings adds the session's hooks and rules to l.Argv.
-	Settings(l Launch) ([]string, error)
+	// Settings adds the session's hooks and rules to l.Argv. The caller
+	// runs cleanup after the agent exits, or after a start that fails.
+	// cleanup is never nil.
+	Settings(l Launch) (argv []string, cleanup func(), err error)
 	// OptIn reports whether the agent reads the hooks that opt-in writes
 	// to the repository.
 	OptIn() bool
@@ -108,6 +110,9 @@ type Launch struct {
 	RepoRules func() map[string]bool
 	// Identify lists the bot-sessions calls in a hook's command.
 	Identify func(command string) []string
+	// DraftFolders lists the folders that the session writes its drafts
+	// to, such as issue bodies and plans.
+	DraftFolders []string
 }
 
 // Requirement holds an agent's version command, the oldest version that

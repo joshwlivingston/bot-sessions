@@ -181,18 +181,20 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 			_ = approvals.Close()
 		}
 	}()
-	argv, err = a.Settings(agent.Launch{
-		Worktree:  worktree,
-		Self:      self,
-		Endpoint:  approvals.Endpoint(),
-		Argv:      argv,
-		Step:      opts.Step(),
-		InPlace:   opts.InPlace(),
-		Rules:     rules,
-		RuleCalls: rulesCalls(),
-		RepoRules: func() map[string]bool { return e.repoRules(worktree) },
-		Identify:  managedCalls,
+	argv, cleanup, err := a.Settings(agent.Launch{
+		Worktree:     worktree,
+		Self:         self,
+		Endpoint:     approvals.Endpoint(),
+		Argv:         argv,
+		Step:         opts.Step(),
+		InPlace:      opts.InPlace(),
+		Rules:        rules,
+		RuleCalls:    rulesCalls(),
+		RepoRules:    func() map[string]bool { return e.repoRules(worktree) },
+		Identify:     managedCalls,
+		DraftFolders: draftFolders(root, opts.Mode),
 	})
+	defer cleanup()
 	if err != nil {
 		return err
 	}
