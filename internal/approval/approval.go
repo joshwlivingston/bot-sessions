@@ -173,7 +173,8 @@ type Action struct {
 	Args []string
 	// Program is the full path of the bot-sessions program that the command
 	// names, or "" when it names bot-sessions bare, which the shell finds on
-	// PATH.
+	// PATH. Once the line may change PATH, Program is the bare word, which
+	// counts as another program.
 	Program string
 	Prompt  string
 	Targets Targets
@@ -185,6 +186,9 @@ type Decision struct {
 	Actions         []Action
 	drafts          []chatcheck.Draft
 	creates         bool
+	// pathSet is set once a command, in the line or a script it runs, may
+	// change PATH.
+	pathSet bool
 }
 
 // Evaluate decides whether command needs the maintainer's approval. self is
@@ -229,9 +233,17 @@ func (d *Decision) walkLine(command, psExe, cwd, mode, self string, resolve Reso
 			continue
 		}
 		dir := g.dir(g.scopeOf(c))
+		if changesPath(c.words) {
+			d.pathSet = true
+		}
 		// program is the path of the bot-sessions word before at's -C pairs.
 		program := func(at botSessionsDir) string {
-			return programPath(c.words[at.start-1], dir, !powershell)
+			word := c.words[at.start-1]
+			if p := programPath(word, dir, !powershell); p != "" || !d.pathSet {
+				return p
+			}
+			// A changed PATH may find a branch build under the bare name.
+			return word
 		}
 		add := func(at botSessionsDir, first int, prompt string, targets Targets, drafts ...chatcheck.Draft) {
 			if prompt == "" {
@@ -319,6 +331,16 @@ func (d *Decision) walkLine(command, psExe, cwd, mode, self string, resolve Reso
 // before it for that command only.
 func runsGh(words []string) bool {
 	return slices.ContainsFunc(words, func(w string) bool { return isProgram(w, "gh") })
+}
+
+// pathWord matches a word that names the PATH variable, such as PATH=x,
+// $PATH or $env:Path, and skips a file path such as docs/path.md.
+var pathWord = regexp.MustCompile(`(?i)(^|[^\w/.\\-])PATH([^\w/.\\-]|$)`)
+
+// changesPath reports whether words may change PATH for the line's later
+// commands. Any mention counts, because a shell has many ways to set it.
+func changesPath(words []string) bool {
+	return slices.ContainsFunc(words, pathWord.MatchString)
 }
 
 // setsGhRepo reports whether words may set GH_REPO for the line's later

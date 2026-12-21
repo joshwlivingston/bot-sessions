@@ -912,7 +912,17 @@ func TestBranchBuildPrompt(t *testing.T) {
 	if got := Evaluate(quoted(branch)+" plan 3", "", repo, "build", installed, nil).Request; !strings.Contains(got, "Action: bot-sessions plan\nProgram: "+branch+"\n") {
 		t.Errorf("plan: request = %q, want it to name the program", got)
 	}
-	for _, command := range []string{`bot-sessions draft "Add the bug label."`, quoted(installed) + ` draft "Add the bug label."`} {
+	for _, tc := range []struct{ psExe, command string }{
+		{"", `PATH="/x:$PATH" bot-sessions draft "Add the bug label."`},
+		{"", `export PATH=/x:$PATH; bot-sessions draft "Add the bug label."`},
+		{"", `PATH=/x bash -c 'bot-sessions draft "Add the bug label."'`},
+		{"pwsh", `$env:Path = 'C:\x;' + $env:Path; bot-sessions draft 'Add the bug label.'`},
+	} {
+		if got := Evaluate(tc.command, tc.psExe, repo, "build", installed, nil).Request; !strings.Contains(got, "\nProgram: bot-sessions\n") {
+			t.Errorf("%s: request = %q, want it to name the bare program", tc.command, got)
+		}
+	}
+	for _, command := range []string{`bot-sessions draft "Add the bug label."`, `cat docs/path.md; bot-sessions draft "Add the bug label."`, quoted(installed) + ` draft "Add the bug label."`} {
 		if got := Evaluate(command, "", repo, "build", installed, nil).Request; got != "" {
 			t.Errorf("%s: request = %q, want none", command, got)
 		}
