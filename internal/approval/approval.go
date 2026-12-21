@@ -340,20 +340,29 @@ var pathWord = regexp.MustCompile(`(?i)(^|[^\w/.\\-])PATH([^\w/.\\-]|$)`)
 var lookupCommands = []string{"alias", "hash", "set-alias", "new-alias", "sal", "nal", "source", ".", "function"}
 
 // changesLookup reports whether words may change which file a bare
-// bot-sessions runs in the line's later commands. Any mention of PATH
-// counts, because a shell has many ways to set it.
+// bot-sessions runs, for this command and the line's later ones. Only the
+// words before a bot-sessions word count, because its own arguments change
+// nothing. Any mention of PATH counts, because a shell has many ways to set
+// it.
 func changesLookup(words []string) bool {
+	i := slices.IndexFunc(words, func(w string) bool { return isProgram(w, "bot-sessions") })
+	// The parser reads bot-sessions() { ...; } as bot-sessions, {, and the
+	// body's words.
+	if i == 0 && len(words) > 1 && words[1] == "{" {
+		return true
+	}
+	if i >= 0 {
+		words = words[:i]
+	}
 	if len(words) > 0 && slices.Contains(lookupCommands, strings.ToLower(words[0])) {
 		return true
 	}
-	return slices.ContainsFunc(words, func(w string) bool {
-		return pathWord.MatchString(w) || strings.HasPrefix(strings.ToLower(w), "bot-sessions(")
-	})
+	return slices.ContainsFunc(words, pathWord.MatchString)
 }
 
 // denyChangedLookup is the denial for a bare bot-sessions that runs after
 // the line may change which file the name runs.
-const denyChangedLookup = "bot-sessions approval can't tell which bot-sessions file this command runs, because an earlier command in the line may change PATH, an alias or a function. Run bot-sessions by its full path, or in a command line without that change."
+const denyChangedLookup = "bot-sessions approval can't tell which bot-sessions file this command runs, because the line may change PATH, an alias or a function before it runs. Run bot-sessions by its full path, or in a command line without that change."
 
 // setsGhRepo reports whether words may set GH_REPO for the line's later
 // commands. Any mention counts, because a shell has many ways to set it.

@@ -920,15 +920,22 @@ func TestBranchBuildPrompt(t *testing.T) {
 		{"", `export PATH=/x:$PATH; bot-sessions plan 3`},
 		{"", `alias bot-sessions=/x/bot-sessions; bot-sessions plan 3`},
 		{"pwsh", `Set-Alias bot-sessions C:\x\bot-sessions.exe; bot-sessions plan 3`},
+		{"", `bot-sessions() { ./x "$@"; }; bot-sessions plan 3`},
+		{"", `bot-sessions () { ./x "$@"; }; bot-sessions plan 3`},
 	} {
 		if d := Evaluate(tc.command, tc.psExe, repo, "build", installed, nil); d.Denial != denyChangedLookup || len(d.Actions) != 0 {
 			t.Errorf("%s: denial = %q, actions = %+v, want the changed lookup denial", tc.command, d.Denial, d.Actions)
 		}
 	}
+	for _, command := range []string{`bot-sessions restart 3 --reason "Fix the PATH lookup."`, `bot-sessions plan 3; bot-sessions -C path plan 4`} {
+		if d := Evaluate(command, "", repo, "build", installed, nil); d.Denial != "" || d.Request == "" {
+			t.Errorf("%s: denial = %q, request = %q, want a prompt", command, d.Denial, d.Request)
+		}
+	}
 	if d := Evaluate(`export PATH=/x:$PATH; `+draft, "", repo, "build", installed, nil); d.Denial != "" || !strings.Contains(d.Request, "Program: "+branch+"\n") {
 		t.Errorf("full path after a PATH change: denial = %q, request = %q, want a prompt that names the program", d.Denial, d.Request)
 	}
-	for _, command := range []string{`bot-sessions draft "Add the bug label."`, `cat docs/path.md; bot-sessions draft "Add the bug label."`, quoted(installed) + ` draft "Add the bug label."`} {
+	for _, command := range []string{`bot-sessions draft "Add the bug label."`, `bot-sessions draft "Fix the PATH lookup."`, `cat docs/path.md; bot-sessions draft "Add the bug label."`, quoted(installed) + ` draft "Add the bug label."`} {
 		if got := Evaluate(command, "", repo, "build", installed, nil).Request; got != "" {
 			t.Errorf("%s: request = %q, want none", command, got)
 		}
