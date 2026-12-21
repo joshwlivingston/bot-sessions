@@ -5,6 +5,7 @@ package agent
 import (
 	"io"
 	"os/exec"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/joshwlivingston/bot-sessions/internal/version"
@@ -59,6 +60,25 @@ type Agent interface {
 	// FirstPrompts returns the first prompt of each session that worked in
 	// one of worktrees. ok is false when the agent keeps no transcripts.
 	FirstPrompts(worktrees []string) (prompts []Prompt, ok bool, err error)
+
+	// End ends the agent's process and the processes it started, and
+	// leaves the session's wrapper running.
+	End(p Process) error
+}
+
+// Process is a session's running agent.
+type Process struct {
+	PID     int
+	Started time.Time
+	// Interrupt sends Ctrl+C to a process's console on Windows. It may be
+	// nil.
+	Interrupt func(pid int) error
+	// KillWait is how long ending waits for a process to end.
+	KillWait time.Duration
+	// End ends a process and every process it started, as the session's
+	// runner does. Agents use it outside Windows, where the agent doesn't
+	// lead the wrapper's process group.
+	End func(pid int, started time.Time) error
 }
 
 // Launch is what an agent's session settings need.
