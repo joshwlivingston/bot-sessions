@@ -186,8 +186,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 			return fmt.Errorf("loading Codex session hooks: %w", err)
 		}
 	} else {
-		repoApproval, repoRules := e.repoHooks(worktree, self)
-		argv = withSessionSettings(argv, self, opts.Step(), repoApproval, repoRules)
+		argv = withSessionSettings(argv, self, opts.Step(), e.repoRules(worktree))
 	}
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
@@ -489,20 +488,11 @@ func (e *env) sessionCommand(argv []string) *exec.Cmd {
 	return exec.Command(argv[0], argv[1:]...)
 }
 
-// withSessionSettings adds the session's hooks to argv: the approval hook, one
-// SessionStart hook per rules call, in a build session the review-gate Stop
-// hook, which a review session runs with --branch, and the session-hook
-// Stop and UserPromptSubmit hooks. A setup session can't use Claude Code's
-// file-writing tools, because it only reports. When the
-// repository's settings already run the approval hook or a rules call, the session
-// leaves out its own, so each runs once. The wrapper adds the settings,
-// instead of claudeArgs, so the JSON skips the quoting that wt and tmux do.
-func withSessionSettings(argv []string, self string, st session.Step, repoApproval bool, repoRules map[string]bool) []string {
+// The wrapper adds settings after wt and tmux have parsed the arguments.
+// Repository rules can run once, but approval must use this executable.
+func withSessionSettings(argv []string, self string, st session.Step, repoRules map[string]bool) []string {
 	program := hookProgram(self)
-	var h claude.Hooks
-	if !repoApproval {
-		h.Shell = program + " approval"
-	}
+	h := claude.Hooks{Shell: program + " approval"}
 	for _, call := range rulesCalls() {
 		if !repoRules[call] {
 			h.Start = append(h.Start, program+" "+call)

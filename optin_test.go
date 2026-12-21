@@ -199,12 +199,12 @@ func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
 	}
 }
 
-func TestMissingApprovalProgramBlocksSession(t *testing.T) {
+func TestWrappedSessionSkipsPathApproval(t *testing.T) {
 	t.Parallel()
 	cmd := exec.Command(hookBash(t), "-c", repoApprovalCommand)
 	cmd.Env = append(os.Environ(), "PATH="+t.TempDir(), "BOT_SESSIONS_PROVIDER_PID=active")
-	if err := cmd.Run(); err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 127 {
-		t.Fatalf("expected missing approval program, got %v", err)
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("repository hook blocked the session's own approval: %v", err)
 	}
 }
 
@@ -220,7 +220,7 @@ func TestRepoHooksFindsOptInHooks(t *testing.T) {
 		}
 		return "", errors.New("not found")
 	}
-	if approval, rules := e.repoHooks(dir, self); !approval || len(rules) != len(rulesCalls()) {
-		t.Errorf("repoHooks = %v, %v, want true and every rules call", approval, rules)
+	if rules := e.repoRules(dir); len(rules) != len(rulesCalls()) {
+		t.Errorf("repoRules = %v, want every rules call", rules)
 	}
 }

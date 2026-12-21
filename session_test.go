@@ -1545,7 +1545,7 @@ func TestSessionKeepsApprovalWhenRepositoryCheckIsPartial(t *testing.T) {
 }
 
 func TestSessionKeepsBlockingApprovalWithLegacyHooks(t *testing.T) {
-	settings := strings.ReplaceAll(string(claude.ProjectSettings(optInHooks())), `"onFailure": "block",`, "")
+	settings := oldRepoSettings(true, rulesCalls()...)
 	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, settings))
 	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
 		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].OnFailure != "block" || g[0].Hooks[0].Command != sessionProgram+" approval" {
@@ -1554,18 +1554,6 @@ func TestSessionKeepsBlockingApprovalWithLegacyHooks(t *testing.T) {
 	}
 	if s.Hooks["SessionStart"] != nil {
 		t.Fatal("duplicated the repository's rules")
-	}
-}
-
-func TestSessionSkipsApprovalWhenRepositoryRunsIt(t *testing.T) {
-	settings := claude.ProjectSettings(claude.Hooks{Shell: repoApprovalCommand})
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, string(settings)))
-	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
-		t.Errorf("hooks = %+v, want the repository's approval hooks only", s.Hooks)
-	}
-	checkSessionRules(t, s)
-	if len(s.Hooks["Stop"]) != 1 {
-		t.Errorf("settings = %+v, want the Stop hook kept", s)
 	}
 }
 
@@ -1591,7 +1579,7 @@ func TestSessionAddsOnlyTheRulesCallsRepositoryLacks(t *testing.T) {
 }
 
 func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", "", oldRepoSettings(true, rulesCalls()...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", "", string(claude.ProjectSettings(optInHooks()))))
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" approval" {
 		t.Errorf("PreToolUse hooks = %+v, want the session's approval hook", g)
 	}
@@ -1634,10 +1622,10 @@ func TestSessionAddsApprovalWhenRepositoryRunsRetiredGuard(t *testing.T) {
 	}
 }
 
-func TestPlanSessionAddsOnlyTurnHooksWhenRepositoryRunsEveryHook(t *testing.T) {
+func TestPlanSessionKeepsBlockingApprovalWithCurrentHooks(t *testing.T) {
 	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, string(claude.ProjectSettings(optInHooks()))))
-	if len(s.Hooks) != 2 {
-		t.Errorf("hooks = %+v, want only Stop and UserPromptSubmit", s.Hooks)
+	if s.Hooks["SessionStart"] != nil || s.Hooks["PreToolUse"][0].Hooks[0].OnFailure != "block" {
+		t.Errorf("session hooks = %+v", s.Hooks)
 	}
 	checkTurnHooks(t, s)
 }
