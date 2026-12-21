@@ -337,7 +337,7 @@ func TestCodexSession(t *testing.T) {
 		{"plan", "plan 14", false, true},
 		{"build", "build 14", false, false},
 		{"review", "review 14", false, false},
-		{"draft", "draft an issue\nMessage: \"one\"\ntwo", true, false},
+		{"draft", "\"one\"\ntwo", true, false},
 		{"build", "build 14\nReason: \"one\"\ntwo", true, false},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -363,8 +363,12 @@ func TestCodexSession(t *testing.T) {
 			if code := e.run(args[1:], io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
 				t.Fatalf("exit %d, stderr %q", code, stderr.String())
 			}
+			prompt := tc.prompt
+			if tc.mode == "draft" {
+				prompt = session.Draft{}.MessagePrompt(prompt)
+			}
 			var got []string
-			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || len(got) < 3 || !slices.Equal(got[len(got)-3:], []string{"--model", "test", tc.prompt}) {
+			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || len(got) < 3 || !slices.Equal(got[len(got)-3:], []string{"--model", "test", prompt}) {
 				t.Fatalf("args %q, %v", got, err)
 			}
 			settings := strings.Join(got[:len(got)-3], " ")
