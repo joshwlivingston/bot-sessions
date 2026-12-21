@@ -466,6 +466,9 @@ func TestConfigFlagsSandbox(t *testing.T) {
 			t.Errorf("%q: %+v, %v", c.args, o, err)
 		}
 	}
+	if o, err := configFlags([]string{"-s", "workspace-write", "--dangerously-bypass-approvals-and-sandbox"}); err != nil || o.sandbox != "danger-full-access" || o.sandboxArgs != nil {
+		t.Errorf("bypass: %+v, %v", o, err)
+	}
 	if o, err := configFlags([]string{"--", "-s", "read-only"}); err != nil || o.sandbox != "" {
 		t.Errorf("after --: %+v, %v", o, err)
 	}
