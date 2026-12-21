@@ -18,11 +18,6 @@ Weight is what a change adds for someone to maintain: code, files, formats and c
 
 - Comments say why. They leave out what the code does.
 
-## Spending
-
-- Any paid model call needs the maintainer's go-ahead each time.
-- A failed CI run on `main` starts one draft session without the go-ahead.
-
 ## Proofreading
 
 When asked to proofread a file:

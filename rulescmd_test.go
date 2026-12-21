@@ -131,7 +131,7 @@ func TestRulePartsHoldKeptSections(t *testing.T) {
 			t.Errorf("the shared rules lack %q", h)
 		}
 	}
-	for _, h := range []string{"Least weight", "Verify independently", "Comments", "Spending", "Proofreading", "This project"} {
+	for _, h := range []string{"Least weight", "Verify independently", "Comments", "Proofreading", "This project"} {
 		if headings[h] {
 			t.Errorf("the shared rules hold %q", h)
 		}
