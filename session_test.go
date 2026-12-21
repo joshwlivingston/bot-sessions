@@ -267,6 +267,28 @@ func TestCodexSessionDropsWorkspaceWriteOption(t *testing.T) {
 	}
 }
 
+func TestCodexSessionProfileRoots(t *testing.T) {
+	installCodexHelper(t)
+	shared := t.TempDir()
+	writeFile(t, filepath.Join(os.Getenv("CODEX_HOME"), "mine.config.toml"), "[sandbox_workspace_write]\nwritable_roots = ["+strconv.Quote(shared)+"]\n")
+	e, wt := startedSession(t)
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	e.moveTo(wt)
+	var stderr strings.Builder
+	if code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "-p", "mine", "plan 14"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	argv, _, folders := codexPermissions(t, file)
+	if len(folders) != 2 || folders[0] != shared && folders[1] != shared {
+		t.Errorf("folders %q, want %s and the plan folder", folders, shared)
+	}
+	if !slices.Equal(argv[len(argv)-3:], []string{"-p", "mine", "plan 14"}) {
+		t.Errorf("args %q, want the maintainer's profile", argv)
+	}
+}
+
 func TestCodexSessionReadOnly(t *testing.T) {
 	installCodexHelper(t)
 	for _, tc := range []struct {

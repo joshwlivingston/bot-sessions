@@ -356,6 +356,84 @@ func TestSandboxBase(t *testing.T) {
 	}
 }
 
+func TestProfileLayer(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	user := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(filepath.Join(dir, "p1.config.toml"), []byte("sandbox_mode = \"read-only\"\n[sandbox_workspace_write]\nwritable_roots = [\"/srv\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mode := func(v string) sandboxLayer { return sandboxLayer{Sandbox: &v} }
+	layers := []layer{
+		{Name: struct{ Type, File string }{Type: "project"}, Config: mode("danger-full-access"), DisabledReason: "untrusted"},
+		{Name: struct{ Type, File string }{Type: "user", File: user}, Config: mode("workspace-write")},
+	}
+	for _, c := range []struct {
+		name, profile string
+		layers        []layer
+		want          string
+	}{
+		{"profile over user", "p1", layers, "read-only"},
+		{"project over profile", "p1", append([]layer{{Name: struct{ Type, File string }{Type: "project"}, Config: mode("danger-full-access")}}, layers...), "danger-full-access"},
+		{"missing profile", "p2", layers, "workspace-write"},
+		{"without profile", "", layers, "workspace-write"},
+	} {
+		keys, err := sandboxLayers(c.layers, c.profile)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := first(keys, func(l sandboxLayer) *string { return l.Sandbox }); got == nil || *got != c.want {
+			t.Errorf("%s: sandbox_mode %v, want %s", c.name, got, c.want)
+		}
+	}
+	keys, _ := sandboxLayers(layers, "p1")
+	if roots := first(keys, func(l sandboxLayer) *[]string { return l.Write.Roots }); roots == nil || !slices.Equal(*roots, []string{"/srv"}) {
+		t.Errorf("writable_roots %v", roots)
+	}
+}
+
+func TestProfileRefusesApprovalSettings(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	user := filepath.Join(dir, "config.toml")
+	for _, c := range []struct{ text, want string }{
+		{"model = \"x\"\n", ""},
+		{"[hooks]\n", "the Codex setting hooks in %s conflicts with session approval"},
+		{"approvals_reviewer = \"auto_review\"\n", "the Codex setting approvals_reviewer in %s conflicts with session approval"},
+		{"[mcp_servers.x]\ncommand = \"x\"\n", "the Codex setting mcp_servers in %s conflicts with session approval"},
+		{"[shell_environment_policy]\ninherit = \"all\"\n", "the Codex setting shell_environment_policy in %s conflicts with session approval"},
+		{"[features]\nhooks = false\n", "features.hooks is false in %s; enable features.hooks to start a Codex session"},
+		{"[features]\ncodex_hooks = false\n", "features.codex_hooks is false in %s; enable features.hooks to start a Codex session"},
+	} {
+		file := filepath.Join(dir, "p.config.toml")
+		if err := os.WriteFile(file, []byte(c.text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := readProfile(user, "p")
+		got, want := fmt.Sprint(err), "<nil>"
+		if c.want != "" {
+			want = fmt.Sprintf(c.want, file)
+		}
+		if got != want {
+			t.Errorf("%q: %s, want %s", c.text, got, want)
+		}
+	}
+}
+
+func TestProfileName(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		own  []string
+		want string
+	}{
+		{nil, ""}, {[]string{"-p", "mine"}, "mine"}, {[]string{"-p=mine"}, "mine"}, {[]string{"--profile=mine"}, "mine"}, {[]string{"--profile", "mine"}, "mine"},
+	} {
+		if got := profileName(c.own); got != c.want {
+			t.Errorf("profileName(%q) = %q, want %q", c.own, got, c.want)
+		}
+	}
+}
+
 func TestConfigFlagsProfile(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ args, profile []string }{

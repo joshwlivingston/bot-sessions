@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -15,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 )
 
@@ -538,6 +541,71 @@ func sandboxBase(layers []sandboxLayer, flag, worktree, root, goos string) (base
 	return b, nil
 }
 
+// readProfile reads the layer of the Codex profile name, which -p selects,
+// from its file next to userFile, the user's config.toml. A missing file is
+// an empty layer. The file can't change the session's hooks or approval.
+func readProfile(userFile, name string) (sandboxLayer, error) {
+	var l sandboxLayer
+	path := filepath.Join(filepath.Dir(userFile), name+".config.toml")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return l, nil
+	}
+	if err != nil {
+		return l, err
+	}
+	var raw map[string]any
+	if _, err := toml.Decode(string(data), &raw); err != nil {
+		return l, fmt.Errorf("reading the Codex profile %s: %w", path, err)
+	}
+	for _, key := range []string{"hooks", "approvals_reviewer", "mcp_servers", "shell_environment_policy"} {
+		if _, ok := raw[key]; ok {
+			return l, fmt.Errorf("the Codex setting %s in %s conflicts with session approval", key, path)
+		}
+	}
+	features, _ := raw["features"].(map[string]any)
+	for _, key := range []string{"hooks", "codex_hooks"} {
+		if features[key] == false {
+			return l, fmt.Errorf("features.%s is false in %s; enable features.hooks to start a Codex session", key, path)
+		}
+	}
+	_, err = toml.Decode(string(data), &l)
+	return l, err
+}
+
+// sandboxLayers returns the enabled layers' sandbox keys, highest first,
+// with the layer of the profile name just above the user layer.
+func sandboxLayers(layers []layer, profile string) ([]sandboxLayer, error) {
+	var keys []sandboxLayer
+	for _, l := range layers {
+		if l.DisabledReason != "" {
+			continue
+		}
+		if l.Name.Type == "user" && profile != "" {
+			p, err := readProfile(l.Name.File, profile)
+			if err != nil {
+				return nil, err
+			}
+			keys = append(keys, p)
+		}
+		keys = append(keys, l.Config)
+	}
+	return keys, nil
+}
+
+// profileName returns the profile that the profile option own, such as
+// ["-p", "mine"] or ["--profile=mine"], selects, or "" without one.
+func profileName(own []string) string {
+	if len(own) == 0 {
+		return ""
+	}
+	last := own[len(own)-1]
+	if _, value, ok := strings.Cut(last, "="); ok && strings.HasPrefix(last, "-") {
+		return value
+	}
+	return last
+}
+
 // trusted returns the first of folders that a layer sets a trust_level
 // for, or "". Codex trusts a project for either trust_level.
 func trusted(layers []sandboxLayer, goos string, folders ...string) string {
@@ -646,13 +714,11 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 	name := "bot_sessions_" + rand.Text()[:10]
 	var permissions []string
 	var profile string
+	layers, err := sandboxLayers(current.Layers, profileName(own))
+	if err != nil {
+		return nil, err
+	}
 	if len(folders) > 0 {
-		var layers []sandboxLayer
-		for _, l := range current.Layers {
-			if l.DisabledReason == "" {
-				layers = append(layers, l.Config)
-			}
-		}
 		b, err := sandboxBase(layers, o.sandbox, dir, root, runtime.GOOS)
 		if err != nil {
 			return nil, err
