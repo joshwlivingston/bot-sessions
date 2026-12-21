@@ -195,12 +195,14 @@ func missingRules(hooks []hook, rules map[string]string, identify func(string) [
 type RequiredHook struct {
 	Event, Definition              string
 	Command, Server, Tool, Matcher string
+	// Codex drops the limit for events that can't emit additional context.
+	ContextLimit bool
 }
 
 func (r RequiredHook) match(h hook) bool {
 	return h.Source == "sessionFlags" && h.SourcePath != "" && strings.HasPrefix(h.Key, h.SourcePath+":") && h.CurrentHash != "" &&
 		strings.EqualFold(h.EventName, r.Event) && h.Command == r.Command && h.Server == r.Server && h.Tool == r.Tool && h.Matcher == r.Matcher && h.Enabled && !h.Async &&
-		(r.Command == "" && h.HandlerType == "mcpTool" || r.Command != "" && h.HandlerType == "command" && h.AdditionalContextLimit != nil && *h.AdditionalContextLimit == 0)
+		(r.Command == "" && h.HandlerType == "mcpTool" || r.Command != "" && h.HandlerType == "command" && (r.ContextLimit == (h.AdditionalContextLimit != nil)) && (h.AdditionalContextLimit == nil || *h.AdditionalContextLimit == 0))
 }
 
 // Only trust definitions introduced by this launch. In particular a
@@ -291,11 +293,15 @@ func configFlags(args []string) ([]string, error) {
 }
 
 func commandHook(event, matcher, command string) RequiredHook {
-	failure := ""
-	if event == "SessionStart" {
-		failure = `,onFailure="block"`
+	extra := ""
+	limit := event != "Stop"
+	if limit {
+		extra = `,additionalContextLimit=0`
 	}
-	return RequiredHook{Event: event, Matcher: matcher, Command: command, Definition: `{type="command",command=` + quote(command) + `,additionalContextLimit=0` + failure + "}"}
+	if event == "SessionStart" {
+		extra += `,onFailure="block"`
+	}
+	return RequiredHook{Event: event, Matcher: matcher, Command: command, ContextLimit: limit, Definition: `{type="command",command=` + quote(command) + extra + "}"}
 }
 
 func Settings(dir, self, endpoint, turn string, argv []string, rules map[string]string, identify func(string) []string, contextCommand func(map[string]string) string) ([]string, error) {

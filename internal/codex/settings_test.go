@@ -72,7 +72,7 @@ func TestTrustOnlyGeneratedHook(t *testing.T) {
 	t.Parallel()
 	zero := 0
 	h := hook{HandlerType: "command", EventName: "sessionStart", Key: "flags:session:0", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "hash", Command: "load", AdditionalContextLimit: &zero, Enabled: true}
-	required := []RequiredHook{{Event: "SessionStart", Command: "load"}}
+	required := []RequiredHook{{Event: "SessionStart", Command: "load", ContextLimit: true}}
 	for _, change := range []string{"", "hash", "source", "disabled"} {
 		read := func(_ string, args []string) (settings, error) {
 			current := h
@@ -101,14 +101,13 @@ func TestStopHooksRequireBothHandlers(t *testing.T) {
 	cleanup := approvalHooks("server")
 	required := []RequiredHook{cleanup[len(cleanup)-1], commandHook("Stop", "", "turn")}
 	trust := false
-	zero := 0
 	read := func(_ string, args []string) (settings, error) {
 		flags := strings.Join(args, " ")
 		if strings.Count(flags, "hooks.Stop=") != 1 || strings.Count(flags, "mcp_tool") != 1 || !strings.Contains(flags, "turn") {
 			t.Fatalf("flags %s", flags)
 		}
 		h := hook{EventName: "stop", Key: "flags:0", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "cleanup", Enabled: true, TrustStatus: "trusted", HandlerType: "mcpTool", Server: "server", Tool: "check"}
-		cmd := hook{EventName: "stop", Key: "flags:1", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "turn", Enabled: true, HandlerType: "command", Command: "turn", AdditionalContextLimit: &zero}
+		cmd := hook{EventName: "stop", Key: "flags:1", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "turn", Enabled: true, HandlerType: "command", Command: "turn"}
 		if trust && strings.Contains(flags, "trusted_hash") {
 			cmd.TrustStatus = "trusted"
 		}
@@ -120,5 +119,31 @@ func TestStopHooksRequireBothHandlers(t *testing.T) {
 	trust = true
 	if _, err := configure("", nil, nil, required, read, func(settings) error { return nil }); err != nil {
 		t.Fatalf("trusted Stop: %v", err)
+	}
+}
+
+func TestContextLimitOnlyForEventsThatEmitContext(t *testing.T) {
+	t.Parallel()
+	zero := 0
+	for _, c := range []struct {
+		event string
+		limit *int
+		ok    bool
+	}{
+		{"Stop", nil, true},
+		{"Stop", &zero, false},
+		{"SessionStart", &zero, true},
+		{"SessionStart", nil, false},
+	} {
+		required := commandHook(c.event, "", "run")
+		if strings.Contains(required.Definition, "additionalContextLimit") != (c.event != "Stop") {
+			t.Errorf("%s definition %s", c.event, required.Definition)
+		}
+		h := hook{EventName: strings.ToLower(c.event[:1]) + c.event[1:], Key: "flags:0", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "hash", Enabled: true, TrustStatus: "trusted", HandlerType: "command", Command: "run", AdditionalContextLimit: c.limit}
+		read := func(string, []string) (settings, error) { return settings{Hooks: []hook{h}}, nil }
+		_, err := configure("", nil, nil, []RequiredHook{required}, read, func(settings) error { return nil })
+		if c.ok && err != nil || !c.ok && (err == nil || !strings.Contains(err.Error(), c.event)) {
+			t.Errorf("%s with limit %v: %v", c.event, c.limit, err)
+		}
 	}
 }
