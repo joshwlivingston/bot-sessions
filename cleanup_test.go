@@ -335,3 +335,31 @@ func TestCloseSessionRemovesWithoutRoborev(t *testing.T) {
 		t.Fatalf("closeSession = %v, %v, stdout %q, want true and only the removal", removed, err, stdout)
 	}
 }
+
+// endingRunner records the processes that its End ends.
+type endingRunner struct {
+	runner.Terminal
+	ended []int
+}
+
+func (r *endingRunner) End(pid int, _ time.Time) error {
+	r.ended = append(r.ended, pid)
+	return nil
+}
+
+func TestEndSessionSkipsCtrlCForCodex(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.goos = "windows"
+	fake := &endingRunner{}
+	e.newRunner = func(*env) runner.Runner { return fake }
+	// Alive rejects PID 0, so the runner without Ctrl+C ends nothing.
+	rec := session.Session{Provider: "codex"}
+	if err := e.endSession(rec); err != nil || len(fake.ended) != 0 {
+		t.Errorf("endSession for Codex = %v and ended %v through the runner with Ctrl+C, want no call", err, fake.ended)
+	}
+	rec.Provider = ""
+	if err := e.endSession(rec); err != nil || !slices.Equal(fake.ended, []int{0}) {
+		t.Errorf("endSession for Claude Code = %v and ended %v, want the wrapper ended through the session's runner", err, fake.ended)
+	}
+}
