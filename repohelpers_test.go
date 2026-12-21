@@ -147,6 +147,8 @@ func testEnv(t *testing.T, dir string) *env {
 	e.probe = func(*env, bool, string, string, string) (int, string, error) {
 		return 0, "", errors.New("tests send no requests to GitHub")
 	}
+	// A test that names a Codex thread sets its own rename.
+	e.renameThread = func(string, string, string) error { return errors.New("tests rename no Codex thread") }
 	// A test that queues an issue sets its own poller.
 	e.startPoller = func(*env, string) (int, time.Time, error) { return 0, time.Time{}, errors.New("tests start no poller") }
 	return e

@@ -32,11 +32,12 @@ func (Codex) ReadTurnEvent(r io.Reader) (agent.TurnEvent, error) {
 		return agent.TurnEvent{}, agent.ErrNoWorktree
 	}
 	var in struct {
-		Event string `json:"hook_event_name"`
-		Last  string `json:"last_assistant_message"`
+		Event     string `json:"hook_event_name"`
+		Last      string `json:"last_assistant_message"`
+		SessionID string `json:"session_id"`
 	}
 	err := json.NewDecoder(r).Decode(&in)
-	return agent.TurnEvent{Event: in.Event, Cwd: cwd, LastMessage: in.Last, Ends: in.Event == "Stop", Prompted: in.Event == "UserPromptSubmit"}, err
+	return agent.TurnEvent{Event: in.Event, Cwd: cwd, SessionID: in.SessionID, LastMessage: in.Last, Ends: in.Event == "Stop", Prompted: in.Event == "UserPromptSubmit"}, err
 }
 
 // ReadStop returns the session's worktree, because Codex runs the hook

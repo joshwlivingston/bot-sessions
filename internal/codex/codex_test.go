@@ -22,8 +22,8 @@ func TestReadTurnEvent(t *testing.T) {
 		t.Errorf("ReadTurnEvent without the worktree variable returned error %v, want %q", err, "missing BOT_SESSIONS_WORKTREE")
 	}
 	t.Setenv(runner.WorktreeEnv, "/w")
-	got, err := (Codex{}).ReadTurnEvent(strings.NewReader(`{"hook_event_name":"Stop","last_assistant_message":"Done."}`))
-	if want := (agent.TurnEvent{Event: "Stop", Cwd: "/w", LastMessage: "Done.", Ends: true}); err != nil || got != want {
+	got, err := (Codex{}).ReadTurnEvent(strings.NewReader(`{"hook_event_name":"Stop","session_id":"019a-thread","last_assistant_message":"Done."}`))
+	if want := (agent.TurnEvent{Event: "Stop", Cwd: "/w", SessionID: "019a-thread", LastMessage: "Done.", Ends: true}); err != nil || got != want {
 		t.Errorf("ReadTurnEvent = %+v, %v, want %+v", got, err, want)
 	}
 	if got, err := (Codex{}).ReadTurnEvent(strings.NewReader(`{"hook_event_name":"UserPromptSubmit"}`)); err != nil || !got.Prompt() || got.Stop() {

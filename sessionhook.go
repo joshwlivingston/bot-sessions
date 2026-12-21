@@ -61,6 +61,11 @@ func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 			return 0
 		}
 		rec := records[i]
+		if fromCodex && ev.SessionID != "" {
+			if err := e.nameCodexThread(rec, ev.SessionID); err != nil {
+				fmt.Fprintf(stderr, "bot-sessions session-hook: renaming the Codex thread: %v\n", err)
+			}
+		}
 		checks := &stepChecks{e: e}
 		done := turnEndsDone(ev.LastMessage)
 		// A review question needs a maintainer reply before work can resume.
@@ -79,6 +84,22 @@ func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	return 0
+}
+
+// nameCodexThread gives rec's Codex thread the name of a Claude Code
+// session for the same step. Codex names a thread after its first prompt,
+// and refuses a new name until the first turn ends. Each turn sets the name
+// again, so an automatic name from Codex never sticks.
+func (e *env) nameCodexThread(rec session.Session, threadID string) error {
+	st := rec.Step()
+	if st == nil {
+		return fmt.Errorf("mode %q lacks a step", rec.Mode)
+	}
+	worktrees, err := e.git.WorktreePaths(rec.Worktree)
+	if err != nil {
+		return err
+	}
+	return e.renameThread(rec.Worktree, threadID, st.Title(filepath.Base(filepath.FromSlash(worktrees[0]))))
 }
 
 // defaultMergedPR reports whether a merged pull request has the branch as

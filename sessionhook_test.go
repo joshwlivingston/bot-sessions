@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -376,4 +377,64 @@ func TestCodexReviewStops(t *testing.T) {
 	}
 	merged = false
 	stop("", false)
+}
+
+func TestCodexThreadName(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "main")
+	draft := filepath.Join(dir, ".bot-sessions", "worktrees", "draft-3")
+	mustGit(t, dir, "worktree", "add", "--detach", draft)
+	repo := filepath.Base(dir)
+	var renames []string
+	var fail error
+	e.renameThread = func(wt, id, name string) error {
+		renames = append(renames, wt+"|"+id+"|"+name)
+		return fail
+	}
+	stop := `{"hook_event_name":"Stop","session_id":"019a-thread","last_assistant_message":"Ready?"}`
+	run := func(args ...string) string {
+		t.Helper()
+		e.stdin = strings.NewReader(stop)
+		var out, diag bytes.Buffer
+		if code := e.run(append([]string{"session-hook"}, args...), &out, &diag); code != 0 {
+			t.Fatalf("session-hook: %d, %s", code, diag.String())
+		}
+		return diag.String()
+	}
+	for _, tc := range []struct {
+		rec  session.Session
+		want string
+	}{
+		{session.Session{Provider: "codex", Issue: 14, Mode: "build", Worktree: dir}, dir + "|019a-thread|" + repo + "/14 (build)"},
+		{session.Session{Provider: "codex", Mode: "draft", Worktree: draft}, draft + "|019a-thread|" + repo + "/draft-3 (draft)"},
+	} {
+		renames = nil
+		t.Setenv(worktreeEnv, tc.rec.Worktree)
+		setSessionsDir(t, e)
+		addRecord(t, e, tc.rec)
+		if diag := run("--codex"); diag != "" || !slices.Equal(renames, []string{tc.want}) {
+			t.Fatalf("%s: renames %q, stderr %q, want %q", tc.rec.Mode, renames, diag, tc.want)
+		}
+	}
+	renames = nil
+	data, _ := json.Marshal(map[string]string{"hook_event_name": "Stop", "session_id": "019a-thread", "cwd": draft, "last_assistant_message": "Ready?"})
+	stop = string(data)
+	if diag := run(); diag != "" || len(renames) != 0 {
+		t.Fatalf("Claude Code Stop renamed %q, stderr %q", renames, diag)
+	}
+	fail = errors.New("no rollout found")
+	setSessionsDir(t, e)
+	addRecord(t, e, session.Session{Provider: "codex", Issue: 14, Mode: "plan", Worktree: dir})
+	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan")
+	stop = `{"hook_event_name":"Stop","session_id":"019a-thread","last_assistant_message":"Ready."}`
+	if diag := run("--codex"); diag != "bot-sessions session-hook: renaming the Codex thread: no rollout found\n" {
+		t.Fatalf("stderr %q", diag)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 || !records[0].Ready() {
+		t.Fatalf("records %+v, error %v, want the plan session ready", records, err)
+	}
 }
