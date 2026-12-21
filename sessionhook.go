@@ -74,8 +74,9 @@ func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 				return 0
 			}
 		}
-		// A Codex session can show a hand-off command without running it.
-		if blocks := handOffBlocks(ev.LastMessage, ev.Cwd, rec.Mode); len(blocks) > 0 {
+		// A Codex session can show a hand-off command without running it. A
+		// question asks the maintainer first, so the turn ends.
+		if blocks := handOffBlocks(ev.LastMessage, ev.Cwd, rec.Mode); done && len(blocks) > 0 {
 			remind := false
 			if _, err := e.updateRecord(ev.Cwd, func(r *session.Session) { remind = r.RemindHandOff() }); err != nil {
 				return fail(err)

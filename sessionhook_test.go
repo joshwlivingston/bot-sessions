@@ -407,6 +407,9 @@ func TestSessionHookRemindsHandOff(t *testing.T) {
 			if _, reason := stop("Stop", "Next, run "+command+"."); reason != "" {
 				t.Errorf("the command in prose blocked the turn: %q", reason)
 			}
+			if _, reason := stop("Stop", "```\n"+command+"\n```\n\nShall I run it?"); reason != "" {
+				t.Errorf("a question after the command blocked the turn: %q", reason)
+			}
 			rec, reason := stop("Stop", shown)
 			if rec.Ready() || rec.Next() != nil {
 				t.Errorf("reminded record: ready %v, next %q", rec.Ready(), rec.Next())
