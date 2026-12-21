@@ -317,3 +317,59 @@ func TestCodexPlanTurns(t *testing.T) {
 	check(turnInput("UserPromptSubmit", dir, ""), false)
 	check(done, false)
 }
+
+func TestCodexReviewStops(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "feat/x")
+	t.Setenv(worktreeEnv, dir)
+	waitRecords(t, e, session.Session{Provider: "codex", Issue: 14, Mode: "build", Worktree: dir})
+	setIssueStates(t, e, map[int]string{14: "OPEN"})
+	merged := false
+	e.mergedPR = func(*env, string, string) (bool, error) { return merged, nil }
+	var jobs []roborev.Job
+	e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return jobs, nil }
+	stop := func(want string, ready bool) {
+		t.Helper()
+		rec, reason := codexTurn(t, e, turnInput("Stop", dir, "Done."))
+		if rec.Ready() != ready || (want == "") != (reason == "") || !strings.Contains(reason, want) {
+			t.Fatalf("ready %v, reason %q, want %v, %q", rec.Ready(), reason, ready, want)
+		}
+	}
+	jobs = []roborev.Job{{ID: 1, Status: "running"}}
+	stop("Job 1 is running", false)
+	jobs[0].Status = "done"
+	stop("Job 1 is done and open", false)
+	jobs[0].Closed = true
+	stop("", true)
+	codexTurn(t, e, turnInput("UserPromptSubmit", dir, ""))
+	if _, err := e.updateRecord(dir, func(r *session.Session) { r.Mode = "review" }); err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	diff := roborev.Job{ID: 2, GitRef: branchReviewRef(head), Status: "done", Closed: true}
+	pr := roborev.Job{ID: 3, GitRef: prReviewRef(head), Status: "done", Closed: true}
+	jobs = []roborev.Job{diff}
+	stop("lacks a branch review", false)
+	jobs = []roborev.Job{pr}
+	stop("lacks a branch review", false)
+	jobs = []roborev.Job{diff, pr}
+	jobs[0].Status, jobs[1].Status = "failed", "failed"
+	jobs[0].Closed, jobs[1].Closed = false, false
+	writeFile(t, filepath.Join(dir, ".git", "bot-sessions-skipped-jobs"), "2\n")
+	stop("Job 3 failed", false)
+	jobs[1] = pr
+	stop("", false)
+	jobs[0] = diff
+	stop("", false)
+	merged = true
+	stop("", true)
+	checkWait(t, e, []string{"14", "--timeout", "1s"}, 0, "#14 review session is ready\n", "")
+	codexTurn(t, e, turnInput("UserPromptSubmit", dir, ""))
+	commitAll(t, dir, "fix")
+	stop("lacks a branch review", false)
+	if _, err := e.updateRecord(dir, func(r *session.Session) { r.SetRestarted(true) }); err != nil {
+		t.Fatal(err)
+	}
+	merged = false
+	stop("", false)
+}

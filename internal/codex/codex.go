@@ -24,6 +24,10 @@ func ReadTurnEvent(r io.Reader) (event, last string, err error) {
 	return in.Event, in.Last, err
 }
 
+func BlockStop(w io.Writer, reason string) {
+	_ = json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": reason})
+}
+
 func Args(prompt string, extra ...string) []string {
 	argv := append([]string{Program}, extra...)
 	if prompt != "" {
