@@ -58,6 +58,7 @@ With --draft, each failed commit starts one bot-sessions draft session. Its mess
 	cmd.Flags().StringVar(&opts.ref, "ref", "main", "test `REF`, a branch on the remote or a commit hash")
 	cmd.Flags().BoolVar(&opts.watch, "watch", false, "keep testing each new commit on REF until Ctrl+C")
 	cmd.Flags().BoolVar(&opts.draft, "draft", false, "start a bot-sessions draft session for each failed commit")
+	addProviderFlags(cmd, e)
 	cmd.Flags().DurationVar(&opts.interval, "interval", 30*time.Minute, "wait `DURATION` between fetches with --watch")
 	return cmd
 }
@@ -85,8 +86,15 @@ func (e *env) runTest(opts testOptions, stdout, stderr io.Writer) int {
 	if opts.repo != "" && !e.checkTools("test", e.toolsNamed("gh"), stderr) {
 		return 1
 	}
-	if opts.draft && !e.checkTools("test", append(e.toolsFor("draft"), e.toolsNamed("claude")...), stderr) {
-		return 1
+	if opts.draft {
+		if !e.checkTools("test", e.toolsFor("draft"), stderr) {
+			return 1
+		}
+		if err := e.requireProviders(e.selectedProvider(0)); err != nil {
+			return fail(err)
+		}
+	} else if e.provider != "" || e.argsSet {
+		return fail(errors.New("--provider and --provider-args need --draft"))
 	}
 	if _, err := e.lookPath("go"); err != nil {
 		return fail(errors.New("go is not installed or not on PATH; install it from https://go.dev/dl/"))
@@ -217,7 +225,8 @@ func defaultStartDraft(e *env, dir, message string, stdout, stderr io.Writer) er
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(self, "-C", dir, "draft", "--file", file.Name())
+	args := e.withProviderArgs([]string{"draft", "--file", file.Name()})
+	cmd := exec.Command(self, append([]string{"-C", dir}, args...)...)
 	// A test that runs inside a session would pass on that session's
 	// worktree and mode.
 	cmd.Env = runner.OutsideSession()

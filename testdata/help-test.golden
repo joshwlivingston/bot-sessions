@@ -14,12 +14,14 @@ Usage:
   bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft]
 
 Flags:
-      --draft               start a bot-sessions draft session for each failed commit
-  -h, --help                help for test
-      --interval DURATION   wait DURATION between fetches with --watch (default 30m0s)
-      --ref REF             test REF, a branch on the remote or a commit hash (default "main")
-      --repo OWNER/REPO     clone OWNER/REPO from GitHub and test it
-      --watch               keep testing each new commit on REF until Ctrl+C
+      --draft                  start a bot-sessions draft session for each failed commit
+  -h, --help                   help for test
+      --interval DURATION      wait DURATION between fetches with --watch (default 30m0s)
+      --provider string        choose claude or codex (default claude for new workflows). Codex CLI 0.173.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
+      --provider-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
+      --ref REF                test REF, a branch on the remote or a commit hash (default "main")
+      --repo OWNER/REPO        clone OWNER/REPO from GitHub and test it
+      --watch                  keep testing each new commit on REF until Ctrl+C
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

@@ -365,6 +365,15 @@ func TestDraftMessage(t *testing.T) {
 	assertGolden(t, "test-draft-message", got)
 }
 
+func TestTestProviderNeedsDraft(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	recordDrafts(e)
+	if code, _, stderr := runTestCmd(t, e, "--provider", "codex"); code != 1 || stderr != "bot-sessions test: --provider and --provider-args need --draft\n" {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+}
+
 func TestTestDraftForFailedRun(t *testing.T) {
 	t.Parallel()
 	dir, _ := testFixture(t, goModule(failingTest))
@@ -375,7 +384,8 @@ func TestTestDraftForFailedRun(t *testing.T) {
 	// temporary folder's short form.
 	top := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
 	drafts := recordDrafts(e)
-	if code, _, stderr := runTestCmd(t, e, "--draft"); code != 1 {
+	e.lookPath = missingTool("claude")
+	if code, _, stderr := runTestCmd(t, e, "--draft", "--provider", "codex"); code != 1 {
 		t.Fatalf("exit code = %d, want 1; stderr %q", code, stderr)
 	}
 	if len(*drafts) != 1 {
@@ -465,6 +475,7 @@ func TestStartDraftRunsDraftWithoutSessionVariables(t *testing.T) {
 	t.Setenv(worktreeEnv, "elsewhere")
 	e := testEnv(t, t.TempDir())
 	e.selfPath = func() (string, error) { return os.Args[0], nil }
+	e.provider, e.text = "codex", "--model example"
 	if err := defaultStartDraft(e, dir, "the tests failed", io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -472,11 +483,11 @@ func TestStartDraftRunsDraftWithoutSessionVariables(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 5 || got[0] != "-C" || got[1] != dir || got[2] != "draft" || got[3] != "--file" {
-		t.Errorf("args = %q, want -C %s draft --file FILE", got, dir)
+	if len(got) != 9 || !slices.Equal(got[:4], []string{"-C", dir, "draft", "--file"}) || !slices.Equal(got[5:], []string{"--provider", "codex", "--provider-args", "--model example"}) {
+		t.Fatalf("args = %q, want -C %s draft --file FILE with the Codex provider and model", got, dir)
 	}
-	if _, err := os.Stat(got[len(got)-1]); !os.IsNotExist(err) {
-		t.Errorf("the message file %s is still there: %v", got[len(got)-1], err)
+	if _, err := os.Stat(got[4]); !os.IsNotExist(err) {
+		t.Errorf("the message file %s is still there: %v", got[4], err)
 	}
 	if mode, wt := readFile(t, file+".mode"), readFile(t, file+".worktree"); mode != "" || wt != "" {
 		t.Errorf("draft got mode %q and worktree %q, want neither", mode, wt)
