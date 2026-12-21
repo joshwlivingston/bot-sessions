@@ -577,8 +577,10 @@ func readProfile(userFile, name string) (sandboxLayer, error) {
 			return l, fmt.Errorf("features.%s is false in %s; enable features.hooks to start a Codex session", key, path)
 		}
 	}
-	_, err = toml.Decode(string(data), &l)
-	return l, err
+	if _, err := toml.Decode(string(data), &l); err != nil {
+		return l, fmt.Errorf("reading the Codex profile %s: %w", path, err)
+	}
+	return l, nil
 }
 
 // sandboxLayers returns the enabled layers' sandbox keys, highest first,

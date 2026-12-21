@@ -404,6 +404,7 @@ func TestProfileRefusesApprovalSettings(t *testing.T) {
 		{"[shell_environment_policy]\ninherit = \"all\"\n", "the Codex setting shell_environment_policy in %s conflicts with session approval"},
 		{"[features]\nhooks = false\n", "features.hooks is false in %s; enable features.hooks to start a Codex session"},
 		{"[features]\ncodex_hooks = false\n", "features.codex_hooks is false in %s; enable features.hooks to start a Codex session"},
+		{"sandbox_mode = 1\n", "reading the Codex profile %s: toml: "},
 	} {
 		file := filepath.Join(dir, "p.config.toml")
 		if err := os.WriteFile(file, []byte(c.text), 0o644); err != nil {
@@ -414,7 +415,7 @@ func TestProfileRefusesApprovalSettings(t *testing.T) {
 		if c.want != "" {
 			want = fmt.Sprintf(c.want, file)
 		}
-		if got != want {
+		if !strings.HasPrefix(got, want) || c.want == "" && got != want {
 			t.Errorf("%q: %s, want %s", c.text, got, want)
 		}
 	}
