@@ -210,7 +210,7 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 			if tc.mode == "draft" {
 				s.Issue = 0
 				s.promptFile = filepath.Join(t.TempDir(), "prompt")
-				writeFile(t, s.promptFile, "draft an issue")
+				writeFile(t, s.promptFile, "a finding")
 				retry = "bot-sessions -C " + quoteWords([]string{root}) + " draft --file " + quoteWords([]string{s.promptFile})
 			}
 			draft := filepath.Join(root, "plans", tc.draft)
@@ -236,7 +236,7 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 			if tc.draft != "" && readFile(t, draft) != "kept" {
 				t.Errorf("%s changed", tc.draft)
 			}
-			if tc.mode == "draft" && readFile(t, s.promptFile) != "draft an issue" {
+			if tc.mode == "draft" && readFile(t, s.promptFile) != "a finding" {
 				t.Errorf("prompt file changed")
 			}
 			records, err := e.loadSessions()
@@ -1254,8 +1254,9 @@ func draftSession(t *testing.T, prompt string) ([]string, string, string) {
 }
 
 func TestDraftSessionPassesThePromptLast(t *testing.T) {
-	prompt := "draft an issue.\n\nMessage:\n\nline one\nline two"
-	args, mode, file := draftSession(t, prompt)
+	message := "line one\nline two"
+	prompt := session.Draft{}.MessagePrompt(message)
+	args, mode, file := draftSession(t, message)
 	if mode != "draft" {
 		t.Errorf("%s = %q, want draft", modeEnv, mode)
 	}

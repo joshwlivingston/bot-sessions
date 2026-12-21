@@ -239,7 +239,7 @@ func (d Draft) Title(repo string) string {
 }
 
 // FirstPrompt is "", because the prompt file holds the message.
-// MessagePrompt builds the file's text.
+// MessagePrompt builds the first prompt from the file's text.
 func (d Draft) FirstPrompt() string { return "" }
 
 // MessagePrompt is the first prompt of a draft session for message.

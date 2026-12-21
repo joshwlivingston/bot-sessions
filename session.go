@@ -114,11 +114,17 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		}
 	}()
 	if opts.promptFile != "" {
-		prompt, err := os.ReadFile(e.path(opts.promptFile))
+		data, err := os.ReadFile(e.path(opts.promptFile))
 		if err != nil {
 			return err
 		}
-		argv = append(argv, string(prompt))
+		prompt := string(data)
+		// A draft's prompt file holds the message alone, so draft --file
+		// can start it again.
+		if opts.Mode == "draft" {
+			prompt = session.Draft{}.MessagePrompt(prompt)
+		}
+		argv = append(argv, prompt)
 	}
 	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {

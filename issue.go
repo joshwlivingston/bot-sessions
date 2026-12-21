@@ -115,7 +115,7 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err := os.MkdirAll(prompts, 0o755); err != nil {
 		return err
 	}
-	n, err := e.reserveDraft(root, prompts, records, session.Draft{}.MessagePrompt(message))
+	n, err := e.reserveDraft(root, prompts, records, message)
 	if err != nil {
 		return err
 	}
