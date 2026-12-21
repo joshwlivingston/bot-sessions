@@ -32,6 +32,7 @@ var adapters = map[string]string{
 // each one is safe.
 var adapterAllowlist = map[string]string{
 	"session.go:sessionCommand":          "starts its program through the agent's Command",
+	"internal/broker/broker.go:Run":      "runs the session's shell with a command that the maintainer approved",
 	"interrupt_windows.go:sendInterrupt": "runs bot-sessions itself",
 	"queue.go:defaultStartPoller":        "runs bot-sessions itself",
 	"session.go:runNext":                 "runs bot-sessions itself",
@@ -195,7 +196,8 @@ func TestClaudeFormats(t *testing.T) {
 		}
 		slash := filepath.ToSlash(path)
 		if d.IsDir() {
-			if slash == "internal/claude" || slash == "internal/codex" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
+			// The broker reads the hook calls of Codex sessions.
+			if slash == "internal/claude" || slash == "internal/codex" || slash == "internal/broker" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
 				return filepath.SkipDir
 			}
 			return nil

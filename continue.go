@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -653,12 +653,12 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		}
 		want := e.approved.Targets.Steps
 		if len(commands) != len(want) {
-			fmt.Fprintln(stderr, codex.ErrApproval)
+			fmt.Fprintln(stderr, broker.ErrApproval)
 			return 1
 		}
 		for i, line := range commands {
 			if line != want[i].Prompt {
-				fmt.Fprintln(stderr, codex.ErrApproval)
+				fmt.Fprintln(stderr, broker.ErrApproval)
 				return 1
 			}
 		}

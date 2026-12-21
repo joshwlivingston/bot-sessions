@@ -1,7 +1,9 @@
-package codex
+// Package broker runs the approval broker. Each session's wrapper runs one.
+// It issues one-use tickets for commands that the maintainer approved, and
+// checks each protected bot-sessions command that runs in the session.
+package broker
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -16,11 +18,27 @@ import (
 	"sync"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
+// ErrApproval is the error of a protected command that lacks the
+// maintainer's approval.
 var ErrApproval = errors.New("this command needs fresh maintainer approval in a live session")
+
+// Call is the hook call that asked for a command's approval.
+type Call struct {
+	Session, Turn, ID, Event string
+	Command, Cwd, Shell      string
+}
+
+// Grant is a call and the bot-sessions commands that the maintainer
+// approved for it.
+type Grant struct {
+	Call    Call
+	Actions []approval.Action
+}
 
 type ticket struct {
 	Grant
@@ -28,17 +46,22 @@ type ticket struct {
 	runner  runner.Process
 }
 
+// Broker listens for the session's approval helper, runners and protected
+// commands.
 type Broker struct {
 	net.Listener
-	wrapper, provider          runner.Process
-	program, mode, shell, self string
-	mu                         sync.Mutex
-	helper                     net.Conn
-	issued                     bool
-	tickets                    map[string]*ticket
+	wrapper, provider runner.Process
+	agent             agent.Agent
+	mode, shell, self string
+	mu                sync.Mutex
+	helper            net.Conn
+	issued            bool
+	tickets           map[string]*ticket
 }
 
-func NewBroker(program, mode, self string) (*Broker, error) {
+// NewBroker starts listening for a's session in mode. self is the
+// bot-sessions program that runs an approved command.
+func NewBroker(a agent.Agent, mode, self string) (*Broker, error) {
 	p, err := runner.Self()
 	if err != nil {
 		return nil, err
@@ -47,7 +70,7 @@ func NewBroker(program, mode, self string) (*Broker, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &Broker{Listener: l, wrapper: p, program: program, mode: mode, self: self, tickets: map[string]*ticket{}}
+	b := &Broker{Listener: l, wrapper: p, agent: a, mode: mode, self: self, tickets: map[string]*ticket{}}
 	b.shell = "/bin/bash"
 	if runtime.GOOS == "windows" {
 		b.shell, err = exec.LookPath("pwsh")
@@ -60,8 +83,10 @@ func NewBroker(program, mode, self string) (*Broker, error) {
 	return b, nil
 }
 
+// Endpoint locates the broker.
 func (b *Broker) Endpoint() string { return b.wrapper.Key() }
 
+// Start serves the agent whose process is pid.
 func (b *Broker) Start(pid int) error {
 	chain, err := runner.Ancestry(pid)
 	if len(chain) < 2 || chain[1] != b.wrapper {
@@ -80,6 +105,7 @@ func (b *Broker) Start(pid int) error {
 	return nil
 }
 
+// Close stops the broker and drops every ticket.
 func (b *Broker) Close() error {
 	err := b.Listener.Close()
 	b.mu.Lock()
@@ -91,13 +117,16 @@ func (b *Broker) Close() error {
 	return err
 }
 
-type request struct {
+// Request is a message to the broker. Role names the sender: helper, run,
+// done or invoke.
+type Request struct {
 	Role, Ref, Dir string
 	Args           []string
 	Skip           bool
 }
 
-type response struct {
+// Response is the broker's answer to a request.
+type Response struct {
 	OK               bool
 	Mode, Shell, Run string
 	Call             Call
@@ -117,18 +146,19 @@ func (b *Broker) handle(c net.Conn) {
 		return
 	}
 	enc, dec := json.NewEncoder(c), json.NewDecoder(c)
-	var r request
+	var r Request
 	if dec.Decode(&r) != nil {
 		return
 	}
 	if r.Role == "helper" {
 		// A shell descendant may redeem a ticket but cannot impersonate
 		// the stdio server launched directly by the Codex process.
-		if b.program != Program || chain[1].Program() != Program {
+		helpers := b.agent.HelperPrograms()
+		if len(helpers) == 0 || chain[1].Program() != b.agent.Name() {
 			return
 		}
 		for _, p := range chain[1 : i+1] {
-			if p.Program() != Program && p.Program() != "node" {
+			if !slices.Contains(helpers, p.Program()) {
 				return
 			}
 		}
@@ -142,7 +172,7 @@ func (b *Broker) handle(c net.Conn) {
 		b.mu.Unlock()
 		defer func() { b.mu.Lock(); b.helper = nil; clear(b.tickets); b.mu.Unlock() }()
 		_ = c.SetDeadline(time.Time{})
-		if enc.Encode(response{OK: true, Mode: b.mode, Shell: b.shell}) != nil {
+		if enc.Encode(Response{OK: true, Mode: b.mode, Shell: b.shell}) != nil {
 			return
 		}
 		for {
@@ -164,7 +194,7 @@ func (b *Broker) handle(c net.Conn) {
 	_ = enc.Encode(out)
 }
 
-func (b *Broker) register(g Grant) response {
+func (b *Broker) register(g Grant) Response {
 	c := g.Call
 	for ref, t := range b.tickets {
 		old := t.Call
@@ -173,47 +203,47 @@ func (b *Broker) register(g Grant) response {
 		}
 	}
 	if c.Event != "PreToolUse" {
-		return response{OK: true}
+		return Response{OK: true}
 	}
 	if len(g.Actions) == 0 || c.Shell != b.shell {
-		return response{}
+		return Response{}
 	}
 	ref := rand.Text()
 	b.tickets[ref] = &ticket{Grant: g, expires: time.Now().Add(5 * time.Minute)}
 	program := "'" + strings.ReplaceAll(b.self, "'", "'\\''") + "'"
-	if isPowerShell(b.shell) {
+	if IsPowerShell(b.shell) {
 		program = "& '" + strings.ReplaceAll(b.self, "'", "''") + "'"
 	}
 	run := program + " approval run " + ref
-	if isPowerShell(b.shell) {
+	if IsPowerShell(b.shell) {
 		run += "; exit $LASTEXITCODE"
 	}
-	return response{OK: true, Run: run}
+	return Response{OK: true, Run: run}
 }
 
-func (b *Broker) consume(r request, chain []runner.Process) response {
+func (b *Broker) consume(r Request, chain []runner.Process) Response {
 	switch r.Role {
 	case "run":
 		t := b.tickets[r.Ref]
 		if t == nil || t.runner.PID != 0 || time.Now().After(t.expires) || !sameDir(t.Call.Cwd, r.Dir) {
-			return response{}
+			return Response{}
 		}
 		t.runner = chain[0]
-		return response{OK: true, Call: t.Call}
+		return Response{OK: true, Call: t.Call}
 	case "done":
 		if t := b.tickets[r.Ref]; t != nil && t.runner == chain[0] {
 			delete(b.tickets, r.Ref)
 		}
-		return response{OK: true}
+		return Response{OK: true}
 	case "invoke":
 		if len(r.Args) == 0 {
-			return response{}
+			return Response{}
 		}
 		if r.Args[0] == "session" {
-			return response{}
+			return Response{}
 		}
-		if b.program != Program || !approval.Protected(r.Args[0], b.mode, r.Skip) {
-			return response{OK: true, Mode: b.mode}
+		if len(b.agent.HelperPrograms()) == 0 || !approval.Protected(r.Args[0], b.mode, r.Skip) {
+			return Response{OK: true, Mode: b.mode}
 		}
 		for _, t := range b.tickets {
 			if time.Now().After(t.expires) || !slices.Contains(chain[1:], t.runner) {
@@ -222,12 +252,12 @@ func (b *Broker) consume(r request, chain []runner.Process) response {
 			for i, a := range t.Actions {
 				if slices.Equal(a.Args, r.Args) && sameDir(a.Dir, r.Dir) {
 					t.Actions = slices.Delete(t.Actions, i, i+1)
-					return response{OK: true, Mode: b.mode, Action: &a}
+					return Response{OK: true, Mode: b.mode, Action: &a}
 				}
 			}
 		}
 	}
-	return response{}
+	return Response{}
 }
 
 func sameDir(a, b string) bool {
@@ -239,17 +269,29 @@ func sameDir(a, b string) bool {
 	return err == nil && e == nil && os.SameFile(x, y)
 }
 
-// Locate the wrapper by process ancestry even after cd, -C or a clean
-// environment. An endpoint argument is a locator, never authorization.
-func connect(r request, key string) (net.Conn, response, error) {
+// Dial sends r to the wrapper of the session that runs this process, and
+// returns the connection with the broker's response. It locates the wrapper
+// by process ancestry even after cd, -C or a clean environment. key, an
+// endpoint, is a locator, never authorization. agents lists every agent.
+func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, error) {
 	chain, err := runner.Ancestry(os.Getpid())
 	if len(chain) == 0 {
-		return nil, response{}, err
+		return nil, Response{}, err
 	}
-	codex, claude := false, false
+	isAgent := func(p runner.Process) bool {
+		return slices.ContainsFunc(agents, func(a agent.Agent) bool { return p.Program() == a.Name() })
+	}
+	// helped is true once an agent that approves through the helper runs
+	// above this process, and hooked once an agent that asks through its own
+	// hook does.
+	helped, hooked := false, false
 	for i, p := range chain[1:] {
-		codex = codex || p.Program() == Program
-		claude = claude || p.Program() == "claude"
+		for _, a := range agents {
+			if p.Program() == a.Name() {
+				helped = helped || len(a.HelperPrograms()) > 0
+				hooked = hooked || len(a.HelperPrograms()) == 0
+			}
+		}
 		if !p.SameProgram(chain[0]) || key != "" && p.Key() != key {
 			continue
 		}
@@ -258,75 +300,52 @@ func connect(r request, key string) (net.Conn, response, error) {
 			continue
 		}
 		// A runner below the provider cannot stand in for its wrapper.
-		if !codex && !claude && slices.ContainsFunc(chain[i+2:], func(a runner.Process) bool {
-			return a.Program() == Program || a.Program() == "claude"
-		}) {
+		if !helped && !hooked && slices.ContainsFunc(chain[i+2:], isAgent) {
 			c.Close()
-			return nil, response{}, ErrApproval
+			return nil, Response{}, ErrApproval
 		}
-		var reply response
+		var reply Response
 		if json.NewEncoder(c).Encode(r) == nil && json.NewDecoder(c).Decode(&reply) == nil && reply.OK {
 			return c, reply, nil
 		}
 		c.Close()
-		return nil, response{}, ErrApproval
+		return nil, Response{}, ErrApproval
 	}
-	// Standalone Claude Code still uses its native approval hook. Only a
-	// live wrapper can attest that the provider is in draft mode.
-	if r.Role != "invoke" || codex || os.Getenv(runner.ProviderEnv) != "" || claude && len(r.Args) > 0 && r.Args[0] == "issue" {
-		return nil, response{}, ErrApproval
+	// A standalone agent that asks through its own hook still uses it. Only
+	// a live wrapper can attest that the agent is in draft mode.
+	if r.Role != "invoke" || helped || os.Getenv(runner.ProviderEnv) != "" || hooked && len(r.Args) > 0 && r.Args[0] == "issue" {
+		return nil, Response{}, ErrApproval
 	}
-	return nil, response{}, nil
+	return nil, Response{}, nil
 }
 
-func Invoke(dir string, args []string, skip bool) (*approval.Action, string, bool, error) {
-	c, r, err := connect(request{Role: "invoke", Dir: dir, Args: args, Skip: skip}, "")
+// Invoke asks the session's broker whether the protected bot-sessions
+// command args may run in dir. It returns the approved action, the
+// session's mode, and whether a live session answered.
+func Invoke(agents []agent.Agent, dir string, args []string, skip bool) (*approval.Action, string, bool, error) {
+	c, r, err := Dial(agents, Request{Role: "invoke", Dir: dir, Args: args, Skip: skip}, "")
 	if c != nil {
 		c.Close()
 	}
 	return r.Action, r.Mode, c != nil, err
 }
 
-func Helper(ctx context.Context, key string, resolve approval.Resolver) error {
-	c, r, err := connect(request{Role: "helper"}, key)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	_ = c.SetDeadline(time.Time{})
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var mu sync.Mutex
-	enc, dec := json.NewEncoder(c), json.NewDecoder(c)
-	return Serve(ctx, r.Mode, r.Shell, resolve, func(g Grant) (string, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-		defer func() { _ = c.SetDeadline(time.Time{}) }()
-		var out response
-		if enc.Encode(g) != nil || dec.Decode(&out) != nil || !out.OK {
-			cancel()
-			c.Close()
-			return "", ErrApproval
-		}
-		return out.Run, nil
-	})
-}
-
-func Run(ref, dir string) (int, error) {
-	c, r, err := connect(request{Role: "run", Ref: ref, Dir: dir}, "")
+// Run runs the approved command that the ticket ref names, once, and
+// returns its exit code.
+func Run(agents []agent.Agent, ref, dir string) (int, error) {
+	c, r, err := Dial(agents, Request{Role: "run", Ref: ref, Dir: dir}, "")
 	if err != nil {
 		return 1, err
 	}
 	c.Close()
 	defer func() {
-		if done, _, _ := connect(request{Role: "done", Ref: ref}, ""); done != nil {
+		if done, _, _ := Dial(agents, Request{Role: "done", Ref: ref}, ""); done != nil {
 			done.Close()
 		}
 	}()
 	call := r.Call
 	args := []string{"-c", call.Command}
-	if isPowerShell(call.Shell) {
+	if IsPowerShell(call.Shell) {
 		args = []string{"-NoProfile", "-NonInteractive", "-Command", call.Command}
 	}
 	cmd := exec.Command(call.Shell, args...)
@@ -341,4 +360,13 @@ func Run(ref, dir string) (int, error) {
 		return 1, err
 	}
 	return 0, nil
+}
+
+// IsPowerShell reports whether shell runs PowerShell.
+func IsPowerShell(shell string) bool {
+	switch strings.TrimSuffix(strings.ToLower(filepath.Base(shell)), ".exe") {
+	case "pwsh", "powershell":
+		return true
+	}
+	return false
 }

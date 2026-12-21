@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
@@ -172,19 +172,19 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err != nil {
 		return fmt.Errorf("loading session rules: %w", err)
 	}
-	broker, err := codex.NewBroker(a.Name(), opts.Mode, self)
+	approvals, err := broker.NewBroker(a, opts.Mode, self)
 	if err != nil {
 		return err
 	}
 	defer func() {
 		if !started {
-			_ = broker.Close()
+			_ = approvals.Close()
 		}
 	}()
 	argv, err = a.Settings(agent.Launch{
 		Worktree:       worktree,
 		Self:           self,
-		Endpoint:       broker.Endpoint(),
+		Endpoint:       approvals.Endpoint(),
 		Argv:           argv,
 		Step:           opts.Step(),
 		InPlace:        opts.InPlace(),
@@ -201,13 +201,13 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
-	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.ProviderEnv+"="+broker.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
+	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.ProviderEnv+"="+approvals.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	rec.AgentPID = cmd.Process.Pid
-	if err := broker.Start(rec.AgentPID); err != nil {
+	if err := approvals.Start(rec.AgentPID); err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		return err
@@ -231,7 +231,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	}()
 	_ = cmd.Wait()
 	// A hand-off runs after the provider exits and must not inherit its approvals.
-	_ = broker.Close()
+	_ = approvals.Close()
 	close(exited)
 	// A late Ctrl+C from endAgent would reach the next command.
 	<-watched

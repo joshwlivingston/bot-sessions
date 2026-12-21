@@ -1,4 +1,4 @@
-package codex
+package broker
 
 import (
 	"os"
@@ -8,29 +8,45 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+)
+
+// stub is an agent with a name and helper programs.
+type stub struct {
+	agent.Agent
+	name    string
+	helpers []string
+}
+
+func (s stub) Name() string             { return s.name }
+func (s stub) HelperPrograms() []string { return s.helpers }
+
+var (
+	helped = stub{name: "codex", helpers: []string{"codex", "node"}}
+	agents = []agent.Agent{stub{name: "claude"}, helped}
 )
 
 func TestOneUse(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	b := &Broker{program: Program, shell: "bash", mode: "build", tickets: map[string]*ticket{}}
+	b := &Broker{agent: helped, shell: "bash", mode: "build", tickets: map[string]*ticket{}}
 	call := Call{Session: "s", Turn: "t", Event: "PreToolUse", ID: "one", Cwd: dir, Command: "bot-sessions build 4", Shell: "bash"}
 	a := approval.Action{Dir: dir, Args: []string{"build", "4"}}
-	issue := func() request {
+	issue := func() Request {
 		run := b.register(Grant{call, []approval.Action{a}})
 		_, key, ok := strings.Cut(run.Run, " approval run ")
 		if !ok || key == "" {
 			t.Fatal("missing runner reference")
 		}
-		return request{Role: "run", Dir: dir, Ref: key}
+		return Request{Role: "run", Dir: dir, Ref: key}
 	}
 	parent := runner.Process{PID: 17, Start: 231}
 	peer := runner.Process{PID: 21, Start: 232}
-	invoke := request{Role: "invoke", Dir: dir, Args: a.Args}
+	invoke := Request{Role: "invoke", Dir: dir, Args: a.Args}
 	r := issue()
-	if b.consume(invoke, []runner.Process{peer}).OK || b.consume(request{Role: "run", Dir: t.TempDir(), Ref: r.Ref}, []runner.Process{parent}).OK {
+	if b.consume(invoke, []runner.Process{peer}).OK || b.consume(Request{Role: "run", Dir: t.TempDir(), Ref: r.Ref}, []runner.Process{parent}).OK {
 		t.Fatal("accepted a skipped hook or a different worktree")
 	}
 	if got := b.consume(r, []runner.Process{parent}); got.Call != call || b.consume(r, []runner.Process{parent}).OK {
@@ -64,7 +80,7 @@ func TestOneUse(t *testing.T) {
 
 func TestLostWrapper(t *testing.T) {
 	t.Setenv(runner.ProviderEnv, "missing")
-	if _, _, _, err := Invoke(t.TempDir(), []string{"plan", "4"}, false); err != ErrApproval {
+	if _, _, _, err := Invoke(agents, t.TempDir(), []string{"plan", "4"}, false); err != ErrApproval {
 		t.Fatalf("lost wrapper: %v", err)
 	}
 }
@@ -72,10 +88,10 @@ func TestLostWrapper(t *testing.T) {
 func TestStandaloneClaude(t *testing.T) {
 	switch stage := os.Getenv("BOT_SESSIONS_STANDALONE"); stage {
 	case "child":
-		if _, _, live, err := Invoke(t.TempDir(), []string{"plan", "4"}, false); err != nil || live {
+		if _, _, live, err := Invoke(agents, t.TempDir(), []string{"plan", "4"}, false); err != nil || live {
 			t.Fatalf("standalone Claude: live %v, error %v", live, err)
 		}
-		if _, _, _, err := Invoke(t.TempDir(), []string{"issue"}, false); err == nil {
+		if _, _, _, err := Invoke(agents, t.TempDir(), []string{"issue"}, false); err == nil {
 			t.Fatal("filed from an unverified draft session")
 		}
 	case "":
@@ -108,29 +124,29 @@ func TestRunnerProcess(t *testing.T) {
 		}
 		if os.Getenv("BOT_SESSIONS_TEST_INNER") != "" {
 			args := []string{"plan", "4"}
-			if _, _, _, err := Invoke(dir, []string{"plan", "5"}, false); err == nil {
+			if _, _, _, err := Invoke(agents, dir, []string{"plan", "5"}, false); err == nil {
 				t.Fatal("accepted another issue")
 			}
-			a, mode, live, err := Invoke(dir, args, false)
+			a, mode, live, err := Invoke(agents, dir, args, false)
 			if err != nil || a == nil || mode != "build" || !live {
 				t.Fatalf("approved command: %v, %q, %v, %v", a, mode, live, err)
 			}
 			if err := os.WriteFile("kept.txt", []byte("approved"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, _, err := Invoke(dir, args, false); err == nil {
+			if _, _, _, err := Invoke(agents, dir, args, false); err == nil {
 				t.Fatal("replayed an invocation")
 			}
 			return
 		}
-		if _, _, _, err := Invoke(dir, []string{"issue"}, false); err == nil {
+		if _, _, _, err := Invoke(agents, dir, []string{"issue"}, false); err == nil {
 			t.Fatal("direct issue filing succeeded")
 		}
 		ref := os.Getenv("BOT_SESSIONS_TEST_CHILD")
-		if code, err := Run(ref, dir); err != nil || code != 7 {
+		if code, err := Run(agents, ref, dir); err != nil || code != 7 {
 			t.Fatalf("exit %d, error %v", code, err)
 		}
-		if _, err := Run(ref, dir); err == nil {
+		if _, err := Run(agents, ref, dir); err == nil {
 			t.Fatal("replayed a reference")
 		}
 		return
@@ -138,13 +154,13 @@ func TestRunnerProcess(t *testing.T) {
 	t.Setenv("BOT_SESSIONS_TEST_CHILD", "")
 	t.Setenv("SHELL", "/missing/login-shell")
 	dir := t.TempDir()
-	b, err := NewBroker(Program, "build", os.Args[0])
+	b, err := NewBroker(helped, "build", os.Args[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = b.Close() }()
 	script := `BOT_SESSIONS_TEST_INNER=1 "$BOT_SESSIONS_TEST_EXE" -test.run '^TestRunnerProcess$' || exit 1; exit 7; echo skipped > skipped.txt`
-	if isPowerShell(b.shell) {
+	if IsPowerShell(b.shell) {
 		script = `$env:BOT_SESSIONS_TEST_INNER = "1"; & $env:BOT_SESSIONS_TEST_EXE -test.run '^TestRunnerProcess$'; if ($LASTEXITCODE) { exit 1 }; exit 7; echo skipped > skipped.txt`
 	}
 	call := Call{Session: "s", Turn: "t", ID: "one", Event: "PreToolUse", Cwd: dir, Command: script, Shell: b.shell}
@@ -155,7 +171,7 @@ func TestRunnerProcess(t *testing.T) {
 	}
 	// Keep the provider alive as the runner's parent, as Codex does.
 	shell := exec.Command(b.shell, "-c", `"$BOT_SESSIONS_TEST_EXE" -test.run '^TestRunnerProcess$'; exit $?`)
-	if isPowerShell(b.shell) {
+	if IsPowerShell(b.shell) {
 		shell = exec.Command(b.shell, "-NoProfile", "-Command", `& $env:BOT_SESSIONS_TEST_EXE -test.run '^TestRunnerProcess$'; exit $LASTEXITCODE`)
 	}
 	shell.Dir = dir

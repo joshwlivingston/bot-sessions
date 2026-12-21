@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -49,7 +50,7 @@ func (c Codex) ReadStop(r io.Reader) (string, error) {
 // a shell command sends.
 func (Codex) ReadToolUse(r io.Reader) (agent.ToolUse, error) {
 	data, err := io.ReadAll(r)
-	var c Call
+	var c broker.Call
 	if err == nil {
 		err = json.Unmarshal(data, &c)
 	}

@@ -3,10 +3,12 @@ package codex
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -14,21 +16,19 @@ func TestCancelledApproval(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	b := &Broker{shell: "bash", tickets: map[string]*ticket{}}
-	call := Call{Session: "s", Turn: "t", ID: "call", Event: "PreToolUse", Command: "bot-sessions plan 4", Cwd: t.TempDir(), Shell: b.shell}
-	g := Grant{Call: call, Actions: []approval.Action{{Dir: call.Cwd, Args: []string{"plan", "4"}}}}
-	result := authorizeOnce(ctx, g, func(g Grant) (string, error) {
-		reply := b.register(g)
+	call := broker.Call{Session: "s", Turn: "t", ID: "call", Event: "PreToolUse", Command: "bot-sessions plan 4", Cwd: t.TempDir(), Shell: "bash"}
+	g := broker.Grant{Call: call, Actions: []approval.Action{{Dir: call.Cwd, Args: []string{"plan", "4"}}}}
+	var events []string
+	result := authorizeOnce(ctx, g, func(g broker.Grant) (string, error) {
+		events = append(events, g.Call.Event)
 		if g.Call.Event == "PreToolUse" {
-			if reply.Run == "" {
-				t.Fatal("expected a pending grant")
-			}
 			cancel()
+			return "bot-sessions approval run ref", nil
 		}
-		return reply.Run, nil
+		return "", nil
 	})
-	if out := result.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "deny") || strings.Contains(out, "approval run") || len(b.tickets) != 0 {
-		t.Fatalf("late approval: %s, %d pending grants", out, len(b.tickets))
+	if out := result.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "deny") || strings.Contains(out, "approval run") || !slices.Equal(events, []string{"PreToolUse", "PostToolUse"}) {
+		t.Fatalf("late approval: %s, grants %v, want a denial that withdraws the ticket", out, events)
 	}
 }
 
@@ -57,7 +57,7 @@ func TestApprovalForm(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			forms, grants := 0, 0
-			server := approvalServer("draft", "bash", nil, func(g Grant) (string, error) {
+			server := approvalServer("draft", "bash", nil, func(g broker.Grant) (string, error) {
 				grants++
 				if tt.command == "" {
 					if g.Call.ID != "call" || g.Call.Event != tt.reply || len(g.Actions) != 0 {
@@ -108,7 +108,7 @@ func TestApprovalForm(t *testing.T) {
 			if tt.command == "" {
 				event = tt.reply
 			}
-			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "check", Arguments: Call{Event: event, Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: tt.command}})
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: event, Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: tt.command}})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -8,25 +8,19 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type Call struct {
-	Session, Turn, ID, Event string
-	Command, Cwd, Shell      string
-}
-
-type Grant struct {
-	Call    Call
-	Actions []approval.Action
-}
-
-type Authorize func(Grant) (string, error)
+// Authorize asks the session's broker to issue a ticket for g, and returns
+// the command that redeems it.
+type Authorize func(g broker.Grant) (string, error)
 
 func result(output map[string]any) *mcp.CallToolResult {
 	data, _ := json.Marshal(output)
@@ -48,14 +42,14 @@ func decision(allow bool, text string) *mcp.CallToolResult {
 func approvalServer(mode, shell string, resolve approval.Resolver, authorize Authorize) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bot-sessions", Version: "1"}, nil)
 	s.AddTool(&mcp.Tool{Name: "check", InputSchema: json.RawMessage(`{"type":"object"}`)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		var c Call
+		var c broker.Call
 		if err := json.Unmarshal(req.Params.Arguments, &c); err != nil || c.Session == "" || c.Turn == "" {
 			return nil, errors.New("missing Codex session or turn")
 		}
 		c.Shell = shell
 		switch c.Event {
 		case "Stop", "Interrupt", "PostToolUse":
-			_, err := authorize(Grant{Call: c})
+			_, err := authorize(broker.Grant{Call: c})
 			return result(map[string]any{}), err
 		case "PreToolUse":
 		default:
@@ -65,7 +59,7 @@ func approvalServer(mode, shell string, resolve approval.Resolver, authorize Aut
 			return decision(false, "Codex omitted the tool call, command or directory."), nil
 		}
 		ps := ""
-		if isPowerShell(shell) {
+		if broker.IsPowerShell(shell) {
 			ps = strings.TrimSuffix(strings.ToLower(filepath.Base(shell)), ".exe")
 		}
 		d := approval.Evaluate(c.Command, ps, c.Cwd, mode, resolve)
@@ -102,16 +96,16 @@ func approvalServer(mode, shell string, resolve approval.Resolver, authorize Aut
 		if err != nil || ctx.Err() != nil || reply == nil || reply.Action != "accept" || len(reply.Content) != 1 || reply.Content["confirmation"] != confirmation {
 			return decision(false, "The maintainer didn't confirm this command. Request fresh approval to run it."), nil
 		}
-		return authorizeOnce(ctx, Grant{Call: c, Actions: d.Actions}, authorize), nil
+		return authorizeOnce(ctx, broker.Grant{Call: c, Actions: d.Actions}, authorize), nil
 	})
 	return s
 }
 
-func authorizeOnce(ctx context.Context, g Grant, authorize Authorize) *mcp.CallToolResult {
+func authorizeOnce(ctx context.Context, g broker.Grant, authorize Authorize) *mcp.CallToolResult {
 	run, err := authorize(g)
 	if ctx.Err() != nil && run != "" {
 		g.Call.Event = "PostToolUse"
-		_, _ = authorize(Grant{Call: g.Call})
+		_, _ = authorize(broker.Grant{Call: g.Call})
 		run = ""
 	}
 	if err != nil || run == "" {
@@ -120,16 +114,38 @@ func authorizeOnce(ctx context.Context, g Grant, authorize Authorize) *mcp.CallT
 	return decision(true, run)
 }
 
-func isPowerShell(shell string) bool {
-	switch strings.TrimSuffix(strings.ToLower(filepath.Base(shell)), ".exe") {
-	case "pwsh", "powershell":
-		return true
-	}
-	return false
-}
-
+// Serve runs the approval server on stdin and stdout.
 func Serve(ctx context.Context, mode, shell string, resolve approval.Resolver, authorize Authorize) error {
 	return approvalServer(mode, shell, resolve, authorize).Run(ctx, &mcp.StdioTransport{})
+}
+
+// Helper connects the approval server to the broker of the session whose
+// endpoint is key, and serves Codex until it exits. agents lists every
+// agent.
+func Helper(ctx context.Context, agents []agent.Agent, key string, resolve approval.Resolver) error {
+	c, r, err := broker.Dial(agents, broker.Request{Role: "helper"}, key)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Time{})
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var mu sync.Mutex
+	enc, dec := json.NewEncoder(c), json.NewDecoder(c)
+	return Serve(ctx, r.Mode, r.Shell, resolve, func(g broker.Grant) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		defer func() { _ = c.SetDeadline(time.Time{}) }()
+		var out broker.Response
+		if enc.Encode(g) != nil || dec.Decode(&out) != nil || !out.OK {
+			cancel()
+			c.Close()
+			return "", broker.ErrApproval
+		}
+		return out.Run, nil
+	})
 }
 
 func approvalHooks(name string) []RequiredHook {

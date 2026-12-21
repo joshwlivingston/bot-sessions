@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -233,7 +233,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	var body []byte
 	if e.approved != nil {
 		if len(e.approved.Drafts) != 1 || len(e.approved.Drafts[0].Bodies) != 1 {
-			fmt.Fprintln(stderr, codex.ErrApproval)
+			fmt.Fprintln(stderr, broker.ErrApproval)
 			return 1
 		}
 		want := e.approved.Drafts[0].Bodies[0]
@@ -244,7 +244,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 			body, err = os.ReadFile(e.path(req.BodyFile))
 		}
 		if err != nil || !want.Known || string(body) != want.Text {
-			fmt.Fprintln(stderr, codex.ErrApproval)
+			fmt.Fprintln(stderr, broker.ErrApproval)
 			return 1
 		}
 		req.BodyFile = "-"
