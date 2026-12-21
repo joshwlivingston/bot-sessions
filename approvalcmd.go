@@ -47,7 +47,7 @@ func newApprovalCmd(e *env) *cobra.Command {
 		}
 		text := ruleContext(rules, args[0])
 		if fmt.Sprintf("%x", sha256.Sum256([]byte(text))) != args[1] {
-			return errors.New("The session rules changed during startup. Restart the session.")
+			return errors.New("session rules changed during startup, restart the session")
 		}
 		return codex.WriteContext(cmd.OutOrStdout(), text)
 	}})
@@ -138,7 +138,7 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 		sel = candidateSelection(true, cands)
 	} else {
 		if flags.NArg() == 0 {
-			return t, errors.New("Name the issues or use --all.")
+			return t, errors.New("name the issues or use --all")
 		}
 		items, err := issuerange.ParseArgs(flags.Args(), s.labels)
 		if err != nil {

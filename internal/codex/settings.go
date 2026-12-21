@@ -101,7 +101,7 @@ func inspect(dir string, flags []string) (s settings, err error) {
 		return s, err
 	}
 	if s.Config.Features["hooks"] == false || s.Config.Features["codex_hooks"] == false {
-		return s, errors.New("Codex hooks are disabled. Enable features.hooks to start a session.")
+		return s, errors.New("enable features.hooks to start a Codex session")
 	}
 	var list struct {
 		Data []struct {
@@ -113,7 +113,7 @@ func inspect(dir string, flags []string) (s settings, err error) {
 		return s, err
 	}
 	if len(list.Data) != 1 || len(list.Data[0].Errors) != 0 {
-		return s, errors.New("Codex couldn't load the worktree's hooks. Check /hooks.")
+		return s, errors.New("couldn't load the worktree's Codex hooks, check /hooks")
 	}
 	s.Hooks = list.Data[0].Hooks
 	return s, nil
@@ -180,7 +180,7 @@ func missingRules(hooks []hook, rules map[string]string, identify func(string) [
 		}
 		if !keep {
 			if h.IsManaged {
-				return nil, nil, fmt.Errorf("Codex policy prevents loading the complete rules once. Check hook %s.", h.Key)
+				return nil, nil, fmt.Errorf("check Codex hook %s, policy prevents loading each rule exactly once", h.Key)
 			}
 			disabled = append(disabled, quote(h.Key)+"={enabled=false}")
 			continue
@@ -222,7 +222,7 @@ func configure(dir string, flags, state []string, required []RequiredHook, read 
 	for _, r := range required {
 		i := slices.IndexFunc(merged.Hooks, r.match)
 		if i < 0 {
-			return nil, fmt.Errorf("Codex couldn't enable the required %s hook. Check the Codex version and managed settings.", r.Event)
+			return nil, fmt.Errorf("couldn't enable the required %s hook, check the Codex version and managed settings", r.Event)
 		}
 		h := merged.Hooks[i]
 		ids = append(ids, identity{h.Key, h.CurrentHash})
@@ -237,7 +237,7 @@ func configure(dir string, flags, state []string, required []RequiredHook, read 
 	}
 	for i, r := range required {
 		if !slices.ContainsFunc(final.Hooks, func(h hook) bool { return r.match(h) && h.active() && ids[i] == (identity{h.Key, h.CurrentHash}) }) {
-			return nil, fmt.Errorf("Codex didn't trust the required %s hook. Check /hooks and managed settings.", r.Event)
+			return nil, fmt.Errorf("the required Codex %s hook lacks trust, check /hooks and managed settings", r.Event)
 		}
 	}
 	return flags, verify(final)
@@ -262,7 +262,7 @@ func configFlags(args []string) ([]string, error) {
 		key, value, inline := strings.Cut(arg, "=")
 		switch key {
 		case "--dangerously-bypass-hook-trust", "--remote", "--cd", "-C":
-			return nil, fmt.Errorf("Codex option %s conflicts with session hook verification", key)
+			return nil, fmt.Errorf("the Codex option %s conflicts with session hook verification", key)
 		case "-c", "--config", "--enable", "--disable", "--profile", "-p":
 			flags = append(flags, arg)
 			if !inline {
@@ -277,7 +277,7 @@ func configFlags(args []string) ([]string, error) {
 				field, _, _ := strings.Cut(value, "=")
 				switch strings.TrimSpace(strings.Split(field, ".")[0]) {
 				case "hooks", "approvals_reviewer", "mcp_servers", "shell_environment_policy":
-					return nil, fmt.Errorf("Codex setting %s conflicts with session approval", field)
+					return nil, fmt.Errorf("the Codex setting %s conflicts with session approval", field)
 				}
 			}
 		}
@@ -308,18 +308,18 @@ func Settings(dir, self, endpoint string, argv []string, rules map[string]string
 	}
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
 		if final.Config.Reviewer != "user" {
-			return errors.New("Codex requires approvals_reviewer = user for maintainer approval. Check managed settings.")
+			return errors.New("check managed settings, Codex requires approvals_reviewer = user for maintainer approval")
 		}
 		server := final.Config.Servers[name]
 		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) || !slices.Contains(server.Omit, "direct") || !slices.Contains(server.Omit, "deferred") || !slices.Contains(server.Omit, "code_mode") {
-			return errors.New("Codex couldn't enable the private approval server. Check managed MCP settings.")
+			return errors.New("couldn't enable the private approval server, check managed MCP settings")
 		}
 		remaining, duplicates, err := missingRules(final.Hooks, rules, identify)
 		if err != nil {
 			return err
 		}
 		if len(duplicates) > 0 || !maps.Equal(remaining, missing) {
-			return errors.New("Codex changed the enabled rule hooks. Check /hooks for conflicts.")
+			return errors.New("the enabled Codex rule hooks changed, check /hooks for conflicts")
 		}
 		return nil
 	})

@@ -20,7 +20,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
-var ErrApproval = errors.New("This command needs fresh maintainer approval in a live session.")
+var ErrApproval = errors.New("this command needs fresh maintainer approval in a live session")
 
 type ticket struct {
 	Grant
