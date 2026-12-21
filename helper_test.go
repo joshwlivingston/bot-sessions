@@ -335,10 +335,13 @@ func fakeCodexConfig(args []string) {
 		trust = "untrusted"
 	case "reviewer":
 		reviewer = "auto_review"
+	case "permissions":
+		// Managed settings replace the session's default_permissions.
+		defaultPermissions = ":read-only"
 	}
 	for _, arg := range args {
 		key, definition, _ := strings.Cut(arg, "=")
-		if key == "default_permissions" {
+		if key == "default_permissions" && problem != "permissions" {
 			defaultPermissions = json.RawMessage(definition)
 		}
 		if profile, field, ok := strings.Cut(strings.TrimPrefix(key, "permissions."), "."); ok && strings.HasPrefix(key, "permissions.") {

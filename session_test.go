@@ -292,12 +292,13 @@ func TestCodexSessionProfileRoots(t *testing.T) {
 func TestCodexSessionReadOnly(t *testing.T) {
 	installCodexHelper(t)
 	for _, tc := range []struct {
-		name, user string
-		args       []string
-		want       string
+		name, user, failure string
+		args                []string
+		want                string
 	}{
-		{"-s read-only", "", []string{"-s", "read-only"}, "Codex runs it under -s read-only"},
-		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, nil, "Codex runs it read-only without sandbox_mode or a trust_level for "},
+		{"-s read-only", "", "", []string{"-s", "read-only"}, "Codex runs it under -s read-only"},
+		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", nil, "Codex runs it read-only without sandbox_mode or a trust_level for "},
+		{"managed", "", "permissions", nil, `default_permissions is ":read-only" instead of the profile that lets the session save its drafts, check managed settings`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, wt := startedSession(t)
@@ -308,6 +309,7 @@ func TestCodexSessionReadOnly(t *testing.T) {
 			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
 			t.Setenv("BOT_SESSIONS_ARGS", file)
 			t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", tc.user)
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", tc.failure)
 			e.moveTo(wt)
 			var stderr strings.Builder
 			args := append(append([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex"}, tc.args...), "plan 14")

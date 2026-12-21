@@ -765,7 +765,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 			return err
 		}
 		if len(permissions) > 0 && final.Config.Permissions != name {
-			return fmt.Errorf("default_permissions is %q instead of the profile that lets the session save its drafts, check managed settings", final.Config.Permissions)
+			return fmt.Errorf("%w: default_permissions is %q instead of the profile that lets the session save its drafts, check managed settings", agent.ErrAccess, final.Config.Permissions)
 		}
 		server := final.Config.Servers[name]
 		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) || !slices.Contains(server.Omit, "direct") || !slices.Contains(server.Omit, "deferred") || !slices.Contains(server.Omit, "code_mode") {
