@@ -35,7 +35,7 @@ func TestCancelledApproval(t *testing.T) {
 func TestRulesTool(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	server := approvalServer("draft", "bash", nil, nil, func(cwd, call string) (string, error) {
+	server := approvalServer("draft", "bash", "", nil, nil, func(cwd, call string) (string, error) {
 		if cwd != dir {
 			t.Errorf("rules(%q, %q)", cwd, call)
 		}
@@ -100,7 +100,7 @@ func TestApprovalForm(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			forms, grants := 0, 0
-			server := approvalServer("draft", "bash", nil, func(g broker.Grant) (string, error) {
+			server := approvalServer("draft", "bash", "", nil, func(g broker.Grant) (string, error) {
 				grants++
 				if tt.command == "" {
 					if g.Call.ID != "call" || g.Call.Event != tt.reply || len(g.Actions) != 0 {

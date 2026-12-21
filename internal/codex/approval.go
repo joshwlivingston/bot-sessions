@@ -68,7 +68,7 @@ func rulesTool(rules Rules) mcp.ToolHandler {
 
 // Only the authenticated wrapper can turn an accepted form into a runner
 // command. A reply out of order or from a prior form must never suffice.
-func approvalServer(mode, shell string, resolve approval.Resolver, authorize Authorize, rules Rules) *mcp.Server {
+func approvalServer(mode, shell, self string, resolve approval.Resolver, authorize Authorize, rules Rules) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bot-sessions", Version: "1"}, nil)
 	s.AddTool(&mcp.Tool{Name: "rules", InputSchema: json.RawMessage(`{"type":"object"}`)}, rulesTool(rules))
 	s.AddTool(&mcp.Tool{Name: "check", InputSchema: json.RawMessage(`{"type":"object"}`)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -92,7 +92,7 @@ func approvalServer(mode, shell string, resolve approval.Resolver, authorize Aut
 		if broker.IsPowerShell(shell) {
 			ps = strings.TrimSuffix(strings.ToLower(filepath.Base(shell)), ".exe")
 		}
-		d := approval.Evaluate(c.Command, ps, c.Cwd, mode, resolve)
+		d := approval.Evaluate(c.Command, ps, c.Cwd, mode, self, resolve)
 		if d.Denial != "" {
 			return decision(false, d.Denial), nil
 		}
@@ -144,15 +144,16 @@ func authorizeOnce(ctx context.Context, g broker.Grant, authorize Authorize) *mc
 	return decision(true, run)
 }
 
-// Serve runs the approval server on stdin and stdout.
-func Serve(ctx context.Context, mode, shell string, resolve approval.Resolver, authorize Authorize, rules Rules) error {
-	return approvalServer(mode, shell, resolve, authorize, rules).Run(ctx, &mcp.StdioTransport{})
+// Serve runs the approval server on stdin and stdout. self is the installed
+// bot-sessions.
+func Serve(ctx context.Context, mode, shell, self string, resolve approval.Resolver, authorize Authorize, rules Rules) error {
+	return approvalServer(mode, shell, self, resolve, authorize, rules).Run(ctx, &mcp.StdioTransport{})
 }
 
 // Helper connects the approval server to the broker of the session whose
 // endpoint is key, and serves Codex until it exits. agents lists every
-// agent.
-func Helper(ctx context.Context, agents []agent.Agent, key string, resolve approval.Resolver, rules Rules) error {
+// agent, and self is the installed bot-sessions.
+func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve approval.Resolver, rules Rules) error {
 	c, r, err := broker.Dial(agents, broker.Request{Role: "helper"}, key)
 	if err != nil {
 		return err
@@ -163,7 +164,7 @@ func Helper(ctx context.Context, agents []agent.Agent, key string, resolve appro
 	defer cancel()
 	var mu sync.Mutex
 	enc, dec := json.NewEncoder(c), json.NewDecoder(c)
-	return Serve(ctx, r.Mode, r.Shell, resolve, func(g broker.Grant) (string, error) {
+	return Serve(ctx, r.Mode, r.Shell, self, resolve, func(g broker.Grant) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
