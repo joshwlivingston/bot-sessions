@@ -1161,7 +1161,7 @@ func TestContinueOverridesStoppedHandOff(t *testing.T) {
 	if code, out, stderr := runContinueCode(e, append(args, "--dry-run")...); code != 0 || out != "bot-sessions plan 14 --provider codex --provider-args \"--model test\"\n" || !slices.Equal(recordedNext(t, e), next) {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
-	if code, _, stderr := runContinueCode(e, args...); code != 0 || len(*tabs) != 1 || !slices.Equal((*tabs)[0][len((*tabs)[0])-4:], []string{"codex", "--model", "test", "plan 14"}) {
+	if code, _, stderr := runContinueCode(e, args...); code != 0 || len(*tabs) != 1 || !slices.Equal((*tabs)[0][len((*tabs)[0])-6:], []string{"codex", "-c", "tui.terminal_title=[]", "--model", "test", "plan 14"}) {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
 }
