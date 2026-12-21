@@ -291,7 +291,11 @@ func configFlags(args []string) ([]string, error) {
 }
 
 func commandHook(event, matcher, command string) RequiredHook {
-	return RequiredHook{Event: event, Matcher: matcher, Command: command, Definition: `{type="command",command=` + quote(command) + `,additionalContextLimit=0,onFailure="block"}`}
+	failure := ""
+	if event == "SessionStart" {
+		failure = `,onFailure="block"`
+	}
+	return RequiredHook{Event: event, Matcher: matcher, Command: command, Definition: `{type="command",command=` + quote(command) + `,additionalContextLimit=0` + failure + "}"}
 }
 
 func Settings(dir, self, endpoint, turn string, argv []string, rules map[string]string, identify func(string) []string, contextCommand func(map[string]string) string) ([]string, error) {
