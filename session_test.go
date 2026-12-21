@@ -141,13 +141,14 @@ func TestCodexSession(t *testing.T) {
 	installCodexHelper(t)
 	for _, tc := range []struct {
 		mode, prompt string
-		file         bool
+		file, daemon bool
 	}{
-		{"plan", "plan 14", false},
-		{"build", "build 14", false},
-		{"review", "review 14", false},
-		{"draft", "draft an issue\nMessage: \"one\"\ntwo", true},
-		{"build", "build 14\nReason: \"one\"\ntwo", true},
+		{"plan", "plan 14", false, false},
+		{"plan", "plan 14", false, true},
+		{"build", "build 14", false, false},
+		{"review", "review 14", false, false},
+		{"draft", "draft an issue\nMessage: \"one\"\ntwo", true, false},
+		{"build", "build 14\nReason: \"one\"\ntwo", true, false},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			e, wt := startedSession(t)
@@ -162,7 +163,11 @@ func TestCodexSession(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "args")
 			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
 			t.Setenv("BOT_SESSIONS_ARGS", file)
-			args := sessionArgs(e.dir, sessionSelf, s, "--model", "test")
+			extra := []string{"--model", "test"}
+			if tc.daemon {
+				extra = append([]string{"--no-daemon"}, extra...)
+			}
+			args := sessionArgs(e.dir, sessionSelf, s, extra...)
 			e.moveTo(wt)
 			var stderr strings.Builder
 			if code := e.run(args[1:], io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
@@ -173,10 +178,13 @@ func TestCodexSession(t *testing.T) {
 				t.Fatalf("args %q, %v", got, err)
 			}
 			settings := strings.Join(got[:len(got)-3], " ")
-			for _, required := range []string{"hooks.SessionStart=", "hooks.PreToolUse=", "approval context", `onFailure="block"`, "trusted_hash=", "omit_tools_from="} {
+			for _, required := range []string{"hooks.SessionStart=", "hooks.PreToolUse=", `tool="rules"`, `onFailure="block"`, "trusted_hash=", "omit_tools_from="} {
 				if !strings.Contains(settings, required) {
 					t.Errorf("missing %q in %s", required, settings)
 				}
+			}
+			if n := strings.Count(" "+settings+" ", " --no-daemon "); n != 1 {
+				t.Errorf("--no-daemon appears %d times in %s", n, settings)
 			}
 			if wd := readFile(t, file+".cwd"); !e.samePath(wd, wt) {
 				t.Fatalf("working directory %q, want %q", wd, wt)

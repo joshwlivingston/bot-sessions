@@ -108,8 +108,6 @@ type Launch struct {
 	RepoRules func() map[string]bool
 	// Identify lists the bot-sessions calls in a hook's command.
 	Identify func(command string) []string
-	// ContextCommand is the hook command that prints the rules in missing.
-	ContextCommand func(missing map[string]string) string
 }
 
 // Requirement holds an agent's version command, the oldest version that

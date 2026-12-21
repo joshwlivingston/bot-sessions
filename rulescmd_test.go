@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -75,22 +74,21 @@ func TestSessionRulesInLinkedWorktree(t *testing.T) {
 			expected = append(expected, want)
 		}
 	}
-	command := contextCommand("bot-sessions", got)
-	if strings.Contains(command, "long rule") {
-		t.Fatal("rule text appeared in the command")
+	var loaded []string
+	for _, call := range rulesCalls() {
+		text, err := e.ruleText(wt, call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text != "" {
+			loaded = append(loaded, text)
+		}
 	}
-	args := strings.Fields(command)[1:]
-	var stdout, stderr bytes.Buffer
-	var context struct {
-		HookSpecificOutput struct{ AdditionalContext string }
+	if !slices.Equal(loaded, expected) {
+		t.Fatal("the rules hook text differs from the linked checkout")
 	}
-	if linked.run(args, &stdout, &stderr) != 0 || json.Unmarshal(stdout.Bytes(), &context) != nil || context.HookSpecificOutput.AdditionalContext != strings.Join(expected, "\n") {
-		t.Fatalf("incomplete SessionStart output: %s", stderr.String())
-	}
-	writeRule(t, dir, "override", "shared-rules", "changed during startup")
-	stdout.Reset()
-	if linked.run(args, &stdout, &stderr) == 0 || stdout.Len() != 0 {
-		t.Fatal("startup accepted changed rules")
+	if _, err := e.ruleText(wt, "status"); err == nil || err.Error() != `unknown rule call "status"` {
+		t.Fatalf("unknown call: %v", err)
 	}
 	if !strings.Contains(got["rules shared-rules"], precedence) || got["rules tests"] != "" || !strings.HasPrefix(got["rules added 1"], large) || got["rules added 10"] != "9\n" {
 		t.Fatal("wrong precedence, override or added slots")
