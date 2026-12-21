@@ -925,6 +925,8 @@ func TestBranchBuildPrompt(t *testing.T) {
 		{"", `/usr/bin/env PATH=/x:$PATH bot-sessions plan 3`},
 		{"", `builtin export PATH=/x:$PATH; bot-sessions plan 3`},
 		{"", `command export PATH=/x:$PATH; bot-sessions plan 3`},
+		{"", `command -- export PATH=/x:$PATH; bot-sessions plan 3`},
+		{"", `env -SPATH=/x:/usr/bin bot-sessions plan 3`},
 		{"", `alias bot-sessions=/x/bot-sessions; bot-sessions plan 3`},
 		{"", `unalias bot-sessions; bot-sessions plan 3`},
 		{"pwsh", `Set-Alias bot-sessions C:\x\bot-sessions.exe; bot-sessions plan 3`},

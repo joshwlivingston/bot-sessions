@@ -356,8 +356,14 @@ func changesLookup(words []string, powershell bool) bool {
 		return false
 	}
 	words = words[name:]
-	for !powershell && len(words) > 1 && (words[0] == "builtin" || words[0] == "command") {
+	for !powershell && len(words) > 0 && (words[0] == "builtin" || words[0] == "command") {
 		words = words[1:]
+		for len(words) > 0 && (words[0] == "-p" || words[0] == "--") {
+			words = words[1:]
+		}
+	}
+	if len(words) == 0 {
+		return false
 	}
 	if isProgram(words[0], "bot-sessions") {
 		// The parser reads bot-sessions() { ...; } as bot-sessions, {, and the
@@ -398,7 +404,7 @@ func changesLookup(words []string, powershell bool) bool {
 		for i := 1; i < len(words); i++ {
 			w := words[i]
 			switch {
-			case w == "-i" || w == "--ignore-environment" || w == "-" || w == "-S" || strings.HasPrefix(w, "--split-string"):
+			case w == "-i" || w == "--ignore-environment" || w == "-" || strings.HasPrefix(w, "-S") || strings.HasPrefix(w, "--split-string"):
 				return true
 			case w == "-C" || w == "--chdir" || w == "-a" || w == "--argv0":
 				i++
