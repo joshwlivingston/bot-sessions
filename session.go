@@ -181,7 +181,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 			_ = approvals.Close()
 		}
 	}()
-	argv, cleanup, err := a.Settings(agent.Launch{
+	argv, err = a.Settings(agent.Launch{
 		Worktree:     worktree,
 		Self:         self,
 		Endpoint:     approvals.Endpoint(),
@@ -194,7 +194,6 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		Identify:     managedCalls,
 		DraftFolders: draftFolders(root, opts.Mode),
 	})
-	defer cleanup()
 	if err != nil {
 		return err
 	}

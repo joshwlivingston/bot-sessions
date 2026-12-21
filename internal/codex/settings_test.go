@@ -2,8 +2,6 @@ package codex
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -269,32 +267,53 @@ func TestReviewer(t *testing.T) {
 	}
 }
 
-func TestWriteProfile(t *testing.T) {
+func TestPermissionFlags(t *testing.T) {
 	t.Parallel()
-	home := t.TempDir()
-	name, err := writeProfile(home, []string{"/srv/shared", `C:\projects\app\plans`})
-	if err != nil || !strings.HasPrefix(name, "bot-sessions-") {
-		t.Fatalf("name %q, %v", name, err)
-	}
-	data, err := os.ReadFile(filepath.Join(home, name+".config.toml"))
-	if want := "[sandbox_workspace_write]\nwritable_roots = [\"/srv/shared\", \"C:\\\\projects\\\\app\\\\plans\"]\n"; err != nil || string(data) != want {
-		t.Fatalf("profile %q, %v, want %q", data, err, want)
-	}
-	if other, err := writeProfile(home, nil); err != nil || other == name {
-		t.Fatalf("second profile %q, %v", other, err)
+	const plans = `C:\projects\app\plans`
+	for _, c := range []struct {
+		name, permissions, sandbox string
+		roots                      []string
+		network                    bool
+		want                       []string
+		profile                    string
+	}{
+		{name: "custom", permissions: "mine", want: []string{`p.extends="mine"`, `p.filesystem={"C:\\projects\\app\\plans"="write"}`}, profile: "p"},
+		{name: "workspace profile", permissions: ":workspace", roots: []string{"/ignored"}, want: []string{`p.extends=":workspace"`, `p.filesystem={"C:\\projects\\app\\plans"="write"}`}, profile: "p"},
+		{name: "workspace-write", sandbox: "workspace-write", roots: []string{"/srv/shared"}, network: true, want: []string{`p.extends=":workspace"`, `p.filesystem={"/srv/shared"="write","C:\\projects\\app\\plans"="write"}`, "p.network.enabled=true"}, profile: "p"},
+		{name: "unset", want: []string{`p.extends=":workspace"`, `p.filesystem={"C:\\projects\\app\\plans"="write"}`}, profile: "p"},
+		{name: "read-only profile", permissions: ":read-only", profile: ":read-only"},
+		{name: "read-only", sandbox: "read-only", profile: ":read-only"},
+		{name: "full-access profile", permissions: ":danger-full-access", profile: ":danger-full-access"},
+		{name: "full-access", sandbox: "danger-full-access", profile: ":danger-full-access"},
+	} {
+		var base settings
+		base.Config.Permissions, base.Config.Sandbox = c.permissions, c.sandbox
+		base.Config.Write.Roots, base.Config.Write.Network = c.roots, c.network
+		flags, profile := permissionFlags("p", base, []string{plans})
+		var want []string
+		for _, w := range c.want {
+			want = append(want, "-c", "permissions."+w)
+		}
+		if want != nil {
+			want = append(want, "-c", `default_permissions="p"`)
+		}
+		if !slices.Equal(flags, want) || profile != c.profile {
+			t.Errorf("%s: flags %q, profile %q, want %q, %q", c.name, flags, profile, want, c.profile)
+		}
 	}
 }
 
-func TestOwnProfileConflictsWithDraftFolders(t *testing.T) {
+func TestConfigFlagsProfile(t *testing.T) {
 	t.Parallel()
-	for _, argv := range [][]string{{"codex", "-p", "mine"}, {"codex", "--profile=mine"}, {"codex", "-pmine"}} {
-		var profile string
-		_, err := sessionFlags(t.TempDir(), "self", "endpoint", "", argv, nil, nil, nil, []string{"plans"}, &profile)
-		if err == nil || !strings.Contains(err.Error(), "the Codex option") || !strings.Contains(err.Error(), "conflicts with the profile that lets the session save its drafts") || profile != "" {
-			t.Errorf("%q: %v, profile %q", argv, err, profile)
+	for _, c := range []struct{ args, profile []string }{
+		{[]string{"-p", "mine", "-c", "model=x", "go"}, []string{"-p", "mine"}},
+		{[]string{"--profile=mine", "-c", "model=x"}, []string{"--profile=mine"}},
+		{[]string{"-pmine", "-c", "model=x"}, []string{"-p=mine"}},
+		{[]string{"-c", "model=x", "--model", "test"}, nil},
+	} {
+		flags, profile, err := configFlags(c.args)
+		if err != nil || !slices.Equal(flags, []string{"-c", "model=x"}) || !slices.Equal(profile, c.profile) {
+			t.Errorf("%q: flags %q, profile %q, %v", c.args, flags, profile, err)
 		}
-	}
-	if _, own, err := configFlags([]string{"--model", "test"}); own != "" || err != nil {
-		t.Errorf("without a profile: %q, %v", own, err)
 	}
 }

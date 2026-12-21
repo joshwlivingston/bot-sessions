@@ -32,10 +32,8 @@ type Agent interface {
 	// Requirement is what the agent's prerequisite check needs.
 	Requirement() Requirement
 
-	// Settings adds the session's hooks and rules to l.Argv. The caller
-	// runs cleanup after the agent exits, or after a start that fails.
-	// cleanup is never nil.
-	Settings(l Launch) (argv []string, cleanup func(), err error)
+	// Settings adds the session's hooks and rules to l.Argv.
+	Settings(l Launch) (argv []string, err error)
 	// OptIn reports whether the agent reads the hooks that opt-in writes
 	// to the repository.
 	OptIn() bool

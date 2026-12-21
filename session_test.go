@@ -136,93 +136,63 @@ func installCodexHelper(t *testing.T) {
 	if path, err := exec.LookPath("codex"); err != nil || path != program {
 		t.Fatalf("stand-in path %q, %v", path, err)
 	}
-	t.Setenv("CODEX_HOME", t.TempDir())
 }
 
-// codexProfiles lists the profiles in CODEX_HOME.
-func codexProfiles(t *testing.T) []string {
+// codexPermissions returns the permissions profile that Codex's argv in
+// file selects, and the folders that the profile makes writable.
+func codexPermissions(t *testing.T, file string) (argv []string, profile string, folders []string) {
 	t.Helper()
-	found, err := filepath.Glob(filepath.Join(os.Getenv("CODEX_HOME"), "*.config.toml"))
-	if err != nil {
+	if err := json.Unmarshal([]byte(readFile(t, file)), &argv); err != nil {
 		t.Fatal(err)
 	}
-	return found
+	for _, arg := range argv {
+		if v, ok := strings.CutPrefix(arg, "default_permissions="); ok {
+			profile, _ = strconv.Unquote(v)
+		}
+	}
+	for _, arg := range argv {
+		table, ok := strings.CutPrefix(arg, "permissions."+profile+".filesystem=")
+		if !ok || profile == "" {
+			continue
+		}
+		var entries map[string]string
+		if err := json.Unmarshal([]byte(strings.ReplaceAll(table, `"="write"`, `":"write"`)), &entries); err != nil {
+			t.Fatalf("filesystem table %s: %v", table, err)
+		}
+		for folder, access := range entries {
+			if access == "write" {
+				folders = append(folders, folder)
+			}
+		}
+	}
+	return argv, profile, folders
 }
 
-func TestCodexSessionDraftProfile(t *testing.T) {
+func TestCodexSessionDraftPermissions(t *testing.T) {
 	installCodexHelper(t)
-	e, wt := startedSession(t)
-	root := e.dir
-	file := filepath.Join(t.TempDir(), "args")
-	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
-	t.Setenv("BOT_SESSIONS_ARGS", file)
-	e.moveTo(wt)
-	var stderr strings.Builder
-	if code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "plan 14"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
-		t.Fatalf("exit %d, stderr %q", code, stderr.String())
-	}
-	var got []string
-	if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || !slices.Contains(got, "-p") {
-		t.Fatalf("args %q, %v", got, err)
-	}
-	profile := readFile(t, file+".profile")
-	quoted, ok := strings.CutPrefix(profile, "[sandbox_workspace_write]\nwritable_roots = [")
-	quoted, _ = strings.CutSuffix(quoted, "]\n")
-	folder, err := strconv.Unquote(quoted)
-	if err == nil {
-		folder, err = filepath.EvalSymlinks(folder)
-	}
-	plans, _ := filepath.EvalSymlinks(filepath.Join(root, "plans"))
-	if !ok || err != nil || !e.samePath(folder, plans) {
-		t.Errorf("profile %q, want the plan folder in %s", profile, root)
-	}
-	if left := codexProfiles(t); len(left) != 0 {
-		t.Errorf("profiles after the session: %q", left)
-	}
-}
-
-func TestCodexSessionRemovesProfileAfterFailedStart(t *testing.T) {
-	installCodexHelper(t)
-	e, wt := startedSession(t)
-	e.moveTo(wt)
-	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
-	t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "trust")
-	t.Setenv("BOT_SESSIONS_ARGS", filepath.Join(t.TempDir(), "args"))
-	var stderr strings.Builder
-	e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "plan 14"}, io.Discard, &stderr)
-	if !strings.Contains(stderr.String(), "trust") {
-		t.Fatalf("stderr %q", stderr.String())
-	}
-	if left := codexProfiles(t); len(left) != 0 {
-		t.Errorf("profiles after a failed start: %q", left)
-	}
-}
-
-func TestCodexSessionOwnProfile(t *testing.T) {
-	installCodexHelper(t)
-	e, wt := startedSession(t)
-	file := filepath.Join(t.TempDir(), "args")
-	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
-	t.Setenv("BOT_SESSIONS_ARGS", file)
-	e.moveTo(wt)
-	var stderr strings.Builder
-	e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "-p", "mine", "plan 14"}, io.Discard, &stderr)
-	if !strings.Contains(stderr.String(), "the Codex option -p conflicts with the profile that lets the session save its drafts") {
-		t.Fatalf("plan session stderr %q", stderr.String())
-	}
-	if _, err := os.Stat(file); !os.IsNotExist(err) {
-		t.Fatalf("provider started: %v", err)
-	}
-	// A session without a mode lacks draft folders, and keeps its own
-	// profile.
-	plain := testEnv(t, newStartRepo(t))
-	stderr.Reset()
-	if code := plain.run([]string{"session", "--", "codex", "-p", "mine", "go"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
-		t.Fatalf("exit %d, stderr %q", code, stderr.String())
-	}
-	var got []string
-	if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || !slices.Equal(got[len(got)-3:], []string{"-p", "mine", "go"}) || strings.Count(strings.Join(got, " "), "-p ") != 1 {
-		t.Fatalf("args %q, %v", got, err)
+	for _, own := range [][]string{nil, {"-p", "mine"}} {
+		e, wt := startedSession(t)
+		root := e.dir
+		file := filepath.Join(t.TempDir(), "args")
+		t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+		t.Setenv("BOT_SESSIONS_ARGS", file)
+		e.moveTo(wt)
+		var stderr strings.Builder
+		args := append(append([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex"}, own...), "plan 14")
+		if code := e.run(args, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+			t.Fatalf("%q: exit %d, stderr %q", own, code, stderr.String())
+		}
+		argv, profile, folders := codexPermissions(t, file)
+		plans, _ := filepath.EvalSymlinks(filepath.Join(root, "plans"))
+		if !strings.HasPrefix(profile, "bot_sessions_") || len(folders) != 1 {
+			t.Fatalf("%q: profile %q, folders %q", own, profile, folders)
+		}
+		if folder, err := filepath.EvalSymlinks(folders[0]); err != nil || !e.samePath(folder, plans) {
+			t.Errorf("%q: folder %q, %v, want the plan folder in %s", own, folders[0], err, root)
+		}
+		if own != nil && !slices.Equal(argv[len(argv)-3:], []string{"-p", "mine", "plan 14"}) {
+			t.Errorf("args %q, want the maintainer's profile", argv)
+		}
 	}
 }
 

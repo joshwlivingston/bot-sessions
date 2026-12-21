@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -148,17 +147,6 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		// A Codex session's -p profile goes to that name plus .profile.
-		if i := slices.Index(os.Args, "-p"); i > 0 && i+1 < len(os.Args) {
-			profile, err := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), os.Args[i+1]+".config.toml"))
-			if err == nil {
-				err = os.WriteFile(file+".profile", profile, 0o644)
-			}
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
-			}
-		}
 	case "mark":
 		// A settings level's hook: append the level and its env value to
 		// the file that BOT_SESSIONS_MARKER names.
@@ -281,7 +269,14 @@ func (s sleeper) running() bool {
 // The stand-in exposes the effective definitions through the same two
 // read-only requests as Codex. It never runs a model or a hook.
 func fakeCodexConfig(args []string) {
+	// Codex's app server refuses a profile option.
+	if slices.Contains(args, "-p") {
+		fmt.Fprintln(os.Stderr, "error: unexpected argument '-p' found")
+		os.Exit(2)
+	}
 	var hooks []map[string]any
+	var defaultPermissions any
+	permissions := map[string]map[string]any{}
 	var name string
 	servers := map[string]any{}
 	trust := "untrusted"
@@ -298,6 +293,16 @@ func fakeCodexConfig(args []string) {
 	}
 	for _, arg := range args {
 		key, definition, _ := strings.Cut(arg, "=")
+		if key == "default_permissions" {
+			defaultPermissions = json.RawMessage(definition)
+		}
+		if profile, field, ok := strings.Cut(strings.TrimPrefix(key, "permissions."), "."); ok && strings.HasPrefix(key, "permissions.") {
+			if permissions[profile] == nil {
+				permissions[profile] = map[string]any{}
+			}
+			// The fake reads a filesystem table of quoted folders as JSON.
+			permissions[profile][field] = json.RawMessage(strings.ReplaceAll(definition, `"="`, `":"`))
+		}
 		if strings.HasPrefix(key, "mcp_servers.") {
 			name = strings.TrimPrefix(key, "mcp_servers.")
 			program, rest, _ := strings.Cut(strings.TrimPrefix(definition, "{command="), ",args=")
@@ -341,7 +346,7 @@ func fakeCodexConfig(args []string) {
 		case "initialized":
 			continue
 		case "config/read":
-			result["config"] = map[string]any{"approvals_reviewer": reviewer, "mcp_servers": servers}
+			result["config"] = map[string]any{"approvals_reviewer": reviewer, "mcp_servers": servers, "default_permissions": defaultPermissions, "permissions": permissions}
 		case "hooks/list":
 			result["data"] = []any{map[string]any{"hooks": hooks}}
 		}

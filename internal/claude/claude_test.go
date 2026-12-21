@@ -86,7 +86,7 @@ func TestSettings(t *testing.T) {
 		RuleCalls: []string{"rules writing", "rules tests"},
 		RepoRules: func() map[string]bool { return map[string]bool{"rules writing": true} },
 	}
-	got, _, err := Claude{}.Settings(launch)
+	got, err := Claude{}.Settings(launch)
 	if err != nil || len(got) != 8 || !slices.Equal(got[:6], []string{"claude", "--disallowedTools", "Edit", "Write", "NotebookEdit", "--settings"}) || got[7] != "go" {
 		t.Fatalf("Settings in a setup session = %q, %v, want the denied tools before --settings", got, err)
 	}
@@ -95,7 +95,7 @@ func TestSettings(t *testing.T) {
 		t.Errorf("settings = %s, want the approval hook and only the rule that the repository lacks", got[6])
 	}
 	launch.Step = nil
-	if got, _, err := (Claude{}).Settings(launch); err != nil || len(got) != 4 || got[1] != "--settings" {
+	if got, err := (Claude{}).Settings(launch); err != nil || len(got) != 4 || got[1] != "--settings" {
 		t.Errorf("Settings without a step = %q, %v, want only --settings added", got, err)
 	}
 }
