@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -144,6 +145,27 @@ func TestContextLimitOnlyForEventsThatEmitContext(t *testing.T) {
 		_, err := configure("", nil, nil, []RequiredHook{required}, read, func(settings) error { return nil })
 		if c.ok && err != nil || !c.ok && (err == nil || !strings.Contains(err.Error(), c.event)) {
 			t.Errorf("%s with limit %v: %v", c.event, c.limit, err)
+		}
+	}
+}
+
+func TestMatchersAvoidCaret(t *testing.T) {
+	t.Parallel()
+	required := append(approvalHooks("server"), commandHook("SessionStart", startupMatcher, "load"))
+	for _, r := range required {
+		if strings.Contains(r.Definition+r.Matcher, "^") {
+			t.Errorf("%s hook has a caret: %s %s", r.Event, r.Matcher, r.Definition)
+		}
+		if r.Matcher == "" {
+			continue
+		}
+		want, other := "Bash", "mcp__x__Bash"
+		if r.Event == "SessionStart" {
+			want, other = "startup", "resume"
+		}
+		re := regexp.MustCompile(r.Matcher)
+		if !re.MatchString(want) || re.MatchString(other) || re.MatchString(want+"x") {
+			t.Errorf("%s matcher %s", r.Event, r.Matcher)
 		}
 	}
 }

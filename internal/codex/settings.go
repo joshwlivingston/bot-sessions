@@ -292,6 +292,8 @@ func configFlags(args []string) ([]string, error) {
 	return flags, nil
 }
 
+const startupMatcher = `\Astartup\z`
+
 func commandHook(event, matcher, command string) RequiredHook {
 	extra := ""
 	limit := event != "Stop"
@@ -325,7 +327,8 @@ func Settings(dir, self, endpoint, turn string, argv []string, rules map[string]
 		required = append(required, commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
 	}
 	if len(missing) > 0 {
-		required = append(required, commandHook("SessionStart", "^startup$", contextCommand(missing)))
+		// The npm shim passes arguments through cmd.exe, which drops ^.
+		required = append(required, commandHook("SessionStart", startupMatcher, contextCommand(missing)))
 	}
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
 		if final.Config.Reviewer != "user" {
