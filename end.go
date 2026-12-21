@@ -43,8 +43,7 @@ const endHelp = selectionHelp + " " + prClosesHelp + " N may also be a draft ses
 // runEnd closes sessions on request. Claude Code records nothing when a
 // session is archived, so after an archive you run end.
 func (e *env) runEnd(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	s := selector{name: "end", usage: endUsage, labels: true, kinds: kinds, recorded: true, candidates: (*env).endCandidates}
-	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("end", kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}

@@ -21,7 +21,7 @@ func newPlanCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(planSynopsis, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\n" + planHelp,
-		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		Annotations: toolsAnnotation("git", "gh", "roborev", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runPlan(all, kinds, args, stdout, stderr)
 		}),
@@ -39,8 +39,7 @@ const planUsage = "usage: " + planSynopsis
 const planHelp = selectionHelp + " " + prClosesHelp + " --all names each issue under Ready now in bot-sessions status that lacks a recorded session and is unplanned or has a stale plan. Ready now holds only issues with the " + gh.ReadyLabel + " label. An open issue without it stops the command before it opens any session."
 
 func (e *env) runPlan(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	s := selector{name: "plan", usage: planUsage, kinds: kinds, candidates: (*env).planCandidates}
-	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("plan", kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}

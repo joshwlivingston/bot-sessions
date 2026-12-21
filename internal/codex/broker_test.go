@@ -1,0 +1,180 @@
+package codex
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
+)
+
+func TestOneUse(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	b := &Broker{program: Program, shell: "bash", mode: "build", tickets: map[string]*ticket{}}
+	call := Call{Session: "s", Turn: "t", Event: "PreToolUse", ID: "one", Cwd: dir, Command: "bot-sessions build 4", Shell: "bash"}
+	a := approval.Action{Dir: dir, Args: []string{"build", "4"}}
+	issue := func() request {
+		run := b.register(Grant{call, []approval.Action{a}})
+		_, key, ok := strings.Cut(run.Run, " approval run ")
+		if !ok || key == "" {
+			t.Fatal("missing runner reference")
+		}
+		return request{Role: "run", Dir: dir, Ref: key}
+	}
+	parent := runner.Process{PID: 17, Start: 231}
+	peer := runner.Process{PID: 21, Start: 232}
+	invoke := request{Role: "invoke", Dir: dir, Args: a.Args}
+	r := issue()
+	if b.consume(invoke, []runner.Process{peer}).OK || b.consume(request{Role: "run", Dir: t.TempDir(), Ref: r.Ref}, []runner.Process{parent}).OK {
+		t.Fatal("accepted a skipped hook or a different worktree")
+	}
+	if got := b.consume(r, []runner.Process{parent}); got.Call != call || b.consume(r, []runner.Process{parent}).OK {
+		t.Fatalf("wrong or reusable call: %+v", got)
+	}
+	changed := invoke
+	changed.Args = []string{"build", "5"}
+	lineage := []runner.Process{peer, parent}
+	reused := parent
+	reused.Start++
+	if b.consume(changed, lineage).OK || b.consume(invoke, []runner.Process{peer, reused}).OK {
+		t.Fatal("accepted changed arguments or a reused process ID")
+	}
+	if got := b.consume(invoke, lineage); got.Action == nil || got.Mode != "build" || b.consume(invoke, lineage).OK {
+		t.Fatalf("missing or reusable approval: %+v", got)
+	}
+	for _, event := range []string{"Interrupt", "PostToolUse", "Stop", "timeout"} {
+		r := issue()
+		if event == "timeout" {
+			b.tickets[r.Ref].expires = time.Now().Add(-time.Second)
+		} else {
+			end := call
+			end.Event = event
+			b.register(Grant{Call: end})
+		}
+		if b.consume(r, []runner.Process{parent}).OK {
+			t.Errorf("accepted after %s", event)
+		}
+	}
+}
+
+func TestLostWrapper(t *testing.T) {
+	t.Setenv(runner.ProviderEnv, "missing")
+	if _, _, _, err := Invoke(t.TempDir(), []string{"plan", "4"}, false); err != ErrApproval {
+		t.Fatalf("lost wrapper: %v", err)
+	}
+}
+
+func TestStandaloneClaude(t *testing.T) {
+	switch stage := os.Getenv("BOT_SESSIONS_STANDALONE"); stage {
+	case "child":
+		if _, _, live, err := Invoke(t.TempDir(), []string{"plan", "4"}, false); err != nil || live {
+			t.Fatalf("standalone Claude: live %v, error %v", live, err)
+		}
+		if _, _, _, err := Invoke(t.TempDir(), []string{"issue"}, false); err == nil {
+			t.Fatal("filed from an unverified draft session")
+		}
+	case "":
+		t.Setenv(runner.ProviderEnv, "")
+		t.Setenv("BOT_SESSIONS_STANDALONE", os.Args[0])
+		program := filepath.Join(t.TempDir(), "claude.exe")
+		data, err := os.ReadFile(os.Args[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(program, data, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(program, "-test.run", "^TestStandaloneClaude$").CombinedOutput(); err != nil {
+			t.Fatalf("standalone Claude: %v %s", err, out)
+		}
+	default:
+		t.Setenv("BOT_SESSIONS_STANDALONE", "child")
+		if out, err := exec.Command(stage, "-test.run", "^TestStandaloneClaude$").CombinedOutput(); err != nil {
+			t.Fatalf("child: %v %s", err, out)
+		}
+	}
+}
+
+func TestRunnerProcess(t *testing.T) {
+	if os.Getenv("BOT_SESSIONS_TEST_CHILD") != "" {
+		dir, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.Getenv("BOT_SESSIONS_TEST_INNER") != "" {
+			args := []string{"plan", "4"}
+			if _, _, _, err := Invoke(dir, []string{"plan", "5"}, false); err == nil {
+				t.Fatal("accepted another issue")
+			}
+			a, mode, live, err := Invoke(dir, args, false)
+			if err != nil || a == nil || mode != "build" || !live {
+				t.Fatalf("approved command: %v, %q, %v, %v", a, mode, live, err)
+			}
+			if err := os.WriteFile("kept.txt", []byte("approved"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := Invoke(dir, args, false); err == nil {
+				t.Fatal("replayed an invocation")
+			}
+			return
+		}
+		if _, _, _, err := Invoke(dir, []string{"issue"}, false); err == nil {
+			t.Fatal("direct issue filing succeeded")
+		}
+		ref := os.Getenv("BOT_SESSIONS_TEST_CHILD")
+		if code, err := Run(ref, dir); err != nil || code != 7 {
+			t.Fatalf("exit %d, error %v", code, err)
+		}
+		if _, err := Run(ref, dir); err == nil {
+			t.Fatal("replayed a reference")
+		}
+		return
+	}
+	t.Setenv("BOT_SESSIONS_TEST_CHILD", "")
+	t.Setenv("SHELL", "/missing/login-shell")
+	dir := t.TempDir()
+	b, err := NewBroker(Program, "build", os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	script := `BOT_SESSIONS_TEST_INNER=1 "$BOT_SESSIONS_TEST_EXE" -test.run '^TestRunnerProcess$' || exit 1; exit 7; echo skipped > skipped.txt`
+	if isPowerShell(b.shell) {
+		script = `$env:BOT_SESSIONS_TEST_INNER = "1"; & $env:BOT_SESSIONS_TEST_EXE -test.run '^TestRunnerProcess$'; if ($LASTEXITCODE) { exit 1 }; exit 7; echo skipped > skipped.txt`
+	}
+	call := Call{Session: "s", Turn: "t", ID: "one", Event: "PreToolUse", Cwd: dir, Command: script, Shell: b.shell}
+	b.register(Grant{call, []approval.Action{{Dir: dir, Args: []string{"plan", "4"}}}})
+	var key string
+	for ref := range b.tickets {
+		key = ref
+	}
+	// Keep the provider alive as the runner's parent, as Codex does.
+	shell := exec.Command(b.shell, "-c", `"$BOT_SESSIONS_TEST_EXE" -test.run '^TestRunnerProcess$'; exit $?`)
+	if isPowerShell(b.shell) {
+		shell = exec.Command(b.shell, "-NoProfile", "-Command", `& $env:BOT_SESSIONS_TEST_EXE -test.run '^TestRunnerProcess$'; exit $LASTEXITCODE`)
+	}
+	shell.Dir = dir
+	shell.Env = append(os.Environ(), "BOT_SESSIONS_TEST_CHILD="+key, "BOT_SESSIONS_TEST_EXE="+os.Args[0], "BOT_SESSIONS_MODE=draft")
+	var output strings.Builder
+	shell.Stdout, shell.Stderr = &output, &output
+	if err := shell.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(shell.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := shell.Wait(); err != nil {
+		t.Fatalf("child: %v, %s", err, output.String())
+	}
+	for _, name := range []string{"kept", "skipped"} {
+		_, err := os.Stat(dir + string(os.PathSeparator) + name + ".txt")
+		if (err == nil) != (name == "kept") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

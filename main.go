@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
@@ -55,6 +56,9 @@ func main() {
 // standard input and its arguments. Tests build their own env, so that tests
 // in one process run in parallel without changing the process's folder.
 type env struct {
+	approved    *approval.Action
+	liveSession bool
+	liveMode    string
 	// dir is the folder that the commands run in, after the -C options. It
 	// is absolute.
 	dir string
@@ -71,7 +75,9 @@ type env struct {
 	dequeuedProviders map[int]string
 	// A queued choice takes precedence over an older stopped handoff.
 	handOffProvider string
-	handOffArgsOnly bool
+	// A nested continue sees hand-offs its parent will already have taken.
+	resolvedHandOffs []string
+	handOffArgsOnly  bool
 	// reviewerArgs holds the words of this run's --reviewer-args, which the
 	// roborev review that the run queues gets.
 	reviewerArgs []string
@@ -359,7 +365,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		if cmd.Flags().Changed("C") {
 			return errors.New("-C comes before the command")
 		}
-		return nil
+		return e.checkApproval(cmd)
 	}
 	// pflag lacks flags with only a short name, and -C lacks a long form.
 	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(), "FlagUsages |", "FlagUsages | shortOnlyC |"))

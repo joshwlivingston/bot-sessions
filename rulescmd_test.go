@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -40,6 +41,65 @@ func TestRuleTopicsFitInHookOutput(t *testing.T) {
 		if !strings.HasPrefix(text, "#") {
 			t.Errorf("topic %s starts with %q, want a heading", topic, text[:min(len(text), 40)])
 		}
+	}
+}
+
+func TestSessionRulesInLinkedWorktree(t *testing.T) {
+	t.Parallel()
+	e, repo, _, _ := newRulesRepo(t)
+	writeRule(t, repo, "override", "tests", "main checkout")
+	mustGit(t, e.dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "init")
+	wt := filepath.Join(t.TempDir(), "linked")
+	mustGit(t, e.dir, "worktree", "add", "--detach", wt, "HEAD")
+	dir := filepath.Join(wt, ".bot-sessions", "rules")
+	writeRule(t, dir, "override", "shared-rules", "Prefer shared rules.")
+	writeRule(t, dir, "override", "tests", "")
+	large := strings.Repeat("long rule\n", 2000)
+	writeRule(t, dir, "added", "a", large+"{upstreamRepo} {baseBranch} {upstreamRemote} {pushRemote}")
+	for i := 1; i <= 10; i++ {
+		writeRule(t, dir, "added", fmt.Sprintf("b%02d", i), fmt.Sprint(i))
+	}
+	got, err := e.sessionRules(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := *e
+	linked.dir = wt
+	var expected []string
+	for _, call := range rulesCalls() {
+		_, want, stderr := runRulesCmd(t, &linked, strings.Fields(call)[1:]...)
+		if stderr != "" || got[call] != want {
+			t.Fatalf("%s differs from the linked checkout: %s", call, stderr)
+		}
+		if want != "" {
+			expected = append(expected, want)
+		}
+	}
+	command := contextCommand("bot-sessions", got)
+	if strings.Contains(command, "long rule") {
+		t.Fatal("rule text appeared in the command")
+	}
+	args := strings.Fields(command)[1:]
+	var stdout, stderr bytes.Buffer
+	var context struct {
+		HookSpecificOutput struct{ AdditionalContext string }
+	}
+	if linked.run(args, &stdout, &stderr) != 0 || json.Unmarshal(stdout.Bytes(), &context) != nil || context.HookSpecificOutput.AdditionalContext != strings.Join(expected, "\n") {
+		t.Fatalf("incomplete SessionStart output: %s", stderr.String())
+	}
+	writeRule(t, dir, "override", "shared-rules", "changed during startup")
+	stdout.Reset()
+	if linked.run(args, &stdout, &stderr) == 0 || stdout.Len() != 0 {
+		t.Fatal("startup accepted changed rules")
+	}
+	if !strings.Contains(got["rules shared-rules"], precedence) || got["rules tests"] != "" || !strings.HasPrefix(got["rules added 1"], large) || got["rules added 10"] != "9\n" {
+		t.Fatal("wrong precedence, override or added slots")
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "override", "checklists.md"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sessionRules(wt); err == nil || !strings.Contains(err.Error(), "checklists.md") {
+		t.Fatalf("unreadable rules: %v", err)
 	}
 }
 

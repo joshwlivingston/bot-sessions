@@ -18,6 +18,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -53,7 +54,7 @@ const modeEnv = session.ModeEnv
 // worktreeEnv holds the session's worktree. Every process that Claude Code
 // starts inherits it, so end can tell the session's own processes from
 // other programs, even after their parent has exited.
-const worktreeEnv = "BOT_SESSIONS_WORKTREE"
+const worktreeEnv = runner.WorktreeEnv
 
 // runSession is the program in each tab that bot-sessions opens. It
 // records both PIDs, waits for the agent to exit and
@@ -130,13 +131,16 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		return err
 	}
 	e.dir = root
+	if argv[0] == codex.Program {
+		opts.Provider = codex.Program
+		if err := e.requireProviders(codex.Program); err != nil {
+			return err
+		}
+	}
 	if opts.replace {
 		if err := e.takeOver(worktree); err != nil {
 			return err
 		}
-	}
-	if argv[0] == codex.Program {
-		opts.Provider = codex.Program
 	}
 	if opts.fresh != "" {
 		if err := e.startOver(root, opts.Issue, opts.Mode, opts.Provider, worktree, opts.fresh, stdout); err != nil {
@@ -163,20 +167,42 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err != nil {
 		return err
 	}
-	if argv[0] != codex.Program {
-		repoApproval, repoRules := e.repoHooks(worktree, self)
-		argv = withSessionSettings(argv, self, opts.Step(), repoApproval, repoRules)
+	rules, err := e.sessionRules(worktree)
+	if err != nil {
+		return fmt.Errorf("loading session rules: %w", err)
+	}
+	broker, err := codex.NewBroker(argv[0], opts.Mode, self)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if !started {
+			_ = broker.Close()
+		}
+	}()
+	if argv[0] == codex.Program {
+		argv, err = codex.Settings(worktree, self, broker.Endpoint(), argv, rules, managedCalls, func(missing map[string]string) string { return contextCommand(self, missing) })
+		if err != nil {
+			return fmt.Errorf("loading Codex session hooks: %w", err)
+		}
+	} else {
+		argv = withSessionSettings(argv, self, opts.Step(), e.repoRules(worktree))
 	}
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
-	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree)
+	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.ProviderEnv+"="+broker.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	rec.AgentPID = cmd.Process.Pid
+	if err := broker.Start(rec.AgentPID); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
+	}
 	// On Windows, the PID checks treat a process created after Started as a
 	// reused PID, so Started follows the agent's creation.
 	rec.Started = e.now()
@@ -195,6 +221,8 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		close(watched)
 	}()
 	_ = cmd.Wait()
+	// A hand-off runs after the provider exits and must not inherit its approvals.
+	_ = broker.Close()
 	close(exited)
 	// A late Ctrl+C from endAgent would reach the next command.
 	<-watched
@@ -364,9 +392,7 @@ func (e *env) takeStoppedNext(worktree string, next []string) (taken bool, err e
 // session has ended.
 func runNext(self, root string, args []string) error {
 	cmd := exec.Command(liveProgram(self), append([]string{"-C", root}, args...)...)
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, worktreeEnv+"=") || strings.HasPrefix(kv, modeEnv+"=")
-	})
+	cmd.Env = runner.OutsideSession()
 	var errOut strings.Builder
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, io.MultiWriter(os.Stderr, &errOut)
 	if err := cmd.Run(); err != nil {
@@ -462,20 +488,11 @@ func (e *env) sessionCommand(argv []string) *exec.Cmd {
 	return exec.Command(argv[0], argv[1:]...)
 }
 
-// withSessionSettings adds the session's hooks to argv: the approval hook, one
-// SessionStart hook per rules call, in a build session the review-gate Stop
-// hook, which a review session runs with --branch, and the session-hook
-// Stop and UserPromptSubmit hooks. A setup session can't use Claude Code's
-// file-writing tools, because it only reports. When the
-// repository's settings already run the approval hook or a rules call, the session
-// leaves out its own, so each runs once. The wrapper adds the settings,
-// instead of claudeArgs, so the JSON skips the quoting that wt and tmux do.
-func withSessionSettings(argv []string, self string, st session.Step, repoApproval bool, repoRules map[string]bool) []string {
+// The wrapper adds settings after wt and tmux have parsed the arguments.
+// Repository rules can run once, but approval must use this executable.
+func withSessionSettings(argv []string, self string, st session.Step, repoRules map[string]bool) []string {
 	program := hookProgram(self)
-	var h claude.Hooks
-	if !repoApproval {
-		h.Shell = program + " approval"
-	}
+	h := claude.Hooks{Shell: program + " approval"}
 	for _, call := range rulesCalls() {
 		if !repoRules[call] {
 			h.Start = append(h.Start, program+" "+call)

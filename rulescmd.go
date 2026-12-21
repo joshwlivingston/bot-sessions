@@ -216,12 +216,12 @@ func (e *env) runRules(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions rules: %v\n", err)
 		return 1
 	}
-	text, _, err := e.resolveTopic(root, args[0])
+	text, err := e.sessionTopic(root, args[0])
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions rules: %v\n", err)
 		return 1
 	}
-	e.printRules(stdout, text, root)
+	printRules(stdout, text, e.rulesParamsFor(root, "main"))
 	return 0
 }
 
@@ -248,16 +248,58 @@ func (e *env) runRulesAdded(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if n <= len(topics) {
-		e.printRules(stdout, topics[n-1].text, root)
+		printRules(stdout, topics[n-1].text, e.rulesParamsFor(root, "main"))
 	}
 	return 0
 }
 
 // printRules prints text rendered for the repository at root. Text that
 // holds only white space turns the topic off and prints nothing.
-func (e *env) printRules(stdout io.Writer, text, root string) {
+func printRules(stdout io.Writer, text string, params rulesParams) {
 	if isOff(text) {
 		return
 	}
-	fmt.Fprintln(stdout, normalizeRules(renderRules(text, e.rulesParamsFor(root, "main"))))
+	fmt.Fprintln(stdout, normalizeRules(renderRules(text, params)))
+}
+
+const precedence = "Where shared rules conflict with this repository's AGENTS.md, follow AGENTS.md."
+
+func (e *env) sessionTopic(root, topic string) (string, error) {
+	text, source, err := e.resolveTopic(root, topic)
+	if err == nil && topic == "shared-rules" && source.level != builtInLevel {
+		text = strings.TrimSpace(text) + "\n\n" + precedence
+	}
+	return text, err
+}
+
+// The wrapper moves to the main checkout to let Windows remove a worktree.
+// Rules still belong to the provider's working tree.
+func (e *env) sessionRules(worktree string) (map[string]string, error) {
+	root, err := e.git.Root(worktree)
+	if err != nil {
+		return nil, err
+	}
+	added, err := e.addedTopics(root)
+	if err != nil {
+		return nil, err
+	}
+	params := e.rulesParamsFor(root, "main")
+	out := map[string]string{}
+	for i, call := range rulesCalls() {
+		var text string
+		if i < len(ruleTopics) {
+			text, err = e.sessionTopic(root, ruleTopics[i])
+			if err != nil {
+				return nil, err
+			}
+		} else if slot := i - len(ruleTopics); slot < len(added) {
+			text = added[slot].text
+		}
+		var b strings.Builder
+		printRules(&b, text, params)
+		if b.Len() > 0 {
+			out[call] = b.String()
+		}
+	}
+	return out, nil
 }

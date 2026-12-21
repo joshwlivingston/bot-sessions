@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -23,7 +24,7 @@ func newContinueCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(continueSynopsis, "bot-sessions "),
 		Short:       continueSummary,
 		Long:        continueSummary + "\n\n" + continueHelp,
-		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		Annotations: toolsAnnotation("git", "gh", "roborev", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runContinue(opts, args, stdout, stderr)
 		}),
@@ -92,8 +93,7 @@ func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io
 	case opts.mode != "" && slices.ContainsFunc(args, issuerange.IsDraftLabel):
 		return usage("--mode can't be used with a draft label")
 	}
-	s := selector{name: "continue", usage: continueUsage, labels: true, ownAll: true, candidates: (*env).continueCandidates, kinds: opts.kinds}
-	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("continue", opts.kinds), opts.all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -111,14 +111,15 @@ func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io
 // args, or print note. handOff is the worktree of the session that recorded
 // args as its hand-off command.
 type step struct {
-	issue    int
-	provider string
-	saved    string
-	pending  []string
-	preview  string
-	args     []string
-	note     string
-	handOff  string
+	providers []string
+	issue     int
+	provider  string
+	saved     string
+	pending   []string
+	preview   string
+	args      []string
+	note      string
+	handOff   string
 }
 
 // stageFacts is what continue knows about one issue.
@@ -487,7 +488,7 @@ func (e *env) loadStageFacts(root string, numbers []int, records []session.Sessi
 			if r.Issue == n && r.Known() && r.HasIssue() {
 				f.records = append(f.records, r)
 			}
-			if next := r.Next(); len(next) > 0 && r.Known() && (r.Issue == n && r.HasIssue() || slices.Contains(next[1:], strconv.Itoa(n))) {
+			if next := r.Next(); len(next) > 0 && r.Known() && !slices.Contains(e.resolvedHandOffs, r.Worktree) && (r.Issue == n && r.HasIssue() || slices.Contains(next[1:], strconv.Itoa(n))) {
 				f.handOffs = append(f.handOffs, r)
 			}
 		}
@@ -641,7 +642,41 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
 		return 1
 	}
-	code := 0
+	if e.approved != nil {
+		var commands []string
+		check := *e
+		check.callerDirs = nil
+		for _, s := range steps {
+			if s.note == "" {
+				commands = append(commands, check.stepLine(s, true))
+			}
+		}
+		want := e.approved.Targets.Steps
+		if len(commands) != len(want) {
+			fmt.Fprintln(stderr, codex.ErrApproval)
+			return 1
+		}
+		for i, line := range commands {
+			if line != want[i].Prompt {
+				fmt.Fprintln(stderr, codex.ErrApproval)
+				return 1
+			}
+		}
+	}
+	if !dryRun {
+		var providers []string
+		for _, s := range steps {
+			if s.provider != "" && launches(s.args) {
+				providers = append(providers, s.provider)
+				providers = append(providers, s.providers...)
+			}
+		}
+		if err := e.requireProviders(providers...); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
+			return 1
+		}
+	}
+	code, index := 0, 0
 	for _, s := range steps {
 		if s.note != "" {
 			fmt.Fprintln(stdout, s.note)
@@ -652,6 +687,10 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 			continue
 		}
 		run := *e
+		if e.approved != nil {
+			run.approved = &e.approved.Targets.Steps[index]
+			index++
+		}
 		if run.handOffArgsOnly && s.provider != run.handOffProvider {
 			run.text, run.extra = "", nil
 		}

@@ -26,7 +26,7 @@ func newBuildCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(buildSynopsis, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\n" + buildHelp,
-		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		Annotations: toolsAnnotation("git", "gh", "roborev", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runBuild(all, kinds, args, stdout, stderr)
 		}),

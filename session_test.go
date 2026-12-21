@@ -169,11 +169,45 @@ func TestCodexSession(t *testing.T) {
 				t.Fatalf("exit %d, stderr %q", code, stderr.String())
 			}
 			var got []string
-			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || !slices.Equal(got, []string{"--model", "test", tc.prompt}) {
+			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || len(got) < 3 || !slices.Equal(got[len(got)-3:], []string{"--model", "test", tc.prompt}) {
 				t.Fatalf("args %q, %v", got, err)
+			}
+			settings := strings.Join(got[:len(got)-3], " ")
+			for _, required := range []string{"hooks.SessionStart=", "hooks.PreToolUse=", "approval context", `approvals_reviewer="user"`, `onFailure="block"`, "trusted_hash=", "omit_tools_from="} {
+				if !strings.Contains(settings, required) {
+					t.Errorf("missing %q in %s", required, settings)
+				}
 			}
 			if wd := readFile(t, file+".cwd"); !e.samePath(wd, wt) {
 				t.Fatalf("working directory %q, want %q", wd, wt)
+			}
+		})
+	}
+}
+
+func TestCodexSessionRejectsUnsafeSettings(t *testing.T) {
+	installCodexHelper(t)
+	for _, tt := range []struct{ problem, want string }{
+		{"trust", "trust"}, {"reviewer", "approvals_reviewer"}, {"optional", "private approval server"},
+	} {
+		t.Run(tt.problem, func(t *testing.T) {
+			e, wt := startedSession(t)
+			e.moveTo(wt)
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", tt.problem)
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			var stderr strings.Builder
+			e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "plan 14"}, io.Discard, &stderr)
+			if !strings.Contains(stderr.String(), tt.want) {
+				t.Fatalf("stderr %q", stderr.String())
+			}
+			if _, err := os.Stat(file); !os.IsNotExist(err) {
+				t.Fatalf("provider started: %v", err)
+			}
+			records, err := e.loadSessions()
+			if err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].AgentPID != 0 {
+				t.Fatalf("records %v, error %v", records, err)
 			}
 		})
 	}
@@ -990,6 +1024,14 @@ func TestSessionKeepsItsOwnGhToken(t *testing.T) {
 	}
 }
 
+func TestSessionReplacesInheritedApprovalProgram(t *testing.T) {
+	t.Setenv(runner.ProgramEnv, "outer")
+	_, file := runWrappedSessionFile(t, []string{"--issue", "14", "--mode", "build"}, func(*env, string) {})
+	if got := readFile(t, file+".program"); got != filepath.ToSlash(sessionSelf) {
+		t.Errorf("session program = %q, want %q", got, filepath.ToSlash(sessionSelf))
+	}
+}
+
 func TestSessionSetsWorktreeVariable(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	var wt string
@@ -1271,7 +1313,7 @@ type sessionHooks struct {
 	Permissions struct{ Ask []string }
 	Hooks       map[string][]struct {
 		Matcher string
-		Hooks   []struct{ Command, Shell string }
+		Hooks   []struct{ Command, Shell, OnFailure string }
 	}
 }
 
@@ -1510,14 +1552,16 @@ func TestSessionKeepsApprovalWhenRepositoryCheckIsPartial(t *testing.T) {
 	}
 }
 
-func TestSessionSkipsApprovalWhenRepositoryRunsIt(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, oldRepoSettings(true)))
-	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
-		t.Errorf("hooks = %+v, want the repository's approval hooks only", s.Hooks)
+func TestSessionKeepsBlockingApprovalWithLegacyHooks(t *testing.T) {
+	settings := oldRepoSettings(true, rulesCalls()...)
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, settings))
+	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].OnFailure != "block" || g[0].Hooks[0].Command != sessionProgram+" approval" {
+			t.Errorf("%s lacks a blocking approval hook: %+v", event, g)
+		}
 	}
-	checkSessionRules(t, s)
-	if len(s.Hooks["Stop"]) != 1 {
-		t.Errorf("settings = %+v, want the Stop hook kept", s)
+	if s.Hooks["SessionStart"] != nil {
+		t.Fatal("duplicated the repository's rules")
 	}
 }
 
@@ -1543,7 +1587,7 @@ func TestSessionAddsOnlyTheRulesCallsRepositoryLacks(t *testing.T) {
 }
 
 func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", "", oldRepoSettings(true, rulesCalls()...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", "", string(claude.ProjectSettings(optInHooks()))))
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" approval" {
 		t.Errorf("PreToolUse hooks = %+v, want the session's approval hook", g)
 	}
@@ -1586,10 +1630,11 @@ func TestSessionAddsApprovalWhenRepositoryRunsRetiredGuard(t *testing.T) {
 	}
 }
 
-func TestPlanSessionAddsOnlyTurnHooksWhenRepositoryRunsEveryHook(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, rulesCalls()...)))
-	if len(s.Hooks) != 2 {
-		t.Errorf("hooks = %+v, want only Stop and UserPromptSubmit", s.Hooks)
+func TestPlanSessionKeepsBlockingApprovalWithCurrentHooks(t *testing.T) {
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, string(claude.ProjectSettings(optInHooks()))))
+	g := s.Hooks["PreToolUse"]
+	if s.Hooks["SessionStart"] != nil || len(g) != 1 || len(g[0].Hooks) != 1 || g[0].Hooks[0].OnFailure != "block" || g[0].Hooks[0].Command != sessionProgram+" approval" {
+		t.Errorf("session hooks = %+v", s.Hooks)
 	}
 	checkTurnHooks(t, s)
 }

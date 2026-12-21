@@ -11,17 +11,17 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/changes"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 )
 
-const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft]"
+const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft [--provider NAME] [--provider-args ARGS]]"
 
 func newTestCmd(e *env) *cobra.Command {
 	var opts testOptions
@@ -44,6 +44,10 @@ With --draft, each failed commit starts one bot-sessions draft session. Its mess
 		Args:        cobra.NoArgs,
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
+		if !opts.draft && (e.provider != "" || e.argsSet) {
+			fmt.Fprintf(stderr, "bot-sessions test: --provider and --provider-args need --draft\nusage: %s\n", testSynopsis)
+			return 2
+		}
 		if cmd.Flags().Changed("interval") && !opts.watch {
 			fmt.Fprintf(stderr, "bot-sessions test: --interval needs --watch\nusage: %s\n", testSynopsis)
 			return 2
@@ -58,6 +62,7 @@ With --draft, each failed commit starts one bot-sessions draft session. Its mess
 	cmd.Flags().StringVar(&opts.ref, "ref", "main", "test `REF`, a branch on the remote or a commit hash")
 	cmd.Flags().BoolVar(&opts.watch, "watch", false, "keep testing each new commit on REF until Ctrl+C")
 	cmd.Flags().BoolVar(&opts.draft, "draft", false, "start a bot-sessions draft session for each failed commit")
+	addProviderFlags(cmd, e)
 	cmd.Flags().DurationVar(&opts.interval, "interval", 30*time.Minute, "wait `DURATION` between fetches with --watch")
 	return cmd
 }
@@ -85,8 +90,13 @@ func (e *env) runTest(opts testOptions, stdout, stderr io.Writer) int {
 	if opts.repo != "" && !e.checkTools("test", e.toolsNamed("gh"), stderr) {
 		return 1
 	}
-	if opts.draft && !e.checkTools("test", e.toolsFor("draft"), stderr) {
-		return 1
+	if opts.draft {
+		if !e.checkTools("test", e.toolsFor("draft"), stderr) {
+			return 1
+		}
+		if err := e.requireProviders(e.selectedProvider(0)); err != nil {
+			return fail(err)
+		}
 	}
 	if _, err := e.lookPath("go"); err != nil {
 		return fail(errors.New("go is not installed or not on PATH; install it from https://go.dev/dl/"))
@@ -217,12 +227,11 @@ func defaultStartDraft(e *env, dir, message string, stdout, stderr io.Writer) er
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(self, "-C", dir, "draft", "--file", file.Name())
+	args := e.withProviderArgs([]string{"draft", "--file", file.Name()})
+	cmd := exec.Command(self, append([]string{"-C", dir}, args...)...)
 	// A test that runs inside a session would pass on that session's
 	// worktree and mode.
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, worktreeEnv+"=") || strings.HasPrefix(kv, modeEnv+"=")
-	})
+	cmd.Env = runner.OutsideSession()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("bot-sessions draft: %v", err)

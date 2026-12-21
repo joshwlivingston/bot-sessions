@@ -81,7 +81,7 @@ type providerOptions struct {
 
 func addProviderFlags(cmd *cobra.Command, e *env) {
 	f := cmd.Flags()
-	choice := f.String("provider", "", "choose claude or codex for this workflow (default claude for new workflows)")
+	choice := f.String("provider", "", "choose claude or codex (default claude for new workflows). Codex CLI 0.173.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/")
 	help := `pass flags to each session this command opens as one quoted argument, such as "--model opus"`
 	if cmd.Name() == "queue" {
 		help = "with --refresh, " + help
@@ -114,12 +114,11 @@ func (e *env) resolveProviders(records []session.Session, issues []int) error {
 	e.indexProviders(records)
 	maps.Copy(e.providers, e.queued)
 	maps.Copy(e.providers, e.dequeuedProviders)
+	var names []string
 	for _, n := range issues {
-		if err := validateProvider(e.selectedProvider(n)); err != nil {
-			return err
-		}
+		names = append(names, e.selectedProvider(n))
 	}
-	return nil
+	return e.requireProviders(names...)
 }
 
 func (e *env) indexProviders(records []session.Session) {
@@ -213,7 +212,7 @@ func addReviewerArgsFlag(cmd *cobra.Command, e *env) {
 }
 
 func launches(args []string) bool {
-	return len(args) > 0 && slices.Contains([]string{"plan", "build", "review", "restart", "continue"}, args[0])
+	return len(args) > 0 && slices.Contains([]string{"plan", "build", "review", "restart", "continue", "draft"}, args[0])
 }
 
 func (e *env) withProviderArgs(args []string) []string {
@@ -276,6 +275,7 @@ func (e *env) prepareHandOff(s *step) error {
 			mixed = true
 		}
 		s.provider = name
+		s.providers = append(s.providers, name)
 		line := fmt.Sprintf("  #%d --provider %s", n, name)
 		if !e.argsSet && saved == name && run.text != "" {
 			line += " --provider-args " + quoteWords([]string{run.text})

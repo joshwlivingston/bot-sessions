@@ -6,12 +6,14 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 // ModeEnv names the environment variable that holds the session's mode.
 // The session wrapper sets it on Claude Code, and the approval hook reads it. Hooks
 // inherit Claude Code's environment, which the agent's shell can't change.
-const ModeEnv = "BOT_SESSIONS_MODE"
+const ModeEnv = runner.ModeEnv
 
 // HandOffCommands are the bot-sessions commands that a ready session hands
 // its tab to. bot-sessions records the command, and the session's tab runs

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -20,6 +21,10 @@ import (
 // BOT_SESSIONS_HELPER. The tests unset a developer's own gh.TokenEnv, so it
 // can't change them.
 func TestMain(m *testing.M) {
+	if slices.Contains(os.Args[1:], "app-server") && slices.Contains(os.Args[1:], "stdio://") {
+		fakeCodexConfig(os.Args[1:])
+		os.Exit(0)
+	}
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
 		os.Unsetenv(gh.TokenEnv)
@@ -102,13 +107,18 @@ func TestMain(m *testing.M) {
 			os.Exit(runMain())
 		}
 		os.Exit(fakeDraftHandOff(os.Args[2]))
-	case "codex-args":
-		wd, err := os.Getwd()
-		if err != nil || os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS")+".cwd", []byte(wd), 0o644) != nil {
-			os.Exit(1)
+	case "codex-args", "claude-args":
+		if os.Getenv(runner.ProviderEnv) != "" {
+			wd, err := os.Getwd()
+			if err != nil || os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS")+".cwd", []byte(wd), 0o644) != nil {
+				os.Exit(1)
+			}
+			e, _ := newEnv()
+			if _, err := waitRecorded(e, wd); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
 		}
-		fallthrough
-	case "claude-args":
 		// The arguments go to the file that BOT_SESSIONS_ARGS names, and
 		// the session's mode variable to that name plus .mode, its
 		// worktree variable to that name plus .worktree, and its gh tokens
@@ -120,6 +130,10 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		if err := os.WriteFile(file+".mode", []byte(os.Getenv(modeEnv)), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := os.WriteFile(file+".program", []byte(os.Getenv(runner.ProgramEnv)), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -162,6 +176,12 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "issue-stdin":
+		body, err := io.ReadAll(os.Stdin)
+		if err != nil || string(body) != os.Args[1] {
+			os.Exit(1)
+		}
+		fmt.Println("https://github.com/o/r/issues/3")
 	case "stdout":
 		fmt.Println(strings.Join(os.Args[1:], " "))
 	case "stderr":
@@ -243,4 +263,75 @@ func startSleeper(t *testing.T) sleeper {
 // running ignores a later process that Windows gives the same PID.
 func (s sleeper) running() bool {
 	return runner.Alive(s.pid, s.started)
+}
+
+// The stand-in exposes the effective definitions through the same two
+// read-only requests as Codex. It never runs a model or a hook.
+func fakeCodexConfig(args []string) {
+	var hooks []map[string]any
+	var name string
+	servers := map[string]any{}
+	trust := "untrusted"
+	if strings.Contains(strings.Join(args, " "), "trusted_hash=") {
+		trust = "trusted"
+	}
+	problem := os.Getenv("BOT_SESSIONS_HOOK_FAILURE")
+	reviewer := "user"
+	switch problem {
+	case "trust":
+		trust = "untrusted"
+	case "reviewer":
+		reviewer = "auto_review"
+	}
+	for _, arg := range args {
+		key, definition, _ := strings.Cut(arg, "=")
+		if strings.HasPrefix(key, "mcp_servers.") {
+			name = strings.TrimPrefix(key, "mcp_servers.")
+			program, rest, _ := strings.Cut(strings.TrimPrefix(definition, "{command="), ",args=")
+			raw, _, _ := strings.Cut(rest, ",enabled=")
+			servers[name] = map[string]any{"command": json.RawMessage(program), "args": json.RawMessage(raw), "enabled": true, "required": problem != "optional", "omit_tools_from": []string{"direct", "deferred", "code_mode"}}
+		}
+		if !strings.HasPrefix(key, "hooks.") || key == "hooks.state" {
+			continue
+		}
+		event := strings.TrimPrefix(key, "hooks.")
+		h := map[string]any{"eventName": event, "key": "flags:" + event, "source": "sessionFlags", "sourcePath": "flags", "currentHash": "hash-" + event, "trustStatus": trust, "enabled": true}
+		if _, rest, ok := strings.Cut(definition, "matcher="); ok {
+			matcher, _, _ := strings.Cut(rest, ",hooks=")
+			h["matcher"] = json.RawMessage(matcher)
+		}
+		if event == "SessionStart" {
+			_, rest, _ := strings.Cut(definition, "command=")
+			command, _, _ := strings.Cut(rest, ",additionalContextLimit=")
+			h["handlerType"] = "command"
+			h["command"] = json.RawMessage(command)
+			h["additionalContextLimit"] = 0
+		} else {
+			h["handlerType"] = "mcpTool"
+			h["server"], h["tool"] = name, "check"
+		}
+		hooks = append(hooks, h)
+	}
+	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	for {
+		var req struct {
+			ID     int
+			Method string
+		}
+		if in.Decode(&req) != nil {
+			return
+		}
+		result := map[string]any{}
+		switch req.Method {
+		case "initialized":
+			continue
+		case "config/read":
+			result["config"] = map[string]any{"approvals_reviewer": reviewer, "mcp_servers": servers}
+		case "hooks/list":
+			result["data"] = []any{map[string]any{"hooks": hooks}}
+		}
+		if out.Encode(map[string]any{"id": req.ID, "result": result}) != nil {
+			return
+		}
+	}
 }
