@@ -9,34 +9,47 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
 func newSessionHookCmd(e *env) *cobra.Command {
-	return &cobra.Command{
+	var fromCodex bool
+	cmd := &cobra.Command{
 		Use:    "session-hook",
 		Short:  "record whether a session is ready for the next step",
-		Long:   "record whether a session is ready for the next step\n\nClaude Code runs this command as a Stop hook and as a UserPromptSubmit hook. It reads the hook's JSON from standard input, and bot-sessions wait reads what it records.",
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: runE(func(_ []string, _, stderr io.Writer) int {
-			return e.runSessionHook(stderr)
+			return e.runSessionHook(fromCodex, stderr)
 		}),
 	}
+	cmd.Flags().BoolVar(&fromCodex, "codex", false, "read a Codex turn in the wrapper's worktree")
+	return cmd
 }
 
 // runSessionHook marks the session in the hook's folder ready when a turn
 // ends with the step's work done, and unready when the maintainer sends a
 // message. Any failure leaves the record as it is and exits 0, so a broken
 // hook never traps a session.
-func (e *env) runSessionHook(stderr io.Writer) int {
+func (e *env) runSessionHook(fromCodex bool, stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
 		return 0
 	}
-	ev, err := claude.ReadTurnEvent(e.stdin)
+	var ev claude.TurnEvent
+	var err error
+	if fromCodex {
+		ev.Cwd = os.Getenv(worktreeEnv)
+		if ev.Cwd == "" {
+			return fail(fmt.Errorf("missing %s", worktreeEnv))
+		}
+		ev.Event, ev.LastMessage, err = codex.ReadTurnEvent(e.stdin)
+	} else {
+		ev, err = claude.ReadTurnEvent(e.stdin)
+	}
 	if err != nil {
 		return fail(fmt.Errorf("reading the hook input: %v", err))
 	}

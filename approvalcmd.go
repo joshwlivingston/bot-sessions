@@ -64,11 +64,15 @@ func ruleContext(rules map[string]string, slots string) string {
 	return strings.Join(parts, "\n")
 }
 
-func contextCommand(self string, rules map[string]string) string {
-	program := posixQuote(self)
+func codexProgram(self string) string {
 	if runtime.GOOS == "windows" {
-		program = `"` + self + `"`
+		return `"` + self + `"`
 	}
+	return posixQuote(self)
+}
+
+func contextCommand(self string, rules map[string]string) string {
+	program := codexProgram(self)
 	var slots strings.Builder
 	for _, call := range rulesCalls() {
 		if rules[call] != "" {

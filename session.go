@@ -181,7 +181,11 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		}
 	}()
 	if argv[0] == codex.Program {
-		argv, err = codex.Settings(worktree, self, broker.Endpoint(), argv, rules, managedCalls, func(missing map[string]string) string { return contextCommand(self, missing) })
+		turn := ""
+		if opts.Step() != nil && !opts.InPlace() {
+			turn = codexProgram(self) + " session-hook --codex"
+		}
+		argv, err = codex.Settings(worktree, self, broker.Endpoint(), turn, argv, rules, managedCalls, func(missing map[string]string) string { return contextCommand(self, missing) })
 		if err != nil {
 			return fmt.Errorf("loading Codex session hooks: %w", err)
 		}
