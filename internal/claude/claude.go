@@ -18,10 +18,10 @@ const Program = "claude"
 
 // Claude runs Claude Code. Its zero value runs the claude on PATH.
 type Claude struct {
-	// Command builds a Claude Code command that runs in the current
+	// NewCmd builds a Claude Code command that runs in the current
 	// folder. A test sets it to stub Claude Code. When it is nil, the
 	// command runs the claude on PATH.
-	Command func(ctx context.Context, args ...string) *exec.Cmd
+	NewCmd func(ctx context.Context, args ...string) *exec.Cmd
 	// ProjectsDir returns the folder that holds Claude Code's transcripts.
 	// A test sets it. When it is nil, the folder is the package's
 	// ProjectsDir.
@@ -31,8 +31,8 @@ type Claude struct {
 // Cmd builds the Claude Code command that runs args. The tool checks and
 // bot-sessions session start Claude Code through it.
 func (c Claude) Cmd(ctx context.Context, args ...string) *exec.Cmd {
-	if c.Command != nil {
-		return c.Command(ctx, args...)
+	if c.NewCmd != nil {
+		return c.NewCmd(ctx, args...)
 	}
 	return exec.CommandContext(ctx, Program, args...)
 }

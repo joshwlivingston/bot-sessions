@@ -162,7 +162,7 @@ func TestToolVersionUsesAdapters(t *testing.T) {
 	}
 	e := testEnv(t, t.TempDir())
 	e.git.Command, e.gh.Command, e.roborev.Command = adapter("adapter-git"), adapter("adapter-gh"), adapter("adapter-roborev")
-	e.claude.Command = func(context.Context, ...string) *exec.Cmd {
+	e.claude.NewCmd = func(context.Context, ...string) *exec.Cmd {
 		return helperCommand("stdout", "adapter-claude", "1.2.3")
 	}
 	for _, name := range []string{"git", "gh", "roborev", "claude"} {

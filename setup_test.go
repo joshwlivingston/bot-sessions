@@ -22,7 +22,7 @@ func TestSetupRunsSessionInCallersFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.moveTo(sub)
-	e.claude.Command = func(ctx context.Context, args ...string) *exec.Cmd {
+	e.claude.NewCmd = func(ctx context.Context, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, os.Args[0], args...)
 	}
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-args")

@@ -297,7 +297,7 @@ func TestTurnEventKind(t *testing.T) {
 func TestVersion(t *testing.T) {
 	t.Parallel()
 	// git stands in for Claude Code, because every test machine has git.
-	c := Claude{Command: func(ctx context.Context, args ...string) *exec.Cmd {
+	c := Claude{NewCmd: func(ctx context.Context, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "git", args...)
 	}}
 	if info, err := c.Version(); err != nil || !strings.HasPrefix(info.Line, "git version ") || info.Number == "" {

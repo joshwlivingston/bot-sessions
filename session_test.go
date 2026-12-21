@@ -1845,7 +1845,7 @@ func levelSettings(level string, managedOnly bool) string {
 func TestSessionCommandUsesClaudeAdapter(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	e.claude.Command = func(ctx context.Context, args ...string) *exec.Cmd {
+	e.claude.NewCmd = func(ctx context.Context, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "adapter-claude", args...)
 	}
 	for _, tc := range []struct{ argv, want []string }{
