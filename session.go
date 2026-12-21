@@ -181,7 +181,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 			_ = broker.Close()
 		}
 	}()
-	if argv[0] == codex.Program {
+	if a.Name() == codex.Program {
 		turn := ""
 		if opts.Step() != nil && !opts.InPlace() {
 			turn = codexProgram(self) + " session-hook --codex"
