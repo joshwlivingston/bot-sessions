@@ -130,10 +130,6 @@ func (Codex) Interruptible() bool { return false }
 func (Codex) OptIn() bool { return false }
 
 // HelperPrograms names the programs that may sit between the approval helper
-// and the process that the wrapper started, such as the npm shim's cmd.exe.
+// and the process that the wrapper started, such as the node.exe that runs
+// Codex CLI's npm package.
 func (Codex) HelperPrograms() []string { return []string{Program, "node"} }
-
-// Command builds the command that runs argv.
-func (Codex) Command(argv []string) *exec.Cmd {
-	return exec.Command(argv[0], argv[1:]...)
-}
