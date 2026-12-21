@@ -150,11 +150,9 @@ func TestBranchBuild(t *testing.T) {
 	defer func() { _ = b.Close() }()
 	dir := t.TempDir()
 	call := Call{Session: "s", Turn: "t", ID: "one", Event: "PreToolUse", Cwd: dir, Command: "x", Shell: b.shell}
-	b.register(Grant{call, []approval.Action{{Dir: dir, Args: []string{"draft", "x"}}}})
-	var ref string
-	for key := range b.tickets {
-		ref = key
-	}
+	_, ref, _ := strings.Cut(b.register(Grant{call, []approval.Action{{Dir: dir, Args: []string{"draft", "x"}}}}).Run, " approval run ")
+	// PowerShell's run command ends with its exit code.
+	ref, _, _ = strings.Cut(ref, ";")
 	exe := ""
 	if runtime.GOOS == "windows" {
 		exe = ".exe"
@@ -188,6 +186,8 @@ func TestBranchBuild(t *testing.T) {
 	if err := shell.Wait(); err != nil {
 		t.Fatalf("child: %v, %s", err, output.String())
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if tk := b.tickets[ref]; tk == nil || tk.runner.PID != 0 {
 		t.Fatal("a copy claimed the ticket")
 	}
