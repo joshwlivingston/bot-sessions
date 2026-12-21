@@ -151,16 +151,8 @@ func (b *Broker) handle(c net.Conn) {
 		return
 	}
 	if r.Role == "helper" {
-		// A shell descendant may redeem a ticket but cannot impersonate
-		// the stdio server launched directly by the Codex process.
-		helpers := b.agent.HelperPrograms()
-		if len(helpers) == 0 || chain[1].Program() != b.agent.Name() {
+		if !helperChain(b.agent, chain, i) {
 			return
-		}
-		for _, p := range chain[1 : i+1] {
-			if !slices.Contains(helpers, p.Program()) {
-				return
-			}
 		}
 		b.mu.Lock()
 		if b.issued {
@@ -192,6 +184,24 @@ func (b *Broker) handle(c net.Conn) {
 	out := b.consume(r, chain[:i])
 	b.mu.Unlock()
 	_ = enc.Encode(out)
+}
+
+// helperChain reports whether chain, from the helper up to the provider at
+// index provider, is the agent starting its approval helper. A shell
+// descendant may redeem a ticket but cannot impersonate the stdio server
+// that the agent starts. The provider itself, such as the cmd.exe of an npm
+// shim, is trusted because Start checked that the wrapper started it.
+func helperChain(a agent.Agent, chain []runner.Process, provider int) bool {
+	helpers := a.HelperPrograms()
+	if len(helpers) == 0 || provider < 1 || provider >= len(chain) || chain[1].Program() != a.Name() {
+		return false
+	}
+	for _, p := range chain[1:provider] {
+		if !slices.Contains(helpers, p.Program()) {
+			return false
+		}
+	}
+	return true
 }
 
 func (b *Broker) register(g Grant) Response {

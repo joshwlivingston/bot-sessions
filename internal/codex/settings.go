@@ -392,7 +392,7 @@ func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[str
 	}
 	n := len(flags)
 	name := "bot_sessions_" + rand.Text()[:10]
-	flags = append(flags, "-c", `approvals_reviewer="user"`, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",omit_tools_from=["direct","deferred","code_mode"]}`)
+	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",omit_tools_from=["direct","deferred","code_mode"]}`)
 	required := approvalHooks(name)
 	if turn != "" {
 		required = append(required, commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
@@ -402,8 +402,8 @@ func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[str
 		required = append(required, commandHook("SessionStart", startupMatcher, contextCommand(missing)))
 	}
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
-		if final.Config.Reviewer != "user" {
-			return errors.New("check managed settings, Codex requires approvals_reviewer = user for maintainer approval")
+		if err := checkReviewer(final.Config.Reviewer); err != nil {
+			return err
 		}
 		server := final.Config.Servers[name]
 		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) || !slices.Contains(server.Omit, "direct") || !slices.Contains(server.Omit, "deferred") || !slices.Contains(server.Omit, "code_mode") {
@@ -422,6 +422,16 @@ func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[str
 		return nil, err
 	}
 	return slices.Insert(argv, 1, flags[n:]...), nil
+}
+
+// checkReviewer refuses a reviewer other than the maintainer. Codex reports
+// an unset approvals_reviewer as empty, and its default sends approvals to
+// the user.
+func checkReviewer(reviewer string) error {
+	if reviewer == "" || reviewer == "user" {
+		return nil
+	}
+	return fmt.Errorf("approvals_reviewer is %q, and Codex sends approvals to it; set approvals_reviewer = \"user\" in config.toml, or remove the setting, and check managed settings", reviewer)
 }
 
 func WriteContext(out io.Writer, text string) error {

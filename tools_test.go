@@ -188,9 +188,9 @@ func TestAgentRequirements(t *testing.T) {
 		}
 	}
 	e.lookPath = missingTool()
-	e.toolVersion = fakeVersionOutput("codex", "codex-cli 0.173.0")
+	e.toolVersion = fakeVersionOutput("codex", "codex-cli 0.176.0")
 	if err := e.requireProviders("codex"); err != nil {
-		t.Errorf("requireProviders(codex) with codex 0.173.0 = %v, want nil", err)
+		t.Errorf("requireProviders(codex) with codex 0.176.0 = %v, want nil", err)
 	}
 }
 
@@ -200,7 +200,7 @@ func TestProviderPrerequisites(t *testing.T) {
 		{"codex", "claude", "", ""},
 		{"claude", "codex", "", ""},
 		{"codex", "codex", "", codex.InstallPage},
-		{"codex", "claude", "codex-cli 0.172.0", "0.173.0"},
+		{"codex", "claude", "codex-cli 0.175.0", "0.176.0"},
 	} {
 		e := testEnv(t, newStartRepo(t))
 		tabs := fakeStart(t, e, "windows")

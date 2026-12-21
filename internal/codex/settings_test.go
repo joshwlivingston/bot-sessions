@@ -199,3 +199,16 @@ func TestMissingHookNamesField(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewer(t *testing.T) {
+	t.Parallel()
+	for _, reviewer := range []string{"", "user"} {
+		if err := checkReviewer(reviewer); err != nil {
+			t.Errorf("checkReviewer(%q) = %v", reviewer, err)
+		}
+	}
+	err := checkReviewer("auto_review")
+	if err == nil || !strings.Contains(err.Error(), `"auto_review"`) || !strings.Contains(err.Error(), "config.toml") {
+		t.Fatalf("checkReviewer(auto_review) = %v", err)
+	}
+}

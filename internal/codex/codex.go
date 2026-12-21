@@ -90,7 +90,7 @@ const InstallPage = "https://developers.openai.com/codex/cli/"
 func (Codex) Requirement() agent.Requirement {
 	return agent.Requirement{
 		VersionArgs: []string{"--version"},
-		MinVersion:  "0.173.0",
+		MinVersion:  "0.176.0",
 		Install:     map[string]string{"linux": InstallPage},
 		Update:      map[string]string{"linux": InstallPage},
 	}
@@ -129,8 +129,8 @@ func (Codex) Interruptible() bool { return false }
 // writes to Claude Code's settings.
 func (Codex) OptIn() bool { return false }
 
-// HelperPrograms names the programs that may sit between Codex CLI and the
-// approval helper.
+// HelperPrograms names the programs that may sit between the approval helper
+// and the process that the wrapper started, such as the npm shim's cmd.exe.
 func (Codex) HelperPrograms() []string { return []string{Program, "node"} }
 
 // Command builds the command that runs argv.

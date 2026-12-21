@@ -25,7 +25,7 @@ Flags:
   -a, --all                    queue every open issue without a recorded session that continue --all skips as blocked; with --remove, empty the queue
   -h, --help                   help for queue
       --interval DURATION      wait DURATION between the poller's checks, such as 30s, 2m or 1h30m; the queue keeps it (default 5m0s)
-      --provider string        choose claude or codex (default claude for new workflows). Codex CLI 0.173.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
+      --provider string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
       --provider-args string   with --refresh, pass flags to each session this command opens as one quoted argument, such as "--model opus"
       --refresh                check the queue now, as the poller does
       --remove                 take the named issues off the queue
