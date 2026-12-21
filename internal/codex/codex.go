@@ -32,11 +32,12 @@ func (Codex) ReadTurnEvent(r io.Reader) (agent.TurnEvent, error) {
 		return agent.TurnEvent{}, agent.ErrNoWorktree
 	}
 	var in struct {
-		Event string `json:"hook_event_name"`
-		Last  string `json:"last_assistant_message"`
+		Event     string `json:"hook_event_name"`
+		Last      string `json:"last_assistant_message"`
+		SessionID string `json:"session_id"`
 	}
 	err := json.NewDecoder(r).Decode(&in)
-	return agent.TurnEvent{Event: in.Event, Cwd: cwd, LastMessage: in.Last, Ends: in.Event == "Stop", Prompted: in.Event == "UserPromptSubmit"}, err
+	return agent.TurnEvent{Event: in.Event, Cwd: cwd, SessionID: in.SessionID, LastMessage: in.Last, Ends: in.Event == "Stop", Prompted: in.Event == "UserPromptSubmit"}, err
 }
 
 // ReadStop returns the session's worktree, because Codex runs the hook
@@ -103,9 +104,16 @@ type Codex struct{}
 func (Codex) Name() string { return Program }
 
 // Args is the command line that starts a Codex session with an optional
-// first prompt. Codex sessions lack a title, so name stays unused.
-func (Codex) Args(_, prompt string, extra []string) []string {
-	argv := append([]string{Program}, extra...)
+// first prompt. Codex can't name a thread at start, and the session hook
+// renames the thread after each turn. A named session clears Codex's own
+// terminal title, which would replace the tab's name. extra comes after,
+// so a title in extra wins.
+func (Codex) Args(name, prompt string, extra []string) []string {
+	argv := []string{Program}
+	if name != "" {
+		argv = append(argv, "-c", "tui.terminal_title=[]")
+	}
+	argv = append(argv, extra...)
 	if prompt != "" {
 		argv = append(argv, prompt)
 	}

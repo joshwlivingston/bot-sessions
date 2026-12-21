@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,12 +23,22 @@ func TestReadTurnEvent(t *testing.T) {
 		t.Errorf("ReadTurnEvent without the worktree variable returned error %v, want %q", err, "missing BOT_SESSIONS_WORKTREE")
 	}
 	t.Setenv(runner.WorktreeEnv, "/w")
-	got, err := (Codex{}).ReadTurnEvent(strings.NewReader(`{"hook_event_name":"Stop","last_assistant_message":"Done."}`))
-	if want := (agent.TurnEvent{Event: "Stop", Cwd: "/w", LastMessage: "Done.", Ends: true}); err != nil || got != want {
+	got, err := (Codex{}).ReadTurnEvent(strings.NewReader(`{"hook_event_name":"Stop","session_id":"019a-thread","last_assistant_message":"Done."}`))
+	if want := (agent.TurnEvent{Event: "Stop", Cwd: "/w", SessionID: "019a-thread", LastMessage: "Done.", Ends: true}); err != nil || got != want {
 		t.Errorf("ReadTurnEvent = %+v, %v, want %+v", got, err, want)
 	}
 	if got, err := (Codex{}).ReadTurnEvent(strings.NewReader(`{"hook_event_name":"UserPromptSubmit"}`)); err != nil || !got.Prompt() || got.Stop() {
 		t.Errorf("ReadTurnEvent for a prompt = %+v, %v, want a prompt event", got, err)
+	}
+}
+
+func TestArgs(t *testing.T) {
+	t.Parallel()
+	if got, want := (Codex{}).Args("x/1 (plan)", "plan 1", []string{"-c", "tui.terminal_title=[\"spinner\"]"}), []string{"codex", "-c", "tui.terminal_title=[]", "-c", "tui.terminal_title=[\"spinner\"]", "plan 1"}; !slices.Equal(got, want) {
+		t.Errorf("Args for a named session = %q, want %q", got, want)
+	}
+	if got, want := (Codex{}).Args("", "set up", nil), []string{"codex", "set up"}; !slices.Equal(got, want) {
+		t.Errorf("Args for a setup session = %q, want %q", got, want)
 	}
 }
 

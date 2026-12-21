@@ -51,6 +51,9 @@ type Decision struct {
 type TurnEvent struct {
 	Event string
 	Cwd   string
+	// SessionID is the agent's id for the session, such as a Codex thread's
+	// id.
+	SessionID string
 	// LastMessage is the text of the agent's last message in the turn. The
 	// hook at the end of a turn gets it.
 	LastMessage string

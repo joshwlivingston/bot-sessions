@@ -17,6 +17,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
@@ -192,6 +193,9 @@ type env struct {
 	fetchIssueStates func(e *env, root, remote string, numbers []int) (map[int]string, error)
 	// mergedPR reports whether a merged pull request has branch as its head.
 	mergedPR func(e *env, dir, branch string) (bool, error)
+	// renameThread sets the name of the Codex thread threadID, from a
+	// session in dir.
+	renameThread func(dir, threadID, name string) error
 	// sessionsDir is the folder that holds the session records.
 	sessionsDir func(e *env) (string, error)
 	// lockTimeout is how long a process waits for the records' lock.
@@ -290,6 +294,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		waitReviews:        defaultWaitReviews,
 		fetchIssueStates:   defaultFetchIssueStates,
 		mergedPR:           defaultMergedPR,
+		renameThread:       codex.Rename,
 		sessionsDir:        defaultSessionsDir,
 		lockTimeout:        lockTimeout,
 		handOffPoll:        handOffPoll,

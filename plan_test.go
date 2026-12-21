@@ -732,7 +732,7 @@ func TestPlanProviders(t *testing.T) {
 	for i, prompt := range []string{"plan 12", "plan 14"} {
 		argv := (*launches)[i]
 		start := slices.Index(argv, "codex")
-		if start < 0 || !slices.Equal(argv[start:], []string{"codex", "--add-dir", "my dir", prompt}) {
+		if start < 0 || !slices.Equal(argv[start:], []string{"codex", "-c", "tui.terminal_title=[]", "--add-dir", "my dir", prompt}) {
 			t.Errorf("launch = %q", argv)
 		}
 	}
