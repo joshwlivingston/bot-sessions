@@ -572,12 +572,16 @@ func TestSessionRecordsTheErrorOfAFailedNextCommand(t *testing.T) {
 			setStdin(e, "\n")
 			t.Setenv("BOT_SESSIONS_NEXT", tc.next)
 			code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
-			if code != 0 || !strings.Contains(stderr, refused) {
+			retry := "retry with " + quoteWords([]string{"bot-sessions", "-C", e.dir}) + " " + tc.next
+			if code != 0 || !strings.Contains(stderr, refused+"\n"+retry) {
 				t.Errorf("exit code = %d, stderr:\n%s\nwant the next command's error", code, stderr)
 			}
 			records, err := e.loadSessions()
 			if err != nil || len(records) != 1 {
 				t.Fatalf("records = %+v, %v, want one", records, err)
+			}
+			if tc.want != "" {
+				tc.want += "\n" + retry
 			}
 			if r := records[0]; r.Error != tc.want || r.WrapperPID != 0 || r.AgentPID != 0 {
 				t.Errorf("record = %+v, want error %q", r, tc.want)

@@ -241,6 +241,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	}
 	if next != nil {
 		if err := runNext(self, root, next); err != nil {
+			err = fmt.Errorf("%w\nretry with %s", err, quoteWords(append([]string{"bot-sessions", "-C", root}, next...)))
 			// Only this tab shows the error otherwise, and nobody may be
 			// at it. end opens no session, so its failure is no failed
 			// start.
