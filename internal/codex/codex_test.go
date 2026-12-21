@@ -2,6 +2,13 @@ package codex
 
 import (
 	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -47,5 +54,62 @@ func TestReadToolUse(t *testing.T) {
 	}
 	if got, err := (Codex{}).ReadToolUse(strings.NewReader(`{"event":"PreToolUse"`)); err == nil || got.HasCommand {
 		t.Errorf("ReadToolUse with broken JSON = %+v, %v, want an error and no command", got, err)
+	}
+}
+
+func TestHookHelper(t *testing.T) {
+	if os.Getenv("BOT_SESSIONS_HOOK_HELPER") != "1" {
+		t.Skip("runs only as the program that TestHookProgramRunsInHookShell starts")
+	}
+	in, _ := io.ReadAll(os.Stdin)
+	fmt.Printf("%s\n%s\n", strings.Join(flag.Args(), " "), in)
+	os.Exit(2)
+}
+
+func TestHookProgramRunsInHookShell(t *testing.T) {
+	test, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(test)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "it's O\u2019Brien's")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	self := filepath.Join(dir, "bot sessions")
+	if runtime.GOOS == "windows" {
+		self += ".exe"
+	}
+	if err := os.WriteFile(self, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	command := HookProgram(self) + " '-test.run=TestHookHelper' session-hook --codex"
+	shells := map[string][]string{"sh": {"-lc", command}}
+	if runtime.GOOS == "windows" {
+		// Codex appends these lines to a hook's command on Windows.
+		script := command + "\nif ($?) { exit 0 }\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nexit 1"
+		shells = map[string][]string{"pwsh": {"-NoProfile", "-Command", script}, "powershell.exe": {"-NoProfile", "-Command", script}}
+	}
+	const stdin = `{"hook_event_name":"Stop"}`
+	for shell, args := range shells {
+		t.Run(shell, func(t *testing.T) {
+			if _, err := exec.LookPath(shell); err != nil {
+				t.Skipf("%s is missing", shell)
+			}
+			cmd := exec.Command(shell, args...)
+			cmd.Env = append(os.Environ(), "BOT_SESSIONS_HOOK_HELPER=1")
+			cmd.Stdin = strings.NewReader(stdin)
+			out, err := cmd.Output()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+				t.Fatalf("%s ran %q with error %v and output %q, want exit code 2", shell, command, err, out)
+			}
+			if want := "session-hook --codex\n" + stdin + "\n"; strings.ReplaceAll(string(out), "\r\n", "\n") != want {
+				t.Errorf("%s ran %q and printed %q, want %q", shell, command, out, want)
+			}
+		})
 	}
 }

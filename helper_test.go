@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -88,6 +90,13 @@ func TestMain(m *testing.M) {
 				fmt.Fprintln(os.Stderr, "bot-sessions review: the terminal refused the tab")
 				os.Exit(1)
 			}
+			os.Exit(runMain())
+		}
+		os.Exit(fakeHandOff())
+	case "codex-handoff":
+		// The wrapper runs the stand-in named codex. Any other call runs
+		// bot-sessions, such as the next command.
+		if !strings.HasPrefix(filepath.Base(os.Args[0]), "codex") {
 			os.Exit(runMain())
 		}
 		os.Exit(fakeHandOff())
@@ -300,17 +309,19 @@ func fakeCodexConfig(args []string) {
 			matcher, _, _ := strings.Cut(rest, ",hooks=")
 			h["matcher"] = json.RawMessage(matcher)
 		}
-		if event == "SessionStart" {
-			_, rest, _ := strings.Cut(definition, "command=")
-			command, _, _ := strings.Cut(rest, ",additionalContextLimit=")
-			h["handlerType"] = "command"
-			h["command"] = json.RawMessage(command)
-			h["additionalContextLimit"] = 0
-		} else {
-			h["handlerType"] = "mcpTool"
-			h["server"], h["tool"] = name, "check"
+		h["handlerType"] = "mcpTool"
+		h["server"], h["tool"] = name, "check"
+		if event != "SessionStart" {
+			hooks = append(hooks, h)
+			continue
 		}
-		hooks = append(hooks, h)
+		for i, part := range strings.Split(definition, "statusMessage=")[1:] {
+			status, _, _ := strings.Cut(part, ",additionalContextLimit=")
+			rule := maps.Clone(h)
+			rule["key"], rule["currentHash"] = fmt.Sprintf("flags:SessionStart:%d", i), fmt.Sprintf("hash-SessionStart-%d", i)
+			rule["tool"], rule["statusMessage"], rule["additionalContextLimit"] = "rules", json.RawMessage(status), 10000
+			hooks = append(hooks, rule)
+		}
 	}
 	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	for {

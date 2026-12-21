@@ -113,13 +113,18 @@ func (Codex) Args(_, prompt string, extra []string) []string {
 }
 
 // HookProgram is self, quoted for the shell that runs a Codex hook's
-// command.
+// command: PowerShell on Windows and sh -lc elsewhere. PowerShell reads a
+// quoted path as a string unless the call operator & comes first, and
+// single quotes keep it from expanding $ in the path. PowerShell reads
+// each typographic single quote as ' too.
 func HookProgram(self string) string {
 	if runtime.GOOS == "windows" {
-		return `"` + self + `"`
+		return "& '" + powershellQuotes.Replace(self) + "'"
 	}
 	return "'" + strings.ReplaceAll(self, "'", `'\''`) + "'"
 }
+
+var powershellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
 
 // Interruptible reports false, because Codex CLI and the commands it runs
 // share the session's console.
@@ -130,10 +135,6 @@ func (Codex) Interruptible() bool { return false }
 func (Codex) OptIn() bool { return false }
 
 // HelperPrograms names the programs that may sit between the approval helper
-// and the process that the wrapper started, such as the npm shim's cmd.exe.
+// and the process that the wrapper started, such as the node.exe that runs
+// Codex CLI's npm package.
 func (Codex) HelperPrograms() []string { return []string{Program, "node"} }
-
-// Command builds the command that runs argv.
-func (Codex) Command(argv []string) *exec.Cmd {
-	return exec.Command(argv[0], argv[1:]...)
-}

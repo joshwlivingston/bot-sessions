@@ -197,8 +197,8 @@ func (b *Broker) handle(c net.Conn) {
 // helperChain reports whether chain, from the helper up to the provider at
 // index provider, is the agent starting its approval helper. A shell
 // descendant may redeem a ticket but cannot impersonate the stdio server
-// that the agent starts. The provider itself, such as the cmd.exe of an npm
-// shim, is trusted because Start checked that the wrapper started it.
+// that the agent starts. The provider itself, such as the node.exe that runs
+// Codex CLI's npm package, is trusted because Start checked that the wrapper started it.
 func helperChain(a agent.Agent, chain []runner.Process, provider int) bool {
 	helpers := a.HelperPrograms()
 	if len(helpers) == 0 || provider < 1 || provider >= len(chain) || chain[1].Program() != a.Name() {

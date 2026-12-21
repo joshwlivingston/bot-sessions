@@ -32,6 +32,49 @@ func TestCancelledApproval(t *testing.T) {
 	}
 }
 
+func TestRulesTool(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	server := approvalServer("draft", "bash", "", nil, nil, func(cwd, call string) (string, error) {
+		if cwd != dir {
+			t.Errorf("rules(%q, %q)", cwd, call)
+		}
+		if call != "rules shared-rules" {
+			return "", errors.New("unknown rule call")
+		}
+		return "# Shared rules", nil
+	})
+	a, b := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss.Close() }()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, nil).Connect(t.Context(), b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	launch := ruleHash("# Shared rules")
+	for _, tt := range []struct {
+		cwd, call, hash, want string
+		isError               bool
+	}{
+		{dir, "rules shared-rules", launch, `{"hookSpecificOutput":{"additionalContext":"# Shared rules","hookEventName":"SessionStart"}}`, false},
+		{dir, "rules shared-rules", ruleHash("# Older rules"), "session rules changed during startup, restart the session", true},
+		{dir, "rules other", launch, "unknown rule call", true},
+		{"relative", "rules shared-rules", launch, "the rules hook lacks the session's absolute directory", true},
+	} {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "rules", Arguments: map[string]string{"cwd": tt.cwd, "call": tt.call, "hash": tt.hash}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Content[0].(*mcp.TextContent).Text; got != tt.want || res.IsError != tt.isError {
+			t.Errorf("call %q, hash %q, cwd %q: %s, error %v", tt.call, tt.hash, tt.cwd, got, res.IsError)
+		}
+	}
+}
+
 func TestApprovalForm(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -69,7 +112,7 @@ func TestApprovalForm(t *testing.T) {
 					t.Errorf("unexpected grant: %+v", g)
 				}
 				return "runner", nil
-			})
+			}, nil)
 			client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				forms++
 				msg := req.Params.Message

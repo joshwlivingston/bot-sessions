@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,10 +38,39 @@ func decision(allow bool, text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.TrimSuffix(b.String(), "\n")}}}
 }
 
+// Rules returns the text that a rule call, such as "rules tests", prints
+// in dir.
+type Rules func(dir, call string) (string, error)
+
+func ruleHash(text string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
+}
+
+// A command hook would run through the session's shell, and PowerShell
+// can't parse a quoted program followed by arguments. Codex shows an MCP
+// tool's error text, where a command hook shows only its exit code.
+func rulesTool(rules Rules) mcp.ToolHandler {
+	return func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var in struct{ Cwd, Call, Hash string }
+		var text string
+		err := json.Unmarshal(req.Params.Arguments, &in)
+		if err != nil || !filepath.IsAbs(in.Cwd) {
+			err = errors.New("the rules hook lacks the session's absolute directory")
+		} else if text, err = rules(in.Cwd, in.Call); err == nil && ruleHash(text) != in.Hash {
+			err = errors.New("session rules changed during startup, restart the session")
+		}
+		if err != nil {
+			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil
+		}
+		return result(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": text}}), nil
+	}
+}
+
 // Only the authenticated wrapper can turn an accepted form into a runner
 // command. A reply out of order or from a prior form must never suffice.
-func approvalServer(mode, shell, self string, resolve approval.Resolver, authorize Authorize) *mcp.Server {
+func approvalServer(mode, shell, self string, resolve approval.Resolver, authorize Authorize, rules Rules) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bot-sessions", Version: "1"}, nil)
+	s.AddTool(&mcp.Tool{Name: "rules", InputSchema: json.RawMessage(`{"type":"object"}`)}, rulesTool(rules))
 	s.AddTool(&mcp.Tool{Name: "check", InputSchema: json.RawMessage(`{"type":"object"}`)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var c broker.Call
 		if err := json.Unmarshal(req.Params.Arguments, &c); err != nil || c.Session == "" || c.Turn == "" {
@@ -116,14 +146,14 @@ func authorizeOnce(ctx context.Context, g broker.Grant, authorize Authorize) *mc
 
 // Serve runs the approval server on stdin and stdout. self is the installed
 // bot-sessions.
-func Serve(ctx context.Context, mode, shell, self string, resolve approval.Resolver, authorize Authorize) error {
-	return approvalServer(mode, shell, self, resolve, authorize).Run(ctx, &mcp.StdioTransport{})
+func Serve(ctx context.Context, mode, shell, self string, resolve approval.Resolver, authorize Authorize, rules Rules) error {
+	return approvalServer(mode, shell, self, resolve, authorize, rules).Run(ctx, &mcp.StdioTransport{})
 }
 
 // Helper connects the approval server to the broker of the session whose
 // endpoint is key, and serves Codex until it exits. agents lists every
 // agent, and self is the installed bot-sessions.
-func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve approval.Resolver) error {
+func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve approval.Resolver, rules Rules) error {
 	c, r, err := broker.Dial(agents, broker.Request{Role: "helper"}, key)
 	if err != nil {
 		return err
@@ -146,7 +176,7 @@ func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve
 			return "", broker.ErrApproval
 		}
 		return out.Run, nil
-	})
+	}, rules)
 }
 
 func approvalHooks(name string) []RequiredHook {

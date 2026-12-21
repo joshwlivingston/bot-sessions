@@ -93,7 +93,15 @@ func helperCommand(mode string, args ...string) *exec.Cmd {
 // when it ends, so a dead process never lingers as a zombie.
 func startHelper(t *testing.T, mode string) (int, *bufio.Reader) {
 	t.Helper()
-	cmd := helperCommand(mode)
+	return startProgram(t, os.Args[0], mode)
+}
+
+// startProgram starts a helper from path, which holds a copy of the test
+// binary.
+func startProgram(t *testing.T, path, mode string) (int, *bufio.Reader) {
+	t.Helper()
+	cmd := exec.Command(path)
+	cmd.Env = append(os.Environ(), "BOT_SESSIONS_HELPER="+mode)
 	cmd.SysProcAttr = groupAttr()
 	out, err := cmd.StdoutPipe()
 	if err != nil {

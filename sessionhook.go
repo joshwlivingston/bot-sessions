@@ -6,10 +6,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
@@ -32,8 +35,9 @@ func newSessionHookCmd(e *env) *cobra.Command {
 
 // runSessionHook marks the session in the hook's folder ready when a turn
 // ends with the step's work done, and unready when the maintainer sends a
-// message. Any failure leaves the record as it is and exits 0, so a broken
-// hook never traps a session.
+// message. A turn whose last message shows a hand-off command that
+// bot-sessions lacks a record of keeps going once. Any failure leaves the
+// record as it is and exits 0, so a broken hook never traps a session.
 func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
@@ -70,6 +74,22 @@ func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 				return 0
 			}
 		}
+		// A Codex session can show a hand-off command without running it. A
+		// question asks the maintainer first, so the turn ends.
+		var blocks []string
+		if done {
+			blocks = handOffBlocks(ev.LastMessage, ev.Cwd, rec.Mode)
+		}
+		if len(blocks) > 0 {
+			remind := false
+			if _, err := e.updateRecord(ev.Cwd, func(r *session.Session) { remind = r.RemindHandOff() }); err != nil {
+				return fail(err)
+			}
+			if remind {
+				agent.BlockStop(stdout, handOffReason(blocks))
+				return 0
+			}
+		}
 		ready := done && checks.done(rec, stderr)
 		change = func(r *session.Session) { r.EndTurn(ready) }
 	default:
@@ -79,6 +99,33 @@ func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	return 0
+}
+
+// handOffBlocks returns each fenced code block in the turn's last message
+// that runs a bot-sessions hand-off command, such as build or end.
+func handOffBlocks(last, cwd, mode string) []string {
+	var blocks []string
+	for _, block := range chatcheck.CodeBlocks(strings.ReplaceAll(last, "\r\n", "\n")) {
+		// A nil resolver keeps the parser from calling gh.
+		actions := approval.Evaluate(block, "", cwd, mode, "", nil).Actions
+		if slices.ContainsFunc(actions, func(a approval.Action) bool {
+			return len(a.Args) > 0 && slices.Contains(session.HandOffCommands, a.Args[0])
+		}) {
+			blocks = append(blocks, block)
+		}
+	}
+	return blocks
+}
+
+// handOffReason tells the agent to run the hand-off commands in blocks.
+func handOffReason(blocks []string) string {
+	var b strings.Builder
+	b.WriteString("This turn's last message shows a bot-sessions command that hands the session to the next step, and bot-sessions lacks a record that the command ran:\n")
+	for _, block := range blocks {
+		fmt.Fprintf(&b, "\n```\n%s\n```\n", block)
+	}
+	b.WriteString("\nRun the command with your shell tool now, in this turn. When it already ran, or the maintainer denied it, end the turn again.")
+	return b.String()
 }
 
 // defaultMergedPR reports whether a merged pull request has the branch as
