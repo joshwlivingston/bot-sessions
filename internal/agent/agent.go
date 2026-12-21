@@ -5,6 +5,7 @@ package agent
 import (
 	"os/exec"
 
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
@@ -28,6 +29,44 @@ type Agent interface {
 	Version() (version.Info, error)
 	// Requirement is what the agent's prerequisite check needs.
 	Requirement() Requirement
+
+	// Settings adds the session's hooks and rules to l.Argv.
+	Settings(l Launch) ([]string, error)
+	// OptIn reports whether the agent reads the hooks that opt-in writes
+	// to the repository.
+	OptIn() bool
+	// HelperPrograms names the programs that may sit between the agent and
+	// the approval helper. An empty list means that the agent asks through
+	// its own hook, and the approval broker lets every command pass.
+	HelperPrograms() []string
+}
+
+// Launch is what an agent's session settings need.
+type Launch struct {
+	// Worktree is the folder that the session works in.
+	Worktree string
+	// Self is the bot-sessions program that the session's hooks run.
+	Self string
+	// Endpoint locates the approval broker.
+	Endpoint string
+	// Argv is the agent's command line.
+	Argv []string
+	// Step is the session's step. A session without a mode lacks one.
+	Step session.Step
+	// InPlace reports whether the session runs in a folder that
+	// bot-sessions didn't create, as a session without a mode does.
+	InPlace bool
+	// Rules maps each rule call, such as "rules writing", to its text.
+	Rules map[string]string
+	// RuleCalls lists the rule calls in the order the session loads them.
+	RuleCalls []string
+	// RepoRules returns the rule calls that the repository's own settings
+	// already load.
+	RepoRules func() map[string]bool
+	// Identify lists the bot-sessions calls in a hook's command.
+	Identify func(command string) []string
+	// ContextCommand is the hook command that prints the rules in missing.
+	ContextCommand func(missing map[string]string) string
 }
 
 // Requirement holds an agent's version command, the oldest version that

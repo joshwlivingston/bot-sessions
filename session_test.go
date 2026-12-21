@@ -1365,7 +1365,7 @@ func TestSessionHooksFallBackToPath(t *testing.T) {
 	run := func() string {
 		t.Helper()
 		os.Remove(calls)
-		if out, err := exec.Command(bash, "-c", hookProgram(self)+" session-hook").CombinedOutput(); err != nil {
+		if out, err := exec.Command(bash, "-c", claude.HookProgram(self)+" session-hook").CombinedOutput(); err != nil {
 			t.Fatalf("hook: %v\n%s", err, out)
 		}
 		return readFile(t, calls)

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"io"
 	"os/exec"
+	"runtime"
+	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/version"
@@ -59,6 +61,23 @@ func (Codex) Args(_, prompt string, extra []string) []string {
 	}
 	return argv
 }
+
+// HookProgram is self, quoted for the shell that runs a Codex hook's
+// command.
+func HookProgram(self string) string {
+	if runtime.GOOS == "windows" {
+		return `"` + self + `"`
+	}
+	return "'" + strings.ReplaceAll(self, "'", `'\''`) + "'"
+}
+
+// OptIn reports false, because Codex CLI ignores the hooks that opt-in
+// writes to Claude Code's settings.
+func (Codex) OptIn() bool { return false }
+
+// HelperPrograms names the programs that may sit between Codex CLI and the
+// approval helper.
+func (Codex) HelperPrograms() []string { return []string{Program, "node"} }
 
 // Command builds the command that runs argv.
 func (Codex) Command(argv []string) *exec.Cmd {

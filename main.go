@@ -449,12 +449,6 @@ func shellQuote(s string) string {
 	return `"` + trimmed + strings.Repeat(`\\`, len(s)-len(trimmed)) + `"`
 }
 
-// posixQuote wraps s in single quotes for a POSIX shell, which reads
-// nothing inside them specially.
-func posixQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // quoteWords joins words into a command line, with each word quoted as
 // shellQuote quotes it. A word with a double quote and without a single
 // quote goes in single quotes instead, such as a --provider-args value that

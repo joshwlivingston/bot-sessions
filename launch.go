@@ -60,7 +60,10 @@ func (o opening) firstPrompt() string {
 // With ask, it asks the opt-in question first. before runs after every
 // check, just before the worktrees are created, and may be nil.
 func (e *env) openNew(root string, sessions []opening, ask bool, before func() error, stdout io.Writer) error {
-	if ask && slices.ContainsFunc(sessions, func(s opening) bool { return e.selectedProvider(s.Issue) == claude.Program }) {
+	if ask && slices.ContainsFunc(sessions, func(s opening) bool {
+		a, err := e.agentNamed(e.selectedProvider(s.Issue))
+		return err == nil && a.OptIn()
+	}) {
 		if err := e.askOptIn(e, root, stdout); err != nil {
 			return err
 		}

@@ -7,7 +7,58 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
+
+// Settings adds the session's hooks to l.Argv. The wrapper adds them after
+// wt and tmux have parsed the arguments. Repository rules can run once, but
+// approval must use this executable.
+func (Claude) Settings(l agent.Launch) ([]string, error) {
+	program := HookProgram(l.Self)
+	h := Hooks{Shell: program + " approval"}
+	repo := l.RepoRules()
+	for _, call := range l.RuleCalls {
+		if !repo[call] {
+			h.Start = append(h.Start, program+" "+call)
+		}
+	}
+	// A session without a mode has no step.
+	if l.Step != nil {
+		h.Stop = l.Step.StopHooks(program)
+	}
+	h.Stop = append(h.Stop, program+" session-hook")
+	h.Prompt = []string{program + " session-hook"}
+	argv := WithSettings(l.Argv, h)
+	if _, ok := l.Step.(session.Setup); ok {
+		// --disallowedTools takes every word up to the next flag, so it goes
+		// before --settings instead of before the prompt.
+		argv = slices.Insert(argv, 1, setupDeniedTools...)
+	}
+	return argv, nil
+}
+
+// setupDeniedTools is the Claude Code flag that turns off the file-editing
+// tools in a setup session. Its shell commands rely on the session's prompt
+// to stay read-only.
+var setupDeniedTools = []string{"--disallowedTools", "Edit", "Write", "NotebookEdit"}
+
+// HookProgram is the bash prefix that runs bot-sessions in each of a
+// session's hooks. An install or rebuild can move self while the session
+// runs, and the hooks then run the bot-sessions on PATH.
+func HookProgram(self string) string {
+	return "p='" + strings.ReplaceAll(filepath.ToSlash(self), "'", `'\''`) + `'; [ -f "$p" ] || p=bot-sessions; "$p"`
+}
+
+// OptIn reports true, because Claude Code reads the hooks that opt-in
+// writes to the repository's settings.
+func (Claude) OptIn() bool { return true }
+
+// HelperPrograms is empty, because Claude Code asks through its own hook.
+func (Claude) HelperPrograms() []string { return nil }
 
 // SettingsFile is Claude Code's project settings file, relative to the
 // repository's root.

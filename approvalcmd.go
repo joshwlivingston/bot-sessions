@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -64,15 +63,8 @@ func ruleContext(rules map[string]string, slots string) string {
 	return strings.Join(parts, "\n")
 }
 
-func codexProgram(self string) string {
-	if runtime.GOOS == "windows" {
-		return `"` + self + `"`
-	}
-	return posixQuote(self)
-}
-
 func contextCommand(self string, rules map[string]string) string {
-	program := codexProgram(self)
+	program := codex.HookProgram(self)
 	var slots strings.Builder
 	for _, call := range rulesCalls() {
 		if rules[call] != "" {

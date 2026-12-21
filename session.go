@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -181,17 +181,21 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 			_ = broker.Close()
 		}
 	}()
-	if a.Name() == codex.Program {
-		turn := ""
-		if opts.Step() != nil && !opts.InPlace() {
-			turn = codexProgram(self) + " session-hook --codex"
-		}
-		argv, err = codex.Settings(worktree, self, broker.Endpoint(), turn, argv, rules, managedCalls, func(missing map[string]string) string { return contextCommand(self, missing) })
-		if err != nil {
-			return fmt.Errorf("loading Codex session hooks: %w", err)
-		}
-	} else {
-		argv = withSessionSettings(argv, self, opts.Step(), e.repoRules(worktree))
+	argv, err = a.Settings(agent.Launch{
+		Worktree:       worktree,
+		Self:           self,
+		Endpoint:       broker.Endpoint(),
+		Argv:           argv,
+		Step:           opts.Step(),
+		InPlace:        opts.InPlace(),
+		Rules:          rules,
+		RuleCalls:      rulesCalls(),
+		RepoRules:      func() map[string]bool { return e.repoRules(worktree) },
+		Identify:       managedCalls,
+		ContextCommand: func(missing map[string]string) string { return contextCommand(self, missing) },
+	})
+	if err != nil {
+		return err
 	}
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
@@ -491,45 +495,8 @@ func (e *env) sessionCommand(argv []string) *exec.Cmd {
 	return e.agentFor(argv[0]).Command(argv)
 }
 
-// The wrapper adds settings after wt and tmux have parsed the arguments.
-// Repository rules can run once, but approval must use this executable.
-func withSessionSettings(argv []string, self string, st session.Step, repoRules map[string]bool) []string {
-	program := hookProgram(self)
-	h := claude.Hooks{Shell: program + " approval"}
-	for _, call := range rulesCalls() {
-		if !repoRules[call] {
-			h.Start = append(h.Start, program+" "+call)
-		}
-	}
-	// A session without a mode has no step.
-	if st != nil {
-		h.Stop = st.StopHooks(program)
-	}
-	h.Stop = append(h.Stop, program+" session-hook")
-	h.Prompt = []string{program + " session-hook"}
-	argv = claude.WithSettings(argv, h)
-	if _, ok := st.(session.Setup); ok {
-		// --disallowedTools takes every word up to the next flag, so it goes
-		// before --settings instead of before the prompt.
-		argv = slices.Insert(argv, 1, setupDeniedTools...)
-	}
-	return argv
-}
-
-// setupDeniedTools is the Claude Code flag that turns off the file-editing
-// tools in a setup session. Its shell commands rely on the session's prompt
-// to stay read-only.
-var setupDeniedTools = []string{"--disallowedTools", "Edit", "Write", "NotebookEdit"}
-
-// hookProgram is the bash prefix that runs bot-sessions in each of a
-// session's hooks. An install or rebuild can move self while the session
-// runs, and the hooks then run the bot-sessions on PATH.
-func hookProgram(self string) string {
-	return "p=" + posixQuote(filepath.ToSlash(self)) + `; [ -f "$p" ] || p=bot-sessions; "$p"`
-}
-
 // liveProgram returns self when its file exists, and otherwise the
-// bot-sessions on PATH, as hookProgram does. Without either, it returns
+// bot-sessions on PATH, as claude.HookProgram does. Without either, it returns
 // self, whose start then fails with the missing file.
 func liveProgram(self string) string {
 	if _, err := os.Stat(self); err == nil {
