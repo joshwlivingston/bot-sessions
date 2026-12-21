@@ -113,11 +113,7 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 		if err != nil {
 			return t, err
 		}
-		for _, r := range records {
-			if !e.sessionRunning(r) || !r.InPlace() && states[r.Issue] == "CLOSED" {
-				t.Labels = append(t.Labels, r.Label()+" in "+r.Worktree)
-			}
-		}
+		_, t.Labels = e.pruneCandidates(records, states)
 		t.Details = strings.Join(t.Labels, "\n")
 		return t, nil
 	}

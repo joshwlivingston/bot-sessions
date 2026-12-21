@@ -172,6 +172,25 @@ func TestApprovalChangedTargets(t *testing.T) {
 
 func TestChangedApprovalEffects(t *testing.T) {
 	t.Parallel()
+	t.Run("prune", func(t *testing.T) {
+		e := testEnv(t, newStartRepo(t))
+		setSessionsDir(t, e)
+		d := approval.Evaluate("bot-sessions prune", "", e.dir, "build", e.approvalTargets)
+		if len(d.Actions) != 1 {
+			t.Fatal(d)
+		}
+		e.approved = &d.Actions[0]
+		if err := e.prune(io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		addRecord(t, e, session.Session{Worktree: t.TempDir()})
+		if err := e.prune(io.Discard); err == nil || !strings.Contains(err.Error(), "fresh maintainer approval") {
+			t.Fatalf("changed selection: %v", err)
+		}
+		if records, err := e.loadSessions(); err != nil || len(records) != 1 {
+			t.Fatalf("lost session: %v, %v", records, err)
+		}
+	})
 	t.Run("merge", func(t *testing.T) {
 		targets := map[int]gh.MergeTarget{3: {OpenPRs: []int{5}}}
 		e, merged := setMerge(t, targets)
