@@ -1,0 +1,7 @@
+This turn's last message shows a bot-sessions command that hands the session to the next step, and bot-sessions lacks a record that the command ran:
+
+```
+bot-sessions -C <root> build 14
+```
+
+Run the command with your shell tool now, in this turn. When it already ran, or the maintainer denied it, end the turn again.

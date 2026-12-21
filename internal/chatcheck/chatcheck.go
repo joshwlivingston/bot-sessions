@@ -128,7 +128,7 @@ func unshown(drafts []Draft, chat []string) (missing string, unread, unknown boo
 	var blocks []string
 	for i, message := range chat {
 		chat[i] = strings.ReplaceAll(message, "\r\n", "\n")
-		blocks = append(blocks, codeBlocks(chat[i])...)
+		blocks = append(blocks, CodeBlocks(chat[i])...)
 	}
 	check := func(label string, texts []Text, places []string) string {
 		for _, t := range texts {
@@ -170,13 +170,13 @@ func unshown(drafts []Draft, chat []string) (missing string, unread, unknown boo
 	return strings.Join(parts, "\n\n"), unread, unknown
 }
 
-// codeBlocks returns the content of each fenced code block in markdown, by
+// CodeBlocks returns the content of each fenced code block in markdown, by
 // the CommonMark fence rules. A fence may sit indented under a list item, so
 // any indent of spaces opens one, and each content line loses up to as many
 // leading spaces as its opening fence had. A fence left open runs to the end
 // of markdown. An HTML comment that starts a line runs through the line that
 // holds -->, and chat hides it, so a fence inside it counts as none.
-func codeBlocks(markdown string) []string {
+func CodeBlocks(markdown string) []string {
 	var blocks []string
 	var content []string
 	var fence string // the opening fence's characters, or "" outside a block
