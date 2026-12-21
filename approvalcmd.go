@@ -29,7 +29,8 @@ func newApprovalCmd(e *env) *cobra.Command {
 		}),
 	}
 	cmd.AddCommand(&cobra.Command{Use: "serve WRAPPER", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return codex.Helper(cmd.Context(), agentList(e.claude), args[0], e.approvalTargets)
+		self, _ := e.selfPath()
+		return codex.Helper(cmd.Context(), agentList(e.claude), args[0], self, e.approvalTargets)
 	}}, &cobra.Command{Use: "run REFERENCE", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		code, err := broker.Run(agentList(e.claude), args[0], e.dir)
 		if err == nil && code != 0 {
@@ -278,7 +279,8 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 	if a == nil {
 		return nil
 	}
-	if !approval.Matches(*a, e.dir, e.runArgs, mode, e.approvalTargets) {
+	self, _ := e.selfPath()
+	if !approval.Matches(*a, self, e.dir, e.runArgs, mode, e.approvalTargets) {
 		return broker.ErrApproval
 	}
 	return nil

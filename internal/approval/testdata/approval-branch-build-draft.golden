@@ -1,0 +1,5 @@
+Action: bot-sessions draft
+Program: <branch>
+Repository: o/r (from the origin remote)
+Message:
+Add the bug label.

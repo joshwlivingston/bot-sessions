@@ -114,7 +114,8 @@ func hookInput(t *testing.T, event, tool, command, cwd string) string {
 	if tool == "PowerShell" {
 		psExe = toolPowerShell()
 	}
-	drafts := Evaluate(command, psExe, cwd, os.Getenv(session.ModeEnv), nil).drafts
+	self, _ := os.Executable()
+	drafts := Evaluate(command, psExe, cwd, os.Getenv(session.ModeEnv), self, nil).drafts
 	var shown []string
 	for _, d := range drafts {
 		for _, title := range d.Titles {
@@ -894,6 +895,45 @@ func TestSetupDraftPrompt(t *testing.T) {
 	}
 }
 
+func TestBranchBuildPrompt(t *testing.T) {
+	repo := branchRepo(t, "main")
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	branch := filepath.Join(t.TempDir(), "bot-sessions.exe")
+	other := filepath.Join(t.TempDir(), "bot-sessions.exe")
+	installed := filepath.Join(t.TempDir(), "bot-sessions.exe")
+	writeFile(t, branch, "branch build")
+	writeFile(t, other, "another build")
+	writeFile(t, installed, "installed build")
+	quoted := func(path string) string { return "'" + filepath.ToSlash(path) + "'" }
+	draft := quoted(branch) + ` draft "Add the bug label."`
+	t.Setenv(session.ModeEnv, "build")
+	_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", draft, repo))
+	assertGolden(t, "approval-branch-build-draft", strings.ReplaceAll(askReason(t, stdout), branch, "<branch>"))
+	if got := Evaluate(quoted(branch)+" plan 3", "", repo, "build", installed, nil).Request; !strings.Contains(got, "Action: bot-sessions plan\nProgram: "+branch+"\n") {
+		t.Errorf("plan: request = %q, want it to name the program", got)
+	}
+	for _, command := range []string{`bot-sessions draft "Add the bug label."`, quoted(installed) + ` draft "Add the bug label."`} {
+		if got := Evaluate(command, "", repo, "build", installed, nil).Request; got != "" {
+			t.Errorf("%s: request = %q, want none", command, got)
+		}
+	}
+	if got := Evaluate(quoted(installed)+" plan 3", "", repo, "build", installed, nil).Request; got == "" || strings.Contains(got, "Program:") {
+		t.Errorf("installed plan: request = %q, want one without the program", got)
+	}
+	d := Evaluate(draft, "", repo, "build", installed, nil)
+	if len(d.Actions) != 1 || d.Actions[0].Program != branch {
+		t.Fatalf("actions = %+v, want one draft from %s", d.Actions, branch)
+	}
+	a := d.Actions[0]
+	if !Matches(a, installed, repo, a.Args, "build", nil) {
+		t.Error("refused the approved branch build")
+	}
+	a.Program = other
+	if Matches(a, installed, repo, a.Args, "build", nil) {
+		t.Error("accepted another program")
+	}
+}
+
 func TestRestartPrompt(t *testing.T) {
 	t.Parallel()
 	repo := branchRepo(t, "main")
@@ -1242,15 +1282,15 @@ func TestSharedDecision(t *testing.T) {
 	merge := "Action: bot-sessions merge\nRepository: o/other (from the origin remote)\nArguments: #5"
 	want := strings.Join([]string{plan, plan, merge}, "\n\n")
 	t.Setenv(session.ModeEnv, "")
-	d := Evaluate(command, "", dir, "", nil)
+	d := Evaluate(command, "", dir, "", "", nil)
 	_, out, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", command, dir))
 	if d.Denial != "" || d.Request != want || len(d.Actions) != 3 || d.Actions[2].Dir != other || askReason(t, out) != want {
 		t.Fatalf("decision %+v, Claude %s, want %s", d, out, want)
 	}
-	if d := Evaluate(command+"; bot-sessions issue --title T --body-file x", "", dir, "build", nil); d.Denial != session.DenyIssueCreate("build") || d.Request != "" {
+	if d := Evaluate(command+"; bot-sessions issue --title T --body-file x", "", dir, "build", "", nil); d.Denial != session.DenyIssueCreate("build") || d.Request != "" {
 		t.Errorf("forbidden compound: %+v", d)
 	}
-	if d := Evaluate("bot-sessions status", "", dir, "build", nil); d.Request != "" || d.Denial != "" || len(d.Actions) != 0 {
+	if d := Evaluate("bot-sessions status", "", dir, "build", "", nil); d.Request != "" || d.Denial != "" || len(d.Actions) != 0 {
 		t.Errorf("read: %+v", d)
 	}
 }

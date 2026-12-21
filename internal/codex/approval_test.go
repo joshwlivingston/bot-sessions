@@ -57,7 +57,7 @@ func TestApprovalForm(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			forms, grants := 0, 0
-			server := approvalServer("draft", "bash", nil, func(g broker.Grant) (string, error) {
+			server := approvalServer("draft", "bash", "", nil, func(g broker.Grant) (string, error) {
 				grants++
 				if tt.command == "" {
 					if g.Call.ID != "call" || g.Call.Event != tt.reply || len(g.Actions) != 0 {

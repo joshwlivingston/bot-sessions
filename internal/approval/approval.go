@@ -61,7 +61,9 @@ func Run(a agent.Agent, stdin io.Reader, stdout, stderr io.Writer, resolve Resol
 	if in.Tool == "PowerShell" {
 		psExe = toolPowerShell()
 	}
-	d := Evaluate(in.Command, psExe, in.Cwd, os.Getenv(session.ModeEnv), resolve)
+	// The hook runs as the installed bot-sessions.
+	self, _ := os.Executable()
+	d := Evaluate(in.Command, psExe, in.Cwd, os.Getenv(session.ModeEnv), self, resolve)
 	if d.Denial != "" {
 		return deny(a, in, d.Denial, stdout, stderr)
 	}
@@ -167,8 +169,12 @@ type Targets struct {
 type Resolver func(dir string, args []string) (Targets, error)
 
 type Action struct {
-	Dir     string
-	Args    []string
+	Dir  string
+	Args []string
+	// Program is the full path of the bot-sessions program that the command
+	// names, or "" when it names bot-sessions bare, which the shell finds on
+	// PATH.
+	Program string
 	Prompt  string
 	Targets Targets
 	Drafts  []chatcheck.Draft
@@ -181,9 +187,13 @@ type Decision struct {
 	creates         bool
 }
 
-func Evaluate(command, psExe, cwd, mode string, resolve Resolver) Decision {
+// Evaluate decides whether command needs the maintainer's approval. self is
+// the installed bot-sessions. A command that runs another bot-sessions file,
+// such as a branch build, asks before every command that Protected names in
+// a setup session.
+func Evaluate(command, psExe, cwd, mode, self string, resolve Resolver) Decision {
 	var d Decision
-	parts := d.walkLine(command, psExe, cwd, mode, resolve, 0)
+	parts := d.walkLine(command, psExe, cwd, mode, self, resolve, 0)
 	if denial := session.DenyIssueCreate(mode); d.creates && denial != "" {
 		d.Denial = denial
 	}
@@ -202,7 +212,7 @@ func Protected(name, mode string, skip bool) bool {
 // bash -c "eval '...'".
 const maxNesting = 4
 
-func (d *Decision) walkLine(command, psExe, cwd, mode string, resolve Resolver, depth int) (parts []string) {
+func (d *Decision) walkLine(command, psExe, cwd, mode, self string, resolve Resolver, depth int) (parts []string) {
 	powershell := psExe != ""
 	line, err := splitCommands(command, powershell)
 	if err != nil {
@@ -219,14 +229,20 @@ func (d *Decision) walkLine(command, psExe, cwd, mode string, resolve Resolver, 
 			continue
 		}
 		dir := g.dir(g.scopeOf(c))
-		add := func(dir string, first int, prompt string, targets Targets, drafts ...chatcheck.Draft) {
+		// program is the path of the bot-sessions word before at's -C pairs.
+		program := func(at botSessionsDir) string {
+			return programPath(c.words[at.start-1], dir, !powershell)
+		}
+		add := func(at botSessionsDir, first int, prompt string, targets Targets, drafts ...chatcheck.Draft) {
 			if prompt == "" {
 				return
 			}
 			if targets.Details != "" {
 				prompt += "\n" + targets.Details
 			}
-			d.Actions = append(d.Actions, Action{dir, c.words[first-1:], prompt, targets, drafts})
+			p := program(at)
+			prompt = withProgram(prompt, p, self)
+			d.Actions = append(d.Actions, Action{Dir: at.dir, Args: c.words[first-1:], Program: p, Prompt: prompt, Targets: targets, Drafts: drafts})
 			d.drafts = append(d.drafts, drafts...)
 			parts = append(parts, prompt)
 		}
@@ -236,12 +252,12 @@ func (d *Decision) walkLine(command, psExe, cwd, mode string, resolve Resolver, 
 				if draft != nil {
 					drafts = append(drafts, *draft)
 				}
-				add(call.dir, call.first, text, Targets{}, drafts...)
+				add(call.botSessionsDir, call.first, text, Targets{}, drafts...)
 				d.creates = true
 			}
 		}
 		if call, ok := botSessionsSubArgs(c, dir, !powershell, "review-gate"); ok {
-			add(call.dir, call.first, reviewGatePrompt(c, call), Targets{})
+			add(call.botSessionsDir, call.first, reviewGatePrompt(c, call), Targets{})
 		}
 		for _, sub := range sessionCommands {
 			call, ok := botSessionsSubArgs(c, dir, !powershell, sub)
@@ -265,12 +281,12 @@ func (d *Decision) walkLine(command, psExe, cwd, mode string, resolve Resolver, 
 			default:
 				text = sessionCommandPrompt(c, call, sub, mode)
 			}
-			add(call.dir, call.first, text, targets, drafts...)
+			add(call.botSessionsDir, call.first, text, targets, drafts...)
 		}
-		if call, ok := draftCall(c, dir, !powershell); ok && mode == session.SetupMode {
+		if call, ok := draftCall(c, dir, !powershell); ok && (mode == session.SetupMode || isOther(program(call.botSessionsDir), self)) {
 			var targets Targets
 			text := g.draftPrompt(c, call, &targets)
-			add(call.dir, call.first, text, targets)
+			add(call.botSessionsDir, call.first, text, targets)
 		}
 		// An assignment before gh lasts for that command only.
 		if !runsGh(c.words) && setsGhRepo(c.words) {
@@ -286,7 +302,7 @@ func (d *Decision) walkLine(command, psExe, cwd, mode string, resolve Resolver, 
 		case ok && depth >= maxNesting:
 			parts = append(parts, "bot-sessions approval stops reading scripts nested this deep:\n\n"+c.text)
 		case ok:
-			parts = append(parts, d.walkLine(script, inner, dir, mode, resolve, depth+1)...)
+			parts = append(parts, d.walkLine(script, inner, dir, mode, self, resolve, depth+1)...)
 		}
 		g.recordWrites(c, dir)
 	}
@@ -984,6 +1000,42 @@ func resolvePath(dir, path string, posix bool) (string, bool) {
 		return filepath.Clean(path), true
 	}
 	return filepath.Join(dir, path), true
+}
+
+// programPath is the full path of the program word that a command runs from
+// dir, or "" for a bare name, which the shell finds on PATH.
+func programPath(word, dir string, posix bool) string {
+	if !strings.ContainsAny(word, `/\`) {
+		return ""
+	}
+	path, _ := resolvePath(dir, word, posix)
+	return path
+}
+
+// isOther reports whether program, a path from programPath, names a file
+// other than self, the installed bot-sessions. A path that can't be read
+// counts as other, because the hook can't tell which program runs.
+func isOther(program, self string) bool {
+	if program == "" {
+		return false
+	}
+	x, err := os.Stat(program)
+	y, e := os.Stat(self)
+	return err != nil || e != nil || !os.SameFile(x, y)
+}
+
+// withProgram adds program's path to prompt, after its first line, when
+// program is other than self.
+func withProgram(prompt, program, self string) string {
+	if !isOther(program, self) {
+		return prompt
+	}
+	head, rest, found := strings.Cut(prompt, "\n")
+	head += "\nProgram: " + program
+	if found {
+		head += "\n" + rest
+	}
+	return head
 }
 
 func isProgram(word, name string) bool {
@@ -1691,8 +1743,10 @@ func (g *lineWalk) gitChanges(c shellCommand, dir string) {
 
 // Matches compares the arguments the shell actually delivered and the
 // current repository, selection and drafts with the approved invocation.
-// Quote each argv element literally so shell metacharacters stay data.
-func Matches(a Action, dir string, args []string, mode string, resolve Resolver) bool {
+// Quote each argv element literally so shell metacharacters stay data. self
+// is the installed bot-sessions, and the session's broker checks that the
+// running program is a.Program.
+func Matches(a Action, self, dir string, args []string, mode string, resolve Resolver) bool {
 	if len(args) == 0 || !slices.Equal(args, a.Args) {
 		return false
 	}
@@ -1708,16 +1762,20 @@ func Matches(a Action, dir string, args []string, mode string, resolve Resolver)
 				return (&lineWalk{}).fileBody(shellCommand{stdin: stdin.Text, hasStdin: stdin.Known}, file, dir)
 			},
 		})
-		return prompt == a.Prompt && reflect.DeepEqual(draft, &a.Drafts[0])
+		return withProgram(prompt, a.Program, self) == a.Prompt && reflect.DeepEqual(draft, &a.Drafts[0])
 	}
+	quote := func(word string) string { return "'" + strings.ReplaceAll(word, "'", "'\\''") + "'" }
 	words := []string{"bot-sessions"}
-	for _, arg := range args {
-		words = append(words, "'"+strings.ReplaceAll(arg, "'", "'\\''")+"'")
+	if a.Program != "" {
+		words[0] = quote(a.Program)
 	}
-	d := Evaluate(strings.Join(words, " "), "", dir, mode, resolve)
+	for _, arg := range args {
+		words = append(words, quote(arg))
+	}
+	d := Evaluate(strings.Join(words, " "), "", dir, mode, self, resolve)
 	if d.Denial != "" || len(d.Actions) != 1 {
 		return false
 	}
 	got := d.Actions[0]
-	return got.Prompt == a.Prompt && reflect.DeepEqual(got.Targets, a.Targets) && reflect.DeepEqual(got.Drafts, a.Drafts)
+	return got.Program == a.Program && got.Prompt == a.Prompt && reflect.DeepEqual(got.Targets, a.Targets) && reflect.DeepEqual(got.Drafts, a.Drafts)
 }
