@@ -2,6 +2,9 @@ package codex
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -315,5 +318,27 @@ func TestConfigFlagsProfile(t *testing.T) {
 		if err != nil || !slices.Equal(flags, []string{"-c", "model=x"}) || !slices.Equal(profile, c.profile) {
 			t.Errorf("%q: flags %q, profile %q, %v", c.args, flags, profile, err)
 		}
+	}
+}
+
+func TestProbeCommandKeepsExistingFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "plan.md"), []byte("kept"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	argv := probeCommand(dir, "plan.md")
+	if err := exec.Command(argv[0], argv[1:]...).Run(); err == nil {
+		t.Fatal("the probe overwrote an existing file")
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "plan.md")); err != nil || string(data) != "kept" {
+		t.Fatalf("file after the probe: %q, %v", data, err)
+	}
+	argv = probeCommand(dir, "new.md")
+	if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
+		t.Fatalf("new file: %v: %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.md")); !os.IsNotExist(err) {
+		t.Fatalf("the probe left its file: %v", err)
 	}
 }

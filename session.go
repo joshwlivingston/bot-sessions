@@ -194,6 +194,9 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		Identify:     managedCalls,
 		DraftFolders: draftFolders(root, opts.Mode),
 	})
+	if errors.Is(err, agent.ErrAccess) {
+		return fmt.Errorf("%w; after you fix the access, run %s", err, quoteWords(e.retryStart(root, opts)))
+	}
 	if err != nil {
 		return err
 	}
@@ -272,6 +275,16 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		return errors.New(missedHandOff(self, root, pending))
 	}
 	return nil
+}
+
+// retryStart is the command that starts opts's session again after a
+// failed start, with root as the main worktree. A draft session reads its
+// kept prompt file.
+func (e *env) retryStart(root string, opts opening) []string {
+	if opts.Mode == "draft" {
+		return []string{"bot-sessions", "-C", root, "draft", "--file", e.path(opts.promptFile)}
+	}
+	return []string{"bot-sessions", "-C", root, "restart", strconv.Itoa(opts.Issue)}
 }
 
 // pendingNext returns the next command that worktree's session recorded and

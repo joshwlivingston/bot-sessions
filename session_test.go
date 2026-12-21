@@ -196,6 +196,56 @@ func TestCodexSessionDraftPermissions(t *testing.T) {
 	}
 }
 
+func TestCodexSessionWithoutDraftAccess(t *testing.T) {
+	installCodexHelper(t)
+	for _, tc := range []struct{ mode, draft string }{
+		{"plan", "14.draft.md"}, {"build", "14.pr.md"}, {"review", "14.pr.md"}, {"draft", ""},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			e, wt := startedSession(t)
+			root := e.dir
+			s := opening{Session: &session.Session{Provider: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
+			retry := "bot-sessions -C " + quoteWords([]string{root}) + " restart 14"
+			if tc.mode == "draft" {
+				s.Issue = 0
+				s.promptFile = filepath.Join(t.TempDir(), "prompt")
+				writeFile(t, s.promptFile, "draft an issue")
+				retry = "bot-sessions -C " + quoteWords([]string{root}) + " draft --file " + quoteWords([]string{s.promptFile})
+			}
+			draft := filepath.Join(root, "plans", tc.draft)
+			if tc.draft != "" {
+				writeFile(t, draft, "kept")
+			}
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "read-only")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			args := sessionArgs(root, sessionSelf, s)
+			e.moveTo(wt)
+			var stderr strings.Builder
+			e.run(args[1:], io.Discard, &stderr)
+			got := stderr.String()
+			want := "bot-sessions session: the session can't save its drafts: a shell command that creates a file in "
+			if !strings.HasPrefix(got, want) || !strings.Contains(got, " failed in Codex's sandbox with the permissions profile :read-only: Access is denied.; after you fix the access, run "+retry) {
+				t.Fatalf("stderr %q, want %q and %q", got, want, retry)
+			}
+			if _, err := os.Stat(file); !os.IsNotExist(err) {
+				t.Fatalf("provider started: %v", err)
+			}
+			if tc.draft != "" && readFile(t, draft) != "kept" {
+				t.Errorf("%s changed", tc.draft)
+			}
+			if tc.mode == "draft" && readFile(t, s.promptFile) != "draft an issue" {
+				t.Errorf("prompt file changed")
+			}
+			records, err := e.loadSessions()
+			if err != nil || len(records) != 1 || records[0].AgentPID != 0 || !strings.HasSuffix(records[0].Error, retry) {
+				t.Fatalf("records %+v, error %v", records, err)
+			}
+		})
+	}
+}
+
 func TestCodexSession(t *testing.T) {
 	installCodexHelper(t)
 	for _, tc := range []struct {

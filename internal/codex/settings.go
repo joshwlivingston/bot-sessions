@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"maps"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -410,6 +412,9 @@ func (Codex) Settings(l agent.Launch) ([]string, error) {
 		turn = HookProgram(l.Self) + " session-hook --codex"
 	}
 	argv, err := sessionFlags(l.Worktree, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, l.DraftFolders)
+	if errors.Is(err, agent.ErrAccess) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("loading Codex session hooks: %w", err)
 	}
@@ -448,11 +453,47 @@ func permissionFlags(name string, base settings, folders []string) (flags []stri
 	return append(flags, "-c", "default_permissions="+quote(name)), name
 }
 
+// probe runs a shell command that creates a file in each folder and removes
+// it, through Codex's sandbox with flags, the maintainer's profile option
+// own and the permissions profile. An error wraps agent.ErrAccess.
+func probe(dir string, flags, own []string, profile string, folders []string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, folder := range folders {
+		args := slices.Concat([]string{"sandbox"}, flags, own, []string{"-P", profile, "-C", dir, "--include-managed-config", "--"}, probeCommand(folder, "bot-sessions-check-"+strings.ToLower(rand.Text()[:10])))
+		cmd := exec.CommandContext(ctx, Program, args...)
+		cmd.Dir = dir
+		cmd.WaitDelay = time.Second
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			output := strings.TrimSpace(string(out))
+			if output == "" {
+				output = err.Error()
+			}
+			return fmt.Errorf("%w: a shell command that creates a file in %s failed in Codex's sandbox with the permissions profile %s: %s", agent.ErrAccess, folder, profile, output)
+		}
+	}
+	return nil
+}
+
+// probeCommand is the argv that creates the file name in folder and removes
+// it. The create fails when the file exists, which leaves any file already
+// there as it is. Both commands work in PowerShell's Constrained Language
+// Mode, which Codex's Windows sandbox applies.
+func probeCommand(folder, name string) []string {
+	path := filepath.Join(folder, name)
+	if runtime.GOOS == "windows" {
+		quoted := "'" + powershellQuotes.Replace(path) + "'"
+		return []string{"powershell.exe", "-NoProfile", "-Command", "New-Item -ItemType File -Path " + quoted + " -ErrorAction Stop | Out-Null; Remove-Item -LiteralPath " + quoted + " -ErrorAction Stop"}
+	}
+	return []string{"/bin/sh", "-c", `set -C && : > "$1" && rm -f "$1"`, "sh", path}
+}
+
 // sessionFlags returns argv with the session's flags. When folders lists
 // draft folders, the flags select a permissions profile that lets the
 // session write to them.
 func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string, folders []string) ([]string, error) {
-	flags, _, err := configFlags(argv[1:])
+	flags, own, err := configFlags(argv[1:])
 	if err != nil {
 		return nil, err
 	}
@@ -467,8 +508,9 @@ func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[str
 	n := len(flags)
 	name := "bot_sessions_" + rand.Text()[:10]
 	var permissions []string
+	var profile string
 	if len(folders) > 0 {
-		permissions, _ = permissionFlags(name, base, folders)
+		permissions, profile = permissionFlags(name, base, folders)
 		flags = append(flags, permissions...)
 	}
 	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",omit_tools_from=["direct","deferred","code_mode"]}`)
@@ -507,6 +549,11 @@ func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[str
 	})
 	if err != nil {
 		return nil, err
+	}
+	if len(folders) > 0 {
+		if err := probe(dir, flags, own, profile, folders); err != nil {
+			return nil, err
+		}
 	}
 	added := flags[n:]
 	// Codex runs in embedded mode under -c overrides. --no-daemon asks for

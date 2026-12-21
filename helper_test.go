@@ -26,6 +26,9 @@ func TestMain(m *testing.M) {
 		fakeCodexConfig(os.Args[1:])
 		os.Exit(0)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "sandbox" {
+		os.Exit(fakeCodexSandbox(os.Args[2:]))
+	}
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
 		os.Unsetenv(gh.TokenEnv)
@@ -266,6 +269,45 @@ func (s sleeper) running() bool {
 	return runner.Alive(s.pid, s.started)
 }
 
+// fakeCodexSandbox runs the command after -- when the permissions profile
+// that -P names makes a folder in the command writable, and refuses it
+// otherwise, as Codex's sandbox does. :danger-full-access runs every
+// command.
+func fakeCodexSandbox(args []string) int {
+	i := slices.Index(args, "--")
+	p := slices.Index(args, "-P")
+	if i < 0 || p < 0 || p+1 >= i {
+		fmt.Fprintln(os.Stderr, "usage: codex sandbox -P <profile> -- <command>")
+		return 2
+	}
+	profile, command := args[p+1], args[i+1:]
+	allowed := profile == ":danger-full-access"
+	for _, arg := range args[:i] {
+		table, ok := strings.CutPrefix(arg, "permissions."+profile+".filesystem=")
+		if !ok {
+			continue
+		}
+		var entries map[string]string
+		_ = json.Unmarshal([]byte(strings.ReplaceAll(table, `"="`, `":"`)), &entries)
+		for folder, access := range entries {
+			if access == "write" && strings.Contains(strings.Join(command, " "), folder) {
+				allowed = true
+			}
+		}
+	}
+	if !allowed {
+		fmt.Fprintln(os.Stderr, "Access is denied.")
+		return 1
+	}
+	cmd := exec.Command(command[0], command[1:]...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
 // The stand-in exposes the effective definitions through the same two
 // read-only requests as Codex. It never runs a model or a hook.
 func fakeCodexConfig(args []string) {
@@ -284,12 +326,14 @@ func fakeCodexConfig(args []string) {
 		trust = "trusted"
 	}
 	problem := os.Getenv("BOT_SESSIONS_HOOK_FAILURE")
-	var reviewer any
+	var reviewer, sandbox any
 	switch problem {
 	case "trust":
 		trust = "untrusted"
 	case "reviewer":
 		reviewer = "auto_review"
+	case "read-only":
+		sandbox = "read-only"
 	}
 	for _, arg := range args {
 		key, definition, _ := strings.Cut(arg, "=")
@@ -346,7 +390,7 @@ func fakeCodexConfig(args []string) {
 		case "initialized":
 			continue
 		case "config/read":
-			result["config"] = map[string]any{"approvals_reviewer": reviewer, "mcp_servers": servers, "default_permissions": defaultPermissions, "permissions": permissions}
+			result["config"] = map[string]any{"approvals_reviewer": reviewer, "mcp_servers": servers, "default_permissions": defaultPermissions, "permissions": permissions, "sandbox_mode": sandbox}
 		case "hooks/list":
 			result["data"] = []any{map[string]any{"hooks": hooks}}
 		}

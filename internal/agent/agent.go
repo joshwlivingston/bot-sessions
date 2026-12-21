@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"errors"
 	"io"
 	"os/exec"
 	"time"
@@ -68,6 +69,10 @@ type Agent interface {
 	// on Windows, where it reaches every process on the console.
 	Interruptible() bool
 }
+
+// ErrAccess marks a session that can't run shell commands or write to one
+// of its draft folders. The session's start stops before the agent opens.
+var ErrAccess = errors.New("the session can't save its drafts")
 
 // Process is a session's running agent.
 type Process struct {
