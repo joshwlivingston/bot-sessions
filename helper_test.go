@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -302,11 +303,17 @@ func fakeCodexConfig(args []string) {
 		}
 		h["handlerType"] = "mcpTool"
 		h["server"], h["tool"] = name, "check"
-		if event == "SessionStart" {
-			h["tool"] = "rules"
-			h["additionalContextLimit"] = 0
+		if event != "SessionStart" {
+			hooks = append(hooks, h)
+			continue
 		}
-		hooks = append(hooks, h)
+		for i, part := range strings.Split(definition, "statusMessage=")[1:] {
+			status, _, _ := strings.Cut(part, ",additionalContextLimit=")
+			rule := maps.Clone(h)
+			rule["key"], rule["currentHash"] = fmt.Sprintf("flags:SessionStart:%d", i), fmt.Sprintf("hash-SessionStart-%d", i)
+			rule["tool"], rule["statusMessage"], rule["additionalContextLimit"] = "rules", json.RawMessage(status), 10000
+			hooks = append(hooks, rule)
+		}
 	}
 	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	for {

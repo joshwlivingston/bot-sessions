@@ -35,12 +35,12 @@ func TestCancelledApproval(t *testing.T) {
 func TestRulesTool(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	server := approvalServer("draft", "bash", nil, nil, func(cwd, slots, hash string) (string, error) {
-		if cwd != dir || slots != "101" {
-			t.Errorf("rules(%q, %q, %q)", cwd, slots, hash)
+	server := approvalServer("draft", "bash", nil, nil, func(cwd, call string) (string, error) {
+		if cwd != dir {
+			t.Errorf("rules(%q, %q)", cwd, call)
 		}
-		if hash != "launch" {
-			return "", errors.New("session rules changed during startup, restart the session")
+		if call != "rules shared-rules" {
+			return "", errors.New("unknown rule call")
 		}
 		return "# Shared rules", nil
 	})
@@ -55,20 +55,22 @@ func TestRulesTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = cs.Close() }()
+	launch := ruleHash("# Shared rules")
 	for _, tt := range []struct {
-		cwd, hash, want string
-		isError         bool
+		cwd, call, hash, want string
+		isError               bool
 	}{
-		{dir, "launch", `{"hookSpecificOutput":{"additionalContext":"# Shared rules","hookEventName":"SessionStart"}}`, false},
-		{dir, "other", "session rules changed during startup, restart the session", true},
-		{"relative", "launch", "the rules hook lacks the session's absolute directory", true},
+		{dir, "rules shared-rules", launch, `{"hookSpecificOutput":{"additionalContext":"# Shared rules","hookEventName":"SessionStart"}}`, false},
+		{dir, "rules shared-rules", ruleHash("# Older rules"), "session rules changed during startup, restart the session", true},
+		{dir, "rules other", launch, "unknown rule call", true},
+		{"relative", "rules shared-rules", launch, "the rules hook lacks the session's absolute directory", true},
 	} {
-		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "rules", Arguments: map[string]string{"cwd": tt.cwd, "slots": "101", "hash": tt.hash}})
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "rules", Arguments: map[string]string{"cwd": tt.cwd, "call": tt.call, "hash": tt.hash}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := res.Content[0].(*mcp.TextContent).Text; got != tt.want || res.IsError != tt.isError {
-			t.Errorf("hash %q, cwd %q: %s, error %v", tt.hash, tt.cwd, got, res.IsError)
+			t.Errorf("call %q, hash %q, cwd %q: %s, error %v", tt.call, tt.hash, tt.cwd, got, res.IsError)
 		}
 	}
 }

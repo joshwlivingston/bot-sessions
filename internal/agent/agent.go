@@ -108,9 +108,6 @@ type Launch struct {
 	RepoRules func() map[string]bool
 	// Identify lists the bot-sessions calls in a hook's command.
 	Identify func(command string) []string
-	// RuleSelection marks the rule calls in missing, in RuleCalls' order,
-	// and hashes their text.
-	RuleSelection func(missing map[string]string) (slots, hash string)
 }
 
 // Requirement holds an agent's version command, the oldest version that

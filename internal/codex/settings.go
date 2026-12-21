@@ -18,6 +18,7 @@ import (
 
 type hook struct {
 	Key, EventName, HandlerType, Command, Matcher, Server, Tool string
+	StatusMessage                                               string
 	Source, SourcePath, CurrentHash, TrustStatus                string
 	Async, Enabled, IsManaged                                   bool
 	AdditionalContextLimit                                      *int
@@ -196,8 +197,12 @@ func missingRules(hooks []hook, rules map[string]string, identify func(string) [
 type RequiredHook struct {
 	Event, Definition              string
 	Command, Server, Tool, Matcher string
-	// Codex drops the limit for events that can't emit additional context.
-	ContextLimit bool
+	// Status tells apart hooks that share a server and tool, because Codex
+	// lists an MCP hook without its input.
+	Status string
+	// ContextLimit is the hook's additionalContextLimit. Codex drops the
+	// limit for events that can't emit additional context.
+	ContextLimit *int
 }
 
 func (r RequiredHook) handlerType() string {
@@ -216,10 +221,7 @@ func limitText(limit *int) string {
 
 // diff names the first field that differs, or returns "" when h matches.
 func (r RequiredHook) diff(h hook) string {
-	wantLimit := "null"
-	if r.ContextLimit {
-		wantLimit = "0"
-	}
+	wantLimit := limitText(r.ContextLimit)
 	switch {
 	case h.Source != "sessionFlags":
 		return fmt.Sprintf("source is %q instead of \"sessionFlags\"", h.Source)
@@ -239,11 +241,13 @@ func (r RequiredHook) diff(h hook) string {
 		return fmt.Sprintf("tool is %q instead of %q", h.Tool, r.Tool)
 	case h.Matcher != r.Matcher:
 		return fmt.Sprintf("matcher is %q instead of %q", h.Matcher, r.Matcher)
+	case h.StatusMessage != r.Status:
+		return fmt.Sprintf("status message is %q instead of %q", h.StatusMessage, r.Status)
 	case !h.Enabled:
 		return "enabled is false instead of true"
 	case h.Async:
 		return "async is true instead of false"
-	case (r.Command != "" || r.ContextLimit) && limitText(h.AdditionalContextLimit) != wantLimit:
+	case limitText(h.AdditionalContextLimit) != wantLimit:
 		return fmt.Sprintf("additionalContextLimit is %s instead of %s", limitText(h.AdditionalContextLimit), wantLimit)
 	}
 	return ""
@@ -352,20 +356,33 @@ func configFlags(args []string) ([]string, error) {
 const startupMatcher = `\Astartup\z`
 
 func commandHook(event, matcher, command string) RequiredHook {
-	extra := ""
-	limit := event != "Stop"
-	if limit {
-		extra = `,additionalContextLimit=0`
+	r := RequiredHook{Event: event, Matcher: matcher, Command: command, Definition: `{type="command",command=` + quote(command) + "}"}
+	if event != "Stop" {
+		zero := 0
+		r.ContextLimit = &zero
+		r.Definition = `{type="command",command=` + quote(command) + `,additionalContextLimit=0}`
 	}
-	return RequiredHook{Event: event, Matcher: matcher, Command: command, ContextLimit: limit, Definition: `{type="command",command=` + quote(command) + extra + "}"}
+	return r
 }
 
-// rulesHook loads the rules that slots selects through the approval
-// server's rules tool. A failure stops the session's start.
-func rulesHook(server, slots, hash string) RequiredHook {
-	input := `{cwd="${cwd}",slots=` + quote(slots) + `,hash=` + quote(hash) + "}"
-	return RequiredHook{Event: "SessionStart", Matcher: startupMatcher, Server: server, Tool: "rules", ContextLimit: true,
-		Definition: `{type="mcp_tool",server=` + quote(server) + `,tool="rules",input=` + input + `,additionalContextLimit=0,onFailure="block"}`}
+// mcpContextLimit is the most additional context, in approximate tokens,
+// that Codex loads whole from an MCP hook. Codex counts four bytes as one
+// token, and shows a truncated preview of longer text.
+const mcpContextLimit = 10000
+
+// rulesHook loads the text of call, such as "rules tests", through the
+// approval server's rules tool. A failure stops the session's start. Each
+// rule call gets its own hook, as in Claude Code sessions, which keeps each
+// hook under Codex's limit.
+func rulesHook(server, call, text string) (RequiredHook, error) {
+	if len(text) > 4*mcpContextLimit {
+		return RequiredHook{}, fmt.Errorf("bot-sessions %s prints %d bytes, and a Codex hook loads at most %d bytes whole; shorten the rule", call, len(text), 4*mcpContextLimit)
+	}
+	limit := mcpContextLimit
+	status := "Loading bot-sessions " + call
+	input := `{cwd="${cwd}",call=` + quote(call) + `,hash=` + quote(ruleHash(text)) + "}"
+	return RequiredHook{Event: "SessionStart", Matcher: startupMatcher, Server: server, Tool: "rules", Status: status, ContextLimit: &limit,
+		Definition: fmt.Sprintf(`{type="mcp_tool",server=%s,tool="rules",input=%s,statusMessage=%s,additionalContextLimit=%d,onFailure="block"}`, quote(server), input, quote(status), limit)}, nil
 }
 
 // Settings adds the session's hooks, rules and approval server to l.Argv.
@@ -374,14 +391,14 @@ func (Codex) Settings(l agent.Launch) ([]string, error) {
 	if l.Step != nil && !l.InPlace {
 		turn = HookProgram(l.Self) + " session-hook --codex"
 	}
-	argv, err := sessionFlags(l.Worktree, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.Identify, l.RuleSelection)
+	argv, err := sessionFlags(l.Worktree, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify)
 	if err != nil {
 		return nil, fmt.Errorf("loading Codex session hooks: %w", err)
 	}
 	return argv, nil
 }
 
-func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[string]string, identify func(string) []string, ruleSelection func(map[string]string) (string, string)) ([]string, error) {
+func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string) ([]string, error) {
 	flags, err := configFlags(argv[1:])
 	if err != nil {
 		return nil, err
@@ -401,9 +418,14 @@ func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[str
 	if turn != "" {
 		required = append(required, commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
 	}
-	if len(missing) > 0 {
-		slots, hash := ruleSelection(missing)
-		required = append(required, rulesHook(name, slots, hash))
+	for _, call := range calls {
+		if text := missing[call]; text != "" {
+			r, err := rulesHook(name, call, text)
+			if err != nil {
+				return nil, err
+			}
+			required = append(required, r)
+		}
 	}
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
 		if err := checkReviewer(final.Config.Reviewer); err != nil {

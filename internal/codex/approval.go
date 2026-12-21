@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,22 +38,26 @@ func decision(allow bool, text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.TrimSuffix(b.String(), "\n")}}}
 }
 
-// Rules returns the rule text that slots selects in dir. hash is the
-// text's hash at launch.
-type Rules func(dir, slots, hash string) (string, error)
+// Rules returns the text that a rule call, such as "rules tests", prints
+// in dir.
+type Rules func(dir, call string) (string, error)
+
+func ruleHash(text string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
+}
 
 // A command hook would run through the session's shell, and PowerShell
 // can't parse a quoted program followed by arguments. Codex shows an MCP
 // tool's error text, where a command hook shows only its exit code.
 func rulesTool(rules Rules) mcp.ToolHandler {
 	return func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		var in struct{ Cwd, Slots, Hash string }
+		var in struct{ Cwd, Call, Hash string }
 		var text string
 		err := json.Unmarshal(req.Params.Arguments, &in)
 		if err != nil || !filepath.IsAbs(in.Cwd) {
 			err = errors.New("the rules hook lacks the session's absolute directory")
-		} else {
-			text, err = rules(in.Cwd, in.Slots, in.Hash)
+		} else if text, err = rules(in.Cwd, in.Call); err == nil && ruleHash(text) != in.Hash {
+			err = errors.New("session rules changed during startup, restart the session")
 		}
 		if err != nil {
 			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil

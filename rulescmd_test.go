@@ -74,13 +74,21 @@ func TestSessionRulesInLinkedWorktree(t *testing.T) {
 			expected = append(expected, want)
 		}
 	}
-	slots, hash := ruleSelection(got)
-	if text, err := e.ruleText(wt, slots, hash); err != nil || text != strings.Join(expected, "\n") {
-		t.Fatalf("incomplete SessionStart rules: %v", err)
+	var loaded []string
+	for _, call := range rulesCalls() {
+		text, err := e.ruleText(wt, call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text != "" {
+			loaded = append(loaded, text)
+		}
 	}
-	writeRule(t, dir, "override", "shared-rules", "changed during startup")
-	if text, err := e.ruleText(wt, slots, hash); err == nil || err.Error() != "session rules changed during startup, restart the session" || text != "" {
-		t.Fatalf("startup accepted changed rules: %v", err)
+	if !slices.Equal(loaded, expected) {
+		t.Fatal("the rules hook text differs from the linked checkout")
+	}
+	if _, err := e.ruleText(wt, "status"); err == nil || err.Error() != `unknown rule call "status"` {
+		t.Fatalf("unknown call: %v", err)
 	}
 	if !strings.Contains(got["rules shared-rules"], precedence) || got["rules tests"] != "" || !strings.HasPrefix(got["rules added 1"], large) || got["rules added 10"] != "9\n" {
 		t.Fatal("wrong precedence, override or added slots")

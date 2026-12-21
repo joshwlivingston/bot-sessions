@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -40,47 +39,16 @@ func newApprovalCmd(e *env) *cobra.Command {
 	return cmd
 }
 
-// ruleText returns the rules that slots selects in dir, joined. hash is
-// the text's hash at launch, and a different hash fails the session's
-// start.
-func (e *env) ruleText(dir, slots, hash string) (string, error) {
+// ruleText returns the text that call, one of rulesCalls, prints in dir.
+func (e *env) ruleText(dir, call string) (string, error) {
+	if !slices.Contains(rulesCalls(), call) {
+		return "", fmt.Errorf("unknown rule call %q", call)
+	}
 	rules, err := e.sessionRules(dir)
 	if err != nil {
 		return "", err
 	}
-	if len(slots) != len(rulesCalls()) {
-		return "", errors.New("invalid session rule selection")
-	}
-	text := ruleContext(rules, slots)
-	if fmt.Sprintf("%x", sha256.Sum256([]byte(text))) != hash {
-		return "", errors.New("session rules changed during startup, restart the session")
-	}
-	return text, nil
-}
-
-func ruleContext(rules map[string]string, slots string) string {
-	var parts []string
-	for i, call := range rulesCalls() {
-		if slots[i] == '1' {
-			parts = append(parts, rules[call])
-		}
-	}
-	return strings.Join(parts, "\n")
-}
-
-// ruleSelection marks each rule call that has text in rules, and hashes
-// the selected text.
-func ruleSelection(rules map[string]string) (slots, hash string) {
-	var b strings.Builder
-	for _, call := range rulesCalls() {
-		if rules[call] != "" {
-			b.WriteByte('1')
-		} else {
-			b.WriteByte('0')
-		}
-	}
-	slots = b.String()
-	return slots, fmt.Sprintf("%x", sha256.Sum256([]byte(ruleContext(rules, slots))))
+	return rules[call], nil
 }
 
 // Approval cannot run a command's preflight or interactive picker. Parse

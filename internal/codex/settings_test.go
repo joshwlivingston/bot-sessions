@@ -1,7 +1,9 @@
 package codex
 
 import (
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -73,7 +75,7 @@ func TestTrustOnlyGeneratedHook(t *testing.T) {
 	t.Parallel()
 	zero := 0
 	h := hook{HandlerType: "command", EventName: "sessionStart", Key: "flags:session:0", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "hash", Command: "load", AdditionalContextLimit: &zero, Enabled: true}
-	required := []RequiredHook{{Event: "SessionStart", Command: "load", ContextLimit: true}}
+	required := []RequiredHook{{Event: "SessionStart", Command: "load", ContextLimit: &zero}}
 	for _, change := range []string{"", "hash", "source", "disabled"} {
 		read := func(_ string, args []string) (settings, error) {
 			current := h
@@ -149,26 +151,61 @@ func TestContextLimitOnlyForEventsThatEmitContext(t *testing.T) {
 	}
 }
 
-func TestRulesHookRequiresContextLimit(t *testing.T) {
+func TestRulesHooks(t *testing.T) {
 	t.Parallel()
-	zero := 0
-	required := rulesHook("server", "101", "hash")
-	if !strings.Contains(required.Definition, `tool="rules"`) || !strings.Contains(required.Definition, `additionalContextLimit=0,onFailure="block"`) {
-		t.Errorf("definition %s", required.Definition)
-	}
-	for _, limit := range []*int{&zero, nil} {
-		h := hook{EventName: "sessionStart", Key: "flags:0", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "hash", Enabled: true, TrustStatus: "trusted", HandlerType: "mcpTool", Server: "server", Tool: "rules", Matcher: startupMatcher, AdditionalContextLimit: limit}
-		read := func(string, []string) (settings, error) { return settings{Hooks: []hook{h}}, nil }
-		_, err := configure("", nil, nil, []RequiredHook{required}, read, func(settings) error { return nil })
-		if limit != nil && err != nil || limit == nil && (err == nil || !strings.Contains(err.Error(), "additionalContextLimit is null instead of 0")) {
-			t.Errorf("limit %v: %v", limit, err)
+	limit, zero := mcpContextLimit, 0
+	var required []RequiredHook
+	var listed []hook
+	for i, call := range []string{"rules tests", "rules writing-style"} {
+		r, err := rulesHook("server", call, "text")
+		if err != nil {
+			t.Fatal(err)
 		}
+		if want := `statusMessage="Loading bot-sessions ` + call + `",additionalContextLimit=10000,onFailure="block"}`; !strings.HasSuffix(r.Definition, want) || !strings.Contains(r.Definition, `call="`+call+`"`) {
+			t.Errorf("definition %s", r.Definition)
+		}
+		required = append(required, r)
+		listed = append(listed, hook{EventName: "sessionStart", Key: fmt.Sprintf("flags:%d", i), Source: "sessionFlags", SourcePath: "flags", CurrentHash: fmt.Sprint("hash", i), Enabled: true, HandlerType: "mcpTool", Server: "server", Tool: "rules", Matcher: startupMatcher, StatusMessage: r.Status, AdditionalContextLimit: &limit})
+	}
+	for _, c := range []struct {
+		name  string
+		limit *int
+		want  string
+	}{
+		{"match", &limit, ""},
+		{"unlimited", &zero, "additionalContextLimit is 0 instead of 10000"},
+		{"default", nil, "additionalContextLimit is null instead of 10000"},
+	} {
+		read := func(_ string, args []string) (settings, error) {
+			hooks := slices.Clone(listed)
+			hooks[1].AdditionalContextLimit = c.limit
+			for i := range hooks {
+				if strings.Contains(strings.Join(args, " "), fmt.Sprintf(`"flags:%d"={trusted_hash="hash%d"}`, i, i)) {
+					hooks[i].TrustStatus = "trusted"
+				}
+			}
+			return settings{Hooks: hooks}, nil
+		}
+		_, err := configure("", nil, nil, required, read, func(settings) error { return nil })
+		if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && !strings.Contains(got, c.want) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	if _, err := rulesHook("server", "rules tests", strings.Repeat("x", 4*mcpContextLimit)); err != nil {
+		t.Errorf("rule at the limit: %v", err)
+	}
+	if _, err := rulesHook("server", "rules tests", strings.Repeat("x", 4*mcpContextLimit+1)); err == nil || err.Error() != "bot-sessions rules tests prints 40001 bytes, and a Codex hook loads at most 40000 bytes whole; shorten the rule" {
+		t.Errorf("rule over the limit: %v", err)
 	}
 }
 
 func TestMatchersAvoidCaret(t *testing.T) {
 	t.Parallel()
-	required := append(approvalHooks("server"), rulesHook("server", "1", "hash"))
+	rules, err := rulesHook("server", "rules tests", "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	required := append(approvalHooks("server"), rules)
 	for _, r := range required {
 		if strings.Contains(r.Definition+r.Matcher, "^") {
 			t.Errorf("%s hook has a caret: %s %s", r.Event, r.Matcher, r.Definition)
