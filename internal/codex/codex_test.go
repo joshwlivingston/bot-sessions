@@ -37,3 +37,15 @@ func TestWriteDecision(t *testing.T) {
 		t.Errorf("WriteDecision for deny wrote %q, want %q", b.String(), want)
 	}
 }
+
+func TestReadToolUse(t *testing.T) {
+	t.Parallel()
+	input := `{"session":"s","turn":"t","event":"PreToolUse","id":"1","command":"gh pr list","cwd":"/r"}`
+	got, err := (Codex{}).ReadToolUse(strings.NewReader(input))
+	if want := (agent.ToolUse{Event: "PreToolUse", Command: "gh pr list", HasCommand: true, Cwd: "/r", ToolInput: input}); err != nil || got != want {
+		t.Errorf("ReadToolUse = %+v, %v, want %+v", got, err, want)
+	}
+	if got, err := (Codex{}).ReadToolUse(strings.NewReader(`{"event":"PreToolUse"`)); err == nil || got.HasCommand {
+		t.Errorf("ReadToolUse with broken JSON = %+v, %v, want an error and no command", got, err)
+	}
+}
