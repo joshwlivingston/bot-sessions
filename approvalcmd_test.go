@@ -111,7 +111,7 @@ func TestApprovalStoppedContinue(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := approval.Evaluate("bot-sessions continue 14", "", e.dir, "build", e.approvalTargets)
+	got := approval.Evaluate("bot-sessions continue 14", "", e.dir, "build", "", e.approvalTargets)
 	if got.Denial != "" || !strings.Contains(got.Request, "bot-sessions continue 14") || len(recordedNext(t, e)) == 0 {
 		t.Fatalf("hand-off changed or missing: %+v", got)
 	}
@@ -129,7 +129,7 @@ func TestApprovalSequentialHandOffs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	d := approval.Evaluate("bot-sessions continue 14 16", "", e.dir, "build", e.approvalTargets)
+	d := approval.Evaluate("bot-sessions continue 14 16", "", e.dir, "build", "", e.approvalTargets)
 	if d.Denial != "" || strings.Count(d.Request, "bot-sessions end 14") != 1 || !strings.Contains(d.Request, "bot-sessions continue 16 14") {
 		t.Fatalf("hand-offs: %+v", d)
 	}
@@ -139,11 +139,11 @@ func TestApprovalLookupFailure(t *testing.T) {
 	t.Parallel()
 	e, _ := handOffPlan(t, false)
 	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return nil, errors.New("offline") }
-	got := approval.Evaluate("bot-sessions end 14 15", "", e.dir, "build", e.approvalTargets)
+	got := approval.Evaluate("bot-sessions end 14 15", "", e.dir, "build", "", e.approvalTargets)
 	if got.Denial != "" || !strings.Contains(got.Request, "offline") || !strings.Contains(got.Request, "Issues: #14") {
 		t.Fatalf("recorded issue: %+v", got)
 	}
-	got = approval.Evaluate("bot-sessions plan 15", "", e.dir, "build", e.approvalTargets)
+	got = approval.Evaluate("bot-sessions plan 15", "", e.dir, "build", "", e.approvalTargets)
 	if !strings.Contains(got.Denial, "offline") || got.Request != "" {
 		t.Fatalf("unresolved selection: %+v", got)
 	}
@@ -156,16 +156,16 @@ func TestApprovalChangedTargets(t *testing.T) {
 	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) {
 		return map[int][]int{7: {issue}}, nil
 	}
-	d := approval.Evaluate("bot-sessions plan 7", "", e.dir, "build", e.approvalTargets)
+	d := approval.Evaluate("bot-sessions plan 7", "", e.dir, "build", "", e.approvalTargets)
 	if len(d.Actions) != 1 {
 		t.Fatal(d)
 	}
 	a := d.Actions[0]
-	if !approval.Matches(a, e.dir, a.Args, "build", e.approvalTargets) {
+	if !approval.Matches(a, "", e.dir, a.Args, "build", e.approvalTargets) {
 		t.Fatal("unchanged pull request was rejected")
 	}
 	issue = 4
-	if approval.Matches(a, e.dir, a.Args, "build", e.approvalTargets) {
+	if approval.Matches(a, "", e.dir, a.Args, "build", e.approvalTargets) {
 		t.Fatal("a different issue was accepted")
 	}
 }
@@ -175,7 +175,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 	t.Run("prune", func(t *testing.T) {
 		e := testEnv(t, newStartRepo(t))
 		setSessionsDir(t, e)
-		d := approval.Evaluate("bot-sessions prune", "", e.dir, "build", e.approvalTargets)
+		d := approval.Evaluate("bot-sessions prune", "", e.dir, "build", "", e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}
@@ -194,7 +194,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 	t.Run("merge", func(t *testing.T) {
 		targets := map[int]gh.MergeTarget{3: {OpenPRs: []int{5}}}
 		e, merged := setMerge(t, targets)
-		d := approval.Evaluate("bot-sessions merge 3", "", e.dir, "build", e.approvalTargets)
+		d := approval.Evaluate("bot-sessions merge 3", "", e.dir, "build", "", e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}
@@ -207,7 +207,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 	})
 	t.Run("continue", func(t *testing.T) {
 		e, _ := handOffPlan(t, false)
-		d := approval.Evaluate("bot-sessions continue 14", "", e.dir, "build", e.approvalTargets)
+		d := approval.Evaluate("bot-sessions continue 14", "", e.dir, "build", "", e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}
@@ -221,7 +221,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 	t.Run("drafts", func(t *testing.T) {
 		e, f, root := submitRepo(t)
 		writePRDraft(t, root, 12, "feat: add a\n\nAdds a.\n")
-		d := approval.Evaluate("bot-sessions submit 12", "", root, "build", e.approvalTargets)
+		d := approval.Evaluate("bot-sessions submit 12", "", root, "build", "", e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}
@@ -233,7 +233,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 		draft := filepath.Join(root, draftFile(12))
 		writeFile(t, draft, "first")
 		writeFile(t, filepath.Join(root, approvalFile(12)), blobHashBytes([]byte("first")))
-		d = approval.Evaluate("bot-sessions build 12", "", root, "build", e.approvalTargets)
+		d = approval.Evaluate("bot-sessions build 12", "", root, "build", "", e.approvalTargets)
 		if len(d.Actions) != 1 {
 			t.Fatal(d)
 		}
@@ -254,8 +254,8 @@ func TestChangedDraftAndSessionMode(t *testing.T) {
 	e := testEnv(t, dir)
 	calls := fakeGh(t, e, nil, nil)
 	writeFile(t, filepath.Join(dir, "body.md"), "first")
-	d := approval.Evaluate("bot-sessions issue --repo o/r --title T --body-file body.md", "", dir, "draft", nil)
-	if len(d.Actions) != 1 || !approval.Matches(d.Actions[0], dir, d.Actions[0].Args, "draft", nil) {
+	d := approval.Evaluate("bot-sessions issue --repo o/r --title T --body-file body.md", "", dir, "draft", "", nil)
+	if len(d.Actions) != 1 || !approval.Matches(d.Actions[0], "", dir, d.Actions[0].Args, "draft", nil) {
 		t.Fatalf("unchanged: %+v", d)
 	}
 	req := issueflags.Request{Repo: "o/r", Title: "T", BodyFile: "body.md"}
@@ -267,7 +267,7 @@ func TestChangedDraftAndSessionMode(t *testing.T) {
 	e.liveMode, e.approved = "draft", &d.Actions[0]
 	writeFile(t, filepath.Join(dir, "body.md"), "second")
 	stderr.Reset()
-	if approval.Matches(*e.approved, dir, e.approved.Args, "draft", nil) || e.runIssue(req, io.Discard, &stderr) != 1 || !strings.Contains(stderr.String(), "fresh maintainer approval") || len(*calls) != 0 {
+	if approval.Matches(*e.approved, "", dir, e.approved.Args, "draft", nil) || e.runIssue(req, io.Discard, &stderr) != 1 || !strings.Contains(stderr.String(), "fresh maintainer approval") || len(*calls) != 0 {
 		t.Fatalf("changed draft: %s %v", stderr.String(), *calls)
 	}
 	writeFile(t, filepath.Join(dir, "body.md"), "first")

@@ -438,3 +438,67 @@ func TestCodexThreadName(t *testing.T) {
 		t.Fatalf("records %+v, error %v, want the plan session ready", records, err)
 	}
 }
+
+func TestSessionHookRemindsHandOff(t *testing.T) {
+	for _, args := range [][]string{{"session-hook"}, {"session-hook", "--codex"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			e := testEnv(t, t.TempDir())
+			root := gateRepo(t, e, "main")
+			t.Setenv(worktreeEnv, root)
+			addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: root, Started: time.Now()})
+			stop := func(event, last string) (session.Session, string) {
+				t.Helper()
+				e.stdin = strings.NewReader(turnInput(event, root, last))
+				var out, diag bytes.Buffer
+				if code := e.run(args, &out, &diag); code != 0 || diag.Len() != 0 {
+					t.Fatalf("exit code = %d, stderr = %q", code, diag.String())
+				}
+				records, err := e.loadSessions()
+				if err != nil || len(records) != 1 {
+					t.Fatalf("records %v: %v", records, err)
+				}
+				var result struct{ Decision, Reason string }
+				if out.Len() != 0 && (json.Unmarshal(out.Bytes(), &result) != nil || result.Decision != "block") {
+					t.Fatalf("stdout = %s", out.String())
+				}
+				return records[0], result.Reason
+			}
+			command := "bot-sessions -C " + root + " build 14"
+			shown := "The plan is ready.\n\n```\n" + command + "\n```\n"
+			if _, reason := stop("Stop", "Next, run "+command+"."); reason != "" {
+				t.Errorf("the command in prose blocked the turn: %q", reason)
+			}
+			if _, reason := stop("Stop", "```\n"+command+"\n```\n\nShall I run it?"); reason != "" {
+				t.Errorf("a question after the command blocked the turn: %q", reason)
+			}
+			rec, reason := stop("Stop", shown)
+			if rec.Ready() || rec.Next() != nil {
+				t.Errorf("reminded record: ready %v, next %q", rec.Ready(), rec.Next())
+			}
+			assertGolden(t, "handoff-stop-reason", strings.ReplaceAll(reason, root, "<root>"))
+			if rec, reason := stop("Stop", shown); reason != "" || rec.Worktree != root || rec.Next() != nil {
+				t.Errorf("second end of the turn: reason %q, worktree %q, next %q", reason, rec.Worktree, rec.Next())
+			}
+			stop("UserPromptSubmit", "")
+			if _, reason := stop("Stop", shown); reason == "" {
+				t.Error("the turn after a prompt passed without a reminder")
+			}
+			stop("UserPromptSubmit", "")
+			plan := filepath.Join(root, "plans", "14.draft.md")
+			if err := os.MkdirAll(filepath.Dir(plan), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, plan, "# Plan")
+			later := time.Now().Add(time.Hour)
+			if err := os.Chtimes(plan, later, later); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.updateRecord(root, func(r *session.Session) { r.RecordNext([]string{"build", "14"}) }); err != nil {
+				t.Fatal(err)
+			}
+			if rec, reason := stop("Stop", shown); reason != "" || !rec.HandedOff() {
+				t.Errorf("approved hand-off: reason %q, handed off %v", reason, rec.HandedOff())
+			}
+		})
+	}
+}

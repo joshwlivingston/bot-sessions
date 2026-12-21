@@ -114,7 +114,8 @@ func hookInput(t *testing.T, event, tool, command, cwd string) string {
 	if tool == "PowerShell" {
 		psExe = toolPowerShell()
 	}
-	drafts := Evaluate(command, psExe, cwd, os.Getenv(session.ModeEnv), nil).drafts
+	self, _ := os.Executable()
+	drafts := Evaluate(command, psExe, cwd, os.Getenv(session.ModeEnv), self, nil).drafts
 	var shown []string
 	for _, d := range drafts {
 		for _, title := range d.Titles {
@@ -894,6 +895,101 @@ func TestSetupDraftPrompt(t *testing.T) {
 	}
 }
 
+func TestBranchBuildPrompt(t *testing.T) {
+	repo := branchRepo(t, "main")
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	branch := filepath.Join(t.TempDir(), "bot-sessions.exe")
+	other := filepath.Join(t.TempDir(), "bot-sessions.exe")
+	installed := filepath.Join(t.TempDir(), "bot-sessions.exe")
+	writeFile(t, branch, "branch build")
+	writeFile(t, other, "another build")
+	writeFile(t, installed, "installed build")
+	quoted := func(path string) string { return "'" + filepath.ToSlash(path) + "'" }
+	draft := quoted(branch) + ` draft "Add the bug label."`
+	t.Setenv(session.ModeEnv, "build")
+	_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", draft, repo))
+	assertGolden(t, "approval-branch-build-draft", strings.ReplaceAll(askReason(t, stdout), branch, "<branch>"))
+	if got := Evaluate(quoted(branch)+" plan 3", "", repo, "build", installed, nil).Request; !strings.Contains(got, "Action: bot-sessions plan\nProgram: "+branch+"\n") {
+		t.Errorf("plan: request = %q, want it to name the program", got)
+	}
+	for _, tc := range []struct{ psExe, command string }{
+		{"", `PATH="/x:$PATH" bot-sessions draft "Add the bug label."`},
+		{"", `PATH+=:/x bot-sessions draft x`},
+		{"", `export PATH=/x:$PATH; bot-sessions draft "Add the bug label."`},
+		{"", `PATH=/x bash -c 'bot-sessions draft "Add the bug label."'`},
+		{"pwsh", `$env:Path = 'C:\x;' + $env:Path; bot-sessions draft 'Add the bug label.'`},
+		{"pwsh", `$env:Path+=';C:\x'; bot-sessions draft x`},
+		{"", `export PATH=/x:$PATH; bot-sessions plan 3`},
+		{"", `env -u PATH bot-sessions plan 3`},
+		{"", `env -C . PATH=/x:$PATH bot-sessions plan 3`},
+		{"", `/usr/bin/env PATH=/x:$PATH bot-sessions plan 3`},
+		{"", `builtin export PATH=/x:$PATH; bot-sessions plan 3`},
+		{"", `command export PATH=/x:$PATH; bot-sessions plan 3`},
+		{"", `command -- export PATH=/x:$PATH; bot-sessions plan 3`},
+		{"", `env -SPATH=/x:/usr/bin bot-sessions plan 3`},
+		{"", `alias bot-sessions=/x/bot-sessions; bot-sessions plan 3`},
+		{"", `unalias bot-sessions; bot-sessions plan 3`},
+		{"pwsh", `Set-Alias bot-sessions C:\x\bot-sessions.exe; bot-sessions plan 3`},
+		{"pwsh", `Remove-Item Alias:bot-sessions; bot-sessions plan 3`},
+		{"pwsh", `Set-Item Env:PATH 'C:\x'; bot-sessions draft x`},
+		{"pwsh", `Microsoft.PowerShell.Management\Set-Item Env:PATH 'C:\x'; bot-sessions draft x`},
+		{"", `bot-sessions() { ./x "$@"; }; bot-sessions plan 3`},
+		{"", `bot-sessions () { ./x "$@"; }; bot-sessions plan 3`},
+		{"", `PATH=/x:$PATH:/y/bot-sessions; bot-sessions plan 3`},
+		{"", `export bot-sessions PATH=/x:$PATH; bot-sessions plan 3`},
+	} {
+		if d := Evaluate(tc.command, tc.psExe, repo, "build", installed, nil); d.Denial != denyChangedLookup || len(d.Actions) != 0 {
+			t.Errorf("%s: denial = %q, actions = %+v, want the changed lookup denial", tc.command, d.Denial, d.Actions)
+		}
+	}
+	for _, command := range []string{`bot-sessions restart 3 --reason "Fix the PATH lookup."`, `bot-sessions plan 3; bot-sessions -C path plan 4`} {
+		if d := Evaluate(command, "", repo, "build", installed, nil); d.Denial != "" || d.Request == "" {
+			t.Errorf("%s: denial = %q, request = %q, want a prompt", command, d.Denial, d.Request)
+		}
+	}
+	if d := Evaluate(`export PATH=/x:$PATH; `+draft, "", repo, "build", installed, nil); d.Denial != "" || !strings.Contains(d.Request, "Program: "+branch+"\n") {
+		t.Errorf("full path after a PATH change: denial = %q, request = %q, want a prompt that names the program", d.Denial, d.Request)
+	}
+	for _, command := range []string{`bot-sessions draft "Add the bug label."`, `bot-sessions draft "Fix the PATH lookup."`, `cat docs/path.md; bot-sessions draft "Add the bug label."`, quoted(installed) + ` draft "Add the bug label."`} {
+		if got := Evaluate(command, "", repo, "build", installed, nil).Request; got != "" {
+			t.Errorf("%s: request = %q, want none", command, got)
+		}
+	}
+	if got := Evaluate(quoted(installed)+" plan 3", "", repo, "build", installed, nil).Request; got == "" || strings.Contains(got, "Program:") {
+		t.Errorf("installed plan: request = %q, want one without the program", got)
+	}
+	d := Evaluate(draft, "", repo, "build", installed, nil)
+	if len(d.Actions) != 1 || d.Actions[0].Program != branch {
+		t.Fatalf("actions = %+v, want one draft from %s", d.Actions, branch)
+	}
+	a := d.Actions[0]
+	if !Matches(a, installed, repo, a.Args, "build", nil) {
+		t.Error("refused the approved branch build")
+	}
+	a.Program = other
+	if Matches(a, installed, repo, a.Args, "build", nil) {
+		t.Error("accepted another program")
+	}
+}
+
+func TestPathReadsPreserveInstalledDecisions(t *testing.T) {
+	repo := branchRepo(t, "main")
+	for _, shell := range []struct{ name, read string }{
+		{"", `printf '%s\n' "$PATH"`},
+		{"", `env printf '%s\n' "$PATH"`},
+		{"pwsh", `Write-Output $env:PATH`},
+		{"pwsh", `Get-Item Env:PATH`},
+	} {
+		for _, command := range []string{"bot-sessions plan 3", "bot-sessions draft x"} {
+			want := Evaluate(command, shell.name, repo, "build", "", nil)
+			got := Evaluate(shell.read+"; "+command, shell.name, repo, "build", "", nil)
+			if got.Denial != want.Denial || got.Request != want.Request || len(got.Actions) != len(want.Actions) {
+				t.Errorf("%s; %s: decision = %+v, want %+v", shell.read, command, got, want)
+			}
+		}
+	}
+}
+
 func TestRestartPrompt(t *testing.T) {
 	t.Parallel()
 	repo := branchRepo(t, "main")
@@ -1242,15 +1338,15 @@ func TestSharedDecision(t *testing.T) {
 	merge := "Action: bot-sessions merge\nRepository: o/other (from the origin remote)\nArguments: #5"
 	want := strings.Join([]string{plan, plan, merge}, "\n\n")
 	t.Setenv(session.ModeEnv, "")
-	d := Evaluate(command, "", dir, "", nil)
+	d := Evaluate(command, "", dir, "", "", nil)
 	_, out, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", command, dir))
 	if d.Denial != "" || d.Request != want || len(d.Actions) != 3 || d.Actions[2].Dir != other || askReason(t, out) != want {
 		t.Fatalf("decision %+v, Claude %s, want %s", d, out, want)
 	}
-	if d := Evaluate(command+"; bot-sessions issue --title T --body-file x", "", dir, "build", nil); d.Denial != session.DenyIssueCreate("build") || d.Request != "" {
+	if d := Evaluate(command+"; bot-sessions issue --title T --body-file x", "", dir, "build", "", nil); d.Denial != session.DenyIssueCreate("build") || d.Request != "" {
 		t.Errorf("forbidden compound: %+v", d)
 	}
-	if d := Evaluate("bot-sessions status", "", dir, "build", nil); d.Request != "" || d.Denial != "" || len(d.Actions) != 0 {
+	if d := Evaluate("bot-sessions status", "", dir, "build", "", nil); d.Request != "" || d.Denial != "" || len(d.Actions) != 0 {
 		t.Errorf("read: %+v", d)
 	}
 }

@@ -415,6 +415,20 @@ func parseSessionArgs(argv []string) (*session.Session, bool) {
 // planDir is the folder in the main worktree that holds the plan files.
 const planDir = prdraft.Dir
 
+// draftFolders lists the folders that a session in mode writes its drafts
+// to, with root as the main worktree. A draft session writes issue bodies
+// to the temporary folder. A plan, build or review session writes to the
+// plan folder.
+func draftFolders(root, mode string) []string {
+	switch mode {
+	case "draft":
+		return []string{os.TempDir()}
+	case "plan", "build", "review":
+		return []string{filepath.Join(root, filepath.FromSlash(planDir))}
+	}
+	return nil
+}
+
 // planFile is issue n's plan file, relative to the main worktree.
 func planFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".md"

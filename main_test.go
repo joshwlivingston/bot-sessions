@@ -533,7 +533,9 @@ func TestDashCIssueDraftReadsFileFromDir(t *testing.T) {
 	}
 	e.moveTo(dir)
 	assertGolden(t, "issue-draft-wt", strings.ReplaceAll(formatArgvs(t, e, *argvs), `\`, "/"))
-	assertGolden(t, "issue-draft-prompt", readFile(t, draftPromptFile(dir, 1)))
+	if got, want := readFile(t, draftPromptFile(dir, 1)), "The README skips install.\nIt needs a section."; got != want {
+		t.Errorf("prompt file = %q, want %q", got, want)
+	}
 }
 
 func TestDashCErrors(t *testing.T) {

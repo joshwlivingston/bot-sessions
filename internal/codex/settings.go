@@ -1,15 +1,23 @@
 package codex
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 )
 
@@ -25,21 +33,53 @@ type settings struct {
 	Config struct {
 		Features map[string]any
 		Reviewer string `json:"approvals_reviewer"`
-		Servers  map[string]struct {
+		// Permissions names the permissions profile that the session runs
+		// with, such as ":workspace".
+		Permissions string `json:"default_permissions"`
+		Servers     map[string]struct {
 			Command           string
 			Args              []string
 			Enabled, Required bool
 			Omit              []string `json:"omit_tools_from"`
 		} `json:"mcp_servers"`
 	}
-	Hooks []hook
+	// Layers lists Codex's config layers, highest first.
+	Layers []layer
+	Hooks  []hook
+}
+
+type layer struct {
+	Name struct{ Type, File string }
+	// DisabledReason is set when Codex skips the layer, such as the
+	// .codex folder of an untrusted project.
+	DisabledReason string
+	Config         sandboxLayer
+}
+
+// sandboxLayer holds the keys of one config layer that decide the session's
+// sandbox. A nil pointer marks an unset key.
+type sandboxLayer struct {
+	Permissions *string `json:"default_permissions" toml:"default_permissions"`
+	Sandbox     *string `json:"sandbox_mode" toml:"sandbox_mode"`
+	Write       struct {
+		Roots           *[]string `json:"writable_roots" toml:"writable_roots"`
+		Network         *bool     `json:"network_access" toml:"network_access"`
+		ExcludeTmp      *bool     `json:"exclude_tmpdir_env_var" toml:"exclude_tmpdir_env_var"`
+		ExcludeSlashTmp *bool     `json:"exclude_slash_tmp" toml:"exclude_slash_tmp"`
+	} `json:"sandbox_workspace_write" toml:"sandbox_workspace_write"`
+	Projects map[string]struct {
+		Trust *string `json:"trust_level" toml:"trust_level"`
+	} `json:"projects" toml:"projects"`
+	Windows struct {
+		Sandbox *string `json:"sandbox" toml:"sandbox"`
+	} `json:"windows" toml:"windows"`
 }
 
 // Inspect the effective layers in the provider's working directory. Starting
 // a thread just to inspect hooks would itself run the hooks.
 func inspect(dir string, flags []string) (s settings, err error) {
 	err = withAppServer(dir, flags, func(a *appServer) error {
-		if err := a.call("config/read", map[string]string{"cwd": dir}, &s); err != nil {
+		if err := a.call("config/read", map[string]any{"cwd": dir, "includeLayers": true}, &s); err != nil {
 			return err
 		}
 		if s.Config.Features["hooks"] == false || s.Config.Features["codex_hooks"] == false {
@@ -258,41 +298,74 @@ func (Codex) ValidateArgs(args []string) error {
 	return err
 }
 
-// The prompt and ordinary provider options stay on the interactive CLI.
-func configFlags(args []string) ([]string, error) {
-	var flags []string
+// options holds the options in a Codex command line that decide the
+// session's settings.
+type options struct {
+	// flags lists the options that change Codex's settings, with their
+	// values.
+	flags []string
+	// profile holds the profile option, such as -p, with its value.
+	// Codex's app server refuses it.
+	profile []string
+	// sandbox is the value of -s or --sandbox, or "" without one.
+	// --dangerously-bypass-approvals-and-sandbox or --yolo makes it
+	// "danger-full-access".
+	sandbox string
+	// sandboxArgs lists the indexes of the sandbox options and their
+	// values.
+	sandboxArgs []int
+}
+
+// configFlags returns the options in args that change Codex's settings. The
+// prompt and ordinary provider options stay on the interactive CLI.
+func configFlags(args []string) (o options, err error) {
+	bypass := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
 			break
 		}
-		if len(arg) > 2 && (strings.HasPrefix(arg, "-c") || strings.HasPrefix(arg, "-p") || strings.HasPrefix(arg, "-C")) && arg[2] != '=' {
+		if len(arg) > 2 && slices.Contains([]string{"-c", "-p", "-C", "-s"}, arg[:2]) && arg[2] != '=' {
 			arg = arg[:2] + "=" + arg[2:]
 		}
 		key, value, inline := strings.Cut(arg, "=")
 		switch key {
+		case "--dangerously-bypass-approvals-and-sandbox", "--yolo":
+			bypass = true
 		case "--dangerously-bypass-hook-trust", "--remote", "--cd", "-C":
-			return nil, fmt.Errorf("the Codex option %s conflicts with session hook verification", key)
-		case "-c", "--config", "--enable", "--disable", "--profile", "-p":
-			flags = append(flags, arg)
+			return options{}, fmt.Errorf("the Codex option %s conflicts with session hook verification", key)
+		case "-c", "--config", "--enable", "--disable", "--profile", "-p", "-s", "--sandbox":
+			option, at := []string{arg}, []int{i}
 			if !inline {
 				i++
 				if i >= len(args) {
-					return nil, fmt.Errorf("%s needs a value", arg)
+					return options{}, fmt.Errorf("%s needs a value", arg)
 				}
 				value = args[i]
-				flags = append(flags, value)
+				option, at = append(option, value), append(at, i)
+			}
+			switch key {
+			case "--profile", "-p":
+				o.profile = append(o.profile, option...)
+			case "-s", "--sandbox":
+				o.sandbox = value
+				o.sandboxArgs = append(o.sandboxArgs, at...)
+			default:
+				o.flags = append(o.flags, option...)
 			}
 			if key == "-c" || key == "--config" {
 				field, _, _ := strings.Cut(value, "=")
 				switch strings.TrimSpace(strings.Split(field, ".")[0]) {
 				case "hooks", "approvals_reviewer", "mcp_servers", "shell_environment_policy":
-					return nil, fmt.Errorf("the Codex setting %s conflicts with session approval", field)
+					return options{}, fmt.Errorf("the Codex setting %s conflicts with session approval", field)
 				}
 			}
 		}
 	}
-	return flags, nil
+	if bypass {
+		o.sandbox, o.sandboxArgs = "danger-full-access", nil
+	}
+	return o, nil
 }
 
 const startupMatcher = `\Astartup\z`
@@ -327,34 +400,297 @@ func rulesHook(server, call, text string) (RequiredHook, error) {
 		Definition: fmt.Sprintf(`{type="mcp_tool",server=%s,tool="rules",input=%s,statusMessage=%s,additionalContextLimit=%d,onFailure="block"}`, quote(server), input, quote(status), limit)}, nil
 }
 
-// Settings adds the session's hooks, rules and approval server to l.Argv.
+// Settings adds the session's hooks, rules and approval server to l.Argv,
+// and the permissions profile that lets the session write to
+// l.DraftFolders.
 func (Codex) Settings(l agent.Launch) ([]string, error) {
 	turn := ""
 	if l.Step != nil && !l.InPlace {
 		turn = HookProgram(l.Self) + " session-hook --codex"
 	}
-	argv, err := sessionFlags(l.Worktree, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify)
+	argv, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, l.DraftFolders)
+	if errors.Is(err, agent.ErrAccess) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("loading Codex session hooks: %w", err)
 	}
 	return argv, nil
 }
 
-func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string) ([]string, error) {
-	flags, err := configFlags(argv[1:])
+// base is the sandbox that Codex would run the session with, before the
+// permissions profile that lets the session write its drafts.
+type base struct {
+	// parent is the permissions profile that the session's profile
+	// extends, such as ":workspace", ":read-only" or ":danger-full-access".
+	parent string
+	// readOnly explains why the session runs read-only.
+	readOnly string
+	// The sandbox_workspace_write keys, which a parent from a legacy
+	// workspace-write sandbox copies.
+	roots                                []string
+	network, excludeTmp, excludeSlashTmp bool
+}
+
+// first returns the value of the first layer in layers, highest first, that
+// sets a key, or nil when every layer leaves it unset.
+func first[T any](layers []sandboxLayer, key func(sandboxLayer) *T) *T {
+	for _, l := range layers {
+		if v := key(l); v != nil {
+			return v
+		}
+	}
+	return nil
+}
+
+// sandboxBase resolves the session's sandbox from the -s option's value
+// flag, the config layers, highest first, and the project trust of
+// worktree and root, the main worktree, as Codex does on goos.
+func sandboxBase(layers []sandboxLayer, flag, worktree, root, goos string) (base, error) {
+	mode, source := flag, "-s "+flag
+	if flag == "" {
+		if p := first(layers, func(l sandboxLayer) *string { return l.Permissions }); p != nil {
+			if *p == ":read-only" {
+				return base{parent: *p, readOnly: `Codex runs it under default_permissions = ":read-only"`}, nil
+			}
+			return base{parent: *p}, nil
+		}
+		if m := first(layers, func(l sandboxLayer) *string { return l.Sandbox }); m != nil {
+			mode, source = *m, "sandbox_mode = "+quote(*m)
+		} else if folder := trusted(layers, goos, worktree, root); folder != "" {
+			mode, source = "workspace-write", "the trust_level for "+folder
+		} else {
+			return base{parent: ":read-only", readOnly: fmt.Sprintf("Codex runs it read-only without sandbox_mode or a trust_level for %s or %s in projects", worktree, root)}, nil
+		}
+	}
+	switch mode {
+	case "read-only":
+		return base{parent: ":read-only", readOnly: "Codex runs it under " + source}, nil
+	case "danger-full-access":
+		return base{parent: ":danger-full-access"}, nil
+	case "workspace-write":
+	default:
+		return base{}, fmt.Errorf("Codex lacks the sandbox mode %q from %s", mode, source)
+	}
+	if goos == "windows" && first(layers, func(l sandboxLayer) *string { return l.Windows.Sandbox }) == nil {
+		return base{parent: ":read-only", readOnly: "Codex runs " + source + " read-only on Windows while windows.sandbox is unset"}, nil
+	}
+	b := base{parent: ":workspace"}
+	if r := first(layers, func(l sandboxLayer) *[]string { return l.Write.Roots }); r != nil {
+		b.roots = *r
+	}
+	for _, k := range []struct {
+		value *bool
+		key   func(sandboxLayer) *bool
+	}{
+		{&b.network, func(l sandboxLayer) *bool { return l.Write.Network }},
+		{&b.excludeTmp, func(l sandboxLayer) *bool { return l.Write.ExcludeTmp }},
+		{&b.excludeSlashTmp, func(l sandboxLayer) *bool { return l.Write.ExcludeSlashTmp }},
+	} {
+		if v := first(layers, k.key); v != nil {
+			*k.value = *v
+		}
+	}
+	return b, nil
+}
+
+// readProfile reads the layer of the Codex profile name, which -p selects,
+// from its file next to userFile, the user's config.toml. A missing file is
+// an empty layer. The file can't change the session's hooks or approval.
+func readProfile(userFile, name string) (sandboxLayer, error) {
+	var l sandboxLayer
+	path := filepath.Join(filepath.Dir(userFile), name+".config.toml")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return l, nil
+	}
+	if err != nil {
+		return l, err
+	}
+	var raw map[string]any
+	if _, err := toml.Decode(string(data), &raw); err != nil {
+		return l, fmt.Errorf("reading the Codex profile %s: %w", path, err)
+	}
+	for _, key := range []string{"hooks", "approvals_reviewer", "mcp_servers", "shell_environment_policy"} {
+		if _, ok := raw[key]; ok {
+			return l, fmt.Errorf("the Codex setting %s in %s conflicts with session approval", key, path)
+		}
+	}
+	features, _ := raw["features"].(map[string]any)
+	for _, key := range []string{"hooks", "codex_hooks"} {
+		if features[key] == false {
+			return l, fmt.Errorf("features.%s is false in %s; enable features.hooks to start a Codex session", key, path)
+		}
+	}
+	if _, err := toml.Decode(string(data), &l); err != nil {
+		return l, fmt.Errorf("reading the Codex profile %s: %w", path, err)
+	}
+	return l, nil
+}
+
+// sandboxLayers returns the enabled layers' sandbox keys, highest first,
+// with the layer of the profile name just above the user layer.
+func sandboxLayers(layers []layer, profile string) ([]sandboxLayer, error) {
+	var keys []sandboxLayer
+	for _, l := range layers {
+		if l.DisabledReason != "" {
+			continue
+		}
+		if l.Name.Type == "user" && profile != "" {
+			p, err := readProfile(l.Name.File, profile)
+			if err != nil {
+				return nil, err
+			}
+			keys = append(keys, p)
+		}
+		keys = append(keys, l.Config)
+	}
+	return keys, nil
+}
+
+// profileName returns the profile that the profile option own, such as
+// ["-p", "mine"] or ["--profile=mine"], selects, or "" without one.
+func profileName(own []string) string {
+	if len(own) == 0 {
+		return ""
+	}
+	last := own[len(own)-1]
+	if _, value, ok := strings.Cut(last, "="); ok && strings.HasPrefix(last, "-") {
+		return value
+	}
+	return last
+}
+
+// trusted returns the first of folders that a layer sets a trust_level
+// for, or "". Codex trusts a project for either trust_level.
+func trusted(layers []sandboxLayer, goos string, folders ...string) string {
+	for _, folder := range folders {
+		for _, l := range layers {
+			for key, p := range l.Projects {
+				if p.Trust != nil && samePath(key, folder, goos) {
+					return folder
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func samePath(a, b, goos string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if goos == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// permissionFlags returns the -c flags that define the permissions profile
+// name and select it. The profile extends b's parent, and lets the session
+// write to folders. profile names the permissions profile that the session
+// runs with. A full-access base keeps its own profile, without flags.
+func permissionFlags(name string, b base, folders []string) (flags []string, profile string) {
+	if b.parent == ":danger-full-access" {
+		return nil, b.parent
+	}
+	// Codex ignores sandbox_workspace_write under default_permissions, so
+	// the profile copies it.
+	entries := make([]string, 0, len(b.roots)+len(folders)+2)
+	for _, folder := range append(slices.Clone(b.roots), folders...) {
+		entries = append(entries, quote(folder)+`="write"`)
+	}
+	if b.excludeTmp {
+		entries = append(entries, `":tmpdir"="read"`)
+	}
+	if b.excludeSlashTmp {
+		entries = append(entries, `":slash_tmp"="read"`)
+	}
+	key := "permissions." + name
+	flags = []string{"-c", key + ".extends=" + quote(b.parent), "-c", key + ".filesystem={" + strings.Join(entries, ",") + "}"}
+	if b.network {
+		flags = append(flags, "-c", key+".network.enabled=true")
+	}
+	return append(flags, "-c", "default_permissions="+quote(name)), name
+}
+
+// probe runs a shell command that creates a file in each folder and removes
+// it, through Codex's sandbox with flags, the maintainer's profile option
+// own and the permissions profile. An error wraps agent.ErrAccess.
+func probe(dir string, flags, own []string, profile string, folders []string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, folder := range folders {
+		args := slices.Concat([]string{"sandbox"}, flags, own, []string{"-P", profile, "-C", dir, "--include-managed-config", "--"}, probeCommand(folder, "bot-sessions-check-"+strings.ToLower(rand.Text()[:10])))
+		cmd := exec.CommandContext(ctx, Program, args...)
+		cmd.Dir = dir
+		cmd.WaitDelay = time.Second
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			output := strings.TrimSpace(string(out))
+			if output == "" {
+				output = err.Error()
+			}
+			return fmt.Errorf("%w: a shell command that creates a file in %s failed in Codex's sandbox with the permissions profile %s: %s", agent.ErrAccess, folder, profile, output)
+		}
+	}
+	return nil
+}
+
+// probeCommand is the argv that creates the file name in folder and removes
+// it. The create fails when the file exists, which leaves any file already
+// there as it is. Both commands work in PowerShell's Constrained Language
+// Mode, which Codex's Windows sandbox applies.
+func probeCommand(folder, name string) []string {
+	path := filepath.Join(folder, name)
+	if runtime.GOOS == "windows" {
+		quoted := "'" + powershellQuotes.Replace(path) + "'"
+		return []string{"powershell.exe", "-NoProfile", "-Command", "New-Item -ItemType File -Path " + quoted + " -ErrorAction Stop | Out-Null; Remove-Item -LiteralPath " + quoted + " -ErrorAction Stop"}
+	}
+	return []string{"/bin/sh", "-c", `set -C && : > "$1" && rm -f "$1"`, "sh", path}
+}
+
+// sessionFlags returns argv with the session's flags, in dir, with root as
+// the main worktree. When folders lists draft folders, the flags select a
+// permissions profile that lets the session write to them.
+func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string, folders []string) ([]string, error) {
+	o, err := configFlags(argv[1:])
 	if err != nil {
 		return nil, err
 	}
-	base, err := inspect(dir, flags)
+	flags, own := o.flags, o.profile
+	current, err := inspect(dir, flags)
 	if err != nil {
 		return nil, err
 	}
-	missing, state, err := missingRules(base.Hooks, rules, identify)
+	missing, state, err := missingRules(current.Hooks, rules, identify)
 	if err != nil {
 		return nil, err
 	}
 	n := len(flags)
 	name := "bot_sessions_" + rand.Text()[:10]
+	var permissions []string
+	var profile string
+	layers, err := sandboxLayers(current.Layers, profileName(own))
+	if err != nil {
+		return nil, err
+	}
+	if len(folders) > 0 {
+		b, err := sandboxBase(layers, o.sandbox, dir, root, runtime.GOOS)
+		if err != nil {
+			return nil, err
+		}
+		if b.readOnly != "" {
+			return nil, fmt.Errorf("%w: %s", agent.ErrAccess, b.readOnly)
+		}
+		permissions, profile = permissionFlags(name, b, folders)
+		flags = append(flags, permissions...)
+		// -s overrides default_permissions, which drops the draft folders.
+		if o.sandbox == "workspace-write" {
+			argv = slices.Clone(argv)
+			for _, i := range slices.Backward(o.sandboxArgs) {
+				argv = slices.Delete(argv, i+1, i+2)
+			}
+		}
+	}
 	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",omit_tools_from=["direct","deferred","code_mode"]}`)
 	required := approvalHooks(name)
 	if turn != "" {
@@ -373,6 +709,9 @@ func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[str
 		if err := checkReviewer(final.Config.Reviewer); err != nil {
 			return err
 		}
+		if len(permissions) > 0 && final.Config.Permissions != name {
+			return fmt.Errorf("%w: default_permissions is %q instead of the profile that lets the session save its drafts, check managed settings", agent.ErrAccess, final.Config.Permissions)
+		}
 		server := final.Config.Servers[name]
 		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) || !slices.Contains(server.Omit, "direct") || !slices.Contains(server.Omit, "deferred") || !slices.Contains(server.Omit, "code_mode") {
 			return errors.New("couldn't enable the private approval server, check managed MCP settings")
@@ -388,6 +727,11 @@ func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[str
 	})
 	if err != nil {
 		return nil, err
+	}
+	if len(folders) > 0 {
+		if err := probe(dir, flags, own, profile, folders); err != nil {
+			return nil, err
+		}
 	}
 	added := flags[n:]
 	// Codex runs in embedded mode under -c overrides. --no-daemon asks for

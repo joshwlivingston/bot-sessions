@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"errors"
 	"io"
 	"os/exec"
 	"time"
@@ -33,7 +34,7 @@ type Agent interface {
 	Requirement() Requirement
 
 	// Settings adds the session's hooks and rules to l.Argv.
-	Settings(l Launch) ([]string, error)
+	Settings(l Launch) (argv []string, err error)
 	// OptIn reports whether the agent reads the hooks that opt-in writes
 	// to the repository.
 	OptIn() bool
@@ -69,6 +70,10 @@ type Agent interface {
 	Interruptible() bool
 }
 
+// ErrAccess marks a session that can't run shell commands or write to one
+// of its draft folders. The session's start stops before the agent opens.
+var ErrAccess = errors.New("the session can't save its drafts")
+
 // Process is a session's running agent.
 type Process struct {
 	PID     int
@@ -88,6 +93,8 @@ type Process struct {
 type Launch struct {
 	// Worktree is the folder that the session works in.
 	Worktree string
+	// Root is the repository's main worktree.
+	Root string
 	// Self is the bot-sessions program that the session's hooks run.
 	Self string
 	// Endpoint locates the approval broker.
@@ -108,6 +115,9 @@ type Launch struct {
 	RepoRules func() map[string]bool
 	// Identify lists the bot-sessions calls in a hook's command.
 	Identify func(command string) []string
+	// DraftFolders lists the folders that the session writes its drafts
+	// to, such as issue bodies and plans.
+	DraftFolders []string
 }
 
 // Requirement holds an agent's version command, the oldest version that

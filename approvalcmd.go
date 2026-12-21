@@ -28,7 +28,8 @@ func newApprovalCmd(e *env) *cobra.Command {
 		}),
 	}
 	cmd.AddCommand(&cobra.Command{Use: "serve WRAPPER", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return codex.Helper(cmd.Context(), agentList(e.claude), args[0], e.approvalTargets, e.ruleText)
+		self, _ := e.selfPath()
+		return codex.Helper(cmd.Context(), agentList(e.claude), args[0], self, e.approvalTargets, e.ruleText)
 	}}, &cobra.Command{Use: "run REFERENCE", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		code, err := broker.Run(agentList(e.claude), args[0], e.dir)
 		if err == nil && code != 0 {
@@ -243,15 +244,17 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		}
 		return broker.ErrApproval
 	}
-	a, mode, live, err := broker.Invoke(agentList(e.claude), e.dir, e.runArgs, skip)
+	r, live, err := broker.Invoke(agentList(e.claude), e.dir, e.runArgs, skip)
 	if err != nil {
 		return err
 	}
+	a, mode := r.Action, r.Mode
 	e.liveSession, e.liveMode, e.approved = live, mode, a
 	if a == nil {
 		return nil
 	}
-	if !approval.Matches(*a, e.dir, e.runArgs, mode, e.approvalTargets) {
+	// r.Self is the installed bot-sessions, which a branch build is not.
+	if !approval.Matches(*a, r.Self, e.dir, e.runArgs, mode, e.approvalTargets) {
 		return broker.ErrApproval
 	}
 	return nil
