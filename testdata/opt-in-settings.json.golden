@@ -4,7 +4,7 @@
       {
         "hooks": [
           {
-            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi",
+            "command": "if [ -n \"$BOT_SESSIONS_PROVIDER_PID\" ] || command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi",
             "onFailure": "block",
             "shell": "bash",
             "type": "command"
@@ -17,7 +17,7 @@
       {
         "hooks": [
           {
-            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi",
+            "command": "if [ -n \"$BOT_SESSIONS_PROVIDER_PID\" ] || command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi",
             "onFailure": "block",
             "shell": "bash",
             "type": "command"

@@ -1305,7 +1305,7 @@ type sessionHooks struct {
 	Permissions struct{ Ask []string }
 	Hooks       map[string][]struct {
 		Matcher string
-		Hooks   []struct{ Command, Shell string }
+		Hooks   []struct{ Command, Shell, OnFailure string }
 	}
 }
 
@@ -1544,8 +1544,22 @@ func TestSessionKeepsApprovalWhenRepositoryCheckIsPartial(t *testing.T) {
 	}
 }
 
+func TestSessionKeepsBlockingApprovalWithLegacyHooks(t *testing.T) {
+	settings := strings.ReplaceAll(string(claude.ProjectSettings(optInHooks())), `"onFailure": "block",`, "")
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, settings))
+	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].OnFailure != "block" || g[0].Hooks[0].Command != sessionProgram+" approval" {
+			t.Errorf("%s lacks a blocking approval hook: %+v", event, g)
+		}
+	}
+	if s.Hooks["SessionStart"] != nil {
+		t.Fatal("duplicated the repository's rules")
+	}
+}
+
 func TestSessionSkipsApprovalWhenRepositoryRunsIt(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, oldRepoSettings(true)))
+	settings := claude.ProjectSettings(claude.Hooks{Shell: repoApprovalCommand})
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, string(settings)))
 	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
 		t.Errorf("hooks = %+v, want the repository's approval hooks only", s.Hooks)
 	}
@@ -1621,7 +1635,7 @@ func TestSessionAddsApprovalWhenRepositoryRunsRetiredGuard(t *testing.T) {
 }
 
 func TestPlanSessionAddsOnlyTurnHooksWhenRepositoryRunsEveryHook(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, rulesCalls()...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, string(claude.ProjectSettings(optInHooks()))))
 	if len(s.Hooks) != 2 {
 		t.Errorf("hooks = %+v, want only Stop and UserPromptSubmit", s.Hooks)
 	}

@@ -267,7 +267,11 @@ func ReadProjectHooks(dir string, calls func(command string) []string) (shell, s
 			for _, h := range g.Hooks {
 				m, _ := h.(map[string]any)
 				// An if filter skips commands that the approval hook reads.
-				if _, filtered := m["if"]; filtered || m["async"] == true {
+				if _, filtered := m["if"]; filtered || m["async"] == true || m["asyncRewake"] == true {
+					continue
+				}
+				// A failed approval hook must prevent the shell call.
+				if event != "SessionStart" && (m["type"] != "command" || m["onFailure"] != "block") {
 					continue
 				}
 				c, _ := m["command"].(string)

@@ -4,16 +4,15 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
 
-// repoApprovalCommand runs bot-sessions approval when bot-sessions is on
-// the PATH. Without it,
-// the hook does nothing, so people who lack bot-sessions can still work in
-// an opted-in repository.
-const repoApprovalCommand = "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi"
+// A missing executable must fail inside a session. Other contributors
+// can still work in an opted-in repository without installing bot-sessions.
+const repoApprovalCommand = `if [ -n "$BOT_SESSIONS_PROVIDER_PID" ] || command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi`
 
 // repoRulesCommand runs call, one of rulesCalls, when bot-sessions is on
 // the PATH.
@@ -59,7 +58,14 @@ func (e *env) repoHooks(dir, self string) (approval bool, rules map[string]bool)
 	if err != nil {
 		return false, rules
 	}
-	shell, start := claude.ReadProjectHooks(dir, managedCalls)
+	shell, start := claude.ReadProjectHooks(dir, func(command string) []string {
+		// Older conditional hooks silently succeed when the executable is missing.
+		calls := managedCalls(command)
+		if command != repoApprovalCommand && slices.Contains(calls, "approval") {
+			return nil
+		}
+		return calls
+	})
 	approval = e.samePrograms(onPath, self) && shell["approval"]
 	for _, call := range rulesCalls() {
 		if start[call] {

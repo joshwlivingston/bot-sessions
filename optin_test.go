@@ -182,7 +182,7 @@ func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
 	_ = os.Chmod(filepath.Join(stubs, "bot-sessions"), 0o755)
 	runHook := func(command, path string) string {
 		cmd := exec.Command(bash, "-c", command)
-		cmd.Env = append(os.Environ(), "PATH="+path)
+		cmd.Env = append(os.Environ(), "PATH="+path, "BOT_SESSIONS_PROVIDER_PID=")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s with PATH=%s: %v\n%s", command, path, err, out)
@@ -196,6 +196,15 @@ func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
 		if out := runHook(c, stubs); !strings.HasPrefix(out, "ran ") {
 			t.Errorf("%s with bot-sessions printed %q, want the stub's line", c, out)
 		}
+	}
+}
+
+func TestMissingApprovalProgramBlocksSession(t *testing.T) {
+	t.Parallel()
+	cmd := exec.Command(hookBash(t), "-c", repoApprovalCommand)
+	cmd.Env = append(os.Environ(), "PATH="+t.TempDir(), "BOT_SESSIONS_PROVIDER_PID=active")
+	if err := cmd.Run(); err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 127 {
+		t.Fatalf("expected missing approval program, got %v", err)
 	}
 }
 
