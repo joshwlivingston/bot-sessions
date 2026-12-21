@@ -60,6 +60,15 @@ func (e *env) agentFor(program string) agent.Agent {
 	return agentOrDefault(agentList(e.claude), executableName(program))
 }
 
+// hookAgent is the agent whose hook runs a command: Codex CLI with --codex,
+// and otherwise the default agent, whose settings run hooks without it.
+func (e *env) hookAgent(fromCodex bool) agent.Agent {
+	if fromCodex {
+		return codex.Codex{}
+	}
+	return agentList(e.claude)[0]
+}
+
 // agentName names the agent whose executable program names, as agentFor
 // does.
 func agentName(program string) string {

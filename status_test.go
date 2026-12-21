@@ -72,7 +72,7 @@ type repoResponse struct {
 
 func setProjects(t *testing.T, e *env, dir string) {
 	t.Helper()
-	e.claudeProjectsDir = func() string { return dir }
+	e.claude.ProjectsDir = func() string { return dir }
 }
 
 // writeTranscript writes a Claude Code transcript with one line per message.

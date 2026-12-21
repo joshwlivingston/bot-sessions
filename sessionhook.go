@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,8 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
@@ -39,16 +39,9 @@ func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
 		return 0
 	}
-	var ev claude.TurnEvent
-	var err error
-	if fromCodex {
-		ev.Cwd = os.Getenv(worktreeEnv)
-		if ev.Cwd == "" {
-			return fail(fmt.Errorf("missing %s", worktreeEnv))
-		}
-		ev.Event, ev.LastMessage, err = codex.ReadTurnEvent(e.stdin)
-	} else {
-		ev, err = claude.ReadTurnEvent(e.stdin)
+	ev, err := e.hookAgent(fromCodex).ReadTurnEvent(e.stdin)
+	if errors.Is(err, agent.ErrNoWorktree) {
+		return fail(err)
 	}
 	if err != nil {
 		return fail(fmt.Errorf("reading the hook input: %v", err))
@@ -73,7 +66,7 @@ func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 		// A review question needs a maintainer reply before work can resume.
 		if fromCodex && (done || strings.TrimSpace(ev.LastMessage) == "") && (rec.Mode == "build" || rec.Mode == "review") {
 			if reason := checks.reviewReason(rec.Worktree, rec.Mode == "review", stderr); reason != "" {
-				codex.BlockStop(stdout, reason)
+				agent.BlockStop(stdout, reason)
 				return 0
 			}
 		}

@@ -22,6 +22,10 @@ type Claude struct {
 	// folder. A test sets it to stub Claude Code. When it is nil, the
 	// command runs the claude on PATH.
 	Command func(ctx context.Context, args ...string) *exec.Cmd
+	// ProjectsDir returns the folder that holds Claude Code's transcripts.
+	// A test sets it. When it is nil, the folder is the package's
+	// ProjectsDir.
+	ProjectsDir func() string
 }
 
 // Cmd builds the Claude Code command that runs args. The tool checks and

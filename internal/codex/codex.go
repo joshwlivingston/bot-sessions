@@ -2,12 +2,15 @@ package codex
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
@@ -19,17 +22,63 @@ func (Codex) Version() (version.Info, error) {
 
 const Program = "codex"
 
-func ReadTurnEvent(r io.Reader) (event, last string, err error) {
+// ReadTurnEvent reads the input of a Stop or UserPromptSubmit hook. Codex
+// runs the hook in the session's worktree, whose folder the session's
+// variable holds.
+func (Codex) ReadTurnEvent(r io.Reader) (agent.TurnEvent, error) {
+	cwd := os.Getenv(runner.WorktreeEnv)
+	if cwd == "" {
+		return agent.TurnEvent{}, agent.ErrNoWorktree
+	}
 	var in struct {
 		Event string `json:"hook_event_name"`
 		Last  string `json:"last_assistant_message"`
 	}
-	err = json.NewDecoder(r).Decode(&in)
-	return in.Event, in.Last, err
+	err := json.NewDecoder(r).Decode(&in)
+	return agent.TurnEvent{Event: in.Event, Cwd: cwd, LastMessage: in.Last, Ends: in.Event == "Stop", Prompted: in.Event == "UserPromptSubmit"}, err
 }
 
-func BlockStop(w io.Writer, reason string) {
-	_ = json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": reason})
+// ReadStop returns the session's worktree, because Codex runs the hook
+// there.
+func (c Codex) ReadStop(r io.Reader) (string, error) {
+	ev, err := c.ReadTurnEvent(r)
+	return ev.Cwd, err
+}
+
+// ReadToolUse reads the approval server's call, which Codex's hook before
+// a shell command sends.
+func (Codex) ReadToolUse(r io.Reader) (agent.ToolUse, error) {
+	data, err := io.ReadAll(r)
+	var c Call
+	if err == nil {
+		err = json.Unmarshal(data, &c)
+	}
+	return agent.ToolUse{Event: c.Event, Command: c.Command, HasCommand: c.Command != "", Cwd: c.Cwd, ToolInput: string(data)}, err
+}
+
+// WriteDecision writes the approval server's reply. An allowed command
+// runs as d's text in place of the original command.
+func (Codex) WriteDecision(w io.Writer, _ agent.ToolUse, d agent.Decision) int {
+	out := map[string]any{"hookEventName": "PreToolUse", "permissionDecision": d.Kind}
+	if d.Kind == agent.Allow {
+		out["updatedInput"] = map[string]string{"command": d.Text}
+	} else {
+		out["permissionDecisionReason"] = d.Text
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": out})
+	return 0
+}
+
+// ReadTurn fails, because Codex keeps no transcript that bot-sessions
+// reads.
+func (Codex) ReadTurn(string) (agent.Turn, error) {
+	return agent.Turn{}, errors.ErrUnsupported
+}
+
+// FirstPrompts reports false, because Codex keeps no transcript that
+// bot-sessions reads.
+func (Codex) FirstPrompts([]string) ([]agent.Prompt, bool, error) {
+	return nil, false, nil
 }
 
 // InstallPage is the page that explains how to install and update Codex

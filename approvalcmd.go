@@ -24,7 +24,7 @@ func newApprovalCmd(e *env) *cobra.Command {
 		Long:   "show a bot-sessions command in the permission prompt\n\nClaude Code runs this command as a PreToolUse hook. It reads the hook's JSON from standard input.",
 		Hidden: true,
 		RunE: runE(func(_ []string, stdout, stderr io.Writer) int {
-			return approval.Run(e.stdin, stdout, stderr, e.approvalTargets)
+			return approval.Run(e.hookAgent(false), e.stdin, stdout, stderr, e.approvalTargets)
 		}),
 	}
 	cmd.AddCommand(&cobra.Command{Use: "serve WRAPPER", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {

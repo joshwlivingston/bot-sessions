@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -101,7 +102,7 @@ func branchRepo(t *testing.T, branch string) string {
 func runInput(t *testing.T, input string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := Run(strings.NewReader(input), &stdout, &stderr, nil)
+	code := Run(claude.Claude{}, strings.NewReader(input), &stdout, &stderr, nil)
 	return code, stdout.String(), stderr.String()
 }
 

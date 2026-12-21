@@ -7,7 +7,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
+
+var readTurn = claude.Claude{}.ReadTurn
 
 // transcript writes a transcript whose current turn shows text, and returns
 // its path.
@@ -69,7 +73,7 @@ func TestCheck(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got, deny := Check(tt.path, tt.drafts, ""); got != tt.want || deny != tt.deny {
+			if got, deny := Check(tt.path, tt.drafts, "", readTurn); got != tt.want || deny != tt.deny {
 				t.Errorf("Check = %q, %v, want %q, %v", got, deny, tt.want, tt.deny)
 			}
 		})
@@ -114,7 +118,7 @@ func TestCheckDeniesFirst(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got, deny := Check(tt.path, drafts, command); got != tt.want || deny != tt.deny {
+			if got, deny := Check(tt.path, drafts, command, readTurn); got != tt.want || deny != tt.deny {
 				t.Errorf("Check = %q, %v, want %q, %v", got, deny, tt.want, tt.deny)
 			}
 		})
@@ -139,7 +143,7 @@ func TestCheckWaitsForLateText(t *testing.T) {
 			}
 			done <- err
 		}()
-		got, deny := Check(path, drafts, "")
+		got, deny := Check(path, drafts, "", readTurn)
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
@@ -149,7 +153,7 @@ func TestCheckWaitsForLateText(t *testing.T) {
 	})
 	t.Run("never shown", func(t *testing.T) {
 		setWait(t, 300*time.Millisecond)
-		if got, _ := Check(transcript(t, "Filing it."), drafts, ""); got != UnshownWarning+"\n\n"+missingBoth {
+		if got, _ := Check(transcript(t, "Filing it."), drafts, "", readTurn); got != UnshownWarning+"\n\n"+missingBoth {
 			t.Errorf("Check = %q, want %q", got, UnshownWarning+"\n\n"+missingBoth)
 		}
 	})

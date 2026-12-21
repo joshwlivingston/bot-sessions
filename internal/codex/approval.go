@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -33,15 +34,13 @@ func result(output map[string]any) *mcp.CallToolResult {
 }
 
 func decision(allow bool, text string) *mcp.CallToolResult {
-	out := map[string]any{"hookEventName": "PreToolUse"}
+	d := agent.Decision{Kind: agent.Deny, Text: text}
 	if allow {
-		out["permissionDecision"] = "allow"
-		out["updatedInput"] = map[string]string{"command": text}
-	} else {
-		out["permissionDecision"] = "deny"
-		out["permissionDecisionReason"] = text
+		d.Kind = agent.Allow
 	}
-	return result(map[string]any{"hookSpecificOutput": out})
+	var b strings.Builder
+	Codex{}.WriteDecision(&b, agent.ToolUse{}, d)
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.TrimSuffix(b.String(), "\n")}}}
 }
 
 // Only the authenticated wrapper can turn an accepted form into a runner

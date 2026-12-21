@@ -19,8 +19,8 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/issueprompt"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
@@ -48,14 +48,14 @@ var goos = runtime.GOOS
 // Any input the hook can't read asks too, because a bot-sessions command must
 // never pass unseen.
 //
-// Run reads the hook input from stdin and returns the exit code.
-func Run(stdin io.Reader, stdout, stderr io.Writer, resolve Resolver) int {
-	in, err := claude.ReadToolUse(stdin)
+// Run reads a's hook input from stdin and returns the exit code.
+func Run(a agent.Agent, stdin io.Reader, stdout, stderr io.Writer, resolve Resolver) int {
+	in, err := a.ReadToolUse(stdin)
 	if err != nil {
-		return ask(in, fmt.Sprintf("bot-sessions approval couldn't read the hook input (%v), so it asks for every command.", err), stdout, stderr)
+		return ask(a, in, fmt.Sprintf("bot-sessions approval couldn't read the hook input (%v), so it asks for every command.", err), stdout, stderr)
 	}
 	if !in.HasCommand {
-		return ask(in, "bot-sessions approval found no command in the tool input, so it asks.\n\nTool input:\n"+in.ToolInput, stdout, stderr)
+		return ask(a, in, "bot-sessions approval found no command in the tool input, so it asks.\n\nTool input:\n"+in.ToolInput, stdout, stderr)
 	}
 	psExe := ""
 	if in.Tool == "PowerShell" {
@@ -63,7 +63,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer, resolve Resolver) int {
 	}
 	d := Evaluate(in.Command, psExe, in.Cwd, os.Getenv(session.ModeEnv), resolve)
 	if d.Denial != "" {
-		return deny(in, d.Denial, stdout, stderr)
+		return deny(a, in, d.Denial, stdout, stderr)
 	}
 	reason := d.Request
 	if reason == "" {
@@ -73,36 +73,32 @@ func Run(stdin io.Reader, stdout, stderr io.Writer, resolve Resolver) int {
 	if d.creates {
 		command = in.Command
 	}
-	text, denied := chatcheck.Check(in.TranscriptPath, d.drafts, command)
+	text, denied := chatcheck.Check(in.TranscriptPath, d.drafts, command, a.ReadTurn)
 	if denied {
-		return deny(in, text, stdout, stderr)
+		return deny(a, in, text, stdout, stderr)
 	}
 	if text != "" {
 		reason = text + "\n\n" + reason
 	}
-	return ask(in, reason, stdout, stderr)
+	return ask(a, in, reason, stdout, stderr)
 }
 
 // deny writes a deny as the hook's output. A skill's shell command is
 // blocked, and reason goes to stderr.
-func deny(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
+func deny(a agent.Agent, in agent.ToolUse, reason string, stdout, stderr io.Writer) int {
 	if in.FromSkill() {
 		fmt.Fprintln(stderr, "bot-sessions approval blocked this command. "+reason)
-		return claude.BlockStatus
 	}
-	claude.WriteDecision(stdout, "deny", reason)
-	return 0
+	return a.WriteDecision(stdout, in, agent.Decision{Kind: agent.Deny, Text: reason})
 }
 
 // ask writes an ask as the hook's output. A skill's shell command
 // is blocked instead.
-func ask(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
+func ask(a agent.Agent, in agent.ToolUse, reason string, stdout, stderr io.Writer) int {
 	if in.FromSkill() {
 		fmt.Fprintln(stderr, "A skill's shell command can't ask for approval, so bot-sessions approval blocked it. Run the command in the Bash or PowerShell tool instead.\n\n"+reason)
-		return claude.BlockStatus
 	}
-	claude.WriteDecision(stdout, "ask", reason)
-	return 0
+	return a.WriteDecision(stdout, in, agent.Decision{Kind: agent.Ask, Text: reason})
 }
 
 // toolPowerShell is the program that Claude Code's PowerShell tool runs:

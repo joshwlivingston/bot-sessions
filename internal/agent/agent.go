@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"io"
 	"os/exec"
 
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -39,6 +40,25 @@ type Agent interface {
 	// the approval helper. An empty list means that the agent asks through
 	// its own hook, and the approval broker lets every command pass.
 	HelperPrograms() []string
+
+	// ReadToolUse reads the input of a hook that runs before a shell
+	// command. On an error, the fields that decoded are kept.
+	ReadToolUse(r io.Reader) (ToolUse, error)
+	// WriteDecision writes d as the hook's output for u, and returns the
+	// hook's exit status.
+	WriteDecision(w io.Writer, u ToolUse, d Decision) int
+	// ReadTurnEvent reads the input of a hook that runs when a turn ends or
+	// when the maintainer sends a message.
+	ReadTurnEvent(r io.Reader) (TurnEvent, error)
+	// ReadStop reads the input of the hook at the end of a turn, and returns
+	// its working directory.
+	ReadStop(r io.Reader) (cwd string, err error)
+	// ReadTurn reads the transcript at path, and returns what it records
+	// after the last prompt.
+	ReadTurn(path string) (Turn, error)
+	// FirstPrompts returns the first prompt of each session that worked in
+	// one of worktrees. ok is false when the agent keeps no transcripts.
+	FirstPrompts(worktrees []string) (prompts []Prompt, ok bool, err error)
 }
 
 // Launch is what an agent's session settings need.

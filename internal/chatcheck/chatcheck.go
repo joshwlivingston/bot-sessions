@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 )
 
 // NoChatWarning starts the prompt when the hook can't read the transcript.
@@ -41,14 +41,14 @@ const DenyUnread = "bot-sessions approval can't read a title or body that the sh
 // time in the turn. A Claude Code transcript can lag behind the chat, so
 // once the turn holds that denial for the same command, Check warns instead.
 // An empty command always warns.
-func Check(path string, drafts []Draft, command string) (text string, deny bool) {
+func Check(path string, drafts []Draft, command string, read func(path string) (agent.Turn, error)) (text string, deny bool) {
 	if len(drafts) == 0 {
 		return "", false
 	}
 	if path == "" {
 		return NoChatWarning, false
 	}
-	missing, unread, unknown, results, err := chatMissing(path, drafts, Wait)
+	missing, unread, unknown, results, err := chatMissing(path, drafts, Wait, read)
 	switch {
 	case err != nil:
 		return NoChatWarning, false
@@ -68,8 +68,8 @@ func Check(path string, drafts []Draft, command string) (text string, deny bool)
 
 // deniedBefore reports whether an earlier result for command holds the
 // DenyUnshown denial.
-func deniedBefore(results []claude.ToolResult, command string) bool {
-	return slices.ContainsFunc(results, func(r claude.ToolResult) bool {
+func deniedBefore(results []agent.ToolResult, command string) bool {
+	return slices.ContainsFunc(results, func(r agent.ToolResult) bool {
 		return r.Command == command && strings.Contains(r.Text, DenyUnshown)
 	})
 }
@@ -84,10 +84,10 @@ var Wait = 5 * time.Second
 // can read is missing, it reads the transcript again every 100 ms until wait
 // has passed. results holds the turn's results for tool uses that have a
 // command.
-func chatMissing(path string, drafts []Draft, wait time.Duration) (missing string, unread, unknown bool, results []claude.ToolResult, err error) {
+func chatMissing(path string, drafts []Draft, wait time.Duration, read func(path string) (agent.Turn, error)) (missing string, unread, unknown bool, results []agent.ToolResult, err error) {
 	deadline := time.Now().Add(wait)
 	for {
-		turn, err := claude.ReadTurn(path)
+		turn, err := read(path)
 		if err != nil {
 			return "", false, false, nil, err
 		}
