@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
@@ -107,6 +108,7 @@ func TestLatestToolsCommands(t *testing.T) {
 	blocker := latestToolsIssueNumber(t, blockerOutput, repo)
 	parent := latestToolsRunIssue(t, e, repo, issueflags.Request{Repo: repo, Title: fixture + " parent", BodyFile: bodyFile})
 	title := fixture + " child"
+	started := time.Now().Add(-time.Minute)
 	child := latestToolsRunIssue(t, e, repo, issueflags.Request{
 		Title: title, BodyFile: bodyFile, Parent: parent,
 		Blockers: []issueflags.Target{{Number: blocker}},
@@ -139,6 +141,21 @@ func TestLatestToolsCommands(t *testing.T) {
 	if states[childNumber] != "OPEN" {
 		t.Errorf("issue #%d state is %q, want OPEN", childNumber, states[childNumber])
 	}
+	t.Run("Changed", func(t *testing.T) {
+		changed, err := e.gh.Changed(t.Context(), host, ghRepo, []int{childNumber})
+		latestToolsCheck(t, err)
+		finished := time.Now().Add(time.Minute)
+		if when := changed[childNumber]; len(changed) != 1 || when.Before(started) || when.After(finished) {
+			t.Errorf("Changed returned %v, want issue #%d changed between %s and %s", changed, childNumber, started, finished)
+		}
+	})
+	t.Run("IssueNumbers", func(t *testing.T) {
+		numbers, err := e.gh.IssueNumbers(t.Context(), host, ghRepo, childNumber, childNumber)
+		latestToolsCheck(t, err)
+		if !slices.Equal(numbers, []int{childNumber}) {
+			t.Errorf("IssueNumbers returned %v, want [%d]", numbers, childNumber)
+		}
+	})
 
 	latestToolsCheck(t, e.git.Run(dir, "branch", base))
 	latestToolsCheck(t, e.git.Run(dir, "switch", "-c", head))
@@ -165,6 +182,20 @@ func TestLatestToolsCommands(t *testing.T) {
 		strings.TrimSpace(prs[0].Body) != editedBody {
 		t.Fatalf("unexpected open pull requests for %s: %+v", head, prs)
 	}
+	t.Run("PullRequestClosings", func(t *testing.T) {
+		closings, err := e.gh.PullRequestClosings(t.Context(), host, ghRepo, []int{childNumber, pr})
+		latestToolsCheck(t, err)
+		if issues, ok := closings[pr]; len(closings) != 1 || !ok || len(issues) != 0 {
+			t.Errorf("PullRequestClosings returned %v, want only pull request #%d with an empty closing list", closings, pr)
+		}
+	})
+	t.Run("PullRequestNumbers", func(t *testing.T) {
+		numbers, err := e.gh.PullRequestNumbers(t.Context(), host, ghRepo, pr, pr)
+		latestToolsCheck(t, err)
+		if !slices.Equal(numbers, []int{pr}) {
+			t.Errorf("PullRequestNumbers returned %v, want [%d]", numbers, pr)
+		}
+	})
 	latestToolsCheck(t, defaultMergePR(e, dir, "origin", pr, sha, io.Discard, io.Discard))
 	merged, err := e.gh.MergedPR(dir, head)
 	latestToolsCheck(t, err)
