@@ -339,20 +339,27 @@ var pathWord = regexp.MustCompile(`(?i)(^|[^\w/.\\-])PATH([^\w/.\\-]|$)`)
 // entry, a function, or a script that the shell sources.
 var lookupCommands = []string{"alias", "hash", "set-alias", "new-alias", "sal", "nal", "source", ".", "function"}
 
+// assignment matches a NAME=value word, which a shell reads before the
+// command's name.
+var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
 // changesLookup reports whether words may change which file a bare
-// bot-sessions runs, for this command and the line's later ones. Only the
-// words before a bot-sessions word count, because its own arguments change
-// nothing. Any mention of PATH counts, because a shell has many ways to set
-// it.
+// bot-sessions runs, for this command and the line's later ones. When the
+// command's name is bot-sessions, only the assignments before it count,
+// because its own arguments change nothing. Any mention of PATH counts,
+// because a shell has many ways to set it.
 func changesLookup(words []string) bool {
-	i := slices.IndexFunc(words, func(w string) bool { return isProgram(w, "bot-sessions") })
-	// The parser reads bot-sessions() { ...; } as bot-sessions, {, and the
-	// body's words.
-	if i == 0 && len(words) > 1 && words[1] == "{" {
-		return true
+	name := 0
+	for name < len(words) && (assignment.MatchString(words[name]) || words[name] == "&") {
+		name++
 	}
-	if i >= 0 {
-		words = words[:i]
+	if name < len(words) && isProgram(words[name], "bot-sessions") {
+		// The parser reads bot-sessions() { ...; } as bot-sessions, {, and the
+		// body's words.
+		if name+1 < len(words) && words[name+1] == "{" {
+			return true
+		}
+		words = words[:name]
 	}
 	if len(words) > 0 && slices.Contains(lookupCommands, strings.ToLower(words[0])) {
 		return true

@@ -922,6 +922,8 @@ func TestBranchBuildPrompt(t *testing.T) {
 		{"pwsh", `Set-Alias bot-sessions C:\x\bot-sessions.exe; bot-sessions plan 3`},
 		{"", `bot-sessions() { ./x "$@"; }; bot-sessions plan 3`},
 		{"", `bot-sessions () { ./x "$@"; }; bot-sessions plan 3`},
+		{"", `PATH=/x:$PATH:/y/bot-sessions; bot-sessions plan 3`},
+		{"", `export bot-sessions PATH=/x:$PATH; bot-sessions plan 3`},
 	} {
 		if d := Evaluate(tc.command, tc.psExe, repo, "build", installed, nil); d.Denial != denyChangedLookup || len(d.Actions) != 0 {
 			t.Errorf("%s: denial = %q, actions = %+v, want the changed lookup denial", tc.command, d.Denial, d.Actions)
