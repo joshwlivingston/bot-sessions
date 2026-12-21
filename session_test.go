@@ -1624,7 +1624,8 @@ func TestSessionAddsApprovalWhenRepositoryRunsRetiredGuard(t *testing.T) {
 
 func TestPlanSessionKeepsBlockingApprovalWithCurrentHooks(t *testing.T) {
 	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, string(claude.ProjectSettings(optInHooks()))))
-	if s.Hooks["SessionStart"] != nil || s.Hooks["PreToolUse"][0].Hooks[0].OnFailure != "block" {
+	g := s.Hooks["PreToolUse"]
+	if s.Hooks["SessionStart"] != nil || len(g) != 1 || len(g[0].Hooks) != 1 || g[0].Hooks[0].OnFailure != "block" || g[0].Hooks[0].Command != sessionProgram+" approval" {
 		t.Errorf("session hooks = %+v", s.Hooks)
 	}
 	checkTurnHooks(t, s)

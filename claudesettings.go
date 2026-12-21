@@ -8,8 +8,8 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
 
-// Wrapped sessions use their own executable even when Bash has a different PATH.
-const repoApprovalCommand = `if [ -z "$BOT_SESSIONS_PROVIDER_PID" ] && command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi`
+// Contributors without bot-sessions can still work in an opted-in repository.
+const repoApprovalCommand = "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi"
 
 // repoRulesCommand runs call, one of rulesCalls, when bot-sessions is on
 // the PATH.
