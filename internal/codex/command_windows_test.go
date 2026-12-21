@@ -31,34 +31,43 @@ func npmLayout(t *testing.T) string {
 }
 
 func TestCommandPassesEveryLine(t *testing.T) {
-	dir := npmLayout(t)
-	script := filepath.Join(dir, "node_modules", "@openai", "codex", "bin", "codex.js")
-	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(script, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
 	self, err := os.ReadFile(os.Args[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "node.exe"), self, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	prompt := "draft an issue\n\nMessage:\n\nline one\nline two"
-	cmd := Codex{}.Command([]string{"codex", "-c", "x=1", prompt})
-	cmd.Env = append(os.Environ(), "CODEX_TEST_HELPER=1")
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("running %v: %v", cmd.Args, err)
-	}
-	var got []string
-	if err := json.Unmarshal(out, &got); err != nil {
-		t.Fatalf("reading %q: %v", out, err)
-	}
-	if want := []string{script, "-c", "x=1", prompt}; !slices.Equal(got, want) {
-		t.Errorf("node.exe received %q, want %q", got, want)
+	for _, beside := range []bool{true, false} {
+		t.Run(fmt.Sprintf("node.exe beside the shim %v", beside), func(t *testing.T) {
+			dir := npmLayout(t)
+			script := filepath.Join(dir, "node_modules", "@openai", "codex", "bin", "codex.js")
+			if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(script, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			nodeDir := dir
+			if !beside {
+				nodeDir = t.TempDir()
+				t.Setenv("PATH", dir+string(os.PathListSeparator)+nodeDir)
+			}
+			if err := os.WriteFile(filepath.Join(nodeDir, "node.exe"), self, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			prompt := "draft an issue\n\nMessage:\n\nline one\nline two"
+			cmd := Codex{}.Command([]string{"codex", "-c", "x=1", prompt})
+			cmd.Env = append(os.Environ(), "CODEX_TEST_HELPER=1")
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("running %v: %v", cmd.Args, err)
+			}
+			var got []string
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("reading %q: %v", out, err)
+			}
+			if want := []string{script, "-c", "x=1", prompt}; !slices.Equal(got, want) {
+				t.Errorf("node.exe received %q, want %q", got, want)
+			}
+		})
 	}
 }
 
