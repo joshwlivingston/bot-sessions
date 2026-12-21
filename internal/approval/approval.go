@@ -356,12 +356,19 @@ func changesLookup(words []string, powershell bool) bool {
 		return false
 	}
 	words = words[name:]
+	for !powershell && len(words) > 1 && (words[0] == "builtin" || words[0] == "command") {
+		words = words[1:]
+	}
 	if isProgram(words[0], "bot-sessions") {
 		// The parser reads bot-sessions() { ...; } as bot-sessions, {, and the
 		// body's words.
 		return len(words) > 1 && words[1] == "{"
 	}
-	if slices.Contains(lookupCommands, strings.ToLower(words[0])) {
+	command := strings.ToLower(words[0])
+	if powershell {
+		command = command[strings.LastIndex(command, `\`)+1:]
+	}
+	if slices.Contains(lookupCommands, command) {
 		return true
 	}
 	if powershell {
@@ -369,7 +376,7 @@ func changesLookup(words []string, powershell bool) bool {
 		if psPathAssignment.MatchString(variable) || (variable == "$env:path" || variable == "${env:path}") && len(words) > 1 && slices.Contains([]string{"=", "+=", "??="}, words[1]) {
 			return true
 		}
-		switch variable {
+		switch command {
 		case "set-item", "new-item", "clear-item", "remove-item", "rename-item", "copy-item", "move-item", "si", "ni", "cli", "ri", "rni", "cpi", "mi", "rm", "del", "erase", "rd", "rmdir", "ren", "copy", "cp", "move", "mv":
 			return slices.ContainsFunc(words[1:], func(w string) bool {
 				return strings.EqualFold(w, "Env:PATH") || strings.EqualFold(w, `Env:\PATH`) || strings.HasPrefix(strings.ToLower(w), "alias:") || strings.HasPrefix(strings.ToLower(w), "function:")
@@ -377,7 +384,10 @@ func changesLookup(words []string, powershell bool) bool {
 		}
 		return false
 	}
-	switch words[0] {
+	if isProgram(command, "env") {
+		command = "env"
+	}
+	switch command {
 	case "declare", "typeset", "local", "readonly":
 		return slices.ContainsFunc(words[1:], bashPathAssignment.MatchString)
 	case "export":
@@ -388,6 +398,10 @@ func changesLookup(words []string, powershell bool) bool {
 		for i := 1; i < len(words); i++ {
 			w := words[i]
 			switch {
+			case w == "-i" || w == "--ignore-environment" || w == "-" || w == "-S" || strings.HasPrefix(w, "--split-string"):
+				return true
+			case w == "-C" || w == "--chdir" || w == "-a" || w == "--argv0":
+				i++
 			case w == "-u" || w == "--unset":
 				i++
 				if i < len(words) && words[i] == "PATH" {
