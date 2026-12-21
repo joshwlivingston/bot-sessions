@@ -276,7 +276,7 @@ func fakeCodexConfig(args []string) {
 		trust = "trusted"
 	}
 	problem := os.Getenv("BOT_SESSIONS_HOOK_FAILURE")
-	reviewer := "user"
+	var reviewer any
 	switch problem {
 	case "trust":
 		trust = "untrusted"

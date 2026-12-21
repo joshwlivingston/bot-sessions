@@ -90,7 +90,7 @@ const InstallPage = "https://developers.openai.com/codex/cli/"
 func (Codex) Requirement() agent.Requirement {
 	return agent.Requirement{
 		VersionArgs: []string{"--version"},
-		MinVersion:  "0.173.0",
+		MinVersion:  "0.176.0",
 		Install:     map[string]string{"linux": InstallPage},
 		Update:      map[string]string{"linux": InstallPage},
 	}

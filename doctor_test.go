@@ -23,7 +23,7 @@ var versionOutputs = map[string]string{
 	"gh":      "gh version 2.86.0 (2026-01-21)\nhttps://github.com/cli/cli/releases/tag/v2.86.0\n",
 	"roborev": "roborev v0.69.0\n",
 	"claude":  "2.1.332 (Claude Code)\n",
-	"codex":   "codex-cli 0.173.0\n",
+	"codex":   "codex-cli 0.176.0\n",
 	"tmux":    "tmux 3.4\n",
 }
 
@@ -113,7 +113,7 @@ func TestDoctorCodexOnly(t *testing.T) {
 	fakeStart(t, e, "linux")
 	e.lookPath = missingTool("claude")
 	code, out, stderr := runDoctorCode(t, e)
-	if code != 0 || !strings.Contains(out, "ok   codex: codex-cli 0.173.0") || strings.Contains(out, "fail claude:") {
+	if code != 0 || !strings.Contains(out, "ok   codex: codex-cli 0.176.0") || strings.Contains(out, "fail claude:") {
 		t.Fatalf("doctor: %d %s %s", code, out, stderr)
 	}
 }
