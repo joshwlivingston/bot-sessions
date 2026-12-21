@@ -1,17 +1,14 @@
 package codex
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 )
@@ -41,84 +38,29 @@ type settings struct {
 // Inspect the effective layers in the provider's working directory. Starting
 // a thread just to inspect hooks would itself run the hooks.
 func inspect(dir string, flags []string) (s settings, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, Program, append(slices.Clone(flags), "app-server", "--listen", "stdio://")...)
-	cmd.Dir = dir
-	cmd.WaitDelay = time.Second
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return s, err
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return s, err
-	}
-	var diagnostic strings.Builder
-	cmd.Stderr = &diagnostic
-	if err := cmd.Start(); err != nil {
-		return s, err
-	}
-	defer func() {
-		in.Close()
-		cancel()
-		_ = cmd.Wait()
-		if err != nil && diagnostic.Len() > 0 {
-			err = fmt.Errorf("%w (%s)", err, strings.TrimSpace(diagnostic.String()))
-		}
-	}()
-	enc, dec := json.NewEncoder(in), json.NewDecoder(out)
-	call := func(id int, method string, params any, dest any) error {
-		if err := enc.Encode(map[string]any{"method": method, "id": id, "params": params}); err != nil {
+	err = withAppServer(dir, flags, func(a *appServer) error {
+		if err := a.call("config/read", map[string]string{"cwd": dir}, &s); err != nil {
 			return err
 		}
-		for {
-			var r struct {
-				ID     int
-				Result json.RawMessage
-				Error  *struct{ Message string }
-			}
-			if err := dec.Decode(&r); err != nil {
-				return fmt.Errorf("codex %s: %w", method, err)
-			}
-			if r.ID != id {
-				continue
-			}
-			if r.Error != nil {
-				return fmt.Errorf("codex %s: %s", method, r.Error.Message)
-			}
-			if dest == nil {
-				return nil
-			}
-			return json.Unmarshal(r.Result, dest)
+		if s.Config.Features["hooks"] == false || s.Config.Features["codex_hooks"] == false {
+			return errors.New("enable features.hooks to start a Codex session")
 		}
-	}
-	if err = call(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "bot-sessions", "version": "1"}, "capabilities": map[string]bool{"experimentalApi": true}}, nil); err != nil {
-		return s, err
-	}
-	if err = enc.Encode(map[string]string{"method": "initialized"}); err != nil {
-		return s, err
-	}
-	if err = call(2, "config/read", map[string]string{"cwd": dir}, &s); err != nil {
-		return s, err
-	}
-	if s.Config.Features["hooks"] == false || s.Config.Features["codex_hooks"] == false {
-		return s, errors.New("enable features.hooks to start a Codex session")
-	}
-	var list struct {
-		Data []struct {
-			Hooks  []hook
-			Errors []json.RawMessage
+		var list struct {
+			Data []struct {
+				Hooks  []hook
+				Errors []json.RawMessage
+			}
 		}
-	}
-	if err = call(3, "hooks/list", map[string]any{"cwds": []string{dir}}, &list); err != nil {
-		return s, err
-	}
-	if len(list.Data) != 1 || len(list.Data[0].Errors) != 0 {
-		return s, errors.New("couldn't load the worktree's Codex hooks, check /hooks")
-	}
-	s.Hooks = list.Data[0].Hooks
-	return s, nil
+		if err := a.call("hooks/list", map[string]any{"cwds": []string{dir}}, &list); err != nil {
+			return err
+		}
+		if len(list.Data) != 1 || len(list.Data[0].Errors) != 0 {
+			return errors.New("couldn't load the worktree's Codex hooks, check /hooks")
+		}
+		s.Hooks = list.Data[0].Hooks
+		return nil
+	})
+	return s, err
 }
 
 func quote(s string) string {
