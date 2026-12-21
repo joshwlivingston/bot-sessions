@@ -70,6 +70,8 @@ func rulesTool(rules Rules) mcp.ToolHandler {
 // command. A reply out of order or from a prior form must never suffice.
 func approvalServer(mode, shell, self string, resolve approval.Resolver, authorize Authorize, rules Rules) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bot-sessions", Version: "1"}, nil)
+	var mu sync.Mutex
+	issued := map[string]bool{}
 	s.AddTool(&mcp.Tool{Name: "rules", InputSchema: json.RawMessage(`{"type":"object"}`)}, rulesTool(rules))
 	s.AddTool(&mcp.Tool{Name: "check", InputSchema: json.RawMessage(`{"type":"object"}`)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var c broker.Call
@@ -82,7 +84,13 @@ func approvalServer(mode, shell, self string, resolve approval.Resolver, authori
 			_, err := authorize(broker.Grant{Call: c})
 			return result(map[string]any{}), err
 		case "PermissionRequest":
-			return permissionRequest(c, mode, self, resolve), nil
+			mu.Lock()
+			defer mu.Unlock()
+			if !issued[c.Command] {
+				return result(map[string]any{}), nil
+			}
+			delete(issued, c.Command)
+			return result(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": map[string]string{"behavior": "allow"}}}), nil
 		case "PreToolUse":
 		default:
 			return nil, errors.New("unexpected approval event")
@@ -90,7 +98,11 @@ func approvalServer(mode, shell, self string, resolve approval.Resolver, authori
 		if c.ID == "" || c.Command == "" || !filepath.IsAbs(c.Cwd) {
 			return decision(false, "Codex omitted the tool call, command or directory."), nil
 		}
-		d := evaluate(c, mode, self, resolve)
+		ps := ""
+		if broker.IsPowerShell(c.Shell) {
+			ps = strings.TrimSuffix(strings.ToLower(filepath.Base(c.Shell)), ".exe")
+		}
+		d := approval.Evaluate(c.Command, ps, c.Cwd, mode, self, resolve)
 		if d.Denial != "" {
 			return decision(false, d.Denial), nil
 		}
@@ -124,40 +136,21 @@ func approvalServer(mode, shell, self string, resolve approval.Resolver, authori
 		if err != nil || ctx.Err() != nil || reply == nil || reply.Action != "accept" || len(reply.Content) != 1 || reply.Content["confirmation"] != confirmation {
 			return decision(false, "The maintainer didn't confirm this command. Request fresh approval to run it."), nil
 		}
-		return authorizeOnce(ctx, broker.Grant{Call: c, Actions: d.Actions}, authorize), nil
+		res, run := authorizeOnce(ctx, broker.Grant{Call: c, Actions: d.Actions}, authorize)
+		if run != "" {
+			// Codex can still raise its own prompt for the rewritten
+			// command. The maintainer already confirmed it in the form.
+			mu.Lock()
+			issued[run] = true
+			mu.Unlock()
+		}
+		return res, nil
 	})
 	return s
 }
 
-func evaluate(c broker.Call, mode, self string, resolve approval.Resolver) approval.Decision {
-	ps := ""
-	if broker.IsPowerShell(c.Shell) {
-		ps = strings.TrimSuffix(strings.ToLower(filepath.Base(c.Shell)), ".exe")
-	}
-	return approval.Evaluate(c.Command, ps, c.Cwd, mode, self, resolve)
-}
-
-// permissionRequest answers Codex's own approval prompt, which its sandbox
-// raises for routine commands, from the shared policy. A protected command
-// reaches the maintainer only through the PreToolUse form, so that each
-// protected command gets one prompt.
-func permissionRequest(c broker.Call, mode, self string, resolve approval.Resolver) *mcp.CallToolResult {
-	message := ""
-	if c.Command == "" || !filepath.IsAbs(c.Cwd) {
-		message = "Codex omitted the command or directory."
-	} else if d := evaluate(c, mode, self, resolve); d.Denial != "" {
-		message = d.Denial
-	} else if d.Request != "" {
-		message = "This bot-sessions command needs the maintainer's approval in the bot-sessions approval form. Run it again to request approval."
-	}
-	out := map[string]string{"behavior": "allow"}
-	if message != "" {
-		out = map[string]string{"behavior": "deny", "message": message}
-	}
-	return result(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": out}})
-}
-
-func authorizeOnce(ctx context.Context, g broker.Grant, authorize Authorize) *mcp.CallToolResult {
+// authorizeOnce also returns the run command when it allows the call.
+func authorizeOnce(ctx context.Context, g broker.Grant, authorize Authorize) (*mcp.CallToolResult, string) {
 	run, err := authorize(g)
 	if ctx.Err() != nil && run != "" {
 		g.Call.Event = "PostToolUse"
@@ -165,9 +158,9 @@ func authorizeOnce(ctx context.Context, g broker.Grant, authorize Authorize) *mc
 		run = ""
 	}
 	if err != nil || run == "" {
-		return decision(false, "The session couldn't authorize execution. Request fresh approval.")
+		return decision(false, "The session couldn't authorize execution. Request fresh approval."), ""
 	}
-	return decision(true, run)
+	return decision(true, run), run
 }
 
 // Serve runs the approval server on stdin and stdout. self is the installed

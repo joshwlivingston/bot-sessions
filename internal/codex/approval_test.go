@@ -2,16 +2,13 @@ package codex
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
-	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -22,7 +19,7 @@ func TestCancelledApproval(t *testing.T) {
 	call := broker.Call{Session: "s", Turn: "t", ID: "call", Event: "PreToolUse", Command: "bot-sessions plan 4", Cwd: t.TempDir(), Shell: "bash"}
 	g := broker.Grant{Call: call, Actions: []approval.Action{{Dir: call.Cwd, Args: []string{"plan", "4"}}}}
 	var events []string
-	result := authorizeOnce(ctx, g, func(g broker.Grant) (string, error) {
+	result, run := authorizeOnce(ctx, g, func(g broker.Grant) (string, error) {
 		events = append(events, g.Call.Event)
 		if g.Call.Event == "PreToolUse" {
 			cancel()
@@ -30,7 +27,7 @@ func TestCancelledApproval(t *testing.T) {
 		}
 		return "", nil
 	})
-	if out := result.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "deny") || strings.Contains(out, "approval run") || !slices.Equal(events, []string{"PreToolUse", "PostToolUse"}) {
+	if out := result.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "deny") || strings.Contains(out, "approval run") || run != "" || !slices.Equal(events, []string{"PreToolUse", "PostToolUse"}) {
 		t.Fatalf("late approval: %s, grants %v, want a denial that withdraws the ticket", out, events)
 	}
 }
@@ -169,13 +166,14 @@ func TestPermissionRequest(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	forms := 0
-	server := approvalServer("build", "bash", "", nil, func(g broker.Grant) (string, error) {
-		t.Errorf("unexpected grant: %+v", g)
-		return "", nil
+	server := approvalServer("build", "bash", "", nil, func(broker.Grant) (string, error) {
+		return "bot-sessions approval run ref1", nil
 	}, nil)
-	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		forms++
-		return &mcp.ElicitResult{Action: "decline"}, nil
+		_, tail, _ := strings.Cut(req.Params.Message, "Type ")
+		confirmation, _, _ := strings.Cut(tail, " to run")
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirmation": confirmation}}, nil
 	}})
 	a, b := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(t.Context(), a, nil)
@@ -188,38 +186,32 @@ func TestPermissionRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = cs.Close() }()
-	const omitted = "Codex omitted the command or directory."
-	for _, tt := range []struct{ command, cwd, behavior, message string }{
-		{"gh pr list", dir, "allow", ""},
-		{"bot-sessions approval run ref", dir, "allow", ""},
-		{"bot-sessions plan 4", dir, "deny", "This bot-sessions command needs the maintainer's approval in the bot-sessions approval form. Run it again to request approval."},
-		{"bot-sessions issue --title T --body-file b.md", dir, "deny", session.DenyIssueCreate("build")},
-		{"", dir, "deny", omitted},
-		{"gh pr list", "relative", "deny", omitted},
-	} {
-		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: "PermissionRequest", Session: "s", Turn: "t", Cwd: tt.cwd, Command: tt.command}})
+	check := func(event, command string) string {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: event, Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: command}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		text := res.Content[0].(*mcp.TextContent).Text
-		var out struct {
-			HookSpecificOutput struct {
-				HookEventName string
-				Decision      map[string]string
-			}
-		}
-		if err := json.Unmarshal([]byte(text), &out); err != nil {
-			t.Fatal(err)
-		}
-		want := map[string]string{"behavior": tt.behavior}
-		if tt.message != "" {
-			want["message"] = tt.message
-		}
-		if out.HookSpecificOutput.HookEventName != "PermissionRequest" || !maps.Equal(out.HookSpecificOutput.Decision, want) {
-			t.Errorf("%q in %q: %s", tt.command, tt.cwd, text)
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	const allow = `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`
+	for _, command := range []string{"gh pr list", "bot-sessions plan 4", "bot-sessions approval run ref1"} {
+		if got := check("PermissionRequest", command); got != "{}" {
+			t.Errorf("%q before approval: %s", command, got)
 		}
 	}
 	if forms != 0 {
-		t.Errorf("%d forms, want none", forms)
+		t.Errorf("%d forms before approval, want none", forms)
+	}
+	if got := check("PreToolUse", "bot-sessions plan 4"); !strings.Contains(got, `"command":"bot-sessions approval run ref1"`) || forms != 1 {
+		t.Fatalf("approval: %s, %d forms", got, forms)
+	}
+	for _, tt := range []struct{ command, want string }{
+		{"bot-sessions approval run ref2", "{}"},
+		{"bot-sessions approval run ref1", allow},
+		{"bot-sessions approval run ref1", "{}"},
+	} {
+		if got := check("PermissionRequest", tt.command); got != tt.want {
+			t.Errorf("%q after approval: %s, want %s", tt.command, got, tt.want)
+		}
 	}
 }
