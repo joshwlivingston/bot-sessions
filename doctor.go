@@ -322,9 +322,6 @@ func joinList(items []string, conj string) string {
 	return strings.Join(items[:len(items)-1], ", ") + " " + conj + " " + items[len(items)-1]
 }
 
-// optInCheck warns when the repository's .claude/settings.json lacks the
-// current opt-in hooks. It reports false outside a Git repository, and
-// when git is missing, because the git line already names the fix.
 // doctorAgent is the agent tool that doctor checks: the default agent, or
 // the first other agent on PATH when the default agent is missing.
 func (e *env) doctorAgent() tool {
@@ -339,6 +336,9 @@ func (e *env) doctorAgent() tool {
 	return agentTool(list[0])
 }
 
+// optInCheck warns when the repository's .claude/settings.json lacks the
+// current opt-in hooks. It reports false outside a Git repository, and
+// when git is missing, because the git line already names the fix.
 func (e *env) optInCheck() (doctorCheck, bool) {
 	const name = "opt-in"
 	if _, err := e.lookPath("git"); err != nil {
