@@ -182,6 +182,7 @@ func TestMissingHookNamesField(t *testing.T) {
 	}{
 		{"match", func(*hook) {}, ""},
 		{"matcher", func(h *hook) { h.Matcher = "startup$" }, `couldn't enable the required Codex SessionStart hook: matcher is "startup$" instead of "\\Astartup\\z"`},
+		{"key", func(h *hook) { h.Key = "other:0" }, `couldn't enable the required Codex SessionStart hook: key "other:0" lacks the source path "flags"`},
 		{"limit", func(h *hook) { h.AdditionalContextLimit = nil }, "couldn't enable the required Codex SessionStart hook: additionalContextLimit is null instead of 0"},
 		{"missing", func(h *hook) { h.EventName = "stop" }, "couldn't enable the required Codex SessionStart hook: Codex lists no SessionStart command hook from the session flags"},
 	} {

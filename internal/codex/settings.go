@@ -220,8 +220,10 @@ func (r RequiredHook) diff(h hook) string {
 		wantLimit = "0"
 	}
 	switch {
-	case h.Source != "sessionFlags" || h.SourcePath == "" || !strings.HasPrefix(h.Key, h.SourcePath+":"):
-		return fmt.Sprintf("source is %q with key %q instead of the session flags", h.Source, h.Key)
+	case h.Source != "sessionFlags":
+		return fmt.Sprintf("source is %q instead of \"sessionFlags\"", h.Source)
+	case h.SourcePath == "" || !strings.HasPrefix(h.Key, h.SourcePath+":"):
+		return fmt.Sprintf("key %q lacks the source path %q", h.Key, h.SourcePath)
 	case !strings.EqualFold(h.EventName, r.Event):
 		return fmt.Sprintf("event is %q instead of %q", h.EventName, r.Event)
 	case h.CurrentHash == "":
