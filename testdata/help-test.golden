@@ -11,7 +11,7 @@ With --watch, test fetches REF every --interval and tests its newest commit when
 With --draft, each failed commit starts one bot-sessions draft session. Its message names the commit, the test output, and the commits and merged pull requests since the last commit that passed in the same test process. Without --repo, the draft session opens in the repository in the current folder. With --repo, each draft session opens in a new clone in a temporary folder, which is removed after the last session in it ends.
 
 Usage:
-  bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft]
+  bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft [--provider NAME] [--provider-args ARGS]]
 
 Flags:
       --draft                  start a bot-sessions draft session for each failed commit

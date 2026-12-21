@@ -369,7 +369,7 @@ func TestTestProviderNeedsDraft(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	recordDrafts(e)
-	if code, _, stderr := runTestCmd(t, e, "--provider", "codex"); code != 1 || stderr != "bot-sessions test: --provider and --provider-args need --draft\n" {
+	if code, _, stderr := runTestCmd(t, e, "--provider", "codex"); code != 2 || stderr != "bot-sessions test: --provider and --provider-args need --draft\nusage: "+testSynopsis+"\n" {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
 }

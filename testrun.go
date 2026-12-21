@@ -21,7 +21,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft]"
+const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft [--provider NAME] [--provider-args ARGS]]"
 
 func newTestCmd(e *env) *cobra.Command {
 	var opts testOptions
@@ -44,6 +44,10 @@ With --draft, each failed commit starts one bot-sessions draft session. Its mess
 		Args:        cobra.NoArgs,
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
+		if !opts.draft && (e.provider != "" || e.argsSet) {
+			fmt.Fprintf(stderr, "bot-sessions test: --provider and --provider-args need --draft\nusage: %s\n", testSynopsis)
+			return 2
+		}
 		if cmd.Flags().Changed("interval") && !opts.watch {
 			fmt.Fprintf(stderr, "bot-sessions test: --interval needs --watch\nusage: %s\n", testSynopsis)
 			return 2
@@ -93,8 +97,6 @@ func (e *env) runTest(opts testOptions, stdout, stderr io.Writer) int {
 		if err := e.requireProviders(e.selectedProvider(0)); err != nil {
 			return fail(err)
 		}
-	} else if e.provider != "" || e.argsSet {
-		return fail(errors.New("--provider and --provider-args need --draft"))
 	}
 	if _, err := e.lookPath("go"); err != nil {
 		return fail(errors.New("go is not installed or not on PATH; install it from https://go.dev/dl/"))
