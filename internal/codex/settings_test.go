@@ -149,9 +149,26 @@ func TestContextLimitOnlyForEventsThatEmitContext(t *testing.T) {
 	}
 }
 
+func TestRulesHookRequiresContextLimit(t *testing.T) {
+	t.Parallel()
+	zero := 0
+	required := rulesHook("server", "101", "hash")
+	if !strings.Contains(required.Definition, `tool="rules"`) || !strings.Contains(required.Definition, `additionalContextLimit=0,onFailure="block"`) {
+		t.Errorf("definition %s", required.Definition)
+	}
+	for _, limit := range []*int{&zero, nil} {
+		h := hook{EventName: "sessionStart", Key: "flags:0", Source: "sessionFlags", SourcePath: "flags", CurrentHash: "hash", Enabled: true, TrustStatus: "trusted", HandlerType: "mcpTool", Server: "server", Tool: "rules", Matcher: startupMatcher, AdditionalContextLimit: limit}
+		read := func(string, []string) (settings, error) { return settings{Hooks: []hook{h}}, nil }
+		_, err := configure("", nil, nil, []RequiredHook{required}, read, func(settings) error { return nil })
+		if limit != nil && err != nil || limit == nil && (err == nil || !strings.Contains(err.Error(), "additionalContextLimit is null instead of 0")) {
+			t.Errorf("limit %v: %v", limit, err)
+		}
+	}
+}
+
 func TestMatchersAvoidCaret(t *testing.T) {
 	t.Parallel()
-	required := append(approvalHooks("server"), commandHook("SessionStart", startupMatcher, "load"))
+	required := append(approvalHooks("server"), rulesHook("server", "1", "hash"))
 	for _, r := range required {
 		if strings.Contains(r.Definition+r.Matcher, "^") {
 			t.Errorf("%s hook has a caret: %s %s", r.Event, r.Matcher, r.Definition)

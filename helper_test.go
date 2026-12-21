@@ -300,15 +300,11 @@ func fakeCodexConfig(args []string) {
 			matcher, _, _ := strings.Cut(rest, ",hooks=")
 			h["matcher"] = json.RawMessage(matcher)
 		}
+		h["handlerType"] = "mcpTool"
+		h["server"], h["tool"] = name, "check"
 		if event == "SessionStart" {
-			_, rest, _ := strings.Cut(definition, "command=")
-			command, _, _ := strings.Cut(rest, ",additionalContextLimit=")
-			h["handlerType"] = "command"
-			h["command"] = json.RawMessage(command)
+			h["tool"] = "rules"
 			h["additionalContextLimit"] = 0
-		} else {
-			h["handlerType"] = "mcpTool"
-			h["server"], h["tool"] = name, "check"
 		}
 		hooks = append(hooks, h)
 	}

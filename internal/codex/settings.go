@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os/exec"
 	"regexp"
@@ -244,7 +243,7 @@ func (r RequiredHook) diff(h hook) string {
 		return "enabled is false instead of true"
 	case h.Async:
 		return "async is true instead of false"
-	case r.Command != "" && limitText(h.AdditionalContextLimit) != wantLimit:
+	case (r.Command != "" || r.ContextLimit) && limitText(h.AdditionalContextLimit) != wantLimit:
 		return fmt.Sprintf("additionalContextLimit is %s instead of %s", limitText(h.AdditionalContextLimit), wantLimit)
 	}
 	return ""
@@ -358,10 +357,15 @@ func commandHook(event, matcher, command string) RequiredHook {
 	if limit {
 		extra = `,additionalContextLimit=0`
 	}
-	if event == "SessionStart" {
-		extra += `,onFailure="block"`
-	}
 	return RequiredHook{Event: event, Matcher: matcher, Command: command, ContextLimit: limit, Definition: `{type="command",command=` + quote(command) + extra + "}"}
+}
+
+// rulesHook loads the rules that slots selects through the approval
+// server's rules tool. A failure stops the session's start.
+func rulesHook(server, slots, hash string) RequiredHook {
+	input := `{cwd="${cwd}",slots=` + quote(slots) + `,hash=` + quote(hash) + "}"
+	return RequiredHook{Event: "SessionStart", Matcher: startupMatcher, Server: server, Tool: "rules", ContextLimit: true,
+		Definition: `{type="mcp_tool",server=` + quote(server) + `,tool="rules",input=` + input + `,additionalContextLimit=0,onFailure="block"}`}
 }
 
 // Settings adds the session's hooks, rules and approval server to l.Argv.
@@ -370,14 +374,14 @@ func (Codex) Settings(l agent.Launch) ([]string, error) {
 	if l.Step != nil && !l.InPlace {
 		turn = HookProgram(l.Self) + " session-hook --codex"
 	}
-	argv, err := sessionFlags(l.Worktree, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.Identify, l.ContextCommand)
+	argv, err := sessionFlags(l.Worktree, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.Identify, l.RuleSelection)
 	if err != nil {
 		return nil, fmt.Errorf("loading Codex session hooks: %w", err)
 	}
 	return argv, nil
 }
 
-func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[string]string, identify func(string) []string, contextCommand func(map[string]string) string) ([]string, error) {
+func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[string]string, identify func(string) []string, ruleSelection func(map[string]string) (string, string)) ([]string, error) {
 	flags, err := configFlags(argv[1:])
 	if err != nil {
 		return nil, err
@@ -398,8 +402,8 @@ func sessionFlags(dir, self, endpoint, turn string, argv []string, rules map[str
 		required = append(required, commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
 	}
 	if len(missing) > 0 {
-		// The npm shim passes arguments through cmd.exe, which drops ^.
-		required = append(required, commandHook("SessionStart", startupMatcher, contextCommand(missing)))
+		slots, hash := ruleSelection(missing)
+		required = append(required, rulesHook(name, slots, hash))
 	}
 	flags, err = configure(dir, flags, state, required, inspect, func(final settings) error {
 		if err := checkReviewer(final.Config.Reviewer); err != nil {
@@ -432,8 +436,4 @@ func checkReviewer(reviewer string) error {
 		return nil
 	}
 	return fmt.Errorf("approvals_reviewer is %q, and Codex sends approvals to it; set approvals_reviewer = \"user\" in config.toml, or remove the setting, and check managed settings", reviewer)
-}
-
-func WriteContext(out io.Writer, text string) error {
-	return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": text}})
 }

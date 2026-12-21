@@ -29,7 +29,7 @@ func newApprovalCmd(e *env) *cobra.Command {
 		}),
 	}
 	cmd.AddCommand(&cobra.Command{Use: "serve WRAPPER", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return codex.Helper(cmd.Context(), agentList(e.claude), args[0], e.approvalTargets)
+		return codex.Helper(cmd.Context(), agentList(e.claude), args[0], e.approvalTargets, e.ruleText)
 	}}, &cobra.Command{Use: "run REFERENCE", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		code, err := broker.Run(agentList(e.claude), args[0], e.dir)
 		if err == nil && code != 0 {
@@ -37,21 +37,25 @@ func newApprovalCmd(e *env) *cobra.Command {
 		}
 		return err
 	}})
-	cmd.AddCommand(&cobra.Command{Use: "context SLOTS HASH", Hidden: true, Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
-		rules, err := e.sessionRules(e.dir)
-		if err != nil {
-			return err
-		}
-		if len(args[0]) != len(rulesCalls()) {
-			return errors.New("invalid session rule selection")
-		}
-		text := ruleContext(rules, args[0])
-		if fmt.Sprintf("%x", sha256.Sum256([]byte(text))) != args[1] {
-			return errors.New("session rules changed during startup, restart the session")
-		}
-		return codex.WriteContext(cmd.OutOrStdout(), text)
-	}})
 	return cmd
+}
+
+// ruleText returns the rules that slots selects in dir, joined. hash is
+// the text's hash at launch, and a different hash fails the session's
+// start.
+func (e *env) ruleText(dir, slots, hash string) (string, error) {
+	rules, err := e.sessionRules(dir)
+	if err != nil {
+		return "", err
+	}
+	if len(slots) != len(rulesCalls()) {
+		return "", errors.New("invalid session rule selection")
+	}
+	text := ruleContext(rules, slots)
+	if fmt.Sprintf("%x", sha256.Sum256([]byte(text))) != hash {
+		return "", errors.New("session rules changed during startup, restart the session")
+	}
+	return text, nil
 }
 
 func ruleContext(rules map[string]string, slots string) string {
@@ -64,18 +68,19 @@ func ruleContext(rules map[string]string, slots string) string {
 	return strings.Join(parts, "\n")
 }
 
-func contextCommand(self string, rules map[string]string) string {
-	program := codex.HookProgram(self)
-	var slots strings.Builder
+// ruleSelection marks each rule call that has text in rules, and hashes
+// the selected text.
+func ruleSelection(rules map[string]string) (slots, hash string) {
+	var b strings.Builder
 	for _, call := range rulesCalls() {
 		if rules[call] != "" {
-			slots.WriteByte('1')
+			b.WriteByte('1')
 		} else {
-			slots.WriteByte('0')
+			b.WriteByte('0')
 		}
 	}
-	text := ruleContext(rules, slots.String())
-	return fmt.Sprintf("%s approval context %s %x", program, slots.String(), sha256.Sum256([]byte(text)))
+	slots = b.String()
+	return slots, fmt.Sprintf("%x", sha256.Sum256([]byte(ruleContext(rules, slots))))
 }
 
 // Approval cannot run a command's preflight or interactive picker. Parse

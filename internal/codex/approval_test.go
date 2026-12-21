@@ -32,6 +32,47 @@ func TestCancelledApproval(t *testing.T) {
 	}
 }
 
+func TestRulesTool(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	server := approvalServer("draft", "bash", nil, nil, func(cwd, slots, hash string) (string, error) {
+		if cwd != dir || slots != "101" {
+			t.Errorf("rules(%q, %q, %q)", cwd, slots, hash)
+		}
+		if hash != "launch" {
+			return "", errors.New("session rules changed during startup, restart the session")
+		}
+		return "# Shared rules", nil
+	})
+	a, b := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss.Close() }()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, nil).Connect(t.Context(), b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	for _, tt := range []struct {
+		cwd, hash, want string
+		isError         bool
+	}{
+		{dir, "launch", `{"hookSpecificOutput":{"additionalContext":"# Shared rules","hookEventName":"SessionStart"}}`, false},
+		{dir, "other", "session rules changed during startup, restart the session", true},
+		{"relative", "launch", "the rules hook lacks the session's absolute directory", true},
+	} {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "rules", Arguments: map[string]string{"cwd": tt.cwd, "slots": "101", "hash": tt.hash}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Content[0].(*mcp.TextContent).Text; got != tt.want || res.IsError != tt.isError {
+			t.Errorf("hash %q, cwd %q: %s, error %v", tt.hash, tt.cwd, got, res.IsError)
+		}
+	}
+}
+
 func TestApprovalForm(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -69,7 +110,7 @@ func TestApprovalForm(t *testing.T) {
 					t.Errorf("unexpected grant: %+v", g)
 				}
 				return "runner", nil
-			})
+			}, nil)
 			client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				forms++
 				msg := req.Params.Message
