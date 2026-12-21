@@ -78,6 +78,26 @@ func TestOneUse(t *testing.T) {
 	}
 }
 
+func TestHelperChain(t *testing.T) {
+	t.Parallel()
+	chain := func(names ...string) []runner.Process {
+		var c []runner.Process
+		for i, n := range names {
+			c = append(c, runner.Process{PID: i + 1, Name: n})
+		}
+		return c
+	}
+	shim := chain("bot-sessions.exe", "codex.exe", "node.exe", "cmd.exe", "bot-sessions.exe")
+	direct := chain("bot-sessions.exe", "codex.exe", "bot-sessions.exe")
+	shell := chain("bot-sessions.exe", "pwsh.exe", "codex.exe", "bot-sessions.exe")
+	if !helperChain(helped, shim, 3) || !helperChain(helped, direct, 1) {
+		t.Fatal("refused Codex's approval helper")
+	}
+	if helperChain(helped, shell, 2) || helperChain(stub{name: "claude"}, chain("bot-sessions.exe", "claude.exe", "bot-sessions.exe"), 1) {
+		t.Fatal("accepted a shell descendant or an agent without helper programs")
+	}
+}
+
 func TestLostWrapper(t *testing.T) {
 	t.Setenv(runner.ProviderEnv, "missing")
 	if _, _, _, err := Invoke(agents, t.TempDir(), []string{"plan", "4"}, false); err != ErrApproval {

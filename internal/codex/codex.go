@@ -129,8 +129,8 @@ func (Codex) Interruptible() bool { return false }
 // writes to Claude Code's settings.
 func (Codex) OptIn() bool { return false }
 
-// HelperPrograms names the programs that may sit between Codex CLI and the
-// approval helper.
+// HelperPrograms names the programs that may sit between the approval helper
+// and the process that the wrapper started, such as the npm shim's cmd.exe.
 func (Codex) HelperPrograms() []string { return []string{Program, "node"} }
 
 // Command builds the command that runs argv.
