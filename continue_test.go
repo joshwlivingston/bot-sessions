@@ -101,7 +101,7 @@ func formatArgvs(t *testing.T, e *env, argvs [][]string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worktrees := filepath.Join(filepath.FromSlash(root), ".claude", "worktrees") + string(filepath.Separator)
+	worktrees := filepath.Join(filepath.FromSlash(root), ".bot-sessions", "worktrees") + string(filepath.Separator)
 	var b strings.Builder
 	for i, argv := range argvs {
 		if i > 0 {
@@ -411,7 +411,7 @@ func TestContinueDraftLabel(t *testing.T) {
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{41: openIssue, 42: openIssue}, []gh.Issue{issue(41), issue(42, blockedBy(ref(41, "OPEN")))})
 	ran := recordCommands(t, e)
-	draft := session.Session{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-1")}
+	draft := session.Session{Mode: "draft", Worktree: filepath.Join(dir, ".bot-sessions", "worktrees", "draft-1")}
 	addRecord(t, e, draft)
 	code, stdout, stderr := runContinueCode(e, "draft-1")
 	if want := "draft-1's draft session is still in progress\n"; code != 0 || stdout != want || stderr != "" {
@@ -434,7 +434,7 @@ func TestContinueDraftLabel(t *testing.T) {
 	if len(*ran) != 1 {
 		t.Errorf("commands = %q, want only the first plan", *ran)
 	}
-	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-4")}, recordState{ready: true}))
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, ".bot-sessions", "worktrees", "draft-4")}, recordState{ready: true}))
 	code, stdout, stderr = runContinueCode(e, "draft-4")
 	if want := "draft-4 filed no issue\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("unfiled: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)

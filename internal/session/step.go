@@ -22,7 +22,7 @@ var HandOffCommands = []string{"build", "continue", "end", "plan", "restart", "r
 
 // WorktreesFolder holds one worktree per session, relative to the main
 // worktree.
-const WorktreesFolder = ".claude/worktrees"
+const WorktreesFolder = ".bot-sessions/worktrees"
 
 // Step is what differs from one workflow step to the next.
 type Step interface {

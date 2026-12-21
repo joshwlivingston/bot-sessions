@@ -94,7 +94,7 @@ func TestSessionsRoundTrip(t *testing.T) {
 		Mode:           "plan",
 		WrapperPID:     100,
 		AgentPID:       101,
-		Worktree:       filepath.Join("repo", ".claude", "worktrees", "issue-12"),
+		Worktree:       filepath.Join("repo", ".bot-sessions", "worktrees", "issue-12"),
 		Started:        time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		ClosingPID:     102,
 		ClosingStarted: time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC),

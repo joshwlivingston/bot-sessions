@@ -342,7 +342,7 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 	if code, _, stderr := runDraftCode(e, "x"); code != 1 || stderr != "bot-sessions draft: wt: exit status 1\n" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
-	for _, path := range []string{draftPromptFile(dir, 1), filepath.Join(dir, ".claude", "worktrees", "draft-1")} {
+	for _, path := range []string{draftPromptFile(dir, 1), filepath.Join(dir, ".bot-sessions", "worktrees", "draft-1")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("%s stays after the tab failed: %v", path, err)
 		}

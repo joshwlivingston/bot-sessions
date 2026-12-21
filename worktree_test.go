@@ -20,7 +20,7 @@ func worktreeOf(t *testing.T, e *env, issue int) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return filepath.Join(filepath.FromSlash(root), ".claude", "worktrees", "issue-"+strconv.Itoa(issue))
+	return filepath.Join(filepath.FromSlash(root), ".bot-sessions", "worktrees", "issue-"+strconv.Itoa(issue))
 }
 
 func TestPlanCreatesWorktreeOnFreshMain(t *testing.T) {

@@ -364,7 +364,7 @@ func TestCheckOutsideSession(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	repo := t.TempDir()
-	wt := filepath.Join(repo, ".claude", "worktrees", "issue-14")
+	wt := filepath.Join(repo, ".bot-sessions", "worktrees", "issue-14")
 	if err := os.MkdirAll(wt, 0o755); err != nil {
 		t.Fatal(err)
 	}
