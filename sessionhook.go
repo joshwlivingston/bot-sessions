@@ -35,9 +35,9 @@ func newSessionHookCmd(e *env) *cobra.Command {
 
 // runSessionHook marks the session in the hook's folder ready when a turn
 // ends with the step's work done, and unready when the maintainer sends a
-// message. A turn whose last message shows a hand-off command that bot-sessions
-// lacks a record of keeps going once. Any failure leaves the record as it is and exits 0, so a broken
-// hook never traps a session.
+// message. A turn whose last message shows a hand-off command that
+// bot-sessions lacks a record of keeps going once. Any failure leaves the
+// record as it is and exits 0, so a broken hook never traps a session.
 func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions session-hook: %v\n", err)
