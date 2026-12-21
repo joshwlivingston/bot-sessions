@@ -90,10 +90,11 @@ func TestHelperChain(t *testing.T) {
 	shim := chain("bot-sessions.exe", "codex.exe", "node.exe", "cmd.exe", "bot-sessions.exe")
 	direct := chain("bot-sessions.exe", "codex.exe", "bot-sessions.exe")
 	shell := chain("bot-sessions.exe", "pwsh.exe", "codex.exe", "bot-sessions.exe")
+	nested := chain("bot-sessions.exe", "codex.exe", "pwsh.exe", "codex.exe", "cmd.exe", "bot-sessions.exe")
 	if !helperChain(helped, shim, 3) || !helperChain(helped, direct, 1) {
 		t.Fatal("refused Codex's approval helper")
 	}
-	if helperChain(helped, shell, 2) || helperChain(stub{name: "claude"}, chain("bot-sessions.exe", "claude.exe", "bot-sessions.exe"), 1) {
+	if helperChain(helped, shell, 2) || helperChain(helped, nested, 4) || helperChain(stub{name: "claude"}, chain("bot-sessions.exe", "claude.exe", "bot-sessions.exe"), 1) {
 		t.Fatal("accepted a shell descendant or an agent without helper programs")
 	}
 }
