@@ -113,10 +113,12 @@ func (Codex) Args(_, prompt string, extra []string) []string {
 }
 
 // HookProgram is self, quoted for the shell that runs a Codex hook's
-// command.
+// command: PowerShell on Windows and sh -lc elsewhere. PowerShell reads a
+// quoted path as a string unless the call operator & comes first, and
+// single quotes keep it from expanding $ in the path.
 func HookProgram(self string) string {
 	if runtime.GOOS == "windows" {
-		return `"` + self + `"`
+		return "& '" + strings.ReplaceAll(self, "'", "''") + "'"
 	}
 	return "'" + strings.ReplaceAll(self, "'", `'\''`) + "'"
 }
