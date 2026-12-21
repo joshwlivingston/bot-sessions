@@ -914,12 +914,18 @@ func TestBranchBuildPrompt(t *testing.T) {
 	}
 	for _, tc := range []struct{ psExe, command string }{
 		{"", `PATH="/x:$PATH" bot-sessions draft "Add the bug label."`},
+		{"", `PATH+=:/x bot-sessions draft x`},
 		{"", `export PATH=/x:$PATH; bot-sessions draft "Add the bug label."`},
 		{"", `PATH=/x bash -c 'bot-sessions draft "Add the bug label."'`},
 		{"pwsh", `$env:Path = 'C:\x;' + $env:Path; bot-sessions draft 'Add the bug label.'`},
+		{"pwsh", `$env:Path+=';C:\x'; bot-sessions draft x`},
 		{"", `export PATH=/x:$PATH; bot-sessions plan 3`},
+		{"", `env -u PATH bot-sessions plan 3`},
 		{"", `alias bot-sessions=/x/bot-sessions; bot-sessions plan 3`},
+		{"", `unalias bot-sessions; bot-sessions plan 3`},
 		{"pwsh", `Set-Alias bot-sessions C:\x\bot-sessions.exe; bot-sessions plan 3`},
+		{"pwsh", `Remove-Item Alias:bot-sessions; bot-sessions plan 3`},
+		{"pwsh", `Set-Item Env:PATH 'C:\x'; bot-sessions draft x`},
 		{"", `bot-sessions() { ./x "$@"; }; bot-sessions plan 3`},
 		{"", `bot-sessions () { ./x "$@"; }; bot-sessions plan 3`},
 		{"", `PATH=/x:$PATH:/y/bot-sessions; bot-sessions plan 3`},
@@ -956,6 +962,24 @@ func TestBranchBuildPrompt(t *testing.T) {
 	a.Program = other
 	if Matches(a, installed, repo, a.Args, "build", nil) {
 		t.Error("accepted another program")
+	}
+}
+
+func TestPathReadsPreserveInstalledDecisions(t *testing.T) {
+	repo := branchRepo(t, "main")
+	for _, shell := range []struct{ name, read string }{
+		{"", `printf '%s\n' "$PATH"`},
+		{"", `env printf '%s\n' "$PATH"`},
+		{"pwsh", `Write-Output $env:PATH`},
+		{"pwsh", `Get-Item Env:PATH`},
+	} {
+		for _, command := range []string{"bot-sessions plan 3", "bot-sessions draft x"} {
+			want := Evaluate(command, shell.name, repo, "build", "", nil)
+			got := Evaluate(shell.read+"; "+command, shell.name, repo, "build", "", nil)
+			if got.Denial != want.Denial || got.Request != want.Request || len(got.Actions) != len(want.Actions) {
+				t.Errorf("%s; %s: decision = %+v, want %+v", shell.read, command, got, want)
+			}
+		}
 	}
 }
 

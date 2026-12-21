@@ -232,7 +232,7 @@ func (d *Decision) walkLine(command, psExe, cwd, mode, self string, resolve Reso
 			continue
 		}
 		dir := g.dir(g.scopeOf(c))
-		if changesLookup(c.words) {
+		if changesLookup(c.words, powershell) {
 			d.lookupChanged = true
 		}
 		// program is the path of the bot-sessions word before at's -C pairs.
@@ -331,40 +331,80 @@ func runsGh(words []string) bool {
 	return slices.ContainsFunc(words, func(w string) bool { return isProgram(w, "gh") })
 }
 
-// pathWord matches a word that names the PATH variable, such as PATH=x,
-// $PATH or $env:Path, and skips a file path such as docs/path.md.
-var pathWord = regexp.MustCompile(`(?i)(^|[^\w/.\\-])PATH([^\w/.\\-]|$)`)
+var bashPathAssignment = regexp.MustCompile(`^PATH\+?=`)
+var psPathAssignment = regexp.MustCompile(`(?i)^\$(?:env:path|\{env:path\})(?:\+|\?\?)?=`)
 
 // lookupCommands may make a bare name run another file: an alias, a hash
 // entry, a function, or a script that the shell sources.
-var lookupCommands = []string{"alias", "hash", "set-alias", "new-alias", "sal", "nal", "source", ".", "function"}
+var lookupCommands = []string{"alias", "unalias", "hash", "set-alias", "new-alias", "remove-alias", "sal", "nal", "source", ".", "function"}
 
 // assignment matches a NAME=value word, which a shell reads before the
 // command's name.
-var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=`)
 
 // changesLookup reports whether words may change which file a bare
-// bot-sessions runs, for this command and the line's later ones. When the
-// command's name is bot-sessions, only the assignments before it count,
-// because its own arguments change nothing. Any mention of PATH counts,
-// because a shell has many ways to set it.
-func changesLookup(words []string) bool {
+// bot-sessions runs, for this command and the line's later ones.
+func changesLookup(words []string, powershell bool) bool {
 	name := 0
 	for name < len(words) && (assignment.MatchString(words[name]) || words[name] == "&") {
 		name++
 	}
-	if name < len(words) && isProgram(words[name], "bot-sessions") {
-		// The parser reads bot-sessions() { ...; } as bot-sessions, {, and the
-		// body's words.
-		if name+1 < len(words) && words[name+1] == "{" {
-			return true
-		}
-		words = words[:name]
-	}
-	if len(words) > 0 && slices.Contains(lookupCommands, strings.ToLower(words[0])) {
+	if !powershell && slices.ContainsFunc(words[:name], bashPathAssignment.MatchString) {
 		return true
 	}
-	return slices.ContainsFunc(words, pathWord.MatchString)
+	if name == len(words) {
+		return false
+	}
+	words = words[name:]
+	if isProgram(words[0], "bot-sessions") {
+		// The parser reads bot-sessions() { ...; } as bot-sessions, {, and the
+		// body's words.
+		return len(words) > 1 && words[1] == "{"
+	}
+	if slices.Contains(lookupCommands, strings.ToLower(words[0])) {
+		return true
+	}
+	if powershell {
+		variable := strings.ToLower(words[0])
+		if psPathAssignment.MatchString(variable) || (variable == "$env:path" || variable == "${env:path}") && len(words) > 1 && slices.Contains([]string{"=", "+=", "??="}, words[1]) {
+			return true
+		}
+		switch variable {
+		case "set-item", "new-item", "clear-item", "remove-item", "rename-item", "copy-item", "move-item", "si", "ni", "cli", "ri", "rni", "cpi", "mi", "rm", "del", "erase", "rd", "rmdir", "ren", "copy", "cp", "move", "mv":
+			return slices.ContainsFunc(words[1:], func(w string) bool {
+				return strings.EqualFold(w, "Env:PATH") || strings.EqualFold(w, `Env:\PATH`) || strings.HasPrefix(strings.ToLower(w), "alias:") || strings.HasPrefix(strings.ToLower(w), "function:")
+			})
+		}
+		return false
+	}
+	switch words[0] {
+	case "declare", "typeset", "local", "readonly":
+		return slices.ContainsFunc(words[1:], bashPathAssignment.MatchString)
+	case "export":
+		return slices.ContainsFunc(words[1:], func(w string) bool {
+			return w == "PATH" || bashPathAssignment.MatchString(w)
+		})
+	case "env":
+		for i := 1; i < len(words); i++ {
+			w := words[i]
+			switch {
+			case w == "-u" || w == "--unset":
+				i++
+				if i < len(words) && words[i] == "PATH" {
+					return true
+				}
+			case w == "--unset=PATH" || bashPathAssignment.MatchString(w):
+				return true
+			case !strings.HasPrefix(w, "-") && !assignment.MatchString(w):
+				return false
+			}
+		}
+	case "unset", "read", "getopts":
+		return slices.Contains(words[1:], "PATH")
+	case "printf":
+		return len(words) > 2 && words[1] == "-v" && words[2] == "PATH"
+	}
+	return false
 }
 
 // denyChangedLookup is the denial for a bare bot-sessions that runs after
