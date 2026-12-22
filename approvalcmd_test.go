@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -530,4 +532,50 @@ func TestApprovalShowsRenderedDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertGolden(t, "approval-edited-draft", targets.Details)
+}
+
+func TestApprovalPlanDrafts(t *testing.T) {
+	t.Parallel()
+	e, wt := handOffPlan(t, false)
+	if _, err := e.updateRecord(wt, func(r *session.Session) {
+		r.TakeNext()
+		r.RecordNext([]string{"build", "14"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	drafts := func(args ...string) []chatcheck.Draft {
+		t.Helper()
+		targets, err := e.approvalTargets(e.dir, args)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return targets.Drafts
+	}
+	commands := map[string][]string{"bot-sessions build": {"build", "14"}, "bot-sessions approve": {"approve", "14"}, "bot-sessions 14": {"14"}}
+	for _, args := range commands {
+		if got := drafts(args...); len(got) != 0 {
+			t.Errorf("%v without a draft: %+v, want none", args, got)
+		}
+	}
+	root, err := e.startRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []chatcheck.Plan{{Path: filepath.Join(root, "plans", "14.draft.md"), Text: writeRendered(t, e.dir, 14, draftFile(14), "Plan")}}
+	for name, args := range commands {
+		action := name
+		if action == "bot-sessions 14" {
+			action = "bot-sessions build"
+		}
+		if got := drafts(args...); len(got) != 1 || got[0].Action != action || !reflect.DeepEqual(got[0].Plans, want) {
+			t.Errorf("%v: %+v, want %s with %+v", args, got, action, want)
+		}
+	}
+	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(14))), "build")
+	if got := drafts("build", "14"); len(got) != 0 {
+		t.Errorf("build 14 in the auto file: %+v, want none", got)
+	}
+	if got := drafts("14"); len(got) != 0 {
+		t.Errorf("14 with build in the auto file: %+v, want none", got)
+	}
 }

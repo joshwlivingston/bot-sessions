@@ -17,9 +17,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// testCommands lets status run without a prompt, and asks before plan and
-// review. The hook skips a command that it lacks.
-var testCommands = approval.Commands{"status": {NoApproval: true}, "plan": {HandOff: true}, "review": {HandOff: true}}
+// testCommands lets status run without a prompt, and asks before plan,
+// build and review. The hook skips a command that it lacks.
+var testCommands = approval.Commands{"status": {NoApproval: true}, "plan": {HandOff: true}, "build": {HandOff: true}, "review": {HandOff: true}}
 
 func TestCancelledApproval(t *testing.T) {
 	t.Parallel()
@@ -498,6 +498,18 @@ func TestApprovalChatCheck(t *testing.T) {
 		if !strings.Contains(reason, "Repository: o/s\nMissing: title; body") || strings.Contains(reason, "Repository: o/r") {
 			t.Errorf("denial = %q, want it to name only the second draft", reason)
 		}
+	})
+	t.Run("plan", func(t *testing.T) {
+		const plan = "# Plan for #14\n\nBranch: `feat/x`\n\n## 1. Change x\n"
+		resolve = func(string, []string) (approval.Targets, error) {
+			return approval.Targets{Drafts: []chatcheck.Draft{{Action: "bot-sessions build", Repo: "o/r", Plans: []chatcheck.Plan{{Path: "/repo/plans/14.draft.md", Text: plan}}}}}, nil
+		}
+		t.Cleanup(func() { resolve = nil })
+		const build = "bot-sessions build 14"
+		if reason := denied(t, rollout(item("UserMessage", "plan it"), item("AgentMessage", "Approving.")), build, chatcheck.DenyUnshownPlan); !strings.HasSuffix(reason, "\nMissing: plan in /repo/plans/14.draft.md") {
+			t.Errorf("denial = %q, want it to name the plan file", reason)
+		}
+		opens(t, rollout(item("UserMessage", "plan it"), item("AgentMessage", "Here is the plan.\n\n"+plan)), build)
 	})
 	t.Run("auto", func(t *testing.T) {
 		resolve = func(string, []string) (approval.Targets, error) { return approval.Targets{Auto: true}, nil }
