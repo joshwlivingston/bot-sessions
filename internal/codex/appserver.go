@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -66,7 +65,7 @@ func (a *appServer) call(method string, params, dest any) error {
 func withAppServer(dir string, flags []string, use func(*appServer) error) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, Program, append(slices.Clone(flags), "app-server", "--listen", "stdio://")...)
+	cmd := command(ctx, slices.Concat([]string{Program}, flags, []string{"app-server", "--listen", "stdio://"}))
 	cmd.Dir = dir
 	cmd.WaitDelay = time.Second
 	in, err := cmd.StdinPipe()

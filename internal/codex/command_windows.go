@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,13 +13,18 @@ import (
 // the command runs the shim's Node script without the shim, because cmd.exe
 // ends an argument at its first newline.
 func (Codex) Command(argv []string) *exec.Cmd {
-	cmd := exec.Command(argv[0], argv[1:]...)
+	return command(context.Background(), argv)
+}
+
+// command is Command with a context that kills the process when it ends.
+func command(ctx context.Context, argv []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	if cmd.Err != nil || !strings.EqualFold(filepath.Ext(cmd.Path), ".cmd") {
 		return cmd
 	}
 	node, script, err := npmTarget(cmd.Path)
 	if err == nil {
-		return exec.Command(node, append([]string{script}, argv[1:]...)...)
+		return exec.CommandContext(ctx, node, append([]string{script}, argv[1:]...)...)
 	}
 	for _, a := range argv[1:] {
 		if strings.ContainsAny(a, "\r\n") {

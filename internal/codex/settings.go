@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -734,8 +733,8 @@ func probe(dir string, flags, own []string, profile string, folders []string, fi
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	for _, folder := range folders {
-		args := slices.Concat([]string{"sandbox"}, flags, own, []string{"-P", profile, "-C", dir, "--include-managed-config", "--"}, probeCommand(folder, "bot-sessions-check-"+strings.ToLower(rand.Text()[:10])))
-		cmd := exec.CommandContext(ctx, Program, args...)
+		argv := slices.Concat([]string{Program, "sandbox"}, flags, own, []string{"-P", profile, "-C", dir, "--include-managed-config", "--"}, probeCommand(folder, "bot-sessions-check-"+strings.ToLower(rand.Text()[:10])))
+		cmd := command(ctx, argv)
 		cmd.Dir = dir
 		cmd.WaitDelay = time.Second
 		var out bytes.Buffer
