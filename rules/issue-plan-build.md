@@ -18,7 +18,13 @@ Each session ends with the command that opens the next step. The session shows t
     - Run the [Before presenting an issue](#checklists) checklist for each issue.
     - After the last answer, save each body in a file outside the repository. File each blocker and each parent before the issues that depend on it, with one `bot-sessions issue` per issue. Pass the numbers that earlier commands printed with `--blocked-by` and `--parent`.
     - Show each issue's draft as [Who does what](#who-does-what) describes, and run its `bot-sessions issue` without waiting for a reply.
-    - The session ends after it files the last issue in its set. For each new issue that [Choosing the next issue](#checklists) would pick, show and run the command that opens its plan session, as [Draft, plan, build, review](#draft-plan-build-review) describes. The command names the main worktree's full path, as the plan step defines it, such as `bot-sessions -C C:\projects\app plan 126`. Don't plan the issues.
+    - The session ends after it files the last issue in its set.
+        - For each new issue that [Choosing the next issue](#checklists) would pick, show and run the command that opens its plan session, as [Draft, plan, build, review](#draft-plan-build-review) describes. The command names the main worktree's full path, as the plan step defines it, such as `bot-sessions -C C:\projects\app plan 126`.
+        - For each new issue with an open blocker, follow its blockers, and their blockers, until each path reaches an open issue that [Choosing the next issue](#checklists) would pick. Show and run the plan command for each of those issues, with the main worktree's full path.
+        - Leave out each blocker that `bot-sessions status` lists as building. Its build session already runs.
+        - Then show and run one `bot-sessions -C <main worktree> queue N...` command. It names each new issue with an open blocker, and each blocked issue between it and the issues that get a plan session, such as `bot-sessions -C C:\projects\app queue 127 128`. The queue runs each issue's next step after its blockers close.
+        - A new issue without open blockers stays off the queue.
+        - Don't plan the issues.
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers, as [Outside authors](#outside-authors) describes. Read the repository's rules.
     - If `plans/N.md` already exists, compare it with #N as it is now, and revise it.
