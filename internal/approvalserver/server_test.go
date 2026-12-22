@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -131,7 +132,7 @@ func TestRunTool(t *testing.T) {
 			dir := repo(t)
 			f := newFixture(t, "build")
 			f.reply = tt.reply
-			got, failed := call(t, f.connect(t), RunTool, approval.Call{Dir: dir, Args: []string{"merge", "4"}})
+			got, failed := call(t, f.connect(t), RunTool, approval.Call{Dir: dir, Command: "bot-sessions merge 4"})
 			if !strings.HasPrefix(got, tt.want) || failed != tt.failed || len(f.ran) != tt.ran || len(f.forms) != 1 {
 				t.Fatalf("%q, failed %v, ran %v, %d forms", got, failed, f.ran, len(f.forms))
 			}
@@ -155,7 +156,7 @@ func TestRunToolDashC(t *testing.T) {
 	t.Parallel()
 	dir, other := repo(t), t.TempDir()
 	f := newFixture(t, "build")
-	call(t, f.connect(t), RunTool, approval.Call{Dir: dir, Args: []string{"-C", other, "merge", "4"}})
+	call(t, f.connect(t), RunTool, approval.Call{Dir: dir, Command: "bot-sessions -C '" + other + "' merge 4"})
 	if len(f.ran) != 1 || !slices.Equal(f.ran[0], []string{filepath.Clean(other), "merge", "4"}) {
 		t.Errorf("ran %v, want merge 4 in %s", f.ran, other)
 	}
@@ -169,11 +170,11 @@ func TestRunToolRefuses(t *testing.T) {
 		in         any
 		want       string
 	}{
-		{"unprotected", "build", approval.Call{Dir: dir, Args: []string{"status"}}, "runs without approval"},
-		{"relative folder", "build", approval.Call{Dir: "x", Args: []string{"merge", "4"}}, "the run tool needs dir"},
+		{"unprotected", "build", approval.Call{Dir: dir, Command: "bot-sessions status"}, "runs without approval"},
+		{"relative folder", "build", approval.Call{Dir: "x", Command: "bot-sessions merge 4"}, "the run tool needs dir"},
 		{"no arguments", "build", approval.Call{Dir: dir}, "the run tool needs dir"},
-		{"issue outside a draft session", "", approval.Call{Dir: dir, Args: []string{"issue", "--repo", "o/r", "-t", "T", "-F", "body.md"}}, session.DenyIssueCreate("")},
-		{"unreadable body", "draft", approval.Call{Dir: dir, Args: []string{"issue", "--repo", "o/r", "-t", "T", "-F", "missing.md"}}, chatcheck.DenyUnknown},
+		{"issue outside a draft session", "", approval.Call{Dir: dir, Command: "bot-sessions issue --repo o/r -t T -F body.md"}, session.DenyIssueCreate("")},
+		{"unreadable body", "draft", approval.Call{Dir: dir, Command: "bot-sessions issue --repo o/r -t T -F missing.md"}, chatcheck.DenyUnknown},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t, tt.mode)
@@ -186,7 +187,7 @@ func TestRunToolRefuses(t *testing.T) {
 	t.Run("without a broker", func(t *testing.T) {
 		f := newFixture(t, "build")
 		f.server.Authorize = nil
-		if got, failed := call(t, f.connect(t), RunTool, approval.Call{Dir: dir, Args: []string{"merge", "4"}}); !failed || got != NoBroker || len(f.forms) != 0 {
+		if got, failed := call(t, f.connect(t), RunTool, approval.Call{Dir: dir, Command: "bot-sessions merge 4"}); !failed || got != NoBroker || len(f.forms) != 0 {
 			t.Errorf("%q, failed %v, %d forms; want the no-broker error without a form", got, failed, len(f.forms))
 		}
 	})
@@ -199,7 +200,7 @@ func TestRunToolAuto(t *testing.T) {
 		f := newFixture(t, "build")
 		f.reply = "decline"
 		f.server.Resolve = func(string, []string) (approval.Targets, error) { return approval.Targets{Auto: auto}, nil }
-		call(t, f.connect(t), RunTool, approval.Call{Dir: dir, Args: []string{"merge", "4"}})
+		call(t, f.connect(t), RunTool, approval.Call{Dir: dir, Command: "bot-sessions merge 4"})
 		if forms, ran := len(f.forms), len(f.ran); auto && (forms != 0 || ran != 1) || !auto && (forms != 1 || ran != 0) {
 			t.Errorf("auto %v: %d forms, ran %v", auto, forms, f.ran)
 		}
@@ -222,7 +223,7 @@ func TestCheckTool(t *testing.T) {
 	}
 	shown := rollout(item("UserMessage", "file it"), item("AgentMessage", "Title: Fix it\n\n```\nBody text.\n```"))
 	unshown := rollout(item("UserMessage", "file it"), item("AgentMessage", "Filing."))
-	issue := approval.Call{Dir: dir, Args: []string{"issue", "--repo", "o/r", "--title", "Fix it", "--body-file", "body.md"}}
+	issue := approval.Call{Dir: dir, Command: "bot-sessions issue --repo o/r --title 'Fix it' --body-file body.md"}
 	check := func(t *testing.T, f *fixture, cs *mcp.ClientSession, in approval.Call, transcript string, asText bool) (decision, reason string) {
 		t.Helper()
 		var input any = in
@@ -253,7 +254,7 @@ func TestCheckTool(t *testing.T) {
 	t.Run("warning", func(t *testing.T) {
 		f := newFixture(t, "draft")
 		cs := f.connect(t)
-		in := approval.Call{Dir: dir, Args: []string{"issue", "--repo", "o/r", "-t", "T", "-F", "body.md"}}
+		in := approval.Call{Dir: dir, Command: "bot-sessions issue --repo o/r -t T -F body.md"}
 		if d, _ := check(t, f, cs, in, "", false); d != "" {
 			t.Fatalf("unreadable chat: %s, want no decision", d)
 		}
@@ -328,7 +329,7 @@ func TestApprovedHash(t *testing.T) {
 	f := newFixture(t, "build")
 	f.server.Ask = Approved
 	cs := f.connect(t)
-	in := approval.Call{Dir: dir, Args: []string{"merge", "4"}}
+	in := approval.Call{Dir: dir, Command: "bot-sessions merge 4"}
 	a, err := approval.DescribeCall(in, "build", testCommands, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -342,5 +343,32 @@ func TestApprovedHash(t *testing.T) {
 	in.Approval = approval.Hash(a)
 	if got, _ := call(t, cs, RunTool, in); len(f.ran) != 1 || len(f.forms) != 0 {
 		t.Errorf("matching approval: %q, ran %v, %d forms; want the command once without a form", got, f.ran, len(f.forms))
+	}
+}
+
+func TestRunSchema(t *testing.T) {
+	t.Parallel()
+	res, err := newFixture(t, "build").connect(t).ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(res.Tools, func(tool *mcp.Tool) bool { return tool.Name == RunTool })
+	if i < 0 {
+		t.Fatalf("tools = %v, want %s", res.Tools, RunTool)
+	}
+	data, _ := json.Marshal(res.Tools[i].InputSchema)
+	var schema struct {
+		Properties map[string]struct{ Type string }
+		Required   []string
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	types := map[string]string{}
+	for name, p := range schema.Properties {
+		types[name] = p.Type
+	}
+	if want := map[string]string{"dir": "string", "command": "string", "approval": "string"}; !maps.Equal(types, want) || !slices.Equal(schema.Required, []string{"dir", "command"}) {
+		t.Errorf("schema = %s, want properties %v and required dir and command", data, want)
 	}
 }

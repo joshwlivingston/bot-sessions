@@ -116,8 +116,8 @@ func TestSettings(t *testing.T) {
 
 func TestReadToolUse(t *testing.T) {
 	t.Parallel()
-	input := `{"hook_event_name": "PreToolUse", "tool_name": "mcp__bot-sessions__run", "tool_input": {"dir": "/r", "args": ["merge", "4"]}, "cwd": "/r", "transcript_path": "/t/s.jsonl"}`
-	want := agent.ToolUse{Event: "PreToolUse", Tool: "mcp__bot-sessions__run", Cwd: "/r", ToolInput: `{"dir": "/r", "args": ["merge", "4"]}`, TranscriptPath: "/t/s.jsonl"}
+	input := `{"hook_event_name": "PreToolUse", "tool_name": "mcp__bot-sessions__run", "tool_input": {"dir": "/r", "command": "bot-sessions merge 4"}, "cwd": "/r", "transcript_path": "/t/s.jsonl"}`
+	want := agent.ToolUse{Event: "PreToolUse", Tool: "mcp__bot-sessions__run", Cwd: "/r", ToolInput: `{"dir": "/r", "command": "bot-sessions merge 4"}`, TranscriptPath: "/t/s.jsonl"}
 	if got, err := (Claude{}).ReadToolUse(strings.NewReader(input)); err != nil || got != want {
 		t.Errorf("ReadToolUse = %+v, %v, want %+v", got, err, want)
 	}
