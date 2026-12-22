@@ -85,16 +85,15 @@ func (e *env) runsAuto(root, name string, issues []int) (bool, error) {
 	if len(issues) == 0 {
 		issues = []int{0}
 	}
+	auto := true
 	for _, n := range issues {
 		names, _, err := e.autoCommands(root, n)
 		if err != nil {
 			return false, err
 		}
-		if !slices.Contains(names, name) {
-			return false, nil
-		}
+		auto = auto && slices.Contains(names, name)
 	}
-	return true, nil
+	return auto, nil
 }
 
 // autoNames are the commands that an auto file may name: each command that

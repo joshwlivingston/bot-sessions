@@ -69,6 +69,17 @@ func TestAutoCommandsUnknownName(t *testing.T) {
 	}
 }
 
+func TestRunsAutoReadsEachIssue(t *testing.T) {
+	t.Parallel()
+	e, root := autoRepo(t, map[string]string{"issue": "review\n"})
+	bad := filepath.Join(root, filepath.FromSlash(autoFile(8)))
+	writeFile(t, bad, "plan\nnope\n")
+	ok, err := e.runsAuto(root, "plan", []int{7, 8})
+	if want := bad + " line 2: "; ok || err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("runsAuto(plan, [7 8]) = %v, %v; want false and an error that starts with %q", ok, err, want)
+	}
+}
+
 func TestRunsAuto(t *testing.T) {
 	t.Parallel()
 	e, root := autoRepo(t, map[string]string{"issue": "merge\n", "repo": "submit\n"})
