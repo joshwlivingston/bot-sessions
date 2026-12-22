@@ -31,7 +31,7 @@ func newStatusCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + statusHelp,
+		Long:        summary + "\n\n" + statusHelp + "\n\n" + autoHelp,
 		Annotations: withoutApproval(toolsAnnotation("git", "gh")),
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {

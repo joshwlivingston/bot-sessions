@@ -13,6 +13,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// autoHelp describes auto mode in the help of each command with --auto, and
+// of status.
+const autoHelp = `Auto mode: an auto file lists the bot-sessions commands that run without the approval prompt, one command name per line, such as merge. A file at one of three levels sets them. The first level that holds a file wins whole, and the levels never merge:
+
+  issue  plans/N.auto in the main worktree, which --auto writes for issue N
+  repo   .bot-sessions/auto in the repository
+  user   bot-sessions/auto in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
+
+An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed, and bot-sessions status N shows the error. A command line with --auto always asks. bot-sessions status shows each issue's auto commands and their level.`
+
 // autoLevel is one place that an auto file can be: issue, repo or user.
 type autoLevel struct {
 	name string

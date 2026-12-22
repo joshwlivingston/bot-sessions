@@ -2,6 +2,14 @@ open a review session that checks each issue's branch against the issue
 
 Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. An issue number names the issue and its open pull request, when it has one. A pull request number names the pull request and each issue in this repository that it closes. Each review checks the branch against each issue that its pull request closes and the named issue, and checks the pull request's title and body. The branch needs an open pull request, which bot-sessions submit N opens. A pull request number opens one review session, for an issue that it closes and that N also names, or else for the first issue that it closes. --all names each issue whose recorded build session is ready. An error with one issue leaves the other issues' reviews to open. Run inside a build session that it replaces, review opens the other issues' reviews first. It then waits for the session's turn to end, ends the session, and reviews the session's issue in its tab.
 
+Auto mode: an auto file lists the bot-sessions commands that run without the approval prompt, one command name per line, such as merge. A file at one of three levels sets them. The first level that holds a file wins whole, and the levels never merge:
+
+  issue  plans/N.auto in the main worktree, which --auto writes for issue N
+  repo   .bot-sessions/auto in the repository
+  user   bot-sessions/auto in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
+
+An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed, and bot-sessions status shows the error. A command line with --auto always asks. bot-sessions status shows each issue's auto commands and their level.
+
 Usage:
   bot-sessions review (--all | N...)
 
