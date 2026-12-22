@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -207,14 +208,26 @@ func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve
 // Direct serves Codex in a session that bot-sessions didn't open, without
 // a wrapper. It runs the session's broker itself, for the Codex process that
 // started it, until Codex exits. The session lacks a mode, so it can't file
-// an issue. self is the installed bot-sessions.
+// an issue. Without its broker, the server still serves the rules and the
+// hooks, and refuses every approval. self is the installed bot-sessions.
 func Direct(ctx context.Context, self string, resolve approval.Resolver, rules Rules) error {
-	b, err := broker.NewDirect(Codex{}, self)
-	if err != nil {
-		return err
+	authorize := Authorize(unbrokered)
+	if b, err := broker.NewDirect(Codex{}, self); err != nil {
+		fmt.Fprintf(os.Stderr, "bot-sessions approval serve: %v. Protected bot-sessions commands can't run in this session.\n", err)
+	} else {
+		defer func() { _ = b.Close() }()
+		authorize = b.Authorize
 	}
-	defer func() { _ = b.Close() }()
-	return Serve(ctx, "", broker.Shell(), self, resolve, b.Authorize, rules)
+	return Serve(ctx, "", broker.Shell(), self, resolve, authorize, rules)
+}
+
+// unbrokered refuses each grant with actions, and accepts each grant that
+// ends a call.
+func unbrokered(g broker.Grant) (string, error) {
+	if len(g.Actions) == 0 {
+		return "", nil
+	}
+	return "", broker.ErrApproval
 }
 
 // field is one key of a hook handler, in the order that Codex's docs list

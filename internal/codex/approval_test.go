@@ -244,24 +244,27 @@ func TestDirectApproval(t *testing.T) {
 		confirmation, _, _ := strings.Cut(tail, " to run")
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirmation": confirmation}}, nil
 	}})
-	a, b := mcp.NewInMemoryTransports()
-	ss, err := server.Connect(t.Context(), a, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ss.Close() }()
-	cs, err := client.Connect(t.Context(), b, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = cs.Close() }()
-	check := func(event, command string) string {
-		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: event, Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: command}})
+	connect := func(server *mcp.Server) func(event, command string) string {
+		a, b := mcp.NewInMemoryTransports()
+		ss, err := server.Connect(t.Context(), a, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return res.Content[0].(*mcp.TextContent).Text
+		t.Cleanup(func() { _ = ss.Close() })
+		cs, err := client.Connect(t.Context(), b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+		return func(event, command string) string {
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: event, Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: command}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res.Content[0].(*mcp.TextContent).Text
+		}
 	}
+	check := connect(server)
 	if got := check("PreToolUse", "gh pr list"); got != "{}" || forms != 0 {
 		t.Errorf("unprotected command: %s, %d forms, want {} and none", got, forms)
 	}
@@ -288,5 +291,17 @@ func TestDirectApproval(t *testing.T) {
 	}
 	if o := out.HookSpecificOutput; o.PermissionDecision != "deny" || o.PermissionDecisionReason != session.DenyIssueCreate("") || forms != 1 {
 		t.Errorf("issue: %s, %d forms, want the denial for a session without a mode and no form", got, forms)
+	}
+	// Without its broker, the server refuses each confirmed command.
+	check = connect(approvalServer("", "bash", "", nil, unbrokered, nil))
+	if got := check("Stop", ""); got != "{}" {
+		t.Errorf("Stop without a broker: %s, want {}", got)
+	}
+	got = check("PreToolUse", plan)
+	if err := json.Unmarshal([]byte(got), &out); err != nil {
+		t.Fatalf("plan without a broker: %s: %v", got, err)
+	}
+	if o := out.HookSpecificOutput; o.PermissionDecision != "deny" || o.PermissionDecisionReason != "The session couldn't authorize execution. Request fresh approval." || forms != 2 {
+		t.Errorf("plan without a broker: %s, %d forms, want a denial after the second form", got, forms)
 	}
 }
