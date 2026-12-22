@@ -207,6 +207,17 @@ func TestChangedApprovalEffects(t *testing.T) {
 		if entries, err := e.git.PrunableWorktrees(dir); err != nil || len(entries) != 1 || !e.samePath(filepath.FromSlash(entries[0]), gone) {
 			t.Fatalf("git's entries = %q, %v, want %s kept", entries, err, gone)
 		}
+		d = approval.Evaluate("bot-sessions prune", "", e.dir, "build", "", e.approvalTargets)
+		if len(d.Actions) != 1 {
+			t.Fatal(d)
+		}
+		e.approved = &d.Actions[0]
+		if err := e.prune(io.Discard); err != nil {
+			t.Fatalf("prune after a fresh approval: %v", err)
+		}
+		if entries, err := e.git.PrunableWorktrees(dir); err != nil || entries != nil {
+			t.Fatalf("git's entries after prune = %q, %v, want none", entries, err)
+		}
 	})
 	t.Run("merge", func(t *testing.T) {
 		targets := map[int]gh.MergeTarget{3: {OpenPRs: []int{5}}}
