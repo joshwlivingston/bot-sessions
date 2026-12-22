@@ -277,6 +277,11 @@ func (e *env) restoreWorktree(root string, issue, pr int, head gh.Head, dir stri
 	if pr == 0 {
 		return fmt.Errorf("#%d has no branch: %s is missing, and no open pull request closes the issue", issue, dir)
 	}
+	// A deleted worktree that git still lists keeps its branch checked out,
+	// and git worktree add refuses that branch.
+	if err := e.git.PruneWorktrees(root); err != nil {
+		return fmt.Errorf("git worktree prune: %w", err)
+	}
 	push, pushRepo, err := e.pushRepository(e, root)
 	if err != nil {
 		return err
