@@ -469,7 +469,21 @@ func (Codex) Settings(l agent.Launch) ([]string, error) {
 	if l.Step != nil && !l.InPlace {
 		turn = HookProgram(l.Self) + " session-hook --codex"
 	}
-	argv, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, l.DraftFolders)
+	// The wrapper process runs one session, and the probe and Codex inherit
+	// its environment, so both see the changed TEMP and TMP. The user and
+	// machine variables stay as they are.
+	folders := slices.Clone(l.DraftFolders)
+	for name, folder := range sessionTemp(os.Getenv, CanGrant, userTemp) {
+		for i, f := range folders {
+			if samePath(f, os.Getenv(name), runtime.GOOS) {
+				folders[i] = folder
+			}
+		}
+		if err := os.Setenv(name, folder); err != nil {
+			return nil, err
+		}
+	}
+	argv, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, folders)
 	if errors.Is(err, agent.ErrAccess) {
 		return nil, err
 	}

@@ -138,8 +138,9 @@ func TestMain(m *testing.M) {
 		}
 		// The arguments go to the file that BOT_SESSIONS_ARGS names, and
 		// the session's mode variable to that name plus .mode, its
-		// worktree variable to that name plus .worktree, and its gh tokens
-		// to that name plus .tokens.
+		// worktree variable to that name plus .worktree, its gh tokens
+		// to that name plus .tokens, and its TEMP and TMP to that name
+		// plus .temp.
 		data, _ := json.Marshal(os.Args[1:])
 		file := os.Getenv("BOT_SESSIONS_ARGS")
 		if err := os.WriteFile(file, data, 0o644); err != nil {
@@ -155,6 +156,10 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		if err := os.WriteFile(file+".worktree", []byte(os.Getenv(worktreeEnv)), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := os.WriteFile(file+".temp", []byte(tempVars()), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -282,10 +287,16 @@ func (s sleeper) running() bool {
 	return runner.Alive(s.pid, s.started)
 }
 
-// fakeCodexSandbox runs the command after -- when the permissions profile
-// that -P names makes a folder in the command writable, and refuses it
-// otherwise, as Codex's sandbox does. :danger-full-access runs every
-// command.
+// tempVars is the process's TEMP and TMP, as one line.
+func tempVars() string {
+	return "TEMP=" + os.Getenv("TEMP") + " TMP=" + os.Getenv("TMP")
+}
+
+// fakeCodexSandbox writes its TEMP and TMP to the file that
+// BOT_SESSIONS_ARGS names plus .probe-temp. It runs the command after --
+// when the permissions profile that -P names makes a folder in the command
+// writable, and refuses it otherwise, as Codex's sandbox does.
+// :danger-full-access runs every command.
 func fakeCodexSandbox(args []string) int {
 	i := slices.Index(args, "--")
 	p := slices.Index(args, "-P")
@@ -294,6 +305,12 @@ func fakeCodexSandbox(args []string) int {
 		return 2
 	}
 	profile, command := args[p+1], args[i+1:]
+	if file := os.Getenv("BOT_SESSIONS_ARGS"); file != "" {
+		if err := os.WriteFile(file+".probe-temp", []byte(tempVars()), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
 	allowed := profile == ":danger-full-access" && os.Getenv("BOT_SESSIONS_HOOK_FAILURE") != "denied"
 	for _, arg := range args[:i] {
 		table, ok := strings.CutPrefix(arg, "permissions."+profile+".filesystem=")
