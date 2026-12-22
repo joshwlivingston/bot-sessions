@@ -25,7 +25,7 @@ func addNextFlags(root *cobra.Command, e *env) {
 	var opts nextOptions
 	root.Use = nextSynopsis
 	root.Long = root.Short + "\n\n" + nextHelp
-	root.Annotations = toolsAnnotation("git", "gh", "roborev", "wt", "tmux")
+	root.Annotations = withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux"))
 	root.Args = func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 || issuerange.IsArg(args[0]) {
 			return nil

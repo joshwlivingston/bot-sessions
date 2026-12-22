@@ -28,7 +28,7 @@ func newDraftCmd(e *env) *cobra.Command {
 		Use:         `draft ("MESSAGE" | --file PATH)`,
 		Short:       "open a session that drafts an issue, or a set of linked issues, from a message and files them",
 		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions plan does. bot-sessions approval lets only a session that bot-sessions draft opened file an issue.",
-		Annotations: toolsAnnotation("git", "wt", "tmux"),
+		Annotations: withoutApproval(toolsAnnotation("git", "wt", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runDraft(file, args, stdout, stderr)
 		}),
@@ -126,8 +126,7 @@ func (e *env) draft(message string, stdout io.Writer) error {
 // reserveDraft writes prompt to the lowest free draft-n's prompt file in
 // the prompts folder, and returns n. A number is free when its worktree
 // folder and prompt file are missing and it lacks a record. The file is
-// created only when missing, so two drafts at once get different numbers,
-// and a prompt kept from a failed start stays as it is.
+// created only when missing, so two drafts at once get different numbers.
 func (e *env) reserveDraft(root, prompts string, records []session.Session, prompt string) (int, error) {
 	for n := 1; ; n++ {
 		name := "draft-" + strconv.Itoa(n)

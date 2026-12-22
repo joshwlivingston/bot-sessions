@@ -836,6 +836,10 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 	}
 	fmt.Fprintf(stdout, "took %s off the queue\n", refs(ready))
 	run := *e
+	// The approval prompt for queue --refresh can't list the steps, because
+	// they depend on the issues' state when the check runs. The queue holds
+	// only issues that an approved queue command added.
+	run.approved = nil
 	run.dequeuedAgents = agents
 	steps, ok := run.issueSteps(ready, nil, "", stderr)
 	if !ok {

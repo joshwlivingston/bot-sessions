@@ -32,7 +32,7 @@ func newStatusCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\n" + statusHelp,
-		Annotations: toolsAnnotation("git", "gh"),
+		Annotations: withoutApproval(toolsAnnotation("git", "gh")),
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
 		opts.intervalSet = cmd.Flags().Changed("interval")

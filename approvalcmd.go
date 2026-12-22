@@ -13,7 +13,6 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
-	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -24,17 +23,18 @@ func newApprovalCmd(e *env) *cobra.Command {
 		Long:   "show a bot-sessions command in the permission prompt\n\nClaude Code runs this command as a PreToolUse hook. It reads the hook's JSON from standard input.",
 		Hidden: true,
 		RunE: runE(func(_ []string, stdout, stderr io.Writer) int {
-			return approval.Run(e.hookAgent(false), e.stdin, stdout, stderr, e.approvalTargets)
+			return approval.Run(e.hookAgent(false), approvalCommands(), e.stdin, stdout, stderr, e.approvalTargets)
 		}),
+		Annotations: withoutApproval(nil),
 	}
 	// Without WRAPPER, the server serves a Codex session that bot-sessions
 	// didn't open, from the repository's opt-in settings.
 	cmd.AddCommand(&cobra.Command{Use: "serve [WRAPPER]", Hidden: true, Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		self, _ := e.selfPath()
 		if len(args) == 0 {
-			return codex.Direct(cmd.Context(), self, e.approvalTargets, e.ruleText)
+			return codex.Direct(cmd.Context(), self, approvalCommands(), e.approvalTargets, e.ruleText)
 		}
-		return codex.Helper(cmd.Context(), agentList(e.claude), args[0], self, e.approvalTargets, e.ruleText)
+		return codex.Helper(cmd.Context(), agentList(e.claude), args[0], self, approvalCommands(), e.approvalTargets, e.ruleText)
 	}}, &cobra.Command{Use: "run REFERENCE", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		code, err := broker.Run(agentList(e.claude), args[0], e.dir)
 		if err == nil && code != 0 {
@@ -107,7 +107,11 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 	var kinds kindFlags
 	kinds.issuesOnly, _ = flags.GetBool("issues-only")
 	kinds.prsOnly, _ = flags.GetBool("prs-only")
-	s := actionSelector(name, kinds)
+	s, ok := selectorFor(name, kinds)
+	if !ok {
+		// The command selects no issues, so the prompt shows its arguments only.
+		return t, nil
+	}
 	var sel selection
 	var details strings.Builder
 	if all && next {
@@ -183,7 +187,7 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 				// takeStoppedNext clears this record before the nested command runs.
 				e.resolvedHandOffs = append(e.resolvedHandOffs, step.handOff)
 			}
-			if len(words) == 0 || words[0] != "merge" && !slices.Contains(session.HandOffCommands, words[0]) {
+			if len(words) == 0 || words[0] != "merge" && !approvalCommands()[words[0]].HandOff {
 				return t, errors.New("unrecognized next step")
 			}
 			targets, err := e.approvalTargets(root, words)
@@ -247,16 +251,28 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 }
 
 func (e *env) checkApproval(cmd *cobra.Command) error {
-	name := cmd.Name()
-	if !cmd.HasParent() {
-		// bot-sessions without arguments prints the help and acts on nothing.
-		name = ""
-		if len(e.runArgs) > 0 {
-			name = e.runArgs[0]
-		}
+	// A subcommand follows its top-level command's declaration.
+	name := ""
+	for c := cmd; c.HasParent(); c = c.Parent() {
+		name = c.Name()
+	}
+	// bot-sessions without arguments prints the help and acts on nothing.
+	if !cmd.HasParent() && len(e.runArgs) == 0 {
+		return nil
+	}
+	// Cobra adds the completion request commands as it runs, so they lack a
+	// declaration. They only print completions.
+	if name == cobra.ShellCompRequestCmd || name == cobra.ShellCompNoDescRequestCmd {
+		return nil
+	}
+	// The poller outlives the session that queued its issues, and keeps the
+	// session's environment, so it can't reach the session's broker. It
+	// continues only the issues that an approved queue command queued.
+	if poll, _ := cmd.Flags().GetBool("poll"); cmd.Name() == "queue" && poll {
+		return nil
 	}
 	skip := cmd.Flags().Changed("skip")
-	if name != "session" && !approval.Protected(name, e.runArgs, "setup", skip) {
+	if name != "session" && !approvalCommands()[name].Protected(name, e.runArgs, "setup", skip) {
 		return nil
 	}
 	// A stopped session's hand-off re-enters Cobra in the same process.
@@ -276,7 +292,7 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		return nil
 	}
 	// r.Self is the installed bot-sessions, which a branch build is not.
-	if !approval.Matches(*a, r.Self, e.dir, e.runArgs, mode, e.approvalTargets) {
+	if !approval.Matches(*a, r.Self, approvalCommands(), e.dir, e.runArgs, mode, e.approvalTargets) {
 		return broker.ErrApproval
 	}
 	return nil

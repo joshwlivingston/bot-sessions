@@ -134,33 +134,46 @@ type selection struct {
 // The approval prompt and the command must agree on which records and
 // pull requests count, particularly for --all.
 func actionSelector(name string, kinds kindFlags) selector {
+	s, ok := selectorFor(name, kinds)
+	if !ok {
+		panic("unknown selection for " + name)
+	}
+	return s
+}
+
+// selectorFor returns the selector of the command name, and false for a
+// command that selects no issues.
+func selectorFor(name string, kinds kindFlags) (selector, bool) {
+	var s selector
 	switch name {
 	case "approve":
-		return planSelector(name, approveUsage, kinds)
+		s = planSelector(name, approveUsage, kinds)
 	case "build":
-		return planSelector(name, buildUsage, kinds)
+		s = planSelector(name, buildUsage, kinds)
 	case "merge":
-		return selector{name: "merge", usage: mergeUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
+		s = selector{name: "merge", usage: mergeUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
 			return e.stepCandidates(func(s step) bool { return s.args[0] == "merge" })
 		}}
 	case "plan":
-		return selector{name: "plan", usage: planUsage, kinds: kinds, candidates: (*env).planCandidates}
+		s = selector{name: "plan", usage: planUsage, kinds: kinds, candidates: (*env).planCandidates}
 	case "review":
-		return selector{name: "review", usage: reviewUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
+		s = selector{name: "review", usage: reviewUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
 			return recordCandidates(e, func(r session.Session) bool { return r.Mode == "build" && r.Ready() })
 		}}
 	case "restart":
-		return selector{name: "restart", usage: restartUsage, kinds: kinds, recorded: true, candidates: func(e *env) ([]candidate, error) {
+		s = selector{name: "restart", usage: restartUsage, kinds: kinds, recorded: true, candidates: func(e *env) ([]candidate, error) {
 			return recordCandidates(e, session.Session.HasIssue)
 		}}
 	case "":
-		return selector{name: "", usage: nextUsage, labels: true, ownAll: true, candidates: (*env).nextCandidates, kinds: kinds, askLater: true}
+		s = selector{name: "", usage: nextUsage, labels: true, ownAll: true, candidates: (*env).nextCandidates, kinds: kinds, askLater: true}
 	case "end":
-		return selector{name: "end", usage: endUsage, labels: true, kinds: kinds, recorded: true, candidates: (*env).endCandidates}
+		s = selector{name: "end", usage: endUsage, labels: true, kinds: kinds, recorded: true, candidates: (*env).endCandidates}
 	case "submit":
-		return selector{name: "submit", usage: submitUsage, kinds: kinds, candidates: submitCandidates}
+		s = selector{name: "submit", usage: submitUsage, kinds: kinds, candidates: submitCandidates}
+	default:
+		return selector{}, false
 	}
-	panic("unknown selection for " + name)
+	return s, true
 }
 
 // selectIssues reads a command's --all and arguments, and checks the

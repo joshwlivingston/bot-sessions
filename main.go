@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
@@ -712,4 +713,69 @@ func allCommands(root *cobra.Command) []*cobra.Command {
 // toolsAnnotation lists the programs that a command runs.
 func toolsAnnotation(names ...string) map[string]string {
 	return map[string]string{"tools": strings.Join(names, " ")}
+}
+
+// approvalAnnotation is the annotation that declares when the approval hook
+// asks before a top-level command runs. A command without it asks.
+const approvalAnnotation = "approval"
+
+// withoutApproval declares, in annotations, that the command runs without a
+// prompt.
+func withoutApproval(annotations map[string]string) map[string]string {
+	return withAnnotation(annotations, approvalAnnotation, "none")
+}
+
+// withHandOff declares, in annotations, that the hook asks before the
+// command, and that a ready session hands its tab to the command.
+func withHandOff(annotations map[string]string) map[string]string {
+	return withAnnotation(annotations, approvalAnnotation, "handoff")
+}
+
+func withAnnotation(annotations map[string]string, key, value string) map[string]string {
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	annotations[key] = value
+	return annotations
+}
+
+// approvalCommands returns each top-level command's approval declaration,
+// with the root command under "".
+func approvalCommands() approval.Commands {
+	approvalOnce.Do(func() { approvalOnce.commands = declaredCommands(newRootCmd(&env{}, io.Discard, io.Discard)) })
+	return approvalOnce.commands
+}
+
+// approvalOnce keeps one copy of the declarations per process. A variable
+// that sync.OnceValue initializes would form an initialization cycle through
+// newRootCmd.
+var approvalOnce struct {
+	sync.Once
+	commands approval.Commands
+}
+
+// declaredCommands returns the approval declarations of root and each of
+// its top-level commands.
+func declaredCommands(root *cobra.Command) approval.Commands {
+	// Cobra adds help and completion only when it runs a command.
+	root.InitDefaultHelpCmd()
+	root.InitDefaultCompletionCmd()
+	commands := approval.Commands{"": approvalDeclaration(root)}
+	for _, c := range root.Commands() {
+		if c.Name() == "help" || c.Name() == "completion" {
+			c.Annotations = withoutApproval(c.Annotations)
+		}
+		commands[c.Name()] = approvalDeclaration(c)
+	}
+	return commands
+}
+
+func approvalDeclaration(c *cobra.Command) approval.Command {
+	switch c.Annotations[approvalAnnotation] {
+	case "none":
+		return approval.Command{NoApproval: true}
+	case "handoff":
+		return approval.Command{HandOff: true}
+	}
+	return approval.Command{}
 }
