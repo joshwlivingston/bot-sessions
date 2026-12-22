@@ -81,6 +81,9 @@ type selector struct {
 	// filterRanges is whether the command filters its own list by each
 	// range, without a lookup, unless --prs-only limits N to pull requests.
 	filterRanges bool
+	// rangeNote is the sentence that follows the count for a large range.
+	// Without it, the line names the count of numbers.
+	rangeNote string
 }
 
 // candidate is one issue or draft session that --all and the picker cover.
@@ -139,7 +142,8 @@ func actionSelector(name string, kinds kindFlags) selector {
 			return recordCandidates(e, session.Session.HasIssue)
 		}}
 	case "continue":
-		return selector{name: "continue", usage: continueUsage, labels: true, ownAll: true, candidates: (*env).continueCandidates, kinds: kinds}
+		return selector{name: "continue", usage: continueUsage, labels: true, ownAll: true, candidates: (*env).continueCandidates, kinds: kinds,
+			rangeNote: "continue acts only on each issue with a next step."}
 	case "end":
 		return selector{name: "end", usage: endUsage, labels: true, kinds: kinds, recorded: true, candidates: (*env).endCandidates}
 	case "submit":
@@ -467,6 +471,13 @@ func (e *env) expandRanges(s selector, items issuerange.Selection, stdout, stder
 		kinds = append(kinds, "pull request")
 	}
 	what := strings.Join(kinds, " or ")
+	plural := "issues and pull requests"
+	switch {
+	case s.kinds.issuesOnly:
+		plural = "issues"
+	case s.kinds.prsOnly:
+		plural = "pull requests"
+	}
 	add := func(n int) {
 		if !slices.Contains(sel.issues, n) {
 			sel.issues = append(sel.issues, n)
@@ -493,7 +504,11 @@ func (e *env) expandRanges(s selector, items issuerange.Selection, stdout, stder
 			return selection{}, 1, false
 		}
 		if len(inside) > largeRange {
-			fmt.Fprintf(stderr, "bot-sessions %s: %s names %d numbers, #%d to #%d\n", s.name, arg, len(inside), inside[0], inside[len(inside)-1])
+			if s.rangeNote == "" {
+				fmt.Fprintf(stderr, "bot-sessions %s: %s names %d numbers, #%d to #%d\n", s.name, arg, len(inside), inside[0], inside[len(inside)-1])
+			} else {
+				fmt.Fprintf(stderr, "bot-sessions %s: %s covers %d %s in every state, from #%d to #%d. %s\n", s.name, arg, len(inside), plural, inside[0], inside[len(inside)-1], s.rangeNote)
+			}
 			if e.stdinIsTerminal() && !newConfirm(e.stdin, stdout)("Continue?") {
 				fmt.Fprintln(stdout, "ran no command")
 				return selection{}, 0, false
