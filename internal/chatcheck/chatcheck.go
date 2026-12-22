@@ -22,12 +22,12 @@ const UnshownWarning = "Warning: the chat in this turn lacks this write's exact 
 // DenyUnshown starts the hook's denial on every run while the turn's chat
 // lacks a command's title or body. The agent never sees a warning in the
 // permission prompt, but it sees a denial.
-const DenyUnshown = "bot-sessions approval blocked this write, because the chat in this turn lacks its exact title or body. Show the draft in chat, with the body in a fenced code block, then run the same command again."
+const DenyUnshown = "bot-sessions approval blocked this write, because the chat in this turn lacks its exact title or body. Show the draft in chat, with the body in a fenced code block, then call the run tool again with the same arguments."
 
 // DenyUnshownPlan starts the hook's denial on every run while the turn's chat
 // lacks a plan that a command approves. A tool result stays hidden from the
 // maintainer, who reads the plan only in chat.
-const DenyUnshownPlan = "bot-sessions approval blocked this command, because the chat in this turn lacks the plan that the Missing line names. Show the plan in chat as bot-sessions render-plan printed it, then run the same command again."
+const DenyUnshownPlan = "bot-sessions approval blocked this command, because the chat in this turn lacks the plan that the Missing line names. Show the plan in chat as bot-sessions render-plan printed it, then call the run tool again with the same arguments."
 
 // DenyUnknown is the hook's message when a write's title or body is one that
 // the hook can't read, so neither the chat nor the prompt can show it.

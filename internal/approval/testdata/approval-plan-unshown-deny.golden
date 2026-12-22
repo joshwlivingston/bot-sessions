@@ -1,4 +1,4 @@
-bot-sessions approval blocked this command, because the chat in this turn lacks the plan that the Missing line names. Show the plan in chat as bot-sessions render-plan printed it, then run the same command again.
+bot-sessions approval blocked this command, because the chat in this turn lacks the plan that the Missing line names. Show the plan in chat as bot-sessions render-plan printed it, then call the run tool again with the same arguments.
 
 Action: bot-sessions build
 Repository: o/r
