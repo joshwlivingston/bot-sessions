@@ -213,10 +213,10 @@ func TestRulesHooks(t *testing.T) {
 		t.Errorf("rule at the limit: %d hooks, %v", len(hooks), err)
 	}
 	half := (4*mcpContextLimit - len(rulesSeparator)) / 2
-	for extra, want := range []int{1, 2} {
-		pair := map[string]string{"rules tests": strings.Repeat("x", half), "rules comments": strings.Repeat("x", half+extra)}
-		if hooks, err := rulesHooks("server", calls, pair); err != nil || len(hooks) != want {
-			t.Errorf("two rules joined to %d bytes: %d hooks, %v, want %d", 2*half+len(rulesSeparator)+extra, len(hooks), err, want)
+	for _, c := range []struct{ extra, hooks int }{{0, 1}, {1, 2}} {
+		pair := map[string]string{"rules tests": strings.Repeat("x", half), "rules comments": strings.Repeat("x", half+c.extra)}
+		if hooks, err := rulesHooks("server", calls, pair); err != nil || len(hooks) != c.hooks {
+			t.Errorf("two rules joined to %d bytes: %d hooks, %v, want %d", 2*half+len(rulesSeparator)+c.extra, len(hooks), err, c.hooks)
 		}
 	}
 	if _, err := rulesHooks("server", calls, map[string]string{"rules tests": "text", "rules comments": strings.Repeat("x", 4*mcpContextLimit+1)}); err == nil || err.Error() != "bot-sessions rules comments prints 40001 bytes, and a Codex hook loads at most 40000 bytes whole; shorten the rule" {
