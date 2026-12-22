@@ -828,6 +828,9 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 	}
 	switch {
 	case readOnly:
+		if o.sandbox == "danger-full-access" && o.sandboxArgs == nil {
+			return nil, errors.New("a setup session runs read-only; remove --yolo and --dangerously-bypass-approvals-and-sandbox from the Codex arguments")
+		}
 		// The session runs gh and bot-sessions doctor, which reach GitHub.
 		permissions, profile = permissionFlags(name, base{parent: ":read-only", network: true}, nil)
 		flags = append(flags, permissions...)

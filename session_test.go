@@ -228,6 +228,10 @@ func TestCodexSetupReadOnly(t *testing.T) {
 	if slices.Contains(argv, "-s") || slices.Contains(argv, "workspace-write") {
 		t.Errorf("args %q, want the sandbox option removed", argv)
 	}
+	stderr.Reset()
+	if code := e.run([]string{"setup", "--agent", "codex", "--agent-args", "--yolo"}, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "a setup session runs read-only; remove --yolo") {
+		t.Errorf("--yolo: exit %d, stderr %q, want 1 and the read-only error", code, stderr.String())
+	}
 }
 
 func TestCodexSessionWithoutDraftAccess(t *testing.T) {
