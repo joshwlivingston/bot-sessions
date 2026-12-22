@@ -323,7 +323,16 @@ func (d *Decision) walkLine(command, psExe, cwd, mode, self string, commands Com
 				// botSessionsNextArgs describes bot-sessions N, and
 				// bot-sessions without arguments prints the help.
 				continue
-			case !known || declared.NoApproval || sub == "issue":
+			case !known:
+				// The installed bot-sessions rejects a word that it lacks
+				// before anything runs, and another file, such as a branch
+				// build, may have the command.
+				p := program(call.botSessionsDir)
+				if commandWord.MatchString(sub) && (isOther(p, self) || p == "" && d.lookupChanged) {
+					add(call.botSessionsDir, call.first, sessionCommandPrompt(c, call, sub, mode, commands), Targets{})
+				}
+				continue
+			case declared.NoApproval || sub == "issue":
 				continue
 			}
 			var targets Targets
@@ -1382,6 +1391,9 @@ type botSessionsCall struct {
 	// first is the first argument's index.
 	first int
 }
+
+// commandWord matches a word that may name a command.
+var commandWord = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // botSessionsCalls finds each bot-sessions program word in c, run from dir.
 // Each call's first is the index after the command word, the first word

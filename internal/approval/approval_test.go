@@ -1037,6 +1037,14 @@ func TestBranchBuildPrompt(t *testing.T) {
 	if got := Evaluate(quoted(installed)+" plan 3", "", repo, "build", installed, testCommands, nil).Request; got == "" || strings.Contains(got, "Program:") {
 		t.Errorf("installed plan: request = %q, want one without the program", got)
 	}
+	if d := Evaluate(quoted(branch)+" newcmd 5", "", repo, "build", installed, testCommands, nil); d.Denial != "" || len(d.Actions) != 1 || !strings.Contains(d.Request, "Action: bot-sessions newcmd\nProgram: "+branch+"\n") {
+		t.Errorf("branch build's new command: denial = %q, request = %q, want a prompt that names the program", d.Denial, d.Request)
+	}
+	for _, command := range []string{"go build -o bot-sessions.exe .", "bot-sessions newcmd 5"} {
+		if got := Evaluate(command, "", repo, "build", installed, testCommands, nil).Request; got != "" {
+			t.Errorf("%s: request = %q, want none", command, got)
+		}
+	}
 	d := Evaluate(draft, "", repo, "build", installed, testCommands, nil)
 	if len(d.Actions) != 1 || d.Actions[0].Program != branch {
 		t.Fatalf("actions = %+v, want one draft from %s", d.Actions, branch)
