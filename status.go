@@ -1237,18 +1237,24 @@ func cell(lines []string, i int) string {
 // wrapTitle splits title into lines of at most width runes, breaking at
 // spaces. A word longer than width is cut at width.
 func wrapTitle(title string, width int) []string {
-	var lines []string
-	line := ""
+	var words []string
 	for _, word := range strings.Fields(title) {
 		for utf8.RuneCountInString(word) > width {
-			if line != "" {
-				lines = append(lines, line)
-				line = ""
-			}
 			r := []rune(word)
-			lines = append(lines, string(r[:width]))
+			words = append(words, string(r[:width]))
 			word = string(r[width:])
 		}
+		words = append(words, word)
+	}
+	return packWords(words, width)
+}
+
+// packWords joins words with spaces into lines at most width runes wide. A
+// word wider than width gets a line of its own.
+func packWords(words []string, width int) []string {
+	var lines []string
+	line := ""
+	for _, word := range words {
 		switch {
 		case line == "":
 			line = word

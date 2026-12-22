@@ -14,7 +14,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
@@ -462,20 +461,7 @@ func wrapColumn(text string, col, width int) string {
 	}
 	// A word wider than the column, such as a URL, stays whole on its own
 	// line, so that a terminal can still open it.
-	var lines []string
-	line := ""
-	for _, word := range strings.Fields(text) {
-		switch {
-		case line == "":
-			line = word
-		case utf8.RuneCountInString(line)+1+utf8.RuneCountInString(word) <= room:
-			line += " " + word
-		default:
-			lines = append(lines, line)
-			line = word
-		}
-	}
-	return strings.Join(append(lines, line), "\n"+strings.Repeat(" ", col))
+	return strings.Join(packWords(strings.Fields(text), room), "\n"+strings.Repeat(" ", col))
 }
 
 // selfCommand returns the bot-sessions command line that runs args with the
