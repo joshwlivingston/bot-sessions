@@ -883,23 +883,31 @@ func TestProtected(t *testing.T) {
 func TestHandOffPrompt(t *testing.T) {
 	repo := branchRepo(t, "main")
 	const line = "Session: when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once"
+	const endLine = "Session: when the command names this session, its step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once"
 	for _, tc := range []struct {
-		name, mode, command string
-		want                bool
+		name, mode, command, want string
 	}{
-		{"plan in a session", "draft", "bot-sessions plan 50", true},
-		{"next step in a session", "plan", "bot-sessions 50", true},
-		{"next step outside a session", "", "bot-sessions 50", false},
-		{"restart in a session", "build", "bot-sessions restart --mode review 14", true},
-		{"restart that doesn't parse", "build", "bot-sessions restart 14 --mode", false},
-		{"approve in a session", "draft", "bot-sessions approve 50", false},
-		{"plan outside a session", "", "bot-sessions plan 50", false},
+		{"plan in a session", "draft", "bot-sessions plan 50", line},
+		{"next step in a session", "plan", "bot-sessions 50", line},
+		{"next step outside a session", "", "bot-sessions 50", ""},
+		{"restart in a session", "build", "bot-sessions restart --mode review 14", line},
+		{"restart that doesn't parse", "build", "bot-sessions restart 14 --mode", ""},
+		{"approve in a session", "draft", "bot-sessions approve 50", ""},
+		{"plan outside a session", "", "bot-sessions plan 50", ""},
+		{"end in a session", "build", "bot-sessions end draft-22", endLine},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(session.ModeEnv, tc.mode)
 			_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", tc.command, repo))
-			if got := strings.Contains(askReason(t, stdout), line); got != tc.want {
-				t.Errorf("reason = %q, want the session line %v", askReason(t, stdout), tc.want)
+			reason := askReason(t, stdout)
+			var got string
+			for l := range strings.SplitSeq(reason, "\n") {
+				if strings.HasPrefix(l, "Session: ") {
+					got = l
+				}
+			}
+			if got != tc.want {
+				t.Errorf("reason = %q, want the session line %q", reason, tc.want)
 			}
 		})
 	}

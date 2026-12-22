@@ -1518,7 +1518,14 @@ func previewsNext(args []string) bool {
 // to the command. sub is "" for bot-sessions N, which always hands off.
 // Outside a session, the command runs at once.
 func addHandOff(p *promptLines, sub, mode string) {
-	if mode != "" && (sub == "" || slices.Contains(session.HandOffCommands, sub)) {
+	if mode == "" {
+		return
+	}
+	if sub == "end" {
+		p.add("Session", "when the command names this session, its step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
+		return
+	}
+	if sub == "" || slices.Contains(session.HandOffCommands, sub) {
 		p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
 	}
 }
