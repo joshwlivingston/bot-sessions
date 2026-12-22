@@ -783,3 +783,67 @@ func TestSessionTokenSource(t *testing.T) {
 		t.Errorf("sessionTokenSource(ghe.example.com) = %q, want GH_ENTERPRISE_TOKEN", got)
 	}
 }
+
+func TestDoctorAutoFiles(t *testing.T) {
+	t.Parallel()
+	doctor := func(t *testing.T, files map[string]string) (int, string, string, string) {
+		t.Helper()
+		dir := newRepo(t)
+		e := testEnv(t, dir)
+		if _, err := writeOptIn(dir, claude.Claude{}); err != nil {
+			t.Fatal(err)
+		}
+		user := filepath.Join(t.TempDir(), "auto")
+		e.userAutoFile = func() (string, error) { return user, nil }
+		root, err := e.startRoot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo := filepath.Join(root, ".bot-sessions", "auto")
+		issue := filepath.Join(root, "plans", "7.auto")
+		for path, text := range map[string]string{user: files["user"], repo: files["repo"], issue: files["issue"]} {
+			if text == "" {
+				continue
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, path, text)
+		}
+		fakeStart(t, e, "linux")
+		e.toolVersion = fakeVersions
+		code, stdout, stderr := runDoctorCode(t, e)
+		if stderr != "" {
+			t.Fatalf("stderr = %q, want empty", stderr)
+		}
+		return code, stdout, repo, user
+	}
+	t.Run("errors", func(t *testing.T) {
+		code, stdout, repo, user := doctor(t, map[string]string{"repo": "merge\nmerg\n", "issue": "plan\n", "user": "nope\n"})
+		for _, want := range []string{
+			"\nfail auto: " + repo + ` line 2: "merg" isn't a command that approval asks about`,
+			"\nfail auto: " + user + ` line 1: "nope" isn't a command that approval asks about`,
+		} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+			}
+		}
+		if code != 1 || strings.Count(stdout, "fail auto:") != 2 || strings.Contains(stdout, "ok   auto:") {
+			t.Errorf("exit code = %d, stdout = %q, want 1 and two failed auto checks", code, stdout)
+		}
+	})
+	t.Run("valid", func(t *testing.T) {
+		code, stdout, repo, _ := doctor(t, map[string]string{"repo": "merge\n", "issue": "plan\n"})
+		issue := filepath.Join(filepath.Dir(filepath.Dir(repo)), "plans", "7.auto")
+		want := "\nok   auto: " + repo + " and " + issue + " list only commands that approval asks about\n"
+		if code != 0 || !strings.Contains(stdout, want) || strings.Count(stdout, "auto:") != 1 {
+			t.Errorf("exit code = %d, stdout = %q, want 0 and %q", code, stdout, want)
+		}
+	})
+	t.Run("missing", func(t *testing.T) {
+		code, stdout, _, _ := doctor(t, nil)
+		if want := "\nok   auto: no auto file exists\n"; code != 0 || !strings.Contains(stdout, want) {
+			t.Errorf("exit code = %d, stdout = %q, want 0 and %q", code, stdout, want)
+		}
+	})
+}

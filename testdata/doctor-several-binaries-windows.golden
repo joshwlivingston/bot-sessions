@@ -6,5 +6,6 @@ ok   wt: installed
 ok   token: BOT_SESSIONS_GH_TOKEN is unset, and bot-sessions uses the session's credentials
 warn opt-in: bot-sessions hooks not found in .claude/settings.json in <repo>
      -> bot-sessions opt-in
+ok   auto: no auto file exists
 warn bot-sessions: 2 binaries on PATH, and C:\Users\Jo Smith\go\bin\bot-sessions.exe runs
      -> Remove-Item 'C:\Users\Jo Smith\.local\bin\bot-sessions.exe'

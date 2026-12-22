@@ -98,6 +98,9 @@ func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) in
 	if c, ok := e.optInCheck(a); ok {
 		report(c)
 	}
+	for _, c := range e.autoChecks() {
+		report(c)
+	}
 	if c, ok := e.binariesCheck(); ok {
 		report(c)
 	}
@@ -561,6 +564,55 @@ func (e *env) optInCheck(a agent.Agent) (doctorCheck, bool) {
 		return warn(joinList(changed, "and") + " in " + root + " are out of date")
 	}
 	return doctorCheck{mark: markOK, name: name, text: where + " is current"}, true
+}
+
+// autoChecks fails once for each auto file with an error, and passes once
+// when every auto file parses or none exists. A file with an error makes
+// every command ask without saying why. It checks the user level, and inside
+// a Git repository the repo level and each issue level in the main worktree.
+func (e *env) autoChecks() []doctorCheck {
+	const name = "auto"
+	var paths []string
+	if path, err := e.userAutoFile(); err == nil {
+		paths = append(paths, path)
+	}
+	if _, err := e.lookPath("git"); err == nil {
+		if root, err := e.startRoot(); err == nil {
+			paths = append(paths, filepath.Join(root, ".bot-sessions", "auto"))
+			plans := filepath.Join(root, filepath.FromSlash(planDir))
+			entries, _ := os.ReadDir(plans)
+			for _, entry := range entries {
+				if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".auto") {
+					paths = append(paths, filepath.Join(plans, entry.Name()))
+				}
+			}
+		}
+	}
+	var failures []doctorCheck
+	var found []string
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			_, err = parseAuto(path, data)
+		}
+		if err != nil {
+			failures = append(failures, doctorCheck{mark: markFail, name: name, text: err.Error()})
+			continue
+		}
+		found = append(found, path)
+	}
+	switch {
+	case len(failures) > 0:
+		return failures
+	case len(found) == 0:
+		return []doctorCheck{{mark: markOK, name: name, text: "no auto file exists"}}
+	case len(found) == 1:
+		return []doctorCheck{{mark: markOK, name: name, text: found[0] + " lists only commands that approval asks about"}}
+	}
+	return []doctorCheck{{mark: markOK, name: name, text: joinList(found, "and") + " list only commands that approval asks about"}}
 }
 
 // binariesCheck warns when PATH holds several bot-sessions binaries. A

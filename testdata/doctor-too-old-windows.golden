@@ -10,3 +10,4 @@ ok   wt: installed
 ok   token: BOT_SESSIONS_GH_TOKEN is unset, and bot-sessions uses the session's credentials
 warn opt-in: bot-sessions hooks not found in .claude/settings.json in <repo>
      -> bot-sessions opt-in
+ok   auto: no auto file exists
