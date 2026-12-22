@@ -1,0 +1,30 @@
+open a review session that checks each issue's branch against the issue
+
+Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. An issue number names the issue and its open pull request, when it has one. A pull request number names the pull request and each issue in this repository that it closes. Each review checks the branch against each issue that its pull request closes and the named issue, and checks the pull request's title and body. The branch needs an open pull request, which bot-sessions submit N opens. A pull request number opens one review session, for an issue that it closes and that N also names, or else for the first issue that it closes. --all names each issue whose recorded build session is ready. An error with one issue leaves the other issues' reviews to open. Run inside a build session that it replaces, review opens the other issues' reviews first. It then waits for the session's turn to end, ends the session, and reviews the session's issue in its tab.
+
+Usage:
+  bot-sessions review (--all | N...)
+
+Flags:
+      --agent string        choose claude or codex (default
+                            claude for new workflows).
+                            Codex CLI 0.176.0 or later
+                            requires trusted session hooks
+                            and human approval. The MCP
+                            helper ships with bot-sessions.
+                            Install Codex at
+                            https://developers.openai.com/codex/cli/
+      --agent-args string   pass flags to each session this
+                            command opens as one quoted
+                            argument, such as "--model
+                            opus"
+  -a, --all                 review every issue whose
+                            recorded build session is ready
+  -h, --help                help for review
+      --issues-only         leave pull requests out of the
+                            numbers and ranges
+      --prs-only            leave issues out of the numbers
+                            and ranges
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

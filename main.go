@@ -369,7 +369,17 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		return e.checkApproval(cmd)
 	}
 	// pflag lacks flags with only a short name, and -C lacks a long form.
-	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(), "FlagUsages |", "FlagUsages | shortOnlyC |"))
+	// Cobra's template functions are global, so the width goes into the
+	// template itself.
+	// A tree built only to look up a command has an env without a terminal.
+	width := "0"
+	if e.termWidth != nil {
+		width = fmt.Sprint(e.termWidth(stdout))
+	}
+	root.SetUsageTemplate(strings.NewReplacer(
+		"FlagUsages |", "FlagUsages | shortOnlyC | wrapFlags "+width+" |",
+		"{{rpad .Name .NamePadding }} {{.Short}}", "{{rpad .Name .NamePadding }} {{wrapCommand .Short .NamePadding "+width+"}}",
+	).Replace(root.UsageTemplate()))
 	// Cobra adds the help flag only to the command it runs, and the usage
 	// for an unknown command would leave it out.
 	root.InitDefaultHelpFlag()
@@ -413,6 +423,45 @@ func init() {
 	cobra.AddTemplateFunc("shortOnlyC", func(usages string) string {
 		return strings.Replace(usages, "-C, --C DIR", "-C DIR     ", 1)
 	})
+	cobra.AddTemplateFunc("wrapCommand", wrapCommand)
+	cobra.AddTemplateFunc("wrapFlags", wrapFlags)
+}
+
+// wrapCommand wraps a command's description for a terminal width columns
+// wide, after the two-space indent and the name padded to padding columns.
+func wrapCommand(short string, padding, width int) string {
+	return wrapColumn(short, 2+padding+1, width)
+}
+
+// wrapFlags wraps each flag's description in pflag's usages for a terminal
+// width columns wide. A description starts after the first run of two or
+// more spaces that follows the flag's name.
+func wrapFlags(width int, usages string) string {
+	lines := strings.Split(usages, "\n")
+	for i, line := range lines {
+		name := len(line) - len(strings.TrimLeft(line, " "))
+		gap := strings.Index(line[name:], "  ")
+		if gap < 0 {
+			continue
+		}
+		col := name + gap + len(line[name+gap:]) - len(strings.TrimLeft(line[name+gap:], " "))
+		lines[i] = line[:col] + wrapColumn(line[col:], col, width)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// wrapColumn wraps text at spaces into the column that starts at col, and
+// indents each later line to col. A width of 0, from output that isn't a
+// terminal, or a column narrower than minTitleWidth leaves text on one line.
+func wrapColumn(text string, col, width int) string {
+	// Some consoles add a blank line after a row that fills the last column.
+	room := width - 1 - col
+	if width == 0 || room < minTitleWidth {
+		return text
+	}
+	// A word wider than the column, such as a URL, stays whole on its own
+	// line, so that a terminal can still open it.
+	return strings.Join(packWords(strings.Fields(text), room), "\n"+strings.Repeat(" ", col))
 }
 
 // selfCommand returns the bot-sessions command line that runs args with the
