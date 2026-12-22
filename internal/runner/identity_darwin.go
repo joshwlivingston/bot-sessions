@@ -11,12 +11,30 @@ func identify(pid int) (Process, error) {
 	if err != nil {
 		return Process{}, err
 	}
+	return describe(p), nil
+}
+
+// Processes lists every process on the machine.
+func Processes() ([]Process, error) {
+	all, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	if err != nil {
+		return nil, err
+	}
+	procs := make([]Process, 0, len(all))
+	for i := range all {
+		procs = append(procs, describe(&all[i]))
+	}
+	return procs, nil
+}
+
+func describe(p *unix.KinfoProc) Process {
+	pid := int(p.Proc.P_pid)
 	name, err := executablePath(pid)
 	if err != nil {
 		// P_comm is truncated to 16 bytes, but still names the program.
 		name = unix.ByteSliceToString(p.Proc.P_comm[:])
 	}
-	return Process{pid, int(p.Eproc.Ppid), p.Proc.P_starttime.Nano(), name}, nil
+	return Process{pid, int(p.Eproc.Ppid), p.Proc.P_starttime.Nano(), name}
 }
 
 // executablePath does what libproc's proc_pidpath does, without cgo.

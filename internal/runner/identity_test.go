@@ -76,3 +76,33 @@ func TestIdentifyPath(t *testing.T) {
 		t.Errorf("SameProgram = true for %q and %q", procs[0].Name, procs[2].Name)
 	}
 }
+
+func TestProcesses(t *testing.T) {
+	t.Parallel()
+	pid, _ := startHelper(t, "sleep")
+	procs, err := Processes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Stat(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]int{pid: os.Getpid(), os.Getpid(): os.Getppid()}
+	for _, p := range procs {
+		parent, ok := want[p.PID]
+		if !ok {
+			continue
+		}
+		delete(want, p.PID)
+		if p.Parent != parent {
+			t.Errorf("process %d: Parent = %d, want %d", p.PID, p.Parent, parent)
+		}
+		if got, err := os.Stat(p.Name); err != nil || !os.SameFile(got, self) {
+			t.Errorf("process %d: Name = %q, want the file at %q", p.PID, p.Name, os.Args[0])
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("Processes lacks %v", want)
+	}
+}

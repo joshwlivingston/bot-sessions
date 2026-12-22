@@ -14,6 +14,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	// main.go's version variable holds the build's own version.
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -206,6 +207,75 @@ func TestDoctorCodexHooks(t *testing.T) {
 				t.Errorf("exit code = %d, stdout = %q, want %d and %q", code, out, tt.code, want)
 			}
 		})
+	}
+}
+
+func TestDoctorCodexDaemon(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		check doctorCheck
+		ok    bool
+		want  string
+	}{
+		{"stale", doctorCheck{mark: markWarn, name: "codex daemon", text: "Codex's background server runs /old/bot-sessions, and PATH has /new/bot-sessions", fixes: []string{codex.RestartDaemon}}, true, "ok   codex sandbox: sessions can save their drafts in temp\nwarn codex daemon: Codex's background server runs /old/bot-sessions, and PATH has /new/bot-sessions\n     -> codex app-server daemon restart\n"},
+		{"current", doctorCheck{}, false, "ok   codex sandbox: sessions can save their drafts in temp\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			e := testEnv(t, dir)
+			fakeStart(t, e, "linux")
+			if _, err := writeOptIn(dir, codex.Codex{}); err != nil {
+				t.Fatal(err)
+			}
+			e.codexSandbox = func(*env, string) ([]string, error) { return []string{"temp"}, nil }
+			e.codexDaemon = func(*env) (doctorCheck, bool) { return tt.check, tt.ok }
+			var stdout, stderr bytes.Buffer
+			code := e.run([]string{"doctor", "--agent", "codex"}, &stdout, &stderr)
+			out := stdout.String()
+			if code != 0 || !strings.Contains(out, tt.want) {
+				t.Errorf("exit code = %d, stdout = %q, want 0 and %q", code, out, tt.want)
+			}
+			if !tt.ok && strings.Contains(out, "codex daemon") {
+				t.Errorf("stdout = %q, want no codex daemon line", out)
+			}
+		})
+	}
+}
+
+func TestStaleDaemonPrograms(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := func(name string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	daemon, old, current := file("codex"), file("bot-sessions"), filepath.Join(t.TempDir(), "bot-sessions")
+	if err := os.WriteFile(current, []byte("new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(dir, "gone", "bot-sessions")
+	server := runner.Process{PID: 10, Parent: 1, Start: 100, Name: daemon}
+	node := runner.Process{PID: 11, Parent: 10, Start: 110, Name: file("node")}
+	for _, tt := range []struct {
+		name  string
+		procs []runner.Process
+		want  []string
+	}{
+		{"old program under the server", []runner.Process{server, node, {PID: 12, Parent: 11, Start: 120, Name: old}, {PID: 13, Parent: 10, Start: 130, Name: old}}, []string{old}},
+		{"deleted program under the server", []runner.Process{server, {PID: 12, Parent: 10, Start: 120, Name: gone}}, []string{gone}},
+		{"replaced program on Linux", []runner.Process{server, {PID: 12, Parent: 10, Start: 120, Name: current + " (deleted)"}}, []string{current + " (deleted)"}},
+		{"program on PATH under the server", []runner.Process{server, {PID: 12, Parent: 10, Start: 120, Name: current}}, nil},
+		{"old program outside the server", []runner.Process{server, {PID: 12, Parent: 1, Start: 120, Name: old}}, nil},
+		{"parent started after its child", []runner.Process{server, {PID: 12, Parent: 10, Start: 90, Name: old}}, nil},
+		{"no processes", nil, nil},
+	} {
+		if got := staleDaemonPrograms(tt.procs, daemon, current); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: staleDaemonPrograms = %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }
 
