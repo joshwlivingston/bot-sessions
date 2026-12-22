@@ -163,29 +163,48 @@ func TestQueueWritesNothingWithoutIssues(t *testing.T) {
 func TestQueueList(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
-	notRunning := "the poller is not running; it checks GitHub every 5m0s when it runs; its log is " + logPath(t, e) + "\n"
-	code, stdout, stderr := runQueueCode(e)
-	if want := "the queue is empty\n" + notRunning; code != 0 || stdout != want || stderr != "" {
-		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	list := func(golden string) {
+		t.Helper()
+		code, stdout, stderr := runQueueCode(e)
+		if code != 0 || stderr != "" {
+			t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
+		}
+		assertGolden(t, golden, stdout)
 	}
-	setQueue(t, e, 61, 40, 52, 60)
-	code, stdout, stderr = runQueueCode(e)
-	want := "#40 is blocked by #38\n#52 is blocked by #40 and has open sub-issues: #53\n#60 is closed\n#61 has no open blockers or sub-issues\n" + notRunning
-	if code != 0 || stdout != want || stderr != "" {
-		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
-	}
+	list("queue-list-empty")
+	setQueue(t, e, 61, 40, 52, 60, 99)
+	list("queue-list-stopped")
 	pid, _ := startHelper(t, "sleep")
 	setPoller(t, e, &pollerState{PID: pid, Started: time.Now(), Checked: time.Now()})
-	_, stdout, _ = runQueueCode(e)
-	if want := fmt.Sprintf("the poller runs as process %d and checks GitHub every 5m0s; its log is %s\n", pid, logPath(t, e)); !strings.HasSuffix(stdout, want) {
-		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
-	}
 	if code := e.saveInterval(2*time.Minute, io.Discard, io.Discard); code != 0 {
 		t.Fatalf("saveInterval: exit code = %d", code)
 	}
-	_, stdout, _ = runQueueCode(e)
-	if want := fmt.Sprintf("the poller runs as process %d and checks GitHub every 2m0s; its log is %s\n", pid, logPath(t, e)); !strings.HasSuffix(stdout, want) {
-		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
+	list("queue-list-running")
+}
+
+func TestQueueHeaderCountsOneIssue(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	if got, want := e.queueHeader(queueState{Issues: []int{40}}), "Queue · 1 issue · poller stopped"; got != want {
+		t.Errorf("queueHeader = %q, want %q", got, want)
+	}
+}
+
+func TestShortDuration(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{5 * time.Minute, "5m"},
+		{90 * time.Minute, "1h30m"},
+		{2 * time.Hour, "2h"},
+		{30 * time.Second, "30s"},
+		{90 * time.Second, "1m30s"},
+	} {
+		if got := shortDuration(tt.d); got != tt.want {
+			t.Errorf("shortDuration(%v) = %q, want %q", tt.d, got, tt.want)
+		}
 	}
 }
 
@@ -363,7 +382,7 @@ func TestQueueRejectsArguments(t *testing.T) {
 	if code, stdout, stderr := runQueueCode(e, "--interval", "x"); code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
 		t.Errorf("--interval x: exit code = %d, stdout = %q, stderr = %q, want 2, none and %q", code, stdout, stderr, want)
 	}
-	if code, stdout, stderr := runQueueCode(e); code != 0 || !strings.HasPrefix(stdout, "the queue is empty\n") || stderr != "" {
+	if code, stdout, stderr := runQueueCode(e); code != 0 || !strings.HasPrefix(stdout, "Queue · 0 issues · poller stopped\n") || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and an empty queue", code, stdout, stderr)
 	}
 }
