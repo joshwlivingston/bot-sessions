@@ -135,6 +135,11 @@ func TestProtected(t *testing.T) {
 			t.Errorf("Protected(%q) = %v, want %v", tc.args, got, tc.want)
 		}
 	}
+	for args, want := range map[string]bool{"show -h": false, "show --help": false, "show submit 3": true, "show submit -h": true} {
+		if got := (Command{}).Protected(ShowCommand, strings.Fields(args), "build", false); got != want {
+			t.Errorf("Protected(%q) = %v, want %v", args, got, want)
+		}
+	}
 }
 
 // writeJSONL writes messages as a transcript and returns its path.

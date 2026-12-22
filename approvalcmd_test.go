@@ -146,6 +146,7 @@ func TestApprovalDeclarations(t *testing.T) {
 		"merge":         {},
 		"prune":         {},
 		"queue":         {},
+		"show":          {},
 		"submit":        {},
 	}
 	got := approvalCommands()

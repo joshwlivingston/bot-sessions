@@ -48,7 +48,7 @@ func Run(a agent.Agent, commands Commands, stdin io.Reader, stdout, _ io.Writer,
 	if err != nil {
 		return decide(agent.Decision{Kind: agent.Deny, Text: err.Error()})
 	}
-	text, denied := chatcheck.Check(in.TranscriptPath, act.Drafts, DeniesUnshown(act), nil, a.ReadTurn)
+	text, denied := chatcheck.Check(in.TranscriptPath, act.Drafts, DeniesUnshown(act), ShownDraft(act.Dir), a.ReadTurn)
 	if denied {
 		return decide(agent.Decision{Kind: agent.Deny, Text: text})
 	}

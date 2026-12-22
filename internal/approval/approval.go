@@ -65,5 +65,9 @@ func (c Command) Protected(name string, args []string, mode string, skip bool) b
 	if name == "" && previewsNext(args) {
 		return false
 	}
+	// show parses its own arguments, so Cobra's help runs after approval.
+	if name == ShowCommand && len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+		return false
+	}
 	return !c.NoApproval || name == "review-gate" && skip || name == "draft" && mode == session.SetupMode
 }
