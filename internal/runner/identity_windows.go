@@ -53,7 +53,10 @@ func eachProcess(visit func(pid, parent int) bool) error {
 			return nil
 		}
 	}
-	return nil
+	if errors.Is(err, syscall.ERROR_NO_MORE_FILES) {
+		return nil
+	}
+	return err
 }
 
 func describe(pid, parent int) (Process, error) {
