@@ -312,8 +312,8 @@ func TestDoctorCodexSandboxTemp(t *testing.T) {
 			t.Setenv("BOT_SESSIONS_ARGS", file)
 			var stdout, stderr bytes.Buffer
 			e.run([]string{"doctor", "--agent", "codex"}, &stdout, &stderr)
-			if !strings.Contains(stdout.String(), "ok   codex sandbox: ") {
-				t.Fatalf("stdout = %q, want an ok codex sandbox line", stdout.String())
+			if line := "ok   codex sandbox: sessions can save their drafts in " + want + "\n"; !strings.Contains(stdout.String(), line) {
+				t.Fatalf("stdout = %q, want %q", stdout.String(), line)
 			}
 			if got, vars := readFile(t, file+".probe-temp"), "TEMP="+want+" TMP="+want; got != vars {
 				t.Errorf("test file's command got %q, want %q", got, vars)

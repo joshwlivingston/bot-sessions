@@ -512,10 +512,12 @@ func tempFolders(folders []string) ([]string, map[string]string) {
 // a Codex command line, such as -s and -p. It reads Codex's settings through
 // the app server and writes no config file. The test file's command gets the
 // TEMP and TMP that a session runs with. An error that keeps the session from
-// saving its drafts is an *agent.AccessError.
-func CheckSandbox(dir, root string, folders []string) error {
-	mapped, changed := tempFolders(folders)
-	return checkSandbox(dir, root, mapped, runtime.GOOS, inspect, func(dir string, flags, own []string, profile string, folders []string, file string) error {
+// saving its drafts is an *agent.AccessError. checked lists the folders that
+// the check tested: folders, with a folder that TEMP or TMP names replaced by
+// the folder that a session writes to instead.
+func CheckSandbox(dir, root string, folders []string) (checked []string, err error) {
+	checked, changed := tempFolders(folders)
+	return checked, checkSandbox(dir, root, checked, runtime.GOOS, inspect, func(dir string, flags, own []string, profile string, folders []string, file string) error {
 		return probe(dir, flags, own, profile, folders, file, changed)
 	})
 }

@@ -75,7 +75,9 @@ func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) in
 				if c, ok := e.codexHooksCheck(); ok {
 					report(c)
 					if c.mark != markFail {
-						report(e.codexSandboxCheck())
+						if c, ok := e.codexSandboxCheck(); ok {
+							report(c)
+						}
 					}
 				}
 			}
@@ -404,28 +406,29 @@ func defaultCodexHooks(e *env, root string) (problems, untrusted []string, err e
 
 // codexSandboxCheck fails when Codex's settings keep a session in the
 // repository from saving its drafts, with the cause and fix that the
-// session's error shows. doctor runs it after codexHooksCheck, which
-// reports false outside a Git repository.
-func (e *env) codexSandboxCheck() doctorCheck {
+// session's error shows. It reports false outside a Git repository, as
+// codexHooksCheck does.
+func (e *env) codexSandboxCheck() (doctorCheck, bool) {
 	const name = "codex sandbox"
 	root, err := e.git.Root(e.dir)
 	if err != nil {
-		return doctorCheck{mark: markFail, name: name, text: "can't check the sandbox: " + err.Error()}
+		return doctorCheck{}, false
 	}
 	folders, err := e.codexSandbox(e, filepath.FromSlash(root))
 	var access *agent.AccessError
 	switch {
 	case errors.As(err, &access):
-		return doctorCheck{mark: markFail, name: name, text: access.Cause, fixes: access.Details()}
+		return doctorCheck{mark: markFail, name: name, text: access.Cause, fixes: access.Details()}, true
 	case err != nil:
-		return doctorCheck{mark: markFail, name: name, text: "can't check the sandbox: " + err.Error()}
+		return doctorCheck{mark: markFail, name: name, text: "can't check the sandbox: " + err.Error()}, true
 	}
-	return doctorCheck{mark: markOK, name: name, text: "sessions can save their drafts in " + joinList(folders, "and")}
+	return doctorCheck{mark: markOK, name: name, text: "sessions can save their drafts in " + joinList(folders, "and")}, true
 }
 
 // defaultCodexSandbox runs codex.CheckSandbox for the repository at root
 // with the draft folders of a draft session and, when it exists, of a plan,
-// build or review session. doctor creates no plan folder.
+// build or review session, and returns the folders that it tested. doctor
+// creates no plan folder.
 func defaultCodexSandbox(e *env, root string) ([]string, error) {
 	worktree, err := e.mainWorktree(root)
 	if err != nil {
@@ -437,7 +440,7 @@ func defaultCodexSandbox(e *env, root string) ([]string, error) {
 			folders = append(folders, plans...)
 		}
 	}
-	return folders, codex.CheckSandbox(root, worktree, folders)
+	return codex.CheckSandbox(root, worktree, folders)
 }
 
 // hookFile is the file in a repository where a's opt-in hooks live.
