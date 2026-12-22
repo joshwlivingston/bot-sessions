@@ -8,4 +8,4 @@
 
 ### Builds and tests
 
-Sessions skip builds and tests on the maintainer's machine, in every language. A build session may build its branch and run the build for a live check that its plan names. A draft session that `bot-sessions test --draft` opened runs the `bot-sessions test` command that its message names. It drafts and files an issue for each failure in that command's output. Tests run in the CI run on each push to `{baseBranch}`. A failed CI run on `{baseBranch}` becomes an issue through a [draft session](#draft-plan-build-review).
+Sessions skip builds and tests on the maintainer's machine, in every language. A build session may build its branch and run the build for a live check that its plan names. A draft session that `bot-sessions test --draft` opened runs the `bot-sessions test` command that its message names. It drafts an issue for each failure in that command's output, as the [draft step](#draft-plan-build-review) describes, and files nothing when the tests pass. Tests run in the CI run on each push to `{baseBranch}`. A failed CI run on `{baseBranch}` becomes an issue through a [draft session](#draft-plan-build-review).
