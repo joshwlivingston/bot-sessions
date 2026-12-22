@@ -90,7 +90,7 @@ func TestShowRefusesToMarkALongDraft(t *testing.T) {
 	}
 }
 
-func TestShowRefusesADraftThatChangedAfterApproval(t *testing.T) {
+func TestShowRefusesADraftThatChangedAfterTheHookShowedIt(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
