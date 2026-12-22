@@ -74,6 +74,9 @@ func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) in
 			if a.Name() == codex.Program && c.mark == markOK {
 				if c, ok := e.codexHooksCheck(); ok {
 					report(c)
+					if c.mark != markFail {
+						report(e.codexSandboxCheck())
+					}
 				}
 			}
 		} else if t.onThisSystem(e) && toolUsed(t.name) {
@@ -397,6 +400,44 @@ func defaultCodexHooks(e *env, root string) (problems, untrusted []string, err e
 	}
 	problems, untrusted = codex.CheckHooks(root, self, rules, rulesCalls(), managedCalls)
 	return problems, untrusted, nil
+}
+
+// codexSandboxCheck fails when Codex's settings keep a session in the
+// repository from saving its drafts, with the cause and fix that the
+// session's error shows. doctor runs it after codexHooksCheck, which
+// reports false outside a Git repository.
+func (e *env) codexSandboxCheck() doctorCheck {
+	const name = "codex sandbox"
+	root, err := e.git.Root(e.dir)
+	if err != nil {
+		return doctorCheck{mark: markFail, name: name, text: "can't check the sandbox: " + err.Error()}
+	}
+	folders, err := e.codexSandbox(e, filepath.FromSlash(root))
+	var access *agent.AccessError
+	switch {
+	case errors.As(err, &access):
+		return doctorCheck{mark: markFail, name: name, text: access.Cause, fixes: access.Details()}
+	case err != nil:
+		return doctorCheck{mark: markFail, name: name, text: "can't check the sandbox: " + err.Error()}
+	}
+	return doctorCheck{mark: markOK, name: name, text: "sessions can save their drafts in " + joinList(folders, "and")}
+}
+
+// defaultCodexSandbox runs codex.CheckSandbox for the repository at root
+// with the draft folders of a draft session and, when it exists, of a plan,
+// build or review session. doctor creates no plan folder.
+func defaultCodexSandbox(e *env, root string) ([]string, error) {
+	worktree, err := e.mainWorktree(root)
+	if err != nil {
+		return nil, err
+	}
+	folders := draftFolders(worktree, "draft")
+	if plans := draftFolders(worktree, "plan"); len(plans) > 0 {
+		if info, err := os.Stat(plans[0]); err == nil && info.IsDir() {
+			folders = append(folders, plans...)
+		}
+	}
+	return folders, codex.CheckSandbox(root, worktree, folders)
 }
 
 // hookFile is the file in a repository where a's opt-in hooks live.

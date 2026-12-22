@@ -206,6 +206,77 @@ func TestDoctorCodexHooks(t *testing.T) {
 	}
 }
 
+func TestDoctorCodexSandbox(t *testing.T) {
+	installCodexHelper(t)
+	config := filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")
+	fix := "Check the [permissions] tables in the file, then retry."
+	if runtime.GOOS == "windows" {
+		fix = "Check windows.sandbox and the [permissions] tables in the file, then retry."
+	}
+	for _, tt := range []struct {
+		name, user, failure string
+		code                int
+		// prefix and suffix are the start and end of the codex sandbox
+		// lines, and golden names their snapshot instead.
+		prefix, suffix, golden string
+	}{
+		{"trusted", "", "", 0, "ok   codex sandbox: sessions can save their drafts in ", "\n", ""},
+		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", 1, "", "", "doctor-codex-sandbox-untrusted"},
+		{"managed", "", "permissions", 1, "fail codex sandbox: A device policy replaces the session's permissions profile.\n     -> Fix:    Ask the administrator who manages it.\n", "", ""},
+		{"denied", "", "denied", 1, "fail codex sandbox: Codex's sandbox refused a test file in ", ".\n     -> File:   " + config + "\n     -> Fix:    " + fix + "\n     -> Output: Access is denied.\n", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			e := testEnv(t, dir)
+			fakeStart(t, e, "linux")
+			e.codexSandbox = defaultCodexSandbox
+			temp := t.TempDir()
+			for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+				t.Setenv(name, temp)
+			}
+			plans := filepath.Join(dir, "plans")
+			if err := os.MkdirAll(plans, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, config, "model = \"test\"\n")
+			t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", tt.user)
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", tt.failure)
+			var stdout, stderr bytes.Buffer
+			code := e.run([]string{"doctor", "--agent", "codex"}, &stdout, &stderr)
+			out := stdout.String()
+			start := strings.Index(out, "codex sandbox:")
+			if start < 0 {
+				t.Fatalf("stdout = %q, want a codex sandbox line", out)
+			}
+			start = strings.LastIndex(out[:start], "\n") + 1
+			lines := out[start:]
+			end := strings.Index(lines, "\n") + 1
+			for strings.HasPrefix(lines[end:], "     ") {
+				end += strings.Index(lines[end:], "\n") + 1
+			}
+			lines = lines[:end]
+			if tt.golden != "" {
+				lines = strings.ReplaceAll(lines, config, "<codex-home>/config.toml")
+				assertGolden(t, tt.golden, withoutRepo(t, e, lines))
+			} else if !strings.HasPrefix(lines, tt.prefix) || !strings.HasSuffix(lines, tt.suffix) {
+				t.Errorf("codex sandbox lines = %q, want %q and %q", lines, tt.prefix, tt.suffix)
+			}
+			if code != tt.code {
+				t.Errorf("exit code = %d, want %d; stdout = %q", code, tt.code, out)
+			}
+			if want := filepath.Join("<repo>", "plans"); tt.name == "trusted" && !strings.Contains(withoutRepo(t, e, lines), want) {
+				t.Errorf("codex sandbox line = %q, want the plan folder %s", lines, want)
+			}
+			if got := readFile(t, config); got != "model = \"test\"\n" {
+				t.Errorf("config.toml changed: %q", got)
+			}
+			if left, err := os.ReadDir(plans); err != nil || len(left) != 0 {
+				t.Errorf("plan folder holds %v, %v, want it empty", left, err)
+			}
+		})
+	}
+}
+
 func TestDoctorProblems(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
