@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -808,6 +810,27 @@ func TestQueueReviewsPassedPullRequest(t *testing.T) {
 				t.Errorf("stdout = %q, want it without a merge", stdout)
 			}
 		})
+	}
+}
+
+func TestApprovedQueueRefreshRunsReadyIssues(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	ran := recordCommands(t, e)
+	if err := e.updateQueue(func(q *queueState) { q.Issues = []int{40, 61} }); err != nil {
+		t.Fatal(err)
+	}
+	e.approved = &approval.Action{Dir: e.dir, Args: []string{"queue", "--refresh"}}
+	code, _, stderr := runQueueCode(e, "--refresh")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := []string{"plan 61 without asking"}; !slices.Equal(*ran, want) {
+		t.Errorf("commands = %q, want %q", *ran, want)
+	}
+	e.approved = &approval.Action{Dir: e.dir, Args: []string{"queue", "40"}}
+	if code, _, stderr := runQueueCode(e, "--refresh"); code == 0 || !strings.Contains(stderr, broker.ErrApproval.Error()) {
+		t.Errorf("unapproved refresh: exit code = %d, stderr %q, want %v", code, stderr, broker.ErrApproval)
 	}
 }
 

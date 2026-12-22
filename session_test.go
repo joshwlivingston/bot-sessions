@@ -214,11 +214,16 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 			root := e.dir
 			s := opening{Session: &session.Session{Agent: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
 			retry := "bot-sessions -C " + quoteWords([]string{root}) + " restart 14"
+			// A failed draft moves its message to a new file in the
+			// temporary folder.
+			temp := t.TempDir()
+			for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+				t.Setenv(name, temp)
+			}
 			if tc.mode == "draft" {
 				s.Issue = 0
 				s.promptFile = filepath.Join(t.TempDir(), "prompt")
 				writeFile(t, s.promptFile, "a finding")
-				retry = "bot-sessions -C " + quoteWords([]string{root}) + " draft --file " + quoteWords([]string{s.promptFile})
 			}
 			draft := filepath.Join(root, "plans", tc.draft)
 			if tc.draft != "" {
@@ -233,6 +238,19 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 			var stderr strings.Builder
 			e.run(args[1:], io.Discard, &stderr)
 			got := stderr.String()
+			if tc.mode == "draft" {
+				kept, err := filepath.Glob(filepath.Join(temp, "bot-sessions-draft-*.md"))
+				if err != nil || len(kept) != 1 {
+					t.Fatalf("kept messages %q, %v, want one", kept, err)
+				}
+				if got := readFile(t, kept[0]); got != "a finding" {
+					t.Errorf("kept message = %q, want %q", got, "a finding")
+				}
+				if _, err := os.Stat(s.promptFile); !os.IsNotExist(err) {
+					t.Errorf("prompt file stays: %v", err)
+				}
+				retry = "bot-sessions -C " + quoteWords([]string{root}) + " draft --file " + quoteWords(kept)
+			}
 			want := "bot-sessions session: the session can't save its drafts\n  Cause:  Codex's sandbox refused a test file in "
 			fix := "Check the [permissions] tables in the file, then retry."
 			if runtime.GOOS == "windows" {
@@ -247,9 +265,6 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 			}
 			if tc.draft != "" && readFile(t, draft) != "kept" {
 				t.Errorf("%s changed", tc.draft)
-			}
-			if tc.mode == "draft" && readFile(t, s.promptFile) != "a finding" {
-				t.Errorf("prompt file changed")
 			}
 			records, err := e.loadSessions()
 			if err != nil || len(records) != 1 || records[0].AgentPID != 0 || !strings.HasSuffix(records[0].Error, retry) {
@@ -434,6 +449,38 @@ func TestCodexSessionRejectsUnsafeSettings(t *testing.T) {
 				t.Fatalf("records %v, error %v", records, err)
 			}
 		})
+	}
+}
+
+func TestCodexDraftFailureNamesTheKeptMessage(t *testing.T) {
+	installCodexHelper(t)
+	e, wt := startedSession(t)
+	temp := t.TempDir()
+	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(name, temp)
+	}
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	writeFile(t, prompt, "a finding")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "trust")
+	t.Setenv("BOT_SESSIONS_ARGS", filepath.Join(t.TempDir(), "args"))
+	e.moveTo(wt)
+	var stderr strings.Builder
+	e.run([]string{"session", "--mode", "draft", "--prompt-file", prompt, "--", "codex"}, io.Discard, &stderr)
+	kept, err := filepath.Glob(filepath.Join(temp, "bot-sessions-draft-*.md"))
+	if err != nil || len(kept) != 1 || readFile(t, kept[0]) != "a finding" {
+		t.Fatalf("kept messages %q, %v, want one that holds the finding", kept, err)
+	}
+	if _, err := os.Stat(prompt); !os.IsNotExist(err) {
+		t.Errorf("prompt file stays: %v", err)
+	}
+	suffix := "; the first prompt stays in " + kept[0]
+	if got := stderr.String(); !strings.Contains(got, "trust") || !strings.HasSuffix(got, suffix+"\n") {
+		t.Errorf("stderr %q, want the trust error and %q", got, suffix)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 || !strings.Contains(records[0].Error, "trust") || !strings.HasSuffix(records[0].Error, suffix) {
+		t.Fatalf("records %+v, error %v, want the trust error and %q", records, err, suffix)
 	}
 }
 
@@ -1426,7 +1473,7 @@ func setupSession(t *testing.T, argv ...string) (*env, string) {
 	defer func() { _ = os.Chdir(before) }()
 	var stdout, stderr strings.Builder
 	opts := opening{Session: &session.Session{Mode: session.SetupMode}}
-	if err := e.wrapSession(opts, append([]string{os.Args[0]}, argv...), &stdout, &stderr); err != nil || stderr.String() != "" || stdout.String() != "" {
+	if err := e.wrapSession(&opts, append([]string{os.Args[0]}, argv...), &stdout, &stderr); err != nil || stderr.String() != "" || stdout.String() != "" {
 		t.Fatalf("err = %v, stdout = %q, stderr:\n%s", err, stdout.String(), stderr.String())
 	}
 	return e, main

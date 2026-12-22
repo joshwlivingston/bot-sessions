@@ -20,7 +20,7 @@ func newRulesCmd(e *env) *cobra.Command {
 		Use:         "rules TOPIC",
 		Short:       "print one topic of the shared rules, filled in for the current repository",
 		Long:        "print one topic of the shared rules, filled in for the current repository\n\n" + rulesNotes(),
-		Annotations: toolsAnnotation("git"),
+		Annotations: withoutApproval(toolsAnnotation("git")),
 		RunE:        runE(e.runRules),
 	}
 	cmd.AddCommand(newRulesAddedCmd(e), newRulesExportCmd(e), newRulesListCmd(e))

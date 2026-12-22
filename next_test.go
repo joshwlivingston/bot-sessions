@@ -1096,6 +1096,9 @@ func TestLaunchReportsTheWrappersError(t *testing.T) {
 	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].Error != "boom" {
 		t.Errorf("records = %+v, %v, want #14's record with the error", records, err)
 	}
+	if _, err := os.Stat(worktreeOf(t, e, 14)); err != nil {
+		t.Errorf("worktree: %v, want it kept for restart", err)
+	}
 }
 
 func TestLaunchRecordsATabWhoseWrapperNeverStarts(t *testing.T) {

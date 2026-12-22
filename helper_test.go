@@ -2,19 +2,21 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
@@ -23,6 +25,9 @@ import (
 // BOT_SESSIONS_HELPER. The tests unset a developer's own gh.TokenEnv, so it
 // can't change them.
 func TestMain(m *testing.M) {
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "codex") {
+		logCodexArgs(os.Args[1:])
+	}
 	if slices.Contains(os.Args[1:], "app-server") && slices.Contains(os.Args[1:], "stdio://") {
 		fakeCodexConfig(os.Args[1:])
 		os.Exit(0)
@@ -367,25 +372,7 @@ func fakeCodexConfig(args []string) {
 		if !strings.HasPrefix(key, "hooks.") || key == "hooks.state" {
 			continue
 		}
-		event := strings.TrimPrefix(key, "hooks.")
-		h := map[string]any{"eventName": event, "key": "flags:" + event, "source": "sessionFlags", "sourcePath": "flags", "currentHash": "hash-" + event, "trustStatus": trust, "enabled": true}
-		if _, rest, ok := strings.Cut(definition, "matcher="); ok {
-			matcher, _, _ := strings.Cut(rest, ",hooks=")
-			h["matcher"] = json.RawMessage(matcher)
-		}
-		h["handlerType"] = "mcpTool"
-		h["server"], h["tool"] = name, "check"
-		if event != "SessionStart" {
-			hooks = append(hooks, h)
-			continue
-		}
-		for i, part := range strings.Split(definition, "statusMessage=")[1:] {
-			status, _, _ := strings.Cut(part, ",additionalContextLimit=")
-			rule := maps.Clone(h)
-			rule["key"], rule["currentHash"] = fmt.Sprintf("flags:SessionStart:%d", i), fmt.Sprintf("hash-SessionStart-%d", i)
-			rule["tool"], rule["statusMessage"], rule["additionalContextLimit"] = "rules", json.RawMessage(status), 10000
-			hooks = append(hooks, rule)
-		}
+		hooks = append(hooks, fakeCodexHooks(strings.TrimPrefix(key, "hooks."), definition, trust)...)
 	}
 	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	for {
@@ -421,5 +408,62 @@ func fakeCodexConfig(args []string) {
 		if out.Encode(map[string]any{"id": req.ID, "result": result}) != nil {
 			return
 		}
+	}
+}
+
+// fakeCodexHooks lists the handlers that the session flag hooks.<event>
+// defines, with keys and hashes as long as Codex's own.
+func fakeCodexHooks(event, definition, trust string) []map[string]any {
+	var parsed struct {
+		V []struct {
+			Matcher *string
+			Hooks   []map[string]any
+		}
+	}
+	if _, err := toml.Decode("v = "+definition, &parsed); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	const source = `C:\<session-flags>\config.toml`
+	snake := regexp.MustCompile(`([a-z])([A-Z])`).ReplaceAllString(event, "${1}_${2}")
+	var hooks []map[string]any
+	for g, group := range parsed.V {
+		for i, handler := range group.Hooks {
+			h := map[string]any{"eventName": strings.ToLower(event[:1]) + event[1:], "key": fmt.Sprintf("%s:%s:%d:%d", source, strings.ToLower(snake), g, i), "source": "sessionFlags", "sourcePath": source,
+				"currentHash": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(fmt.Sprint(event, g, i, handler)))), "trustStatus": trust, "enabled": true}
+			if group.Matcher != nil {
+				h["matcher"] = *group.Matcher
+			}
+			switch handler["type"] {
+			case "mcp_tool":
+				h["handlerType"], h["server"], h["tool"], h["statusMessage"] = "mcpTool", handler["server"], handler["tool"], handler["statusMessage"]
+			case "command":
+				h["handlerType"], h["command"] = "command", handler["command"]
+			}
+			if limit, ok := handler["additionalContextLimit"]; ok {
+				h["additionalContextLimit"] = limit
+			}
+			hooks = append(hooks, h)
+		}
+	}
+	return hooks
+}
+
+// logCodexArgs appends args to the file that BOT_SESSIONS_CODEX_LOG names,
+// one JSON list per line.
+func logCodexArgs(args []string) {
+	file := os.Getenv("BOT_SESSIONS_CODEX_LOG")
+	if file == "" {
+		return
+	}
+	data, _ := json.Marshal(args)
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err == nil {
+		_, err = f.Write(append(data, '\n'))
+		f.Close()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }

@@ -52,16 +52,31 @@ func ruleHash(text string) string {
 // tool's error text, where a command hook shows only its exit code.
 func rulesTool(rules Rules) mcp.ToolHandler {
 	return func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		var in struct{ Cwd, Call, Hash string }
-		var text string
-		err := json.Unmarshal(req.Params.Arguments, &in)
-		if err != nil || !filepath.IsAbs(in.Cwd) {
-			err = errors.New("the rules hook lacks the session's absolute directory")
-		} else if text, err = rules(in.Cwd, in.Call); err == nil && ruleHash(text) != in.Hash {
-			err = errors.New("session rules changed during startup, restart the session")
+		var in struct {
+			Cwd   string
+			Calls []string
+			Hash  string
 		}
-		if err != nil {
+		failed := func(err error) (*mcp.CallToolResult, error) {
 			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil
+		}
+		if err := json.Unmarshal(req.Params.Arguments, &in); err != nil || !filepath.IsAbs(in.Cwd) {
+			return failed(errors.New("the rules hook lacks the session's absolute directory"))
+		}
+		if len(in.Calls) == 0 {
+			return failed(errors.New("the rules hook lacks its rule calls"))
+		}
+		texts := make([]string, len(in.Calls))
+		for i, call := range in.Calls {
+			text, err := rules(in.Cwd, call)
+			if err != nil {
+				return failed(err)
+			}
+			texts[i] = text
+		}
+		text := strings.Join(texts, rulesSeparator)
+		if ruleHash(text) != in.Hash {
+			return failed(errors.New("session rules changed during startup, restart the session"))
 		}
 		return result(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": text}}), nil
 	}
@@ -69,7 +84,7 @@ func rulesTool(rules Rules) mcp.ToolHandler {
 
 // Only the authenticated wrapper can turn an accepted form into a runner
 // command. A reply out of order or from a prior form must never suffice.
-func approvalServer(mode, shell, self string, resolve approval.Resolver, authorize Authorize, rules Rules) *mcp.Server {
+func approvalServer(mode, shell, self string, commands approval.Commands, resolve approval.Resolver, authorize Authorize, rules Rules) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bot-sessions", Version: "1"}, nil)
 	var mu sync.Mutex
 	issued := map[string]broker.Call{}
@@ -108,7 +123,7 @@ func approvalServer(mode, shell, self string, resolve approval.Resolver, authori
 		if broker.IsPowerShell(c.Shell) {
 			ps = strings.TrimSuffix(strings.ToLower(filepath.Base(c.Shell)), ".exe")
 		}
-		d := approval.Evaluate(c.Command, ps, c.Cwd, mode, self, resolve)
+		d := approval.Evaluate(c.Command, ps, c.Cwd, mode, self, commands, resolve)
 		if d.Denial != "" {
 			return decision(false, d.Denial), nil
 		}
@@ -171,14 +186,15 @@ func authorizeOnce(ctx context.Context, g broker.Grant, authorize Authorize) (*m
 
 // Serve runs the approval server on stdin and stdout. self is the installed
 // bot-sessions.
-func Serve(ctx context.Context, mode, shell, self string, resolve approval.Resolver, authorize Authorize, rules Rules) error {
-	return approvalServer(mode, shell, self, resolve, authorize, rules).Run(ctx, &mcp.StdioTransport{})
+func Serve(ctx context.Context, mode, shell, self string, commands approval.Commands, resolve approval.Resolver, authorize Authorize, rules Rules) error {
+	return approvalServer(mode, shell, self, commands, resolve, authorize, rules).Run(ctx, &mcp.StdioTransport{})
 }
 
 // Helper connects the approval server to the broker of the session whose
 // endpoint is key, and serves Codex until it exits. agents lists every
-// agent, and self is the installed bot-sessions.
-func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve approval.Resolver, rules Rules) error {
+// agent, self is the installed bot-sessions, and commands are its approval
+// declarations.
+func Helper(ctx context.Context, agents []agent.Agent, key, self string, commands approval.Commands, resolve approval.Resolver, rules Rules) error {
 	c, r, err := broker.Dial(agents, broker.Request{Role: "helper"}, key)
 	if err != nil {
 		return err
@@ -189,7 +205,7 @@ func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve
 	defer cancel()
 	var mu sync.Mutex
 	enc, dec := json.NewEncoder(c), json.NewDecoder(c)
-	return Serve(ctx, r.Mode, r.Shell, self, resolve, func(g broker.Grant) (string, error) {
+	return Serve(ctx, r.Mode, r.Shell, self, commands, resolve, func(g broker.Grant) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
@@ -209,9 +225,9 @@ func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve
 // issue. A command that the maintainer confirms goes back to Codex as Codex
 // sent it. A protected bot-sessions command still checks for a live
 // session's broker when it runs, and fails without one. self is the
-// installed bot-sessions.
-func Direct(ctx context.Context, self string, resolve approval.Resolver, rules Rules) error {
-	return Serve(ctx, "", broker.Shell(), self, resolve, directAuthorize, rules)
+// installed bot-sessions, and commands are its approval declarations.
+func Direct(ctx context.Context, self string, commands approval.Commands, resolve approval.Resolver, rules Rules) error {
+	return Serve(ctx, "", broker.Shell(), self, commands, resolve, directAuthorize, rules)
 }
 
 // directAuthorize returns the confirmed command as it is, and ignores the

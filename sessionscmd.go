@@ -17,7 +17,7 @@ func newSessionsCmd(e *env) *cobra.Command {
 	return &cobra.Command{
 		Use:         "sessions",
 		Short:       "show each session that bot-sessions opened, its issue's state and its process",
-		Annotations: toolsAnnotation("git", "gh"),
+		Annotations: withoutApproval(toolsAnnotation("git", "gh")),
 		RunE:        runE(e.runSessions),
 	}
 }

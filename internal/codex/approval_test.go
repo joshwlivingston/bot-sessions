@@ -15,6 +15,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// testCommands lets status run without a prompt, and asks before the rest.
+var testCommands = approval.Commands{"status": {NoApproval: true}}
+
 func TestCancelledApproval(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -38,14 +41,17 @@ func TestCancelledApproval(t *testing.T) {
 func TestRulesTool(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	server := approvalServer("draft", "bash", "", nil, nil, func(cwd, call string) (string, error) {
+	server := approvalServer("draft", "bash", "", testCommands, nil, nil, func(cwd, call string) (string, error) {
 		if cwd != dir {
 			t.Errorf("rules(%q, %q)", cwd, call)
 		}
-		if call != "rules shared-rules" {
-			return "", errors.New("unknown rule call")
+		switch call {
+		case "rules shared-rules":
+			return "# Shared rules", nil
+		case "rules tests":
+			return "## Tests", nil
 		}
-		return "# Shared rules", nil
+		return "", errors.New("unknown rule call")
 	})
 	a, b := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(t.Context(), a, nil)
@@ -58,22 +64,28 @@ func TestRulesTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = cs.Close() }()
-	launch := ruleHash("# Shared rules")
+	both := []string{"rules shared-rules", "rules tests"}
+	launch := ruleHash("# Shared rules\n\n## Tests")
 	for _, tt := range []struct {
-		cwd, call, hash, want string
-		isError               bool
+		cwd     string
+		calls   []string
+		hash    string
+		want    string
+		isError bool
 	}{
-		{dir, "rules shared-rules", launch, `{"hookSpecificOutput":{"additionalContext":"# Shared rules","hookEventName":"SessionStart"}}`, false},
-		{dir, "rules shared-rules", ruleHash("# Older rules"), "session rules changed during startup, restart the session", true},
-		{dir, "rules other", launch, "unknown rule call", true},
-		{"relative", "rules shared-rules", launch, "the rules hook lacks the session's absolute directory", true},
+		{dir, both, launch, `{"hookSpecificOutput":{"additionalContext":"# Shared rules\n\n## Tests","hookEventName":"SessionStart"}}`, false},
+		{dir, both[:1], ruleHash("# Shared rules"), `{"hookSpecificOutput":{"additionalContext":"# Shared rules","hookEventName":"SessionStart"}}`, false},
+		{dir, both, ruleHash("# Shared rules\n\n## Older tests"), "session rules changed during startup, restart the session", true},
+		{dir, []string{"rules shared-rules", "rules other"}, launch, "unknown rule call", true},
+		{dir, nil, ruleHash(""), "the rules hook lacks its rule calls", true},
+		{"relative", both, launch, "the rules hook lacks the session's absolute directory", true},
 	} {
-		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "rules", Arguments: map[string]string{"cwd": tt.cwd, "call": tt.call, "hash": tt.hash}})
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "rules", Arguments: map[string]any{"cwd": tt.cwd, "calls": tt.calls, "hash": tt.hash}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := res.Content[0].(*mcp.TextContent).Text; got != tt.want || res.IsError != tt.isError {
-			t.Errorf("call %q, hash %q, cwd %q: %s, error %v", tt.call, tt.hash, tt.cwd, got, res.IsError)
+			t.Errorf("calls %q, hash %q, cwd %q: %s, error %v", tt.calls, tt.hash, tt.cwd, got, res.IsError)
 		}
 	}
 }
@@ -103,7 +115,7 @@ func TestApprovalForm(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			forms, grants := 0, 0
-			server := approvalServer("draft", "bash", "", nil, func(g broker.Grant) (string, error) {
+			server := approvalServer("draft", "bash", "", testCommands, nil, func(g broker.Grant) (string, error) {
 				grants++
 				if tt.command == "" {
 					if g.Call.ID != "call" || g.Call.Event != tt.reply || len(g.Actions) != 0 {
@@ -169,7 +181,7 @@ func TestPermissionRequest(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	forms := 0
-	server := approvalServer("build", "bash", "", nil, func(broker.Grant) (string, error) {
+	server := approvalServer("build", "bash", "", testCommands, nil, func(broker.Grant) (string, error) {
 		return "bot-sessions approval run ref1", nil
 	}, nil)
 	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
@@ -231,7 +243,7 @@ func TestDirectApproval(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	forms := 0
-	server := approvalServer("", "bash", "", nil, directAuthorize, nil)
+	server := approvalServer("", "bash", "", testCommands, nil, directAuthorize, nil)
 	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		forms++
 		_, tail, _ := strings.Cut(req.Params.Message, "Type ")
