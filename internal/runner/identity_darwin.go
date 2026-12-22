@@ -29,7 +29,7 @@ func executablePath(pid int) (string, error) {
 		pathInfoBytes = 4096 // PROC_PIDPATHINFO_MAXSIZE, 4 * MAXPATHLEN
 	)
 	buf := make([]byte, pathInfoBytes)
-	_, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callPIDInfo, uintptr(pid), pidPathInfo, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	_, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callPIDInfo, uintptr(pid), pidPathInfo, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))) //nolint:staticcheck // x/sys lacks a libSystem wrapper for proc_pidpath, and calling libSystem without cgo needs assembly.
 	if errno != 0 {
 		return "", errno
 	}
