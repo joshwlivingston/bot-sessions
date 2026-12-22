@@ -57,7 +57,7 @@ func Describe(dir string, args []string, mode string, commands Commands, resolve
 // DenyFresh refuses bot-sessions restart --fresh in a session. --fresh
 // deletes the issue's plan files and discards the worktree's uncommitted
 // files, so only the maintainer runs it, in a terminal.
-const DenyFresh = "Only the maintainer runs bot-sessions restart --fresh, in a terminal. Run bot-sessions restart N --mode plan --reason \"<text>\" instead, or ask the maintainer to start over."
+const DenyFresh = "Only the maintainer runs bot-sessions restart --fresh, in a terminal. Run bot-sessions restart N --mode plan --reason \"<text>\" instead, or ask the maintainer to start over"
 
 // CommandName is the top-level command that args run: the first word, or
 // "" for the root command, which a flag or an issue before any command word
