@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
@@ -11,7 +12,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const showHelp = "COMMAND and ARG are a protected command line without bot-sessions and its -C options, such as submit 12 or issue --title T --body-file body.md. show prints each title and body that the command sends, with its repository, labels, blockers, parent, issue and base branch, and the body in a fenced code block. It then marks each draft as shown. While the title, body and details stay as they are, the run tool lets the command run without checking the chat. show refuses to mark a draft longer than 10,000 characters, which Claude Code cuts. Show such a draft in chat, with the body in a fenced code block."
+const showHelp = "COMMAND and ARG are a protected command line without bot-sessions and its -C options, such as submit 12 or issue --title T --body-file body.md. show prints each title and body that the command sends, with its repository, labels, blockers, parent, issue and base branch, and the body in a fenced code block. It then marks each draft as shown. While the title, body and details stay as they are, the run tool lets the command run without checking the chat. show refuses to mark drafts that are longer than 10,000 characters in all, which Claude Code cuts. Show each such draft in chat, with the body in a fenced code block."
 
 func newShowCmd(e *env) *cobra.Command {
 	const summary = "show the title and body that a protected command sends, and mark them as shown"
@@ -39,18 +40,19 @@ func (e *env) runShow(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions show: %v\n", err)
 		return 1
 	}
+	var texts []string
+	for _, d := range drafts {
+		texts = append(texts, chatcheck.Markdown(d))
+	}
+	// The hook's message holds every draft, so the limit counts them all.
+	text := strings.Join(texts, "\n")
+	fmt.Fprint(stdout, text)
+	if n := len([]rune(text)); n > approval.MaxShown {
+		fmt.Fprintf(stderr, "bot-sessions show: the drafts are %d characters long, and Claude Code shows at most %d, so show didn't mark them as shown. Show each draft in chat, with the body in a fenced code block.\n", n, approval.MaxShown)
+		return 1
+	}
 	code := 0
-	for i, d := range drafts {
-		if i > 0 {
-			fmt.Fprintln(stdout)
-		}
-		text := chatcheck.Markdown(d)
-		fmt.Fprint(stdout, text)
-		if n := len([]rune(text)); n > approval.MaxShown {
-			fmt.Fprintf(stderr, "bot-sessions show: the draft for %s is %d characters long, and Claude Code shows at most %d, so show didn't mark it as shown. Show the draft in chat, with the body in a fenced code block.\n", d.Action, n, approval.MaxShown)
-			code = 1
-			continue
-		}
+	for _, d := range drafts {
 		if err := approval.RecordShown(e.dir, d); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions show: %v\n", err)
 			code = 1

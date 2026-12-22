@@ -69,3 +69,23 @@ func TestShowRefusesACommandWithoutADraft(t *testing.T) {
 		t.Errorf("show = %d, %q, %q, want 1, \"\", %q", code, stdout, stderr, want)
 	}
 }
+
+func TestShowRefusesToMarkALongDraft(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	body := filepath.Join(dir, "body.md")
+	writeFile(t, body, strings.Repeat("a", approval.MaxShown)+"\n")
+	args := []string{"issue", "--repo", "o/r", "--title", "Fix it", "--body-file", body}
+	code, stdout, stderr := runShowArgs(e, args...)
+	if code != 1 || !strings.Contains(stdout, "Title: Fix it\n") || !strings.Contains(stderr, "so show didn't mark them as shown") {
+		t.Fatalf("show = %d, stdout of %d characters, stderr %q; want 1 and the refusal", code, len(stdout), stderr)
+	}
+	drafts, err := approval.ShowDrafts(dir, args, "", approvalCommands(), e.approvalTargets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approval.ShownDraft(dir)(drafts[0]) {
+		t.Error("the long draft is recorded as shown")
+	}
+}
