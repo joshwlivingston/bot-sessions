@@ -264,6 +264,28 @@ func TestIssueDraftInsideFiledDraftSessionOpensAtOnce(t *testing.T) {
 	}
 }
 
+func TestIssueDraftKeepsSetupAgent(t *testing.T) {
+	for _, tt := range []struct{ recorded, want, unwanted string }{
+		{"codex", "codex", "claude"},
+		{"", "claude", "codex"},
+	} {
+		t.Run(tt.want, func(t *testing.T) {
+			e := testEnv(t, newStartRepo(t))
+			argvs := fakeStart(t, e, "windows")
+			e.lookPath = missingTool(tt.unwanted)
+			folder := t.TempDir()
+			addRecord(t, e, session.Session{Mode: session.SetupMode, Worktree: folder, Agent: tt.recorded})
+			t.Setenv(worktreeEnv, folder)
+			if code, _, stderr := runDraftCode(e, "x"); code != 0 {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if len(*argvs) != 1 || !slices.Contains((*argvs)[0], tt.want) || slices.Contains((*argvs)[0], tt.unwanted) {
+				t.Errorf("commands = %q, want one tab that opens %s", *argvs, tt.want)
+			}
+		})
+	}
+}
+
 func TestIssueDraftTakesTheNextFreeNumber(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
