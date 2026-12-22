@@ -154,9 +154,12 @@ func mergeServer(old []byte) (data []byte, changed bool, err error) {
 		return servers[ServerName]
 	}
 	current := server(have)
+	unmerged := fmt.Errorf("%s: couldn't add the [mcp_servers.%s] table; write each MCP server in the file as its own [mcp_servers.<name>] table and run opt-in again", ConfigFile, ServerName)
 	switch {
 	case reflect.DeepEqual(current, server(want)):
 		return old, false, nil
+	case inlineServers(string(old)):
+		return nil, false, unmerged
 	case current == nil:
 		text := string(old)
 		if text != "" {
@@ -171,9 +174,28 @@ func mergeServer(old []byte) (data []byte, changed bool, err error) {
 	}
 	var got map[string]any
 	if _, err := toml.Decode(string(data), &got); err != nil || !reflect.DeepEqual(server(got), server(want)) {
-		return nil, false, fmt.Errorf("%s: couldn't write mcp_servers.%s; remove it from the file and run opt-in again", ConfigFile, ServerName)
+		return nil, false, unmerged
 	}
 	return data, true, nil
+}
+
+// inlineServersKey matches a line that sets mcp_servers to a value, such as
+// an inline table.
+var inlineServersKey = regexp.MustCompile(`^\s*mcp_servers\s*=`)
+
+// inlineServers reports whether the root table of text, before its first
+// table header, sets mcp_servers to an inline table. Codex refuses to add a
+// [mcp_servers.<name>] table to it, though the TOML library accepts it.
+func inlineServers(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		if tableHeader.MatchString(line) {
+			return false
+		}
+		if inlineServersKey.MatchString(line) {
+			return true
+		}
+	}
+	return false
 }
 
 // replaceServer replaces the approval server's table, and its subtables,

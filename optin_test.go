@@ -349,11 +349,11 @@ func TestOptInCodexReplacesOutdatedServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, ".codex", "config.toml")
-	writeFile(t, path, "model = \"o3\"\n\n[mcp_servers.bot_sessions]\ncommand = \"old\"\nargs = [\"x\"]\n\n# Other server\n[mcp_servers.other]\ncommand = \"other\"\n")
+	writeFile(t, path, "model = \"o3\"\n\n[mcp_servers.bot_sessions]\ncommand = \"old\"\n# The server's arguments.\nargs = [\"x\"]\n\n[mcp_servers.bot_sessions.env]\nKEY = \"value\"\n\n# Other server\n[mcp_servers.other]\ncommand = \"other\"\n")
 	if code, _, stderr := runOptInCode(t, e, "--agent", "codex"); code != 0 {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
-	want := "model = \"o3\"\n\n" + readFile(t, filepath.Join(testdataDir, "opt-in-codex-config.toml.golden")) + "\n# Other server\n[mcp_servers.other]\ncommand = \"other\"\n"
+	want := "model = \"o3\"\n\n" + readFile(t, filepath.Join(testdataDir, "opt-in-codex-config.toml.golden")) + "# The server's arguments.\n\n\n# Other server\n[mcp_servers.other]\ncommand = \"other\"\n"
 	if got := readFile(t, path); got != want {
 		t.Errorf("config.toml =\n%s\nwant\n%s", got, want)
 	}
@@ -364,6 +364,7 @@ func TestOptInCodexRefusesBrokenFiles(t *testing.T) {
 	for _, tc := range []struct{ name, config, hooks, want string }{
 		{"broken config", "model = ", `{}`, "bot-sessions opt-in: .codex/config.toml: "},
 		{"broken hooks", "", `{"hooks": [`, "bot-sessions opt-in: .codex/hooks.json: "},
+		{"inline servers", "mcp_servers = { other = { command = \"x\" } }\n", `{}`, "bot-sessions opt-in: .codex/config.toml: couldn't add the [mcp_servers.bot_sessions] table; write each MCP server in the file as its own [mcp_servers.<name>] table and run opt-in again\n"},
 		{"dotted server", "mcp_servers.bot_sessions.command = \"old\"\n", `{}`, "bot-sessions opt-in: .codex/config.toml defines mcp_servers.bot_sessions outside a [mcp_servers.bot_sessions] table; remove mcp_servers.bot_sessions from the file and run opt-in again\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
