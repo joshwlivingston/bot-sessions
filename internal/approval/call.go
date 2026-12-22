@@ -49,11 +49,11 @@ func (c Call) ShowLine() string {
 	for i+1 < len(c.Args) && c.Args[i] == "-C" {
 		i += 2
 	}
-	words := append(append(append([]string{"bot-sessions"}, c.Args[:i]...), ShowCommand), c.Args[i:]...)
-	for j, w := range words {
-		words[j] = quoteWord(w)
+	line := append(append(append([]string{"bot-sessions"}, c.Args[:i]...), ShowCommand), c.Args[i:]...)
+	for j, w := range line {
+		line[j] = quoteWord(w)
 	}
-	return strings.Join(words, " ")
+	return strings.Join(line, " ")
 }
 
 // quoteWord quotes w so that words.Split reads it back as one word.
