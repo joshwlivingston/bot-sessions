@@ -832,6 +832,33 @@ func TestApprovedQueueAddsIssues(t *testing.T) {
 	}
 }
 
+func TestApprovedQueueAll(t *testing.T) {
+	t.Parallel()
+	args := []string{"queue", "--all", "--yes"}
+	e := newQueueEnv(t)
+	targets, err := e.approvalTargets(e.dir, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.approved = &approval.Action{Dir: e.dir, Args: args, Targets: targets}
+	code, stdout, stderr := runQueueCode(e, args[1:]...)
+	if code != 0 || !strings.Contains(stdout, "#40 is blocked by #38\n#41 has open sub-issues: #42\n") {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if got, want := queuedIssues(t, e), []int{40, 41}; !slices.Equal(got, want) {
+		t.Errorf("queue = %v, want %v", got, want)
+	}
+	e = newQueueEnv(t)
+	targets.Issues = []int{40}
+	e.approved = &approval.Action{Dir: e.dir, Args: args, Targets: targets}
+	if code, _, stderr := runQueueCode(e, args[1:]...); code != 1 || !strings.Contains(stderr, broker.ErrChanged.Error()) {
+		t.Errorf("changed: exit code = %d, stderr %q, want %v", code, stderr, broker.ErrChanged)
+	}
+	if got := queuedIssues(t, e); len(got) != 0 {
+		t.Errorf("changed: queue = %v, want it empty", got)
+	}
+}
+
 func TestQueueRefreshLeavesPollerAsItIs(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)

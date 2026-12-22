@@ -205,7 +205,7 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 		}
 	}
 	if sel.all {
-		return e.queueAll(opts.yes, stdout, stderr)
+		return e.queueAll(sel.picked, opts.yes, stdout, stderr)
 	}
 	return e.enqueue(sel.issues, stdout, stderr)
 }
@@ -255,43 +255,54 @@ func (e *env) enqueue(issues []int, stdout, stderr io.Writer) int {
 	return code
 }
 
-// queueAll queues every open issue without a recorded session that
-// bot-sessions --all skips as blocked. It lists them and asks once, unless yes
-// is set.
-func (e *env) queueAll(yes bool, stdout, stderr io.Writer) int {
-	fail := func(err error) int {
-		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
-		return 1
-	}
+// queueCandidates lists, sorted, every open issue without a recorded
+// session that bot-sessions --all skips as blocked. Each candidate's text is
+// its queue line.
+func (e *env) queueCandidates() ([]candidate, error) {
 	root, err := e.startRoot()
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
 	records, err := e.loadSessions()
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
 	work, err := e.loadRepo(e, context.Background(), root, e.upstreamRemote(root))
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
 	var numbers []int
 	for _, is := range work.Issues {
 		numbers = append(numbers, is.Number)
 	}
+	if len(numbers) == 0 {
+		return nil, nil
+	}
 	slices.Sort(numbers)
+	facts, _, _, err := e.loadStageFacts(root, numbers, records, &work)
+	if err != nil {
+		return nil, err
+	}
+	var cands []candidate
+	for _, n := range numbers {
+		if f, found := facts[n]; found && waiting(f) {
+			cands = append(cands, candidate{issue: n, text: queueLine(n, f)})
+		}
+	}
+	return cands, nil
+}
+
+// queueAll queues the issues that queueCandidates picked. It lists them and
+// asks once, unless yes is set.
+func (e *env) queueAll(picked []candidate, yes bool, stdout, stderr io.Writer) int {
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return 1
+	}
 	var issues []int
-	if len(numbers) > 0 {
-		facts, _, _, err := e.loadStageFacts(root, numbers, records, &work)
-		if err != nil {
-			return fail(err)
-		}
-		for _, n := range numbers {
-			if f, found := facts[n]; found && waiting(f) {
-				issues = append(issues, n)
-				fmt.Fprintln(stdout, queueLine(n, f))
-			}
-		}
+	for _, c := range picked {
+		issues = append(issues, c.issue)
+		fmt.Fprintln(stdout, c.text)
 	}
 	if len(issues) == 0 {
 		fmt.Fprintln(stdout, "found no blocked issue without a recorded session")
@@ -300,6 +311,14 @@ func (e *env) queueAll(yes bool, stdout, stderr io.Writer) int {
 	if !yes && !newConfirm(e.stdin, stdout)(fmt.Sprintf("Queue %d issues?", len(issues))) {
 		fmt.Fprintln(stdout, "queued no issue")
 		return 0
+	}
+	root, err := e.startRoot()
+	if err != nil {
+		return fail(err)
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		return fail(err)
 	}
 	e.indexAgents(records)
 	if err := e.addToQueue(issues); err != nil {
