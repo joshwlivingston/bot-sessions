@@ -4,10 +4,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
-	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -40,12 +39,13 @@ func (e *env) runShow(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions show: %v\n", err)
 		return 1
 	}
-	var texts []string
-	for _, d := range drafts {
-		texts = append(texts, chatcheck.Markdown(d))
+	text := approval.ShowText(drafts)
+	// A draft that changed after the hook showed it would be marked as shown
+	// unseen.
+	if e.approved != nil && e.approved.Prompt != text {
+		fmt.Fprintf(stderr, "bot-sessions show: %v\n", broker.ErrChanged)
+		return 1
 	}
-	// The hook's message holds every draft, so the limit counts them all.
-	text := strings.Join(texts, "\n")
 	fmt.Fprint(stdout, text)
 	if n := len([]rune(text)); n > approval.MaxShown {
 		fmt.Fprintf(stderr, "bot-sessions show: the drafts are %d characters long, and Claude Code shows at most %d, so show didn't mark them as shown. Show each draft in chat, with the body in a fenced code block.\n", n, approval.MaxShown)

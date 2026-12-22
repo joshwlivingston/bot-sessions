@@ -89,3 +89,29 @@ func TestShowRefusesToMarkALongDraft(t *testing.T) {
 		t.Error("the long draft is recorded as shown")
 	}
 }
+
+func TestShowRefusesADraftThatChangedAfterApproval(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	body := filepath.Join(dir, "body.md")
+	writeFile(t, body, "Body text.\n")
+	args := []string{"issue", "--repo", "o/r", "--title", "Fix it", "--body-file", body}
+	e.approved = &approval.Action{Prompt: "Title: Fix it\n\n```\nOld body.\n```\n"}
+	var stdout, stderr bytes.Buffer
+	if code := e.runShow(args, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "changed after the maintainer approved it") {
+		t.Errorf("show = %d, %q, %q; want 1 and the changed error", code, stdout.String(), stderr.String())
+	}
+	drafts, err := approval.ShowDrafts(dir, args, "", approvalCommands(), e.approvalTargets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approval.ShownDraft(dir)(drafts[0]) {
+		t.Error("the changed draft is recorded as shown")
+	}
+	e.approved.Prompt = approval.ShowText(drafts)
+	stdout.Reset()
+	if code := e.runShow(args, &stdout, &stderr); code != 0 || !approval.ShownDraft(dir)(drafts[0]) {
+		t.Errorf("show with the approved draft = %d, %q; want 0 and the draft recorded", code, stdout.String())
+	}
+}

@@ -14,9 +14,9 @@ import (
 // ShowCommand is the command that shows another command's drafts.
 const ShowCommand = "show"
 
-// MaxShown is the longest draft, in characters, that bot-sessions show
-// marks as shown. Claude Code cuts a hook's message at 10,000 characters,
-// so the maintainer would see only part of a longer draft.
+// MaxShown is the longest ShowText, in characters, whose drafts
+// bot-sessions show marks as shown. Claude Code cuts a hook's message at
+// 10,000 characters, so the maintainer would see only part of longer text.
 const MaxShown = 10000
 
 // ShowDrafts describes the bot-sessions command args in dir, and returns
@@ -67,11 +67,17 @@ func showAction(dir string, args []string, mode string, commands Commands, resol
 	if err != nil {
 		return Action{}, err
 	}
+	return Action{Dir: dir, Args: args, Prompt: ShowText(drafts), Targets: Targets{Auto: true}}, nil
+}
+
+// ShowText is the markdown of each of drafts, which the hook's message and
+// bot-sessions show both print.
+func ShowText(drafts []chatcheck.Draft) string {
 	var texts []string
 	for _, d := range drafts {
 		texts = append(texts, chatcheck.Markdown(d))
 	}
-	return Action{Dir: dir, Args: args, Prompt: strings.Join(texts, "\n"), Targets: Targets{Auto: true}}, nil
+	return strings.Join(texts, "\n")
 }
 
 // ShowMessage is the text that the agent's UI shows in the maintainer's
