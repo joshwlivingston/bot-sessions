@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -58,7 +57,8 @@ func (e *env) runRenderPlan(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	draft, err := renderedPlan(root, n)
-	if errors.Is(err, fs.ErrNotExist) {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
 		fmt.Fprintf(stderr, "bot-sessions render-plan: %v\n", err)
 		return 1
 	}
@@ -66,7 +66,8 @@ func (e *env) runRenderPlan(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bot-sessions render-plan: %s is invalid:\n%v\n", planFormFile(n), err)
 		return 1
 	}
-	if err := writeAtomic(filepath.Join(root, filepath.FromSlash(draftFile(n))), draft); err != nil {
+	path := filepath.Join(root, filepath.FromSlash(draftFile(n)))
+	if err := writeFileAtomic(filepath.Dir(path), filepath.Base(path), draft); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions render-plan: %v\n", err)
 		return 1
 	}
@@ -82,28 +83,4 @@ func renderedPlan(root string, n int) ([]byte, error) {
 		return nil, err
 	}
 	return planform.Render(n, f), nil
-}
-
-// writeAtomic replaces the file at path with data, so a reader sees either
-// the old file or the whole new one.
-func writeAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	// CreateTemp makes the file readable only by its owner.
-	err = tmp.Chmod(0o644)
-	if err == nil {
-		_, err = tmp.Write(data)
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
-	}
-	return err
 }

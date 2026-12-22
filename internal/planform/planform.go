@@ -27,8 +27,9 @@ type Step struct {
 	Verify []string `json:"verify"`
 }
 
-// Load reads and validates the form at path. Each problem names the field
-// to fix, and the error lists every problem, one per line.
+// Load reads and validates the form at path. A read error is an
+// *fs.PathError. Otherwise each problem names the field to fix, and the
+// error lists every problem, one per line.
 func Load(path string) (Form, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -38,10 +39,10 @@ func Load(path string) (Form, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&f); err != nil {
-		return Form{}, fmt.Errorf("%s: %v", path, err)
+		return Form{}, err
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return Form{}, fmt.Errorf("%s: write one JSON object", path)
+		return Form{}, errors.New("write one JSON object")
 	}
 	return f, f.validate()
 }

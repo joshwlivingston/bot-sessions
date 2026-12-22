@@ -4,7 +4,6 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -28,20 +27,16 @@ const valid = `{
 }`
 
 func TestLoad(t *testing.T) {
-	cases := []struct {
-		name, form, want string
-		// suffix is true when the message starts with the temporary path.
-		suffix bool
-	}{
-		{"no branch", `{"steps": [{"title": "t", "do": ["d"], "verify": ["v"]}]}`, "branch: write one line", false},
-		{"two-line branch", `{"branch": "a\nb", "steps": [{"title": "t", "do": ["d"], "verify": ["v"]}]}`, "branch: write one line", false},
-		{"no steps", `{"branch": "b"}`, "steps: add at least one step", false},
-		{"blank title", `{"branch": "b", "steps": [{"title": " ", "do": ["d"], "verify": ["v"]}]}`, "steps[0].title: write one line", false},
-		{"no verify", `{"branch": "b", "steps": [{"title": "t", "do": ["d"], "verify": ["v"]}, {"title": "t", "do": ["d"]}]}`, "steps[1].verify: add at least one bullet", false},
-		{"two-line bullet", `{"branch": "b", "steps": [{"title": "t", "do": ["d", "e", "f\ng"], "verify": ["v"]}]}`, "steps[0].do[2]: write one line", false},
-		{"every problem", `{"branch": "", "steps": [{"title": "t", "do": [], "verify": [""]}]}`, "branch: write one line\nsteps[0].do: add at least one bullet\nsteps[0].verify[0]: write one line", false},
-		{"unknown field", `{"branch": "b", "steps": [{"title": "t", "do": ["d"], "verify": ["v"], "notes": "n"}]}`, `json: unknown field "notes"`, true},
-		{"two objects", valid + "{}", "write one JSON object", true},
+	cases := []struct{ name, form, want string }{
+		{"no branch", `{"steps": [{"title": "t", "do": ["d"], "verify": ["v"]}]}`, "branch: write one line"},
+		{"two-line branch", `{"branch": "a\nb", "steps": [{"title": "t", "do": ["d"], "verify": ["v"]}]}`, "branch: write one line"},
+		{"no steps", `{"branch": "b"}`, "steps: add at least one step"},
+		{"blank title", `{"branch": "b", "steps": [{"title": " ", "do": ["d"], "verify": ["v"]}]}`, "steps[0].title: write one line"},
+		{"no verify", `{"branch": "b", "steps": [{"title": "t", "do": ["d"], "verify": ["v"]}, {"title": "t", "do": ["d"]}]}`, "steps[1].verify: add at least one bullet"},
+		{"two-line bullet", `{"branch": "b", "steps": [{"title": "t", "do": ["d", "e", "f\ng"], "verify": ["v"]}]}`, "steps[0].do[2]: write one line"},
+		{"every problem", `{"branch": "", "steps": [{"title": "t", "do": [], "verify": [""]}]}`, "branch: write one line\nsteps[0].do: add at least one bullet\nsteps[0].verify[0]: write one line"},
+		{"unknown field", `{"branch": "b", "steps": [{"title": "t", "do": ["d"], "verify": ["v"], "notes": "n"}]}`, `json: unknown field "notes"`},
+		{"two objects", valid + "{}", "write one JSON object"},
 	}
 	for _, c := range cases {
 		_, err := load(t, c.form)
@@ -50,12 +45,6 @@ func TestLoad(t *testing.T) {
 			continue
 		}
 		got := err.Error()
-		if c.suffix {
-			if !strings.HasSuffix(got, c.want) {
-				t.Errorf("%s: Load = %q, want a suffix %q", c.name, got, c.want)
-			}
-			continue
-		}
 		if got != c.want {
 			t.Errorf("%s: Load = %q, want %q", c.name, got, c.want)
 		}

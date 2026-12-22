@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -60,7 +61,21 @@ func TestRenderPlan(t *testing.T) {
 	if got := readFile(t, filepath.Join(dir, "plans", "7.draft.md")); got != want {
 		t.Errorf("invalid form: draft = %q, want it unchanged as %q", got, want)
 	}
-	if tmps, _ := filepath.Glob(filepath.Join(dir, "plans", "7.draft.md.*")); len(tmps) > 0 {
-		t.Errorf("temporary files stay: %v", tmps)
+	assertNoTempFiles(t, filepath.Join(dir, "plans"))
+
+	for _, c := range []struct{ name, form, want string }{
+		{"malformed form", `{"branch": `, "bot-sessions render-plan: plans/7.json is invalid:\nunexpected EOF\n"},
+		{"unknown field", `{"branch": "b", "notes": "n"}`, "bot-sessions render-plan: plans/7.json is invalid:\njson: unknown field \"notes\"\n"},
+	} {
+		writeFile(t, filepath.Join(dir, "plans", "7.json"), c.form)
+		stdout.Reset()
+		stderr.Reset()
+		if code := e.run([]string{"render-plan", "7"}, &stdout, &stderr); code != 1 || stderr.String() != c.want {
+			t.Errorf("%s: exit code = %d, stderr = %q, want 1 and %q", c.name, code, stderr.String(), c.want)
+		}
+	}
+	stderr.Reset()
+	if code := e.run([]string{"render-plan", "8"}, &stdout, &stderr); code != 1 || !strings.HasPrefix(stderr.String(), "bot-sessions render-plan: open ") || !strings.Contains(stderr.String(), "8.json") {
+		t.Errorf("missing form: exit code = %d, stderr = %q, want 1 and the open error", code, stderr.String())
 	}
 }
