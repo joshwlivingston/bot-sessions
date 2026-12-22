@@ -205,22 +205,16 @@ func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve
 }
 
 // Direct serves Codex in a session that bot-sessions didn't open, without
-// a wrapper or its broker. The session lacks a mode, so it can't file an
-// issue. A command that the maintainer confirms goes back to Codex as Codex
-// sent it. A protected bot-sessions command still checks for a live
-// session's broker when it runs, and fails without one. self is the
-// installed bot-sessions.
+// a wrapper. It runs the session's broker itself, for the Codex process that
+// started it, until Codex exits. The session lacks a mode, so it can't file
+// an issue. self is the installed bot-sessions.
 func Direct(ctx context.Context, self string, resolve approval.Resolver, rules Rules) error {
-	return Serve(ctx, "", broker.Shell(), self, resolve, directAuthorize, rules)
-}
-
-// directAuthorize returns the confirmed command as it is, and ignores the
-// grants that end a call, which have nothing to drop without a broker.
-func directAuthorize(g broker.Grant) (string, error) {
-	if len(g.Actions) == 0 {
-		return "", nil
+	b, err := broker.NewDirect(Codex{}, self)
+	if err != nil {
+		return err
 	}
-	return g.Call.Command, nil
+	defer func() { _ = b.Close() }()
+	return Serve(ctx, "", broker.Shell(), self, resolve, b.Authorize, rules)
 }
 
 // field is one key of a hook handler, in the order that Codex's docs list

@@ -58,17 +58,31 @@ func Ancestry(pid int) ([]Process, error) {
 func Self() (Process, error) { return identify(os.Getpid()) }
 
 func Connect(parent Process) (net.Conn, error) {
-	c, err := dial(parent.Key())
+	c, peer, err := Dial(parent.Key())
 	if err != nil {
 		return nil, err
 	}
-	peer, err := Peer(c, false)
-	if err != nil || peer != parent {
+	if peer != parent {
 		c.Close()
 		return nil, errors.New("couldn't verify the session wrapper")
 	}
-	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 	return c, nil
+}
+
+// Dial connects to the listener at key and identifies the process that
+// listens. The caller decides whether to trust that process.
+func Dial(key string) (net.Conn, Process, error) {
+	c, err := dial(key)
+	if err != nil {
+		return nil, Process{}, err
+	}
+	peer, err := Peer(c, false)
+	if err != nil {
+		c.Close()
+		return nil, Process{}, err
+	}
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	return c, peer, nil
 }
 
 func Peer(c net.Conn, server bool) (Process, error) {

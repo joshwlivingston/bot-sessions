@@ -231,7 +231,13 @@ func TestDirectApproval(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	forms := 0
-	server := approvalServer("", "bash", "", nil, directAuthorize, nil)
+	const run = "bot-sessions approval run ref"
+	server := approvalServer("", "bash", "", nil, func(g broker.Grant) (string, error) {
+		if len(g.Actions) == 0 {
+			return "", nil
+		}
+		return run, nil
+	}, nil)
 	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		forms++
 		_, tail, _ := strings.Cut(req.Params.Message, "Type ")
@@ -263,11 +269,14 @@ func TestDirectApproval(t *testing.T) {
 	if got := check("PermissionRequest", plan); got != "{}" {
 		t.Errorf("PermissionRequest before approval: %s, want {}", got)
 	}
-	allow := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"command":"` + plan + `"}}}`
+	allow := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"command":"` + run + `"}}}`
 	if got := check("PreToolUse", plan); got != allow || forms != 1 {
 		t.Errorf("confirmed command: %s, %d forms, want %s after one form", got, forms, allow)
 	}
-	if got, want := check("PermissionRequest", plan), `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`; got != want {
+	if got := check("PermissionRequest", plan); got != "{}" {
+		t.Errorf("PermissionRequest for the original command: %s, want {}", got)
+	}
+	if got, want := check("PermissionRequest", run), `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`; got != want {
 		t.Errorf("PermissionRequest after approval: %s, want %s", got, want)
 	}
 	var out struct {
