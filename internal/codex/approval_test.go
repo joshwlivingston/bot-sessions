@@ -1,0 +1,225 @@
+package codex
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func TestCancelledApproval(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	call := broker.Call{Session: "s", Turn: "t", ID: "call", Event: "PreToolUse", Command: "bot-sessions plan 4", Cwd: t.TempDir(), Shell: "bash"}
+	g := broker.Grant{Call: call, Actions: []approval.Action{{Dir: call.Cwd, Args: []string{"plan", "4"}}}}
+	var events []string
+	result, run := authorizeOnce(ctx, g, func(g broker.Grant) (string, error) {
+		events = append(events, g.Call.Event)
+		if g.Call.Event == "PreToolUse" {
+			cancel()
+			return "bot-sessions approval run ref", nil
+		}
+		return "", nil
+	})
+	if out := result.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "deny") || strings.Contains(out, "approval run") || run != "" || !slices.Equal(events, []string{"PreToolUse", "PostToolUse"}) {
+		t.Fatalf("late approval: %s, grants %v, want a denial that withdraws the ticket", out, events)
+	}
+}
+
+func TestRulesTool(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	server := approvalServer("draft", "bash", "", nil, nil, func(cwd, call string) (string, error) {
+		if cwd != dir {
+			t.Errorf("rules(%q, %q)", cwd, call)
+		}
+		if call != "rules shared-rules" {
+			return "", errors.New("unknown rule call")
+		}
+		return "# Shared rules", nil
+	})
+	a, b := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss.Close() }()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, nil).Connect(t.Context(), b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	launch := ruleHash("# Shared rules")
+	for _, tt := range []struct {
+		cwd, call, hash, want string
+		isError               bool
+	}{
+		{dir, "rules shared-rules", launch, `{"hookSpecificOutput":{"additionalContext":"# Shared rules","hookEventName":"SessionStart"}}`, false},
+		{dir, "rules shared-rules", ruleHash("# Older rules"), "session rules changed during startup, restart the session", true},
+		{dir, "rules other", launch, "unknown rule call", true},
+		{"relative", "rules shared-rules", launch, "the rules hook lacks the session's absolute directory", true},
+	} {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "rules", Arguments: map[string]string{"cwd": tt.cwd, "call": tt.call, "hash": tt.hash}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Content[0].(*mcp.TextContent).Text; got != tt.want || res.IsError != tt.isError {
+			t.Errorf("call %q, hash %q, cwd %q: %s, error %v", tt.call, tt.hash, tt.cwd, got, res.IsError)
+		}
+	}
+}
+
+func TestApprovalForm(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const both = "bot-sessions plan 2 && bot-sessions review 3"
+	for _, tt := range []struct {
+		reply, command, want string
+		forms, grants        int
+	}{
+		{"read", "bot-sessions status", "{}", 0, 0},
+		{"PostToolUse", "", "{}", 0, 1},
+		{"Stop", "", "{}", 0, 1},
+		{"Interrupt", "", "{}", 0, 1},
+		{"accept", both, "allow", 1, 1},
+		{"cancel", both, "deny", 1, 0},
+		{"decline", both, "deny", 1, 0},
+		{"empty", both, "deny", 1, 0},
+		{"forged", both, "deny", 1, 0},
+		{"disconnect", both, "deny", 1, 0},
+		{"timeout", both, "deny", 1, 0},
+		{"unreadable", "bot-sessions issue --repo o/r --title T --body-file missing", "deny", 0, 0},
+	} {
+		t.Run(tt.reply, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			forms, grants := 0, 0
+			server := approvalServer("draft", "bash", "", nil, func(g broker.Grant) (string, error) {
+				grants++
+				if tt.command == "" {
+					if g.Call.ID != "call" || g.Call.Event != tt.reply || len(g.Actions) != 0 {
+						t.Errorf("cleanup: %+v", g)
+					}
+					return "", nil
+				}
+				if g.Call.Command != both || len(g.Actions) != 2 {
+					t.Errorf("unexpected grant: %+v", g)
+				}
+				return "runner", nil
+			}, nil)
+			client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+				forms++
+				msg := req.Params.Message
+				if !strings.Contains(msg, dir) || !strings.Contains(msg, both) || strings.Count(msg, "Action:") != 2 {
+					t.Errorf("form: %s", msg)
+				}
+				switch tt.reply {
+				case "disconnect":
+					return nil, errors.New("disconnected")
+				case "timeout":
+					return nil, context.DeadlineExceeded
+				case "cancel", "decline":
+					return &mcp.ElicitResult{Action: tt.reply}, nil
+				case "empty":
+					return &mcp.ElicitResult{Action: "accept"}, nil
+				}
+				_, tail, _ := strings.Cut(msg, "Type ")
+				confirmation, _, _ := strings.Cut(tail, " to run")
+				if tt.reply == "forged" {
+					confirmation = "approve another call"
+				}
+				return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirmation": confirmation}}, nil
+			}})
+			a, b := mcp.NewInMemoryTransports()
+			ss, err := server.Connect(ctx, a, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ss.Close() }()
+			cs, err := client.Connect(ctx, b, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cs.Close() }()
+			event := "PreToolUse"
+			if tt.command == "" {
+				event = tt.reply
+			}
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: event, Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: tt.command}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(got, tt.want) || forms != tt.forms || grants != tt.grants {
+				t.Fatalf("%s, %d forms, %d grants", got, forms, grants)
+			}
+		})
+	}
+}
+
+func TestPermissionRequest(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	forms := 0
+	server := approvalServer("build", "bash", "", nil, func(broker.Grant) (string, error) {
+		return "bot-sessions approval run ref1", nil
+	}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		forms++
+		_, tail, _ := strings.Cut(req.Params.Message, "Type ")
+		confirmation, _, _ := strings.Cut(tail, " to run")
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirmation": confirmation}}, nil
+	}})
+	a, b := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss.Close() }()
+	cs, err := client.Connect(t.Context(), b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	check := func(event, turn, command string) string {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: event, Session: "s", Turn: turn, ID: "call", Cwd: dir, Command: command}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	const run = "bot-sessions approval run ref1"
+	for _, command := range []string{"gh pr list", "bot-sessions plan 4", run} {
+		if got := check("PermissionRequest", "t", command); got != "{}" {
+			t.Errorf("%q before approval: %s", command, got)
+		}
+	}
+	if forms != 0 {
+		t.Errorf("%d forms before approval, want none", forms)
+	}
+	const allow = `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`
+	for _, tt := range []struct{ end, turn, command, want string }{
+		{"", "t", "bot-sessions approval run ref2", "{}"},
+		{"", "other", run, "{}"},
+		{"", "t", run, allow},
+		{"PermissionRequest", "t", run, "{}"},
+		{"PostToolUse", "t", run, "{}"},
+		{"Stop", "t", run, "{}"},
+		{"Interrupt", "t", run, "{}"},
+	} {
+		if got := check("PreToolUse", "t", "bot-sessions plan 4"); !strings.Contains(got, `"command":"`+run+`"`) {
+			t.Fatalf("approval: %s", got)
+		}
+		if tt.end != "" {
+			check(tt.end, "t", run)
+		}
+		if got := check("PermissionRequest", tt.turn, tt.command); got != tt.want {
+			t.Errorf("%q in turn %q after %q: %s, want %s", tt.command, tt.turn, tt.end, got, tt.want)
+		}
+	}
+}

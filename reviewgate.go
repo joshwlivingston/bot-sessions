@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -53,26 +53,33 @@ func defaultListReviews(e *env, dir string, args ...string) ([]roborev.Job, erro
 // both branch reviews of HEAD are done and closed. Any failure lets the turn end,
 // so a broken roborev or git can't trap the session.
 func (e *env) runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
-	cwd, err := claude.ReadStop(e.stdin)
+	cwd, err := e.hookAgent(false).ReadStop(e.stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: reading the hook input: %v\n", err)
 		return 0
 	}
-	branch, err := e.git.Output(cwd, "symbolic-ref", "-q", "--short", "HEAD")
-	if err != nil {
-		return 0 // detached HEAD
+	if reason := (&stepChecks{e: e}).reviewReason(cwd, branchReview, stderr); reason != "" {
+		agent.BlockStop(stdout, reason)
 	}
-	if branch == e.defaultBranch(cwd) {
-		return 0
+	return 0
+}
+
+func (c *stepChecks) reviewReason(cwd string, branchReview bool, stderr io.Writer) string {
+	e := c.e
+	if c.Branch(cwd) == "" {
+		return ""
 	}
 	jobs, err := e.listReviews(e, cwd)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: roborev list: %v\n", err)
-		return 0
+		return ""
 	}
 	skipped, err := e.skippedJobs(cwd)
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions review-gate: reading the skipped jobs: %v\n", err)
+	} else {
+		// Readiness and the Stop decision must see the same jobs.
+		c.reviews = &reviewState{dir: cwd, jobs: jobs, skipped: skipped}
 	}
 	reason := gateReason(jobs, skipped)
 	if branchReview {
@@ -82,11 +89,7 @@ func (e *env) runReviewGate(branchReview bool, stdout, stderr io.Writer) int {
 		}
 		reason = joinReasons(reason, line)
 	}
-	if reason == "" {
-		return 0
-	}
-	claude.BlockStop(stdout, reason)
-	return 0
+	return reason
 }
 
 // gateReason lists the jobs that keep the turn going, with the command to

@@ -26,14 +26,14 @@ func newBuildCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(buildSynopsis, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\n" + buildHelp,
-		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		Annotations: toolsAnnotation("git", "gh", "roborev", "wt", "tmux"),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runBuild(all, kinds, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "approve and continue every recorded plan session")
 	addKindFlags(cmd.Flags(), &kinds)
-	addClaudeArgsFlag(cmd, e)
+	addAgentFlags(cmd, e)
 	return cmd
 }
 
@@ -97,7 +97,7 @@ func (e *env) startBuildSessions(issues []int, all, ask bool, earlier error, std
 			words = append(words, strconv.Itoa(n))
 		}
 		old := e.runArgs
-		e.runArgs = e.withClaudeArgs(words)
+		e.runArgs = e.withAgentArgs(words)
 		defer func() { e.runArgs = old }()
 	}
 	if len(ready) > 0 {

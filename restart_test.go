@@ -28,7 +28,7 @@ func runningSession(t *testing.T, e *env, dir string, n int, mode, branch string
 	wt = branchWorktree(t, e, dir, n, branch)
 	wrapper = startSleeper(t)
 	claude = startSleeper(t)
-	addRecord(t, e, session.Session{Issue: n, Mode: mode, WrapperPID: wrapper.pid, ClaudePID: claude.pid, Worktree: wt, Started: claude.started})
+	addRecord(t, e, session.Session{Issue: n, Mode: mode, WrapperPID: wrapper.pid, AgentPID: claude.pid, Worktree: wt, Started: claude.started})
 	return wt, wrapper, claude
 }
 
@@ -586,5 +586,43 @@ func TestRestartAll(t *testing.T) {
 	}
 	if got, want := queuedIssues(t, e), []int{14, 40}; !slices.Equal(got, want) {
 		t.Errorf("queue = %v, want %v", got, want)
+	}
+}
+
+func TestRestartQueuedAgent(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, e.dir, 14, "build", "feat/x")
+	if err := e.updateQueue(func(q *queueState) {
+		q.Issues = []int{14}
+		q.Agents = map[int]string{14: "codex"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runRestartCode(e, "14"); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], "codex") {
+		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+	}
+	if code, _, stderr := runRestartCode(e, "14", "--agent", "claude"); code != 0 || loadQueue(t, e).Agents[14] != "claude" {
+		t.Fatalf("queue %v, stderr %q", loadQueue(t, e), stderr)
+	}
+}
+
+func TestRestartFreshAgent(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, e.dir, 14, "build", "feat/x")
+	if _, err := e.updateRecord(worktreeOf(t, e, 14), func(r *session.Session) { r.Agent = "codex" }); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		flags []string
+		want  string
+	}{{nil, "codex"}, {[]string{"--agent", "claude"}, "claude"}} {
+		*tabs = nil
+		if code, _, stderr := runRestartCode(e, append([]string{"--mode", "plan", "--fresh", "14"}, tc.flags...)...); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tc.want) {
+			t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+		}
 	}
 }

@@ -8,61 +8,90 @@
 </div>
 
 ```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 50, 'rankSpacing': 50, 'subGraphTitleMargin': {'top': 10, 'bottom': 15}}}}%%
+
 flowchart TD
-    subgraph top [" "]
-        direction LR
-        draft["Draft"]
-        issue(["Issue"])
-        plan["Plan"]
+
+    main(["main"])
+    maintainer{"You"}
+
+    subgraph workflow [" "]
+        subgraph Definition ["1. Scope"]
+            draft["Draft"]
+            issue(["Issue"])
+            plan["Plan"]
+        end
+
+        subgraph Execution ["2. Execution"]
+            build["Build"]
+            pr(["PR"])
+            review["Review"]
+        end
     end
 
-    subgraph bottom [" "]
-        direction RL
-        build["Build"]
-        pr(["PR"])
-        review["Review"]
-        main(["main"])
-    end
-
-    %% Happy path
-    draft e01@==>|issue| issue
-    issue e02@==>|plan| plan
-    plan e03@==>|build| build
-    build e04@==>|submit| pr
-    pr e05@==>|review| review
-    review e06@==>|merge| main
-    main e07@==>|draft| draft
+    %% Happy path (must come before maintainer edges so DFS breaks review ==> main)
+    review e006@==> main
+    draft e001@==> issue
+    issue e002@==> plan
+    build e004@==> pr
+    pr e005@==> review
+    plan e003@==> build
+    
 
     %% Restarts
-    review e08@-.->|restart -m build| build
-    review e09@-.->|restart -m plan| plan
-    build e10@-.->|restart -m plan| plan
-    review e11@-.->|draft| draft
-    build e12@-.->|draft| draft
-    plan e13@-.->|draft| draft
+    main e110@==> draft
+    review e101@-.-> build
+    review e102@-.-> plan
+    review e104@-.-> draft
+    build e103@-.-> plan
+    build e105@-.-> draft
+    plan e106@-.-> draft
 
-    %% Github light/dark mode-friendly styling
+    %% Self-loops
+    plan e107@-.-> plan
+    build e108@-.-> build
+    review e109@-.-> review
+
+    %% Entry points from You (ordered longest-span first to fan cleanly down the left)
+    maintainer==>|review| review
+    maintainer==>|build| build
+    maintainer==>|plan| plan
+    maintainer==>|draft| draft
+
+    %% Invisible anchor: forces You to rank 0 so initOrder places the fan left of main
+    maintainer ~~~ main
+
+    %% Styling
     classDef sessionNode fill:#1f6feb22,stroke:#1f6feb,stroke-width:2px
     classDef ghNode fill:#23863622,stroke:#238636,stroke-width:2px
     class draft,plan,build,review sessionNode
-    class issue,gh_plan,pr,main ghNode
-    style top fill:none,stroke:none
-    style bottom fill:none,stroke:none
+    class issue,pr,main ghNode
+
+    style workflow fill:none,stroke:none
+    style Definition fill:#8b949e11,stroke:none
+    style Execution fill:#8b949e11,stroke:none
+
+    %% Mute restart and self-loop lines (indices 6-15; invisible link is index 20)
+    linkStyle 6,7,8,9,10,11,12,13,14,15 stroke-opacity:0.35,stroke-width:1.5px
 
     %% Animations
-    e01@{ animation: slow }
-    e02@{ animation: slow }
-    e03@{ animation: slow }
-    e04@{ animation: slow }
-    e05@{ animation: slow }
-    e06@{ animation: slow }
-    e07@{ animation: slow }
-    e08@{ animation: slow }
-    e09@{ animation: slow }
-    e10@{ animation: slow }
-    e11@{ animation: slow }
-    e12@{ animation: slow }
-    e13@{ animation: slow }
+    e001@{ animation: slow }
+    e002@{ animation: slow }
+    e003@{ animation: slow }
+    e004@{ animation: slow }
+    e005@{ animation: slow }
+    e006@{ animation: slow }
+    e101@{ animation: slow }
+    e102@{ animation: slow }
+    e103@{ animation: slow }
+    e104@{ animation: slow }
+    e105@{ animation: slow }
+    e106@{ animation: slow }
+    e107@{ animation: slow }
+    e108@{ animation: slow }
+    e109@{ animation: slow }
+    e110@{ animation: slow }
+
 ```
 
 ## Install

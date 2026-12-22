@@ -42,8 +42,8 @@ type fakeBranchReview struct {
 
 type queuedRun struct {
 	dir, prompt, label string
-	// roborevArgs holds the flags for roborev run.
-	roborevArgs []string
+	// reviewerArgs holds the flags for roborev run.
+	reviewerArgs []string
 }
 
 func (f *fakeBranchReview) install(t *testing.T, e *env) {
@@ -66,7 +66,7 @@ func (f *fakeBranchReview) install(t *testing.T, e *env) {
 		if f.failLabel != "" && strings.HasPrefix(label, f.failLabel) {
 			return 0, errors.New("roborev run: daemon not running")
 		}
-		f.runs = append(f.runs, queuedRun{dir, prompt, label, e.roborevArgs})
+		f.runs = append(f.runs, queuedRun{dir, prompt, label, e.reviewerArgs})
 		return 41 + len(f.runs), nil
 	}
 }
@@ -252,35 +252,73 @@ func TestReviewBranchUsesTheSessionsIssueWhenThePullRequestClosesNone(t *testing
 	}
 }
 
-func TestReviewBranchRoborevArgs(t *testing.T) {
+func TestReviewBranchReviewerArgs(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
 	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
 	f.install(t, e)
-	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 || len(f.runs) != 2 || len(f.runs[0].roborevArgs)+len(f.runs[1].roborevArgs) != 0 {
+	if code, _, stderr := runReviewBranchIn(t, e, dir); code != 0 || len(f.runs) != 2 || len(f.runs[0].reviewerArgs)+len(f.runs[1].reviewerArgs) != 0 {
 		t.Fatalf("without the flag: exit code = %d, runs = %v, stderr:\n%s", code, f.runs, stderr)
 	}
 	f.runs = nil
-	if code, _, stderr := runReviewBranchIn(t, e, dir, "--roborev-args", "--agent codex"); code != 0 || len(f.runs) != 2 {
+	if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-args", "--agent codex"); code != 0 || len(f.runs) != 2 {
 		t.Fatalf("exit code = %d, runs = %v, stderr:\n%s", code, f.runs, stderr)
 	}
 	want := []string{"--agent", "codex"}
 	for _, r := range f.runs {
-		if !slices.Equal(r.roborevArgs, want) {
-			t.Errorf("%s flags = %q, want %q", r.label, r.roborevArgs, want)
+		if !slices.Equal(r.reviewerArgs, want) {
+			t.Errorf("%s flags = %q, want %q", r.label, r.reviewerArgs, want)
 		}
 	}
 }
 
-func TestReviewBranchRoborevArgsUnclosedQuote(t *testing.T) {
+func TestReviewerAgent(t *testing.T) {
+	t.Parallel()
+	e, dir, _ := branchReviewRepo(t)
+	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir, Agent: "codex"})
+	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
+	f.install(t, e)
+	for _, tc := range []struct{ agent, args, problem string }{
+		{"other", "", "choose claude or codex"},
+		{"claude", "--agent=codex", "either --reviewer-agent"},
+	} {
+		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-agent", tc.agent, "--reviewer-args", tc.args); code == 0 || !strings.Contains(stderr, tc.problem) || len(f.runs) != 0 {
+			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
+		}
+	}
+	for _, args := range []string{"--agent codex", "--agent=codex"} {
+		f.runs = nil
+		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-agent", "codex", "--reviewer-args", args); code != 0 || len(f.runs) != 2 {
+			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
+		}
+		for _, r := range f.runs {
+			if !slices.Equal(r.reviewerArgs, strings.Fields(args)) {
+				t.Errorf("%s flags = %q", r.label, r.reviewerArgs)
+			}
+		}
+	}
+	for choice, name := range map[string]string{"claude": "claude-code", "codex": "codex"} {
+		f.runs = nil
+		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-agent", choice, "--reviewer-args", "--model test"); code != 0 || len(f.runs) != 2 {
+			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
+		}
+		for _, r := range f.runs {
+			if !slices.Equal(r.reviewerArgs, []string{"--agent", name, "--model", "test"}) {
+				t.Errorf("%s flags = %q", r.label, r.reviewerArgs)
+			}
+		}
+	}
+}
+
+func TestReviewBranchReviewerArgsUnclosedQuote(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
 	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir})
 	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
 	f.install(t, e)
-	code, _, stderr := runReviewBranchIn(t, e, dir, "--roborev-args", `--agent "codex`)
-	if want := "bot-sessions review-branch: --roborev-args has an unclosed \" quote\n"; code != 2 || !strings.HasPrefix(stderr, want) {
+	code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-args", `--agent "codex`)
+	if want := "bot-sessions review-branch: --reviewer-args has an unclosed \" quote\n"; code != 2 || !strings.HasPrefix(stderr, want) {
 		t.Errorf("exit code = %d, stderr = %q, want 2 and %q", code, stderr, want)
 	}
 	if len(f.runs) > 0 {

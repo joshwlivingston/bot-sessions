@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -16,14 +17,15 @@ import (
 // it. Its hand-over state and a draft session's filed issues change only
 // through its methods.
 type Session struct {
+	Agent string
 	Issue int
 	Mode  string
-	// WrapperPID is the bot-sessions session process that runs Claude Code
+	// WrapperPID is the bot-sessions session process that runs the agent
 	// in the session's tab. It stays 0 until the wrapper starts.
 	WrapperPID int
-	ClaudePID  int
+	AgentPID   int
 	Worktree   string
-	// Started follows the creation of the wrapper and Claude Code, because
+	// Started follows the creation of the wrapper and the agent, because
 	// the PID checks reject a process created after it.
 	Started time.Time
 	// ClosingPID is the process that is cleaning up the session, and
@@ -47,6 +49,10 @@ type Session struct {
 	// after the wrapper takes next.
 	next    []string
 	handOff bool
+	// reminded is true once the Stop hook has kept the current turn going
+	// to run a hand-off command that the turn's last message shows. The
+	// maintainer's next message clears it.
+	reminded bool
 	// restarted is true once restart, run inside the session, has opened
 	// the tab that replaces it. The review gate then lets the session's turn
 	// end without a branch review of HEAD. The new session's record starts
@@ -61,10 +67,11 @@ type Session struct {
 // record is a Session's entry in sessions.json. Its field names and order
 // match what earlier releases wrote.
 type record struct {
+	Agent          string    `json:"provider,omitempty"`
 	Issue          int       `json:"issue"`
 	Mode           string    `json:"mode"`
 	WrapperPID     int       `json:"wrapperPid"`
-	ClaudePID      int       `json:"claudePid"`
+	AgentPID       int       `json:"claudePid"`
 	Worktree       string    `json:"worktree"`
 	Started        time.Time `json:"started"`
 	ClosingPID     int       `json:"closingPid,omitempty"`
@@ -75,16 +82,18 @@ type record struct {
 	Prompted       time.Time `json:"prompted,omitzero"`
 	Next           []string  `json:"next,omitempty"`
 	HandOff        bool      `json:"handOff,omitempty"`
+	Reminded       bool      `json:"handOffReminded,omitempty"`
 	Restarted      bool      `json:"restarted,omitempty"`
 	Error          string    `json:"error,omitempty"`
 }
 
 func (s Session) MarshalJSON() ([]byte, error) {
 	return json.Marshal(record{
+		Agent:          s.Agent,
 		Issue:          s.Issue,
 		Mode:           s.Mode,
 		WrapperPID:     s.WrapperPID,
-		ClaudePID:      s.ClaudePID,
+		AgentPID:       s.AgentPID,
 		Worktree:       s.Worktree,
 		Started:        s.Started,
 		ClosingPID:     s.ClosingPID,
@@ -95,6 +104,7 @@ func (s Session) MarshalJSON() ([]byte, error) {
 		Prompted:       s.prompted,
 		Next:           s.next,
 		HandOff:        s.handOff,
+		Reminded:       s.reminded,
 		Restarted:      s.restarted,
 		Error:          s.Error,
 	})
@@ -106,10 +116,11 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*s = Session{
+		Agent:          r.Agent,
 		Issue:          r.Issue,
 		Mode:           r.Mode,
 		WrapperPID:     r.WrapperPID,
-		ClaudePID:      r.ClaudePID,
+		AgentPID:       r.AgentPID,
 		Worktree:       r.Worktree,
 		Started:        r.Started,
 		ClosingPID:     r.ClosingPID,
@@ -117,8 +128,9 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		Error:          r.Error,
 		ready:          r.Ready,
 		prompted:       r.Prompted,
-		next:           nextWithoutContinue(r.Next),
+		next:           agentFlags(nextWithoutContinue(r.Next)),
 		handOff:        r.HandOff,
+		reminded:       r.Reminded,
 		restarted:      r.Restarted,
 		filed:          r.Filed,
 		filedIssues:    r.FiledIssues,
@@ -132,6 +144,22 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 func nextWithoutContinue(next []string) []string {
 	if len(next) > 0 && next[0] == "continue" {
 		return next[1:]
+	}
+	return next
+}
+
+// agentFlags returns next with the --provider and --provider-args flags
+// that earlier releases saved renamed to --agent and --agent-args, so the
+// hand-off command still parses.
+func agentFlags(next []string) []string {
+	for i, w := range next {
+		for old, renamed := range map[string]string{"--provider": "--agent", "--provider-args": "--agent-args"} {
+			if w == old {
+				next[i] = renamed
+			} else if v, ok := strings.CutPrefix(w, old+"="); ok {
+				next[i] = renamed + "=" + v
+			}
+		}
 	}
 	return next
 }
@@ -157,7 +185,19 @@ func (s Session) Restarted() bool { return s.restarted }
 // Prompt records a message from the maintainer at at. The session waits
 // for its next turn to end.
 func (s *Session) Prompt(at time.Time) {
-	s.ready, s.prompted = false, at
+	s.ready, s.prompted, s.reminded = false, at, false
+}
+
+// RemindHandOff records that the Stop hook keeps the current turn going
+// once, to run a hand-off command that the turn's last message shows. It
+// reports false, and records nothing, when the hook already kept the turn
+// going or the session has a next command.
+func (s *Session) RemindHandOff() bool {
+	if s.reminded || len(s.next) > 0 {
+		return false
+	}
+	s.reminded = true
+	return true
 }
 
 // EndTurn records the end of a turn. ready is whether the step's work is
@@ -186,7 +226,7 @@ func (s *Session) RecordNext(args []string) bool {
 // that still runs.
 func (s *Session) TakeNext() []string {
 	next := s.next
-	s.next, s.handOff, s.WrapperPID, s.ClaudePID = nil, true, 0, 0
+	s.next, s.handOff, s.WrapperPID, s.AgentPID = nil, true, 0, 0
 	return next
 }
 
@@ -200,6 +240,13 @@ func (s *Session) SetRestarted(on bool) {
 // leaves out a record with another mode, which an older bot-sessions wrote.
 func (s Session) Known() bool {
 	return s.Step() != nil
+}
+
+// InPlace reports whether the session runs in a folder that bot-sessions
+// didn't create: a session without a mode, or a setup session. The wrapper
+// drops its record when the agent exits, and the folder stays.
+func (s Session) InPlace() bool {
+	return s.Mode == "" || s.Mode == SetupMode
 }
 
 // HasIssue reports whether the session belongs to an issue. A session

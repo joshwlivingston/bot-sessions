@@ -23,6 +23,7 @@ var versionOutputs = map[string]string{
 	"gh":      "gh version 2.86.0 (2026-01-21)\nhttps://github.com/cli/cli/releases/tag/v2.86.0\n",
 	"roborev": "roborev v0.69.0\n",
 	"claude":  "2.1.332 (Claude Code)\n",
+	"codex":   "codex-cli 0.176.0\n",
 	"tmux":    "tmux 3.4\n",
 }
 
@@ -106,11 +107,22 @@ func TestDoctorAllTools(t *testing.T) {
 	}
 }
 
+func TestDoctorCodexOnly(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	fakeStart(t, e, "linux")
+	e.lookPath = missingTool("claude")
+	code, out, stderr := runDoctorCode(t, e)
+	if code != 0 || !strings.Contains(out, "ok   codex: codex-cli 0.176.0") || strings.Contains(out, "fail claude:") {
+		t.Fatalf("doctor: %d %s %s", code, out, stderr)
+	}
+}
+
 func TestDoctorProblems(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	fakeStart(t, e, "darwin")
-	e.lookPath = missingTool("claude", "git")
+	e.lookPath = missingTool("claude", "codex", "git")
 	e.ghAuth = ghSignedOut
 	code, stdout, stderr := runDoctorCode(t, e)
 	if code != 1 || stderr != "" {
@@ -386,7 +398,13 @@ func TestDoctorSessionToken(t *testing.T) {
 				return 422
 			}
 			return readOnlySession(session, method, path)
-		}, "\nwarn session token: GH_TOKEN can write to me/r\n     -> bot-sessions doctor -h\n"},
+		}, "\nwarn session token: GH_TOKEN has write access to issues on me/r\n     -> bot-sessions doctor -h\n"},
+		{"writes to some areas", "session", func(session bool, method, path string) int {
+			if session && (path == "repos/me/r/issues" || path == "repos/me/r/pulls" || path == "repos/o/r/contents/.bot-sessions-doctor") {
+				return 422
+			}
+			return readOnlySession(session, method, path)
+		}, "\nwarn session token: GH_TOKEN has write access to contents on o/r, and write access to issues and pull requests on me/r\n     -> bot-sessions doctor -h\n"},
 		{"unreadable", "", func(session bool, method, path string) int {
 			if session {
 				return 401

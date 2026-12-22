@@ -7,7 +7,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 
 	// main.go's version variable holds the build's own version.
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
@@ -159,7 +162,7 @@ func TestToolVersionUsesAdapters(t *testing.T) {
 	}
 	e := testEnv(t, t.TempDir())
 	e.git.Command, e.gh.Command, e.roborev.Command = adapter("adapter-git"), adapter("adapter-gh"), adapter("adapter-roborev")
-	e.claude.Command = func(context.Context, ...string) *exec.Cmd {
+	e.claude.NewCmd = func(context.Context, ...string) *exec.Cmd {
 		return helperCommand("stdout", "adapter-claude", "1.2.3")
 	}
 	for _, name := range []string{"git", "gh", "roborev", "claude"} {
@@ -170,5 +173,48 @@ func TestToolVersionUsesAdapters(t *testing.T) {
 	}
 	if _, err := e.toolVersion(e, "wt"); err == nil {
 		t.Error("toolVersion(wt) succeeded, want an error because wt has no version command")
+	}
+}
+
+func TestAgentRequirements(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.lookPath = missingTool("claude", "codex")
+	for _, a := range agentList(e.claude) {
+		err := e.requireAgents(a.Name())
+		fix := e.fixFor(a.Requirement().Install)
+		if err == nil || !strings.HasPrefix(err.Error(), a.Name()+" is not installed") || !strings.Contains(err.Error(), fix) {
+			t.Errorf("requireAgents(%s) = %v, want %s missing with fix %q", a.Name(), err, a.Name(), fix)
+		}
+	}
+	e.lookPath = missingTool()
+	e.toolVersion = fakeVersionOutput("codex", "codex-cli 0.176.0")
+	if err := e.requireAgents("codex"); err != nil {
+		t.Errorf("requireAgents(codex) with codex 0.176.0 = %v, want nil", err)
+	}
+}
+
+func TestAgentPrerequisites(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ agent, missing, version, want string }{
+		{"codex", "claude", "", ""},
+		{"claude", "codex", "", ""},
+		{"codex", "codex", "", codex.InstallPage},
+		{"codex", "claude", "codex-cli 0.175.0", "0.176.0"},
+	} {
+		e := testEnv(t, newStartRepo(t))
+		tabs := fakeStart(t, e, "windows")
+		e.lookPath = missingTool(tt.missing)
+		if tt.version != "" {
+			e.toolVersion = fakeVersionOutput("codex", tt.version)
+		}
+		code, _, stderr := runPlanCode(e, "14", "--agent", tt.agent)
+		if tt.want == "" {
+			if code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tt.agent) {
+				t.Errorf("agent %s: %v %s", tt.agent, *tabs, stderr)
+			}
+		} else if code != 1 || !strings.Contains(stderr, tt.want) || len(*tabs) != 0 {
+			t.Errorf("expected %s, got %s, %v", tt.want, stderr, *tabs)
+		}
 	}
 }

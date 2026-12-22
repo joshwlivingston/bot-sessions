@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -267,6 +268,236 @@ func TestSessionHookStopMarksHandOff(t *testing.T) {
 			}
 			if !slices.Equal(records[0].Next(), tc.next) {
 				t.Errorf("next = %q, want %q", records[0].Next(), tc.next)
+			}
+		})
+	}
+}
+
+func codexTurn(t *testing.T, e *env, input string) (session.Session, string) {
+	t.Helper()
+	e.stdin = strings.NewReader(input)
+	var out, diag bytes.Buffer
+	if code := e.run([]string{"session-hook", "--codex"}, &out, &diag); code != 0 || diag.Len() != 0 {
+		t.Fatalf("session-hook: %d, %s", code, diag.String())
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records %v: %v", records, err)
+	}
+	var result struct{ Decision, Reason string }
+	if out.Len() != 0 && (json.Unmarshal(out.Bytes(), &result) != nil || result.Decision != "block" || result.Reason == "") {
+		t.Fatalf("unexpected output %s", out.String())
+	}
+	return records[0], result.Reason
+}
+
+func TestCodexPlanTurns(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "main")
+	t.Setenv(worktreeEnv, dir)
+	waitRecords(t, e, session.Session{Agent: "codex", Issue: 14, Mode: "plan", Worktree: dir})
+	setIssueStates(t, e, map[int]string{14: "OPEN"})
+	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan")
+	done := turnInput("Stop", t.TempDir(), "Ready.")
+	check := func(input string, want bool) {
+		t.Helper()
+		if rec, reason := codexTurn(t, e, input); rec.Ready() != want || reason != "" {
+			t.Fatalf("%s: ready %v, reason %q", input, rec.Ready(), reason)
+		}
+	}
+	for _, input := range []string{turnInput("Stop", dir, "**Proceed?**"), `{"hook_event_name":"Stop"}`, `{"hook_event_name":"Stop","last_assistant_message":null}`} {
+		check(done, true)
+		check(input, false)
+	}
+	check(done, true)
+	checkWait(t, e, []string{"14", "--timeout", "1s"}, 0, "#14 plan session is ready\n", "")
+	e.now = func() time.Time { return time.Now().Add(time.Minute) }
+	check(turnInput("UserPromptSubmit", dir, ""), false)
+	check(done, false)
+}
+
+func TestCodexReviewStops(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "feat/x")
+	t.Setenv(worktreeEnv, dir)
+	waitRecords(t, e, session.Session{Agent: "codex", Issue: 14, Mode: "build", Worktree: dir})
+	setIssueStates(t, e, map[int]string{14: "OPEN"})
+	merged := false
+	e.mergedPR = func(*env, string, string) (bool, error) { return merged, nil }
+	var jobs []roborev.Job
+	e.listReviews = func(*env, string, ...string) ([]roborev.Job, error) { return jobs, nil }
+	stop := func(want string, ready bool) {
+		t.Helper()
+		rec, reason := codexTurn(t, e, turnInput("Stop", dir, "Done."))
+		if rec.Ready() != ready || (want == "") != (reason == "") || !strings.Contains(reason, want) {
+			t.Fatalf("ready %v, reason %q, want %v, %q", rec.Ready(), reason, ready, want)
+		}
+	}
+	jobs = []roborev.Job{{ID: 1, Status: "running"}}
+	stop("Job 1 is running", false)
+	jobs[0].Status = "done"
+	stop("Job 1 is done and open", false)
+	if rec, reason := codexTurn(t, e, turnInput("Stop", dir, "**Accept the finding?**")); rec.Ready() || reason != "" {
+		t.Fatalf("question ready %v, blocked %q", rec.Ready(), reason)
+	}
+	stop("Job 1 is done and open", false)
+	jobs[0].Closed = true
+	stop("", true)
+	codexTurn(t, e, turnInput("UserPromptSubmit", dir, ""))
+	if _, err := e.updateRecord(dir, func(r *session.Session) { r.Mode = "review" }); err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	diff := roborev.Job{ID: 2, GitRef: branchReviewRef(head), Status: "done", Closed: true}
+	pr := roborev.Job{ID: 3, GitRef: prReviewRef(head), Status: "done", Closed: true}
+	jobs = []roborev.Job{diff}
+	stop("lacks a branch review", false)
+	jobs = []roborev.Job{pr}
+	stop("lacks a branch review", false)
+	jobs = []roborev.Job{diff, pr}
+	jobs[0].Status, jobs[1].Status = "failed", "failed"
+	jobs[0].Closed, jobs[1].Closed = false, false
+	writeFile(t, filepath.Join(dir, ".git", "bot-sessions-skipped-jobs"), "2\n")
+	stop("Job 3 failed", false)
+	jobs[1] = pr
+	stop("", false)
+	jobs[0] = diff
+	stop("", false)
+	merged = true
+	stop("", true)
+	checkWait(t, e, []string{"14", "--timeout", "1s"}, 0, "#14 review session is ready\n", "")
+	codexTurn(t, e, turnInput("UserPromptSubmit", dir, ""))
+	commitAll(t, dir, "fix")
+	stop("lacks a branch review", false)
+	if _, err := e.updateRecord(dir, func(r *session.Session) { r.SetRestarted(true) }); err != nil {
+		t.Fatal(err)
+	}
+	merged = false
+	stop("", false)
+}
+
+func TestCodexThreadName(t *testing.T) {
+	e := testEnv(t, t.TempDir())
+	dir := gateRepo(t, e, "main")
+	draft := filepath.Join(dir, ".bot-sessions", "worktrees", "draft-3")
+	mustGit(t, dir, "worktree", "add", "--detach", draft)
+	repo := filepath.Base(dir)
+	var renames []string
+	var fail error
+	e.renameThread = func(wt, id, name string) error {
+		renames = append(renames, wt+"|"+id+"|"+name)
+		return fail
+	}
+	stop := `{"hook_event_name":"Stop","session_id":"019a-thread","last_assistant_message":"Ready?"}`
+	run := func(args ...string) string {
+		t.Helper()
+		e.stdin = strings.NewReader(stop)
+		var out, diag bytes.Buffer
+		if code := e.run(append([]string{"session-hook"}, args...), &out, &diag); code != 0 {
+			t.Fatalf("session-hook: %d, %s", code, diag.String())
+		}
+		return diag.String()
+	}
+	for _, tc := range []struct {
+		rec  session.Session
+		want string
+	}{
+		{session.Session{Agent: "codex", Issue: 14, Mode: "build", Worktree: dir}, dir + "|019a-thread|" + repo + "/14 (build)"},
+		{session.Session{Agent: "codex", Mode: "draft", Worktree: draft}, draft + "|019a-thread|" + repo + "/draft-3 (draft)"},
+	} {
+		renames = nil
+		t.Setenv(worktreeEnv, tc.rec.Worktree)
+		setSessionsDir(t, e)
+		addRecord(t, e, tc.rec)
+		if diag := run("--codex"); diag != "" || !slices.Equal(renames, []string{tc.want}) {
+			t.Fatalf("%s: renames %q, stderr %q, want %q", tc.rec.Mode, renames, diag, tc.want)
+		}
+	}
+	renames = nil
+	data, _ := json.Marshal(map[string]string{"hook_event_name": "Stop", "session_id": "019a-thread", "cwd": draft, "last_assistant_message": "Ready?"})
+	stop = string(data)
+	if diag := run(); diag != "" || len(renames) != 0 {
+		t.Fatalf("Claude Code Stop renamed %q, stderr %q", renames, diag)
+	}
+	fail = errors.New("no rollout found")
+	setSessionsDir(t, e)
+	addRecord(t, e, session.Session{Agent: "codex", Issue: 14, Mode: "plan", Worktree: dir})
+	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan")
+	stop = `{"hook_event_name":"Stop","session_id":"019a-thread","last_assistant_message":"Ready."}`
+	if diag := run("--codex"); diag != "bot-sessions session-hook: renaming the Codex thread: no rollout found\n" {
+		t.Fatalf("stderr %q", diag)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 || !records[0].Ready() {
+		t.Fatalf("records %+v, error %v, want the plan session ready", records, err)
+	}
+}
+
+func TestSessionHookRemindsHandOff(t *testing.T) {
+	for _, args := range [][]string{{"session-hook"}, {"session-hook", "--codex"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			e := testEnv(t, t.TempDir())
+			root := gateRepo(t, e, "main")
+			t.Setenv(worktreeEnv, root)
+			addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: root, Started: time.Now()})
+			stop := func(event, last string) (session.Session, string) {
+				t.Helper()
+				e.stdin = strings.NewReader(turnInput(event, root, last))
+				var out, diag bytes.Buffer
+				if code := e.run(args, &out, &diag); code != 0 || diag.Len() != 0 {
+					t.Fatalf("exit code = %d, stderr = %q", code, diag.String())
+				}
+				records, err := e.loadSessions()
+				if err != nil || len(records) != 1 {
+					t.Fatalf("records %v: %v", records, err)
+				}
+				var result struct{ Decision, Reason string }
+				if out.Len() != 0 && (json.Unmarshal(out.Bytes(), &result) != nil || result.Decision != "block") {
+					t.Fatalf("stdout = %s", out.String())
+				}
+				return records[0], result.Reason
+			}
+			command := "bot-sessions -C " + root + " build 14"
+			shown := "The plan is ready.\n\n```\n" + command + "\n```\n"
+			if _, reason := stop("Stop", "Next, run "+command+"."); reason != "" {
+				t.Errorf("the command in prose blocked the turn: %q", reason)
+			}
+			if _, reason := stop("Stop", "```\n"+command+"\n```\n\nShall I run it?"); reason != "" {
+				t.Errorf("a question after the command blocked the turn: %q", reason)
+			}
+			rec, reason := stop("Stop", shown)
+			if rec.Ready() || rec.Next() != nil {
+				t.Errorf("reminded record: ready %v, next %q", rec.Ready(), rec.Next())
+			}
+			assertGolden(t, "handoff-stop-reason", strings.ReplaceAll(reason, root, "<root>"))
+			if rec, reason := stop("Stop", shown); reason != "" || rec.Worktree != root || rec.Next() != nil {
+				t.Errorf("second end of the turn: reason %q, worktree %q, next %q", reason, rec.Worktree, rec.Next())
+			}
+			stop("UserPromptSubmit", "")
+			if _, reason := stop("Stop", shown); reason == "" {
+				t.Error("the turn after a prompt passed without a reminder")
+			}
+			stop("UserPromptSubmit", "")
+			plan := filepath.Join(root, "plans", "14.draft.md")
+			if err := os.MkdirAll(filepath.Dir(plan), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, plan, "# Plan")
+			later := time.Now().Add(time.Hour)
+			if err := os.Chtimes(plan, later, later); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.updateRecord(root, func(r *session.Session) { r.RecordNext([]string{"build", "14"}) }); err != nil {
+				t.Fatal(err)
+			}
+			if rec, reason := stop("Stop", shown); reason != "" || !rec.HandedOff() {
+				t.Errorf("approved hand-off: reason %q, handed off %v", reason, rec.HandedOff())
 			}
 		})
 	}

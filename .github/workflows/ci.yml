@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -35,6 +36,117 @@ jobs:
         with:
           version: v2.16
       - run: go build ./...
-      # Pull requests skip the tests. Each push to main runs them.
-      - if: github.event_name == 'push'
+      - if: github.event_name != 'pull_request'
         run: go test ./...
+
+  latest-tools:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install the latest GitHub CLI
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $release = gh api repos/cli/cli/releases/latest | ConvertFrom-Json
+          $version = $release.tag_name.TrimStart('v')
+          $arch = @{ X64 = 'amd64'; ARM64 = 'arm64' }[$env:RUNNER_ARCH]
+          $platform = @{ Linux = 'linux'; Windows = 'windows'; macOS = 'macOS' }[$env:RUNNER_OS]
+          $extension = if ($platform -eq 'linux') { 'tar.gz' } else { 'zip' }
+          $name = "gh_${version}_${platform}_${arch}.${extension}"
+          $asset = $release.assets | Where-Object name -eq $name
+          if (!$asset) { throw "GitHub CLI release asset $name is missing." }
+          $archive = Join-Path $env:RUNNER_TEMP $name
+          $directory = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP latest-gh)
+          Invoke-WebRequest $asset.browser_download_url -OutFile $archive
+          if ("sha256:$((Get-FileHash -LiteralPath $archive).Hash)" -ne $asset.digest) {
+            throw "GitHub CLI archive digest verification failed."
+          }
+          tar -xf $archive -C $directory.FullName
+          $executable = Get-ChildItem $directory.FullName -File -Recurse |
+            Where-Object Name -In gh, gh.exe
+          if (@($executable).Count -ne 1) { throw "Expected one gh executable in $name." }
+          $executable.DirectoryName >> $env:GITHUB_PATH
+          "LATEST_GH_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Install Git build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libexpat1-dev zlib1g-dev
+      - name: Build and install the latest Git source release
+        if: runner.os != 'Windows'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          source=https://www.kernel.org/pub/software/scm/git
+          checksums=$(curl -fsSL --retry 3 "$source/sha256sums.asc")
+          version=$(printf '%s\n' "$checksums" |
+            sed -nE 's/^[[:xdigit:]]+[[:space:]]+git-([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?)\.tar\.gz$/\1/p' |
+            sort -t . -k1,1nr -k2,2nr -k3,3nr -k4,4nr |
+            sed -n '1p')
+          test -n "$version"
+          archive="git-$version.tar.gz"
+          curl -fsSL --retry 3 "$source/$archive" -o "$archive"
+          # Catch download corruption before building Git.
+          printf '%s\n' "$checksums" | awk -v archive="$archive" '$2 == archive' | shasum -a 256 -c -
+          tar -xzf "$archive"
+          prefix="$RUNNER_TEMP/latest-git"
+          make -C "git-$version" -j 4 prefix="$prefix" NO_GETTEXT=YesPlease install
+          printf '%s\n' "$prefix/bin" >> "$GITHUB_PATH"
+          printf 'LATEST_GIT_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Install the latest Git for Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $release = gh api repos/git-for-windows/git/releases/latest | ConvertFrom-Json
+          $arch = @{ X64 = '64-bit'; ARM64 = 'arm64' }[$env:RUNNER_ARCH]
+          $asset = $release.assets | Where-Object name -Like "PortableGit-*-$arch.7z.exe"
+          if (!$asset) { throw "Portable Git for Windows release asset for $arch is missing." }
+          $archive = Join-Path $env:RUNNER_TEMP $asset.name
+          $directory = Join-Path $env:RUNNER_TEMP latest-git
+          Invoke-WebRequest $asset.browser_download_url -OutFile $archive
+          if ("sha256:$((Get-FileHash -LiteralPath $archive).Hash)" -ne $asset.digest) {
+            throw "Portable Git archive digest verification failed."
+          }
+          & "$env:ProgramFiles/7-Zip/7z.exe" x $archive "-o$directory" -y
+          (Join-Path $directory cmd) >> $env:GITHUB_PATH
+          "LATEST_GIT_VERSION=$($release.tag_name.TrimStart('v'))" >> $env:GITHUB_ENV
+      - name: Verify active Git and GitHub CLI versions
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $git = git --version
+          $gh = gh --version
+          $git
+          $gh
+          if ($git -cne "git version $env:LATEST_GIT_VERSION") {
+            throw "Expected Git $env:LATEST_GIT_VERSION on PATH."
+          }
+          $expected = [regex]::Escape($env:LATEST_GH_VERSION)
+          if ($gh[0] -cnotmatch "^gh version $expected(?: |$)") {
+            throw "Expected GitHub CLI $env:LATEST_GH_VERSION on PATH."
+          }
+      - run: go test ./...
+      # The fixtures require an initial commit and squash merges in a dedicated
+      # repository. The token needs write access to its contents, issues,
+      # pull requests, and workflows.
+      - name: Check GitHub CLI against a dedicated test repository
+        env:
+          LATEST_TOOLS_INTEGRATION: '1'
+          LATEST_TOOLS_TEST_REPO: ${{ vars.LATEST_TOOLS_TEST_REPO }}
+          LATEST_TOOLS_TEST_TOKEN: ${{ secrets.LATEST_TOOLS_TEST_TOKEN }}
+        run: go test -count=1 -run '^TestLatestTools' . ./internal/gh

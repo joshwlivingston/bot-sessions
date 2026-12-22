@@ -25,12 +25,13 @@ func newQueueCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(queueSynopsis, "bot-sessions "),
 		Short:       queueSummary,
 		Long:        queueSummary + "\n\n" + queueHelp,
-		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		Annotations: toolsAnnotation("git", "gh", "roborev", "wt", "tmux"),
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
 		opts.intervalSet = cmd.Flags().Changed("interval")
 		return e.runQueue(opts, args, stdout, stderr)
 	})
+	addAgentFlags(cmd, e)
 	flags := cmd.Flags()
 	flags.BoolVarP(&opts.all, "all", "a", false, "queue every open issue without a recorded session that bot-sessions --all skips as blocked; with --remove, empty the queue")
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, queue the issues without asking")
@@ -87,8 +88,9 @@ type queueOptions struct {
 // queueState is what queue.json holds.
 type queueState struct {
 	// Issues are the queued issues, sorted.
-	Issues []int        `json:"issues"`
-	Poller *pollerState `json:"poller,omitempty"`
+	Issues []int          `json:"issues"`
+	Agents map[int]string `json:"providers,omitempty"`
+	Poller *pollerState   `json:"poller,omitempty"`
 	// Interval is how long the poller waits between checks, as a Go
 	// duration. Empty means queueInterval.
 	Interval string `json:"interval,omitempty"`
@@ -137,6 +139,10 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 		return 2
 	}
 	switch {
+	case e.argsSet && !opts.refresh:
+		return usage("--agent-args needs --refresh")
+	case e.agent != "" && !opts.refresh && (opts.remove || !opts.all && len(args) == 0):
+		return usage("--agent needs issues to queue, --all or --refresh")
 	case opts.poll && (opts.all || opts.yes || opts.remove || opts.refresh || opts.stop || opts.intervalSet || len(args) > 0):
 		return usage("--poll can't be used with other flags or numbers")
 	case opts.refresh && (opts.all || opts.yes || opts.remove || opts.stop || opts.intervalSet || len(args) > 0):
@@ -227,6 +233,7 @@ func (e *env) enqueue(issues []int, stdout, stderr io.Writer) int {
 	if len(added) == 0 {
 		return code
 	}
+	e.indexAgents(records)
 	if err := e.addToQueue(added); err != nil {
 		return fail(err)
 	}
@@ -286,6 +293,7 @@ func (e *env) queueAll(yes bool, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "queued no issue")
 		return 0
 	}
+	e.indexAgents(records)
 	if err := e.addToQueue(issues); err != nil {
 		return fail(err)
 	}
@@ -359,6 +367,7 @@ func (e *env) dequeue(all bool, items issuerange.Selection, stdout, stderr io.Wr
 		for _, n := range q.Issues {
 			named := all || slices.ContainsFunc(items, func(it issuerange.Item) bool { return it.Number == n || it.Range.Contains(n) })
 			if named {
+				delete(q.Agents, n)
 				removed = append(removed, n)
 			} else {
 				kept = append(kept, n)
@@ -418,7 +427,13 @@ func (e *env) addToQueue(issues []int) error {
 		for _, n := range issues {
 			if !slices.Contains(q.Issues, n) {
 				q.Issues = append(q.Issues, n)
+			} else if e.agent == "" {
+				continue
 			}
+			if q.Agents == nil {
+				q.Agents = make(map[int]string)
+			}
+			q.Agents[n] = e.selectedAgent(n)
 		}
 		slices.Sort(q.Issues)
 	})
@@ -686,6 +701,8 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 	if err != nil {
 		return fail(err)
 	}
+	code := 0
+	agents := make(map[int]string)
 	var ready, dropped []int
 	for _, n := range issues {
 		f := facts[n]
@@ -716,9 +733,30 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 			q.Poller.Checked = e.now()
 		}
 		queued := func(n int) bool { return slices.Contains(q.Issues, n) }
-		ready = slices.DeleteFunc(ready, func(n int) bool { return !queued(n) })
+		ready = slices.DeleteFunc(ready, func(n int) bool {
+			if !queued(n) {
+				return true
+			}
+			if e.agent != "" {
+				return false
+			}
+			if err := validateAgent(recordedAgent(q.Agents[n])); err != nil {
+				code = fail(fmt.Errorf("#%d: %w", n, err))
+				return true
+			}
+			if name := q.Agents[n]; name != "" {
+				agents[n] = name
+			}
+			return false
+		})
 		dropped = slices.DeleteFunc(dropped, func(n int) bool { return !queued(n) })
-		q.Issues = slices.DeleteFunc(q.Issues, func(n int) bool { return slices.Contains(ready, n) || slices.Contains(dropped, n) })
+		q.Issues = slices.DeleteFunc(q.Issues, func(n int) bool {
+			if slices.Contains(ready, n) || slices.Contains(dropped, n) {
+				delete(q.Agents, n)
+				return true
+			}
+			return false
+		})
 	})
 	if err != nil {
 		return fail(err)
@@ -727,17 +765,21 @@ func (e *env) checkQueue(root string, pid int, issues []int, lines bool, stdout,
 		fmt.Fprintf(stderr, "bot-sessions queue: #%d isn't an issue in %s; took it off the queue\n", n, repo)
 	}
 	if len(ready) == 0 {
-		return 0
+		return code
 	}
 	fmt.Fprintf(stdout, "took %s off the queue\n", refs(ready))
-	steps, ok := e.issueSteps(ready, nil, "", stderr)
+	run := *e
+	run.dequeuedAgents = agents
+	steps, ok := run.issueSteps(ready, nil, "", stderr)
 	if !ok {
 		return 1
 	}
 	// Every question that a step asks reads no.
-	run := *e
 	run.stdin = strings.NewReader("")
-	return run.runSteps(steps, false, false, stdout, stderr)
+	if run.runSteps(steps, false, false, stdout, stderr) != 0 {
+		return 1
+	}
+	return code
 }
 
 // timeWriter starts each line with the time, for the poller's log.

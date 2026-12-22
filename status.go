@@ -19,7 +19,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
@@ -523,11 +522,10 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 		}
 		return info.ModTime(), true
 	}
-	sessions, err := e.buildSessions(worktrees)
+	sessions, untracked, err := e.buildSessions(worktrees)
 	if err != nil {
 		return nil, err
 	}
-	items := classify(repo, planSaved, sessions)
 	records, err := e.loadSessions()
 	if err != nil {
 		return nil, err
@@ -537,7 +535,13 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 		if r.Known() && r.HasIssue() && r.Error != "" {
 			failed[r.Issue] = true
 		}
+		if untracked[recordedAgent(r.Agent)] && r.Mode == "build" && r.Issue > 0 &&
+			r.WrapperPID > 0 && r.AgentPID > 0 && inWorktree(r.Worktree, worktrees) &&
+			!r.Closing() && e.sessionRunning(r) && e.newRunner(e).Running(r.AgentPID, r.Started) {
+			sessions[r.Issue] = true
+		}
 	}
+	items := classify(repo, planSaved, sessions)
 	q, err := e.loadQueue()
 	if err != nil {
 		return nil, err
@@ -559,25 +563,32 @@ func defaultLoadRepo(e *env, ctx context.Context, root, remote string) (gh.Repo,
 	return e.gh.OpenWork(ctx, host, repo)
 }
 
-// buildSessions finds the issues for which a Claude Code session started
-// in one of the worktrees with the build prompt. A transcript that fails
-// to read is skipped, because sessions only add to what GitHub shows.
-func (e *env) buildSessions(worktrees []string) (map[int]bool, error) {
+// buildSessions finds the issues for which an agent's session started in
+// one of the worktrees with the build prompt. A transcript that fails to
+// read is skipped, because sessions only add to what GitHub shows.
+// untracked names each agent that keeps no transcripts, whose running
+// build sessions the status report counts from their records instead.
+func (e *env) buildSessions(worktrees []string) (sessions map[int]bool, untracked map[string]bool, err error) {
 	promptRE := regexp.MustCompile(`^build (\d+)$`)
-	prompts, err := claude.FirstPrompts(e.claudeProjectsDir(), worktrees)
-	if err != nil {
-		return nil, err
-	}
-	sessions := map[int]bool{}
-	for _, p := range prompts {
-		m := promptRE.FindStringSubmatch(p.Text)
-		if m == nil || !inWorktree(p.Cwd, worktrees) {
-			continue
+	sessions, untracked = map[int]bool{}, map[string]bool{}
+	for _, a := range agentList(e.claude) {
+		prompts, ok, err := a.FirstPrompts(worktrees)
+		if err != nil {
+			return nil, nil, err
 		}
-		n, _ := strconv.Atoi(m[1])
-		sessions[n] = true
+		if !ok {
+			untracked[a.Name()] = true
+		}
+		for _, p := range prompts {
+			m := promptRE.FindStringSubmatch(p.Text)
+			if m == nil || !inWorktree(p.Cwd, worktrees) {
+				continue
+			}
+			n, _ := strconv.Atoi(m[1])
+			sessions[n] = true
+		}
 	}
-	return sessions, nil
+	return sessions, untracked, nil
 }
 
 func inWorktree(cwd string, worktrees []string) bool {

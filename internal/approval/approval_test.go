@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -101,7 +102,7 @@ func branchRepo(t *testing.T, branch string) string {
 func runInput(t *testing.T, input string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := Run(strings.NewReader(input), &stdout, &stderr)
+	code := Run(claude.Claude{}, strings.NewReader(input), &stdout, &stderr, nil)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -113,7 +114,8 @@ func hookInput(t *testing.T, event, tool, command, cwd string) string {
 	if tool == "PowerShell" {
 		psExe = toolPowerShell()
 	}
-	_, drafts, _ := lineReason(command, psExe, cwd)
+	self, _ := os.Executable()
+	drafts := Evaluate(command, psExe, cwd, os.Getenv(session.ModeEnv), self, nil).drafts
 	var shown []string
 	for _, d := range drafts {
 		for _, title := range d.Titles {
@@ -273,17 +275,6 @@ func decision(t *testing.T, event, tool, command, dir string) string {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	return "none"
-}
-
-// unshownReason returns the reason when stdout asks with the unshown draft
-// warning, and fails otherwise.
-func unshownReason(t *testing.T, stdout string) string {
-	t.Helper()
-	reason := askReason(t, stdout)
-	if !strings.HasPrefix(reason, chatcheck.UnshownWarning+"\n\n") {
-		t.Errorf("reason = %q, want it to start with the unshown draft warning", reason)
-	}
-	return reason
 }
 
 // unshownDenial returns the reason when stdout denies with the unshown draft
@@ -691,13 +682,16 @@ func TestSubmitPrompt(t *testing.T) {
 	}
 	repo = filepath.FromSlash(strings.TrimSpace(string(top)))
 	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
-	mustGit(t, repo, "worktree", "add", "-q", "-b", "feat/x", filepath.Join(repo, ".claude", "worktrees", "issue-3"))
+	mustGit(t, repo, "worktree", "add", "-q", "-b", "feat/x", session.IssueDir(repo, 3))
+	// The hook finds issue worktrees only under session.WorktreesFolder.
+	mustGit(t, repo, "worktree", "add", "-q", "-b", "feat/y", filepath.Join(repo, ".claude", "worktrees", "issue-6"))
 	if err := os.Mkdir(filepath.Join(repo, "plans"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(repo, "plans", "3.pr.md"), "feat: add x\r\n\r\nAdds x.\r\n\r\nCloses #3.\r\n")
 	// Issue 5's draft outlived its worktree, so submit --all leaves it out.
 	writeFile(t, filepath.Join(repo, "plans", "5.pr.md"), "feat: add y\n\nCloses #5.\n")
+	writeFile(t, filepath.Join(repo, "plans", "6.pr.md"), "feat: add z\n\nCloses #6.\n")
 	shown := "Repository: o/r (from the origin remote)\nArguments: %s\nIssue: #3\nPush: feat/x to origin (o/r)\nTitle: feat: add x\nBody:\nAdds x.\n\nCloses #3."
 	for _, tc := range []struct{ name, command, want string }{
 		{"number", "bot-sessions submit 3", strings.Replace(shown, "%s", "#3", 1)},
@@ -709,11 +703,17 @@ func TestSubmitPrompt(t *testing.T) {
 			if !strings.Contains(reason, "Action: bot-sessions submit\n"+tc.want) {
 				t.Errorf("reason = %q, want it to contain %q", reason, tc.want)
 			}
-			if strings.Contains(reason, "#5") {
-				t.Errorf("reason = %q, want it to leave out #5", reason)
+			if strings.Contains(reason, "#5") || strings.Contains(reason, "#6") {
+				t.Errorf("reason = %q, want it to leave out #5 and #6", reason)
 			}
 		})
 	}
+	t.Run("worktree under .claude/worktrees", func(t *testing.T) {
+		_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions submit 6", repo))
+		if want := "Push: (git lists no worktree for #6, so submit stops for it) to origin"; !strings.Contains(askReason(t, stdout), want) {
+			t.Errorf("reason = %q, want it to contain %q", askReason(t, stdout), want)
+		}
+	})
 	t.Run("draft written earlier in the line", func(t *testing.T) {
 		command := "cat > plans/3.pr.md <<'EOF'\nfix: other\n\nOther.\nEOF\nbot-sessions submit 3"
 		_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", command, repo))
@@ -865,6 +865,135 @@ func TestHandOffPrompt(t *testing.T) {
 	}
 }
 
+func TestSetupDraftPrompt(t *testing.T) {
+	repo := branchRepo(t, "main")
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	file := filepath.Join(t.TempDir(), "finding.md")
+	if err := os.WriteFile(file, []byte("Add the bug label.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(session.ModeEnv, session.SetupMode)
+	for _, tc := range []struct{ name, command, want string }{
+		{"message", `bot-sessions draft "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nMessage:\nAdd the bug label."},
+		{"file", "bot-sessions draft --file " + filepath.ToSlash(file), "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nFile: " + filepath.ToSlash(file) + "\nMessage:\nAdd the bug label."},
+		{"issue draft", `bot-sessions issue draft "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nMessage:\nAdd the bug label."},
+		{"codex args", `bot-sessions draft --agent codex --agent-args "--model gpt-5" "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nAgent: codex\nAgent flags: --model gpt-5\nMessage:\nAdd the bug label."},
+		{"claude args", `bot-sessions draft --agent-args "--model opus" "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nAgent flags: --model opus\nMessage:\nAdd the bug label."},
+		{"two messages", "bot-sessions draft Add label", "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nProblem: the command gives 2 messages, and bot-sessions draft takes one"},
+		{"message and file", "bot-sessions draft --file " + filepath.ToSlash(file) + " x", "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nProblem: the command gives a message and --file, and bot-sessions draft refuses both"},
+		{"nothing", "bot-sessions draft", "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nProblem: the command lacks a message and --file, and bot-sessions draft refuses it"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", tc.command, repo))
+			if got := askReason(t, stdout); got != tc.want {
+				t.Errorf("reason = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if _, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions draft -h", repo)); stdout != "" {
+		t.Errorf("help: stdout = %q, want no prompt", stdout)
+	}
+	t.Setenv(session.ModeEnv, "build")
+	if _, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", `bot-sessions draft "Add the bug label."`, repo)); stdout != "" {
+		t.Errorf("build session: stdout = %q, want no prompt", stdout)
+	}
+}
+
+func TestBranchBuildPrompt(t *testing.T) {
+	repo := branchRepo(t, "main")
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	branch := filepath.Join(t.TempDir(), "bot-sessions.exe")
+	other := filepath.Join(t.TempDir(), "bot-sessions.exe")
+	installed := filepath.Join(t.TempDir(), "bot-sessions.exe")
+	writeFile(t, branch, "branch build")
+	writeFile(t, other, "another build")
+	writeFile(t, installed, "installed build")
+	quoted := func(path string) string { return "'" + filepath.ToSlash(path) + "'" }
+	draft := quoted(branch) + ` draft "Add the bug label."`
+	t.Setenv(session.ModeEnv, "build")
+	_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", draft, repo))
+	assertGolden(t, "approval-branch-build-draft", strings.ReplaceAll(askReason(t, stdout), branch, "<branch>"))
+	if got := Evaluate(quoted(branch)+" plan 3", "", repo, "build", installed, nil).Request; !strings.Contains(got, "Action: bot-sessions plan\nProgram: "+branch+"\n") {
+		t.Errorf("plan: request = %q, want it to name the program", got)
+	}
+	for _, tc := range []struct{ psExe, command string }{
+		{"", `PATH="/x:$PATH" bot-sessions draft "Add the bug label."`},
+		{"", `PATH+=:/x bot-sessions draft x`},
+		{"", `export PATH=/x:$PATH; bot-sessions draft "Add the bug label."`},
+		{"", `PATH=/x bash -c 'bot-sessions draft "Add the bug label."'`},
+		{"pwsh", `$env:Path = 'C:\x;' + $env:Path; bot-sessions draft 'Add the bug label.'`},
+		{"pwsh", `$env:Path+=';C:\x'; bot-sessions draft x`},
+		{"", `export PATH=/x:$PATH; bot-sessions plan 3`},
+		{"", `env -u PATH bot-sessions plan 3`},
+		{"", `env -C . PATH=/x:$PATH bot-sessions plan 3`},
+		{"", `/usr/bin/env PATH=/x:$PATH bot-sessions plan 3`},
+		{"", `builtin export PATH=/x:$PATH; bot-sessions plan 3`},
+		{"", `command export PATH=/x:$PATH; bot-sessions plan 3`},
+		{"", `command -- export PATH=/x:$PATH; bot-sessions plan 3`},
+		{"", `env -SPATH=/x:/usr/bin bot-sessions plan 3`},
+		{"", `alias bot-sessions=/x/bot-sessions; bot-sessions plan 3`},
+		{"", `unalias bot-sessions; bot-sessions plan 3`},
+		{"pwsh", `Set-Alias bot-sessions C:\x\bot-sessions.exe; bot-sessions plan 3`},
+		{"pwsh", `Remove-Item Alias:bot-sessions; bot-sessions plan 3`},
+		{"pwsh", `Set-Item Env:PATH 'C:\x'; bot-sessions draft x`},
+		{"pwsh", `Microsoft.PowerShell.Management\Set-Item Env:PATH 'C:\x'; bot-sessions draft x`},
+		{"", `bot-sessions() { ./x "$@"; }; bot-sessions plan 3`},
+		{"", `bot-sessions () { ./x "$@"; }; bot-sessions plan 3`},
+		{"", `PATH=/x:$PATH:/y/bot-sessions; bot-sessions plan 3`},
+		{"", `export bot-sessions PATH=/x:$PATH; bot-sessions plan 3`},
+	} {
+		if d := Evaluate(tc.command, tc.psExe, repo, "build", installed, nil); d.Denial != denyChangedLookup || len(d.Actions) != 0 {
+			t.Errorf("%s: denial = %q, actions = %+v, want the changed lookup denial", tc.command, d.Denial, d.Actions)
+		}
+	}
+	for _, command := range []string{`bot-sessions restart 3 --reason "Fix the PATH lookup."`, `bot-sessions plan 3; bot-sessions -C path plan 4`} {
+		if d := Evaluate(command, "", repo, "build", installed, nil); d.Denial != "" || d.Request == "" {
+			t.Errorf("%s: denial = %q, request = %q, want a prompt", command, d.Denial, d.Request)
+		}
+	}
+	if d := Evaluate(`export PATH=/x:$PATH; `+draft, "", repo, "build", installed, nil); d.Denial != "" || !strings.Contains(d.Request, "Program: "+branch+"\n") {
+		t.Errorf("full path after a PATH change: denial = %q, request = %q, want a prompt that names the program", d.Denial, d.Request)
+	}
+	for _, command := range []string{`bot-sessions draft "Add the bug label."`, `bot-sessions draft "Fix the PATH lookup."`, `cat docs/path.md; bot-sessions draft "Add the bug label."`, quoted(installed) + ` draft "Add the bug label."`} {
+		if got := Evaluate(command, "", repo, "build", installed, nil).Request; got != "" {
+			t.Errorf("%s: request = %q, want none", command, got)
+		}
+	}
+	if got := Evaluate(quoted(installed)+" plan 3", "", repo, "build", installed, nil).Request; got == "" || strings.Contains(got, "Program:") {
+		t.Errorf("installed plan: request = %q, want one without the program", got)
+	}
+	d := Evaluate(draft, "", repo, "build", installed, nil)
+	if len(d.Actions) != 1 || d.Actions[0].Program != branch {
+		t.Fatalf("actions = %+v, want one draft from %s", d.Actions, branch)
+	}
+	a := d.Actions[0]
+	if !Matches(a, installed, repo, a.Args, "build", nil) {
+		t.Error("refused the approved branch build")
+	}
+	a.Program = other
+	if Matches(a, installed, repo, a.Args, "build", nil) {
+		t.Error("accepted another program")
+	}
+}
+
+func TestPathReadsPreserveInstalledDecisions(t *testing.T) {
+	repo := branchRepo(t, "main")
+	for _, shell := range []struct{ name, read string }{
+		{"", `printf '%s\n' "$PATH"`},
+		{"", `env printf '%s\n' "$PATH"`},
+		{"pwsh", `Write-Output $env:PATH`},
+		{"pwsh", `Get-Item Env:PATH`},
+	} {
+		for _, command := range []string{"bot-sessions plan 3", "bot-sessions draft x"} {
+			want := Evaluate(command, shell.name, repo, "build", "", nil)
+			got := Evaluate(shell.read+"; "+command, shell.name, repo, "build", "", nil)
+			if got.Denial != want.Denial || got.Request != want.Request || len(got.Actions) != len(want.Actions) {
+				t.Errorf("%s; %s: decision = %+v, want %+v", shell.read, command, got, want)
+			}
+		}
+	}
+}
+
 func TestRestartPrompt(t *testing.T) {
 	t.Parallel()
 	repo := branchRepo(t, "main")
@@ -913,16 +1042,20 @@ func TestRestartPrompt(t *testing.T) {
 }
 
 func TestReviewGatePrompt(t *testing.T) {
-	cwd, other := t.TempDir(), t.TempDir()
+	cwd, other := branchRepo(t, "main"), t.TempDir()
+	mustGit(t, cwd, "remote", "add", "origin", "https://github.com/o/r.git")
 	var lookedIn string
 	old := findJob
 	t.Cleanup(func() { findJob = old })
 	findJob = func(dir string, id int) (roborev.Job, error) {
 		lookedIn = dir
+		if id == 5 {
+			return roborev.Job{ID: 5, Status: "failed", GitRef: "abc"}, nil
+		}
 		if id != 4 {
 			return roborev.Job{}, errors.New("roborev list: exit status 1: daemon is not running")
 		}
-		return roborev.Job{ID: 4, Status: "failed", GitRef: "dba83c31e77cf9bd0c8b929ca90e55655523c0a3", Error: "agent: claude exited:\nexit status 1 (stderr: )"}, nil
+		return roborev.Job{ID: 4, Status: "failed", WorktreePath: filepath.Join(dir, "issue-14"), GitRef: "dba83c31e77cf9bd0c8b929ca90e55655523c0a3", Error: "agent: claude exited:\nexit status 1 (stderr: )"}, nil
 	}
 	prompt := func(command string) string {
 		t.Helper()
@@ -930,6 +1063,11 @@ func TestReviewGatePrompt(t *testing.T) {
 		return askReason(t, stdout)
 	}
 	assertGolden(t, "approval-review-gate-skip", prompt("bot-sessions review-gate --skip 4"))
+	otherIssue := filepath.Join(other, "issue-15")
+	mustGit(t, cwd, "worktree", "add", "--detach", otherIssue, "HEAD")
+	if got := prompt("bot-sessions -C \"" + filepath.ToSlash(otherIssue) + "\" review-gate --skip 5"); strings.Contains(got, "Issue:") || !strings.Contains(got, "Job: 5") {
+		t.Fatalf("job without a known worktree: %s", got)
+	}
 	for _, tc := range []struct{ name, command, want string }{
 		{"equals sign", "bot-sessions review-gate --skip=4", "Job: 4\nRef: dba83c31e77cf9bd0c8b929ca90e55655523c0a3"},
 		{"expanded id", "bot-sessions review-gate --skip $ID", "Warning: the shell expands some of the arguments"},
@@ -1050,7 +1188,9 @@ func TestRequiresShownDraft(t *testing.T) {
 				t.Errorf("reason = %q, want a Missing line", reason)
 			}
 			_, stdout, _ = decide(t, "PreToolUse", command, afterDenial(t, unshownChat, command, reason))
-			unshownReason(t, stdout)
+			if again := unshownDenial(t, stdout); again != reason {
+				t.Errorf("rerun denial = %q, want %q", again, reason)
+			}
 			_, stdout, _ = decide(t, "PreToolUse", command, shown)
 			askReason(t, stdout)
 		})
@@ -1062,11 +1202,9 @@ func TestRequiresShownDraft(t *testing.T) {
 		denial := unshownDenial(t, stdout)
 		assertGolden(t, "approval-draft-unshown-deny", denial)
 		_, stdout, _ = decide(t, "PreToolUse", command, afterDenial(t, chat, command, denial))
-		reason := unshownReason(t, stdout)
-		if !strings.Contains(reason, "\nMissing: body\n") || !strings.HasSuffix(reason, "Body (from body.md):\nBody text.") {
-			t.Errorf("reason = %q, want Missing: body and the body text", reason)
+		if again := unshownDenial(t, stdout); again != denial {
+			t.Errorf("rerun denial = %q, want %q", again, denial)
 		}
-		assertGolden(t, "approval-draft-unshown-ask", reason)
 	})
 	t.Run("title missing", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue --repo o/r -t "Fix it" -F body.md`, shown)
@@ -1192,4 +1330,27 @@ func writeJSONL(t *testing.T, messages ...map[string]any) string {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	writeFile(t, path, strings.Join(lines, "\n")+"\n")
 	return path
+}
+
+func TestSharedDecision(t *testing.T) {
+	dir := branchRepo(t, "main")
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+	other := branchRepo(t, "main")
+	mustGit(t, other, "remote", "add", "origin", "https://github.com/o/other.git")
+	command := "bot-sessions status && bash -c 'bot-sessions plan 4; bot-sessions plan 4'; bot-sessions -C \"" + filepath.ToSlash(other) + "\" merge 5"
+	plan := "Action: bot-sessions plan\nRepository: o/r (from the origin remote)\nArguments: #4"
+	merge := "Action: bot-sessions merge\nRepository: o/other (from the origin remote)\nArguments: #5"
+	want := strings.Join([]string{plan, plan, merge}, "\n\n")
+	t.Setenv(session.ModeEnv, "")
+	d := Evaluate(command, "", dir, "", "", nil)
+	_, out, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", command, dir))
+	if d.Denial != "" || d.Request != want || len(d.Actions) != 3 || d.Actions[2].Dir != other || askReason(t, out) != want {
+		t.Fatalf("decision %+v, Claude %s, want %s", d, out, want)
+	}
+	if d := Evaluate(command+"; bot-sessions issue --title T --body-file x", "", dir, "build", "", nil); d.Denial != session.DenyIssueCreate("build") || d.Request != "" {
+		t.Errorf("forbidden compound: %+v", d)
+	}
+	if d := Evaluate("bot-sessions status", "", dir, "build", "", nil); d.Request != "" || d.Denial != "" || len(d.Actions) != 0 {
+		t.Errorf("read: %+v", d)
+	}
 }

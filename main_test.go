@@ -548,7 +548,9 @@ func TestDashCIssueDraftReadsFileFromDir(t *testing.T) {
 	}
 	e.moveTo(dir)
 	assertGolden(t, "issue-draft-wt", strings.ReplaceAll(formatArgvs(t, e, *argvs), `\`, "/"))
-	assertGolden(t, "issue-draft-prompt", readFile(t, draftPromptFile(dir, 1)))
+	if got, want := readFile(t, draftPromptFile(dir, 1)), "The README skips install.\nIt needs a section."; got != want {
+		t.Errorf("prompt file = %q, want %q", got, want)
+	}
 }
 
 func TestDashCErrors(t *testing.T) {
@@ -632,10 +634,16 @@ func TestToolArgsFlagsOnlyWhereToolStarts(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	for _, args := range [][]string{
-		{"end", "1", "--claude-args", "x"},
-		{"status", "--claude-args", "x"},
-		{"review-branch", "--claude-args", "x"},
-		{"plan", "1", "--roborev-args", "x"},
+		{"plan", "1", "--claude-args", "x"},
+		{"plan", "1", "--codex-args", "x"},
+		{"review-branch", "--roborev-args", "x"},
+		{"end", "1", "--agent-args", "x"},
+		{"status", "--agent-args", "x"},
+		{"review-branch", "--agent-args", "x"},
+		{"plan", "1", "--reviewer-args", "x"},
+		{"plan", "1", "--provider", "x"},
+		{"plan", "1", "--provider-args", "x"},
+		{"review-branch", "--reviewer-provider", "x"},
 	} {
 		var stdout, stderr bytes.Buffer
 		want := "bot-sessions " + args[0] + ": unknown flag: " + args[len(args)-2] + "\n"

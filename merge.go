@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
@@ -38,20 +40,20 @@ const mergeUsage = "usage: " + mergeSynopsis
 const mergeHelp = selectionHelp + " An issue number names the open pull request in this repository that closes the issue. A pull request number names that pull request. --all names each open issue with exactly one open pull request, whose branch reviews are done and closed."
 
 func (e *env) runMerge(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	s := selector{name: "merge", usage: mergeUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
-		return e.stepCandidates(func(s step) bool { return s.args[0] == "merge" })
-	}}
-	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("merge", kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
 	// merge finds each issue's open pull request itself, so it takes the
 	// numbers as named, and the issues that --all or the picker named.
-	numbers := sel.named
-	if numbers == nil {
-		numbers = sel.issues
+	return e.merge(sel.mergeNumbers(), stdout, stderr)
+}
+
+func (sel selection) mergeNumbers() []int {
+	if sel.named != nil {
+		return sel.named
 	}
-	return e.merge(numbers, stdout, stderr)
+	return sel.issues
 }
 
 // merge squash-merges each pull request that the numbers name, and returns
@@ -100,6 +102,9 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 			seen[pr] = true
 			prs = append(prs, pr)
 		}
+	}
+	if e.approved != nil && !slices.Equal(prs, e.approved.Targets.PRs) {
+		fail("%v", broker.ErrApproval)
 	}
 	var heads map[int]string
 	if !failed {

@@ -88,13 +88,19 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 			return nil, nil
 		}
 	}
+	// Build must reject unknown agents before approving any draft.
+	if !hint {
+		if err := e.resolveAgents(records, issues); err != nil {
+			return nil, err
+		}
+	}
 	for _, n := range issues {
 		if !isPlan(n) {
 			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
 			missing = append(missing, n)
 			continue
 		}
-		hash, err := blobHash(filepath.Join(root, filepath.FromSlash(draftFile(n))))
+		data, err := e.checkedFile(filepath.Join(root, filepath.FromSlash(draftFile(n))))
 		if errors.Is(err, fs.ErrNotExist) {
 			_, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
 			switch {
@@ -112,7 +118,7 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 		if err != nil {
 			return missing, err
 		}
-		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(approvalFile(n))), []byte(hash+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(approvalFile(n))), []byte(blobHashBytes(data)+"\n"), 0o644); err != nil {
 			return missing, err
 		}
 		if hint {
@@ -143,7 +149,7 @@ func (e *env) saveApproved(root string, n int, stdout io.Writer) error {
 		return err
 	}
 	approved := strings.TrimSpace(string(data))
-	current, err := blobHash(path(draftFile(n)))
+	draft, err := e.checkedFile(path(draftFile(n)))
 	if errors.Is(err, fs.ErrNotExist) {
 		// Without the draft, the approval can never apply.
 		if err := os.Remove(approval); err != nil {
@@ -155,12 +161,22 @@ func (e *env) saveApproved(root string, n int, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if current != approved {
+	if blobHashBytes(draft) != approved {
 		fmt.Fprintf(stdout, "#%d's plan changed after approval; run %s again\n", n, e.selfCommand("approve", strconv.Itoa(n)))
 		return nil
 	}
 	plan := path(planFile(n))
-	if err := os.Rename(path(draftFile(n)), plan); err != nil {
+	if e.approved != nil {
+		if err := os.WriteFile(plan, draft, 0644); err != nil {
+			return err
+		}
+		if _, err := e.checkedFile(path(draftFile(n))); err != nil {
+			return err
+		}
+		if err := os.Remove(path(draftFile(n))); err != nil {
+			return err
+		}
+	} else if err := os.Rename(path(draftFile(n)), plan); err != nil {
 		return err
 	}
 	if err := os.Chtimes(plan, info.ModTime(), info.ModTime()); err != nil {

@@ -6,11 +6,12 @@ Usage:
   bot-sessions plan (--all | N...)
 
 Flags:
-  -a, --all                  plan every issue that is ready now, lacks a recorded session, and is unplanned or has a stale plan
-      --claude-args string   pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument
-  -h, --help                 help for plan
-      --issues-only          leave pull requests out of the numbers and ranges
-      --prs-only             leave issues out of the numbers and ranges
+      --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
+      --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
+  -a, --all                 plan every issue that is ready now, lacks a recorded session, and is unplanned or has a stale plan
+  -h, --help                help for plan
+      --issues-only         leave pull requests out of the numbers and ranges
+      --prs-only            leave issues out of the numbers and ranges
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

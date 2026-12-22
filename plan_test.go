@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -335,14 +336,14 @@ func TestPlanInFreshClone(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	root := strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel"))
-	want := "created " + filepath.Join(filepath.FromSlash(root), "plans") + "\ncreated plans/.gitignore\ncreated .claude/worktrees/.gitignore\n"
+	want := "created " + filepath.Join(filepath.FromSlash(root), "plans") + "\ncreated plans/.gitignore\ncreated .bot-sessions/worktrees/.gitignore\n"
 	if !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
 	}
 	if len(*argvs) != 1 {
 		t.Errorf("commands = %q, want one", *argvs)
 	}
-	for _, name := range []string{"plans/.gitignore", ".claude/worktrees/.gitignore"} {
+	for _, name := range []string{"plans/.gitignore", ".bot-sessions/worktrees/.gitignore"} {
 		if got := readFile(t, filepath.Join(dir, filepath.FromSlash(name))); got != "*\n" {
 			t.Errorf("%s = %q, want %q", name, got, "*\n")
 		}
@@ -352,6 +353,12 @@ func TestPlanInFreshClone(t *testing.T) {
 	}
 	if got := mustGit(t, dir, "status", "--porcelain"); got != "" {
 		t.Errorf("git status = %q, want a clean tree", got)
+	}
+	mustGit(t, dir, "check-ignore", "-q", ".bot-sessions/worktrees/x")
+	rules := exec.Command("git", "check-ignore", "-q", ".bot-sessions/rules/x")
+	rules.Dir = dir
+	if err := rules.Run(); rules.ProcessState == nil || rules.ProcessState.ExitCode() != 1 {
+		t.Errorf("git check-ignore .bot-sessions/rules/x: err = %v, want exit code 1", err)
 	}
 
 	code, stdout, stderr = runPlanCode(e, "16")
@@ -380,8 +387,8 @@ func TestPlanLeavesFolderIgnoredByRootGitignore(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "plans", ".gitignore")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("plans/.gitignore: err = %v, want it missing", err)
 	}
-	if got := readFile(t, filepath.Join(dir, ".claude", "worktrees", ".gitignore")); got != "*\n" {
-		t.Errorf(".claude/worktrees/.gitignore = %q, want %q", got, "*\n")
+	if got := readFile(t, filepath.Join(dir, ".bot-sessions", "worktrees", ".gitignore")); got != "*\n" {
+		t.Errorf(".bot-sessions/worktrees/.gitignore = %q, want %q", got, "*\n")
 	}
 	if got := readFile(t, filepath.Join(dir, ".gitignore")); got != "/plans/\n" {
 		t.Errorf(".gitignore = %q, want it as it was", got)
@@ -403,7 +410,7 @@ func TestPlanBareRepositoryCreatesPlanFolder(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(other, "plans")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("plans in the other worktree: err = %v, want it missing", err)
 	}
-	want := filepath.Join(mainWT, ".claude", "worktrees", "issue-14")
+	want := filepath.Join(mainWT, ".bot-sessions", "worktrees", "issue-14")
 	if len(*argvs) != 1 {
 		t.Fatalf("commands = %q, want one", *argvs)
 	}
@@ -663,11 +670,11 @@ func claudeFlags(argv []string) string {
 	return strings.Join(argv[start+1:end], " ")
 }
 
-func TestPlanClaudeArgs(t *testing.T) {
+func TestPlanAgentArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
-	if code, _, stderr := runPlanCode(e, "14", "--claude-args", "--model opus"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "14", "--agent", "claude", "--agent-args", "--model opus"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
@@ -684,12 +691,12 @@ func TestPlanClaudeArgs(t *testing.T) {
 	}
 }
 
-func TestPlanClaudeArgsUnclosedQuote(t *testing.T) {
+func TestPlanAgentArgsUnclosedQuote(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
-	code, stdout, stderr := runPlanCode(e, "14", "--claude-args", "--model 'opus")
-	if want := "bot-sessions plan: --claude-args has an unclosed ' quote\n"; code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
+	code, stdout, stderr := runPlanCode(e, "14", "--agent-args", "--model 'opus")
+	if want := "bot-sessions plan: --agent-args has an unclosed ' quote\n"; code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, empty and %q", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -700,5 +707,45 @@ func TestPlanClaudeArgsUnclosedQuote(t *testing.T) {
 	}
 	if _, err := os.Stat(worktreeOf(t, e, 14)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("worktree for 14: %v, want it missing", err)
+	}
+}
+
+func TestPlanAgents(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	launches := fakeStart(t, e, "windows")
+	for _, tc := range []struct {
+		flags []string
+		want  string
+	}{
+		{[]string{"--agent", "other"}, "choose claude or codex"},
+		{[]string{"--agent", "codex", "--agent-args", "'x"}, "--agent-args has an unclosed"},
+	} {
+		code, _, stderr := runPlanCode(e, append([]string{"12", "14"}, tc.flags...)...)
+		if code == 0 || !strings.Contains(stderr, tc.want) || len(*launches) != 0 {
+			t.Fatalf("%q: code %d, stderr %q, launches %q", tc.flags, code, stderr, *launches)
+		}
+	}
+	if code, _, stderr := runPlanCode(e, "12", "14", "--agent", "codex", "--agent-args", "--add-dir 'my dir'"); code != 0 || len(*launches) != 2 {
+		t.Fatalf("code %d, stderr %q, launches %q", code, stderr, *launches)
+	}
+	for i, prompt := range []string{"plan 12", "plan 14"} {
+		argv := (*launches)[i]
+		start := slices.Index(argv, "codex")
+		if start < 0 || !slices.Equal(argv[start:], []string{"codex", "-c", "tui.terminal_title=[]", "--add-dir", "my dir", prompt}) {
+			t.Errorf("launch = %q", argv)
+		}
+	}
+}
+
+func TestInvalidStoredAgent(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeStart(t, e, "windows")
+	draft := session.New(e.dir, 1, "draft")
+	draft.Agent = "other"
+	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{14}}))
+	if code, _, stderr := runPlanCode(e, "14"); code == 0 || !strings.Contains(stderr, "unknown agent \"other\"; choose claude or codex") || len(*tabs) != 0 {
+		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
 	}
 }

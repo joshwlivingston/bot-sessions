@@ -7,7 +7,58 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
+
+// Settings adds the session's hooks to l.Argv. The wrapper adds them after
+// wt and tmux have parsed the arguments. Repository rules can run once, but
+// approval must use this executable.
+func (Claude) Settings(l agent.Launch) ([]string, error) {
+	program := HookProgram(l.Self)
+	h := Hooks{Shell: program + " approval"}
+	repo := l.RepoRules()
+	for _, call := range l.RuleCalls {
+		if !repo[call] {
+			h.Start = append(h.Start, program+" "+call)
+		}
+	}
+	// A session without a mode has no step.
+	if l.Step != nil {
+		h.Stop = l.Step.StopHooks(program)
+	}
+	h.Stop = append(h.Stop, program+" session-hook")
+	h.Prompt = []string{program + " session-hook"}
+	argv := WithSettings(l.Argv, h)
+	if _, ok := l.Step.(session.Setup); ok {
+		// --disallowedTools takes every word up to the next flag, so it goes
+		// before --settings instead of before the prompt.
+		argv = slices.Insert(argv, 1, setupDeniedTools...)
+	}
+	return argv, nil
+}
+
+// setupDeniedTools is the Claude Code flag that turns off the file-editing
+// tools in a setup session. Its shell commands rely on the session's prompt
+// to stay read-only.
+var setupDeniedTools = []string{"--disallowedTools", "Edit", "Write", "NotebookEdit"}
+
+// HookProgram is the bash prefix that runs bot-sessions in each of a
+// session's hooks. An install or rebuild can move self while the session
+// runs, and the hooks then run the bot-sessions on PATH.
+func HookProgram(self string) string {
+	return "p='" + strings.ReplaceAll(filepath.ToSlash(self), "'", `'\''`) + `'; [ -f "$p" ] || p=bot-sessions; "$p"`
+}
+
+// OptIn reports true, because Claude Code reads the hooks that opt-in
+// writes to the repository's settings.
+func (Claude) OptIn() bool { return true }
+
+// HelperPrograms is empty, because Claude Code asks through its own hook.
+func (Claude) HelperPrograms() []string { return nil }
 
 // SettingsFile is Claude Code's project settings file, relative to the
 // repository's root.
@@ -47,13 +98,13 @@ func (h Hooks) events() map[string]any {
 		// The hooks run on every shell command, because an if filter misses
 		// forms that the approval hook reads, such as git -C dir push and bash -c "gh ...".
 		for event, matcher := range shellMatchers {
-			hooks[event] = []any{map[string]any{"matcher": matcher, "hooks": []any{bashHandler(h.Shell)}}}
+			hooks[event] = []any{map[string]any{"matcher": matcher, "hooks": []any{requiredHandler(h.Shell)}}}
 		}
 	}
 	if len(h.Start) > 0 {
 		var handlers []any
 		for _, c := range h.Start {
-			handlers = append(handlers, bashHandler(c))
+			handlers = append(handlers, requiredHandler(c))
 		}
 		// The group lacks a matcher, so the hooks run again after /compact.
 		hooks["SessionStart"] = []any{map[string]any{"hooks": handlers}}
@@ -69,6 +120,12 @@ func (h Hooks) events() map[string]any {
 		hooks[event] = []any{map[string]any{"hooks": handlers}}
 	}
 	return hooks
+}
+
+func requiredHandler(command string) map[string]any {
+	h := bashHandler(command)
+	h["onFailure"] = "block"
+	return h
 }
 
 func bashHandler(command string) map[string]any {
@@ -232,15 +289,11 @@ func sameJSON(a, b []byte) bool {
 	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
-// ReadProjectHooks reads dir's settings file. calls lists the calls that a
-// handler's command makes. shell holds the calls that every shell-tool event
-// runs without an if filter, and start holds the calls that SessionStart
-// groups without a matcher run. A missing or broken file yields neither.
-func ReadProjectHooks(dir string, calls func(command string) []string) (shell, start map[string]bool) {
-	shell, start = map[string]bool{}, map[string]bool{}
+// Only synchronous startup hooks can provide rules before the first turn.
+func ProjectRules(dir string, calls func(command string) []string) map[string]bool {
 	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(SettingsFile)))
 	if err != nil {
-		return shell, start
+		return nil
 	}
 	var settings struct {
 		Hooks map[string][]struct {
@@ -249,43 +302,25 @@ func ReadProjectHooks(dir string, calls func(command string) []string) (shell, s
 		}
 	}
 	if json.Unmarshal(data, &settings) != nil {
-		return shell, start
+		return nil
 	}
-	// found lists the calls that event's groups with matcher run.
-	found := func(event, matcher string) map[string]bool {
-		found := map[string]bool{}
-		for _, g := range settings.Hooks[event] {
-			if g.Matcher != matcher {
-				continue
-			}
-			for _, h := range g.Hooks {
-				m, _ := h.(map[string]any)
-				// An if filter skips commands that the approval hook reads.
-				if _, filtered := m["if"]; filtered {
-					continue
-				}
-				c, _ := m["command"].(string)
-				for _, call := range calls(c) {
-					found[call] = true
-				}
-			}
-		}
-		return found
-	}
-	first := true
-	for event, matcher := range shellMatchers {
-		ran := found(event, matcher)
-		if first {
-			shell, first = ran, false
+	found := map[string]bool{}
+	for _, g := range settings.Hooks["SessionStart"] {
+		if g.Matcher != "" {
 			continue
 		}
-		for call := range shell {
-			if !ran[call] {
-				delete(shell, call)
+		for _, h := range g.Hooks {
+			m, _ := h.(map[string]any)
+			if _, filtered := m["if"]; filtered || m["async"] == true || m["asyncRewake"] == true || m["type"] != "command" {
+				continue
+			}
+			c, _ := m["command"].(string)
+			for _, call := range calls(c) {
+				found[call] = true
 			}
 		}
 	}
-	return shell, found("SessionStart", "")
+	return found
 }
 
 // ProjectHooksMatch reports whether dir's settings file holds a handler

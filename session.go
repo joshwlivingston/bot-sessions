@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,14 +15,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
 func newSessionCmd(e *env) *cobra.Command {
 	opts := opening{Session: &session.Session{}}
-	const summary = "run Claude Code in a session's tab and clean up when it exits"
+	const summary = "run Claude Code or Codex CLI in a session's tab and clean up when it exits"
 	cmd := &cobra.Command{
 		Use:    strings.TrimPrefix(sessionSynopsis, "bot-sessions "),
 		Short:  summary,
@@ -34,17 +35,17 @@ func newSessionCmd(e *env) *cobra.Command {
 		}),
 	}
 	flags := cmd.Flags()
-	// Claude Code's own flags follow its name.
+	// The agent's own flags follow its name.
 	flags.SetInterspersed(false)
 	flags.IntVar(&opts.Issue, "issue", 0, "the session's issue")
 	flags.StringVar(&opts.Mode, "mode", "", "the session's mode: plan, build, review or draft; without it, the session lacks an issue and a step")
 	flags.StringVar(&opts.promptFile, "prompt-file", "", "the file that holds the first prompt, which draft mode needs")
-	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before Claude Code starts")
+	flags.BoolVar(&opts.replace, "replace", false, "end the session recorded in this worktree before the agent starts")
 	flags.StringVar(&opts.fresh, "fresh", "", "with --replace, recreate the worktree at this commit and delete the issue's plan files")
 	return cmd
 }
 
-const sessionSynopsis = "bot-sessions session [--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH] -- claude ARGS..."
+const sessionSynopsis = "bot-sessions session [--issue N --mode plan|build|review [--replace [--fresh COMMIT]] [--prompt-file PATH] | --mode draft --prompt-file PATH] -- claude|codex ARGS..."
 
 // modeEnv holds the session's mode, which the approval hook reads.
 const modeEnv = session.ModeEnv
@@ -52,10 +53,10 @@ const modeEnv = session.ModeEnv
 // worktreeEnv holds the session's worktree. Every process that Claude Code
 // starts inherits it, so end can tell the session's own processes from
 // other programs, even after their parent has exited.
-const worktreeEnv = "BOT_SESSIONS_WORKTREE"
+const worktreeEnv = runner.WorktreeEnv
 
 // runSession is the program in each tab that bot-sessions opens. It
-// records its own PID and Claude Code's, waits for Claude Code to exit and
+// records both PIDs, waits for the agent to exit and
 // cleans up. It exits with status 0 so the terminal closes the tab.
 func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) int {
 	st, known := session.Lookup(opts.Mode)
@@ -63,6 +64,9 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 	switch {
 	case opts.Mode == "":
 		valid = opts.Issue == 0 && opts.promptFile == "" && !opts.replace && opts.fresh == ""
+	// Only bot-sessions setup opens a setup session.
+	case opts.Mode == session.SetupMode:
+		valid = false
 	case known && !st.HasIssue():
 		valid = opts.Issue == 0 && opts.promptFile != "" && !opts.replace
 	}
@@ -93,27 +97,34 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 
 func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer) (err error) {
 	worktree := e.dir
-	// A wrapper that fails before Claude Code starts waits for Enter. Its
+	// A wrapper that fails before the agent starts waits for Enter. Its
 	// record shows the error, and its claim would otherwise block the next
 	// command in the worktree until then.
 	started := false
 	defer func() {
 		switch {
 		case err == nil || started:
-		// A session without a mode leaves another session's record alone,
-		// and removes its own record, which no command but prune would.
-		case opts.Mode == "":
+		// A session without a mode, or a setup session, leaves another
+		// session's record alone, and removes its own record, which no
+		// command but prune would.
+		case opts.InPlace():
 			_ = e.dropOwnRecord(worktree, os.Getpid())
 		default:
 			_ = e.failRecord(worktree, os.Getpid(), err.Error())
 		}
 	}()
 	if opts.promptFile != "" {
-		prompt, err := os.ReadFile(e.path(opts.promptFile))
+		data, err := os.ReadFile(e.path(opts.promptFile))
 		if err != nil {
 			return err
 		}
-		argv = append(argv, string(prompt))
+		prompt := string(data)
+		// A draft's prompt file holds the message alone, so draft --file
+		// can start it again.
+		if opts.Mode == "draft" {
+			prompt = session.Draft{}.MessagePrompt(prompt)
+		}
+		argv = append(argv, prompt)
 	}
 	worktrees, err := e.git.WorktreePaths(e.dir)
 	if err != nil {
@@ -125,17 +136,26 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		return err
 	}
 	e.dir = root
+	a := e.agentFor(argv[0])
+	opts.Agent = recordAgent(a.Name())
+	// The caller checked the default agent before it opened the tab.
+	if a.Name() != defaultAgent {
+		if err := e.requireAgents(a.Name()); err != nil {
+			return err
+		}
+	}
 	if opts.replace {
 		if err := e.takeOver(worktree); err != nil {
 			return err
 		}
 	}
 	if opts.fresh != "" {
-		if err := e.startOver(root, opts.Issue, opts.Mode, worktree, opts.fresh, stdout); err != nil {
+		if err := e.startOver(root, opts.Issue, opts.Mode, opts.Agent, worktree, opts.fresh, stdout); err != nil {
 			return err
 		}
 	}
 	rec := session.Session{
+		Agent:      opts.Agent,
 		Issue:      opts.Issue,
 		Mode:       opts.Mode,
 		WrapperPID: os.Getpid(),
@@ -146,7 +166,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		return err
 	}
 
-	// Ctrl+C belongs to Claude Code. Notify, unlike Ignore, leaves the
+	// Ctrl+C belongs to the agent. Notify, unlike Ignore, leaves the
 	// child's handling as it is.
 	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 
@@ -154,29 +174,65 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err != nil {
 		return err
 	}
-	repoApproval, repoRules := e.repoHooks(worktree, self)
-	argv = withSessionSettings(argv, self, opts.Step(), repoApproval, repoRules)
+	rules, err := e.sessionRules(worktree)
+	if err != nil {
+		return fmt.Errorf("loading session rules: %w", err)
+	}
+	approvals, err := broker.NewBroker(a, opts.Mode, self)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if !started {
+			_ = approvals.Close()
+		}
+	}()
+	argv, err = a.Settings(agent.Launch{
+		Worktree:     worktree,
+		Root:         root,
+		Self:         self,
+		Endpoint:     approvals.Endpoint(),
+		Argv:         argv,
+		Step:         opts.Step(),
+		InPlace:      opts.InPlace(),
+		Rules:        rules,
+		RuleCalls:    rulesCalls(),
+		RepoRules:    func() map[string]bool { return e.repoRules(worktree) },
+		Identify:     managedCalls,
+		DraftFolders: draftFolders(root, opts.Mode),
+	})
+	if errors.Is(err, agent.ErrAccess) {
+		return fmt.Errorf("%w\n  Retry:  %s", err, quoteWords(e.retryStart(root, opts)))
+	}
+	if err != nil {
+		return err
+	}
 	cmd := e.sessionCommand(argv)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
-	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree)
+	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.AgentEnv+"="+approvals.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	started = true
-	// The file stays until Claude Code starts, so a failed start keeps the
-	// message.
-	if opts.promptFile != "" {
-		os.Remove(e.path(opts.promptFile))
+	rec.AgentPID = cmd.Process.Pid
+	if err := approvals.Start(rec.AgentPID); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
 	}
-	rec.ClaudePID = cmd.Process.Pid
 	// On Windows, the PID checks treat a process created after Started as a
-	// reused PID, so Started follows Claude Code's creation.
+	// reused PID, so Started follows the agent's creation.
 	rec.Started = e.now()
 	if err := e.register(rec); err != nil {
-		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
+		killErr := cmd.Process.Kill()
+		_ = cmd.Wait()
+		return errors.Join(err, killErr)
+	}
+	started = true
+	if opts.promptFile != "" {
+		os.Remove(e.path(opts.promptFile))
 	}
 	exited, watched := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -184,12 +240,14 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		close(watched)
 	}()
 	_ = cmd.Wait()
+	// A hand-off runs after the agent exits and must not inherit its approvals.
+	_ = approvals.Close()
 	close(exited)
-	// A late Ctrl+C from endClaude would reach the next command.
+	// A late Ctrl+C from endAgent would reach the next command.
 	<-watched
-	// A session without a mode runs in a folder that bot-sessions didn't
-	// create, and has no next step.
-	if opts.Mode == "" {
+	// A session without a mode, or a setup session, runs in a folder that
+	// bot-sessions didn't create, and has no next step.
+	if opts.InPlace() {
 		return e.dropRecord(worktree)
 	}
 	next, err := e.takeNext(worktree)
@@ -198,6 +256,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	}
 	if next != nil {
 		if err := runNext(self, root, next); err != nil {
+			err = fmt.Errorf("%w\nretry with %s", err, quoteWords(append([]string{"bot-sessions", "-C", root}, next...)))
 			// Only this tab shows the error otherwise, and nobody may be
 			// at it. end opens no session, so its failure is no failed
 			// start.
@@ -223,6 +282,16 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		return errors.New(missedHandOff(self, root, pending))
 	}
 	return nil
+}
+
+// retryStart is the command that starts opts's session again after a
+// failed start, with root as the main worktree. A draft session reads its
+// kept prompt file.
+func (e *env) retryStart(root string, opts opening) []string {
+	if opts.Mode == "draft" {
+		return []string{"bot-sessions", "-C", root, "draft", "--file", e.path(opts.promptFile)}
+	}
+	return []string{"bot-sessions", "-C", root, "restart", strconv.Itoa(opts.Issue)}
 }
 
 // pendingNext returns the next command that worktree's session recorded and
@@ -290,7 +359,7 @@ func (e *env) removeEphemeral(root string, stdout io.Writer) error {
 // handOffPoll is how often the wrapper checks its record for a hand-off.
 const handOffPoll = time.Second
 
-// watchHandOff ends rec's Claude Code once its record says the turn that
+// watchHandOff ends rec's agent once its record says the turn that
 // recorded a next command has ended. It returns when exited closes.
 func (e *env) watchHandOff(rec session.Session, exited <-chan struct{}, stderr io.Writer) {
 	tick := time.NewTicker(e.handOffPoll)
@@ -309,8 +378,8 @@ func (e *env) watchHandOff(rec session.Session, exited <-chan struct{}, stderr i
 		if i < 0 || !records[i].HandedOff() || len(records[i].Next()) == 0 || records[i].Closing() {
 			continue
 		}
-		if err := e.endClaude(rec); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions session: %v; %s runs after Claude Code exits\n", err, quoteWords(append([]string{"bot-sessions"}, records[i].Next()...)))
+		if err := e.endAgent(rec); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions session: %v; %s runs after the agent exits\n", err, quoteWords(append([]string{"bot-sessions"}, records[i].Next()...)))
 		}
 		return
 	}
@@ -353,9 +422,7 @@ func (e *env) takeStoppedNext(worktree string, next []string) (taken bool, err e
 // session has ended.
 func runNext(self, root string, args []string) error {
 	cmd := exec.Command(liveProgram(self), append([]string{"-C", root}, args...)...)
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, worktreeEnv+"=") || strings.HasPrefix(kv, modeEnv+"=")
-	})
+	cmd.Env = runner.OutsideSession()
 	var errOut strings.Builder
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, io.MultiWriter(os.Stderr, &errOut)
 	if err := cmd.Run(); err != nil {
@@ -378,10 +445,10 @@ func (e *env) failHandOff(rec session.Session, reason string) error {
 	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, rec.Worktree) })
 		if i < 0 {
-			return append(records, session.Session{Issue: rec.Issue, Mode: rec.Mode, Worktree: rec.Worktree, Started: e.now(), Error: reason}), nil
+			return append(records, session.Session{Agent: rec.Agent, Issue: rec.Issue, Mode: rec.Mode, Worktree: rec.Worktree, Started: e.now(), Error: reason}), nil
 		}
 		if r := &records[i]; r.WrapperPID == 0 && r.Error == "" && !r.Closing() {
-			r.Error, r.ClaudePID, r.Started = reason, 0, e.now()
+			r.Error, r.AgentPID, r.Started = reason, 0, e.now()
 		}
 		return records, nil
 	})
@@ -408,7 +475,7 @@ func (e *env) takeOver(worktree string) error {
 // base, with a record in mode. The worktree's branch stays in the
 // repository. The old session's record is gone by then, so an error after
 // the worktree goes names the command that starts the issue again.
-func (e *env) startOver(root string, n int, mode, worktree, base string, stdout io.Writer) error {
+func (e *env) startOver(root string, n int, mode, chosenAgent, worktree, base string, stdout io.Writer) error {
 	for _, rel := range []string{planFile(n), draftFile(n), approvalFile(n)} {
 		if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -436,57 +503,20 @@ func (e *env) startOver(root string, n int, mode, worktree, base string, stdout 
 		// worktree remove then refuses to work without.
 		return fmt.Errorf("git worktree remove %s: %v: %s; delete the folder, run git -C %s worktree prune, then run %s", worktree, err, strings.TrimSpace(string(out)), shellQuote(root), again)
 	}
-	if err := e.addWorktree(root, opening{Session: &session.Session{Issue: n, Mode: mode, Worktree: worktree}}, base); err != nil {
+	if err := e.addWorktree(root, opening{Session: &session.Session{Agent: chosenAgent, Issue: n, Mode: mode, Worktree: worktree}}, base); err != nil {
 		return fmt.Errorf("%v; run %s", err, again)
 	}
 	return nil
 }
 
-// sessionCommand builds the command that runs argv. Claude Code starts
-// through internal/claude. Tests put a fake Claude Code in argv[0].
+// sessionCommand builds the command that runs argv through its agent.
+// Tests put a fake Claude Code in argv[0].
 func (e *env) sessionCommand(argv []string) *exec.Cmd {
-	if argv[0] == claude.Program {
-		return e.claude.Cmd(context.Background(), argv[1:]...)
-	}
-	return exec.Command(argv[0], argv[1:]...)
-}
-
-// withSessionSettings adds the session's hooks to argv: the approval hook, one
-// SessionStart hook per rules call, in a build session the review-gate Stop
-// hook, which a review session runs with --branch, and the session-hook
-// Stop and UserPromptSubmit hooks. When the
-// repository's settings already run the approval hook or a rules call, the session
-// leaves out its own, so each runs once. The wrapper adds the settings,
-// instead of claudeArgs, so the JSON skips the quoting that wt and tmux do.
-func withSessionSettings(argv []string, self string, st session.Step, repoApproval bool, repoRules map[string]bool) []string {
-	program := hookProgram(self)
-	var h claude.Hooks
-	if !repoApproval {
-		h.Shell = program + " approval"
-	}
-	for _, call := range rulesCalls() {
-		if !repoRules[call] {
-			h.Start = append(h.Start, program+" "+call)
-		}
-	}
-	// A session without a mode has no step.
-	if st != nil {
-		h.Stop = st.StopHooks(program)
-	}
-	h.Stop = append(h.Stop, program+" session-hook")
-	h.Prompt = []string{program + " session-hook"}
-	return claude.WithSettings(argv, h)
-}
-
-// hookProgram is the bash prefix that runs bot-sessions in each of a
-// session's hooks. An install or rebuild can move self while the session
-// runs, and the hooks then run the bot-sessions on PATH.
-func hookProgram(self string) string {
-	return "p=" + posixQuote(filepath.ToSlash(self)) + `; [ -f "$p" ] || p=bot-sessions; "$p"`
+	return e.agentFor(argv[0]).Command(argv)
 }
 
 // liveProgram returns self when its file exists, and otherwise the
-// bot-sessions on PATH, as hookProgram does. Without either, it returns
+// bot-sessions on PATH, as claude.HookProgram does. Without either, it returns
 // self, whose start then fails with the missing file.
 func liveProgram(self string) string {
 	if _, err := os.Stat(self); err == nil {
@@ -501,9 +531,9 @@ func liveProgram(self string) string {
 // claim puts rec in place of the worktree's record before Claude Code
 // starts. It refuses when another wrapper that still runs holds the record,
 // because the sessions file keeps one record per worktree, and a second
-// session would run unrecorded. A session without a mode also refuses the
-// record of an issue's session that has ended, which end and prune still
-// need.
+// session would run unrecorded. A session without a mode, and a setup
+// session, also refuse the record of an issue's session that has ended,
+// which end and prune still need.
 func (e *env) claim(rec session.Session) error {
 	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i, r := range records {
@@ -516,7 +546,7 @@ func (e *env) claim(rec session.Session) error {
 				}
 				return nil, fmt.Errorf("%s already has a %s session in %s (process %d)", r.Label(), r.Mode, r.Worktree, r.WrapperPID)
 			}
-			if rec.Mode == "" && r.Mode != "" {
+			if rec.InPlace() && !r.InPlace() {
 				return nil, fmt.Errorf("%s holds the record of the %s session for %s", r.Worktree, r.Mode, r.Label())
 			}
 			records[i] = rec
@@ -526,27 +556,27 @@ func (e *env) claim(rec session.Session) error {
 	})
 }
 
-// dropOwnRecord removes the record of the session without a mode in
-// worktree that the wrapper pid holds, and leaves every other record.
+// dropOwnRecord removes the record of the session without a mode, or the
+// setup session, in worktree that the wrapper pid holds, and leaves every other record.
 func (e *env) dropOwnRecord(worktree string, pid int) error {
 	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		return slices.DeleteFunc(records, func(r session.Session) bool {
-			return e.samePath(r.Worktree, worktree) && r.Mode == "" && r.WrapperPID == pid
+			return e.samePath(r.Worktree, worktree) && r.InPlace() && r.WrapperPID == pid
 		}), nil
 	})
 }
 
-// register fills in Claude Code's process on the record that claim wrote,
-// or adds the record when it is missing.
+// A delayed wrapper must leave a replacement's claim alone.
 func (e *env) register(rec session.Session) error {
 	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
-			if e.samePath(records[i].Worktree, rec.Worktree) {
-				records[i] = rec
+			if e.samePath(records[i].Worktree, rec.Worktree) && records[i].WrapperPID == rec.WrapperPID {
+				records[i].AgentPID = rec.AgentPID
+				records[i].Started = rec.Started
 				return records, nil
 			}
 		}
-		return append(records, rec), nil
+		return nil, fmt.Errorf("lost the session claim in %s", rec.Worktree)
 	})
 }
 

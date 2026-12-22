@@ -55,9 +55,11 @@ func TestExpandRanges(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	eleven := []int{20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}
-	s := selector{name: "", usage: nextUsage, labels: true}
+	note := "bot-sessions: 20:30 covers 11 issues and pull requests in every state, from #20 to #30. bot-sessions N acts only on each issue with a next step.\n"
 	for _, tc := range []struct {
 		name        string
+		sel         string
+		kinds       kindFlags
 		args        []string
 		issues      []int
 		answer      string
@@ -79,17 +81,22 @@ func TestExpandRanges(t *testing.T) {
 		{name: "no issue", args: []string{"20:30"}, issues: []int{5},
 			code: 1, stderr: "bot-sessions: \"20:30\" names no issue or pull request\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "large range without a terminal", args: []string{"20:30"}, issues: eleven,
-			want: selection{issues: eleven}, ok: true, stderr: "bot-sessions: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
+			want: selection{issues: eleven}, ok: true, stderr: note, wantLookups: [][2]int{{20, 30}}},
 		{name: "large range declined", args: []string{"20:30"}, issues: eleven, answer: "n",
-			stdout: "Continue? [y/N] ran no command\n", stderr: "bot-sessions: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
+			stdout: "Continue? [y/N] ran no command\n", stderr: note, wantLookups: [][2]int{{20, 30}}},
 		{name: "large range accepted", args: []string{"20:30"}, issues: eleven, answer: "y",
-			want: selection{issues: eleven}, ok: true, stdout: "Continue? [y/N] ", stderr: "bot-sessions: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
+			want: selection{issues: eleven}, ok: true, stdout: "Continue? [y/N] ", stderr: note, wantLookups: [][2]int{{20, 30}}},
+		{name: "large range of issues only", kinds: kindFlags{issuesOnly: true}, args: []string{"20:30"}, issues: eleven,
+			want: selection{issues: eleven}, ok: true, stderr: "bot-sessions: 20:30 covers 11 issues in every state, from #20 to #30. bot-sessions N acts only on each issue with a next step.\n", wantLookups: [][2]int{{20, 30}}},
+		{name: "large range for plan", sel: "plan", args: []string{"20:30"}, issues: eleven,
+			want: selection{issues: eleven}, ok: true, stderr: "bot-sessions plan: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
 		{name: "ten issues", args: []string{"20:29"}, issues: eleven, answer: "n",
 			want: selection{issues: eleven[:10]}, ok: true, wantLookups: [][2]int{{20, 29}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lookups := setRangeIssues(t, e, tc.issues...)
 			setRangeAnswer(t, e, tc.answer)
+			s := actionSelector(tc.sel, tc.kinds)
 			items, err := issuerange.ParseArgs(tc.args, true)
 			if err != nil {
 				t.Fatal(err)

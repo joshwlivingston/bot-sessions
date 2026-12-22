@@ -182,7 +182,7 @@ func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
 	_ = os.Chmod(filepath.Join(stubs, "bot-sessions"), 0o755)
 	runHook := func(command, path string) string {
 		cmd := exec.Command(bash, "-c", command)
-		cmd.Env = append(os.Environ(), "PATH="+path)
+		cmd.Env = append(os.Environ(), "PATH="+path, "BOT_SESSIONS_PROGRAM=")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s with PATH=%s: %v\n%s", command, path, err, out)
@@ -199,6 +199,34 @@ func TestOptInHooksDoNothingWithoutBotSessions(t *testing.T) {
 	}
 }
 
+func TestRepositoryApprovalUsesSessionProgram(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	program := filepath.Join(dir, "session program")
+	for path, message := range map[string]string{program: "session", filepath.Join(dir, "bot-sessions"): "other"} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\necho "+message+" \"$@\"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bash := hookBash(t)
+	for _, tc := range []struct{ self, path, want string }{
+		{program, dir, "session approval"},
+		{program + ".moved", dir, "other approval"},
+		{program + ".moved", t.TempDir(), ""},
+	} {
+		cmd := exec.Command(bash, "-c", repoApprovalCommand)
+		cmd.Env = append(os.Environ(), "PATH="+tc.path, "BOT_SESSIONS_PROGRAM="+filepath.ToSlash(tc.self))
+		out, err := cmd.CombinedOutput()
+		if tc.want == "" {
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 127 {
+				t.Fatalf("missing approval program: %s, %v", out, err)
+			}
+		} else if err != nil || strings.TrimSpace(string(out)) != tc.want {
+			t.Fatalf("repository approval: %s, %v, want %s", out, err, tc.want)
+		}
+	}
+}
+
 func TestRepoHooksFindsOptInHooks(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
@@ -211,7 +239,7 @@ func TestRepoHooksFindsOptInHooks(t *testing.T) {
 		}
 		return "", errors.New("not found")
 	}
-	if approval, rules := e.repoHooks(dir, self); !approval || len(rules) != len(rulesCalls()) {
-		t.Errorf("repoHooks = %v, %v, want true and every rules call", approval, rules)
+	if rules := e.repoRules(dir); len(rules) != len(rulesCalls()) {
+		t.Errorf("repoRules = %v, want every rules call", rules)
 	}
 }

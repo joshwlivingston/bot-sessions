@@ -44,21 +44,23 @@ Available Commands:
   review        open a review session that checks each issue's branch against the issue
   rules         print one topic of the shared rules, filled in for the current repository
   sessions      show each session that bot-sessions opened, its issue's state and its process
+  setup         open a session that checks this repository before it adopts bot-sessions
   status        show which open issues are building, ready, blocked or not ready
   submit        push each issue's branch, and open or update its pull request from the session's draft
   test          run a repository's tests on a branch or commit
   wait          wait until a session is ready for the next step
 
 Flags:
-  -C DIR                     run as if bot-sessions started in DIR
-  -a, --all                  run the next step for every open issue, every issue with a recorded session and every ready draft session
-      --claude-args string   pass these flags to each Claude Code session that the command opens, such as "--model opus", as one quoted argument
-  -n, --dry-run              print the commands that bot-sessions would run, and run none of them
-  -h, --help                 help for bot-sessions
-      --issues-only          leave pull requests out of the numbers and ranges
-  -m, --mode string          run this stage's command for each issue instead: plan, build, review, merge or end
-      --prs-only             leave issues out of the numbers and ranges
-  -v, --version              print the version
-  -y, --yes                  with --all, run the commands without asking, and skip the opt-in question
+  -C DIR                    run as if bot-sessions started in DIR
+      --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
+      --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
+  -a, --all                 run the next step for every open issue, every issue with a recorded session and every ready draft session
+  -n, --dry-run             print the commands that bot-sessions would run, and run none of them
+  -h, --help                help for bot-sessions
+      --issues-only         leave pull requests out of the numbers and ranges
+  -m, --mode string         run this stage's command for each issue instead: plan, build, review, merge or end
+      --prs-only            leave issues out of the numbers and ranges
+  -v, --version             print the version
+  -y, --yes                 with --all, run the commands without asking, and skip the opt-in question
 
 Use "bot-sessions [command] --help" for more information about a command.

@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,11 +15,11 @@ func TestParseSessionArgs(t *testing.T) {
 	t.Parallel()
 	for _, s := range []opening{
 		{Session: &session.Session{Issue: 422, Mode: "plan"}},
-		{Session: &session.Session{Issue: 7, Mode: "build"}, replace: true, fresh: "abc"},
-		{Session: &session.Session{Mode: "draft", Worktree: "/r/.claude/worktrees/draft-1"}, promptFile: "p.txt"},
+		{Session: &session.Session{Agent: "codex", Issue: 7, Mode: "build"}, replace: true, fresh: "abc"},
+		{Session: &session.Session{Mode: "draft", Worktree: "/r/.bot-sessions/worktrees/draft-1"}, promptFile: "p.txt"},
 	} {
 		got, ok := parseSessionArgs(sessionArgs("/r", os.Args[0], s))
-		if want := (session.Session{Issue: s.Issue, Mode: s.Mode}); !ok || !reflect.DeepEqual(*got, want) {
+		if want := (session.Session{Agent: s.Agent, Issue: s.Issue, Mode: s.Mode}); !ok || !reflect.DeepEqual(*got, want) {
 			t.Errorf("parseSessionArgs(sessionArgs(%+v)) = %+v, %v, want %+v, true", s, got, ok, want)
 		}
 	}
@@ -74,5 +76,26 @@ func TestFreshBaseRemoteWithoutMainOrHead(t *testing.T) {
 	base, err := e.freshBase(dir, "origin")
 	if want := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD")); err != nil || base != want {
 		t.Errorf("after set-head, freshBase() = %q, %v, want %q", base, err, want)
+	}
+}
+
+func TestDraftFolders(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join("repo", "main")
+	plans := []string{filepath.Join(root, "plans")}
+	for _, c := range []struct {
+		mode string
+		want []string
+	}{
+		{"draft", []string{os.TempDir()}},
+		{"plan", plans},
+		{"build", plans},
+		{"review", plans},
+		{"setup", nil},
+		{"", nil},
+	} {
+		if got := draftFolders(root, c.mode); !slices.Equal(got, c.want) {
+			t.Errorf("draftFolders(%q) = %q, want %q", c.mode, got, c.want)
+		}
 	}
 }

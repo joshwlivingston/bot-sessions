@@ -101,7 +101,7 @@ func formatArgvs(t *testing.T, e *env, argvs [][]string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worktrees := filepath.Join(filepath.FromSlash(root), ".claude", "worktrees") + string(filepath.Separator)
+	worktrees := filepath.Join(filepath.FromSlash(root), ".bot-sessions", "worktrees") + string(filepath.Separator)
 	var b strings.Builder
 	for i, argv := range argvs {
 		if i > 0 {
@@ -412,7 +412,7 @@ func TestNextDraftLabel(t *testing.T) {
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{41: openIssue, 42: openIssue}, []gh.Issue{issue(41), issue(42, blockedBy(ref(41, "OPEN")))})
 	ran := recordCommands(t, e)
-	draft := session.Session{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-1")}
+	draft := session.Session{Mode: "draft", Worktree: filepath.Join(dir, ".bot-sessions", "worktrees", "draft-1")}
 	addRecord(t, e, draft)
 	code, stdout, stderr := runNextCode(e, "draft-1")
 	if want := "draft-1's draft session is still in progress\n"; code != 0 || stdout != want || stderr != "" {
@@ -435,7 +435,7 @@ func TestNextDraftLabel(t *testing.T) {
 	if len(*ran) != 1 {
 		t.Errorf("commands = %q, want only the first plan", *ran)
 	}
-	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, ".claude", "worktrees", "draft-4")}, recordState{ready: true}))
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, ".bot-sessions", "worktrees", "draft-4")}, recordState{ready: true}))
 	code, stdout, stderr = runNextCode(e, "draft-4")
 	if want := "draft-4 filed no issue\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("unfiled: exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
@@ -514,12 +514,12 @@ func TestNextHandsOffInsidePlanSession(t *testing.T) {
 	}
 }
 
-func TestNextClaudeArgs(t *testing.T) {
+func TestNextAgentArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
-	if code, _, stderr := runNextCode(e, "--claude-args", "--model opus", "14"); code != 0 {
+	if code, _, stderr := runNextCode(e, "--agent-args", "--model opus", "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if len(*argvs) != 1 || prompts(*argvs) != "plan 14" {
@@ -530,21 +530,21 @@ func TestNextClaudeArgs(t *testing.T) {
 	}
 }
 
-func TestNextHandOffKeepsClaudeArgs(t *testing.T) {
+func TestNextHandOffKeepsAgentArgs(t *testing.T) {
 	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	writeApprovedDraft(t, dir, 14)
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
-	code, stdout, stderr := runNextCode(e, "--claude-args", "--model opus", "14")
-	if want := `then bot-sessions 14 --claude-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
+	code, stdout, stderr := runNextCode(e, "--agent-args", "--model opus", "14")
+	if want := `then bot-sessions 14 --agent-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
 	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"14", "--claude-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next(), want) {
+	if want := []string{"14", "--agent-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next(), want) {
 		t.Fatalf("records = %+v, want the plan session with next command %q", records, want)
 	}
 
@@ -671,7 +671,7 @@ func TestNextRunsHandOffOnceForEachSession(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--dry-run", "14", "16"}, {"--dry-run", "--all"}} {
 		code, stdout, stderr := runNextCode(e, args...)
-		if want := "bot-sessions 14 16\n"; code != 0 || !strings.HasSuffix(stdout, want) || strings.Count(stdout, "bot-sessions ") != 1 {
+		if want := "bot-sessions 14 16 --agent claude\n"; code != 0 || !strings.HasSuffix(stdout, want) || strings.Count(stdout, "bot-sessions ") != 1 {
 			t.Errorf("%v: exit code = %d, stdout = %q, stderr = %q, want 0 and only %q", args, code, stdout, stderr, want)
 		}
 	}
@@ -685,7 +685,7 @@ func TestNextDryRun(t *testing.T) {
 	ran := recordCommands(t, e)
 	for _, flag := range []string{"--dry-run", "-n"} {
 		code, stdout, stderr := runNextCode(e, flag, "12")
-		if code != 0 || stdout != "bot-sessions review 12\n" || stderr != "" {
+		if code != 0 || stdout != "bot-sessions review 12 --agent claude\n" || stderr != "" {
 			t.Errorf("%s: exit code = %d, stdout = %q, stderr = %q, want 0 and the review command", flag, code, stdout, stderr)
 		}
 	}
@@ -694,17 +694,17 @@ func TestNextDryRun(t *testing.T) {
 	}
 }
 
-func TestNextDryRunPrintsClaudeArgs(t *testing.T) {
+func TestNextDryRunPrintsAgentArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{12: {State: "OPEN", OpenPRs: []int{30}}}, []gh.Issue{issue(12)})
-	code, stdout, stderr := runNextCode(e, "--dry-run", "--claude-args", "--model opus", "12")
-	if want := `bot-sessions review 12 --claude-args "--model opus"` + "\n"; code != 0 || stdout != want || stderr != "" {
+	code, stdout, stderr := runNextCode(e, "--dry-run", "--agent-args", "--model opus", "12")
+	if want := `bot-sessions review 12 --agent claude --agent-args "--model opus"` + "\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
-	code, stdout, stderr = runNextCode(e, "--dry-run", "--claude-args", `--append-system-prompt "be brief"`, "12")
-	if want := `bot-sessions review 12 --claude-args '--append-system-prompt "be brief"'` + "\n"; code != 0 || stdout != want || stderr != "" {
+	code, stdout, stderr = runNextCode(e, "--dry-run", "--agent-args", `--append-system-prompt "be brief"`, "12")
+	if want := `bot-sessions review 12 --agent claude --agent-args '--append-system-prompt "be brief"'` + "\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 }
@@ -997,13 +997,44 @@ func wrapperRun(t *testing.T, e *env, wait time.Duration, change func(r *session
 	}
 }
 
-func TestLaunchWaitsForTheWrapperToClaim(t *testing.T) {
+func TestLaunchWaitsForRegistration(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
-	wrapperRun(t, e, time.Minute, func(r *session.Session) { r.WrapperPID, r.Started = os.Getpid(), time.Now() })
+	wrapperRun(t, e, time.Minute, func(r *session.Session) { r.WrapperPID, r.AgentPID, r.Started = os.Getpid(), 42, time.Now() })
 	if code, _, stderr := runPlanCode(e, "14"); code != 0 || stderr != "" {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
+	}
+}
+
+func TestLaunchRejectsClaimWithoutChild(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	wrapperRun(t, e, time.Millisecond, func(r *session.Session) {
+		r.WrapperPID, r.Started = os.Getpid(), time.Now()
+	})
+	if code, _, stderr := runPlanCode(e, "14", "--agent", "codex"); code != 1 || !strings.Contains(stderr, "didn't start") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestPartialLaunchKeepsAgentForStartedIssue(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setQueue(t, e, 14, 16)
+	wrapperRun(t, e, time.Second, func(r *session.Session) {
+		r.Started = time.Now()
+		if r.Issue == 14 {
+			r.WrapperPID, r.AgentPID = os.Getpid(), 42
+		} else {
+			r.Error = "boom"
+		}
+	})
+	code, _, stderr := runPlanCode(e, "14", "16", "--agent", "codex")
+	q := loadQueue(t, e)
+	if code != 1 || !strings.Contains(stderr, "boom") || q.Agents[14] != "codex" || q.Agents[16] != "claude" {
+		t.Fatalf("agents %v, stderr %q", q.Agents, stderr)
 	}
 }
 
@@ -1091,5 +1122,79 @@ func TestLaunchKeepsAFailedRecordsErrorWhenAnotherSessionFails(t *testing.T) {
 	}
 	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].Error != "boom" {
 		t.Errorf("records = %+v, %v, want #14's record with its own error", records, err)
+	}
+}
+
+func TestNextDraftAgents(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{41: openIssue, 42: openIssue, 43: openIssue}, []gh.Issue{issue(41), issue(42), issue(43)})
+	draft := session.New(e.dir, 1, "draft")
+	draft.Agent = "codex"
+	t.Setenv(worktreeEnv, draft.Worktree)
+	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{41, 42}}))
+	code, out, stderr := runNextCode(e, "--dry-run", "43", "draft-1")
+	if code != 0 || out != "bot-sessions plan 43 --agent claude\nbot-sessions plan 41 --agent codex\nbot-sessions plan 42 --agent codex\n" {
+		t.Fatalf("preview %q, stderr %q", out, stderr)
+	}
+	t.Setenv(worktreeEnv, "")
+	if code, _, stderr := runNextCode(e, "43", "draft-1"); code != 0 || len(*tabs) != 3 {
+		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
+	}
+	for i, name := range []string{"claude", "codex", "codex"} {
+		if !slices.Contains((*tabs)[i], name) {
+			t.Errorf("tab %d = %q", i, (*tabs)[i])
+		}
+	}
+}
+
+func TestNextOverridesStoppedHandOff(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+	next := []string{"plan", "14", "--agent", "claude", "--agent-args", "--model opus"}
+	addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14}}))
+	args := []string{"14", "--agent", "codex", "--agent-args", "--model test"}
+	if code, out, stderr := runNextCode(e, append(args, "--dry-run")...); code != 0 || out != "bot-sessions plan 14 --agent codex --agent-args \"--model test\"\n" || !slices.Equal(recordedNext(t, e), next) {
+		t.Fatalf("preview %q, stderr %q", out, stderr)
+	}
+	if code, _, stderr := runNextCode(e, args...); code != 0 || len(*tabs) != 1 || !slices.Equal((*tabs)[0][len((*tabs)[0])-6:], []string{"codex", "-c", "tui.terminal_title=[]", "--model", "test", "plan 14"}) {
+		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+	}
+}
+
+func TestNextSavedAgentArgs(t *testing.T) {
+	t.Parallel()
+	for _, flag := range []string{"--claude-args", "--provider-args", "--agent-args"} {
+		e := testEnv(t, newStartRepo(t))
+		tabs := fakeStart(t, e, "windows")
+		setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
+		next := []string{"plan", "14", flag, "--model opus"}
+		addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14}}))
+		if code, out, stderr := runNextCode(e, "14", "--agent-args=", "--dry-run"); code != 0 || out != "bot-sessions plan 14 --agent claude\n" {
+			t.Fatalf("preview %q, stderr %q", out, stderr)
+		}
+		if code, _, stderr := runNextCode(e, "14", "--agent", "claude"); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], "opus") {
+			t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+		}
+	}
+}
+
+func TestMixedAgentHandOff(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	next := []string{"14", "16"}
+	addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14}}))
+	draft := session.New(e.dir, 2, "draft")
+	draft.Agent = "codex"
+	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{16}}))
+	if code, out, stderr := runNextCode(e, "14", "--dry-run"); code != 0 || out != "bot-sessions 14 16\n  #14 --agent claude\n  #16 --agent codex\n" {
+		t.Fatalf("preview %q, stderr %q", out, stderr)
+	}
+	if code, _, stderr := runNextCode(e, "14"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
+		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
 }

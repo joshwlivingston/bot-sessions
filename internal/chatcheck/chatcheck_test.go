@@ -7,7 +7,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
+
+var readTurn = claude.Claude{}.ReadTurn
 
 // transcript writes a transcript whose current turn shows text, and returns
 // its path.
@@ -69,14 +73,14 @@ func TestCheck(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got, deny := Check(tt.path, tt.drafts, ""); got != tt.want || deny != tt.deny {
+			if got, deny := Check(tt.path, tt.drafts, false, readTurn); got != tt.want || deny != tt.deny {
 				t.Errorf("Check = %q, %v, want %q, %v", got, deny, tt.want, tt.deny)
 			}
 		})
 	}
 }
 
-func TestCheckDeniesFirst(t *testing.T) {
+func TestCheckDeniesUnshown(t *testing.T) {
 	setWait(t, 0)
 	const command = "bot-sessions issue -t T -F b.md"
 	denied := func(command string) string {
@@ -104,18 +108,19 @@ func TestCheckDeniesFirst(t *testing.T) {
 	}
 	tests := []struct {
 		name, path string
-		want       string
 		deny       bool
+		want       string
+		denied     bool
 	}{
-		{"first run", transcript(t, "Filing it."), DenyUnshown + "\n\n" + missingBoth, true},
-		{"rerun after the denial", denied(command), UnshownWarning + "\n\n" + missingBoth, false},
-		{"rerun of another command", denied("bot-sessions issue -t U -F b.md"), DenyUnshown + "\n\n" + missingBoth, true},
-		{"shown", transcript(t, "Title: Fix the approval hook\n\n```\nBody text.\n```"), "", false},
+		{"first run", transcript(t, "Filing it."), true, DenyUnshown + "\n\n" + missingBoth, true},
+		{"rerun after the denial", denied(command), true, DenyUnshown + "\n\n" + missingBoth, true},
+		{"warn", transcript(t, "Filing it."), false, UnshownWarning + "\n\n" + missingBoth, false},
+		{"shown", transcript(t, "Title: Fix the approval hook\n\n```\nBody text.\n```"), true, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got, deny := Check(tt.path, drafts, command); got != tt.want || deny != tt.deny {
-				t.Errorf("Check = %q, %v, want %q, %v", got, deny, tt.want, tt.deny)
+			if got, deny := Check(tt.path, drafts, tt.deny, readTurn); got != tt.want || deny != tt.denied {
+				t.Errorf("Check = %q, %v, want %q, %v", got, deny, tt.want, tt.denied)
 			}
 		})
 	}
@@ -139,7 +144,7 @@ func TestCheckWaitsForLateText(t *testing.T) {
 			}
 			done <- err
 		}()
-		got, deny := Check(path, drafts, "")
+		got, deny := Check(path, drafts, false, readTurn)
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
@@ -149,7 +154,7 @@ func TestCheckWaitsForLateText(t *testing.T) {
 	})
 	t.Run("never shown", func(t *testing.T) {
 		setWait(t, 300*time.Millisecond)
-		if got, _ := Check(transcript(t, "Filing it."), drafts, ""); got != UnshownWarning+"\n\n"+missingBoth {
+		if got, _ := Check(transcript(t, "Filing it."), drafts, false, readTurn); got != UnshownWarning+"\n\n"+missingBoth {
 			t.Errorf("Check = %q, want %q", got, UnshownWarning+"\n\n"+missingBoth)
 		}
 	})

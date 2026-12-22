@@ -6,12 +6,14 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
 // ModeEnv names the environment variable that holds the session's mode.
 // The session wrapper sets it on Claude Code, and the approval hook reads it. Hooks
 // inherit Claude Code's environment, which the agent's shell can't change.
-const ModeEnv = "BOT_SESSIONS_MODE"
+const ModeEnv = runner.ModeEnv
 
 // HandOffCommands are the bot-sessions commands that a ready session hands
 // its tab to. bot-sessions records the command, and the session's tab runs
@@ -20,7 +22,7 @@ var HandOffCommands = []string{"build", "end", "plan", "restart", "review"}
 
 // WorktreesFolder holds one worktree per session, relative to the main
 // worktree.
-const WorktreesFolder = ".claude/worktrees"
+const WorktreesFolder = ".bot-sessions/worktrees"
 
 // Step is what differs from one workflow step to the next.
 type Step interface {
@@ -112,6 +114,8 @@ func (s *Session) Step() Step {
 		return Build{issueStep{s}}
 	case "review":
 		return Review{issueStep{s}}
+	case SetupMode:
+		return Setup{s}
 	}
 	return nil
 }
@@ -234,7 +238,7 @@ func (d Draft) Title(repo string) string {
 }
 
 // FirstPrompt is "", because the prompt file holds the message.
-// MessagePrompt builds the file's text.
+// MessagePrompt builds the first prompt from the file's text.
 func (d Draft) FirstPrompt() string { return "" }
 
 // MessagePrompt is the first prompt of a draft session for message.
@@ -289,6 +293,49 @@ func (d Draft) Filed() bool { return d.filed }
 // FiledIssues lists the issues that the session filed in the upstream
 // repository.
 func (d Draft) FiledIssues() []int { return slices.Clone(d.filedIssues) }
+
+// SetupMode is the mode of the session that bot-sessions setup opens.
+const SetupMode = "setup"
+
+// Setup is a session that checks a repository before it adopts
+// bot-sessions, and proposes a draft session for each change. It runs in
+// the folder that bot-sessions setup started in, and lacks an issue.
+type Setup struct{ *Session }
+
+func (s Setup) HasIssue() bool { return false }
+
+// Dir is root, because the session reads the repository as it is.
+func (s Setup) Dir(root string, _ int) string { return root }
+
+func (s Setup) Title(repo string) string { return repo + " (setup)" }
+
+// FirstPrompt is "", because bot-sessions setup passes the prompt itself.
+func (s Setup) FirstPrompt() string { return "" }
+
+func (s Setup) Describe() string { return "a setup session" }
+
+func (s Setup) StopHooks(string) []string { return nil }
+
+// NextCommand is nil, because a setup session hands its tab to nothing.
+func (s Setup) NextCommand([]string) []string { return nil }
+
+// Done reports false, because a setup session has no step to finish. Its
+// turns never hand off.
+func (s Setup) Done(Checks) (bool, error) { return false, nil }
+
+func (s Setup) Prepare(Checks) error { return nil }
+
+func (s Setup) FilesIssues() bool { return false }
+
+func (s Setup) StartsOver() bool { return false }
+
+func (s Setup) Replaces(string) bool { return false }
+
+func (s Setup) Issues() []int { return nil }
+
+// Over reports false. The wrapper drops the session's record when Claude
+// Code exits, and end must never close the folder that the session runs in.
+func (s Setup) Over(EndChecks) (string, bool) { return "", false }
 
 // Plan is a session that plans an issue.
 type Plan struct{ issueStep }

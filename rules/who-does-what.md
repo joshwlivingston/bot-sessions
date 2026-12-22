@@ -2,7 +2,7 @@
 
 A session's `gh` and `git` writes run on the session's token, without a prompt from bot-sessions. The token decides which writes GitHub accepts. When GitHub refuses a write, hand the exact command to the maintainer.
 
-`bot-sessions approval` asks before each bot-sessions command that acts for the maintainer, and that permission prompt is the approval for the command. Run each such command without asking for `approve` in chat. When `bot-sessions` is on the PATH, the prompt names the action and the repository. The prompt for `bot-sessions issue` shows the title and body that the command sends. The first time in a turn that the chat lacks that title or body, `bot-sessions approval` denies the command. Show the draft in chat and run the same command again. When the chat still lacks the title or body on that second run, the prompt starts with a warning. `bot-sessions approval` denies the command every time when it can't read the title or body. A `bot-sessions issue` prompt also lists the labels, each blocker and the parent. One approval covers one command.
+`bot-sessions approval` asks before each bot-sessions command that acts for the maintainer, and that permission prompt is the approval for the command. Run each such command without asking for `approve` in chat. When `bot-sessions` is on the PATH, the prompt names the action and the repository. The prompt for `bot-sessions issue` shows the title and body that the command sends. While the current turn's chat lacks that title or body, `bot-sessions approval` denies the command on every run. Show the draft in chat, with the body in a fenced code block, and run the same command again. `bot-sessions approval` also denies the command on every run when it can't read the title or body. A `bot-sessions issue` prompt also lists the labels, each blocker and the parent. One approval covers one command.
 
 Every `gh issue` and `gh pr` command names the repository with `--repo {upstreamRepo}`, and every `bot-sessions issue` command with `--repo {upstreamRepo}`. Every `gh api` path starts with `repos/{upstreamRepo}`. Every `git push` names the remote `{pushRemote}`.
 
@@ -17,7 +17,7 @@ The agent writes issues and pull requests, and pushes with `bot-sessions submit 
 - A build or review session runs `bot-sessions submit N`, and the approval prompt for the command is the approval. The command pushes issue N's branch to `{pushRemote}`, and opens or updates its pull request from `plans/N.pr.md` in the main worktree. When GitHub refuses the push, hand the maintainer the exact command. Push only with `bot-sessions submit N`, or when the maintainer asks.
 - The maintainer merges the pull request with `bot-sessions merge N` in a terminal, after both branch reviews are done and closed. Hand over the exact command. Ask what it printed.
 - A handed-over command works from any folder and branch.
-    - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.claude\worktrees\x log --oneline {upstreamRemote}/{baseBranch}..feat/csv-export`.
+    - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.bot-sessions\worktrees\x log --oneline {upstreamRemote}/{baseBranch}..feat/csv-export`.
     - A gh command names the repository with `--repo`, and the PR or issue number when the command acts on one, e.g. `gh pr checks 12 --repo {upstreamRepo} --watch`.
 
 ### Drafts and writes

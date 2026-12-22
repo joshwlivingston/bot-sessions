@@ -1,0 +1,7 @@
+bot-sessions session: the session can't save its drafts
+  Cause:  Codex runs an untrusted project read-only.
+  File:   <codex-home>/config.toml
+  Fix:    Add these lines:
+            [projects.'<root>']
+            trust_level = "trusted"
+  Retry:  bot-sessions -C <root> restart 14

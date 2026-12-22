@@ -52,7 +52,9 @@ func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	for _, t := range tools {
-		if t.onThisSystem(e) && toolUsed(t.name) {
+		if t.name == defaultAgent {
+			report(e.toolCheck(e.doctorAgent()))
+		} else if t.onThisSystem(e) && toolUsed(t.name) {
 			report(e.toolCheck(t))
 		}
 	}
@@ -192,13 +194,17 @@ func sessionTokenSource(host string) string {
 }
 
 // sessionTokenCheck warns when the session's token can write to one of
-// repos. The recommended session token is read-only.
+// repos, and names each write access area, such as issues, that it has on
+// each repository. The recommended session token is read-only.
 func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 	const name = "session token"
-	// Each source keeps the repositories it can write to, or can't, in the
-	// order of repos.
+	// Each source keeps its groups, and the repositories it can't write to,
+	// in the order of repos. A group, such as "write access to issues", holds
+	// the repositories with the same write access areas, so the line names
+	// each area list once.
 	var sources []string
-	writable, readOnly := map[string][]string{}, map[string][]string{}
+	groups, readOnly := map[string][]string{}, map[string][]string{}
+	groupRepos := map[string]map[string][]string{}
 	var unread string
 	for _, r := range repos {
 		source := sessionTokenSource(r.host)
@@ -208,7 +214,18 @@ func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 		access := readAccess(e, true, r.host, r.nwo, writeAccesses)
 		switch {
 		case len(access.has) > 0:
-			writable[source] = append(writable[source], r.name())
+			var areas []string
+			for _, a := range access.has {
+				areas = append(areas, a.area)
+			}
+			group := "write access to " + joinList(areas, "and")
+			if groupRepos[source] == nil {
+				groupRepos[source] = map[string][]string{}
+			}
+			if _, ok := groupRepos[source][group]; !ok {
+				groups[source] = append(groups[source], group)
+			}
+			groupRepos[source][group] = append(groupRepos[source][group], r.name())
 		case access.unread != "":
 			if unread == "" {
 				unread = "can't read the access of " + source + ": " + access.unread
@@ -219,8 +236,12 @@ func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 	}
 	var parts []string
 	for _, source := range sources {
-		if len(writable[source]) > 0 {
-			parts = append(parts, source+" can write to "+joinList(writable[source], "and"))
+		var phrases []string
+		for _, group := range groups[source] {
+			phrases = append(phrases, group+" on "+joinList(groupRepos[source][group], "and"))
+		}
+		if len(phrases) > 0 {
+			parts = append(parts, source+" has "+strings.Join(phrases, ", and "))
 		}
 	}
 	if len(parts) > 0 {
@@ -299,6 +320,20 @@ func joinList(items []string, conj string) string {
 		return strings.Join(items, "")
 	}
 	return strings.Join(items[:len(items)-1], ", ") + " " + conj + " " + items[len(items)-1]
+}
+
+// doctorAgent is the agent tool that doctor checks: the default agent, or
+// the first other agent on PATH when the default agent is missing.
+func (e *env) doctorAgent() tool {
+	list := agentList(e.claude)
+	if _, err := e.lookPath(list[0].Name()); err != nil {
+		for _, a := range list[1:] {
+			if _, err := e.lookPath(a.Name()); err == nil {
+				return agentTool(a)
+			}
+		}
+	}
+	return agentTool(list[0])
 }
 
 // optInCheck warns when the repository's .claude/settings.json lacks the

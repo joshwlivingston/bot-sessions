@@ -214,7 +214,9 @@ func TestIssueDraftOpensASession(t *testing.T) {
 			// The prompt file sits outside the worktrees folder, so its separators
 			// vary by system.
 			assertGolden(t, "issue-draft-wt", strings.ReplaceAll(formatArgvs(t, e, *argvs), `\`, "/"))
-			assertGolden(t, "issue-draft-prompt", readFile(t, draftPromptFile(dir, 1)))
+			if got := readFile(t, draftPromptFile(dir, 1)); got != message {
+				t.Errorf("prompt file = %q, want %q", got, message)
+			}
 			records, err := e.loadSessions()
 			if err != nil || len(records) != 1 || records[0].Issue != 0 || records[0].Mode != "draft" || filepath.Base(records[0].Worktree) != "draft-1" {
 				t.Errorf("records = %+v, %v, want one draft record in draft-1", records, err)
@@ -235,7 +237,7 @@ func TestIssueDraftRunsAsDraft(t *testing.T) {
 	if len(*argvs) != 1 {
 		t.Errorf("commands = %q, want one tab", *argvs)
 	}
-	if got, want := readFile(t, draftPromptFile(dir, 1)), (session.Draft{}).MessagePrompt("x"); got != want {
+	if got, want := readFile(t, draftPromptFile(dir, 1)), "x"; got != want {
 		t.Errorf("prompt = %q, want %q", got, want)
 	}
 }
@@ -342,7 +344,7 @@ func TestIssueDraftRemovesThePromptWhenTheTabFails(t *testing.T) {
 	if code, _, stderr := runDraftCode(e, "x"); code != 1 || stderr != "bot-sessions draft: wt: exit status 1\n" {
 		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
 	}
-	for _, path := range []string{draftPromptFile(dir, 1), filepath.Join(dir, ".claude", "worktrees", "draft-1")} {
+	for _, path := range []string{draftPromptFile(dir, 1), filepath.Join(dir, ".bot-sessions", "worktrees", "draft-1")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("%s stays after the tab failed: %v", path, err)
 		}

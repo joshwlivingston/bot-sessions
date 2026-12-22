@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -23,7 +24,7 @@ func addNextFlags(root *cobra.Command, e *env) {
 	var opts nextOptions
 	root.Use = nextSynopsis
 	root.Long = root.Short + "\n\n" + nextHelp
-	root.Annotations = toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux")
+	root.Annotations = toolsAnnotation("git", "gh", "roborev", "wt", "tmux")
 	root.Args = func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 || issuerange.IsArg(args[0]) {
 			return nil
@@ -53,7 +54,7 @@ func addNextFlags(root *cobra.Command, e *env) {
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, run the commands without asking, and skip the opt-in question")
 	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that bot-sessions would run, and run none of them")
 	addKindFlags(flags, &opts.kinds)
-	addClaudeArgsFlag(root, e)
+	addAgentFlags(root, e)
 }
 
 const nextHelp = selectionArgsHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run in its tab after its turn ends. For each issue, bot-sessions N uses the first rule that matches:
@@ -110,8 +111,7 @@ func (e *env) runNext(opts nextOptions, args []string, stdout, stderr io.Writer)
 	case opts.mode != "" && slices.ContainsFunc(args, issuerange.IsDraftLabel):
 		return usage("--mode can't be used with a draft label")
 	}
-	s := selector{name: "", usage: nextUsage, labels: true, ownAll: true, candidates: (*env).nextCandidates, kinds: opts.kinds}
-	sel, code, ok := e.selectIssues(s, opts.all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("", opts.kinds), opts.all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -129,6 +129,12 @@ func (e *env) runNext(opts nextOptions, args []string, stdout, stderr io.Writer)
 // command args, or print note. handOff is the worktree of the session that
 // recorded args as its hand-off command.
 type step struct {
+	agents  []string
+	issue   int
+	agent   string
+	saved   string
+	pending []string
+	preview string
 	args    []string
 	note    string
 	handOff string
@@ -273,8 +279,11 @@ func (e *env) nextAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "no issue has a next step")
 		return 0
 	}
+	if err := e.prepareSteps(steps); err != nil {
+		return fail(err)
+	}
 	for _, s := range steps {
-		fmt.Fprintln(stdout, e.stepLine(s))
+		fmt.Fprintln(stdout, e.stepLine(s, dryRun))
 	}
 	if dryRun {
 		return 0
@@ -311,12 +320,16 @@ func (e *env) nextSteps(root string, records []session.Session) (steps []step, i
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := e.resolveAgents(records, nil); err != nil {
+		return nil, nil, err
+	}
 	var handOffs []string
 	for _, n := range numbers {
 		if slices.Contains(missing, n) {
 			continue
 		}
 		if s, ok := newStep(e.nextStep(n, facts[n]), &handOffs); ok {
+			s.issue = n
 			steps = append(steps, s)
 			issues = append(issues, n)
 		}
@@ -348,7 +361,7 @@ func (e *env) stepCandidates(keep func(step) bool) ([]candidate, error) {
 	var cands []candidate
 	for i, s := range steps {
 		if s.note == "" && keep(s) {
-			cands = append(cands, candidate{issue: issues[i], text: e.stepLine(s)})
+			cands = append(cands, candidate{issue: issues[i], text: e.stepLine(s, false)})
 		}
 	}
 	return cands, nil
@@ -411,11 +424,18 @@ func (e *env) issueSteps(numbers []int, labels []string, mode string, stderr io.
 	if !ok {
 		return nil, false
 	}
+	if err := e.resolveAgents(records, nil); err != nil {
+		fail("%v", err)
+		return nil, false
+	}
 	var handOffs []string
 	for _, n := range numbers {
 		if mode != "" {
-			steps = append(steps, modeStep(n, mode, facts[n]))
+			s := modeStep(n, mode, facts[n])
+			s.issue = n
+			steps = append(steps, s)
 		} else if s, ok := newStep(e.nextStep(n, facts[n]), &handOffs); ok {
+			s.issue = n
 			steps = append(steps, s)
 		}
 	}
@@ -486,7 +506,7 @@ func (e *env) loadStageFacts(root string, numbers []int, records []session.Sessi
 			if r.Issue == n && r.Known() && r.HasIssue() {
 				f.records = append(f.records, r)
 			}
-			if next := r.Next(); len(next) > 0 && r.Known() && (r.Issue == n && r.HasIssue() || slices.Contains(stepWords(next), strconv.Itoa(n))) {
+			if next := r.Next(); len(next) > 0 && r.Known() && !slices.Contains(e.resolvedHandOffs, r.Worktree) && (r.Issue == n && r.HasIssue() || slices.Contains(stepWords(next), strconv.Itoa(n))) {
 				f.handOffs = append(f.handOffs, r)
 			}
 		}
@@ -528,7 +548,7 @@ func (e *env) runStepCommand(s step, ask bool, stdout, stderr io.Writer) error {
 	// turn ends. bot-sessions N's own command line would take the step again from
 	// the beginning, and build would then find no draft to approve.
 	old := e.runArgs
-	e.runArgs = e.withClaudeArgs(args)
+	e.runArgs = e.withAgentArgs(args)
 	defer func() { e.runArgs = old }()
 	words, mode := args[1:], ""
 	if args[0] == "restart" {
@@ -583,36 +603,119 @@ func (e *env) runHandOff(s step, ask bool, stdout, stderr io.Writer) error {
 	if !ask {
 		run.askOptIn = func(*env, string, io.Writer) error { return nil }
 	}
-	if run.run(append([]string{"-C", root}, s.args...), stdout, stderr) != 0 {
+	run.handOffAgent = s.saved
+	run.handOffArgsOnly = !e.argsSet && s.saved != ""
+	if run.run(append([]string{"-C", root}, s.pending...), stdout, stderr) != 0 {
 		return errReported
 	}
 	return nil
 }
 
-// stepLine is the command line that bot-sessions N prints for a step that runs a
-// command. A hand-off command already holds its own --claude-args.
-func (e *env) stepLine(s step) string {
-	if s.handOff != "" {
-		return e.selfCommand(quoteWords(s.args))
+func (e *env) prepareSteps(steps []step) error {
+	for i := range steps {
+		s := &steps[i]
+		if s.handOff != "" && s.pending == nil {
+			s.pending = s.args
+		}
+		if !launches(s.args) || s.agent != "" {
+			continue
+		}
+		s.agent = e.selectedAgent(s.issue)
+		if s.handOff != "" {
+			if err := e.prepareHandOff(s); err != nil {
+				return err
+			}
+		}
+		if err := validateAgent(s.agent); err != nil {
+			return err
+		}
 	}
-	return e.stepCommand(s.args)
+	return nil
+}
+
+func (e *env) stepLine(s step, preview bool) string {
+	run := *e
+	args := s.args
+	if s.handOff != "" {
+		if s.pending != nil {
+			args = s.pending
+		}
+		if preview && s.preview != "" {
+			return s.preview
+		}
+	} else {
+		if preview {
+			run.agent = s.agent
+		}
+		args = run.withAgentArgs(args)
+	}
+	return e.selfCommand(quoteWords(args))
 }
 
 // runSteps prints each step and runs its command, unless dryRun is set.
 // With ask false, plan and build skip the opt-in question. A failed command doesn't
 // stop the steps that follow, and makes the exit code 1.
 func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer) int {
-	code := 0
+	if err := e.prepareSteps(steps); err != nil {
+		fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
+		return 1
+	}
+	if e.approved != nil {
+		var commands []string
+		check := *e
+		check.callerDirs = nil
+		for _, s := range steps {
+			if s.note == "" {
+				commands = append(commands, check.stepLine(s, true))
+			}
+		}
+		want := e.approved.Targets.Steps
+		if len(commands) != len(want) {
+			fmt.Fprintln(stderr, broker.ErrApproval)
+			return 1
+		}
+		for i, line := range commands {
+			if line != want[i].Prompt {
+				fmt.Fprintln(stderr, broker.ErrApproval)
+				return 1
+			}
+		}
+	}
+	if !dryRun {
+		var agents []string
+		for _, s := range steps {
+			if s.agent != "" && launches(s.args) {
+				agents = append(agents, s.agent)
+				agents = append(agents, s.agents...)
+			}
+		}
+		if err := e.requireAgents(agents...); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
+			return 1
+		}
+	}
+	code, index := 0, 0
 	for _, s := range steps {
 		if s.note != "" {
 			fmt.Fprintln(stdout, s.note)
 			continue
 		}
-		fmt.Fprintln(stdout, e.stepLine(s))
+		fmt.Fprintln(stdout, e.stepLine(s, dryRun))
 		if dryRun {
 			continue
 		}
-		if err := e.runCommand(e, s, ask, stdout, stderr); err != nil {
+		run := *e
+		if e.approved != nil {
+			run.approved = &e.approved.Targets.Steps[index]
+			index++
+		}
+		if run.handOffArgsOnly && s.agent != run.handOffAgent {
+			run.text, run.extra = "", nil
+		}
+		if s.agent != defaultAgent || e.agent != "" {
+			run.agent = s.agent
+		}
+		if err := run.runCommand(&run, s, ask, stdout, stderr); err != nil {
 			if !errors.Is(err, errReported) {
 				fmt.Fprintf(stderr, "%s: %v\n", stepPrefix(s.args), err)
 			}

@@ -466,7 +466,7 @@ func TestEndDraftLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	draft := filepath.Join(root, ".claude", "worktrees", "draft-1")
+	draft := filepath.Join(root, ".bot-sessions", "worktrees", "draft-1")
 	mustGit(t, root, "worktree", "add", "-q", "--detach", draft)
 	addRecord(t, e, session.Session{Mode: "draft", Worktree: draft, Started: time.Now()})
 	code, stdout, stderr := runEndCode(t, e, "draft-1", "draft-9")

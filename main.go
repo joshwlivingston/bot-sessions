@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
@@ -55,6 +57,9 @@ func main() {
 // standard input and its arguments. Tests build their own env, so that tests
 // in one process run in parallel without changing the process's folder.
 type env struct {
+	approved    *approval.Action
+	liveSession bool
+	liveMode    string
 	// dir is the folder that the commands run in, after the -C options. It
 	// is absolute.
 	dir string
@@ -66,14 +71,17 @@ type env struct {
 	// runArgs holds this run's arguments after the -C options, so that a
 	// session's wrapper can run the command again after the session ends.
 	runArgs []string
-	// claudeArgs holds the words of this run's --claude-args, which each
-	// Claude Code session that the run opens gets. claudeArgsText is the
-	// value as typed.
-	claudeArgs     []string
-	claudeArgsText string
-	// roborevArgs holds the words of this run's --roborev-args, which the
+	agentOptions
+	// A poll removes ready issues before running their shared handoff.
+	dequeuedAgents map[int]string
+	// A queued choice takes precedence over an older stopped handoff.
+	handOffAgent string
+	// A nested bot-sessions N sees hand-offs its parent will already have taken.
+	resolvedHandOffs []string
+	handOffArgsOnly  bool
+	// reviewerArgs holds the words of this run's --reviewer-args, which the
 	// roborev review that the run queues gets.
-	roborevArgs []string
+	reviewerArgs []string
 	// stdin is the input that commands read, such as the answers to
 	// cleanup's questions and the approval hook's input.
 	stdin io.Reader
@@ -146,9 +154,6 @@ type env struct {
 	// watchKeys turns on raw input and returns the keys that the status
 	// watch reads, with a function that restores the console.
 	watchKeys func() (<-chan keys.Key, func())
-	// claudeProjectsDir is the folder where Claude Code keeps its
-	// transcripts.
-	claudeProjectsDir func() string
 	// termWidth and termHeight are the size of w's terminal, or 0 when w
 	// isn't a terminal.
 	termWidth, termHeight func(w io.Writer) int
@@ -188,6 +193,9 @@ type env struct {
 	fetchIssueStates func(e *env, root, remote string, numbers []int) (map[int]string, error)
 	// mergedPR reports whether a merged pull request has branch as its head.
 	mergedPR func(e *env, dir, branch string) (bool, error)
+	// renameThread sets the name of the Codex thread threadID, from a
+	// session in dir.
+	renameThread func(dir, threadID, name string) error
 	// sessionsDir is the folder that holds the session records.
 	sessionsDir func(e *env) (string, error)
 	// lockTimeout is how long a process waits for the records' lock.
@@ -267,7 +275,6 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		stdinIsTerminal:    stdinTerminal,
 		pickInput:          terminalInput,
 		watchKeys:          terminalKeys,
-		claudeProjectsDir:  claude.ProjectsDir,
 		termWidth:          terminalWidth,
 		termHeight:         terminalHeight,
 		isTerminal:         writesToTerminal,
@@ -287,6 +294,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		waitReviews:        defaultWaitReviews,
 		fetchIssueStates:   defaultFetchIssueStates,
 		mergedPR:           defaultMergedPR,
+		renameThread:       codex.Rename,
 		sessionsDir:        defaultSessionsDir,
 		lockTimeout:        lockTimeout,
 		handOffPoll:        handOffPoll,
@@ -358,7 +366,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		if cmd.Flags().Changed("C") {
 			return errors.New("-C comes before the command")
 		}
-		return nil
+		return e.checkApproval(cmd)
 	}
 	// pflag lacks flags with only a short name, and -C lacks a long form.
 	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(), "FlagUsages |", "FlagUsages | shortOnlyC |"))
@@ -387,6 +395,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newSessionCmd(e),
 		newSessionHookCmd(e),
 		newSessionsCmd(e),
+		newSetupCmd(e),
 		newStatusCmd(e),
 		newSubmitCmd(e),
 		newTestCmd(e),
@@ -442,15 +451,9 @@ func shellQuote(s string) string {
 	return `"` + trimmed + strings.Repeat(`\\`, len(s)-len(trimmed)) + `"`
 }
 
-// posixQuote wraps s in single quotes for a POSIX shell, which reads
-// nothing inside them specially.
-func posixQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // quoteWords joins words into a command line, with each word quoted as
 // shellQuote quotes it. A word with a double quote and without a single
-// quote goes in single quotes instead, such as a --claude-args value that
+// quote goes in single quotes instead, such as an --agent-args value that
 // quotes a phrase. Single quotes keep a double quote as written in
 // PowerShell and POSIX shells.
 func quoteWords(words []string) string {
