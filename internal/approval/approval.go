@@ -209,7 +209,8 @@ type Commands map[string]Command
 func Evaluate(command, psExe, cwd, mode, self string, commands Commands, resolve Resolver) Decision {
 	var d Decision
 	parts := d.walkLine(command, psExe, cwd, mode, self, commands, resolve, 0)
-	if denial := session.DenyIssueCreate(mode); d.creates && denial != "" {
+	// The first denial names the command that the line runs first.
+	if denial := session.DenyIssueCreate(mode); d.creates && denial != "" && d.Denial == "" {
 		d.Denial = denial
 	}
 	if d.Denial == "" {
@@ -1610,18 +1611,9 @@ func addHandOff(p *promptLines, sub, mode string, commands Commands) {
 	p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
 }
 
-// draftCall finds bot-sessions draft, or its copy bot-sessions issue draft,
-// in c, run from dir.
+// draftCall finds bot-sessions draft in c, run from dir.
 func draftCall(c shellCommand, dir string, posix bool) (botSessionsCall, bool) {
-	if call, ok := botSessionsSubArgs(c, dir, posix, "draft"); ok {
-		return call, true
-	}
-	call, ok := botSessionsSubArgs(c, dir, posix, "issue")
-	if ok && call.first < len(c.words) && !c.changes(call.first) && c.words[call.first] == "draft" {
-		call.first++
-		return call, true
-	}
-	return botSessionsCall{}, false
+	return botSessionsSubArgs(c, dir, posix, "draft")
 }
 
 // draftPrompt describes bot-sessions draft in a setup session: the
