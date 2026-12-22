@@ -41,7 +41,7 @@ func Elicit(ctx context.Context, req *mcp.CallToolRequest, _ approval.Call, a ap
 	}
 	reply, err := req.Session.Elicit(ctx, form)
 	if err != nil || ctx.Err() != nil || reply == nil || reply.Action != "accept" || len(reply.Content) != 1 || reply.Content["confirmation"] != confirmation {
-		return errors.New("The maintainer didn't confirm this command, so it didn't run. Ask the maintainer before you call the run tool again.")
+		return errors.New("The maintainer didn't confirm this command, so it didn't run. Ask the maintainer before you call the run tool again.") //nolint:staticcheck // The text is the run tool's result, which the agent reads as sentences.
 	}
 	return nil
 }
@@ -97,7 +97,7 @@ func Direct(ctx context.Context, a agent.Agent, self string, s *Server) error {
 // a file changed, refuses.
 func Approved(_ context.Context, _ *mcp.CallToolRequest, c approval.Call, a approval.Action, _ string) error {
 	if c.Approval == "" || c.Approval != approval.Hash(a) {
-		return errors.New("The command changed after the maintainer's approval, or the approval hook didn't run, so it didn't run. Call the run tool again for a fresh approval.")
+		return errors.New("The command changed after the maintainer's approval, or the approval hook didn't run, so it didn't run. Call the run tool again for a fresh approval.") //nolint:staticcheck // The text is the run tool's result, which the agent reads as sentences.
 	}
 	return nil
 }

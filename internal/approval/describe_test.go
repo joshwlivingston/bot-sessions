@@ -82,7 +82,7 @@ func TestDescribeIssue(t *testing.T) {
 		})
 	}
 	t.Run("help", func(t *testing.T) {
-		refused(t, dir, "draft", "issue", "--help")
+		_ = refused(t, dir, "draft", "issue", "--help")
 	})
 }
 
@@ -176,7 +176,7 @@ func TestDescribeSessionCommands(t *testing.T) {
 		{"-ny", "42"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			refused(t, repo, "draft", args...)
+			_ = refused(t, repo, "draft", args...)
 		})
 	}
 }
@@ -244,8 +244,8 @@ func TestDescribeSetupDraft(t *testing.T) {
 	if got := describeArgs(t, repo, session.SetupMode, "draft", "--file", file).Targets.Files[file]; got != "Add the bug label.\n" {
 		t.Errorf("recorded file = %q, want the finding", got)
 	}
-	refused(t, repo, session.SetupMode, "draft", "-h")
-	refused(t, repo, "build", "draft", "Add the bug label.")
+	_ = refused(t, repo, session.SetupMode, "draft", "-h")
+	_ = refused(t, repo, "build", "draft", "Add the bug label.")
 }
 
 func TestDescribeSubmit(t *testing.T) {
@@ -311,7 +311,7 @@ func TestDescribeSubmit(t *testing.T) {
 			}
 		})
 	}
-	refused(t, repo, "build", "submit", "-h")
+	_ = refused(t, repo, "build", "submit", "-h")
 }
 
 func TestDescribeRestart(t *testing.T) {
@@ -340,7 +340,7 @@ func TestDescribeRestart(t *testing.T) {
 			t.Errorf("%q: prompt = %q, want it to contain %q", tc.args, got, tc.want)
 		}
 	}
-	refused(t, repo, "build", "restart", "-h")
+	_ = refused(t, repo, "build", "restart", "-h")
 }
 
 func TestDescribeReviewGate(t *testing.T) {
@@ -377,7 +377,7 @@ func TestDescribeReviewGate(t *testing.T) {
 		t.Errorf("roborev list ran in %q, want %q", lookedIn, other)
 	}
 	for _, args := range [][]string{{"review-gate"}, {"review-gate", "--branch"}, {"review-gate", "-h"}, {"review-gate", "--skip", "4", "--help"}} {
-		refused(t, cwd, "build", args...)
+		_ = refused(t, cwd, "build", args...)
 	}
 }
 
