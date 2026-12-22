@@ -54,6 +54,14 @@ var drafts = []Draft{{
 
 const missingBoth = "Action: bot-sessions issue\nRepository: o/r\nMissing: title; body"
 
+var plans = []Draft{{
+	Action: "bot-sessions build",
+	Repo:   "o/r",
+	Plans:  []Plan{{Path: "/repo/plans/14.draft.md", Text: "# Plan for #14\r\n\r\n## 1. Do it\r\n"}},
+}}
+
+const missingPlan = "Action: bot-sessions build\nRepository: o/r\nMissing: plan in /repo/plans/14.draft.md"
+
 func TestCheck(t *testing.T) {
 	setWait(t, 0)
 	tests := []struct {
@@ -70,6 +78,9 @@ func TestCheck(t *testing.T) {
 		{"missing transcript", filepath.Join(t.TempDir(), "missing.jsonl"), drafts, NoChatWarning, false},
 		{"unread body", transcript(t, "Fix the approval hook"), []Draft{{Action: "a", Repo: "o/r", Titles: drafts[0].Titles, Bodies: []Text{{}}}}, DenyUnknown + " " + DenyUnread + "\n\nAction: a\nRepository: o/r\nMissing: body, which bot-sessions can't read", true},
 		{"unknown source", transcript(t, "Submitting."), []Draft{{Action: "a", Repo: "o/r", Titles: []Text{{Source: "comes from x"}}}}, DenyUnknown + "\n\nAction: a\nRepository: o/r\nMissing: title, which comes from x", true},
+		{"plan never shown", transcript(t, "Approving it."), plans, DenyUnshownPlan + "\n\n" + missingPlan, true},
+		{"plan shown", transcript(t, "# Plan for #14\n\n## 1. Do it\n\nDone."), plans, "", false},
+		{"plan shown with CRLF", transcript(t, "Plan:\r\n\r\n# Plan for #14\r\n\r\n## 1. Do it\r\n"), plans, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
