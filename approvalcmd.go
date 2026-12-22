@@ -331,7 +331,7 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		if e.samePath(e.approved.Dir, e.dir) && slices.Equal(e.approved.Args, e.runArgs) {
 			return nil
 		}
-		return broker.ErrApproval
+		return broker.ErrChanged
 	}
 	r, live, err := broker.Invoke(agentList(e.claude), e.dir, e.runArgs, skip)
 	if err != nil {
@@ -344,7 +344,7 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 	}
 	// r.Self is the installed bot-sessions, which a branch build is not.
 	if !approval.Matches(*a, r.Self, approvalCommands(), e.dir, e.runArgs, mode, e.approvalTargets) {
-		return broker.ErrApproval
+		return broker.ErrChanged
 	}
 	return nil
 }
@@ -357,7 +357,7 @@ func (e *env) checkedFile(path string) ([]byte, error) {
 			return nil, err
 		}
 		if !found || err != nil || string(b) != want {
-			return nil, broker.ErrApproval
+			return nil, broker.ErrChanged
 		}
 	}
 	return b, err

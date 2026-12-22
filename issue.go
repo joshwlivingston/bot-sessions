@@ -237,7 +237,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 			body, err = e.checkedFile(e.path(req.BodyFile))
 		}
 		if req.BodyFile == "-" || err != nil {
-			fmt.Fprintln(stderr, broker.ErrApproval)
+			fmt.Fprintln(stderr, broker.ErrChanged)
 			return 1
 		}
 		req.BodyFile = "-"

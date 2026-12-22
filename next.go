@@ -695,12 +695,12 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		}
 		want := e.approved.Targets.Steps
 		if len(commands) != len(want) {
-			fmt.Fprintln(stderr, broker.ErrApproval)
+			fmt.Fprintln(stderr, broker.ErrChanged)
 			return 1
 		}
 		for i, line := range commands {
 			if line != want[i].Prompt {
-				fmt.Fprintln(stderr, broker.ErrApproval)
+				fmt.Fprintln(stderr, broker.ErrChanged)
 				return 1
 			}
 		}

@@ -211,7 +211,7 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 		want := e.approved.Targets
 		defer func() {
 			if ok && (!slices.Equal(sel.issues, want.Issues) || !slices.Equal(sel.labels, want.Labels)) {
-				fmt.Fprintln(stderr, broker.ErrApproval)
+				fmt.Fprintln(stderr, broker.ErrChanged)
 				ok, code = false, 1
 			}
 		}()

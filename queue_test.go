@@ -829,8 +829,8 @@ func TestApprovedQueueRefreshRunsReadyIssues(t *testing.T) {
 		t.Errorf("commands = %q, want %q", *ran, want)
 	}
 	e.approved = &approval.Action{Dir: e.dir, Args: []string{"queue", "40"}}
-	if code, _, stderr := runQueueCode(e, "--refresh"); code == 0 || !strings.Contains(stderr, broker.ErrApproval.Error()) {
-		t.Errorf("unapproved refresh: exit code = %d, stderr %q, want %v", code, stderr, broker.ErrApproval)
+	if code, _, stderr := runQueueCode(e, "--refresh"); code == 0 || !strings.Contains(stderr, broker.ErrChanged.Error()) {
+		t.Errorf("unapproved refresh: exit code = %d, stderr %q, want %v", code, stderr, broker.ErrChanged)
 	}
 }
 

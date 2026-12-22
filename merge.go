@@ -104,7 +104,7 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 		}
 	}
 	if e.approved != nil && !slices.Equal(prs, e.approved.Targets.PRs) {
-		fail("%v", broker.ErrApproval)
+		fail("%v", broker.ErrChanged)
 	}
 	var heads map[int]gh.Head
 	if !failed {

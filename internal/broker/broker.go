@@ -27,6 +27,10 @@ import (
 // maintainer's approval.
 var ErrApproval = errors.New("in a session, this bot-sessions command runs only through the run tool of the bot-sessions MCP server, which asks the maintainer first; never run it from a shell in a session")
 
+// ErrChanged is the error of an approved command whose files or targets
+// changed after the maintainer approved it.
+var ErrChanged = errors.New("this command's files or targets changed after the maintainer approved it, so it didn't run; call the run tool again for a fresh approval")
+
 // Grant holds the bot-sessions commands that the maintainer approved for one
 // call of the run tool. A grant without actions drops the grant that Ref
 // names, after its command ran.

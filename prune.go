@@ -84,7 +84,7 @@ func (e *env) prune(stdout io.Writer) error {
 	selected, sessionLabels := e.pruneCandidates(records, states)
 	labels := pruneLabels(sessionLabels, entries)
 	if e.approved != nil && !slices.Equal(labels, e.approved.Targets.Labels) {
-		return broker.ErrApproval
+		return broker.ErrChanged
 	}
 	confirm := newConfirm(e.stdin, stdout)
 	var errs []error
