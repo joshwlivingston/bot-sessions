@@ -400,9 +400,10 @@ func TestApprovalChatCheck(t *testing.T) {
 	const draft = "Title: Fix it\n\n```\nBody text.\n```"
 	const issue = "bot-sessions issue --repo o/r --title \"Fix it\" --body-file body.md"
 	const full = issue + " --label bug --blocked-by 4 --parent 2"
+	var resolve approval.Resolver
 	check := func(t *testing.T, transcript, command string) (reply, form string, forms, grants int) {
 		t.Helper()
-		server := approvalServer("draft", "bash", "", testCommands, nil, func(broker.Grant) (string, error) {
+		server := approvalServer("draft", "bash", "", testCommands, resolve, func(broker.Grant) (string, error) {
 			grants++
 			return "runner", nil
 		}, nil)
@@ -495,6 +496,16 @@ func TestApprovalChatCheck(t *testing.T) {
 		reason := denied(t, shown, issue+` && bot-sessions issue --repo o/s --title "Other" --body-file other.md`, chatcheck.DenyUnshown)
 		if !strings.Contains(reason, "Repository: o/s\nMissing: title; body") || strings.Contains(reason, "Repository: o/r") {
 			t.Errorf("denial = %q, want it to name only the second draft", reason)
+		}
+	})
+	t.Run("auto", func(t *testing.T) {
+		resolve = func(string, []string) (approval.Targets, error) { return approval.Targets{Auto: true}, nil }
+		t.Cleanup(func() { resolve = nil })
+		if form := opens(t, "", issue); !strings.Contains(form, "\n\n"+chatcheck.NoChatWarning+"\n\n") {
+			t.Errorf("form = %q, want the warning", form)
+		}
+		if reply, _, forms, grants := check(t, shown, issue); !strings.Contains(reply, "runner") || forms != 0 || grants != 1 {
+			t.Errorf("reply %q, %d forms, %d grants; want runner without a form", reply, forms, grants)
 		}
 	})
 }
