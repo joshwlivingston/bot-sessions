@@ -97,12 +97,45 @@ func branchRepo(t *testing.T, branch string) string {
 	return dir
 }
 
+// testCommands are the approval declarations of bot-sessions's commands.
+var testCommands = Commands{
+	"approval":      {NoApproval: true},
+	"completion":    {NoApproval: true},
+	"doctor":        {NoApproval: true},
+	"draft":         {NoApproval: true},
+	"help":          {NoApproval: true},
+	"interrupt":     {NoApproval: true},
+	"opt-in":        {NoApproval: true},
+	"review-branch": {NoApproval: true},
+	"review-gate":   {NoApproval: true},
+	"rules":         {NoApproval: true},
+	"session":       {NoApproval: true},
+	"session-hook":  {NoApproval: true},
+	"sessions":      {NoApproval: true},
+	"setup":         {NoApproval: true},
+	"status":        {NoApproval: true},
+	"test":          {NoApproval: true},
+	"wait":          {NoApproval: true},
+	"build":         {HandOff: true},
+	"":              {HandOff: true},
+	"end":           {HandOff: true},
+	"plan":          {HandOff: true},
+	"restart":       {HandOff: true},
+	"review":        {HandOff: true},
+	"approve":       {},
+	"issue":         {},
+	"merge":         {},
+	"prune":         {},
+	"queue":         {},
+	"submit":        {},
+}
+
 // runInput runs the hook with input on stdin and returns its exit code,
 // stdout and stderr.
 func runInput(t *testing.T, input string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := Run(claude.Claude{}, strings.NewReader(input), &stdout, &stderr, nil)
+	code := Run(claude.Claude{}, testCommands, strings.NewReader(input), &stdout, &stderr, nil)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -115,7 +148,7 @@ func hookInput(t *testing.T, event, tool, command, cwd string) string {
 		psExe = toolPowerShell()
 	}
 	self, _ := os.Executable()
-	drafts := Evaluate(command, psExe, cwd, os.Getenv(session.ModeEnv), self, nil).drafts
+	drafts := Evaluate(command, psExe, cwd, os.Getenv(session.ModeEnv), self, testCommands, nil).drafts
 	var shown []string
 	for _, d := range drafts {
 		for _, title := range d.Titles {
@@ -218,6 +251,8 @@ func TestDecisions(t *testing.T) {
 		{"quoted heredoc", "PreToolUse", "Bash", "cat > f.md <<'EOF'\nRun bot-sessions merge 3 later.\nEOF", "none"},
 		{"unquoted heredoc skips a review", "PreToolUse", "Bash", "cat <<EOF\n$(bot-sessions review-gate --skip 4)\nEOF", "ask"},
 		{"unquoted heredoc runs the gate", "PreToolUse", "Bash", "cat <<EOF\n$(bot-sessions review-gate --branch)\nEOF", "none"},
+		{"unquoted heredoc queues", "PreToolUse", "Bash", "cat <<EOF\n$(bot-sessions queue)\nEOF", "ask"},
+		{"unquoted heredoc reads", "PreToolUse", "Bash", "cat <<EOF\n$(bot-sessions status)\nEOF", "none"},
 		{"cmd /c", "PreToolUse", "Bash", `cmd /c "bot-sessions merge 3"`, "ask"},
 		{"pwsh -Command", "PreToolUse", "PowerShell", `pwsh -NoProfile -Command "bot-sessions merge 3"`, "ask"},
 		{"pwsh -EncodedCommand", "PreToolUse", "PowerShell", "pwsh -EncodedCommand YgBvAHQALQBzAGUAcwBzAGkAbwBuAHMAIABtAGUAcgBnAGUAIAAzAA==", "ask"},
@@ -874,7 +909,7 @@ func TestProtected(t *testing.T) {
 		{[]string{"--dry-run", "plan", "14"}, true},
 		{[]string{"--dry-run", "--frob", "42"}, true},
 	} {
-		if got := Protected(tc.args[0], tc.args, "build", false); got != tc.want {
+		if got := testCommands[""].Protected("", tc.args, "build", false); got != tc.want {
 			t.Errorf("Protected(%q) = %v, want %v", tc.args, got, tc.want)
 		}
 	}
@@ -953,7 +988,7 @@ func TestBranchBuildPrompt(t *testing.T) {
 	t.Setenv(session.ModeEnv, "build")
 	_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", draft, repo))
 	assertGolden(t, "approval-branch-build-draft", strings.ReplaceAll(askReason(t, stdout), branch, "<branch>"))
-	if got := Evaluate(quoted(branch)+" plan 3", "", repo, "build", installed, nil).Request; !strings.Contains(got, "Action: bot-sessions plan\nProgram: "+branch+"\n") {
+	if got := Evaluate(quoted(branch)+" plan 3", "", repo, "build", installed, testCommands, nil).Request; !strings.Contains(got, "Action: bot-sessions plan\nProgram: "+branch+"\n") {
 		t.Errorf("plan: request = %q, want it to name the program", got)
 	}
 	for _, tc := range []struct{ psExe, command string }{
@@ -982,36 +1017,36 @@ func TestBranchBuildPrompt(t *testing.T) {
 		{"", `PATH=/x:$PATH:/y/bot-sessions; bot-sessions plan 3`},
 		{"", `export bot-sessions PATH=/x:$PATH; bot-sessions plan 3`},
 	} {
-		if d := Evaluate(tc.command, tc.psExe, repo, "build", installed, nil); d.Denial != denyChangedLookup || len(d.Actions) != 0 {
+		if d := Evaluate(tc.command, tc.psExe, repo, "build", installed, testCommands, nil); d.Denial != denyChangedLookup || len(d.Actions) != 0 {
 			t.Errorf("%s: denial = %q, actions = %+v, want the changed lookup denial", tc.command, d.Denial, d.Actions)
 		}
 	}
 	for _, command := range []string{`bot-sessions restart 3 --reason "Fix the PATH lookup."`, `bot-sessions plan 3; bot-sessions -C path plan 4`} {
-		if d := Evaluate(command, "", repo, "build", installed, nil); d.Denial != "" || d.Request == "" {
+		if d := Evaluate(command, "", repo, "build", installed, testCommands, nil); d.Denial != "" || d.Request == "" {
 			t.Errorf("%s: denial = %q, request = %q, want a prompt", command, d.Denial, d.Request)
 		}
 	}
-	if d := Evaluate(`export PATH=/x:$PATH; `+draft, "", repo, "build", installed, nil); d.Denial != "" || !strings.Contains(d.Request, "Program: "+branch+"\n") {
+	if d := Evaluate(`export PATH=/x:$PATH; `+draft, "", repo, "build", installed, testCommands, nil); d.Denial != "" || !strings.Contains(d.Request, "Program: "+branch+"\n") {
 		t.Errorf("full path after a PATH change: denial = %q, request = %q, want a prompt that names the program", d.Denial, d.Request)
 	}
 	for _, command := range []string{`bot-sessions draft "Add the bug label."`, `bot-sessions draft "Fix the PATH lookup."`, `cat docs/path.md; bot-sessions draft "Add the bug label."`, quoted(installed) + ` draft "Add the bug label."`} {
-		if got := Evaluate(command, "", repo, "build", installed, nil).Request; got != "" {
+		if got := Evaluate(command, "", repo, "build", installed, testCommands, nil).Request; got != "" {
 			t.Errorf("%s: request = %q, want none", command, got)
 		}
 	}
-	if got := Evaluate(quoted(installed)+" plan 3", "", repo, "build", installed, nil).Request; got == "" || strings.Contains(got, "Program:") {
+	if got := Evaluate(quoted(installed)+" plan 3", "", repo, "build", installed, testCommands, nil).Request; got == "" || strings.Contains(got, "Program:") {
 		t.Errorf("installed plan: request = %q, want one without the program", got)
 	}
-	d := Evaluate(draft, "", repo, "build", installed, nil)
+	d := Evaluate(draft, "", repo, "build", installed, testCommands, nil)
 	if len(d.Actions) != 1 || d.Actions[0].Program != branch {
 		t.Fatalf("actions = %+v, want one draft from %s", d.Actions, branch)
 	}
 	a := d.Actions[0]
-	if !Matches(a, installed, repo, a.Args, "build", nil) {
+	if !Matches(a, installed, testCommands, repo, a.Args, "build", nil) {
 		t.Error("refused the approved branch build")
 	}
 	a.Program = other
-	if Matches(a, installed, repo, a.Args, "build", nil) {
+	if Matches(a, installed, testCommands, repo, a.Args, "build", nil) {
 		t.Error("accepted another program")
 	}
 }
@@ -1025,8 +1060,8 @@ func TestPathReadsPreserveInstalledDecisions(t *testing.T) {
 		{"pwsh", `Get-Item Env:PATH`},
 	} {
 		for _, command := range []string{"bot-sessions plan 3", "bot-sessions draft x"} {
-			want := Evaluate(command, shell.name, repo, "build", "", nil)
-			got := Evaluate(shell.read+"; "+command, shell.name, repo, "build", "", nil)
+			want := Evaluate(command, shell.name, repo, "build", "", testCommands, nil)
+			got := Evaluate(shell.read+"; "+command, shell.name, repo, "build", "", testCommands, nil)
 			if got.Denial != want.Denial || got.Request != want.Request || len(got.Actions) != len(want.Actions) {
 				t.Errorf("%s; %s: decision = %+v, want %+v", shell.read, command, got, want)
 			}
@@ -1382,15 +1417,15 @@ func TestSharedDecision(t *testing.T) {
 	merge := "Action: bot-sessions merge\nRepository: o/other (from the origin remote)\nArguments: #5"
 	want := strings.Join([]string{plan, plan, merge}, "\n\n")
 	t.Setenv(session.ModeEnv, "")
-	d := Evaluate(command, "", dir, "", "", nil)
+	d := Evaluate(command, "", dir, "", "", testCommands, nil)
 	_, out, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", command, dir))
 	if d.Denial != "" || d.Request != want || len(d.Actions) != 3 || d.Actions[2].Dir != other || askReason(t, out) != want {
 		t.Fatalf("decision %+v, Claude %s, want %s", d, out, want)
 	}
-	if d := Evaluate(command+"; bot-sessions issue --title T --body-file x", "", dir, "build", "", nil); d.Denial != session.DenyIssueCreate("build") || d.Request != "" {
+	if d := Evaluate(command+"; bot-sessions issue --title T --body-file x", "", dir, "build", "", testCommands, nil); d.Denial != session.DenyIssueCreate("build") || d.Request != "" {
 		t.Errorf("forbidden compound: %+v", d)
 	}
-	if d := Evaluate("bot-sessions status", "", dir, "build", "", nil); d.Request != "" || d.Denial != "" || len(d.Actions) != 0 {
+	if d := Evaluate("bot-sessions status", "", dir, "build", "", testCommands, nil); d.Request != "" || d.Denial != "" || len(d.Actions) != 0 {
 		t.Errorf("read: %+v", d)
 	}
 }

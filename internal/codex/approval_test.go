@@ -15,6 +15,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// testCommands lets status run without a prompt, and asks before the rest.
+var testCommands = approval.Commands{"status": {NoApproval: true}}
+
 func TestCancelledApproval(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -38,7 +41,7 @@ func TestCancelledApproval(t *testing.T) {
 func TestRulesTool(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	server := approvalServer("draft", "bash", "", nil, nil, func(cwd, call string) (string, error) {
+	server := approvalServer("draft", "bash", "", testCommands, nil, nil, func(cwd, call string) (string, error) {
 		if cwd != dir {
 			t.Errorf("rules(%q, %q)", cwd, call)
 		}
@@ -103,7 +106,7 @@ func TestApprovalForm(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			forms, grants := 0, 0
-			server := approvalServer("draft", "bash", "", nil, func(g broker.Grant) (string, error) {
+			server := approvalServer("draft", "bash", "", testCommands, nil, func(g broker.Grant) (string, error) {
 				grants++
 				if tt.command == "" {
 					if g.Call.ID != "call" || g.Call.Event != tt.reply || len(g.Actions) != 0 {
@@ -169,7 +172,7 @@ func TestPermissionRequest(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	forms := 0
-	server := approvalServer("build", "bash", "", nil, func(broker.Grant) (string, error) {
+	server := approvalServer("build", "bash", "", testCommands, nil, func(broker.Grant) (string, error) {
 		return "bot-sessions approval run ref1", nil
 	}, nil)
 	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
@@ -231,7 +234,7 @@ func TestDirectApproval(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	forms := 0
-	server := approvalServer("", "bash", "", nil, directAuthorize, nil)
+	server := approvalServer("", "bash", "", testCommands, nil, directAuthorize, nil)
 	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		forms++
 		_, tail, _ := strings.Cut(req.Params.Message, "Type ")

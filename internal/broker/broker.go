@@ -20,6 +20,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -54,6 +55,7 @@ type Broker struct {
 	wrapper, agentProc runner.Process
 	agent              agent.Agent
 	mode, shell, self  string
+	commands           approval.Commands
 	mu                 sync.Mutex
 	helper             net.Conn
 	issued             bool
@@ -61,8 +63,9 @@ type Broker struct {
 }
 
 // NewBroker starts listening for a's session in mode. self is the
-// bot-sessions program that runs an approved command.
-func NewBroker(a agent.Agent, mode, self string) (*Broker, error) {
+// bot-sessions program that runs an approved command, and commands are its
+// approval declarations.
+func NewBroker(a agent.Agent, mode, self string, commands approval.Commands) (*Broker, error) {
 	p, err := runner.Self()
 	if err != nil {
 		return nil, err
@@ -71,7 +74,7 @@ func NewBroker(a agent.Agent, mode, self string) (*Broker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{Listener: l, wrapper: p, agent: a, mode: mode, self: self, shell: Shell(), tickets: map[string]*ticket{}}, nil
+	return &Broker{Listener: l, wrapper: p, agent: a, mode: mode, self: self, commands: commands, shell: Shell(), tickets: map[string]*ticket{}}, nil
 }
 
 // Shell is the shell that runs an approved command: PowerShell on Windows,
@@ -276,7 +279,13 @@ func (b *Broker) consume(r Request, chain []runner.Process, same bool) Response 
 		if !same {
 			mode = session.SetupMode
 		}
-		if len(b.agent.HelperPrograms()) == 0 || !approval.Protected(r.Args[0], r.Args, mode, r.Skip) {
+		name := r.Args[0]
+		if strings.HasPrefix(name, "-") || issuerange.IsArg(name) {
+			// A flag or an issue before any command word names the root
+			// command.
+			name = ""
+		}
+		if len(b.agent.HelperPrograms()) == 0 || !b.commands[name].Protected(name, r.Args, mode, r.Skip) {
 			return Response{OK: true, Mode: b.mode, Self: b.self}
 		}
 		for _, t := range b.tickets {

@@ -12,10 +12,11 @@ import (
 
 func newInterruptCmd(e *env) *cobra.Command {
 	return &cobra.Command{
-		Use:    strings.TrimPrefix(interruptSynopsis, "bot-sessions "),
-		Short:  "send Ctrl+C to a process's console",
-		Hidden: true,
-		RunE:   runE(e.runInterrupt),
+		Use:         strings.TrimPrefix(interruptSynopsis, "bot-sessions "),
+		Short:       "send Ctrl+C to a process's console",
+		Hidden:      true,
+		RunE:        runE(e.runInterrupt),
+		Annotations: withoutApproval(nil),
 	}
 }
 

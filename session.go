@@ -33,6 +33,7 @@ func newSessionCmd(e *env) *cobra.Command {
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runSession(opts, args, stdout, stderr)
 		}),
+		Annotations: withoutApproval(nil),
 	}
 	flags := cmd.Flags()
 	// The agent's own flags follow its name.
@@ -178,7 +179,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	if err != nil {
 		return fmt.Errorf("loading session rules: %w", err)
 	}
-	approvals, err := broker.NewBroker(a, opts.Mode, self)
+	approvals, err := broker.NewBroker(a, opts.Mode, self, approvalCommands())
 	if err != nil {
 		return err
 	}
