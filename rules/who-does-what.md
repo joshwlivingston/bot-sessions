@@ -25,7 +25,7 @@ The agent writes issues and pull requests, and pushes with `bot-sessions submit 
 A question that keeps the turn going waits for the maintainer's answer in the same session.
 
 - Claude Code asks it with its `AskUserQuestion` tool.
-- Codex CLI ends its turn with the question as the last line of its message.
+- Codex CLI ends its turn with a message whose last character is the question mark.
 
 ### Drafts and writes
 
