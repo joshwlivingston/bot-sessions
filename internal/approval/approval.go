@@ -43,7 +43,9 @@ var goos = runtime.GOOS
 // prompt starts with a warning, and a body counts only inside a fenced code
 // block. For bot-sessions issue, the hook denies the command instead on
 // every run while the chat lacks its title or body, because the agent never
-// sees the warning. The hook denies a command whose title or body it can't read on every run,
+// sees the warning. The hook also denies bot-sessions build, approve and N on
+// every run while the turn's chat lacks the plan in plans/N.draft.md, unless
+// the command runs without a prompt. The hook denies a command whose title or body it can't read on every run,
 // because the prompt can't show it. A skill's shell command can't ask, so
 // the hook blocks it.
 // Any input the hook can't read asks too, because a bot-sessions command must
@@ -166,6 +168,9 @@ type Targets struct {
 	Labels  []string
 	Details string
 	Files   map[string]string
+	// Drafts are the plans that the command approves, which the chat must
+	// show. A command that runs without a prompt leaves it empty.
+	Drafts []chatcheck.Draft
 	// Auto is set when the maintainer's auto files let the command run
 	// without a prompt.
 	Auto bool
@@ -311,6 +316,7 @@ func (d *Decision) walkLine(command, psExe, cwd, mode, self string, commands Com
 				return
 			}
 			prompt = withProgram(prompt, p, self)
+			drafts = append(drafts, targets.Drafts...)
 			d.Actions = append(d.Actions, Action{Dir: at.dir, Args: c.words[first-1:], Program: p, Prompt: prompt, Targets: targets, Drafts: drafts})
 			d.drafts = append(d.drafts, drafts...)
 			parts = append(parts, prompt)
