@@ -212,7 +212,7 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			e, wt := startedSession(t)
 			root := e.dir
-			s := opening{Session: &session.Session{Provider: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
+			s := opening{Session: &session.Session{Agent: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
 			retry := "bot-sessions -C " + quoteWords([]string{root}) + " restart 14"
 			if tc.mode == "draft" {
 				s.Issue = 0
@@ -243,7 +243,7 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 				t.Fatalf("stderr %q, want %q and %q", got, want, end)
 			}
 			if _, err := os.Stat(file); !os.IsNotExist(err) {
-				t.Fatalf("provider started: %v", err)
+				t.Fatalf("agent started: %v", err)
 			}
 			if tc.draft != "" && readFile(t, draft) != "kept" {
 				t.Errorf("%s changed", tc.draft)
@@ -337,7 +337,7 @@ func TestCodexSessionReadOnly(t *testing.T) {
 				t.Fatalf("stderr %q, want %q and %q", got, tc.cause, retry)
 			}
 			if _, err := os.Stat(file); !os.IsNotExist(err) {
-				t.Fatalf("provider started: %v", err)
+				t.Fatalf("agent started: %v", err)
 			}
 			if readFile(t, draft) != "kept" {
 				t.Errorf("14.draft.md changed")
@@ -364,7 +364,7 @@ func TestCodexSession(t *testing.T) {
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			e, wt := startedSession(t)
-			s := opening{Session: &session.Session{Provider: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
+			s := opening{Session: &session.Session{Agent: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
 			if tc.mode == "draft" {
 				s.Issue = 0
 			}
@@ -427,7 +427,7 @@ func TestCodexSessionRejectsUnsafeSettings(t *testing.T) {
 				t.Fatalf("stderr %q", stderr.String())
 			}
 			if _, err := os.Stat(file); !os.IsNotExist(err) {
-				t.Fatalf("provider started: %v", err)
+				t.Fatalf("agent started: %v", err)
 			}
 			records, err := e.loadSessions()
 			if err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].AgentPID != 0 {
@@ -901,7 +901,7 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 	})
 }
 
-func replaceSession(t *testing.T, oldProvider, newProvider, program string) {
+func replaceSession(t *testing.T, oldName, newName, program string) {
 	e, wt := startedSession(t)
 	if code, _, stderr := runPlanCode(e, "16"); code != 0 {
 		t.Fatalf("plan 16: exit code = %d, stderr:\n%s", code, stderr)
@@ -914,7 +914,7 @@ func replaceSession(t *testing.T, oldProvider, newProvider, program string) {
 		for i := range records {
 			switch {
 			case e.samePath(records[i].Worktree, wt):
-				records[i].Provider = oldProvider
+				records[i].Agent = oldName
 				records[i].WrapperPID, records[i].AgentPID, records[i].Started = oldWrapper.pid, oldAgent.pid, oldAgent.started
 			case e.samePath(records[i].Worktree, other):
 				records[i].WrapperPID, records[i].Started = otherWrapper.pid, otherWrapper.started
@@ -950,7 +950,7 @@ func replaceSession(t *testing.T, oldProvider, newProvider, program string) {
 		}
 	}
 	if len(during) != 2 || len(mine) != 1 || mine[0].WrapperPID != os.Getpid() || mine[0].ClosingPID != 0 ||
-		mine[0].AgentPID <= 0 || recordedAgent(mine[0].Provider) != newProvider {
+		mine[0].AgentPID <= 0 || recordedAgent(mine[0].Agent) != newName {
 		t.Errorf("records while the agent ran = %+v, want the new wrapper's record and the other session's", during)
 	}
 }
@@ -979,7 +979,7 @@ func TestSessionRefusesWhenAnotherWrapperRuns(t *testing.T) {
 	e, wt := startedSession(t)
 	other := startSleeper(t)
 	setWrapper(t, e, wt, other.pid, other.started)
-	if _, err := e.updateRecord(wt, func(r *session.Session) { r.Provider = "codex" }); err != nil {
+	if _, err := e.updateRecord(wt, func(r *session.Session) { r.Agent = "codex" }); err != nil {
 		t.Fatal(err)
 	}
 	before, err := e.loadSessions()

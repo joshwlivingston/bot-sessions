@@ -319,7 +319,7 @@ func (e *env) endIssueSessions(rec session.Session) error {
 			continue
 		}
 		ended[p.session.WrapperPID] = true
-		s := session.Session{Provider: p.session.Provider, WrapperPID: p.session.WrapperPID, Started: e.now()}
+		s := session.Session{Agent: p.session.Agent, WrapperPID: p.session.WrapperPID, Started: e.now()}
 		if p.pid != p.session.WrapperPID {
 			s.AgentPID = p.pid
 		}
@@ -428,7 +428,7 @@ func (e *env) endAgent(rec session.Session) error {
 	if e.interrupt != nil {
 		p.Interrupt = func(pid int) error { return e.interrupt(e, pid) }
 	}
-	return agentOrDefault(agentList(e.claude), recordedAgent(rec.Provider)).End(p)
+	return agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent)).End(p)
 }
 
 // endSession ends a session's agent and its wrapper, which closes the
@@ -438,7 +438,7 @@ func (e *env) endAgent(rec session.Session) error {
 // elsewhere the wrapper's process group is ended.
 func (e *env) endSession(rec session.Session) error {
 	r := e.newRunner(e)
-	if e.goos == "windows" && !agentOrDefault(agentList(e.claude), recordedAgent(rec.Provider)).Interruptible() {
+	if e.goos == "windows" && !agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent)).Interruptible() {
 		r = runner.Terminal{KillWait: e.killWait}
 	}
 	if e.goos == "windows" && rec.AgentPID > 0 {

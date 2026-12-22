@@ -52,7 +52,7 @@ func TestPrune(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
-	if code, _, stderr := runPlanCode(e, "12", "14", "16", "--provider", "codex"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "12", "14", "16", "--agent", "codex"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	closedWrapper := startSleeper(t)
@@ -271,6 +271,49 @@ func TestPruneNothing(t *testing.T) {
 	code, stdout, stderr := runPruneCode(t, e)
 	if code != 0 || stdout != "nothing to prune\n" || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+}
+
+// deletedWorktree adds a worktree in a new folder, deletes the folder and
+// returns the path that git lists for it.
+func deletedWorktree(t *testing.T, e *env, dir string) string {
+	t.Helper()
+	gone := filepath.Join(t.TempDir(), "gone")
+	mustGit(t, dir, "worktree", "add", "-q", "--detach", gone)
+	paths, err := e.git.AllWorktreePaths(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(paths, func(p string) bool { return filepath.Base(p) == "gone" })
+	if i < 0 {
+		t.Fatalf("git lists %q, without %s", paths, gone)
+	}
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.FromSlash(paths[i])
+}
+
+func TestPruneRemovesDeletedWorktreeEntries(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	setIssueStates(t, e, nil)
+	live := filepath.Join(t.TempDir(), "live")
+	mustGit(t, dir, "worktree", "add", "-q", "--detach", live)
+	gone := deletedWorktree(t, e, dir)
+	code, stdout, stderr := runPruneCode(t, e)
+	if want := "removing git's entry for " + gone + ": its folder is gone\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	paths, err := e.git.AllWorktreePaths(dir)
+	names := make([]string, len(paths))
+	for i, p := range paths {
+		names[i] = filepath.Base(p)
+	}
+	if err != nil || !slices.Contains(names, "live") || slices.Contains(names, "gone") {
+		t.Errorf("worktrees = %q, %v, want live listed and gone dropped", paths, err)
 	}
 }
 

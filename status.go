@@ -535,7 +535,7 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 		if r.Known() && r.HasIssue() && r.Error != "" {
 			failed[r.Issue] = true
 		}
-		if untracked[recordedAgent(r.Provider)] && r.Mode == "build" && r.Issue > 0 &&
+		if untracked[recordedAgent(r.Agent)] && r.Mode == "build" && r.Issue > 0 &&
 			r.WrapperPID > 0 && r.AgentPID > 0 && inWorktree(r.Worktree, worktrees) &&
 			!r.Closing() && e.sessionRunning(r) && e.newRunner(e).Running(r.AgentPID, r.Started) {
 			sessions[r.Issue] = true

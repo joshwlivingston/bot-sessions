@@ -67,7 +67,7 @@ func (e *env) writeSessionsTable(w io.Writer, root string, records []session.Ses
 		return records[i].Mode < records[j].Mode
 	})
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ISSUE\tMODE\tPROVIDER\tISSUE STATE\tPROCESS\tWORKTREE")
+	fmt.Fprintln(tw, "ISSUE\tMODE\tAGENT\tISSUE STATE\tPROCESS\tWORKTREE")
 	for _, r := range records {
 		state := strings.ToLower(states[r.Issue])
 		switch {
@@ -80,7 +80,7 @@ func (e *env) writeSessionsTable(w io.Writer, root string, records []session.Ses
 		if mode == "" {
 			mode = "-"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Label(), mode, recordedAgent(r.Provider), state, e.processState(r), displayPath(root, r.Worktree))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Label(), mode, recordedAgent(r.Agent), state, e.processState(r), displayPath(root, r.Worktree))
 	}
 	tw.Flush()
 	for _, r := range records {

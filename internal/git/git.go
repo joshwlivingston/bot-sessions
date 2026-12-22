@@ -111,8 +111,8 @@ func (g Git) CommonDir(dir string) (string, error) {
 }
 
 type worktree struct {
-	path, branch string
-	bare         bool
+	path, branch   string
+	bare, prunable bool
 }
 
 // parseWorktrees reads the output of git worktree list --porcelain.
@@ -132,6 +132,8 @@ func parseWorktrees(out string) []worktree {
 			e.branch = b
 		} else if line == "bare" {
 			e.bare = true
+		} else if line == "prunable" || strings.HasPrefix(line, "prunable ") {
+			e.prunable = true
 		}
 	}
 	return entries
@@ -199,6 +201,29 @@ func (g Git) AllWorktreePaths(dir string) ([]string, error) {
 		paths[i] = e.path
 	}
 	return paths, nil
+}
+
+// PrunableWorktrees lists the paths of the worktrees in the repository that
+// holds dir whose folders are gone, in git worktree list order. Git leaves a
+// locked worktree off the list.
+func (g Git) PrunableWorktrees(dir string) ([]string, error) {
+	entries, err := g.listWorktrees(dir)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, e := range entries {
+		if e.prunable {
+			paths = append(paths, e.path)
+		}
+	}
+	return paths, nil
+}
+
+// PruneWorktrees runs git worktree prune in dir. Git drops the entries whose
+// folders are gone, and keeps locked worktrees.
+func (g Git) PruneWorktrees(dir string) error {
+	return g.Run(dir, "worktree", "prune")
 }
 
 // ReadRemote parses remote's URL in dir without resolving SSH aliases.

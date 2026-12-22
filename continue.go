@@ -36,7 +36,7 @@ func newContinueCmd(e *env) *cobra.Command {
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, run the commands without asking, and skip the opt-in question")
 	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that continue would run, and run none of them")
 	addKindFlags(flags, &opts.kinds)
-	addProviderFlags(cmd, e)
+	addAgentFlags(cmd, e)
 	return cmd
 }
 
@@ -57,6 +57,8 @@ const continueHelp = selectionHelp + " " + prClosesHelp + ` N may also be a draf
   11. Otherwise, continue runs bot-sessions plan N.
 
 A session is ready as bot-sessions wait -h describes. For a draft session's label, continue prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed. When the session is ready without filing an issue, continue prints that it filed no issue.
+
+For a range of more than 10 numbers, continue finds each issue's next step, then asks once before it runs the commands, when stdin is a terminal.
 
 With --mode, continue runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, continue runs bot-sessions restart --mode STAGE N instead.
 
@@ -105,6 +107,18 @@ func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io
 	if !ok {
 		return 1
 	}
+	if sel.large && e.stdinIsTerminal() {
+		commands := 0
+		for _, s := range steps {
+			if s.note == "" {
+				commands++
+			}
+		}
+		if commands > 0 && !newConfirm(e.stdin, stdout)(fmt.Sprintf("Continue %d sessions?", commands)) {
+			fmt.Fprintln(stdout, "ran no command")
+			return 0
+		}
+	}
 	return e.runSteps(steps, opts.dryRun, true, stdout, stderr)
 }
 
@@ -112,15 +126,15 @@ func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io
 // args, or print note. handOff is the worktree of the session that recorded
 // args as its hand-off command.
 type step struct {
-	providers []string
-	issue     int
-	provider  string
-	saved     string
-	pending   []string
-	preview   string
-	args      []string
-	note      string
-	handOff   string
+	agents  []string
+	issue   int
+	agent   string
+	saved   string
+	pending []string
+	preview string
+	args    []string
+	note    string
+	handOff string
 }
 
 // stageFacts is what continue knows about one issue.
@@ -303,7 +317,7 @@ func (e *env) nextSteps(root string, records []session.Session) (steps []step, i
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := e.resolveProviders(records, nil); err != nil {
+	if err := e.resolveAgents(records, nil); err != nil {
 		return nil, nil, err
 	}
 	var handOffs []string
@@ -407,7 +421,7 @@ func (e *env) continueSteps(numbers []int, labels []string, mode string, stderr 
 	if !ok {
 		return nil, false
 	}
-	if err := e.resolveProviders(records, nil); err != nil {
+	if err := e.resolveAgents(records, nil); err != nil {
 		fail("%v", err)
 		return nil, false
 	}
@@ -531,7 +545,7 @@ func (e *env) runContinueCommand(s step, ask bool, stdout, stderr io.Writer) err
 	// turn ends. continue's own command line would take the step again from
 	// the beginning, and build would then find no draft to approve.
 	old := e.runArgs
-	e.runArgs = e.withProviderArgs(args)
+	e.runArgs = e.withAgentArgs(args)
 	defer func() { e.runArgs = old }()
 	words, mode := args[1:], ""
 	if args[0] == "restart" {
@@ -586,7 +600,7 @@ func (e *env) runHandOff(s step, ask bool, stdout, stderr io.Writer) error {
 	if !ask {
 		run.askOptIn = func(*env, string, agent.Agent, io.Writer) error { return nil }
 	}
-	run.handOffProvider = s.saved
+	run.handOffAgent = s.saved
 	run.handOffArgsOnly = !e.argsSet && s.saved != ""
 	if run.run(append([]string{"-C", root}, s.pending...), stdout, stderr) != 0 {
 		return errReported
@@ -600,16 +614,16 @@ func (e *env) prepareSteps(steps []step) error {
 		if s.handOff != "" && s.pending == nil {
 			s.pending = s.args
 		}
-		if !launches(s.args) || s.provider != "" {
+		if !launches(s.args) || s.agent != "" {
 			continue
 		}
-		s.provider = e.selectedProvider(s.issue)
+		s.agent = e.selectedAgent(s.issue)
 		if s.handOff != "" {
 			if err := e.prepareHandOff(s); err != nil {
 				return err
 			}
 		}
-		if err := validateAgent(s.provider); err != nil {
+		if err := validateAgent(s.agent); err != nil {
 			return err
 		}
 	}
@@ -628,9 +642,9 @@ func (e *env) stepLine(s step, preview bool) string {
 		}
 	} else {
 		if preview {
-			run.provider = s.provider
+			run.agent = s.agent
 		}
-		args = run.withProviderArgs(args)
+		args = run.withAgentArgs(args)
 	}
 	return e.selfCommand(quoteWords(args))
 }
@@ -665,14 +679,14 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		}
 	}
 	if !dryRun {
-		var providers []string
+		var agents []string
 		for _, s := range steps {
-			if s.provider != "" && launches(s.args) {
-				providers = append(providers, s.provider)
-				providers = append(providers, s.providers...)
+			if s.agent != "" && launches(s.args) {
+				agents = append(agents, s.agent)
+				agents = append(agents, s.agents...)
 			}
 		}
-		if err := e.requireProviders(providers...); err != nil {
+		if err := e.requireAgents(agents...); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
 			return 1
 		}
@@ -692,11 +706,11 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 			run.approved = &e.approved.Targets.Steps[index]
 			index++
 		}
-		if run.handOffArgsOnly && s.provider != run.handOffProvider {
+		if run.handOffArgsOnly && s.agent != run.handOffAgent {
 			run.text, run.extra = "", nil
 		}
-		if s.provider != defaultAgent || e.provider != "" {
-			run.provider = s.provider
+		if s.agent != defaultAgent || e.agent != "" {
+			run.agent = s.agent
 		}
 		if err := run.runCommand(&run, s, ask, stdout, stderr); err != nil {
 			if !errors.Is(err, errReported) {

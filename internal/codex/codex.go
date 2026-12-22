@@ -100,7 +100,7 @@ func (Codex) Requirement() agent.Requirement {
 // Codex runs Codex CLI.
 type Codex struct{}
 
-// Name is Codex CLI's --provider value and executable.
+// Name is Codex CLI's --agent value and executable.
 func (Codex) Name() string { return Program }
 
 // Args is the command line that starts a Codex session with an optional

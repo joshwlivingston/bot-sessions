@@ -17,11 +17,11 @@ func TestAgentNamed(t *testing.T) {
 			t.Errorf("agentNamed(%q) = %v, %v, want %s", tc.name, a, err, tc.want)
 		}
 	}
-	if a, err := e.agentNamed("other"); a != nil || err == nil || err.Error() != `unknown provider "other"; choose claude or codex` {
-		t.Errorf("agentNamed(other) = %v, %v, want the unknown provider error", a, err)
+	if a, err := e.agentNamed("other"); a != nil || err == nil || err.Error() != `unknown agent "other"; choose claude or codex` {
+		t.Errorf("agentNamed(other) = %v, %v, want the unknown agent error", a, err)
 	}
-	if err := validateAgent(""); err == nil || err.Error() != `unknown provider ""; choose claude or codex` {
-		t.Errorf("validateAgent(\"\") = %v, want the unknown provider error", err)
+	if err := validateAgent(""); err == nil || err.Error() != `unknown agent ""; choose claude or codex` {
+		t.Errorf("validateAgent(\"\") = %v, want the unknown agent error", err)
 	}
 }
 

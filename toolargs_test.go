@@ -24,35 +24,35 @@ func TestSplitWords(t *testing.T) {
 		{"", nil},
 	}
 	for _, tt := range tests {
-		got, err := splitWords("--provider-args", tt.value)
+		got, err := splitWords("--agent-args", tt.value)
 		if err != nil || !slices.Equal(got, tt.want) {
 			t.Errorf("splitWords(%q) = %q, %v, want %q", tt.value, got, err, tt.want)
 		}
 	}
 	for value, want := range map[string]string{
-		"--model 'opus": "--provider-args has an unclosed ' quote",
-		`--model "opus`: `--provider-args has an unclosed " quote`,
-		`--model "op\"`: `--provider-args has an unclosed " quote`,
+		"--model 'opus": "--agent-args has an unclosed ' quote",
+		`--model "opus`: `--agent-args has an unclosed " quote`,
+		`--model "op\"`: `--agent-args has an unclosed " quote`,
 	} {
-		if got, err := splitWords("--provider-args", value); err == nil || err.Error() != want {
+		if got, err := splitWords("--agent-args", value); err == nil || err.Error() != want {
 			t.Errorf("splitWords(%q) = %q, %v, want error %q", value, got, err, want)
 		}
 	}
 }
 
-func TestMixedProviderCheck(t *testing.T) {
+func TestMixedAgentCheck(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	e.lookPath = missingTool("claude", "codex")
-	records := []session.Session{{Mode: "build", Issue: 14, Provider: "codex"}}
-	err := e.resolveProviders(records, []int{12, 14})
+	records := []session.Session{{Mode: "build", Issue: 14, Agent: "codex"}}
+	err := e.resolveAgents(records, []int{12, 14})
 	if err == nil || !strings.Contains(err.Error(), "claude is not installed") || !strings.Contains(err.Error(), codex.InstallPage) {
 		t.Fatalf("mixed selection: %v", err)
 	}
-	e.provider = "codex"
+	e.agent = "codex"
 	e.lookPath = missingTool("claude")
-	if err := e.resolveProviders(records, []int{12, 14}); err != nil {
+	if err := e.resolveAgents(records, []int{12, 14}); err != nil {
 		t.Fatal(err)
 	}
 }

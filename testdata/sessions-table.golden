@@ -1,13 +1,13 @@
-ISSUE    MODE   PROVIDER  ISSUE STATE  PROCESS   WORKTREE
-plain    -      claude    -            running   .bot-sessions/worktrees/plain
-broken   -      claude    -            failed    .bot-sessions/worktrees/broken
-draft-1  draft  claude    -            running   .bot-sessions/worktrees/draft-1
-#12      build  claude    closed       ended     .bot-sessions/worktrees/issue-12
-#14      plan   codex     open         running   .bot-sessions/worktrees/issue-14
-#16      plan   claude    open         starting  .bot-sessions/worktrees/issue-16
-#18      build  claude    unknown      ended     .bot-sessions/worktrees/issue-18
-#20      plan   claude    open         running   <elsewhere>
-#22      plan   claude    closed       closing   .bot-sessions/worktrees/issue-22
-#24      build  claude    open         failed    .bot-sessions/worktrees/issue-24
+ISSUE    MODE   AGENT   ISSUE STATE  PROCESS   WORKTREE
+plain    -      claude  -            running   .bot-sessions/worktrees/plain
+broken   -      claude  -            failed    .bot-sessions/worktrees/broken
+draft-1  draft  claude  -            running   .bot-sessions/worktrees/draft-1
+#12      build  claude  closed       ended     .bot-sessions/worktrees/issue-12
+#14      plan   codex   open         running   .bot-sessions/worktrees/issue-14
+#16      plan   claude  open         starting  .bot-sessions/worktrees/issue-16
+#18      build  claude  unknown      ended     .bot-sessions/worktrees/issue-18
+#20      plan   claude  open         running   <elsewhere>
+#22      plan   claude  closed       closing   .bot-sessions/worktrees/issue-22
+#24      build  claude  open         failed    .bot-sessions/worktrees/issue-24
 broken: claude: not found
 #24 build: its tab opened, but the session didn't start within 30s

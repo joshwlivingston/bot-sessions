@@ -34,7 +34,7 @@ func newRestartCmd(e *env) *cobra.Command {
 	cmd.Flags().StringVar(&reason, "reason", "", "add this reason for going back to each new session's first prompt")
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "restart every recorded plan, build and review session")
 	addKindFlags(cmd.Flags(), &kinds)
-	addProviderFlags(cmd, e)
+	addAgentFlags(cmd, e)
 	return cmd
 }
 
@@ -82,7 +82,7 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 		return errors.Join(earlier, err)
 	}
 	errs := []error{earlier}
-	if err := e.resolveProviders(records, issues); err != nil {
+	if err := e.resolveAgents(records, issues); err != nil {
 		return errors.Join(earlier, err)
 	}
 	var targets []session.Session

@@ -120,7 +120,6 @@ func (Claude) ReadTurn(path string) (agent.Turn, error) {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 64<<20)
 	var turn agent.Turn
-	commands := map[string]string{}
 	for sc.Scan() {
 		var line struct {
 			Type   string `json:"type"`
@@ -134,32 +133,12 @@ func (Claude) ReadTurn(path string) (agent.Turn, error) {
 		if json.Unmarshal(sc.Bytes(), &line) != nil || line.IsSidechain {
 			continue
 		}
-		var parts []struct {
-			Type      string                   `json:"type"`
-			ID        string                   `json:"id"`
-			ToolUseID string                   `json:"tool_use_id"`
-			Input     struct{ Command string } `json:"input"`
-			Content   json.RawMessage          `json:"content"`
-		}
-		_ = json.Unmarshal(line.Message.Content, &parts)
 		switch {
 		case line.Type == "user" && !line.IsMeta && isPrompt(line.Message.Content):
 			turn = agent.Turn{}
-			commands = map[string]string{}
-		case line.Type == "user":
-			for _, p := range parts {
-				if c, ok := commands[p.ToolUseID]; ok && p.Type == "tool_result" {
-					turn.Results = append(turn.Results, agent.ToolResult{Command: c, Text: contentText(p.Content)})
-				}
-			}
 		case line.Type == "assistant":
 			if t := contentText(line.Message.Content); t != "" {
 				turn.Texts = append(turn.Texts, t)
-			}
-			for _, p := range parts {
-				if p.Type == "tool_use" && p.ID != "" && p.Input.Command != "" {
-					commands[p.ID] = p.Input.Command
-				}
 			}
 		}
 	}

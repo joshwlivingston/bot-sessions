@@ -72,11 +72,11 @@ type env struct {
 	// runArgs holds this run's arguments after the -C options, so that a
 	// session's wrapper can run the command again after the session ends.
 	runArgs []string
-	providerOptions
+	agentOptions
 	// A poll removes ready issues before running their shared handoff.
-	dequeuedProviders map[int]string
+	dequeuedAgents map[int]string
 	// A queued choice takes precedence over an older stopped handoff.
-	handOffProvider string
+	handOffAgent string
 	// A nested continue sees hand-offs its parent will already have taken.
 	resolvedHandOffs []string
 	handOffArgsOnly  bool
@@ -453,7 +453,7 @@ func shellQuote(s string) string {
 
 // quoteWords joins words into a command line, with each word quoted as
 // shellQuote quotes it. A word with a double quote and without a single
-// quote goes in single quotes instead, such as a --provider-args value that
+// quote goes in single quotes instead, such as an --agent-args value that
 // quotes a phrase. Single quotes keep a double quote as written in
 // PowerShell and POSIX shells.
 func quoteWords(words []string) string {

@@ -81,6 +81,9 @@ type selector struct {
 	// filterRanges is whether the command filters its own list by each
 	// range, without a lookup, unless --prs-only limits N to pull requests.
 	filterRanges bool
+	// askLater is whether the command asks about a large range itself,
+	// after it knows what it will act on.
+	askLater bool
 }
 
 // candidate is one issue or draft session that --all and the picker cover.
@@ -114,6 +117,9 @@ type selection struct {
 	picked []candidate
 	// ranges holds the ranges that a filterRanges selector keeps.
 	ranges []issuerange.Range
+	// large is whether a range named more than largeRange numbers, for an
+	// askLater selector.
+	large bool
 }
 
 // The approval prompt and the command must agree on which records and
@@ -139,7 +145,7 @@ func actionSelector(name string, kinds kindFlags) selector {
 			return recordCandidates(e, session.Session.HasIssue)
 		}}
 	case "continue":
-		return selector{name: "continue", usage: continueUsage, labels: true, ownAll: true, candidates: (*env).continueCandidates, kinds: kinds}
+		return selector{name: "continue", usage: continueUsage, labels: true, ownAll: true, candidates: (*env).continueCandidates, kinds: kinds, askLater: true}
 	case "end":
 		return selector{name: "end", usage: endUsage, labels: true, kinds: kinds, recorded: true, candidates: (*env).endCandidates}
 	case "submit":
@@ -226,8 +232,9 @@ func (e *env) selectNumbers(s selector, items issuerange.Selection, stdout, stde
 	if sel, code, ok = e.expandRanges(s, items, stdout, stderr); !ok {
 		return sel, code, ok
 	}
+	large := sel.large
 	sel, code, ok = e.resolvePRs(s, sel, stdout, stderr)
-	sel.ranges = ranges
+	sel.ranges, sel.large = ranges, large
 	return sel, code, ok
 }
 
@@ -492,7 +499,10 @@ func (e *env) expandRanges(s selector, items issuerange.Selection, stdout, stder
 			fmt.Fprintf(stderr, "bot-sessions %s: %q names no %s\n", s.name, arg, what)
 			return selection{}, 1, false
 		}
-		if len(inside) > largeRange {
+		switch {
+		case len(inside) > largeRange && s.askLater:
+			sel.large = true
+		case len(inside) > largeRange:
 			fmt.Fprintf(stderr, "bot-sessions %s: %s names %d numbers, #%d to #%d\n", s.name, arg, len(inside), inside[0], inside[len(inside)-1])
 			if e.stdinIsTerminal() && !newConfirm(e.stdin, stdout)("Continue?") {
 				fmt.Fprintln(stdout, "ran no command")

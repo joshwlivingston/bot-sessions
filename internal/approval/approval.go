@@ -40,9 +40,9 @@ var goos = runtime.GOOS
 // permission prompt is the only approval. When the current turn's chat
 // lacks a title or body that bot-sessions issue or submit sends, the
 // prompt starts with a warning, and a body counts only inside a fenced code
-// block. For bot-sessions issue, the hook denies the command instead
-// the first time in a turn, because the agent never sees the warning. The
-// hook denies a command whose title or body it can't read on every run,
+// block. For bot-sessions issue, the hook denies the command instead on
+// every run while the chat lacks its title or body, because the agent never
+// sees the warning. The hook denies a command whose title or body it can't read on every run,
 // because the prompt can't show it. A skill's shell command can't ask, so
 // the hook blocks it.
 // Any input the hook can't read asks too, because a bot-sessions command must
@@ -71,11 +71,7 @@ func Run(a agent.Agent, stdin io.Reader, stdout, stderr io.Writer, resolve Resol
 	if reason == "" {
 		return 0
 	}
-	command := ""
-	if d.creates {
-		command = in.Command
-	}
-	text, denied := chatcheck.Check(in.TranscriptPath, d.drafts, command, a.ReadTurn)
+	text, denied := chatcheck.Check(in.TranscriptPath, d.drafts, d.creates, a.ReadTurn)
 	if denied {
 		return deny(a, in, text, stdout, stderr)
 	}
@@ -1416,8 +1412,8 @@ func (g *lineWalk) draftPrompt(c shellCommand, call botSessionsCall, targets *Ta
 	flags := pflag.NewFlagSet("draft", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	file := flags.String("file", "", "")
-	provider := flags.String("provider", "", "")
-	providerArgs := flags.String("provider-args", "", "")
+	agentName := flags.String("agent", "", "")
+	agentArgs := flags.String("agent-args", "", "")
 	help := flags.BoolP("help", "h", false, "")
 	err := flags.Parse(args)
 	if err == nil && *help && !expanded {
@@ -1431,11 +1427,11 @@ func (g *lineWalk) draftPrompt(c shellCommand, call botSessionsCall, targets *Ta
 		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
 	}
 	p.add("Repository", upstreamRepo(call.dir))
-	if *provider != "" {
-		p.add("Provider", *provider)
+	if *agentName != "" {
+		p.add("Agent", *agentName)
 	}
-	if *providerArgs != "" {
-		p.add("Provider flags", *providerArgs)
+	if *agentArgs != "" {
+		p.add("Agent flags", *agentArgs)
 	}
 	// runDraft refuses the same arguments.
 	switch {
@@ -1694,8 +1690,8 @@ func restartPrompt(c shellCommand, call botSessionsCall, currentMode string) str
 	flags.BoolP("all", "a", false, "")
 	flags.Bool("issues-only", false, "")
 	flags.Bool("prs-only", false, "")
-	flags.String("provider", "", "")
-	flags.String("provider-args", "", "")
+	flags.String("agent", "", "")
+	flags.String("agent-args", "", "")
 	reason := flags.String("reason", "", "")
 	help := flags.BoolP("help", "h", false, "")
 	err := flags.Parse(args)

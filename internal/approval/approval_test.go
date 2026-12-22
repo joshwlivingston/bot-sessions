@@ -277,17 +277,6 @@ func decision(t *testing.T, event, tool, command, dir string) string {
 	return "none"
 }
 
-// unshownReason returns the reason when stdout asks with the unshown draft
-// warning, and fails otherwise.
-func unshownReason(t *testing.T, stdout string) string {
-	t.Helper()
-	reason := askReason(t, stdout)
-	if !strings.HasPrefix(reason, chatcheck.UnshownWarning+"\n\n") {
-		t.Errorf("reason = %q, want it to start with the unshown draft warning", reason)
-	}
-	return reason
-}
-
 // unshownDenial returns the reason when stdout denies with the unshown draft
 // denial, and fails otherwise.
 func unshownDenial(t *testing.T, stdout string) string {
@@ -873,8 +862,8 @@ func TestSetupDraftPrompt(t *testing.T) {
 		{"message", `bot-sessions draft "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nMessage:\nAdd the bug label."},
 		{"file", "bot-sessions draft --file " + filepath.ToSlash(file), "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nFile: " + filepath.ToSlash(file) + "\nMessage:\nAdd the bug label."},
 		{"issue draft", `bot-sessions issue draft "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nMessage:\nAdd the bug label."},
-		{"codex args", `bot-sessions draft --provider codex --provider-args "--model gpt-5" "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nProvider: codex\nProvider flags: --model gpt-5\nMessage:\nAdd the bug label."},
-		{"claude args", `bot-sessions draft --provider-args "--model opus" "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nProvider flags: --model opus\nMessage:\nAdd the bug label."},
+		{"codex args", `bot-sessions draft --agent codex --agent-args "--model gpt-5" "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nAgent: codex\nAgent flags: --model gpt-5\nMessage:\nAdd the bug label."},
+		{"claude args", `bot-sessions draft --agent-args "--model opus" "Add the bug label."`, "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nAgent flags: --model opus\nMessage:\nAdd the bug label."},
 		{"two messages", "bot-sessions draft Add label", "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nProblem: the command gives 2 messages, and bot-sessions draft takes one"},
 		{"message and file", "bot-sessions draft --file " + filepath.ToSlash(file) + " x", "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nProblem: the command gives a message and --file, and bot-sessions draft refuses both"},
 		{"nothing", "bot-sessions draft", "Action: bot-sessions draft\nRepository: o/r (from the origin remote)\nProblem: the command lacks a message and --file, and bot-sessions draft refuses it"},
@@ -1184,7 +1173,9 @@ func TestRequiresShownDraft(t *testing.T) {
 				t.Errorf("reason = %q, want a Missing line", reason)
 			}
 			_, stdout, _ = decide(t, "PreToolUse", command, afterDenial(t, unshownChat, command, reason))
-			unshownReason(t, stdout)
+			if again := unshownDenial(t, stdout); again != reason {
+				t.Errorf("rerun denial = %q, want %q", again, reason)
+			}
 			_, stdout, _ = decide(t, "PreToolUse", command, shown)
 			askReason(t, stdout)
 		})
@@ -1196,11 +1187,9 @@ func TestRequiresShownDraft(t *testing.T) {
 		denial := unshownDenial(t, stdout)
 		assertGolden(t, "approval-draft-unshown-deny", denial)
 		_, stdout, _ = decide(t, "PreToolUse", command, afterDenial(t, chat, command, denial))
-		reason := unshownReason(t, stdout)
-		if !strings.Contains(reason, "\nMissing: body\n") || !strings.HasSuffix(reason, "Body (from body.md):\nBody text.") {
-			t.Errorf("reason = %q, want Missing: body and the body text", reason)
+		if again := unshownDenial(t, stdout); again != denial {
+			t.Errorf("rerun denial = %q, want %q", again, denial)
 		}
-		assertGolden(t, "approval-draft-unshown-ask", reason)
 	})
 	t.Run("title missing", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue --repo o/r -t "Fix it" -F body.md`, shown)

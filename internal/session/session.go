@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -16,9 +17,9 @@ import (
 // it. Its hand-over state and a draft session's filed issues change only
 // through its methods.
 type Session struct {
-	Provider string
-	Issue    int
-	Mode     string
+	Agent string
+	Issue int
+	Mode  string
 	// WrapperPID is the bot-sessions session process that runs the agent
 	// in the session's tab. It stays 0 until the wrapper starts.
 	WrapperPID int
@@ -66,7 +67,7 @@ type Session struct {
 // record is a Session's entry in sessions.json. Its field names and order
 // match what earlier releases wrote.
 type record struct {
-	Provider       string    `json:"provider,omitempty"`
+	Agent          string    `json:"provider,omitempty"`
 	Issue          int       `json:"issue"`
 	Mode           string    `json:"mode"`
 	WrapperPID     int       `json:"wrapperPid"`
@@ -88,7 +89,7 @@ type record struct {
 
 func (s Session) MarshalJSON() ([]byte, error) {
 	return json.Marshal(record{
-		Provider:       s.Provider,
+		Agent:          s.Agent,
 		Issue:          s.Issue,
 		Mode:           s.Mode,
 		WrapperPID:     s.WrapperPID,
@@ -115,7 +116,7 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*s = Session{
-		Provider:       r.Provider,
+		Agent:          r.Agent,
 		Issue:          r.Issue,
 		Mode:           r.Mode,
 		WrapperPID:     r.WrapperPID,
@@ -127,7 +128,7 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		Error:          r.Error,
 		ready:          r.Ready,
 		prompted:       r.Prompted,
-		next:           r.Next,
+		next:           agentFlags(r.Next),
 		handOff:        r.HandOff,
 		reminded:       r.Reminded,
 		restarted:      r.Restarted,
@@ -135,6 +136,22 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		filedIssues:    r.FiledIssues,
 	}
 	return nil
+}
+
+// agentFlags returns next with the --provider and --provider-args flags
+// that earlier releases saved renamed to --agent and --agent-args, so the
+// hand-off command still parses.
+func agentFlags(next []string) []string {
+	for i, w := range next {
+		for old, renamed := range map[string]string{"--provider": "--agent", "--provider-args": "--agent-args"} {
+			if w == old {
+				next[i] = renamed
+			} else if v, ok := strings.CutPrefix(w, old+"="); ok {
+				next[i] = renamed + "=" + v
+			}
+		}
+	}
+	return next
 }
 
 // Ready reports whether the session has finished its step's work and waits

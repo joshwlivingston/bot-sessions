@@ -89,7 +89,12 @@ func (e env) approvalTargets(dir string, args []string) (t approval.Targets, err
 		if err != nil {
 			return t, err
 		}
-		_, t.Labels = e.pruneCandidates(records, states)
+		entries, err := e.git.PrunableWorktrees(root)
+		if err != nil {
+			return t, err
+		}
+		_, sessionLabels := e.pruneCandidates(records, states)
+		t.Labels = pruneLabels(sessionLabels, entries)
 		t.Details = strings.Join(t.Labels, "\n")
 		return t, nil
 	}

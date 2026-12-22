@@ -30,7 +30,7 @@ func newReviewCmd(e *env) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "review every issue whose recorded build session is ready")
 	addKindFlags(cmd.Flags(), &kinds)
-	addProviderFlags(cmd, e)
+	addAgentFlags(cmd, e)
 	return cmd
 }
 
@@ -118,7 +118,7 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 	if err != nil {
 		return err
 	}
-	if err := e.resolveProviders(records, issues); err != nil {
+	if err := e.resolveAgents(records, issues); err != nil {
 		return err
 	}
 	inside := os.Getenv(worktreeEnv)
@@ -138,7 +138,7 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 	}
 	// The session's tab reviews only its own issue after the turn ends.
 	old := e.runArgs
-	e.runArgs = e.withProviderArgs([]string{"review", strconv.Itoa(n)})
+	e.runArgs = e.withAgentArgs([]string{"review", strconv.Itoa(n)})
 	defer func() { e.runArgs = old }()
 	return e.review(root, n, fromPR[n], true, stdout)
 }
@@ -276,6 +276,11 @@ func (e *env) checkOutsideSession(r session.Session, command, reason string) err
 func (e *env) restoreWorktree(root string, issue, pr int, head gh.Head, dir string) error {
 	if pr == 0 {
 		return fmt.Errorf("#%d has no branch: %s is missing, and no open pull request closes the issue", issue, dir)
+	}
+	// A deleted worktree that git still lists keeps its branch checked out,
+	// and git worktree add refuses that branch.
+	if err := e.git.PruneWorktrees(root); err != nil {
+		return fmt.Errorf("git worktree prune: %w", err)
 	}
 	push, pushRepo, err := e.pushRepository(e, root)
 	if err != nil {

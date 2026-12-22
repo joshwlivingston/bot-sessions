@@ -51,13 +51,13 @@ type ticket struct {
 // commands.
 type Broker struct {
 	net.Listener
-	wrapper, provider runner.Process
-	agent             agent.Agent
-	mode, shell, self string
-	mu                sync.Mutex
-	helper            net.Conn
-	issued            bool
-	tickets           map[string]*ticket
+	wrapper, agentProc runner.Process
+	agent              agent.Agent
+	mode, shell, self  string
+	mu                 sync.Mutex
+	helper             net.Conn
+	issued             bool
+	tickets            map[string]*ticket
 }
 
 // NewBroker starts listening for a's session in mode. self is the
@@ -96,9 +96,9 @@ func (b *Broker) Endpoint() string { return b.wrapper.Key() }
 func (b *Broker) Start(pid int) error {
 	chain, err := runner.Ancestry(pid)
 	if len(chain) < 2 || chain[1] != b.wrapper {
-		return fmt.Errorf("couldn't verify the provider's parent: %v", err)
+		return fmt.Errorf("couldn't verify the agent's parent: %v", err)
 	}
-	b.provider = chain[0]
+	b.agentProc = chain[0]
 	go func() {
 		for {
 			c, err := b.Accept()
@@ -154,7 +154,7 @@ func (b *Broker) handle(c net.Conn) {
 		return
 	}
 	chain, _ := runner.Ancestry(peer.PID)
-	i := slices.Index(chain, b.provider)
+	i := slices.Index(chain, b.agentProc)
 	if i < 1 || i+1 >= len(chain) || chain[0] != peer || chain[i+1] != b.wrapper {
 		return
 	}
@@ -199,17 +199,17 @@ func (b *Broker) handle(c net.Conn) {
 	_ = enc.Encode(out)
 }
 
-// helperChain reports whether chain, from the helper up to the provider at
-// index provider, is the agent starting its approval helper. A shell
+// helperChain reports whether chain, from the helper up to the agent at
+// index agentAt, is the agent starting its approval helper. A shell
 // descendant may redeem a ticket but cannot impersonate the stdio server
-// that the agent starts. The provider itself, such as the node.exe that runs
+// that the agent starts. The agent itself, such as the node.exe that runs
 // Codex CLI's npm package, is trusted because Start checked that the wrapper started it.
-func helperChain(a agent.Agent, chain []runner.Process, provider int) bool {
+func helperChain(a agent.Agent, chain []runner.Process, agentAt int) bool {
 	helpers := a.HelperPrograms()
-	if len(helpers) == 0 || provider < 1 || provider >= len(chain) || chain[1].Program() != a.Name() {
+	if len(helpers) == 0 || agentAt < 1 || agentAt >= len(chain) || chain[1].Program() != a.Name() {
 		return false
 	}
-	for _, p := range chain[1:provider] {
+	for _, p := range chain[1:agentAt] {
 		if !slices.Contains(helpers, p.Program()) {
 			return false
 		}
@@ -247,7 +247,7 @@ func (b *Broker) register(g Grant) Response {
 }
 
 // consume answers a runner or a bot-sessions command. chain runs from the
-// peer up to the provider. same reports whether the peer runs the wrapper's
+// peer up to the agent. same reports whether the peer runs the wrapper's
 // file.
 func (b *Broker) consume(r Request, chain []runner.Process, same bool) Response {
 	switch r.Role {
@@ -321,11 +321,11 @@ func sameDir(a, b string) bool {
 // Dial sends r to the wrapper of the session that runs this process, and
 // returns the connection with the broker's response. It locates the wrapper
 // by process ancestry even after cd, -C or a clean environment, and a
-// branch build of bot-sessions by the endpoint in runner.ProviderEnv. key
+// branch build of bot-sessions by the endpoint in runner.AgentEnv. key
 // and that endpoint are locators, never authorization: the broker checks
 // each peer. agents lists every agent.
 func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, error) {
-	provider := os.Getenv(runner.ProviderEnv)
+	agentEndpoint := os.Getenv(runner.AgentEnv)
 	chain, err := runner.Ancestry(os.Getpid())
 	if len(chain) == 0 {
 		return nil, Response{}, err
@@ -344,14 +344,14 @@ func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, erro
 				hooked = hooked || len(a.HelperPrograms()) == 0
 			}
 		}
-		if !p.SameProgram(chain[0]) && p.Key() != provider || key != "" && p.Key() != key {
+		if !p.SameProgram(chain[0]) && p.Key() != agentEndpoint || key != "" && p.Key() != key {
 			continue
 		}
 		c, err := runner.Connect(p)
 		if err != nil {
 			continue
 		}
-		// A runner below the provider cannot stand in for its wrapper.
+		// A runner below the agent cannot stand in for its wrapper.
 		if !helped && !hooked && slices.ContainsFunc(chain[i+2:], isAgent) {
 			c.Close()
 			return nil, Response{}, ErrApproval
@@ -365,7 +365,7 @@ func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, erro
 	}
 	// A standalone agent that asks through its own hook still uses it. Only
 	// a live wrapper can attest that the agent is in draft mode.
-	if r.Role != "invoke" || helped || provider != "" || hooked && len(r.Args) > 0 && r.Args[0] == "issue" {
+	if r.Role != "invoke" || helped || agentEndpoint != "" || hooked && len(r.Args) > 0 && r.Args[0] == "issue" {
 		return nil, Response{}, ErrApproval
 	}
 	return nil, Response{}, nil
