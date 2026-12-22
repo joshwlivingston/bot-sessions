@@ -133,6 +133,9 @@ func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Wri
 	if !reportMissing(stderr, items, opts.filter.typed) {
 		return 2
 	}
+	for _, it := range items {
+		it.showAutoPath = len(opts.filter.numbers) > 0
+	}
 	if opts.md {
 		writeMarkdown(stdout, items, opts.filter)
 	} else {
@@ -549,6 +552,7 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 	for _, it := range items {
 		it.failed = failed[it.Number]
 		it.queued = slices.Contains(q.Issues, it.Number)
+		it.auto, it.autoLevel, it.autoErr = e.autoCommands(filepath.FromSlash(root), it.Number)
 	}
 	return items, nil
 }
@@ -646,6 +650,13 @@ type item struct {
 	// outsideEditor is the login of an author without write access who
 	// edited the body after gh.ReadyLabel was added, or "".
 	outsideEditor string
+	// auto holds the commands that run without a prompt for the issue, from
+	// autoLevel, or autoErr when that file has an error. showAutoPath adds
+	// the file's path to the note.
+	auto         []string
+	autoLevel    autoLevel
+	autoErr      error
+	showAutoPath bool
 }
 
 // classify sorts the issues into states. planSaved returns when the issue's
@@ -1049,15 +1060,38 @@ func arrange(rows []*item, byNum map[int]*item) []entry {
 }
 
 func (e entry) note() string {
-	note := e.stateNote()
-	switch {
-	case !e.queued:
-	case note == "":
-		note = "queued"
-	default:
-		note += ", queued"
+	var notes []string
+	if note := e.stateNote(); note != "" {
+		notes = append(notes, note)
 	}
-	return note
+	if e.queued {
+		notes = append(notes, "queued")
+	}
+	if note := e.autoNote(); note != "" {
+		notes = append(notes, note)
+	}
+	return strings.Join(notes, ", ")
+}
+
+// autoNote names the commands that run without a prompt for the issue, and
+// the level that set them. A parent heading leaves it out, as it leaves out
+// its state.
+func (e entry) autoNote() string {
+	where := e.autoLevel.name
+	if e.showAutoPath {
+		where += " " + e.autoLevel.path
+	}
+	switch {
+	case e.heading || e.autoLevel.name == "":
+		return ""
+	case e.autoErr != nil && e.showAutoPath:
+		return "auto error: " + e.autoErr.Error()
+	case e.autoErr != nil:
+		return "auto error (" + where + ")"
+	case len(e.auto) == 0:
+		return "auto: none (" + where + ")"
+	}
+	return "auto: " + strings.Join(e.auto, " ") + " (" + where + ")"
 }
 
 // stateNote is the note without the queue's mark. An outside edit shows in
