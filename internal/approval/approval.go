@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -18,8 +19,8 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/issueprompt"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
@@ -36,71 +37,72 @@ var goos = runtime.GOOS
 // command that acts for the maintainer, and shows the full text that each
 // such command sends. A session's own gh and git commands run on the
 // session's token, which decides the writes that GitHub accepts. The
-// permission prompt is the only approval. When the current turn's chat
-// lacks a title or body that bot-sessions issue create or submit sends, the
+// permission prompt is the only approval, except for a command that the
+// maintainer's auto files let run without it. When the current turn's chat
+// lacks a title or body that bot-sessions issue or submit sends, the
 // prompt starts with a warning, and a body counts only inside a fenced code
-// block. For bot-sessions issue create, the hook denies the command instead
-// the first time in a turn, because the agent never sees the warning. The
-// hook denies a command whose title or body it can't read on every run,
+// block. For bot-sessions issue, the hook denies the command instead on
+// every run while the chat lacks its title or body, because the agent never
+// sees the warning. The hook denies a command whose title or body it can't read on every run,
 // because the prompt can't show it. A skill's shell command can't ask, so
 // the hook blocks it.
 // Any input the hook can't read asks too, because a bot-sessions command must
 // never pass unseen.
 //
-// Run reads the hook input from stdin and returns the exit code.
-func Run(stdin io.Reader, stdout, stderr io.Writer) int {
-	in, err := claude.ReadToolUse(stdin)
+// Run reads a's hook input from stdin and returns the exit code.
+func Run(a agent.Agent, commands Commands, stdin io.Reader, stdout, stderr io.Writer, resolve Resolver) int {
+	in, err := a.ReadToolUse(stdin)
 	if err != nil {
-		return ask(in, fmt.Sprintf("bot-sessions approval couldn't read the hook input (%v), so it asks for every command.", err), stdout, stderr)
+		return ask(a, in, fmt.Sprintf("bot-sessions approval couldn't read the hook input (%v), so it asks for every command.", err), stdout, stderr)
 	}
 	if !in.HasCommand {
-		return ask(in, "bot-sessions approval found no command in the tool input, so it asks.\n\nTool input:\n"+in.ToolInput, stdout, stderr)
+		return ask(a, in, "bot-sessions approval found no command in the tool input, so it asks.\n\nTool input:\n"+in.ToolInput, stdout, stderr)
 	}
 	psExe := ""
 	if in.Tool == "PowerShell" {
 		psExe = toolPowerShell()
 	}
-	reason, drafts, creates := lineReason(in.Command, psExe, in.Cwd)
-	if denial := session.DenyIssueCreate(os.Getenv(session.ModeEnv)); creates && denial != "" {
-		return deny(in, denial, stdout, stderr)
+	// The hook runs as the installed bot-sessions.
+	self, _ := os.Executable()
+	d := Evaluate(in.Command, psExe, in.Cwd, os.Getenv(session.ModeEnv), self, commands, resolve)
+	if d.Denial != "" {
+		return deny(a, in, d.Denial, stdout, stderr)
 	}
+	reason := d.Request
 	if reason == "" {
 		return 0
 	}
-	command := ""
-	if creates {
-		command = in.Command
-	}
-	text, denied := chatcheck.Check(in.TranscriptPath, drafts, command)
+	text, denied := d.CheckChat(in.TranscriptPath, a.ReadTurn)
 	if denied {
-		return deny(in, text, stdout, stderr)
+		return deny(a, in, text, stdout, stderr)
+	}
+	// The agent's own permission settings still apply to the whole line. A
+	// warning about the chat is for the maintainer, so it still asks.
+	if d.Auto && text == "" {
+		return 0
 	}
 	if text != "" {
 		reason = text + "\n\n" + reason
 	}
-	return ask(in, reason, stdout, stderr)
+	return ask(a, in, reason, stdout, stderr)
 }
 
 // deny writes a deny as the hook's output. A skill's shell command is
 // blocked, and reason goes to stderr.
-func deny(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
+func deny(a agent.Agent, in agent.ToolUse, reason string, stdout, stderr io.Writer) int {
 	if in.FromSkill() {
 		fmt.Fprintln(stderr, "bot-sessions approval blocked this command. "+reason)
-		return claude.BlockStatus
 	}
-	claude.WriteDecision(stdout, "deny", reason)
-	return 0
+	return a.WriteDecision(stdout, in, agent.Decision{Kind: agent.Deny, Text: reason})
 }
 
 // ask writes an ask as the hook's output. A skill's shell command
 // is blocked instead.
-func ask(in claude.ToolUse, reason string, stdout, stderr io.Writer) int {
+func ask(a agent.Agent, in agent.ToolUse, reason string, stdout, stderr io.Writer) int {
 	if in.FromSkill() {
 		fmt.Fprintln(stderr, "A skill's shell command can't ask for approval, so bot-sessions approval blocked it. Run the command in the Bash or PowerShell tool instead.\n\n"+reason)
-		return claude.BlockStatus
 	}
-	claude.WriteDecision(stdout, "ask", reason)
-	return 0
+	return a.WriteDecision(stdout, in, agent.Decision{Kind: agent.Ask, Text: reason})
 }
 
 // toolPowerShell is the program that Claude Code's PowerShell tool runs:
@@ -155,30 +157,131 @@ func splitsQuotes(psExe string) bool {
 	return true
 }
 
-// lineReason describes each bot-sessions command in command that asks, or
-// returns "" when command runs none. psExe is the PowerShell program that runs command, or
-// "" for a POSIX shell. drafts holds the text that each write sends, and
-// creates reports whether command files an issue.
-func lineReason(command, psExe, cwd string) (reason string, drafts []chatcheck.Draft, creates bool) {
-	parts, drafts, creates := walkLine(command, psExe, cwd, 0)
-	return strings.Join(parts, "\n\n"), drafts, creates
+// Targets keeps the resolved issues because a pull request can change
+// which issues it closes between the prompt and the write.
+type Targets struct {
+	Issues  []int
+	PRs     []int
+	Steps   []Action
+	Labels  []string
+	Details string
+	Files   map[string]string
+	// Auto is set when the maintainer's auto files let the command run
+	// without a prompt.
+	Auto bool
+}
+
+type Resolver func(dir string, args []string) (Targets, error)
+
+type Action struct {
+	Dir  string
+	Args []string
+	// Program is the full path of the bot-sessions program that the command
+	// names, or "" when it names bot-sessions bare, which the shell finds on
+	// PATH.
+	Program string
+	Prompt  string
+	Targets Targets
+	Drafts  []chatcheck.Draft
+}
+
+type Decision struct {
+	Request, Denial string
+	Actions         []Action
+	// Auto is set when every part of Request is an action that runs without
+	// a prompt.
+	Auto   bool
+	drafts []chatcheck.Draft
+	// unread is set once a part of Request comes from something other than
+	// an action, such as text the hook can't parse.
+	unread  bool
+	creates bool
+	// lookupChanged is set once a command, in the line or a script it runs,
+	// may change which file a bare bot-sessions runs.
+	lookupChanged bool
+}
+
+// Command is what a bot-sessions command declares to the hook. The zero
+// Command asks before the command runs.
+type Command struct {
+	// NoApproval lets the command run without a prompt.
+	NoApproval bool
+	// HandOff marks a command that a ready session hands its tab to.
+	HandOff bool
+}
+
+// Commands maps each top-level bot-sessions command's name to its
+// declaration. The root command's name is "". A name that the map lacks has
+// the zero Command, which asks. For a command line that the hook parses, it
+// skips such a word when the installed bot-sessions runs it, because that
+// program rejects the word before anything runs.
+type Commands map[string]Command
+
+// CheckChat checks that the current turn's chat in the transcript at path
+// shows each title and body that d's commands send, as chatcheck.Check
+// describes.
+func (d Decision) CheckChat(path string, read func(string) (agent.Turn, error)) (text string, denied bool) {
+	return chatcheck.Check(path, d.drafts, d.creates, read)
+}
+
+// Evaluate decides whether command needs the maintainer's approval. self is
+// the installed bot-sessions, and commands are its declarations. A command
+// that runs another bot-sessions file, such as a branch build, asks before
+// every command that Protected names in a setup session.
+func Evaluate(command, psExe, cwd, mode, self string, commands Commands, resolve Resolver) Decision {
+	var d Decision
+	parts := d.walkLine(command, psExe, cwd, mode, self, commands, resolve, 0)
+	if denial := session.DenyIssueCreate(mode); d.creates && denial != "" {
+		d.Denial = denial
+	}
+	if d.Denial == "" {
+		d.Request = strings.Join(parts, "\n\n")
+	}
+	d.Auto = d.Request != "" && !d.unread && !slices.ContainsFunc(d.Actions, func(a Action) bool {
+		// A branch build may run anything under a command's name.
+		return !a.Targets.Auto || isOther(a.Program, self)
+	})
+	return d
+}
+
+// autoTargets resolves only whether the command that call runs, one that
+// the hook describes without a resolver, runs without a prompt. The command
+// asks when its words may expand.
+func autoTargets(resolve Resolver, c shellCommand, call botSessionsCall) Targets {
+	if resolve == nil || c.changesFrom(call.start) || call.first-1 >= len(c.words) {
+		return Targets{}
+	}
+	t, err := resolve(call.dir, c.words[call.first-1:])
+	if err != nil {
+		return Targets{}
+	}
+	return Targets{Auto: t.Auto}
+}
+
+// Protected reports whether bot-sessions name, with c's declaration, needs
+// the maintainer's approval in mode. args are the arguments after the -C
+// options, and skip is whether the command has --skip.
+func (c Command) Protected(name string, args []string, mode string, skip bool) bool {
+	if name == "" && previewsNext(args) {
+		return false
+	}
+	return !c.NoApproval || name == "review-gate" && skip || name == "draft" && mode == session.SetupMode
 }
 
 // maxNesting limits how deep the hook follows scripts inside scripts, such as
 // bash -c "eval '...'".
 const maxNesting = 4
 
-// walkLine describes each bot-sessions command in command that asks, one
-// prompt text per command. creates reports whether a bot-sessions issue
-// create in command, or in a script it runs, files an issue.
-func walkLine(command, psExe, cwd string, depth int) (parts []string, drafts []chatcheck.Draft, creates bool) {
+func (d *Decision) walkLine(command, psExe, cwd, mode, self string, commands Commands, resolve Resolver, depth int) (parts []string) {
 	powershell := psExe != ""
 	line, err := splitCommands(command, powershell)
 	if err != nil {
-		if mayAsk(command) {
-			return []string{fmt.Sprintf("bot-sessions approval couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)}, nil, mayCreate(command)
+		d.creates = d.creates || mayCreate(command)
+		if mayAsk(command, commands) {
+			d.unread = true
+			return []string{fmt.Sprintf("bot-sessions approval couldn't parse this command (%v), and it may write to GitHub:\n\n%s", err, command)}
 		}
-		return nil, nil, mayCreate(command)
+		return nil
 	}
 	g := &lineWalk{ps: powershell, psExe: psExe, command: command, line: line, cwd: cwd, dirs: map[int][]string{}, written: map[string]writtenFile{}}
 	for _, c := range line.cmds {
@@ -187,37 +290,117 @@ func walkLine(command, psExe, cwd string, depth int) (parts []string, drafts []c
 			continue
 		}
 		dir := g.dir(g.scopeOf(c))
-		if call, ok := botSessionsIssueArgs(c, dir, !powershell); ok {
-			if text, d := g.issuePrompt(c, call); text != "" {
-				parts = append(parts, text)
-				if d != nil {
-					drafts = append(drafts, *d)
+		if changesLookup(c.words, powershell) {
+			d.lookupChanged = true
+		}
+		// program is the path of the bot-sessions word before at's -C pairs.
+		program := func(at botSessionsDir) string {
+			return programPath(c.words[at.start-1], dir, !powershell)
+		}
+		add := func(at botSessionsDir, first int, prompt string, targets Targets, drafts ...chatcheck.Draft) {
+			if prompt == "" {
+				return
+			}
+			if targets.Details != "" {
+				prompt += "\n" + targets.Details
+			}
+			p := program(at)
+			if p == "" && d.lookupChanged {
+				d.Denial = denyChangedLookup
+				return
+			}
+			prompt = withProgram(prompt, p, self)
+			d.Actions = append(d.Actions, Action{Dir: at.dir, Args: c.words[first-1:], Program: p, Prompt: prompt, Targets: targets, Drafts: drafts})
+			d.drafts = append(d.drafts, drafts...)
+			parts = append(parts, prompt)
+		}
+		issueCall, isIssue := botSessionsIssueArgs(c, dir, !powershell)
+		if isIssue {
+			if text, draft := g.issuePrompt(c, issueCall); text != "" {
+				var drafts []chatcheck.Draft
+				if draft != nil {
+					drafts = append(drafts, *draft)
 				}
-				creates = true
+				add(issueCall.botSessionsDir, issueCall.first, text, autoTargets(resolve, c, botSessionsCall{issueCall.botSessionsDir, issueCall.sub + 1}), drafts...)
+				d.creates = true
 			}
 		}
 		if call, ok := botSessionsSubArgs(c, dir, !powershell, "review-gate"); ok {
-			if text := reviewGatePrompt(c, call); text != "" {
-				parts = append(parts, text)
+			add(call.botSessionsDir, call.first, reviewGatePrompt(c, call), autoTargets(resolve, c, call))
+		}
+		if call, ok := botSessionsNextArgs(c, dir, !powershell); ok {
+			if text := nextPrompt(c, call, mode, commands); text != "" {
+				var targets Targets
+				if resolve != nil && !c.changesFrom(call.start) {
+					targets, err = resolve(call.dir, c.words[call.first:])
+					if err != nil {
+						d.Denial = fmt.Sprintf("bot-sessions approval couldn't resolve the targets for bot-sessions N. %v", err)
+					}
+				}
+				// The root command's arguments start at call.first, where a
+				// subcommand's start at its name, one word before.
+				add(call.botSessionsDir, call.first+1, text, targets)
 			}
 		}
-		for _, sub := range sessionCommands {
-			if call, ok := botSessionsSubArgs(c, dir, !powershell, sub); ok {
-				var text string
-				switch sub {
-				case "restart":
-					text = restartPrompt(c, call)
-				case "submit":
-					var ds []chatcheck.Draft
-					text, ds = g.submitPrompt(c, call)
-					drafts = append(drafts, ds...)
-				default:
-					text = sessionCommandPrompt(c, call, sub)
+		for _, call := range botSessionsCalls(c, dir, !powershell) {
+			// A missing command word, or a flag, names the root command.
+			sub, word := "", call.first-1
+			if word < len(c.words) && !strings.HasPrefix(c.words[word], "-") {
+				sub = c.words[word]
+			}
+			declared, known := commands[sub]
+			switch {
+			case word < len(c.words) && c.changes(word):
+				// issuePrompt already asks when it reads this word as issue.
+				if isIssue && issueCall.sub == word {
+					continue
 				}
-				if text != "" {
-					parts = append(parts, text)
+				p := &promptLines{}
+				p.add("Action", "bot-sessions "+sub)
+				p.add("Warning", argWarnings(c, call.start, "run a command other than this prompt shows")...)
+				p.add("Repository", upstreamRepo(call.dir))
+				addArguments(p, c.words[call.first:])
+				add(call.botSessionsDir, call.first, p.String(), Targets{})
+				continue
+			case sub == "" || issuerange.IsArg(sub):
+				// botSessionsNextArgs describes bot-sessions N, and
+				// bot-sessions without arguments prints the help.
+				continue
+			case !known:
+				// The installed bot-sessions rejects a word that it lacks
+				// before anything runs, and another file, such as a branch
+				// build, may have the command.
+				p := program(call.botSessionsDir)
+				if commandWord.MatchString(sub) && (isOther(p, self) || p == "" && d.lookupChanged) {
+					add(call.botSessionsDir, call.first, sessionCommandPrompt(c, call, sub, mode, commands), Targets{})
+				}
+				continue
+			case declared.NoApproval || sub == "issue":
+				continue
+			}
+			var targets Targets
+			var drafts []chatcheck.Draft
+			var text string
+			if resolve != nil && !c.changesFrom(call.start) {
+				targets, err = resolve(call.dir, c.words[call.first-1:])
+				if err != nil {
+					d.Denial = fmt.Sprintf("bot-sessions approval couldn't resolve the targets for %s. %v", sub, err)
 				}
 			}
+			switch sub {
+			case "restart":
+				text = restartPrompt(c, call, mode, commands)
+			case "submit":
+				text, drafts = g.submitPrompt(c, call, targets)
+			default:
+				text = sessionCommandPrompt(c, call, sub, mode, commands)
+			}
+			add(call.botSessionsDir, call.first, text, targets, drafts...)
+		}
+		if call, ok := draftCall(c, dir, !powershell); ok && (mode == session.SetupMode || isOther(program(call.botSessionsDir), self) || program(call.botSessionsDir) == "" && d.lookupChanged) {
+			targets := autoTargets(resolve, c, call)
+			text := g.draftPrompt(c, call, &targets)
+			add(call.botSessionsDir, call.first, text, targets)
 		}
 		// An assignment before gh lasts for that command only.
 		if !runsGh(c.words) && setsGhRepo(c.words) {
@@ -229,24 +412,24 @@ func walkLine(command, psExe, cwd string, depth int) (parts []string, drafts []c
 		}
 		switch {
 		case err != nil:
+			d.unread = true
 			parts = append(parts, fmt.Sprintf("bot-sessions approval can't read the script that this command runs (%v):\n\n%s", err, c.text))
 		case ok && depth >= maxNesting:
+			d.unread = true
 			parts = append(parts, "bot-sessions approval stops reading scripts nested this deep:\n\n"+c.text)
 		case ok:
-			inParts, inDrafts, inCreates := walkLine(script, inner, dir, depth+1)
-			parts = append(parts, inParts...)
-			drafts = append(drafts, inDrafts...)
-			creates = creates || inCreates
+			parts = append(parts, d.walkLine(script, inner, dir, mode, self, commands, resolve, depth+1)...)
 		}
 		g.recordWrites(c, dir)
 	}
 	for _, text := range line.unparsed {
-		creates = creates || mayCreate(text)
-		if mayAsk(text) {
+		d.creates = d.creates || mayCreate(text)
+		if mayAsk(text, commands) {
+			d.unread = true
 			parts = append(parts, "bot-sessions approval doesn't read the commands that the shell expands in this text, and it may write to GitHub:\n\n"+text)
 		}
 	}
-	return parts, drafts, creates
+	return parts
 }
 
 // runsGh reports whether words run gh, which reads a GH_REPO assignment
@@ -254,6 +437,106 @@ func walkLine(command, psExe, cwd string, depth int) (parts []string, drafts []c
 func runsGh(words []string) bool {
 	return slices.ContainsFunc(words, func(w string) bool { return isProgram(w, "gh") })
 }
+
+var bashPathAssignment = regexp.MustCompile(`^PATH\+?=`)
+var psPathAssignment = regexp.MustCompile(`(?i)^\$(?:env:path|\{env:path\})(?:\+|\?\?)?=`)
+
+// lookupCommands may make a bare name run another file: an alias, a hash
+// entry, a function, or a script that the shell sources.
+var lookupCommands = []string{"alias", "unalias", "hash", "set-alias", "new-alias", "remove-alias", "sal", "nal", "source", ".", "function"}
+
+// assignment matches a NAME=value word, which a shell reads before the
+// command's name.
+var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=`)
+
+// changesLookup reports whether words may change which file a bare
+// bot-sessions runs, for this command and the line's later ones.
+func changesLookup(words []string, powershell bool) bool {
+	name := 0
+	for name < len(words) && (assignment.MatchString(words[name]) || words[name] == "&") {
+		name++
+	}
+	if !powershell && slices.ContainsFunc(words[:name], bashPathAssignment.MatchString) {
+		return true
+	}
+	if name == len(words) {
+		return false
+	}
+	words = words[name:]
+	for !powershell && len(words) > 0 && (words[0] == "builtin" || words[0] == "command") {
+		words = words[1:]
+		for len(words) > 0 && (words[0] == "-p" || words[0] == "--") {
+			words = words[1:]
+		}
+	}
+	if len(words) == 0 {
+		return false
+	}
+	if isProgram(words[0], "bot-sessions") {
+		// The parser reads bot-sessions() { ...; } as bot-sessions, {, and the
+		// body's words.
+		return len(words) > 1 && words[1] == "{"
+	}
+	command := strings.ToLower(words[0])
+	if powershell {
+		command = command[strings.LastIndex(command, `\`)+1:]
+	}
+	if slices.Contains(lookupCommands, command) {
+		return true
+	}
+	if powershell {
+		variable := strings.ToLower(words[0])
+		if psPathAssignment.MatchString(variable) || (variable == "$env:path" || variable == "${env:path}") && len(words) > 1 && slices.Contains([]string{"=", "+=", "??="}, words[1]) {
+			return true
+		}
+		switch command {
+		case "set-item", "new-item", "clear-item", "remove-item", "rename-item", "copy-item", "move-item", "si", "ni", "cli", "ri", "rni", "cpi", "mi", "rm", "del", "erase", "rd", "rmdir", "ren", "copy", "cp", "move", "mv":
+			return slices.ContainsFunc(words[1:], func(w string) bool {
+				return strings.EqualFold(w, "Env:PATH") || strings.EqualFold(w, `Env:\PATH`) || strings.HasPrefix(strings.ToLower(w), "alias:") || strings.HasPrefix(strings.ToLower(w), "function:")
+			})
+		}
+		return false
+	}
+	if isProgram(command, "env") {
+		command = "env"
+	}
+	switch command {
+	case "declare", "typeset", "local", "readonly":
+		return slices.ContainsFunc(words[1:], bashPathAssignment.MatchString)
+	case "export":
+		return slices.ContainsFunc(words[1:], func(w string) bool {
+			return w == "PATH" || bashPathAssignment.MatchString(w)
+		})
+	case "env":
+		for i := 1; i < len(words); i++ {
+			w := words[i]
+			switch {
+			case w == "-i" || w == "--ignore-environment" || w == "-" || strings.HasPrefix(w, "-S") || strings.HasPrefix(w, "--split-string"):
+				return true
+			case w == "-C" || w == "--chdir" || w == "-a" || w == "--argv0":
+				i++
+			case w == "-u" || w == "--unset":
+				i++
+				if i < len(words) && words[i] == "PATH" {
+					return true
+				}
+			case w == "--unset=PATH" || bashPathAssignment.MatchString(w):
+				return true
+			case !strings.HasPrefix(w, "-") && !assignment.MatchString(w):
+				return false
+			}
+		}
+	case "unset", "read", "getopts":
+		return slices.Contains(words[1:], "PATH")
+	case "printf":
+		return len(words) > 2 && words[1] == "-v" && words[2] == "PATH"
+	}
+	return false
+}
+
+// denyChangedLookup is the denial for a bare bot-sessions that runs after
+// the line may change which file the name runs.
+const denyChangedLookup = "bot-sessions approval can't tell which bot-sessions file this command runs, because the line may change PATH, an alias or a function before it runs. Run bot-sessions by its full path, or in a command line without that change."
 
 // setsGhRepo reports whether words may set GH_REPO for the line's later
 // commands. Any mention counts, because a shell has many ways to set it.
@@ -884,13 +1167,15 @@ func decodeEncodedCommand(s string) (string, error) {
 var (
 	botIssue = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\bissue\b`)
 	botSkip  = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\breview-gate\b[^\n]*--skip`)
-	// A dash continues a word, so review-gate leaves review unmatched.
-	botSession = regexp.MustCompile(`\bbot-sessions(\.exe)?\b[^\n]*\s(` + strings.Join(sessionCommands, "|") + `)([^\w-]|$)`)
+	// botCall matches a call to bot-sessions and captures its command word,
+	// which is empty when a shell operator or the text's end follows the
+	// program.
+	botCall = regexp.MustCompile(`\bbot-sessions(?:\.exe)?["']?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))*(?:[ \t]+([^\s;&|<>()]*))?(?:[\s;&|<>()]|$)`)
 )
 
-// createCall matches bot-sessions issue create. It needs the program word,
+// createCall matches bot-sessions issue. It needs the program word,
 // so text that only mentions issue creation stays unmatched.
-var createCall = regexp.MustCompile(`\bbot-sessions(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+issue\s+create\b`)
+var createCall = regexp.MustCompile(`\bbot-sessions(\.exe)?["']?(\s+-C\s+("[^"]*"|'[^']*'|\S+))*\s+issue\b`)
 
 // mayCreate guesses whether text that the hook can't parse files an issue.
 func mayCreate(text string) bool {
@@ -898,9 +1183,26 @@ func mayCreate(text string) bool {
 }
 
 // mayAsk guesses whether text that the hook can't parse files an issue, skips a
-// failed review, or runs one of sessionCommands.
-func mayAsk(text string) bool {
-	return botIssue.MatchString(text) || botSkip.MatchString(text) || botSession.MatchString(text)
+// failed review, or runs a bot-sessions command other than one that commands
+// lets run without a prompt.
+func mayAsk(text string, commands Commands) bool {
+	if botIssue.MatchString(text) || botSkip.MatchString(text) {
+		return true
+	}
+	for _, m := range botCall.FindAllStringSubmatch(text, -1) {
+		name := m[1]
+		if name == "" {
+			// bot-sessions without arguments prints the help.
+			continue
+		}
+		if strings.HasPrefix(name, "-") {
+			name = ""
+		}
+		if c, ok := commands[name]; !ok || !c.NoApproval {
+			return true
+		}
+	}
+	return false
 }
 
 var gitBashDrive = regexp.MustCompile(`^/([a-zA-Z])(/.*)?$`)
@@ -934,6 +1236,42 @@ func resolvePath(dir, path string, posix bool) (string, bool) {
 		return filepath.Clean(path), true
 	}
 	return filepath.Join(dir, path), true
+}
+
+// programPath is the full path of the program word that a command runs from
+// dir, or "" for a bare name, which the shell finds on PATH.
+func programPath(word, dir string, posix bool) string {
+	if !strings.ContainsAny(word, `/\`) {
+		return ""
+	}
+	path, _ := resolvePath(dir, word, posix)
+	return path
+}
+
+// isOther reports whether program, a path from programPath, names a file
+// other than self, the installed bot-sessions. A path that can't be read
+// counts as other, because the hook can't tell which program runs.
+func isOther(program, self string) bool {
+	if program == "" {
+		return false
+	}
+	x, err := os.Stat(program)
+	y, e := os.Stat(self)
+	return err != nil || e != nil || !os.SameFile(x, y)
+}
+
+// withProgram adds program's path to prompt, after its first line, when
+// program is other than self.
+func withProgram(prompt, program, self string) string {
+	if !isOther(program, self) {
+		return prompt
+	}
+	head, rest, found := strings.Cut(prompt, "\n")
+	head += "\nProgram: " + program
+	if found {
+		head += "\n" + rest
+	}
+	return head
 }
 
 func isProgram(word, name string) bool {
@@ -1034,7 +1372,7 @@ func (d *botSessionsDir) skipDirs(c shellCommand, j int, posix bool) int {
 	return j
 }
 
-// botIssueCall is a bot-sessions issue create command that botSessionsIssueArgs
+// botIssueCall is a bot-sessions issue command that botSessionsIssueArgs
 // finds.
 type botIssueCall struct {
 	botSessionsDir
@@ -1045,10 +1383,9 @@ type botIssueCall struct {
 	repo string
 }
 
-// botSessionsIssueArgs finds bot-sessions issue create in c, run from dir. It
+// botSessionsIssueArgs finds bot-sessions issue in c, run from dir. It
 // skips -C DIR pairs after bot-sessions, as bot-sessions itself does. A word
-// that the shell expands may be issue or create too. After an expanded issue
-// word, a literal create is skipped.
+// that the shell expands may be issue too.
 func botSessionsIssueArgs(c shellCommand, dir string, posix bool) (botIssueCall, bool) {
 	repo := ""
 	for i, w := range c.words {
@@ -1060,26 +1397,16 @@ func botSessionsIssueArgs(c shellCommand, dir string, posix bool) (botIssueCall,
 		}
 		call := botIssueCall{botSessionsDir: botSessionsDir{dir: dir}, repo: repo}
 		j := call.skipDirs(c, i+1, posix)
-		if j >= len(c.words) {
+		if j >= len(c.words) || (c.words[j] != "issue" && !c.changes(j)) {
 			continue
 		}
-		create := j+1 < len(c.words) && c.words[j+1] == "create"
-		switch {
-		case c.changes(j) && create:
-			call.sub, call.first = j, j+2
-		case c.changes(j):
-			call.sub, call.first = j, j+1
-		case c.words[j] == "issue" && j+1 < len(c.words) && (create || c.changes(j+1)):
-			call.sub, call.first = j, j+2
-		default:
-			continue
-		}
+		call.sub, call.first = j, j+1
 		return call, true
 	}
 	return botIssueCall{}, false
 }
 
-// issuePrompt describes bot-sessions issue create with issueprompt.Describe,
+// issuePrompt describes bot-sessions issue with issueprompt.Describe,
 // from what the line walk learns about c.
 func (g *lineWalk) issuePrompt(c shellCommand, call botIssueCall) (string, *chatcheck.Draft) {
 	warnings := argWarnings(c, call.start, "file something other than this prompt shows")
@@ -1109,6 +1436,25 @@ type botSessionsCall struct {
 	botSessionsDir
 	// first is the first argument's index.
 	first int
+}
+
+// commandWord matches a word that Cobra may read as a command's name.
+var commandWord = regexp.MustCompile(`^[A-Za-z][\w-]*$`)
+
+// botSessionsCalls finds each bot-sessions program word in c, run from dir.
+// Each call's first is the index after the command word, the first word
+// after the -C DIR pairs.
+func botSessionsCalls(c shellCommand, dir string, posix bool) []botSessionsCall {
+	var calls []botSessionsCall
+	for i, w := range c.words {
+		if !isProgram(w, "bot-sessions") {
+			continue
+		}
+		call := botSessionsCall{botSessionsDir: botSessionsDir{dir: dir}}
+		call.first = call.skipDirs(c, i+1, posix) + 1
+		calls = append(calls, call)
+	}
+	return calls
 }
 
 // botSessionsSubArgs finds bot-sessions sub in c, run from dir, after any -C
@@ -1147,6 +1493,7 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 	}
 	p := &promptLines{}
 	p.add("Action", "bot-sessions review-gate --skip")
+	p.add("Repository", upstreamRepo(call.dir))
 	p.add("Warning", argWarnings(c, call.start, "skip a job other than this prompt shows")...)
 	if call.unresolved != "" {
 		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the job may differ from this prompt", call.unresolved))
@@ -1169,29 +1516,221 @@ func reviewGatePrompt(c shellCommand, call botSessionsCall) string {
 		return p.String()
 	}
 	p.add("Ref", job.GitRef)
+	if n, ok := strings.CutPrefix(filepath.Base(job.WorktreePath), "issue-"); ok && isDigits(n) {
+		p.add("Issue", "#"+n)
+	}
 	p.add("Error", roborev.ErrorLine(job.Error))
 	return p.String()
 }
 
-// sessionCommands are the bot-sessions commands that push a branch, open,
-// edit or merge a pull request, approve a plan, or open or close a session.
-// A session that runs one acts for the maintainer, so the hook asks first.
-var sessionCommands = []string{"approve", "build", "continue", "end", "merge", "plan", "prune", "restart", "review", "submit"}
-
-// addHandOff says when a session that runs bot-sessions sub hands its tab
-// to the command. Outside a session, the command runs at once.
-func addHandOff(p *promptLines, sub string) {
-	if os.Getenv(session.ModeEnv) != "" && slices.Contains(session.HandOffCommands, sub) {
-		p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
-	}
+// isNextArg reports whether word, the first word after bot-sessions and its
+// -C DIR pairs, runs bot-sessions N: a flag, an issue number, a range or a
+// draft label.
+func isNextArg(word string) bool {
+	return strings.HasPrefix(word, "-") || issuerange.IsArg(word)
 }
 
-// sessionCommandPrompt describes bot-sessions sub, one of sessionCommands
-// other than restart and submit, which restartPrompt and submitPrompt
+// botSessionsNextArgs finds bot-sessions N in c, run from dir: a call whose
+// first word after any -C DIR pairs is a flag, an issue number, a range or a
+// draft label, and whose first word after the flags is an issue number, a
+// range, a draft label or missing. Cobra runs a subcommand that follows the
+// root command's flags, such as bot-sessions --agent codex plan 14.
+// botSessionsIssueArgs already asks when the shell expands the first word.
+func botSessionsNextArgs(c shellCommand, dir string, posix bool) (botSessionsCall, bool) {
+	for i, w := range c.words {
+		if !isProgram(w, "bot-sessions") {
+			continue
+		}
+		call := botSessionsCall{botSessionsDir: botSessionsDir{dir: dir}}
+		j := call.skipDirs(c, i+1, posix)
+		if j < len(c.words) && !c.changes(j) && isNextArg(c.words[j]) && runsRoot(c, j) {
+			call.first = j
+			return call, true
+		}
+	}
+	return botSessionsCall{}, false
+}
+
+// rootValueFlags are the root command's flags that take a value in the next
+// word.
+var rootValueFlags = []string{"-C", "-m", "--mode", "--agent", "--agent-args", "--auto"}
+
+// runsRoot reports whether Cobra runs the root command for the words of c
+// from first on: whether the first word after the flags and their values is
+// an issue number, a range, a draft label, or missing. A word that the shell
+// expands counts as an issue number, and the prompt warns about it.
+func runsRoot(c shellCommand, first int) bool {
+	for k := first; k < len(c.words); k++ {
+		w := c.words[k]
+		switch {
+		case c.changes(k):
+			return true
+		case w == "--":
+			return k+1 >= len(c.words) || c.changes(k+1) || issuerange.IsArg(c.words[k+1])
+		case slices.Contains(rootValueFlags, w):
+			k++
+		case !strings.HasPrefix(w, "-"):
+			return issuerange.IsArg(w)
+		}
+	}
+	return true
+}
+
+// nextPrompt describes bot-sessions N, which runs each issue's next
+// workflow step: the repository and each argument, with issue numbers as
+// #N. It returns "" for --help, --version and a dry run, which print text
+// and act on nothing.
+func nextPrompt(c shellCommand, call botSessionsCall, mode string, commands Commands) string {
+	args, expanded := c.words[call.first:], c.changesFrom(call.start)
+	flags := nextFlags()
+	parsed := flags.Parse(args) == nil
+	help, _ := flags.GetBool("help")
+	version, _ := flags.GetBool("version")
+	if !expanded && (parsed && (help || version) || previewsNext(args)) {
+		return ""
+	}
+	p := &promptLines{}
+	p.add("Action", "bot-sessions N (the next workflow step)")
+	p.add("Warning", argWarnings(c, call.start, "act on something other than this prompt shows")...)
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
+	}
+	p.add("Repository", upstreamRepo(call.dir))
+	addArguments(p, args)
+	addHandOff(p, "", mode, commands)
+	return p.String()
+}
+
+// nextFlags is the root command's flag set without -C. Cobra parses the root
+// command's flags with pflag too.
+func nextFlags() *pflag.FlagSet {
+	flags := pflag.NewFlagSet("bot-sessions", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.BoolP("help", "h", false, "")
+	flags.BoolP("version", "v", false, "")
+	flags.StringP("mode", "m", "", "")
+	flags.BoolP("all", "a", false, "")
+	flags.BoolP("yes", "y", false, "")
+	flags.BoolP("dry-run", "n", false, "")
+	flags.Bool("issues-only", false, "")
+	flags.Bool("prs-only", false, "")
+	flags.String("agent", "", "")
+	flags.String("agent-args", "", "")
+	flags.String("auto", "", "")
+	return flags
+}
+
+// previewsNext reports whether args, the arguments after bot-sessions and
+// its -C options, run bot-sessions N as a dry run, which prints each step and
+// runs none. A word that names a subcommand, or a flag that the root command
+// lacks, means bot-sessions may run something else.
+func previewsNext(args []string) bool {
+	flags := nextFlags()
+	if flags.Parse(args) != nil {
+		return false
+	}
+	if dry, _ := flags.GetBool("dry-run"); !dry {
+		return false
+	}
+	for _, a := range flags.Args() {
+		if !issuerange.IsArg(a) {
+			return false
+		}
+	}
+	return true
+}
+
+// addHandOff says when a session that runs bot-sessions sub hands its tab
+// to the command. sub is "" for bot-sessions N. bot-sessions end hands off
+// only when it names the session. Outside a session, the command runs at
+// once.
+func addHandOff(p *promptLines, sub, mode string, commands Commands) {
+	if mode == "" || !commands[sub].HandOff {
+		return
+	}
+	if sub == "end" {
+		p.add("Session", "when the command names this session, its step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
+		return
+	}
+	p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
+}
+
+// draftCall finds bot-sessions draft, or its copy bot-sessions issue draft,
+// in c, run from dir.
+func draftCall(c shellCommand, dir string, posix bool) (botSessionsCall, bool) {
+	if call, ok := botSessionsSubArgs(c, dir, posix, "draft"); ok {
+		return call, true
+	}
+	call, ok := botSessionsSubArgs(c, dir, posix, "issue")
+	if ok && call.first < len(c.words) && !c.changes(call.first) && c.words[call.first] == "draft" {
+		call.first++
+		return call, true
+	}
+	return botSessionsCall{}, false
+}
+
+// draftPrompt describes bot-sessions draft in a setup session: the
+// repository and the message, or the file and its text. A setup session
+// proposes a draft session for each change, and the maintainer picks which
+// ones open. It returns "" for --help, which opens nothing.
+func (g *lineWalk) draftPrompt(c shellCommand, call botSessionsCall, targets *Targets) string {
+	args := c.words[call.first:]
+	expanded := c.changesFrom(call.start)
+	// Cobra parses the command's flags with pflag too.
+	flags := pflag.NewFlagSet("draft", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	file := flags.String("file", "", "")
+	agentName := flags.String("agent", "", "")
+	agentArgs := flags.String("agent-args", "", "")
+	help := flags.BoolP("help", "h", false, "")
+	err := flags.Parse(args)
+	if err == nil && *help && !expanded {
+		return ""
+	}
+	messages := flags.Args()
+	p := &promptLines{}
+	p.add("Action", "bot-sessions draft")
+	p.add("Warning", argWarnings(c, call.start, "draft something other than this prompt shows")...)
+	if call.unresolved != "" {
+		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path, so the repository may differ from this prompt", call.unresolved))
+	}
+	p.add("Repository", upstreamRepo(call.dir))
+	if *agentName != "" {
+		p.add("Agent", *agentName)
+	}
+	if *agentArgs != "" {
+		p.add("Agent flags", *agentArgs)
+	}
+	// runDraft refuses the same arguments.
+	switch {
+	case err != nil:
+		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v)", err))
+	case *file != "" && len(messages) > 0:
+		p.add("Problem", "the command gives a message and --file, and bot-sessions draft refuses both")
+	case len(messages) > 1:
+		p.add("Problem", fmt.Sprintf("the command gives %d messages, and bot-sessions draft takes one", len(messages)))
+	case *file == "" && len(messages) == 0:
+		p.add("Problem", "the command lacks a message and --file, and bot-sessions draft refuses it")
+	case *file != "":
+		p.add("File", *file)
+		text, known := g.fileBody(c, *file, call.dir)
+		targets.Files = map[string]string{}
+		if path, ok := resolvePath(call.dir, *file, !g.ps); ok && known {
+			targets.Files[path] = text
+		}
+		p.addText("Message", text)
+	default:
+		p.addText("Message", messages[0])
+	}
+	return p.String()
+}
+
+// sessionCommandPrompt describes bot-sessions sub, a command that asks,
+// other than issue, restart and submit, which restartPrompt and submitPrompt
 // describe: the repository and each
 // argument, with issue numbers as #N. It returns ""
 // for --help, which acts on nothing.
-func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) string {
+func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub, mode string, commands Commands) string {
 	p := &promptLines{}
 	p.add("Action", "bot-sessions "+sub)
 	args, dir := c.words[call.first:], call.dir
@@ -1209,7 +1748,7 @@ func sessionCommandPrompt(c shellCommand, call botSessionsCall, sub string) stri
 	}
 	p.add("Repository", upstreamRepo(dir))
 	addArguments(p, args)
-	addHandOff(p, sub)
+	addHandOff(p, sub, mode, commands)
 	return p.String()
 }
 
@@ -1270,6 +1809,19 @@ func addArguments(p *promptLines, args []string) {
 		arguments = append(arguments, "none")
 	}
 	p.add("Arguments", strings.Join(arguments, ", "))
+	for i, a := range args {
+		list, ok := strings.CutPrefix(a, "--auto=")
+		if a == "--auto" && i+1 < len(args) {
+			list, ok = args[i+1], true
+		}
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(list) == "" {
+			list = "none; every command asks"
+		}
+		p.add("Auto", "for each issue, these commands run without a prompt: "+list)
+	}
 }
 
 // submitPrompt describes bot-sessions submit: the repository, and for each
@@ -1277,7 +1829,7 @@ func addArguments(p *promptLines, args []string) {
 // and body from the issue's draft. drafts holds each title and body for the
 // chat check. A draft that the hook can't find is unknown, so the hook denies the
 // call. It returns "" for --help, which submits nothing.
-func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, []chatcheck.Draft) {
+func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall, targets Targets) (string, []chatcheck.Draft) {
 	args := c.words[call.first:]
 	expanded := c.changesFrom(call.start)
 	// Cobra parses the command's flags with pflag too.
@@ -1320,31 +1872,33 @@ func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, [
 	// bot-sessions opens issue n's worktree in this folder. Git in a folder
 	// that it doesn't list acts on the main checkout.
 	worktree := func(n int) (string, bool) {
-		wt := filepath.Join(root, ".claude", "worktrees", "issue-"+strconv.Itoa(n))
+		wt := session.IssueDir(root, n)
 		return wt, slices.ContainsFunc(paths, func(p string) bool {
 			a, b := filepath.Clean(filepath.FromSlash(p)), filepath.Clean(wt)
 			return a == b || goos == "windows" && strings.EqualFold(a, b)
 		})
 	}
-	var numbers []int
-	if *all {
-		// --all names each recorded build or review session with a draft.
-		// Each such session has a worktree, and an ended one has none.
-		files, _ := filepath.Glob(filepath.Join(root, prdraft.Dir, "*.pr.md"))
-		for _, f := range files {
-			n, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".pr.md"))
-			if _, listed := worktree(n); err == nil && listed {
-				numbers = append(numbers, n)
+	numbers := targets.Issues
+	if numbers == nil {
+		if *all {
+			// --all names each recorded build or review session with a draft.
+			// Each such session has a worktree, and an ended one has none.
+			files, _ := filepath.Glob(filepath.Join(root, prdraft.Dir, "*.pr.md"))
+			for _, f := range files {
+				n, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".pr.md"))
+				if _, listed := worktree(n); err == nil && listed {
+					numbers = append(numbers, n)
+				}
 			}
+			slices.Sort(numbers)
 		}
-		slices.Sort(numbers)
-	}
-	for _, a := range flags.Args() {
-		n, err := strconv.Atoi(a)
-		if !isDigits(a) || err != nil {
-			return unknown("comes from a range, whose issues bot-sessions can't list without GitHub")
+		for _, a := range flags.Args() {
+			n, err := strconv.Atoi(a)
+			if !isDigits(a) || err != nil {
+				return unknown("comes from a range, whose issues bot-sessions can't list without GitHub")
+			}
+			numbers = append(numbers, n)
 		}
-		numbers = append(numbers, n)
 	}
 	pushRemote := "origin"
 	if hasRemote(dir, "fork") {
@@ -1373,6 +1927,9 @@ func (g *lineWalk) submitPrompt(c shellCommand, call botSessionsCall) (string, [
 			// drafts the hook can't find.
 			drafts = append(drafts, chatcheck.Draft{Action: "bot-sessions submit", Repo: repo, Titles: []chatcheck.Text{{Source: "comes from " + path + ", which bot-sessions can't read: " + problem}}})
 			continue
+		}
+		if targets.Files != nil {
+			targets.Files[path] = text
 		}
 		title, body, err := prdraft.Parse([]byte(text))
 		if err != nil {
@@ -1403,7 +1960,7 @@ func issueRef(arg string) string {
 // the new mode, what --fresh discards and the reason. A restart ends a
 // session, so it asks even though it writes nothing to GitHub. It returns ""
 // for help, which restarts nothing.
-func restartPrompt(c shellCommand, call botSessionsCall) string {
+func restartPrompt(c shellCommand, call botSessionsCall, currentMode string, commands Commands) string {
 	args := c.words[call.first:]
 	expanded := c.changesFrom(call.start)
 	// Cobra parses the command's flags with pflag too.
@@ -1411,6 +1968,11 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	flags.SetOutput(io.Discard)
 	mode := flags.StringP("mode", "m", "", "")
 	fresh := flags.Bool("fresh", false, "")
+	flags.BoolP("all", "a", false, "")
+	flags.Bool("issues-only", false, "")
+	flags.Bool("prs-only", false, "")
+	flags.String("agent", "", "")
+	flags.String("agent-args", "", "")
 	reason := flags.String("reason", "", "")
 	help := flags.BoolP("help", "h", false, "")
 	err := flags.Parse(args)
@@ -1423,12 +1985,13 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	if call.unresolved != "" {
 		p.add("Warning", fmt.Sprintf("bot-sessions can't find the folder -C %s, because cygpath couldn't convert the path", call.unresolved))
 	}
+	p.add("Repository", upstreamRepo(call.dir))
 	p.add("Folder", call.dir)
 	if err != nil {
 		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v)", err))
 		return p.String()
 	}
-	addHandOff(p, "restart")
+	addHandOff(p, "restart", currentMode, commands)
 	var numbers []string
 	for _, a := range flags.Args() {
 		numbers = append(numbers, issueRef(a))
@@ -1452,7 +2015,7 @@ func restartPrompt(c shellCommand, call botSessionsCall) string {
 	return p.String()
 }
 
-// fileBody is the text that bot-sessions issue create reads from file, or a line that says why the
+// fileBody is the text that bot-sessions issue reads from file, or a line that says why the
 // prompt can't show it. known reports whether the hook read the text.
 func (g *lineWalk) fileBody(c shellCommand, file, dir string) (text string, known bool) {
 	if file == "-" {
@@ -1563,4 +2126,43 @@ func (g *lineWalk) gitChanges(c shellCommand, dir string) {
 	if up, err := (git.Git{}).Output(gitDir, "rev-parse", "--show-cdup"); err == nil && up != "" {
 		g.markChanged(gitDir, filepath.FromSlash(up))
 	}
+}
+
+// Matches compares the arguments the shell actually delivered and the
+// current repository, selection and drafts with the approved invocation.
+// Quote each argv element literally so shell metacharacters stay data. self
+// is the installed bot-sessions, and the session's broker checks that the
+// running program is a.Program.
+func Matches(a Action, self string, commands Commands, dir string, args []string, mode string, resolve Resolver) bool {
+	if len(args) == 0 || !slices.Equal(args, a.Args) {
+		return false
+	}
+	if args[0] == "issue" {
+		if session.DenyIssueCreate(mode) != "" || len(a.Drafts) != 1 || len(a.Drafts[0].Bodies) != 1 {
+			return false
+		}
+		// runIssue checks the bytes on stdin immediately before filing.
+		stdin := a.Drafts[0].Bodies[0]
+		prompt, draft := issueprompt.Describe(issueprompt.Call{
+			Args: args[1:], ArgExpands: make([]bool, len(args)-1), Dir: dir,
+			Body: func(file string) (string, bool) {
+				return (&lineWalk{}).fileBody(shellCommand{stdin: stdin.Text, hasStdin: stdin.Known}, file, dir)
+			},
+		})
+		return withProgram(prompt, a.Program, self) == a.Prompt && reflect.DeepEqual(draft, &a.Drafts[0])
+	}
+	quote := func(word string) string { return "'" + strings.ReplaceAll(word, "'", "'\\''") + "'" }
+	words := []string{"bot-sessions"}
+	if a.Program != "" {
+		words[0] = quote(a.Program)
+	}
+	for _, arg := range args {
+		words = append(words, quote(arg))
+	}
+	d := Evaluate(strings.Join(words, " "), "", dir, mode, self, commands, resolve)
+	if d.Denial != "" || len(d.Actions) != 1 {
+		return false
+	}
+	got := d.Actions[0]
+	return got.Program == a.Program && got.Prompt == a.Prompt && reflect.DeepEqual(got.Targets, a.Targets) && reflect.DeepEqual(got.Drafts, a.Drafts)
 }

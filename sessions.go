@@ -52,7 +52,7 @@ func (e *env) failRecord(worktree string, pid int, reason string) error {
 	_, err := e.updateRecord(worktree, func(r *session.Session) {
 		// updateRecord also matches a record of an enclosing folder.
 		if e.samePath(r.Worktree, worktree) && (r.WrapperPID == 0 || r.WrapperPID == pid) {
-			r.WrapperPID, r.ClaudePID, r.Error, r.Started = 0, 0, reason, e.now()
+			r.WrapperPID, r.AgentPID, r.Error, r.Started = 0, 0, reason, e.now()
 		}
 	})
 	return err
@@ -78,7 +78,7 @@ const (
 const lockTimeout = 10 * time.Second
 
 // updateSessions loads the records, passes them to change and saves what
-// change returns. The lock keeps continue, the wrappers and prune from
+// change returns. The lock keeps bot-sessions N, the wrappers and prune from
 // overwriting each other's changes.
 func (e *env) updateSessions(change func([]session.Session) ([]session.Session, error)) error {
 	dir, err := e.sessionsDir(e)
@@ -171,6 +171,12 @@ func writeJSONFile(dir, name string, v any) (err error) {
 	if err != nil {
 		return err
 	}
+	return writeFileAtomic(dir, name, append(data, '\n'))
+}
+
+// writeFileAtomic replaces the file name in dir with data, so a reader sees
+// either the old file or the whole new one.
+func writeFileAtomic(dir, name string, data []byte) (err error) {
 	f, err := os.CreateTemp(dir, name+"-*.tmp")
 	if err != nil {
 		return err
@@ -181,7 +187,7 @@ func writeJSONFile(dir, name string, v any) (err error) {
 			os.Remove(f.Name())
 		}
 	}()
-	if _, err = f.Write(append(data, '\n')); err != nil {
+	if _, err = f.Write(data); err != nil {
 		return err
 	}
 	if err = f.Sync(); err != nil {

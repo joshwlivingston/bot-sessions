@@ -27,6 +27,14 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Println(child.Process.Pid)
 		time.Sleep(time.Minute)
+	case "orphan":
+		// Start a sleep child, print its PID and exit before it.
+		child := helperCommand("sleep")
+		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(child.Process.Pid)
 	case "interrupt":
 		// The test binary sends Ctrl+C as bot-sessions interrupt does.
 		pid, _ := strconv.Atoi(os.Args[1])
@@ -93,7 +101,15 @@ func helperCommand(mode string, args ...string) *exec.Cmd {
 // when it ends, so a dead process never lingers as a zombie.
 func startHelper(t *testing.T, mode string) (int, *bufio.Reader) {
 	t.Helper()
-	cmd := helperCommand(mode)
+	return startProgram(t, os.Args[0], mode)
+}
+
+// startProgram starts a helper from path, which holds a copy of the test
+// binary.
+func startProgram(t *testing.T, path, mode string) (int, *bufio.Reader) {
+	t.Helper()
+	cmd := exec.Command(path)
+	cmd.Env = append(os.Environ(), "BOT_SESSIONS_HELPER="+mode)
 	cmd.SysProcAttr = groupAttr()
 	out, err := cmd.StdoutPipe()
 	if err != nil {

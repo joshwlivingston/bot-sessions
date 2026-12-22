@@ -13,13 +13,16 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -81,7 +84,7 @@ func waitRecorded(e *env, wd string) ([]session.Session, error) {
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wd) && r.ClaudePID == os.Getpid() }) {
+		if slices.ContainsFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, wd) && r.AgentPID == os.Getpid() }) {
 			return records, nil
 		}
 		if time.Now().After(deadline) {
@@ -105,15 +108,495 @@ func startedSession(t *testing.T) (*env, string) {
 
 func runSessionCode(t *testing.T, e *env, wt, mode string, args ...string) (int, string, string) {
 	t.Helper()
+	return runAgentSession(t, e, wt, mode, os.Args[0], args...)
+}
+
+// runAgentSession runs a session whose agent is program, with the helper
+// mode, from wt.
+func runAgentSession(t *testing.T, e *env, wt, mode, program string, args ...string) (int, string, string) {
+	t.Helper()
 	// The session removes wt, and e stays in the main worktree for the
 	// test's later commands.
 	inside := *e
 	inside.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", mode)
 	var stdout, stderr strings.Builder
-	argv := append([]string{"session", "--issue", "14", "--mode", "plan", "--", os.Args[0]}, args...)
+	argv := append([]string{"session", "--issue", "14", "--mode", "plan", "--", program}, args...)
 	code := inside.run(argv, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
+}
+
+func installCodexHelper(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	program := filepath.Join(dir, "codex")
+	if runtime.GOOS == "windows" {
+		program += ".exe"
+	}
+	data, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(program, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CODEX_HOME", t.TempDir())
+	if path, err := exec.LookPath("codex"); err != nil || path != program {
+		t.Fatalf("stand-in path %q, %v", path, err)
+	}
+}
+
+// codexPermissions returns the permissions profile that Codex's argv in
+// file selects, and the folders that the profile makes writable.
+func codexPermissions(t *testing.T, file string) (argv []string, profile string, folders []string) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(readFile(t, file)), &argv); err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range argv {
+		if v, ok := strings.CutPrefix(arg, "default_permissions="); ok {
+			profile, _ = strconv.Unquote(v)
+		}
+	}
+	for _, arg := range argv {
+		table, ok := strings.CutPrefix(arg, "permissions."+profile+".filesystem=")
+		if !ok || profile == "" {
+			continue
+		}
+		var entries map[string]string
+		if err := json.Unmarshal([]byte(strings.ReplaceAll(table, `"="write"`, `":"write"`)), &entries); err != nil {
+			t.Fatalf("filesystem table %s: %v", table, err)
+		}
+		for folder, access := range entries {
+			if access == "write" {
+				folders = append(folders, folder)
+			}
+		}
+	}
+	return argv, profile, folders
+}
+
+func TestCodexSessionDraftPermissions(t *testing.T) {
+	installCodexHelper(t)
+	for _, own := range [][]string{nil, {"-p", "mine"}} {
+		e, wt := startedSession(t)
+		root := e.dir
+		file := filepath.Join(t.TempDir(), "args")
+		t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+		t.Setenv("BOT_SESSIONS_ARGS", file)
+		e.moveTo(wt)
+		var stderr strings.Builder
+		args := append(append([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex"}, own...), "plan 14")
+		if code := e.run(args, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+			t.Fatalf("%q: exit %d, stderr %q", own, code, stderr.String())
+		}
+		argv, profile, folders := codexPermissions(t, file)
+		plans, _ := filepath.EvalSymlinks(filepath.Join(root, "plans"))
+		if !strings.HasPrefix(profile, "bot_sessions_") || len(folders) != 1 {
+			t.Fatalf("%q: profile %q, folders %q", own, profile, folders)
+		}
+		if folder, err := filepath.EvalSymlinks(folders[0]); err != nil || !e.samePath(folder, plans) {
+			t.Errorf("%q: folder %q, %v, want the plan folder in %s", own, folders[0], err, root)
+		}
+		if own != nil && !slices.Equal(argv[len(argv)-3:], []string{"-p", "mine", "plan 14"}) {
+			t.Errorf("args %q, want the maintainer's profile", argv)
+		}
+	}
+}
+
+func TestCodexSessionWithoutDraftAccess(t *testing.T) {
+	installCodexHelper(t)
+	for _, tc := range []struct{ mode, draft string }{
+		{"plan", "14.draft.md"}, {"build", "14.pr.md"}, {"review", "14.pr.md"}, {"draft", ""},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			e, wt := startedSession(t)
+			root := e.dir
+			s := opening{Session: &session.Session{Agent: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
+			retry := "bot-sessions -C " + quoteWords([]string{root}) + " restart 14"
+			// A failed draft moves its message to a new file in the
+			// temporary folder.
+			temp := t.TempDir()
+			for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+				t.Setenv(name, temp)
+			}
+			if tc.mode == "draft" {
+				s.Issue = 0
+				s.promptFile = filepath.Join(t.TempDir(), "prompt")
+				writeFile(t, s.promptFile, "a finding")
+			}
+			draft := filepath.Join(root, "plans", tc.draft)
+			if tc.draft != "" {
+				writeFile(t, draft, "kept")
+			}
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "denied")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			args := sessionArgs(root, sessionSelf, s)
+			e.moveTo(wt)
+			var stderr strings.Builder
+			e.run(args[1:], io.Discard, &stderr)
+			got := stderr.String()
+			if tc.mode == "draft" {
+				kept, err := filepath.Glob(filepath.Join(temp, "bot-sessions-draft-*.md"))
+				if err != nil || len(kept) != 1 {
+					t.Fatalf("kept messages %q, %v, want one", kept, err)
+				}
+				if got := readFile(t, kept[0]); got != "a finding" {
+					t.Errorf("kept message = %q, want %q", got, "a finding")
+				}
+				if _, err := os.Stat(s.promptFile); !os.IsNotExist(err) {
+					t.Errorf("prompt file stays: %v", err)
+				}
+				retry = "bot-sessions -C " + quoteWords([]string{root}) + " draft --file " + quoteWords(kept)
+			}
+			want := "bot-sessions session: the session can't save its drafts\n  Cause:  Codex's sandbox refused a test file in "
+			fix := "Check the [permissions] tables in the file, then retry."
+			if runtime.GOOS == "windows" {
+				fix = "Check windows.sandbox and the [permissions] tables in the file, then retry."
+			}
+			end := ".\n  File:   " + filepath.Join(os.Getenv("CODEX_HOME"), "config.toml") + "\n  Fix:    " + fix + "\n  Output: Access is denied.\n  Retry:  " + retry + "\n"
+			if !strings.HasPrefix(got, want) || !strings.HasSuffix(got, end) {
+				t.Fatalf("stderr %q, want %q and %q", got, want, end)
+			}
+			if _, err := os.Stat(file); !os.IsNotExist(err) {
+				t.Fatalf("agent started: %v", err)
+			}
+			if tc.draft != "" && readFile(t, draft) != "kept" {
+				t.Errorf("%s changed", tc.draft)
+			}
+			records, err := e.loadSessions()
+			if err != nil || len(records) != 1 || records[0].AgentPID != 0 || !strings.HasSuffix(records[0].Error, retry) {
+				t.Fatalf("records %+v, error %v", records, err)
+			}
+		})
+	}
+}
+
+func TestCodexSessionTemp(t *testing.T) {
+	installCodexHelper(t)
+	for _, tc := range []struct {
+		mode    string
+		refused bool
+	}{
+		{"draft", true}, {"plan", true}, {"draft", false}, {"plan", false},
+	} {
+		t.Run(fmt.Sprintf("%s refused=%t", tc.mode, tc.refused), func(t *testing.T) {
+			e, wt := startedSession(t)
+			s := opening{Session: &session.Session{Agent: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
+			if tc.mode == "draft" {
+				s.Issue = 0
+				s.promptFile = filepath.Join(t.TempDir(), "prompt")
+				writeFile(t, s.promptFile, "a finding")
+			}
+			temp := t.TempDir()
+			for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+				t.Setenv(name, temp)
+			}
+			cache := t.TempDir()
+			t.Setenv("LOCALAPPDATA", cache)
+			t.Setenv("XDG_CACHE_HOME", cache)
+			if runtime.GOOS == "darwin" {
+				// macOS keeps the cache folder in HOME.
+				t.Setenv("HOME", cache)
+			}
+			grant := codex.CanGrant
+			t.Cleanup(func() { codex.CanGrant = grant })
+			codex.CanGrant = func(folder string) bool { return !tc.refused || !e.samePath(folder, temp) }
+			want := temp
+			if tc.refused {
+				dir, err := os.UserCacheDir()
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = filepath.Join(dir, "Temp")
+			}
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			args := sessionArgs(e.dir, sessionSelf, s)
+			e.moveTo(wt)
+			var stderr strings.Builder
+			if code := e.run(args[1:], io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+				t.Fatalf("exit %d, stderr %q", code, stderr.String())
+			}
+			vars := "TEMP=" + want + " TMP=" + want
+			for _, suffix := range []string{".probe-temp", ".temp"} {
+				if got := readFile(t, file+suffix); got != vars {
+					t.Errorf("%s = %q, want %q", suffix, got, vars)
+				}
+			}
+			if tc.mode == "draft" {
+				if _, _, folders := codexPermissions(t, file); !slices.ContainsFunc(folders, func(f string) bool { return e.samePath(f, want) }) || tc.refused && slices.ContainsFunc(folders, func(f string) bool { return e.samePath(f, temp) }) {
+					t.Errorf("writable folders %q, want %q without %q", folders, want, temp)
+				}
+			}
+		})
+	}
+}
+
+func TestCodexDraftStartEndsProbeLeftovers(t *testing.T) {
+	installCodexHelper(t)
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	root := e.dir
+	if code, _, stderr := runDraftCode(e, "a finding"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	s := opening{Session: session.New(root, 1, "draft"), promptFile: draftPromptFile(root, 1)}
+	s.Agent = "codex"
+	wt := s.Worktree
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(name, t.TempDir())
+	}
+	orphan := filepath.Join(t.TempDir(), "orphan")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "orphan")
+	t.Setenv("BOT_SESSIONS_ORPHAN", orphan)
+	t.Setenv("BOT_SESSIONS_ARGS", filepath.Join(t.TempDir(), "args"))
+	inside := *e
+	inside.moveTo(wt)
+	var stderr strings.Builder
+	inside.run(sessionArgs(root, sessionSelf, s)[1:], io.Discard, &stderr)
+	if got, want := stderr.String(), "the session can't save its drafts"; !strings.Contains(got, want) {
+		t.Fatalf("stderr %q, want %q", got, want)
+	}
+	pid, err := strconv.Atoi(readFile(t, orphan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
+	})
+	if runner.Alive(pid, time.Time{}) {
+		t.Errorf("the probe's child %d still runs", pid)
+	}
+	var stdout strings.Builder
+	if _, err := e.closeSession(root, session.Session{Worktree: wt}, false, false, func(string) bool { return false }, &stdout); err != nil {
+		t.Fatalf("closeSession: %v, stdout %q", err, stdout.String())
+	}
+	for _, path := range []string{wt, draftPromptFile(root, 1)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s stays: %v, stdout %q", path, err, stdout.String())
+		}
+	}
+}
+
+func TestCodexSessionDropsWorkspaceWriteOption(t *testing.T) {
+	installCodexHelper(t)
+	e, wt := startedSession(t)
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	e.moveTo(wt)
+	var stderr strings.Builder
+	if code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "-s", "workspace-write", "plan 14"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	argv, profile, folders := codexPermissions(t, file)
+	if !strings.HasPrefix(profile, "bot_sessions_") || len(folders) != 1 {
+		t.Fatalf("profile %q, folders %q", profile, folders)
+	}
+	if slices.Contains(argv, "-s") || slices.Contains(argv, "workspace-write") {
+		t.Errorf("args %q keep -s workspace-write", argv)
+	}
+}
+
+func TestCodexSessionProfileRoots(t *testing.T) {
+	installCodexHelper(t)
+	shared := t.TempDir()
+	writeFile(t, filepath.Join(os.Getenv("CODEX_HOME"), "mine.config.toml"), "[sandbox_workspace_write]\nwritable_roots = ["+strconv.Quote(shared)+"]\n")
+	e, wt := startedSession(t)
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	e.moveTo(wt)
+	var stderr strings.Builder
+	if code := e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "-p", "mine", "plan 14"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	argv, _, folders := codexPermissions(t, file)
+	if len(folders) != 2 || folders[0] != shared && folders[1] != shared {
+		t.Errorf("folders %q, want %s and the plan folder", folders, shared)
+	}
+	if !slices.Equal(argv[len(argv)-3:], []string{"-p", "mine", "plan 14"}) {
+		t.Errorf("args %q, want the maintainer's profile", argv)
+	}
+}
+
+func TestCodexSessionReadOnly(t *testing.T) {
+	installCodexHelper(t)
+	for _, tc := range []struct {
+		name, user, failure string
+		args                []string
+		cause, golden       string
+	}{
+		{"-s read-only", "", "", []string{"-s", "read-only"}, "Codex starts the session read-only because of -s read-only.", ""},
+		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", nil, "", "codex-access-untrusted"},
+		{"managed", "", "permissions", nil, "A device policy replaces the session's permissions profile.", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, wt := startedSession(t)
+			root := e.dir
+			draft := filepath.Join(root, "plans", "14.draft.md")
+			writeFile(t, draft, "kept")
+			config := filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")
+			writeFile(t, config, "model = \"test\"\n")
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			t.Setenv("BOT_SESSIONS_FAKE_CODEX_USER", tc.user)
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", tc.failure)
+			e.moveTo(wt)
+			var stderr strings.Builder
+			args := append(append([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex"}, tc.args...), "plan 14")
+			e.run(args, io.Discard, &stderr)
+			got := stderr.String()
+			if tc.golden != "" {
+				got = strings.ReplaceAll(got, config, "<codex-home>/config.toml")
+				got = strings.ReplaceAll(got, quoteWords([]string{root}), "<root>")
+				assertGolden(t, tc.golden, strings.ReplaceAll(got, root, "<root>"))
+			} else if retry := "\n  Retry:  bot-sessions -C " + quoteWords([]string{root}) + " restart 14\n"; !strings.HasPrefix(got, "bot-sessions session: the session can't save its drafts\n  Cause:  "+tc.cause+"\n") || !strings.HasSuffix(got, retry) {
+				t.Fatalf("stderr %q, want %q and %q", got, tc.cause, retry)
+			}
+			if _, err := os.Stat(file); !os.IsNotExist(err) {
+				t.Fatalf("agent started: %v", err)
+			}
+			if readFile(t, draft) != "kept" {
+				t.Errorf("14.draft.md changed")
+			}
+			if got := readFile(t, config); got != "model = \"test\"\n" {
+				t.Errorf("config.toml changed: %q", got)
+			}
+		})
+	}
+}
+
+func TestCodexSession(t *testing.T) {
+	installCodexHelper(t)
+	for _, tc := range []struct {
+		mode, prompt string
+		file, daemon bool
+	}{
+		{"plan", "plan 14", false, false},
+		{"plan", "plan 14", false, true},
+		{"build", "build 14", false, false},
+		{"review", "review 14", false, false},
+		{"draft", "\"one\"\ntwo", true, false},
+		{"build", "build 14\nReason: \"one\"\ntwo", true, false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			e, wt := startedSession(t)
+			s := opening{Session: &session.Session{Agent: "codex", Mode: tc.mode, Issue: 14, Worktree: wt}}
+			if tc.mode == "draft" {
+				s.Issue = 0
+			}
+			if tc.file {
+				s.promptFile = filepath.Join(t.TempDir(), "prompt")
+				writeFile(t, s.promptFile, tc.prompt)
+			}
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			extra := []string{"--model", "test"}
+			if tc.daemon {
+				extra = append([]string{"--no-daemon"}, extra...)
+			}
+			args := sessionArgs(e.dir, sessionSelf, s, extra...)
+			e.moveTo(wt)
+			var stderr strings.Builder
+			if code := e.run(args[1:], io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+				t.Fatalf("exit %d, stderr %q", code, stderr.String())
+			}
+			prompt := tc.prompt
+			if tc.mode == "draft" {
+				prompt = session.Draft{}.MessagePrompt(prompt)
+			}
+			var got []string
+			if err := json.Unmarshal([]byte(readFile(t, file)), &got); err != nil || len(got) < 3 || !slices.Equal(got[len(got)-3:], []string{"--model", "test", prompt}) {
+				t.Fatalf("args %q, %v", got, err)
+			}
+			settings := strings.Join(got[:len(got)-3], " ")
+			for _, required := range []string{"hooks.SessionStart=", "hooks.PreToolUse=", `tool="rules"`, `onFailure="block"`, "trusted_hash=", "omit_tools_from="} {
+				if !strings.Contains(settings, required) {
+					t.Errorf("missing %q in %s", required, settings)
+				}
+			}
+			if n := strings.Count(" "+settings+" ", " --no-daemon "); n != 1 {
+				t.Errorf("--no-daemon appears %d times in %s", n, settings)
+			}
+			if wd := readFile(t, file+".cwd"); !e.samePath(wd, wt) {
+				t.Fatalf("working directory %q, want %q", wd, wt)
+			}
+		})
+	}
+}
+
+func TestCodexSessionRejectsUnsafeSettings(t *testing.T) {
+	installCodexHelper(t)
+	for _, tt := range []struct{ problem, want string }{
+		{"trust", "trust"}, {"reviewer", "approvals_reviewer"}, {"optional", "private approval server"},
+	} {
+		t.Run(tt.problem, func(t *testing.T) {
+			e, wt := startedSession(t)
+			e.moveTo(wt)
+			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+			t.Setenv("BOT_SESSIONS_HOOK_FAILURE", tt.problem)
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			var stderr strings.Builder
+			e.run([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex", "plan 14"}, io.Discard, &stderr)
+			if !strings.Contains(stderr.String(), tt.want) {
+				t.Fatalf("stderr %q", stderr.String())
+			}
+			if _, err := os.Stat(file); !os.IsNotExist(err) {
+				t.Fatalf("agent started: %v", err)
+			}
+			records, err := e.loadSessions()
+			if err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].AgentPID != 0 {
+				t.Fatalf("records %v, error %v", records, err)
+			}
+		})
+	}
+}
+
+func TestCodexDraftFailureNamesTheKeptMessage(t *testing.T) {
+	installCodexHelper(t)
+	e, wt := startedSession(t)
+	temp := t.TempDir()
+	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(name, temp)
+	}
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	writeFile(t, prompt, "a finding")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "trust")
+	t.Setenv("BOT_SESSIONS_ARGS", filepath.Join(t.TempDir(), "args"))
+	e.moveTo(wt)
+	var stderr strings.Builder
+	e.run([]string{"session", "--mode", "draft", "--prompt-file", prompt, "--", "codex"}, io.Discard, &stderr)
+	kept, err := filepath.Glob(filepath.Join(temp, "bot-sessions-draft-*.md"))
+	if err != nil || len(kept) != 1 || readFile(t, kept[0]) != "a finding" {
+		t.Fatalf("kept messages %q, %v, want one that holds the finding", kept, err)
+	}
+	if _, err := os.Stat(prompt); !os.IsNotExist(err) {
+		t.Errorf("prompt file stays: %v", err)
+	}
+	suffix := "; the first prompt stays in " + kept[0]
+	if got := stderr.String(); !strings.Contains(got, "trust") || !strings.HasSuffix(got, suffix+"\n") {
+		t.Errorf("stderr %q, want the trust error and %q", got, suffix)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 || !strings.Contains(records[0].Error, "trust") || !strings.HasSuffix(records[0].Error, suffix) {
+		t.Fatalf("records %+v, error %v, want the trust error and %q", records, err, suffix)
+	}
 }
 
 func TestSessionRecordsAndCleansUp(t *testing.T) {
@@ -127,7 +610,7 @@ func TestSessionRecordsAndCleansUp(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
 		t.Fatal(err)
 	}
-	if len(during) != 1 || during[0].Issue != 14 || during[0].Mode != "plan" || during[0].WrapperPID != os.Getpid() || during[0].ClaudePID == 0 || !e.samePath(during[0].Worktree, wt) {
+	if len(during) != 1 || during[0].Issue != 14 || during[0].Mode != "plan" || during[0].WrapperPID != os.Getpid() || during[0].AgentPID == 0 || !e.samePath(during[0].Worktree, wt) {
 		t.Errorf("records while Claude Code ran = %+v, want issue 14 with both PIDs", during)
 	}
 	if want := "removed " + wt + "\n"; stdout != want {
@@ -191,7 +674,7 @@ func TestSessionKeepsUnmarkedRepository(t *testing.T) {
 
 func TestSessionKeepsMarkedCloneWithAnotherSession(t *testing.T) {
 	e, wt, root := markedSession(t, true)
-	addRecord(t, e, session.Session{Issue: 15, Mode: "plan", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), Started: time.Now()})
+	addRecord(t, e, session.Session{Issue: 15, Mode: "plan", Worktree: filepath.Join(root, ".bot-sessions", "worktrees", "issue-15"), Started: time.Now()})
 	code, stdout, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" || stdout != "removed "+wt+"\n" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
@@ -203,7 +686,7 @@ func TestSessionKeepsMarkedCloneWithAnotherSession(t *testing.T) {
 
 func TestSessionRemovesMarkedCloneWithEndedSession(t *testing.T) {
 	e, wt, root := markedSession(t, true)
-	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, ".claude", "worktrees", "draft-1"), Started: time.Now()}, recordState{handOff: true}))
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(root, ".bot-sessions", "worktrees", "draft-1"), Started: time.Now()}, recordState{handOff: true}))
 	code, _, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -217,7 +700,7 @@ func TestSessionKeepsMarkedCloneWithStoppedSession(t *testing.T) {
 	e, wt, root := markedSession(t, true)
 	// closeSession keeps the record of a worktree with unsaved work, and
 	// its wrapper has exited.
-	addRecord(t, e, session.Session{Issue: 15, Mode: "build", Worktree: filepath.Join(root, ".claude", "worktrees", "issue-15"), WrapperPID: 1 << 30, Started: time.Now().Add(-time.Hour)})
+	addRecord(t, e, session.Session{Issue: 15, Mode: "build", Worktree: filepath.Join(root, ".bot-sessions", "worktrees", "issue-15"), WrapperPID: 1 << 30, Started: time.Now().Add(-time.Hour)})
 	code, _, stderr := runSessionCode(t, e, wt, "claude-copy", filepath.Join(t.TempDir(), "records.json"))
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -441,23 +924,36 @@ func TestDraftSessionHandsOffToPlanAfterItsProgramMoves(t *testing.T) {
 }
 
 func TestSessionRunsNextCommandAfterHandOff(t *testing.T) {
-	e, wt := startedSession(t)
-	e.selfPath = func() (string, error) { return os.Args[0], nil }
-	// Ctrl+C on the test's console would reach go test too.
-	e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
-	began := time.Now()
-	code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
-	if code != 0 || stderr != "" {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
-	}
-	if took := time.Since(began); took > 30*time.Second {
-		t.Errorf("the session took %s, so the wrapper waited for Claude Code instead of ending it", took)
-	}
-	if _, err := os.Stat(wt); !os.IsNotExist(err) {
-		t.Errorf("worktree still exists after end 14: %v", err)
-	}
-	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
-		t.Errorf("records after = %+v, %v, want none", after, err)
+	for _, tc := range []struct {
+		helper, program string
+		args            []string
+	}{
+		{"claude-handoff", os.Args[0], nil},
+		{"codex-handoff", "codex", []string{"plan 14"}},
+	} {
+		t.Run(tc.helper, func(t *testing.T) {
+			if tc.program == "codex" {
+				installCodexHelper(t)
+			}
+			e, wt := startedSession(t)
+			e.selfPath = func() (string, error) { return os.Args[0], nil }
+			// Ctrl+C on the test's console would reach go test too.
+			e.interrupt = func(*env, int) error { return errors.New("tests send no Ctrl+C") }
+			began := time.Now()
+			code, _, stderr := runAgentSession(t, e, wt, tc.helper, tc.program, tc.args...)
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			if took := time.Since(began); took > 30*time.Second {
+				t.Errorf("the session took %s, so the wrapper waited for the agent instead of ending it", took)
+			}
+			if _, err := os.Stat(wt); !os.IsNotExist(err) {
+				t.Errorf("worktree still exists after end 14: %v", err)
+			}
+			if after, err := e.loadSessions(); err != nil || len(after) != 0 {
+				t.Errorf("records after = %+v, %v, want none", after, err)
+			}
+		})
 	}
 }
 
@@ -475,14 +971,18 @@ func TestSessionRecordsTheErrorOfAFailedNextCommand(t *testing.T) {
 			setStdin(e, "\n")
 			t.Setenv("BOT_SESSIONS_NEXT", tc.next)
 			code, _, stderr := runSessionCode(t, e, wt, "claude-handoff")
-			if code != 0 || !strings.Contains(stderr, refused) {
+			retry := "retry with " + quoteWords([]string{"bot-sessions", "-C", e.dir}) + " " + tc.next
+			if code != 0 || !strings.Contains(stderr, refused+"\n"+retry) {
 				t.Errorf("exit code = %d, stderr:\n%s\nwant the next command's error", code, stderr)
 			}
 			records, err := e.loadSessions()
 			if err != nil || len(records) != 1 {
 				t.Fatalf("records = %+v, %v, want one", records, err)
 			}
-			if r := records[0]; r.Error != tc.want || r.WrapperPID != 0 || r.ClaudePID != 0 {
+			if tc.want != "" {
+				tc.want += "\n" + retry
+			}
+			if r := records[0]; r.Error != tc.want || r.WrapperPID != 0 || r.AgentPID != 0 {
 				t.Errorf("record = %+v, want error %q", r, tc.want)
 			}
 		})
@@ -525,7 +1025,7 @@ func TestTakeNextLeavesEnclosingFolderRecord(t *testing.T) {
 	setSessionsDir(t, e)
 	parent := t.TempDir()
 	child := filepath.Join(parent, "sub")
-	addRecord(t, e, withState(session.Session{Issue: 14, Mode: "review", Worktree: parent, WrapperPID: 7, ClaudePID: 8}, recordState{next: []string{"end", "14"}, handOff: true}))
+	addRecord(t, e, withState(session.Session{Issue: 14, Mode: "review", Worktree: parent, WrapperPID: 7, AgentPID: 8}, recordState{next: []string{"end", "14"}, handOff: true}))
 	if next, err := e.takeNext(child); err != nil || next != nil {
 		t.Errorf("e.takeNext(child) = %q, %v, want none", next, err)
 	}
@@ -533,7 +1033,7 @@ func TestTakeNextLeavesEnclosingFolderRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := records[0]; !slices.Equal(r.Next(), []string{"end", "14"}) || r.WrapperPID != 7 || r.ClaudePID != 8 {
+	if r := records[0]; !slices.Equal(r.Next(), []string{"end", "14"}) || r.WrapperPID != 7 || r.AgentPID != 8 {
 		t.Errorf("record = %+v, want it unchanged", r)
 	}
 	if next, err := e.takeNext(parent); err != nil || !slices.Equal(next, []string{"end", "14"}) {
@@ -556,19 +1056,28 @@ func TestSessionSkipsCleanupWhenClosing(t *testing.T) {
 }
 
 func TestSessionReplaceEndsOldSession(t *testing.T) {
+	t.Run("Claude replaces Codex", func(t *testing.T) { replaceSession(t, "codex", "claude", os.Args[0]) })
+	t.Run("Codex replaces Claude", func(t *testing.T) {
+		installCodexHelper(t)
+		replaceSession(t, "claude", "codex", "codex")
+	})
+}
+
+func replaceSession(t *testing.T, oldName, newName, program string) {
 	e, wt := startedSession(t)
 	if code, _, stderr := runPlanCode(e, "16"); code != 0 {
 		t.Fatalf("plan 16: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	other := worktreeOf(t, e, 16)
 	oldWrapper := startSleeper(t)
-	oldClaude := startSleeper(t)
+	oldAgent := startSleeper(t)
 	otherWrapper := startSleeper(t)
 	err := e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		for i := range records {
 			switch {
 			case e.samePath(records[i].Worktree, wt):
-				records[i].WrapperPID, records[i].ClaudePID, records[i].Started = oldWrapper.pid, oldClaude.pid, oldClaude.started
+				records[i].Agent = oldName
+				records[i].WrapperPID, records[i].AgentPID, records[i].Started = oldWrapper.pid, oldAgent.pid, oldAgent.started
 			case e.samePath(records[i].Worktree, other):
 				records[i].WrapperPID, records[i].Started = otherWrapper.pid, otherWrapper.started
 			}
@@ -582,11 +1091,11 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 	e.moveTo(wt)
 	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
 	var stdout, stderr strings.Builder
-	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--", os.Args[0], copied}
+	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--", program, copied}
 	if code := e.run(argv, &stdout, &stderr); code != 0 || stderr.String() != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
 	}
-	if oldWrapper.running() || oldClaude.running() {
+	if oldWrapper.running() || oldAgent.running() {
 		t.Error("the old session still runs")
 	}
 	if !otherWrapper.running() {
@@ -602,8 +1111,9 @@ func TestSessionReplaceEndsOldSession(t *testing.T) {
 			mine = append(mine, r)
 		}
 	}
-	if len(during) != 2 || len(mine) != 1 || mine[0].WrapperPID != os.Getpid() || mine[0].ClosingPID != 0 {
-		t.Errorf("records while Claude Code ran = %+v, want the new wrapper's record and the other session's", during)
+	if len(during) != 2 || len(mine) != 1 || mine[0].WrapperPID != os.Getpid() || mine[0].ClosingPID != 0 ||
+		mine[0].AgentPID <= 0 || recordedAgent(mine[0].Agent) != newName {
+		t.Errorf("records while the agent ran = %+v, want the new wrapper's record and the other session's", during)
 	}
 }
 
@@ -631,6 +1141,9 @@ func TestSessionRefusesWhenAnotherWrapperRuns(t *testing.T) {
 	e, wt := startedSession(t)
 	other := startSleeper(t)
 	setWrapper(t, e, wt, other.pid, other.started)
+	if _, err := e.updateRecord(wt, func(r *session.Session) { r.Agent = "codex" }); err != nil {
+		t.Fatal(err)
+	}
 	before, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
@@ -665,8 +1178,54 @@ func TestSessionReleasesClaimWhenClaudeFailsToStart(t *testing.T) {
 	if code := e.run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "missing-claude") {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and the start error", code, stderr.String())
 	}
-	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].ClaudePID != 0 || !strings.Contains(records[0].Error, "missing-claude") {
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != 0 || records[0].AgentPID != 0 || !strings.Contains(records[0].Error, "missing-claude") {
 		t.Errorf("records = %+v, %v, want the record without a wrapper and with the start error", records, err)
+	}
+	copied := filepath.Join(t.TempDir(), "retry.json")
+	if code, _, stderr := runSessionCode(t, e, wt, "claude-copy", copied); code != 0 || stderr != "" {
+		t.Fatalf("retry exit %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(readFile(t, copied), "claudePid") {
+		t.Fatal("retry failed to register")
+	}
+}
+
+func TestRegistrationPreservesReplacement(t *testing.T) {
+	e, wt := startedSession(t)
+	replacement := startSleeper(t)
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	writeFile(t, prompt, "build 14")
+	file := filepath.Join(t.TempDir(), "pid")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	t.Setenv("BOT_SESSIONS_HELPER", "report-pid")
+	var pid int
+	e.selfPath = func() (string, error) {
+		// Registration timestamps the child after Start.
+		e.now = func() time.Time {
+			e.now = time.Now
+			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+				data, _ := os.ReadFile(file)
+				if _, err := fmt.Sscan(string(data), &pid); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			setWrapper(t, e, wt, replacement.pid, replacement.started)
+			return time.Now()
+		}
+		return sessionSelf, nil
+	}
+	e.moveTo(wt)
+	var stderr strings.Builder
+	opts := opening{Session: &session.Session{Issue: 14, Mode: "build"}, promptFile: prompt}
+	if code := e.runSession(opts, []string{os.Args[0]}, io.Discard, &stderr); code != 0 || !strings.Contains(stderr.String(), "lost the session claim") {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	if pid == 0 || runner.Alive(pid, time.Now()) || readFile(t, file) != fmt.Sprint(pid) || readFile(t, prompt) != "build 14" {
+		t.Fatalf("failed registration of child %d must stop it and preserve the prompt", pid)
+	}
+	if records, err := e.loadSessions(); err != nil || len(records) != 1 || records[0].WrapperPID != replacement.pid || !replacement.running() {
+		t.Fatalf("records %+v, %v", records, err)
 	}
 }
 
@@ -711,7 +1270,7 @@ func TestSessionFresh(t *testing.T) {
 	writeFile(t, filepath.Join(wt, "done.txt"), "done\n")
 	commitAll(t, wt, "work")
 	writeFile(t, filepath.Join(wt, "wip.txt"), "unsaved\n")
-	for _, name := range []string{"14.md", "14.draft.md", "14.approved"} {
+	for _, name := range []string{"14.md", "14.draft.md", "14.approved", "14.json"} {
 		writeFile(t, filepath.Join(root, "plans", name), "x\n")
 	}
 	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
@@ -733,12 +1292,12 @@ func TestSessionFresh(t *testing.T) {
 			t.Errorf("%s: %v, want it gone", name, err)
 		}
 	}
-	for _, name := range []string{"14.md", "14.draft.md", "14.approved"} {
+	for _, name := range []string{"14.md", "14.draft.md", "14.approved", "14.json"} {
 		if _, err := os.Stat(filepath.Join(root, "plans", name)); !os.IsNotExist(err) {
 			t.Errorf("plans/%s: %v, want it deleted", name, err)
 		}
 	}
-	if got := readFile(t, filepath.Join(root, "plans", "12.md")); got != "# Plan\n" {
+	if got := readFile(t, filepath.Join(root, "plans", "12.md")); got != renderedForm(12, "Plan") {
 		t.Errorf("plans/12.md = %q, want another issue's plan kept", got)
 	}
 	mustGit(t, root, "rev-parse", "--verify", "-q", "feat/x")
@@ -763,7 +1322,7 @@ func TestSessionFreshFailureNamesTheRecovery(t *testing.T) {
 	var stdout, stderr strings.Builder
 	missing := strings.Repeat("1", 40)
 	argv := []string{"session", "--issue", "14", "--mode", "plan", "--replace", "--fresh", missing, "--", os.Args[0]}
-	if code := inside.run(argv, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; run bot-sessions -C "+shellQuote(root)+" continue --mode plan 14\n") {
+	if code := inside.run(argv, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; run bot-sessions -C "+shellQuote(root)+" --mode plan 14\n") {
 		t.Errorf("exit code = %d, stderr = %q, want the command that starts #14 again", code, stderr.String())
 	}
 	if _, err := os.Stat(filepath.Join(root, "plans", "14.md")); !os.IsNotExist(err) {
@@ -868,6 +1427,14 @@ func TestSessionKeepsItsOwnGhToken(t *testing.T) {
 	}
 }
 
+func TestSessionReplacesInheritedApprovalProgram(t *testing.T) {
+	t.Setenv(runner.ProgramEnv, "outer")
+	_, file := runWrappedSessionFile(t, []string{"--issue", "14", "--mode", "build"}, func(*env, string) {})
+	if got := readFile(t, file+".program"); got != filepath.ToSlash(sessionSelf) {
+		t.Errorf("session program = %q, want %q", got, filepath.ToSlash(sessionSelf))
+	}
+}
+
 func TestSessionSetsWorktreeVariable(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	var wt string
@@ -888,8 +1455,9 @@ func draftSession(t *testing.T, prompt string) ([]string, string, string) {
 }
 
 func TestDraftSessionPassesThePromptLast(t *testing.T) {
-	prompt := "draft an issue.\n\nMessage:\n\nline one\nline two"
-	args, mode, file := draftSession(t, prompt)
+	message := "line one\nline two"
+	prompt := session.Draft{}.MessagePrompt(message)
+	args, mode, file := draftSession(t, message)
 	if mode != "draft" {
 		t.Errorf("%s = %q, want draft", modeEnv, mode)
 	}
@@ -994,7 +1562,7 @@ func TestSessionWithoutIssueRecordsAndDropsRecord(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
 		t.Fatal(err)
 	}
-	if len(during) != 1 || during[0].Issue != 0 || during[0].Mode != "" || during[0].WrapperPID != os.Getpid() || during[0].ClaudePID == 0 || !e.samePath(during[0].Worktree, main) {
+	if len(during) != 1 || during[0].Issue != 0 || during[0].Mode != "" || during[0].WrapperPID != os.Getpid() || during[0].AgentPID == 0 || !e.samePath(during[0].Worktree, main) {
 		t.Errorf("records while Claude Code ran = %+v, want one record without an issue or a mode, with both PIDs, in %s", during, main)
 	}
 	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
@@ -1002,6 +1570,72 @@ func TestSessionWithoutIssueRecordsAndDropsRecord(t *testing.T) {
 	}
 	if _, err := os.Stat(main); err != nil {
 		t.Errorf("main worktree: %v", err)
+	}
+}
+
+// setupSession runs a setup session in the main worktree of a new
+// repository, with argv after the fake Claude Code, and returns the env and
+// the main worktree.
+func setupSession(t *testing.T, argv ...string) (*env, string) {
+	t.Helper()
+	e := testEnv(t, newStartRepo(t))
+	main := e.dir
+	// wrapSession moves the process to the main worktree.
+	before, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(before) }()
+	var stdout, stderr strings.Builder
+	opts := opening{Session: &session.Session{Mode: session.SetupMode}}
+	if err := e.wrapSession(&opts, append([]string{os.Args[0]}, argv...), &stdout, &stderr); err != nil || stderr.String() != "" || stdout.String() != "" {
+		t.Fatalf("err = %v, stdout = %q, stderr:\n%s", err, stdout.String(), stderr.String())
+	}
+	return e, main
+}
+
+func TestSetupSessionRecordsAndDropsRecord(t *testing.T) {
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-copy")
+	copied := filepath.Join(t.TempDir(), "records.json")
+	e, main := setupSession(t, copied)
+	var during []session.Session
+	if err := json.Unmarshal([]byte(readFile(t, copied)), &during); err != nil {
+		t.Fatal(err)
+	}
+	if len(during) != 1 || during[0].Issue != 0 || during[0].Mode != "setup" || during[0].WrapperPID != os.Getpid() || during[0].AgentPID == 0 || !e.samePath(during[0].Worktree, main) {
+		t.Errorf("records while Claude Code ran = %+v, want one setup record without an issue, with both PIDs, in %s", during, main)
+	}
+	if after, err := e.loadSessions(); err != nil || len(after) != 0 {
+		t.Errorf("records after = %+v, %v, want none", after, err)
+	}
+	if _, err := os.Stat(main); err != nil {
+		t.Errorf("main worktree: %v", err)
+	}
+}
+
+func TestSetupSessionDeniesFileToolsAndRunsApproval(t *testing.T) {
+	t.Setenv("BOT_SESSIONS_HELPER", "claude-args")
+	t.Setenv(modeEnv, "draft")
+	file := filepath.Join(t.TempDir(), "args.json")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	setupSession(t, "the prompt")
+	var args []string
+	if err := json.Unmarshal([]byte(readFile(t, file)), &args); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, file+".mode"); got != "setup" {
+		t.Errorf("%s = %q, want setup", modeEnv, got)
+	}
+	want := []string{"--disallowedTools", "Edit", "Write", "NotebookEdit", "--settings"}
+	if len(args) != 7 || !slices.Equal(args[:5], want) || args[6] != "the prompt" {
+		t.Fatalf("args = %q, want %q, the settings JSON, then the prompt", args, want)
+	}
+	var s sessionHooks
+	if err := json.Unmarshal([]byte(args[5]), &s); err != nil {
+		t.Fatal(err)
+	}
+	if g := s.Hooks["PreToolUse"]; len(g) != 1 || !strings.HasSuffix(g[0].Hooks[0].Command, " approval") {
+		t.Errorf("PreToolUse hooks = %+v, want the approval hook", g)
 	}
 }
 
@@ -1055,6 +1689,7 @@ func TestSessionRefusesMismatchedFlags(t *testing.T) {
 		"replace without mode":      {"--replace"},
 		"fresh without mode":        {"--replace", "--fresh", "HEAD"},
 		"prompt file without mode":  {"--prompt-file", "p.md"},
+		"setup":                     {"--mode", "setup"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr strings.Builder
@@ -1082,7 +1717,7 @@ type sessionHooks struct {
 	Permissions struct{ Ask []string }
 	Hooks       map[string][]struct {
 		Matcher string
-		Hooks   []struct{ Command, Shell string }
+		Hooks   []struct{ Command, Shell, OnFailure string }
 	}
 }
 
@@ -1130,7 +1765,7 @@ func TestSessionHooksFallBackToPath(t *testing.T) {
 	run := func() string {
 		t.Helper()
 		os.Remove(calls)
-		if out, err := exec.Command(bash, "-c", hookProgram(self)+" session-hook").CombinedOutput(); err != nil {
+		if out, err := exec.Command(bash, "-c", claude.HookProgram(self)+" session-hook").CombinedOutput(); err != nil {
 			t.Fatalf("hook: %v\n%s", err, out)
 		}
 		return readFile(t, calls)
@@ -1321,14 +1956,16 @@ func TestSessionKeepsApprovalWhenRepositoryCheckIsPartial(t *testing.T) {
 	}
 }
 
-func TestSessionSkipsApprovalWhenRepositoryRunsIt(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, oldRepoSettings(true)))
-	if s.Hooks["PreToolUse"] != nil || s.Hooks["PreSkillShellCommand"] != nil {
-		t.Errorf("hooks = %+v, want the repository's approval hooks only", s.Hooks)
+func TestSessionKeepsBlockingApprovalWithLegacyHooks(t *testing.T) {
+	settings := oldRepoSettings(true, rulesCalls()...)
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, settings))
+	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].OnFailure != "block" || g[0].Hooks[0].Command != sessionProgram+" approval" {
+			t.Errorf("%s lacks a blocking approval hook: %+v", event, g)
+		}
 	}
-	checkSessionRules(t, s)
-	if len(s.Hooks["Stop"]) != 1 {
-		t.Errorf("settings = %+v, want the Stop hook kept", s)
+	if s.Hooks["SessionStart"] != nil {
+		t.Fatal("duplicated the repository's rules")
 	}
 }
 
@@ -1354,7 +1991,7 @@ func TestSessionAddsOnlyTheRulesCallsRepositoryLacks(t *testing.T) {
 }
 
 func TestSessionKeepsHooksWhenBotSessionsIsMissingFromThePath(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", "", oldRepoSettings(true, rulesCalls()...)))
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", "", string(claude.ProjectSettings(optInHooks()))))
 	if g := s.Hooks["PreToolUse"]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" approval" {
 		t.Errorf("PreToolUse hooks = %+v, want the session's approval hook", g)
 	}
@@ -1397,10 +2034,11 @@ func TestSessionAddsApprovalWhenRepositoryRunsRetiredGuard(t *testing.T) {
 	}
 }
 
-func TestPlanSessionAddsOnlyTurnHooksWhenRepositoryRunsEveryHook(t *testing.T) {
-	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, oldRepoSettings(true, rulesCalls()...)))
-	if len(s.Hooks) != 2 {
-		t.Errorf("hooks = %+v, want only Stop and UserPromptSubmit", s.Hooks)
+func TestPlanSessionKeepsBlockingApprovalWithCurrentHooks(t *testing.T) {
+	s := parseSessionArgv(t, sessionWithRepoSettings(t, "plan", sessionSelf, string(claude.ProjectSettings(optInHooks()))))
+	g := s.Hooks["PreToolUse"]
+	if s.Hooks["SessionStart"] != nil || len(g) != 1 || len(g[0].Hooks) != 1 || g[0].Hooks[0].OnFailure != "block" || g[0].Hooks[0].Command != sessionProgram+" approval" {
+		t.Errorf("session hooks = %+v", s.Hooks)
 	}
 	checkTurnHooks(t, s)
 }
@@ -1607,7 +2245,7 @@ func levelSettings(level string, managedOnly bool) string {
 func TestSessionCommandUsesClaudeAdapter(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
-	e.claude.Command = func(ctx context.Context, args ...string) *exec.Cmd {
+	e.claude.NewCmd = func(ctx context.Context, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "adapter-claude", args...)
 	}
 	for _, tc := range []struct{ argv, want []string }{

@@ -13,9 +13,13 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
@@ -55,6 +59,9 @@ func main() {
 // standard input and its arguments. Tests build their own env, so that tests
 // in one process run in parallel without changing the process's folder.
 type env struct {
+	approved    *approval.Action
+	liveSession bool
+	liveMode    string
 	// dir is the folder that the commands run in, after the -C options. It
 	// is absolute.
 	dir string
@@ -66,14 +73,17 @@ type env struct {
 	// runArgs holds this run's arguments after the -C options, so that a
 	// session's wrapper can run the command again after the session ends.
 	runArgs []string
-	// claudeArgs holds the words of this run's --claude-args, which each
-	// Claude Code session that the run opens gets. claudeArgsText is the
-	// value as typed.
-	claudeArgs     []string
-	claudeArgsText string
-	// roborevArgs holds the words of this run's --roborev-args, which the
+	agentOptions
+	// A poll removes ready issues before running their shared handoff.
+	dequeuedAgents map[int]string
+	// A queued choice takes precedence over an older stopped handoff.
+	handOffAgent string
+	// A nested bot-sessions N sees hand-offs its parent will already have taken.
+	resolvedHandOffs []string
+	handOffArgsOnly  bool
+	// reviewerArgs holds the words of this run's --reviewer-args, which the
 	// roborev review that the run queues gets.
-	roborevArgs []string
+	reviewerArgs []string
 	// stdin is the input that commands read, such as the answers to
 	// cleanup's questions and the approval hook's input.
 	stdin io.Reader
@@ -102,6 +112,9 @@ type env struct {
 	toolVersion func(e *env, name string) (vers.Info, error)
 	// ghAuth fails when gh is signed out.
 	ghAuth func(e *env) error
+	// codexHooks loads the hooks that a Codex session in the repository at
+	// root needs, as codex.CheckHooks does.
+	codexHooks func(e *env, root string) (problems, untrusted []string, err error)
 	// newRunner opens, finds and ends sessions.
 	newRunner func(e *env) runner.Runner
 	// interrupt sends Ctrl+C to a process's console. It is nil outside
@@ -118,10 +131,10 @@ type env struct {
 	// gh.ReadyLabel, and returns them with the repository as gh's --repo
 	// takes it: OWNER/NAME on github.com, and HOST/OWNER/NAME elsewhere.
 	fetchUnlabeled func(e *env, root, remote string, issues []int) (unlabeled []int, repo string, err error)
-	// askOptIn asks whether to opt the repository in.
-	askOptIn func(e *env, root string, stdout io.Writer) error
-	// runCommand runs one command that continue prints. With ask false, plan
-	// and build skip the opt-in question.
+	// askOptIn asks whether to opt the repository in for an agent.
+	askOptIn func(e *env, root string, a agent.Agent, stdout io.Writer) error
+	// runCommand runs one command that bot-sessions N prints. With ask
+	// false, plan and build skip the opt-in question.
 	runCommand func(e *env, s step, ask bool, stdout, stderr io.Writer) error
 	// now is the clock.
 	now func() time.Time
@@ -146,9 +159,6 @@ type env struct {
 	// watchKeys turns on raw input and returns the keys that the status
 	// watch reads, with a function that restores the console.
 	watchKeys func() (<-chan keys.Key, func())
-	// claudeProjectsDir is the folder where Claude Code keeps its
-	// transcripts.
-	claudeProjectsDir func() string
 	// termWidth and termHeight are the size of w's terminal, or 0 when w
 	// isn't a terminal.
 	termWidth, termHeight func(w io.Writer) int
@@ -197,6 +207,9 @@ type env struct {
 	// closingIssues asks GitHub for a remote's repository's URL and the
 	// issues that the pull requests prs close.
 	closingIssues func(e *env, root, remote string, prs []int) (string, []gh.ClosedIssue, error)
+	// renameThread sets the name of the Codex thread threadID, from a
+	// session in dir.
+	renameThread func(dir, threadID, name string) error
 	// sessionsDir is the folder that holds the session records.
 	sessionsDir func(e *env) (string, error)
 	// lockTimeout is how long a process waits for the records' lock.
@@ -220,6 +233,12 @@ type env struct {
 	sshHostname func(alias string) string
 	// userRulesDir is the user level's rules folder.
 	userRulesDir func() (string, error)
+	// userAutoFile is the user level's auto file.
+	userAutoFile func() (string, error)
+	// autoSet is whether the command has --auto, and autoList holds its
+	// commands.
+	autoSet  bool
+	autoList []string
 	// machineRulesDir is the machine level's rules folder.
 	machineRulesDir func() string
 	// testContext ends when the test command stops, on Ctrl+C or SIGTERM.
@@ -259,6 +278,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		pathBinaries:       binariesOnPath,
 		toolVersion:        defaultToolVersion,
 		ghAuth:             defaultGhAuth,
+		codexHooks:         defaultCodexHooks,
 		newRunner:          defaultNewRunner,
 		interrupt:          systemInterrupt(),
 		killWait:           runner.DefaultKillWait,
@@ -266,7 +286,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		fetchChanged:       defaultFetchChanged,
 		fetchUnlabeled:     defaultFetchUnlabeled,
 		askOptIn:           (*env).offerOptIn,
-		runCommand:         (*env).runContinueCommand,
+		runCommand:         (*env).runStepCommand,
 		now:                time.Now,
 		sleep:              sleepContext,
 		ghRepo:             defaultGhRepo,
@@ -276,7 +296,6 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		stdinIsTerminal:    stdinTerminal,
 		pickInput:          terminalInput,
 		watchKeys:          terminalKeys,
-		claudeProjectsDir:  claude.ProjectsDir,
 		termWidth:          terminalWidth,
 		termHeight:         terminalHeight,
 		isTerminal:         writesToTerminal,
@@ -299,6 +318,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		fetchCommitRuns:    defaultFetchCommitRuns,
 		fetchReleasePRs:    defaultFetchReleasePRs,
 		closingIssues:      defaultClosingIssues,
+		renameThread:       codex.Rename,
 		sessionsDir:        defaultSessionsDir,
 		lockTimeout:        lockTimeout,
 		handOffPoll:        handOffPoll,
@@ -308,6 +328,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		probe:              defaultProbe,
 		sshHostname:        defaultSSHHostname,
 		userRulesDir:       defaultUserRulesDir,
+		userAutoFile:       defaultUserAutoFile,
 		machineRulesDir:    defaultMachineRulesDir,
 		testContext:        signalContext,
 		after:              time.After,
@@ -370,17 +391,26 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		if cmd.Flags().Changed("C") {
 			return errors.New("-C comes before the command")
 		}
-		return nil
+		return e.checkApproval(cmd)
 	}
 	// pflag lacks flags with only a short name, and -C lacks a long form.
-	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(), "FlagUsages |", "FlagUsages | shortOnlyC |"))
+	// Cobra's template functions are global, so the width goes into the
+	// template itself.
+	// A tree built only to look up a command has an env without a terminal.
+	width := "0"
+	if e.termWidth != nil {
+		width = fmt.Sprint(e.termWidth(stdout))
+	}
+	root.SetUsageTemplate(strings.NewReplacer(
+		"FlagUsages |", "FlagUsages | shortOnlyC | wrapFlags "+width+" |",
+		"{{rpad .Name .NamePadding }} {{.Short}}", "{{rpad .Name .NamePadding }} {{wrapCommand .Short .NamePadding "+width+"}}",
+	).Replace(root.UsageTemplate()))
 	// Cobra adds the help flag only to the command it runs, and the usage
 	// for an unknown command would leave it out.
 	root.InitDefaultHelpFlag()
 	root.AddCommand(
 		newApproveCmd(e),
 		newBuildCmd(e),
-		newContinueCmd(e),
 		newDoctorCmd(e),
 		newDraftCmd(e),
 		newEndCmd(e),
@@ -393,6 +423,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newPruneCmd(e),
 		newQueueCmd(e),
 		newReleaseCmd(e),
+		newRenderPlanCmd(e),
 		newRestartCmd(e),
 		newReviewCmd(e),
 		newReviewBranchCmd(e),
@@ -401,13 +432,16 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newSessionCmd(e),
 		newSessionHookCmd(e),
 		newSessionsCmd(e),
+		newSetupCmd(e),
 		newStatusCmd(e),
 		newSubmitCmd(e),
 		newTestCmd(e),
 		newWaitCmd(e),
 	)
+	addNextFlags(root, e)
+	// Each Use line already names the command's flags.
+	root.DisableFlagsInUseLine = true
 	for _, c := range allCommands(root) {
-		// Each Use line already names the command's flags.
 		c.DisableFlagsInUseLine = true
 	}
 	return root
@@ -417,6 +451,45 @@ func init() {
 	cobra.AddTemplateFunc("shortOnlyC", func(usages string) string {
 		return strings.Replace(usages, "-C, --C DIR", "-C DIR     ", 1)
 	})
+	cobra.AddTemplateFunc("wrapCommand", wrapCommand)
+	cobra.AddTemplateFunc("wrapFlags", wrapFlags)
+}
+
+// wrapCommand wraps a command's description for a terminal width columns
+// wide, after the two-space indent and the name padded to padding columns.
+func wrapCommand(short string, padding, width int) string {
+	return wrapColumn(short, 2+padding+1, width)
+}
+
+// wrapFlags wraps each flag's description in pflag's usages for a terminal
+// width columns wide. A description starts after the first run of two or
+// more spaces that follows the flag's name.
+func wrapFlags(width int, usages string) string {
+	lines := strings.Split(usages, "\n")
+	for i, line := range lines {
+		name := len(line) - len(strings.TrimLeft(line, " "))
+		gap := strings.Index(line[name:], "  ")
+		if gap < 0 {
+			continue
+		}
+		col := name + gap + len(line[name+gap:]) - len(strings.TrimLeft(line[name+gap:], " "))
+		lines[i] = line[:col] + wrapColumn(line[col:], col, width)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// wrapColumn wraps text at spaces into the column that starts at col, and
+// indents each later line to col. A width of 0, from output that isn't a
+// terminal, or a column narrower than minTitleWidth leaves text on one line.
+func wrapColumn(text string, col, width int) string {
+	// Some consoles add a blank line after a row that fills the last column.
+	room := width - 1 - col
+	if width == 0 || room < minTitleWidth {
+		return text
+	}
+	// A word wider than the column, such as a URL, stays whole on its own
+	// line, so that a terminal can still open it.
+	return strings.Join(packWords(strings.Fields(text), room), "\n"+strings.Repeat(" ", col))
 }
 
 // selfCommand returns the bot-sessions command line that runs args with the
@@ -454,15 +527,9 @@ func shellQuote(s string) string {
 	return `"` + trimmed + strings.Repeat(`\\`, len(s)-len(trimmed)) + `"`
 }
 
-// posixQuote wraps s in single quotes for a POSIX shell, which reads
-// nothing inside them specially.
-func posixQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // quoteWords joins words into a command line, with each word quoted as
 // shellQuote quotes it. A word with a double quote and without a single
-// quote goes in single quotes instead, such as a --claude-args value that
+// quote goes in single quotes instead, such as an --agent-args value that
 // quotes a phrase. Single quotes keep a double quote as written in
 // PowerShell and POSIX shells.
 func quoteWords(words []string) string {
@@ -529,15 +596,24 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		e.dir = dir
 	}
 	root := newRootCmd(e, stdout, stderr)
+	// A root flag with one dash, as in bot-sessions -mode plan 1, would let
+	// Cobra read plan as the command.
+	if len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		if err := singledash.Check(root.Flags(), args[:1]); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions: %v\n%s", err, root.UsageString())
+			return 2
+		}
+	}
 	// Cobra finds a command after flags, as in bot-sessions --title T issue.
 	// The approval hook reads the command from the first word, so the command must come
-	// first.
-	if len(args) > 1 && strings.HasPrefix(args[0], "-") {
+	// first. The root command's own flags, as in bot-sessions --mode build 42,
+	// come first.
+	if cmd, _, err := root.Find(args); (err != nil || cmd != root) && len(args) > 1 && strings.HasPrefix(args[0], "-") {
 		fmt.Fprintf(stderr, "bot-sessions: %s comes before the command; name the command first\n%s", args[0], root.UsageString())
 		return 2
 	}
-	// Cobra also finds a subcommand after flags, as in bot-sessions issue
-	// --title T create. The approval hook reads the subcommand from the word after its
+	// Cobra also finds a subcommand after flags, as in bot-sessions rules
+	// --level repo export. The approval hook reads the subcommand from the word after its
 	// parent.
 	if cmd, _, err := root.Find(args); err == nil {
 		var path []*cobra.Command
@@ -572,6 +648,20 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		if err := singledash.Check(cmd.Flags(), rest); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
 			return 2
+		}
+	}
+	// The root command's flags would fail first in a mistyped command with a
+	// flag, as in bot-sessions stauts --watch, and hide the suggestion.
+	if len(args) > 0 && args[0] != cobra.ShellCompRequestCmd && args[0] != cobra.ShellCompNoDescRequestCmd {
+		root.InitDefaultHelpCmd()
+		root.InitDefaultCompletionCmd(args...)
+		if cmd, _, err := root.Find(args); err == nil && cmd == root {
+			if word := singledash.FirstArg(root.Flags(), args); word != "" {
+				if err := root.Args(root, []string{word}); err != nil {
+					fmt.Fprintf(stderr, "bot-sessions: %v\n%s", err, root.UsageString())
+					return 2
+				}
+			}
 		}
 	}
 	// Cobra reads os.Args when the arguments are nil.
@@ -616,13 +706,23 @@ func commandTools(cmd *cobra.Command) []string {
 	return nil
 }
 
-// findCommand returns the command at path, such as "issue create".
+// findCommand returns the command at path, such as "rules export", or the
+// root command for "".
 func findCommand(path string) *cobra.Command {
 	cmd, _, err := newRootCmd(&env{}, io.Discard, io.Discard).Find(strings.Fields(path))
-	if err != nil || cmd.CommandPath() != "bot-sessions "+path {
+	if err != nil || cmd.CommandPath() != commandLine(path) {
 		panic("bot-sessions: no command named " + path)
 	}
 	return cmd
+}
+
+// commandLine is the command line of the command at path, such as
+// "bot-sessions rules export", or "bot-sessions" for "".
+func commandLine(path string) string {
+	if path == "" {
+		return "bot-sessions"
+	}
+	return "bot-sessions " + path
 }
 
 // allCommands returns every command under root, subcommands included.
@@ -638,4 +738,69 @@ func allCommands(root *cobra.Command) []*cobra.Command {
 // toolsAnnotation lists the programs that a command runs.
 func toolsAnnotation(names ...string) map[string]string {
 	return map[string]string{"tools": strings.Join(names, " ")}
+}
+
+// approvalAnnotation is the annotation that declares when the approval hook
+// asks before a top-level command runs. A command without it asks.
+const approvalAnnotation = "approval"
+
+// withoutApproval declares, in annotations, that the command runs without a
+// prompt.
+func withoutApproval(annotations map[string]string) map[string]string {
+	return withAnnotation(annotations, approvalAnnotation, "none")
+}
+
+// withHandOff declares, in annotations, that the hook asks before the
+// command, and that a ready session hands its tab to the command.
+func withHandOff(annotations map[string]string) map[string]string {
+	return withAnnotation(annotations, approvalAnnotation, "handoff")
+}
+
+func withAnnotation(annotations map[string]string, key, value string) map[string]string {
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	annotations[key] = value
+	return annotations
+}
+
+// approvalCommands returns each top-level command's approval declaration,
+// with the root command under "".
+func approvalCommands() approval.Commands {
+	approvalOnce.Do(func() { approvalOnce.commands = declaredCommands(newRootCmd(&env{}, io.Discard, io.Discard)) })
+	return approvalOnce.commands
+}
+
+// approvalOnce keeps one copy of the declarations per process. A variable
+// that sync.OnceValue initializes would form an initialization cycle through
+// newRootCmd.
+var approvalOnce struct {
+	sync.Once
+	commands approval.Commands
+}
+
+// declaredCommands returns the approval declarations of root and each of
+// its top-level commands.
+func declaredCommands(root *cobra.Command) approval.Commands {
+	// Cobra adds help and completion only when it runs a command.
+	root.InitDefaultHelpCmd()
+	root.InitDefaultCompletionCmd()
+	commands := approval.Commands{"": approvalDeclaration(root)}
+	for _, c := range root.Commands() {
+		if c.Name() == "help" || c.Name() == "completion" {
+			c.Annotations = withoutApproval(c.Annotations)
+		}
+		commands[c.Name()] = approvalDeclaration(c)
+	}
+	return commands
+}
+
+func approvalDeclaration(c *cobra.Command) approval.Command {
+	switch c.Annotations[approvalAnnotation] {
+	case "none":
+		return approval.Command{NoApproval: true}
+	case "handoff":
+		return approval.Command{HandOff: true}
+	}
+	return approval.Command{}
 }

@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 
@@ -64,10 +67,38 @@ func (p problem) String() string {
 	return p.msg + "; " + p.verb + " it with: " + p.fix
 }
 
-const (
-	roborevInstall = `curl -fsSL https://roborev.io/install.sh | bash`
-	claudeInstall  = `curl -fsSL https://claude.ai/install.sh | bash`
-)
+const roborevInstall = `curl -fsSL https://roborev.io/install.sh | bash`
+
+// agentTool is the tool that runs a, for its prerequisite check.
+func agentTool(a agent.Agent) tool {
+	r := a.Requirement()
+	return tool{name: a.Name(), versionArgs: r.VersionArgs, minVersion: r.MinVersion, fix: r.Install, update: r.Update}
+}
+
+func (e *env) requireAgents(names ...string) error {
+	var problems []error
+	for i, name := range names {
+		if slices.Contains(names[:i], name) {
+			continue
+		}
+		a, err := agentIn(agentList(e.claude), name)
+		if err != nil {
+			return err
+		}
+		if err := a.ValidateArgs(e.extra); err != nil {
+			return err
+		}
+		t := agentTool(a)
+		if _, err := e.lookPath(name); err != nil {
+			problems = append(problems, errors.New(t.missing(e).String()))
+			continue
+		}
+		if _, p := t.versionCheck(e); !p.isZero() {
+			problems = append(problems, errors.New(p.String()))
+		}
+	}
+	return errors.Join(problems...)
+}
 
 var tools = []tool{
 	{
@@ -117,18 +148,9 @@ var tools = []tool{
 		update:     map[string]string{"linux": "roborev update"},
 		status:     (*env).roborevStatus,
 	},
-	{
-		name:        "claude",
-		versionArgs: []string{"--version"},
-		fix: map[string]string{
-			"windows": `powershell -ExecutionPolicy ByPass -c "irm https://claude.ai/install.ps1 | iex"`,
-			"darwin":  claudeInstall,
-			"linux":   claudeInstall,
-		},
-		// The PreSkillShellCommand hook event came in 2.1.332.
-		minVersion: "2.1.332",
-		update:     map[string]string{"linux": "claude update"},
-	},
+	// doctor reports the default agent, or another agent on PATH when the
+	// default agent is missing.
+	agentTool(claude.Claude{}),
 	{
 		// wt --version opens a window, so doctor doesn't run it.
 		name:   "wt",
@@ -156,11 +178,12 @@ func defaultToolVersion(e *env, name string) (vers.Info, error) {
 		return e.gh.Version()
 	case "roborev":
 		return e.roborev.Version()
-	case claude.Program:
-		return e.claude.Version()
 	case "tmux":
 		out, err := runner.Tmux(context.Background(), "-V").Output()
 		return vers.Parse(string(out)), err
+	}
+	if a, err := agentIn(agentList(e.claude), name); err == nil {
+		return a.Version()
 	}
 	return vers.Info{}, fmt.Errorf("bot-sessions runs no version command for %s", name)
 }
@@ -274,7 +297,7 @@ func (e *env) checkTools(name string, found []tool, stderr io.Writer) bool {
 			_, p = t.status(e)
 		}
 		if !p.isZero() {
-			fmt.Fprintf(stderr, "bot-sessions %s: %s\n", name, p)
+			fmt.Fprintf(stderr, "%s: %s\n", commandLine(name), p)
 			ok = false
 		}
 	}

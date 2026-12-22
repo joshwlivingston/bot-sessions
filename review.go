@@ -22,15 +22,16 @@ func newReviewCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(reviewSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + reviewHelp + " " + reviewInsideHelp,
-		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		Long:        summary + "\n\n" + reviewHelp + " " + reviewInsideHelp + "\n\n" + autoHelp,
+		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runReview(all, kinds, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "review every issue whose recorded build session is ready")
 	addKindFlags(cmd.Flags(), &kinds)
-	addClaudeArgsFlag(cmd, e)
+	addAgentFlags(cmd, e)
+	addAutoFlag(cmd, e)
 	return cmd
 }
 
@@ -62,10 +63,7 @@ func defaultPushRepository(e *env, root string) (remote, repo string, err error)
 }
 
 func (e *env) runReview(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	s := selector{name: "review", usage: reviewUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
-		return recordCandidates(e, func(r session.Session) bool { return r.Mode == "build" && r.Ready() })
-	}}
-	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("review", kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -117,6 +115,13 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 	if err != nil {
 		return err
 	}
+	records, err := e.loadSessions()
+	if err != nil {
+		return err
+	}
+	if err := e.resolveAgents(records, issues); err != nil {
+		return err
+	}
 	inside := os.Getenv(worktreeEnv)
 	own := slices.IndexFunc(issues, func(n int) bool { return inside != "" && e.samePath(session.IssueDir(root, n), inside) })
 	var errs []error
@@ -134,7 +139,7 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 	}
 	// The session's tab reviews only its own issue after the turn ends.
 	old := e.runArgs
-	e.runArgs = e.withClaudeArgs([]string{"review", strconv.Itoa(n)})
+	e.runArgs = e.withAgentArgs([]string{"review", strconv.Itoa(n)})
 	defer func() { e.runArgs = old }()
 	return e.review(root, n, fromPR[n], true, stdout)
 }
@@ -220,6 +225,9 @@ func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir stri
 			return ok, err
 		}
 	}
+	if err := e.writeAutoFiles([]int{issue}); err != nil {
+		return false, err
+	}
 	records, err := e.loadSessions()
 	if err != nil {
 		return false, err
@@ -272,6 +280,11 @@ func (e *env) checkOutsideSession(r session.Session, command, reason string) err
 func (e *env) restoreWorktree(root string, issue, pr int, head gh.Head, dir string) error {
 	if pr == 0 {
 		return fmt.Errorf("#%d has no branch: %s is missing, and no open pull request closes the issue", issue, dir)
+	}
+	// A deleted worktree that git still lists keeps its branch checked out,
+	// and git worktree add refuses that branch.
+	if err := e.git.PruneWorktrees(root); err != nil {
+		return fmt.Errorf("git worktree prune: %w", err)
 	}
 	push, pushRepo, err := e.pushRepository(e, root)
 	if err != nil {

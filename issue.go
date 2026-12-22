@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -11,50 +12,29 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issueflags"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
-// newIssueCmd groups the issue commands. A flag before the subcommand would
-// let Cobra find create after it, so the parent parses nothing itself.
-func newIssueCmd(e *env) *cobra.Command {
-	cmd := &cobra.Command{
-		Use:                "issue",
-		Short:              "draft and file issues",
-		DisableFlagParsing: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			for _, a := range args {
-				if a != "-h" && a != "--help" {
-					return errors.New("name a subcommand before its flags, as in bot-sessions issue create --title <title>")
-				}
-			}
-			return cmd.Help()
-		},
-	}
-	cmd.AddCommand(newIssueCreateCmd(e), newDraftCmd(e))
-	return cmd
-}
-
 const draftUsage = `usage: bot-sessions draft "MESSAGE"
        bot-sessions draft --file PATH`
 
-// newDraftCmd builds the draft command. The root and the issue command each
-// add a copy, so bot-sessions issue draft keeps working.
 func newDraftCmd(e *env) *cobra.Command {
 	var file string
 	cmd := &cobra.Command{
 		Use:         `draft ("MESSAGE" | --file PATH)`,
 		Short:       "open a session that drafts an issue, or a set of linked issues, from a message and files them",
 		Long:        "open a session that drafts an issue, or a set of linked issues, from a message and files them\n\nThe session opens in a new tab and worktree, as bot-sessions plan does. bot-sessions approval lets only a session that bot-sessions draft opened file an issue.",
-		Annotations: toolsAnnotation("git", "claude", "wt", "tmux"),
+		Annotations: withoutApproval(toolsAnnotation("git", "wt", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runDraft(file, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "read the message from this file")
-	addClaudeArgsFlag(cmd, e)
+	addAgentFlags(cmd, e)
 	return cmd
 }
 
@@ -74,7 +54,7 @@ func (e *env) runDraft(file string, args []string, stdout, stderr io.Writer) int
 	case len(args) > 1:
 		return fail("quote the message, so it is one argument")
 	case file != "":
-		data, err := os.ReadFile(e.path(file))
+		data, err := e.checkedFile(e.path(file))
 		if err != nil {
 			fmt.Fprintf(stderr, "bot-sessions draft: %v\n", err)
 			return 1
@@ -108,6 +88,14 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	records, err := e.loadSessions()
+	if err != nil {
+		return err
+	}
+	e.indexAgents(records)
+	if err := e.requireAgents(e.selectedAgent(0)); err != nil {
+		return err
+	}
 	if err := e.ensureIgnored(root, session.WorktreesFolder, stdout); err != nil {
 		return err
 	}
@@ -119,10 +107,6 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	records, err := e.loadSessions()
-	if err != nil {
-		return err
-	}
 	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return err
@@ -131,7 +115,7 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err := os.MkdirAll(prompts, 0o755); err != nil {
 		return err
 	}
-	n, err := e.reserveDraft(root, prompts, records, session.Draft{}.MessagePrompt(message))
+	n, err := e.reserveDraft(root, prompts, records, message)
 	if err != nil {
 		return err
 	}
@@ -142,8 +126,7 @@ func (e *env) draft(message string, stdout io.Writer) error {
 // reserveDraft writes prompt to the lowest free draft-n's prompt file in
 // the prompts folder, and returns n. A number is free when its worktree
 // folder and prompt file are missing and it lacks a record. The file is
-// created only when missing, so two drafts at once get different numbers,
-// and a prompt kept from a failed start stays as it is.
+// created only when missing, so two drafts at once get different numbers.
 func (e *env) reserveDraft(root, prompts string, records []session.Session, prompt string) (int, error) {
 	for n := 1; ; n++ {
 		name := "draft-" + strconv.Itoa(n)
@@ -177,10 +160,10 @@ func (e *env) reserveDraft(root, prompts string, records []session.Session, prom
 	}
 }
 
-func newIssueCreateCmd(e *env) *cobra.Command {
+func newIssueCmd(e *env) *cobra.Command {
 	var req issueflags.Request
 	cmd := &cobra.Command{
-		Use:         "create --title TITLE --body-file FILE [--repo OWNER/REPO] [--label LABEL]... [--blocked-by N]... [--parent N]",
+		Use:         "issue --title TITLE --body-file FILE [--repo OWNER/REPO] [--label LABEL]... [--blocked-by N]... [--parent N]",
 		Short:       "file an issue with its labels, blockers and parent",
 		Annotations: toolsAnnotation("gh"),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -208,7 +191,11 @@ func defaultRunGh(e *env, args ...string) ([]byte, error) {
 // calls it makes never reach the approval hook, so the maintainer approves the whole
 // issue in the prompt for this one command.
 func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
-	if !e.preflight("issue create", stderr) {
+	if denial := session.DenyIssueCreate(e.liveMode); e.liveSession && denial != "" {
+		fmt.Fprintln(stderr, denial)
+		return 1
+	}
+	if !e.preflight("issue", stderr) {
 		return 1
 	}
 	repo := req.Repo
@@ -226,7 +213,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	for i, b := range req.Blockers {
 		out, err := e.runGh(e, "api", endpoint(b), "--jq", ".id")
 		if err != nil {
-			fmt.Fprintf(stderr, "bot-sessions issue create: blocker %s: %v\n", b, err)
+			fmt.Fprintf(stderr, "bot-sessions issue: blocker %s: %v\n", b, err)
 			return 1
 		}
 		blockerIDs[i] = gh.IssueID(out)
@@ -234,7 +221,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	parent := issueflags.Target{Number: req.Parent}
 	if req.Parent != "" {
 		if _, err := e.runGh(e, "api", endpoint(parent), "--jq", ".number"); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions issue create: parent %s: %v\n", parent, err)
+			fmt.Fprintf(stderr, "bot-sessions issue: parent %s: %v\n", parent, err)
 			return 1
 		}
 	}
@@ -242,32 +229,61 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	if req.Repo != "" {
 		create = append(create, "--repo", req.Repo)
 	}
+	var body []byte
+	if e.approved != nil {
+		if len(e.approved.Drafts) != 1 || len(e.approved.Drafts[0].Bodies) != 1 {
+			fmt.Fprintln(stderr, broker.ErrApproval)
+			return 1
+		}
+		want := e.approved.Drafts[0].Bodies[0]
+		var err error
+		if req.BodyFile == "-" {
+			body, err = io.ReadAll(e.stdin)
+		} else {
+			body, err = os.ReadFile(e.path(req.BodyFile))
+		}
+		if err != nil || !want.Known || string(body) != want.Text {
+			fmt.Fprintln(stderr, broker.ErrApproval)
+			return 1
+		}
+		req.BodyFile = "-"
+	}
 	create = append(create, "--title", req.Title, "--body-file", req.BodyFile)
 	for _, l := range req.Labels {
 		create = append(create, "--label", l)
 	}
-	out, err := e.runGh(e, create...)
+	var out []byte
+	var err error
+	if e.approved != nil {
+		out, err = e.gh.Input(e.dir, bytes.NewReader(body), create...)
+	} else {
+		out, err = e.runGh(e, create...)
+	}
 	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions issue create: gh issue create: %v\n", err)
+		fmt.Fprintf(stderr, "bot-sessions issue: gh issue create: %v\n", err)
 		return 1
 	}
 	number, url, ok := gh.CreatedIssue(out)
 	if !ok {
-		fmt.Fprintf(stderr, "bot-sessions issue create: gh issue create printed no issue URL, so nothing was linked: %s\n", strings.TrimSpace(string(out)))
+		fmt.Fprintf(stderr, "bot-sessions issue: gh issue create printed no issue URL, so nothing was linked: %s\n", strings.TrimSpace(string(out)))
 		return 1
 	}
 	created := issueflags.Target{Number: number}
 	fmt.Fprintf(stdout, "created #%s %s\n", created.Number, url)
-	if st, ok := session.Lookup(os.Getenv(modeEnv)); ok && st.FilesIssues() {
+	mode := os.Getenv(modeEnv)
+	if e.liveSession {
+		mode = e.liveMode
+	}
+	if st, ok := session.Lookup(mode); ok && st.FilesIssues() {
 		here, err := e.filedHere(url)
 		if err != nil {
-			fmt.Fprintf(stderr, "bot-sessions issue create: warning: checking #%s's repository for bot-sessions continue: %v\n", number, err)
+			fmt.Fprintf(stderr, "bot-sessions issue: warning: checking #%s's repository for bot-sessions N: %v\n", number, err)
 		}
 		e.markFiled(stderr, number, here)
 	}
 	code := 0
 	failed := func(link string, err error) {
-		fmt.Fprintf(stderr, "bot-sessions issue create: created #%s, but linking %s failed: %v\n", created.Number, link, err)
+		fmt.Fprintf(stderr, "bot-sessions issue: created #%s, but linking %s failed: %v\n", created.Number, link, err)
 		code = 1
 	}
 	for i, b := range req.Blockers {
@@ -289,7 +305,7 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 
 // markFiled records that the draft session in the folder that bot-sessions
 // started in filed an issue, which bot-sessions wait reads. When here is
-// set, it records the issue's number too, which bot-sessions continue reads.
+// set, it records the issue's number too, which bot-sessions N reads.
 // That folder comes before any -C option. A failure only warns, because the
 // issue already exists.
 func (e *env) markFiled(stderr io.Writer, number string, here bool) {
@@ -302,12 +318,12 @@ func (e *env) markFiled(stderr io.Writer, number string, here bool) {
 		err = fmt.Errorf("no draft session's worktree holds %s", dir)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "bot-sessions issue create: warning: recording the filed issue for bot-sessions wait: %v\n", err)
+		fmt.Fprintf(stderr, "bot-sessions issue: warning: recording the filed issue for bot-sessions wait: %v\n", err)
 	}
 }
 
 // filedHere reports whether url names an issue in the upstream remote's
-// repository, whose numbers bot-sessions continue reads. An issue that
+// repository, whose numbers bot-sessions N reads. An issue that
 // --repo filed elsewhere has a number from another sequence.
 func (e *env) filedHere(url string) (bool, error) {
 	root, err := e.startRoot()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -36,7 +37,7 @@ func newApproveCmd(e *env) *cobra.Command {
 
 const approveSynopsis = "bot-sessions approve (--all | N...)"
 
-const approveHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. A plan session writes each plan it shows to plans/N.draft.md in the main worktree. approve records the draft's hash in plans/N.approved. The next bot-sessions build or bot-sessions continue saves the draft as plans/N.md, unless the draft changed after approval."
+const approveHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan session. A plan session writes its plan form to plans/N.json in the main worktree, and bot-sessions render-plan N renders it to plans/N.draft.md. approve refuses a draft that differs from the rendering of plans/N.json. It records the draft's hash in plans/N.approved. The next bot-sessions build or bot-sessions N saves the draft as plans/N.md, unless the draft changed after approval."
 
 const approveUsage = "usage: " + approveSynopsis
 
@@ -54,7 +55,7 @@ func (e *env) runApprove(all bool, kinds kindFlags, args []string, stdout, stder
 	return 0
 }
 
-// planSelector selects issues for approve, build and continue, whose --all
+// planSelector selects issues for approve, build and bot-sessions N, whose --all
 // and picker cover the recorded plan sessions. They act on recorded
 // sessions only, so a recorded number is an issue without a GitHub lookup.
 func planSelector(name, usage string, kinds kindFlags) selector {
@@ -88,18 +89,27 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 			return nil, nil
 		}
 	}
+	// Build must reject unknown agents before approving any draft.
+	if !hint {
+		if err := e.resolveAgents(records, issues); err != nil {
+			return nil, err
+		}
+	}
 	for _, n := range issues {
 		if !isPlan(n) {
 			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
 			missing = append(missing, n)
 			continue
 		}
-		hash, err := blobHash(filepath.Join(root, filepath.FromSlash(draftFile(n))))
+		if err := e.writeAutoFiles([]int{n}); err != nil {
+			return missing, err
+		}
+		data, err := e.checkedFile(filepath.Join(root, filepath.FromSlash(draftFile(n))))
 		if errors.Is(err, fs.ErrNotExist) {
 			_, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
 			switch {
 			case err == nil && hint:
-				fmt.Fprintf(stdout, "#%d's plan is already saved in %s; next: %s\n", n, planFile(n), e.selfCommand("continue", strconv.Itoa(n)))
+				fmt.Fprintf(stdout, "#%d's plan is already saved in %s; next: %s\n", n, planFile(n), e.selfCommand(strconv.Itoa(n)))
 			case err == nil:
 				fmt.Fprintf(stdout, "#%d's plan is already saved in %s\n", n, planFile(n))
 			case errors.Is(err, fs.ErrNotExist):
@@ -112,11 +122,15 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 		if err != nil {
 			return missing, err
 		}
-		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(approvalFile(n))), []byte(hash+"\n"), 0o644); err != nil {
+		if err := checkRendered(root, n, draftFile(n), data); err != nil {
+			fmt.Fprintf(stdout, "#%d stays unapproved: %v\n", n, err)
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(approvalFile(n))), []byte(blobHashBytes(data)+"\n"), 0o644); err != nil {
 			return missing, err
 		}
 		if hint {
-			fmt.Fprintf(stdout, "approved #%d; next: %s\n", n, e.selfCommand("continue", strconv.Itoa(n)))
+			fmt.Fprintf(stdout, "approved #%d; next: %s\n", n, e.selfCommand(strconv.Itoa(n)))
 		} else {
 			fmt.Fprintf(stdout, "approved #%d\n", n)
 		}
@@ -143,7 +157,7 @@ func (e *env) saveApproved(root string, n int, stdout io.Writer) error {
 		return err
 	}
 	approved := strings.TrimSpace(string(data))
-	current, err := blobHash(path(draftFile(n)))
+	draft, err := e.checkedFile(path(draftFile(n)))
 	if errors.Is(err, fs.ErrNotExist) {
 		// Without the draft, the approval can never apply.
 		if err := os.Remove(approval); err != nil {
@@ -155,18 +169,56 @@ func (e *env) saveApproved(root string, n int, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if current != approved {
+	if blobHashBytes(draft) != approved {
 		fmt.Fprintf(stdout, "#%d's plan changed after approval; run %s again\n", n, e.selfCommand("approve", strconv.Itoa(n)))
 		return nil
 	}
+	// The form may have changed after approval without a new rendering.
+	if err := checkRendered(root, n, draftFile(n), draft); err != nil {
+		fmt.Fprintf(stdout, "#%d's approved plan stays unsaved: %v\n", n, err)
+		return nil
+	}
 	plan := path(planFile(n))
-	if err := os.Rename(path(draftFile(n)), plan); err != nil {
+	if e.approved != nil {
+		if err := os.WriteFile(plan, draft, 0644); err != nil {
+			return err
+		}
+		if _, err := e.checkedFile(path(draftFile(n))); err != nil {
+			return err
+		}
+		if err := os.Remove(path(draftFile(n))); err != nil {
+			return err
+		}
+	} else if err := os.Rename(path(draftFile(n)), plan); err != nil {
 		return err
 	}
 	if err := os.Chtimes(plan, info.ModTime(), info.ModTime()); err != nil {
 		return err
 	}
 	return os.Remove(approval)
+}
+
+// checkRendered fails when data, the file at rel in root, differs from the
+// rendering of issue n's plan form, or when the form is missing or invalid.
+// Comparing with a fresh rendering refuses a hand-written draft, a draft
+// edited after rendering, and a draft that a later edit of the form left
+// behind.
+func checkRendered(root string, n int, rel string, data []byte) error {
+	again := "bot-sessions render-plan " + strconv.Itoa(n)
+	want, err := renderedPlan(root, n)
+	var pathErr *fs.PathError
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%s is missing; write the plan form there and run %s", planFormFile(n), again)
+	case errors.As(err, &pathErr):
+		return err
+	case err != nil:
+		return fmt.Errorf("%s is invalid; fix it and run %s:\n%v", planFormFile(n), again, err)
+	}
+	if !bytes.Equal(data, want) {
+		return fmt.Errorf("%s differs from the rendering of %s; run %s", rel, planFormFile(n), again)
+	}
+	return nil
 }
 
 // planReady reports whether issue n's plan is approved or saved, no

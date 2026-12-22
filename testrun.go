@@ -11,17 +11,17 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/changes"
 	"github.com/joshwlivingston/bot-sessions/internal/git"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 )
 
-const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft]"
+const testSynopsis = "bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft [--agent NAME] [--agent-args ARGS]]"
 
 func newTestCmd(e *env) *cobra.Command {
 	var opts testOptions
@@ -40,10 +40,14 @@ test prints the commit it tested and the result. It exits 0 when the tests pass,
 With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. When REF names neither a branch nor a commit hash before its first test, test exits 1. Ctrl+C stops the watch, and test exits 0.
 
 With --draft, each failed commit starts one bot-sessions draft session. Its message names the commit, the test output, and the commits and merged pull requests since the last commit that passed in the same test process. Without --repo, the draft session opens in the repository in the current folder. With --repo, each draft session opens in a new clone in a temporary folder, which is removed after the last session in it ends.`,
-		Annotations: toolsAnnotation("git"),
+		Annotations: withoutApproval(toolsAnnotation("git")),
 		Args:        cobra.NoArgs,
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
+		if !opts.draft && (e.agent != "" || e.argsSet) {
+			fmt.Fprintf(stderr, "bot-sessions test: --agent and --agent-args need --draft\nusage: %s\n", testSynopsis)
+			return 2
+		}
 		if cmd.Flags().Changed("interval") && !opts.watch {
 			fmt.Fprintf(stderr, "bot-sessions test: --interval needs --watch\nusage: %s\n", testSynopsis)
 			return 2
@@ -58,6 +62,7 @@ With --draft, each failed commit starts one bot-sessions draft session. Its mess
 	cmd.Flags().StringVar(&opts.ref, "ref", "main", "test `REF`, a branch on the remote or a commit hash")
 	cmd.Flags().BoolVar(&opts.watch, "watch", false, "keep testing each new commit on REF until Ctrl+C")
 	cmd.Flags().BoolVar(&opts.draft, "draft", false, "start a bot-sessions draft session for each failed commit")
+	addAgentFlags(cmd, e)
 	cmd.Flags().DurationVar(&opts.interval, "interval", 30*time.Minute, "wait `DURATION` between fetches with --watch")
 	return cmd
 }
@@ -85,8 +90,13 @@ func (e *env) runTest(opts testOptions, stdout, stderr io.Writer) int {
 	if opts.repo != "" && !e.checkTools("test", e.toolsNamed("gh"), stderr) {
 		return 1
 	}
-	if opts.draft && !e.checkTools("test", e.toolsFor("draft"), stderr) {
-		return 1
+	if opts.draft {
+		if !e.checkTools("test", e.toolsFor("draft"), stderr) {
+			return 1
+		}
+		if err := e.requireAgents(e.selectedAgent(0)); err != nil {
+			return fail(err)
+		}
 	}
 	if _, err := e.lookPath("go"); err != nil {
 		return fail(errors.New("go is not installed or not on PATH; install it from https://go.dev/dl/"))
@@ -217,12 +227,11 @@ func defaultStartDraft(e *env, dir, message string, stdout, stderr io.Writer) er
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(self, "-C", dir, "draft", "--file", file.Name())
+	args := e.withAgentArgs([]string{"draft", "--file", file.Name()})
+	cmd := exec.Command(self, append([]string{"-C", dir}, args...)...)
 	// A test that runs inside a session would pass on that session's
 	// worktree and mode.
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, worktreeEnv+"=") || strings.HasPrefix(kv, modeEnv+"=")
-	})
+	cmd.Env = runner.OutsideSession()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("bot-sessions draft: %v", err)

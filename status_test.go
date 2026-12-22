@@ -72,7 +72,7 @@ type repoResponse struct {
 
 func setProjects(t *testing.T, e *env, dir string) {
 	t.Helper()
-	e.claudeProjectsDir = func() string { return dir }
+	e.claude.ProjectsDir = func() string { return dir }
 }
 
 // writeTranscript writes a Claude Code transcript with one line per message.
@@ -94,6 +94,43 @@ func userMessage(cwd string, content any) map[string]any {
 		"type":    "user",
 		"cwd":     filepath.FromSlash(cwd),
 		"message": map[string]any{"role": "user", "content": content},
+	}
+}
+
+func TestStatusCodexBuild(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, want string
+		change     func(*session.Session)
+	}{
+		{"running", "session", nil},
+		{"pull request", "PR #30", nil},
+		{"starting", "unplanned", func(r *session.Session) { r.WrapperPID = 0 }},
+		{"claimed", "unplanned", func(r *session.Session) { r.AgentPID = 0 }},
+		{"failed", "unplanned, session failed", func(r *session.Session) { r.Error = "boom" }},
+		{"stopped", "unplanned", func(r *session.Session) { r.WrapperPID = 1 << 30 }},
+		{"child exited", "unplanned", func(r *session.Session) { r.AgentPID = 1 << 30 }},
+		{"closing", "unplanned", func(r *session.Session) { r.ClosingPID, r.ClosingStarted = os.Getpid(), r.Started }},
+		{"plan", "unplanned", func(r *session.Session) { r.Mode = "plan" }},
+		{"elsewhere", "unplanned", func(r *session.Session) { r.Worktree += "-other" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := testEnv(t, newRepo(t))
+			setProjects(t, e, t.TempDir())
+			var prs []gh.PR
+			if tc.name == "pull request" {
+				prs = []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(9, "OPEN")}}}}
+			}
+			setRepo(t, e, []gh.Issue{issue(9)}, prs)
+			r := session.Session{Agent: "codex", Issue: 9, Mode: "build", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()}
+			if tc.change != nil {
+				tc.change(&r)
+			}
+			addRecord(t, e, r)
+			if got, want := statusLine(t, runStatusOK(t, e), 9), "#9 "+tc.want+" Issue 9"; got != want {
+				t.Errorf("row = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
@@ -1020,6 +1057,44 @@ func TestStatusNumbers(t *testing.T) {
 	t.Parallel()
 	e := setNumbersRepo(t)
 	assertGolden(t, "status-numbers", runStatusOK(t, e, "21", "10", "1", "6", "1"))
+}
+
+func TestStatusAuto(t *testing.T) {
+	t.Parallel()
+	e := setNumbersRepo(t)
+	if got, want := statusLine(t, runStatusOK(t, e), 1), "#1 #2 bug Prune old worktrees"; got != want {
+		t.Errorf("without any file: %q, want %q", got, want)
+	}
+	user := filepath.Join(t.TempDir(), "auto")
+	e.userAutoFile = func() (string, error) { return user, nil }
+	writeAuto(t, user, "end")
+	if got, want := statusLine(t, runStatusOK(t, e), 1), "#1 #2, auto: end (user) bug Prune old worktrees"; got != want {
+		t.Errorf("user level: %q, want %q", got, want)
+	}
+	writeAuto(t, filepath.Join(e.dir, ".bot-sessions", "auto"), "submit", "merge")
+	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(21))), "review")
+	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(3))), "bad")
+	out := runStatusOK(t, e)
+	for n, want := range map[int]string{
+		1:  "#1 #2, auto: submit merge (repo) bug Prune old worktrees",
+		21: "#21 unplanned, auto: review (issue) bug Prune closed sessions",
+		3:  "#3 #2, auto error (issue) Issue 3",
+	} {
+		if got := statusLine(t, out, n); got != want {
+			t.Errorf("#%d: %q, want %q", n, got, want)
+		}
+	}
+	if got, want := statusLine(t, runStatusOK(t, e, "3"), 3), `3.auto line 1: "bad" isn't a command that approval asks about`; !strings.Contains(got, want) {
+		t.Errorf("status 3: %q, want it to contain %q", got, want)
+	}
+	got := statusLine(t, runStatusOK(t, e, "21"), 21)
+	if want := filepath.Join(planDir, "21.auto") + ") bug Prune closed sessions"; !strings.Contains(got, "auto: review (issue ") || !strings.HasSuffix(got, want) {
+		t.Errorf("status 21: %q, want the issue level with a path that ends in %q", got, want)
+	}
+	md := runStatusOK(t, e, "--md", "21")
+	if want := markdownEscaper.Replace(filepath.Join(planDir, "21.auto")) + "))\n"; !strings.Contains(md, "(unplanned, auto: review (issue ") || !strings.HasSuffix(md, want) {
+		t.Errorf("status --md 21: %q, want the escaped path %q", md, want)
+	}
 }
 
 func TestStatusNumbersMarkdown(t *testing.T) {

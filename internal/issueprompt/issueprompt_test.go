@@ -22,11 +22,11 @@ func call(dir, body string, args ...string) Call {
 func TestDescribe(t *testing.T) {
 	t.Parallel()
 	got, draft := Describe(call("", "Line one.\r\n", "--repo", "o/r", "-t", "Fix the thing", "-F", "body.md", "-l", "bug", "-l", "docs", "-B", "84", "-B", "a/b#12", "-P", "135"))
-	want := "Action: bot-sessions issue create\nRepository: o/r\nTitle: Fix the thing\nLabels: bug, docs, bot-sessions\nBody (from body.md):\nLine one.\nBlocked by: #84, a/b#12\nParent: #135"
+	want := "Action: bot-sessions issue\nRepository: o/r\nTitle: Fix the thing\nLabels: bug, docs, bot-sessions\nBody (from body.md):\nLine one.\nBlocked by: #84, a/b#12\nParent: #135"
 	if got != want {
 		t.Errorf("prompt = %q, want %q", got, want)
 	}
-	wantDraft := chatcheck.Draft{Action: "bot-sessions issue create", Repo: "o/r", Titles: []chatcheck.Text{{Text: "Fix the thing", Known: true}}, Bodies: []chatcheck.Text{{Text: "Line one.\r\n", Known: true}}}
+	wantDraft := chatcheck.Draft{Action: "bot-sessions issue", Repo: "o/r", Titles: []chatcheck.Text{{Text: "Fix the thing", Known: true}}, Bodies: []chatcheck.Text{{Text: "Line one.\r\n", Known: true}}}
 	if draft == nil || draft.Action != wantDraft.Action || draft.Repo != wantDraft.Repo || draft.Titles[0] != wantDraft.Titles[0] || draft.Bodies[0] != wantDraft.Bodies[0] {
 		t.Errorf("draft = %+v, want %+v", draft, wantDraft)
 	}
@@ -43,8 +43,8 @@ func TestDescribeProblems(t *testing.T) {
 		want string
 	}{
 		{"help", call("", "", "--help"), ""},
-		{"bad flags", call("", "", "--title", "T", "--body-file", "b.md", "--parent", "x"), "Action: bot-sessions issue create\nProblem: the arguments don't parse (--parent \"x\" is not a number), so the command files nothing"},
-		{"expanded help", expanded, "Action: bot-sessions issue create\nWarning: the shell expands some of the arguments\nProblem: the arguments as written ask for help, but the expanded command may file an issue"},
+		{"bad flags", call("", "", "--title", "T", "--body-file", "b.md", "--parent", "x"), "Action: bot-sessions issue\nProblem: the arguments don't parse (--parent \"x\" is not a number), so the command files nothing"},
+		{"expanded help", expanded, "Action: bot-sessions issue\nWarning: the shell expands some of the arguments\nProblem: the arguments as written ask for help, but the expanded command may file an issue"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, draft := Describe(tc.call); got != tc.want || draft != nil {

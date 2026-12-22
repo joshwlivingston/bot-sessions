@@ -50,14 +50,17 @@ func buildFixtures(dir string) error {
 	if err := buildOriginFixture(fixtures.pushed, nil); err != nil {
 		return err
 	}
-	ignore := map[string]string{".gitignore": "/plans/\n/.claude/worktrees/\n"}
+	ignore := map[string]string{".gitignore": "/plans/\n/.bot-sessions/worktrees/\n"}
 	if err := buildOriginFixture(fixtures.start, ignore); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Join(fixtures.start.repo, "plans"), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(fixtures.start.repo, "plans", "12.md"), []byte("# Plan\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(fixtures.start.repo, "plans", "12.json"), []byte(planForm("Plan")), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(fixtures.start.repo, "plans", "12.md"), []byte(renderedForm(12, "Plan")), 0o644)
 }
 
 // buildOriginFixture commits files in a new repository and pushes them to a
@@ -136,15 +139,22 @@ func testEnv(t *testing.T, dir string) *env {
 	// that needs a pull request sets its own lookup.
 	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return nil, nil }
 	e.rangePRs = func(*env, int, int) ([]int, error) { return nil, nil }
+	// Every issue is open, unless a test sets its own lookup.
+	e.fetchIssueStates = func(*env, string, string, []int) (map[int]string, error) { return map[int]string{}, nil }
 	// Every issue has gh.ReadyLabel, unless a test sets its own lookup.
 	e.fetchUnlabeled = func(*env, string, string, []int) ([]int, string, error) { return nil, "o/r", nil }
 	// The developer's own rules would change what rules prints.
 	e.userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
+	e.userAutoFile = func() (string, error) { return "", errors.New("tests have no user level") }
 	e.machineRulesDir = func() string { return filepath.Join(os.TempDir(), "bot-sessions-tests-lack-a-machine-level") }
 	// A test that reads a token's access sets its own answers.
 	e.probe = func(*env, bool, string, string, string) (int, string, error) {
 		return 0, "", errors.New("tests send no requests to GitHub")
 	}
+	// A test that checks Codex's hooks sets its own check.
+	e.codexHooks = func(*env, string) ([]string, []string, error) { return nil, nil, nil }
+	// A test that names a Codex thread sets its own rename.
+	e.renameThread = func(string, string, string) error { return errors.New("tests rename no Codex thread") }
 	// A test that queues an issue sets its own poller.
 	e.startPoller = func(*env, string) (int, time.Time, error) { return 0, time.Time{}, errors.New("tests start no poller") }
 	return e

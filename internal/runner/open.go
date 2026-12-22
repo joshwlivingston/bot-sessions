@@ -5,8 +5,27 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
+
+const (
+	// AgentEnv keeps the name that earlier releases used, because a wrapper
+	// and the bot-sessions build that runs inside its session can come from
+	// different releases.
+	AgentEnv    = "BOT_SESSIONS_PROVIDER_PID"
+	ProgramEnv  = "BOT_SESSIONS_PROGRAM"
+	ModeEnv     = "BOT_SESSIONS_MODE"
+	WorktreeEnv = "BOT_SESSIONS_WORKTREE"
+)
+
+// A new terminal server or hand-off can outlive the agent that opened it.
+func OutsideSession() []string {
+	return slices.DeleteFunc(os.Environ(), func(v string) bool {
+		name, _, _ := strings.Cut(v, "=")
+		return strings.EqualFold(name, AgentEnv) || strings.EqualFold(name, ProgramEnv) || strings.EqualFold(name, ModeEnv) || strings.EqualFold(name, WorktreeEnv)
+	})
+}
 
 // Tmux builds a tmux command, such as the one that doctor runs for tmux's
 // version.
@@ -41,6 +60,7 @@ func (t Terminal) Open(windows []Window, opened func(i int)) (attach string, err
 	argvs, attach := Commands(t.GOOS, inTmux, haveSession, windows)
 	for i, argv := range argvs {
 		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Env = OutsideSession()
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {

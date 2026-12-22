@@ -35,7 +35,7 @@ wait returns when every named session is ready, or with --any as soon as one is.
 
 A session is ready when it has finished its step's work and ended its turn without a question:
 
-  draft    the session filed its issue
+  draft    the session filed its issues, or ended without filing one
   plan     the session showed a plan
   build    every roborev review on the branch is closed
   review   the branch's pull request is merged
@@ -46,6 +46,7 @@ wait exits 0 when the sessions are ready. It exits 2 on a usage error. It exits 
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runWait(opts, args, stdout, stderr)
 		}),
+		Annotations: withoutApproval(nil),
 	}
 	cmd.Flags().BoolVarP(&opts.all, "all", "a", false, "wait on every running or ready recorded session")
 	cmd.Flags().BoolVar(&opts.any, "any", false, "return as soon as one named session is ready")

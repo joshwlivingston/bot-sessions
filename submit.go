@@ -43,8 +43,7 @@ const submitUsage = "usage: " + submitSynopsis
 const submitHelp = "The draft is plans/N.pr.md in the main worktree, which issue N's build session writes and its review session updates: the pull request's title on the first line, a blank line, then its body. Running submit approves the draft. A new build session deletes the draft that an earlier session wrote. submit pushes the branch in issue N's worktree to the push remote. When the branch lacks an open pull request, submit opens one against the base branch. Otherwise it sets the pull request's title and body from the draft. --all names each issue whose recorded build or review session has a draft. An error with one issue leaves the other issues to submit."
 
 func (e *env) runSubmit(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	s := selector{name: "submit", usage: submitUsage, kinds: kinds, candidates: submitCandidates}
-	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("submit", kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -99,7 +98,7 @@ func removePRDraft(root string, n int) error {
 // submit pushes issue n's branch, and opens or updates its pull request
 // from the draft that its build or review session wrote.
 func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(prDraftFile(n))))
+	data, err := e.checkedFile(filepath.Join(root, filepath.FromSlash(prDraftFile(n))))
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("#%d has no pull request draft: %s is missing", n, prDraftFile(n))
 	}

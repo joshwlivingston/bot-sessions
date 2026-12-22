@@ -1,35 +1,45 @@
 bot-sessions: unknown command "x" for "bot-sessions"
 Usage:
+  bot-sessions [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)
   bot-sessions [command]
 
 Available Commands:
   approve       approve the plan that each named issue's plan session showed last, or every plan session's plan with --all
   build         approve the plan and open the build session for each named issue, or for every plan session with --all
   completion    Generate the autocompletion script for the specified shell
-  continue      run the next workflow step for each issue
   doctor        check the tools that bot-sessions needs, and how to fix them
   draft         open a session that drafts an issue, or a set of linked issues, from a message and files them
   end           close each issue's sessions and remove their worktrees
   help          Help about any command
-  issue         draft and file issues
+  issue         file an issue with its labels, blockers and parent
   merge         squash-merge each pull request, or the open pull request that closes each issue
-  opt-in        write the hooks that load the rules and the approval hook into every Claude session in this repository
+  opt-in        write the hooks that load the rules and the approval hook into every session of an agent in this repository
   plan          open a plan session for each issue, or for the issues a pull request closes
-  prune         close each closed issue's sessions and remove their worktrees
+  prune         close each closed issue's sessions, remove their worktrees, and drop git's entries for deleted worktrees
   queue         keep a list of blocked issues, and run each one's next step when its blockers close
   release       cut, tag and push a release, one stage each run
+  render-plan   check issue N's plan form and render it as the plan draft
   restart       open a new session in each issue's worktree and mode, and close the old one
   review        open a review session that checks each issue's branch against the issue
   rules         print one topic of the shared rules, filled in for the current repository
   sessions      show each session that bot-sessions opened, its issue's state and its process
+  setup         open a session that checks this repository before it adopts bot-sessions
   status        show which open issues are building, ready, blocked or not ready
   submit        push each issue's branch, and open or update its pull request from the session's draft
   test          run a repository's tests on a branch or commit
   wait          wait until a session is ready for the next step
 
 Flags:
-  -C DIR          run as if bot-sessions started in DIR
-  -h, --help      help for bot-sessions
-  -v, --version   print the version
+  -C DIR                    run as if bot-sessions started in DIR
+      --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
+      --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
+  -a, --all                 run the next step for every open issue, every issue with a recorded session and every ready draft session
+  -n, --dry-run             print the commands that bot-sessions would run, and run none of them
+  -h, --help                help for bot-sessions
+      --issues-only         leave pull requests out of the numbers and ranges
+  -m, --mode string         run this stage's command for each issue instead: plan, build, review, merge or end
+      --prs-only            leave issues out of the numbers and ranges
+  -v, --version             print the version
+  -y, --yes                 with --all, run the commands without asking, and skip the opt-in question
 
 Use "bot-sessions [command] --help" for more information about a command.

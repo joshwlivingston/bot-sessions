@@ -1,0 +1,21 @@
+check issue N's plan form and render it as the plan draft
+
+A plan session writes issue N's plan form to plans/N.json in the main worktree, then runs render-plan N. render-plan checks the form, writes the rendered plan to plans/N.draft.md, and prints it. The form holds the branch and the ordered steps. Each step has a title, and at least one bullet in do and in verify:
+
+  {
+    "branch": "feat/csv-export",
+    "steps": [
+      {"title": "Add the CSV writer", "do": ["..."], "verify": ["..."]}
+    ]
+  }
+
+Each bullet and title is one line. On an invalid form, render-plan names each field to fix, exits 1, and leaves plans/N.draft.md as it is.
+
+Usage:
+  bot-sessions render-plan N
+
+Flags:
+  -h, --help   help for render-plan
+
+Global Flags:
+  -C DIR        run as if bot-sessions started in DIR

@@ -8,28 +8,28 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 )
 
-// Prompt is a session's first prompt and the folder the session worked in.
-type Prompt struct {
-	Text string
-	Cwd  string
-}
-
-// FirstPrompts reads each transcript in the folders of projects that Claude
-// Code names after dirs, and returns each one's first user message, skipping
-// the ones that Claude Code adds. A transcript that fails to read is skipped.
-// A missing projects folder yields an empty list.
-func FirstPrompts(projects string, dirs []string) ([]Prompt, error) {
+// FirstPrompts reads each transcript in the folders that Claude Code names
+// after dirs, and returns each one's first user message, skipping the ones
+// that Claude Code adds. A transcript that fails to read is skipped. A
+// missing projects folder yields an empty list. ok is always true.
+func (c Claude) FirstPrompts(dirs []string) (prompts []agent.Prompt, ok bool, err error) {
+	projects := ProjectsDir()
+	if c.ProjectsDir != nil {
+		projects = c.ProjectsDir()
+	}
 	if projects == "" {
-		return nil, nil
+		return nil, true, nil
 	}
 	folders, err := os.ReadDir(projects)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, true, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	// Claude Code names a transcript folder after the session's working
 	// directory. Drive letters can differ in case.
@@ -37,7 +37,6 @@ func FirstPrompts(projects string, dirs []string) ([]Prompt, error) {
 	for _, d := range dirs {
 		slugs[strings.ToLower(ProjectSlug(d))] = true
 	}
-	var prompts []Prompt
 	for _, d := range folders {
 		if !d.IsDir() || !slugs[strings.ToLower(d.Name())] {
 			continue
@@ -58,16 +57,16 @@ func FirstPrompts(projects string, dirs []string) ([]Prompt, error) {
 			prompts = append(prompts, p)
 		}
 	}
-	return prompts, nil
+	return prompts, true, nil
 }
 
 // firstPrompt reads a transcript up to its first user message, skipping the
 // ones that Claude Code adds itself. ok is false when the transcript lacks
 // one.
-func firstPrompt(path string) (p Prompt, ok bool, err error) {
+func firstPrompt(path string) (p agent.Prompt, ok bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return Prompt{}, false, err
+		return agent.Prompt{}, false, err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -84,9 +83,9 @@ func firstPrompt(path string) (p Prompt, ok bool, err error) {
 		if json.Unmarshal(sc.Bytes(), &line) != nil || line.Type != "user" || line.IsMeta {
 			continue
 		}
-		return Prompt{Text: strings.TrimSpace(contentText(line.Message.Content)), Cwd: line.Cwd}, true, nil
+		return agent.Prompt{Text: strings.TrimSpace(contentText(line.Message.Content)), Cwd: line.Cwd}, true, nil
 	}
-	return Prompt{}, false, sc.Err()
+	return agent.Prompt{}, false, sc.Err()
 }
 
 // contentText reads message content written as a string or as a list of
@@ -110,36 +109,17 @@ func contentText(raw json.RawMessage) string {
 	return strings.Join(texts, "\n")
 }
 
-// Turn is what a transcript records after the last prompt.
-type Turn struct {
-	// Texts holds the text of each of Claude Code's messages. Chat renders
-	// each message on its own, so a code block can't span two of them.
-	// Thinking parts and tool inputs are left out.
-	Texts []string
-	// Results holds the command of each tool use whose input has one, such
-	// as Bash or PowerShell, and its result, in order. A tool use that lacks
-	// a result yet stays out.
-	Results []ToolResult
-}
-
-// ToolResult is the command in a tool use's input, and the text of its
-// result.
-type ToolResult struct {
-	Command, Text string
-}
-
 // ReadTurn reads a transcript and returns what it records after the last
 // prompt. A subagent's messages stay out.
-func ReadTurn(path string) (Turn, error) {
+func (Claude) ReadTurn(path string) (agent.Turn, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return Turn{}, err
+		return agent.Turn{}, err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 64<<20)
-	var turn Turn
-	commands := map[string]string{}
+	var turn agent.Turn
 	for sc.Scan() {
 		var line struct {
 			Type   string `json:"type"`
@@ -153,32 +133,12 @@ func ReadTurn(path string) (Turn, error) {
 		if json.Unmarshal(sc.Bytes(), &line) != nil || line.IsSidechain {
 			continue
 		}
-		var parts []struct {
-			Type      string                   `json:"type"`
-			ID        string                   `json:"id"`
-			ToolUseID string                   `json:"tool_use_id"`
-			Input     struct{ Command string } `json:"input"`
-			Content   json.RawMessage          `json:"content"`
-		}
-		_ = json.Unmarshal(line.Message.Content, &parts)
 		switch {
 		case line.Type == "user" && !line.IsMeta && isPrompt(line.Message.Content):
-			turn = Turn{}
-			commands = map[string]string{}
-		case line.Type == "user":
-			for _, p := range parts {
-				if c, ok := commands[p.ToolUseID]; ok && p.Type == "tool_result" {
-					turn.Results = append(turn.Results, ToolResult{Command: c, Text: contentText(p.Content)})
-				}
-			}
+			turn = agent.Turn{}
 		case line.Type == "assistant":
 			if t := contentText(line.Message.Content); t != "" {
 				turn.Texts = append(turn.Texts, t)
-			}
-			for _, p := range parts {
-				if p.Type == "tool_use" && p.ID != "" && p.Input.Command != "" {
-					commands[p.ID] = p.Input.Command
-				}
 			}
 		}
 	}

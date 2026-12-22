@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -332,6 +333,90 @@ func TestReviewGateBranchBlocks(t *testing.T) {
 			}
 			reason := strings.ReplaceAll(got.Reason, shellQuote(filepath.FromSlash(worktrees[0])), "MAIN")
 			assertGolden(t, "review-gate-branch-"+tc.name, strings.ReplaceAll(reason, head[:7], "HEADSHA"))
+		})
+	}
+}
+
+func TestReviewGateBranchChecksPR(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		change func(h *gh.Head)
+		err    error
+		reason []string
+		stderr string
+	}{
+		{name: "passing"},
+		{name: "head differs", change: func(h *gh.Head) { h.SHA = "0123abcdef" },
+			reason: []string{"- PR #20's head is 0123abc, and HEAD is HEADSHA. Run `bot-sessions -C MAIN submit 14` to push HEAD. If `bot-sessions submit` fails, ask the maintainer"}},
+		{name: "running", change: func(h *gh.Head) {
+			h.Checks = append(h.Checks, gh.Check{Name: "check (ubuntu-latest)", Status: "IN_PROGRESS"})
+		}, reason: []string{"- CI checks on HEAD HEADSHA are still running: check (ubuntu-latest). Wait for them with `gh pr checks 20 --repo <owner>/<repo> --watch`."}},
+		{name: "failed", change: func(h *gh.Head) {
+			h.Checks = append(h.Checks, gh.Check{Name: "check (windows-latest)", Status: "COMPLETED", Conclusion: "FAILURE", URL: "https://github.com/o/r/actions/runs/77/job/8"})
+		}, reason: []string{
+			"- CI checks on HEAD HEADSHA failed: check (windows-latest). Read each failure at `gh run view 77 --repo <owner>/<repo> --log-failed`. Fix each failure in new commits, and after each commit review is closed, ",
+			"run `bot-sessions -C MAIN submit 14`, then show `bot-sessions -C MAIN restart 14 --reason \"<what was fixed>\"`",
+		}},
+		{name: "failed outside Actions", change: func(h *gh.Head) {
+			h.Checks = append(h.Checks, gh.Check{Name: "ci/external", State: "ERROR"})
+		}, reason: []string{"- CI checks on HEAD HEADSHA failed: ci/external. Read the failures with `gh pr checks 20 --repo <owner>/<repo>`. Fix each failure"}},
+		{name: "conflict", change: func(h *gh.Head) { h.Base, h.Mergeable = "dev", "CONFLICTING" },
+			reason: []string{"- PR #20 conflicts with dev. Run `git fetch origin` and `git merge origin/dev`, and resolve each conflict in the merge commit. After the commit review is closed, "}},
+		{name: "conflicts unknown", change: func(h *gh.Head) { h.Mergeable = "UNKNOWN" },
+			reason: []string{"- GitHub is still checking PR #20 for conflicts with main. Wait a minute, then run `gh pr view 20 --repo <owner>/<repo> --json mergeable`."}},
+		{name: "gh fails", err: errors.New("gh pr view: exit status 1"), stderr: "bot-sessions review-gate: PR #20: gh pr view: exit status 1\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := testEnv(t, t.TempDir())
+			dir := gateRepo(t, e, "feat/x")
+			head := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+			addRecord(t, e, session.Session{Issue: 14, Mode: "review", Worktree: dir, Started: time.Now()})
+			e.listBranchPRs = func(_ *env, _, _, branch string) ([]gh.BranchPR, error) {
+				if branch != "feat/x" {
+					t.Errorf("branch = %q, want feat/x", branch)
+				}
+				return []gh.BranchPR{{Number: 20}}, nil
+			}
+			e.fetchPRHead = func(_ *env, _, _ string, pr int) (gh.Head, error) {
+				h := gh.Head{Branch: "feat/x", SHA: head, Base: "main", Mergeable: "MERGEABLE",
+					Checks: []gh.Check{{Name: "lint", Status: "COMPLETED", Conclusion: "SUCCESS"}}}
+				if tc.change != nil {
+					tc.change(&h)
+				}
+				return h, tc.err
+			}
+			jobs := `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:` + head + `"},{"id":2,"status":"done","closed":true,"git_ref":"pr-review:` + head + `"}]`
+			stdout, stderr := runGate(t, e, dir, jobs, "--branch")
+			if stderr != tc.stderr {
+				t.Errorf("stderr = %q, want %q", stderr, tc.stderr)
+			}
+			if tc.reason == nil {
+				if stdout != "" {
+					t.Errorf("stdout = %q, want the turn to end", stdout)
+				}
+				return
+			}
+			var got struct{ Decision, Reason string }
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+				t.Fatalf("stdout %q: %v", stdout, err)
+			}
+			worktrees, err := e.git.WorktreePaths(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reason := strings.ReplaceAll(got.Reason, shellQuote(filepath.FromSlash(worktrees[0])), "MAIN")
+			reason = strings.ReplaceAll(reason, head[:7], "HEADSHA")
+			const opening = "This review session hands over the pull request only after its CI run on HEAD passes and its branch merges into its base branch without conflicts. Keep the turn going and send the maintainer nothing until then.\n"
+			if got.Decision != "block" || !strings.HasPrefix(reason, opening) {
+				t.Errorf("decision = %q, reason = %q, want block and %q first", got.Decision, reason, opening)
+			}
+			for _, part := range tc.reason {
+				if !strings.Contains(reason, part) {
+					t.Errorf("reason = %q, want it to contain %q", reason, part)
+				}
+			}
 		})
 	}
 }

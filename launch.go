@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -61,8 +62,19 @@ func (o opening) firstPrompt() string {
 // check, just before the worktrees are created, and may be nil.
 func (e *env) openNew(root string, sessions []opening, ask bool, before func() error, stdout io.Writer) error {
 	if ask {
-		if err := e.askOptIn(e, root, stdout); err != nil {
-			return err
+		// Each agent gets its own question, in the order the sessions name
+		// them.
+		var agents []agent.Agent
+		for _, s := range sessions {
+			a, err := e.agentNamed(e.selectedAgent(s.Issue))
+			if err == nil && !slices.ContainsFunc(agents, func(b agent.Agent) bool { return b.Name() == a.Name() }) {
+				agents = append(agents, a)
+			}
+		}
+		for _, a := range agents {
+			if err := e.askOptIn(e, root, a, stdout); err != nil {
+				return err
+			}
 		}
 	}
 	if err := e.ensurePlanFolder(root, planDir, stdout); err != nil {
@@ -133,6 +145,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 		}
 	}()
 	for _, s := range sessions {
+		s.Agent = recordAgent(e.selectedAgent(s.Issue))
 		switch {
 		case s.replace:
 			// A failed record lets every command replace the session.
@@ -146,7 +159,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			})
 		case s.existing:
 			err = e.updateSessions(func(r []session.Session) ([]session.Session, error) {
-				return append(r, session.Session{Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
+				return append(r, session.Session{Agent: s.Agent, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
 			})
 		default:
 			err = e.addWorktree(root, s, base)
@@ -159,7 +172,11 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 
 	windows := make([]runner.Window, len(sessions))
 	for i, s := range sessions {
-		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, e.claudeArgs...)}
+		extra := e.extra
+		if e.handOffArgsOnly && e.selectedAgent(s.Issue) != e.handOffAgent {
+			extra = nil
+		}
+		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, extra...)}
 	}
 	opened := e.now()
 	opening = true
@@ -171,13 +188,35 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			fmt.Fprintf(stdout, "started %s: %s\n", sessions[i].title(root), prompt)
 		}
 	})
-	if err != nil {
-		return err
-	}
 	if attach != "" {
 		fmt.Fprintf(stdout, "to see the sessions, run: %s\n", attach)
 	}
-	return e.waitStarted(sessions, opened)
+	started, failed, waitErr := e.waitStarted(sessions[:launched], opened)
+	err = errors.Join(err, waitErr)
+	// A failed plan, build or review session keeps its worktree for
+	// restart. A failed draft's wrapper moved its message out of the
+	// worktree, so the draft leaves nothing behind.
+	for _, s := range failed {
+		if s.Step().HasIssue() {
+			continue
+		}
+		if _, cerr := e.closeSession(root, session.Session{Worktree: s.Worktree}, false, false, func(string) bool { return false }, stdout); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("removing %s: %v", s.Worktree, cerr))
+		}
+	}
+	// A later refresh must honor a manual override of a queued workflow.
+	if e.agent != "" && slices.ContainsFunc(started, func(n int) bool {
+		return e.queued[n] != "" && e.queued[n] != e.agent
+	}) {
+		err = errors.Join(err, e.updateQueue(func(q *queueState) {
+			for _, n := range started {
+				if old := q.Agents[n]; old != "" && old == e.queued[n] {
+					q.Agents[n] = e.agent
+				}
+			}
+		}))
+	}
+	return err
 }
 
 // launchWait is how long launch waits for a new tab's wrapper by default.
@@ -186,16 +225,20 @@ const launchWait = 30 * time.Second
 // launchPoll is how often launch reads the records while it waits.
 const launchPoll = 200 * time.Millisecond
 
-// waitStarted waits until the wrapper in each session's tab has started
+// waitStarted waits until each wrapper has registered its child
 // since opened, or has recorded why it failed. A terminal can open a tab
 // whose command never runs, and nothing else would report it. A session
 // whose wrapper never starts gets an error on its record, unless an older
-// wrapper that may still run holds the record.
-func (e *env) waitStarted(sessions []opening, opened time.Time) error {
-	if e.launchWait <= 0 {
-		return nil
+// wrapper that may still run holds the record. failed lists the sessions
+// whose wrapper recorded an error.
+func (e *env) waitStarted(sessions []opening, opened time.Time) (started []int, failed []opening, err error) {
+	if e.launchWait <= 0 || len(sessions) == 0 {
+		for _, s := range sessions {
+			started = append(started, s.Issue)
+		}
+		return started, nil, nil
 	}
-	failed := func(s opening, reason string) error {
+	failure := func(s opening, reason string) error {
 		return fmt.Errorf("%s's %s session failed to start: %s", s.Label(), s.Mode, reason)
 	}
 	pending := slices.Clone(sessions)
@@ -204,7 +247,7 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) error {
 	for {
 		records, err := e.loadSessions()
 		if err != nil {
-			return errors.Join(append(errs, err)...)
+			return started, failed, errors.Join(append(errs, err)...)
 		}
 		pending = slices.DeleteFunc(pending, func(s opening) bool {
 			i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, s.Worktree) })
@@ -214,14 +257,16 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) error {
 			r := records[i]
 			switch {
 			case r.Error != "" && !r.Started.Before(opened):
-				errs = append(errs, failed(s, r.Error))
+				errs = append(errs, failure(s, r.Error))
+				failed = append(failed, s)
 				return true
-			case r.WrapperPID > 0 && !r.Started.Before(opened):
+			// A replacing wrapper may spend minutes closing the old session.
+			case r.WrapperPID > 0 && r.AgentPID > 0 && !r.Started.Before(opened),
+				r.ClosingPID > 0 && !r.ClosingStarted.Before(opened):
+				started = append(started, s.Issue)
 				return true
 			default:
-				// A replacing wrapper first ends the session that it
-				// replaces, which can take minutes.
-				return r.ClosingPID > 0 && !r.ClosingStarted.Before(opened)
+				return false
 			}
 		})
 		if len(pending) == 0 || time.Now().After(deadline) {
@@ -234,9 +279,9 @@ func (e *env) waitStarted(sessions []opening, opened time.Time) error {
 		if err := e.failRecord(s.Worktree, 0, reason); err != nil {
 			errs = append(errs, err)
 		}
-		errs = append(errs, failed(s, reason))
+		errs = append(errs, failure(s, reason))
 	}
-	return errors.Join(errs...)
+	return started, failed, errors.Join(errs...)
 }
 
 // within reports whether path is dir or inside it.
@@ -310,7 +355,7 @@ func (e *env) addWorktree(root string, s opening, base string) error {
 		// Left in place, it would share the path, and prune or end would
 		// remove the new session's worktree with it.
 		r = slices.DeleteFunc(r, func(old session.Session) bool { return e.samePath(old.Worktree, s.Worktree) })
-		return append(r, session.Session{Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
+		return append(r, session.Session{Agent: s.Agent, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
 	})
 	if err != nil {
 		return err
@@ -323,14 +368,6 @@ func (e *env) addWorktree(root string, s opening, base string) error {
 	return nil
 }
 
-// claudeArgs is the command line that starts Claude Code for session s
-// under root, the main worktree, with extra flags for Claude Code.
-func claudeArgs(root string, s opening, extra []string) []string {
-	return claude.Args(s.title(root), s.firstPrompt(), extra...)
-}
-
-// sessionArgs runs Claude Code through the session wrapper, which records
-// the session and cleans up after it. extra holds flags for Claude Code.
 func sessionArgs(root, self string, s opening, extra ...string) []string {
 	argv := []string{self, "session"}
 	if s.Step().HasIssue() {
@@ -347,23 +384,26 @@ func sessionArgs(root, self string, s opening, extra ...string) []string {
 		argv = append(argv, "--fresh", s.fresh)
 	}
 	argv = append(argv, "--")
-	return append(argv, claudeArgs(root, s, extra)...)
+	a := agentOrDefault(agentList(claude.Claude{}), recordedAgent(s.Agent))
+	return append(argv, a.Args(s.title(root), s.firstPrompt(), extra)...)
 }
 
 // parseSessionArgs reads the issue and mode from a session wrapper's
 // command line, as sessionArgs builds it. The program must be bot-sessions,
 // by the name that this process runs under. A draft session lacks an issue.
 func parseSessionArgs(argv []string) (*session.Session, bool) {
-	program := func(path string) string {
-		base := strings.ToLower(filepath.Base(strings.ReplaceAll(path, `\`, "/")))
-		return strings.TrimSuffix(base, ".exe")
-	}
-	if len(argv) < 2 || program(argv[0]) != program(os.Args[0]) || argv[1] != "session" {
+	if len(argv) < 2 || executableName(argv[0]) != executableName(os.Args[0]) || argv[1] != "session" {
 		return nil, false
 	}
 	s := &session.Session{}
 	issue := ""
-	for i := 2; i < len(argv) && argv[i] != "--"; i++ {
+	for i := 2; i < len(argv); i++ {
+		if argv[i] == "--" {
+			if i+1 < len(argv) {
+				s.Agent = recordAgent(agentName(argv[i+1]))
+			}
+			break
+		}
 		name, value, inline := strings.Cut(argv[i], "=")
 		if name != "--issue" && name != "--mode" {
 			continue
@@ -397,6 +437,20 @@ func parseSessionArgs(argv []string) (*session.Session, bool) {
 // planDir is the folder in the main worktree that holds the plan files.
 const planDir = prdraft.Dir
 
+// draftFolders lists the folders that a session in mode writes its drafts
+// to, with root as the main worktree. A draft session writes issue bodies
+// to the temporary folder. A plan, build or review session writes to the
+// plan folder.
+func draftFolders(root, mode string) []string {
+	switch mode {
+	case "draft":
+		return []string{os.TempDir()}
+	case "plan", "build", "review":
+		return []string{filepath.Join(root, filepath.FromSlash(planDir))}
+	}
+	return nil
+}
+
 // planFile is issue n's plan file, relative to the main worktree.
 func planFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".md"
@@ -406,6 +460,13 @@ func planFile(n int) string {
 // to the main worktree.
 func draftFile(n int) string {
 	return planDir + "/" + strconv.Itoa(n) + ".draft.md"
+}
+
+// planFormFile is the plan form that issue n's plan session writes,
+// relative to the main worktree. bot-sessions render-plan renders it as the
+// draft.
+func planFormFile(n int) string {
+	return planDir + "/" + strconv.Itoa(n) + ".json"
 }
 
 // prDraftFile is the pull request draft that issue n's build or review
@@ -428,11 +489,15 @@ func blobHash(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return blobHashBytes(data), nil
+}
+
+func blobHashBytes(data []byte) string {
 	h := sha1.New()
 	fmt.Fprintf(h, "blob %d", len(data))
 	h.Write([]byte{0})
 	h.Write(data)
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // ensurePlanFolder creates a missing plan folder and gitignores it, because
@@ -502,36 +567,60 @@ func (e *env) ignoreFolder(root, folder string) (string, error) {
 }
 
 // optInDeclined is the file in sessionsDir that records a no to the opt-in
-// question, so start asks only once in each repository.
+// question for Claude Code, so start asks only once in each repository.
+// Another agent's file adds a dash and the agent's name.
 const optInDeclined = "opt-in-declined"
 
-// offerOptIn asks once whether to write the opt-in hooks into root's
-// .claude/settings.json. A yes writes them, and an empty line or any other
-// answer records a no. When input ends before an answer, as in a script,
-// nothing is written or recorded, so the question comes back in a terminal.
-func (e *env) offerOptIn(root string, stdout io.Writer) error {
-	if hasManagedHooks(root) {
+// declinedFile is the file that records a no to a's opt-in question.
+func declinedFile(a agent.Agent) string {
+	if a.Name() == defaultAgent {
+		return optInDeclined
+	}
+	return optInDeclined + "-" + a.Name()
+}
+
+// offerOptIn asks once whether to write a's opt-in files into root, and
+// names each file that changes. A yes writes them, and an empty line or any
+// other answer records a no for a.
+// When input ends before an answer, as in a script, nothing is written or
+// recorded, so the question comes back in a terminal.
+func (e *env) offerOptIn(root string, a agent.Agent, stdout io.Writer) error {
+	if a.OptedIn(root, managedCalls) {
 		return nil
 	}
 	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return err
 	}
-	marker := filepath.Join(dir, optInDeclined)
+	marker := filepath.Join(dir, declinedFile(a))
 	if _, err := os.Stat(marker); err == nil {
 		return nil
 	}
-	fmt.Fprint(stdout, "Cover every Claude session in this repo? This writes .claude/settings.json. [y/N] ")
+	agentName := strings.ToUpper(a.Name()[:1]) + a.Name()[1:]
+	// A file that opt-in can't merge leaves the question for a later start,
+	// and the session still opens.
+	files, err := a.OptIn(root, rulesCalls(), managedCalls)
+	if err != nil {
+		fmt.Fprintf(stdout, "Skipped the question about covering every %s session in this repo: %v\n", agentName, err)
+		return nil
+	}
+	var paths []string
+	for _, f := range files {
+		if f.Changed {
+			paths = append(paths, f.Path)
+		}
+	}
+	fmt.Fprintf(stdout, "Cover every %s session in this repo? This writes %s. [y/N] ", agentName, strings.Join(paths, " and "))
 	answer, ok := readLine(e.stdin)
 	if !ok {
 		fmt.Fprintln(stdout)
 		return nil
 	}
-	if a := strings.ToLower(strings.TrimSpace(answer)); a == "y" || a == "yes" {
-		if _, err := writeOptIn(root); err != nil {
+	if ans := strings.ToLower(strings.TrimSpace(answer)); ans == "y" || ans == "yes" {
+		if err := writeFiles(root, files); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "wrote %s; review and commit it\n", claude.SettingsFile)
+		printOptIn(stdout, a, files)
 		return nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {

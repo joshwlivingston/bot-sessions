@@ -2,16 +2,21 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
@@ -20,10 +25,28 @@ import (
 // BOT_SESSIONS_HELPER. The tests unset a developer's own gh.TokenEnv, so it
 // can't change them.
 func TestMain(m *testing.M) {
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "codex") {
+		logCodexArgs(os.Args[1:])
+	}
+	if slices.Contains(os.Args[1:], "app-server") && slices.Contains(os.Args[1:], "stdio://") {
+		fakeCodexConfig(os.Args[1:])
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "sandbox" {
+		os.Exit(fakeCodexSandbox(os.Args[2:]))
+	}
 	switch os.Getenv("BOT_SESSIONS_HELPER") {
 	case "":
 		os.Unsetenv(gh.TokenEnv)
 		os.Exit(runWithFixtures(m))
+	case "report-pid":
+		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS"), []byte(fmt.Sprint(os.Getpid())), 0o644); err != nil {
+			os.Exit(1)
+		}
+		time.Sleep(time.Minute)
+		if err := os.Remove(os.Getenv("BOT_SESSIONS_ARGS")); err != nil {
+			os.Exit(1)
+		}
 	case "sleep":
 		time.Sleep(time.Minute)
 	case "spawn":
@@ -78,6 +101,13 @@ func TestMain(m *testing.M) {
 			os.Exit(runMain())
 		}
 		os.Exit(fakeHandOff())
+	case "codex-handoff":
+		// The wrapper runs the stand-in named codex. Any other call runs
+		// bot-sessions, such as the next command.
+		if !strings.HasPrefix(filepath.Base(os.Args[0]), "codex") {
+			os.Exit(runMain())
+		}
+		os.Exit(fakeHandOff())
 	case "claude-draft-handoff":
 		// The wrapper runs Claude Code with --settings first. Any other
 		// call runs bot-sessions. plan writes its arguments to the file
@@ -94,11 +124,23 @@ func TestMain(m *testing.M) {
 			os.Exit(runMain())
 		}
 		os.Exit(fakeDraftHandOff(os.Args[2]))
-	case "claude-args":
+	case "codex-args", "claude-args":
+		if os.Getenv(runner.AgentEnv) != "" {
+			wd, err := os.Getwd()
+			if err != nil || os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS")+".cwd", []byte(wd), 0o644) != nil {
+				os.Exit(1)
+			}
+			e, _ := newEnv()
+			if _, err := waitRecorded(e, wd); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+		}
 		// The arguments go to the file that BOT_SESSIONS_ARGS names, and
 		// the session's mode variable to that name plus .mode, its
-		// worktree variable to that name plus .worktree, and its gh tokens
-		// to that name plus .tokens.
+		// worktree variable to that name plus .worktree, its gh tokens
+		// to that name plus .tokens, and its TEMP and TMP to that name
+		// plus .temp.
 		data, _ := json.Marshal(os.Args[1:])
 		file := os.Getenv("BOT_SESSIONS_ARGS")
 		if err := os.WriteFile(file, data, 0o644); err != nil {
@@ -109,7 +151,15 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+		if err := os.WriteFile(file+".program", []byte(os.Getenv(runner.ProgramEnv)), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		if err := os.WriteFile(file+".worktree", []byte(os.Getenv(worktreeEnv)), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := os.WriteFile(file+".temp", []byte(tempVars()), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -148,6 +198,12 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "issue-stdin":
+		body, err := io.ReadAll(os.Stdin)
+		if err != nil || string(body) != os.Args[1] {
+			os.Exit(1)
+		}
+		fmt.Println("https://github.com/o/r/issues/3")
 	case "stdout":
 		fmt.Println(strings.Join(os.Args[1:], " "))
 	case "stderr":
@@ -229,4 +285,216 @@ func startSleeper(t *testing.T) sleeper {
 // running ignores a later process that Windows gives the same PID.
 func (s sleeper) running() bool {
 	return runner.Alive(s.pid, s.started)
+}
+
+// tempVars is the process's TEMP and TMP, as one line.
+func tempVars() string {
+	return "TEMP=" + os.Getenv("TEMP") + " TMP=" + os.Getenv("TMP")
+}
+
+// fakeCodexSandbox writes its TEMP and TMP to the file that
+// BOT_SESSIONS_ARGS names plus .probe-temp. It runs the command after --
+// when the permissions profile that -P names makes a folder in the command
+// writable, and refuses it otherwise, as Codex's sandbox does.
+// :danger-full-access runs every command.
+func fakeCodexSandbox(args []string) int {
+	i := slices.Index(args, "--")
+	p := slices.Index(args, "-P")
+	if i < 0 || p < 0 || p+1 >= i {
+		fmt.Fprintln(os.Stderr, "usage: codex sandbox -P <profile> -- <command>")
+		return 2
+	}
+	profile, command := args[p+1], args[i+1:]
+	if file := os.Getenv("BOT_SESSIONS_ARGS"); file != "" {
+		if err := os.WriteFile(file+".probe-temp", []byte(tempVars()), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	allowed := profile == ":danger-full-access" && os.Getenv("BOT_SESSIONS_HOOK_FAILURE") != "denied"
+	for _, arg := range args[:i] {
+		table, ok := strings.CutPrefix(arg, "permissions."+profile+".filesystem=")
+		if !ok {
+			continue
+		}
+		var entries map[string]string
+		_ = json.Unmarshal([]byte(strings.ReplaceAll(table, `"="`, `":"`)), &entries)
+		for folder, access := range entries {
+			if access == "write" && strings.Contains(strings.Join(command, " "), folder) && os.Getenv("BOT_SESSIONS_HOOK_FAILURE") != "denied" {
+				allowed = true
+			}
+		}
+	}
+	if os.Getenv("BOT_SESSIONS_HOOK_FAILURE") == "orphan" {
+		// Leave a child in the working folder, as Codex's Windows sandbox
+		// setup helper does when the sandbox fails.
+		child := helperCommand("sleep")
+		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_ORPHAN"), []byte(fmt.Sprint(child.Process.Pid)), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		allowed = false
+	}
+	if !allowed {
+		fmt.Fprintln(os.Stderr, "Access is denied.")
+		return 1
+	}
+	cmd := exec.Command(command[0], command[1:]...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// The stand-in exposes the effective definitions through the same two
+// read-only requests as Codex. It never runs a model or a hook. Its user
+// layer holds BOT_SESSIONS_FAKE_CODEX_USER, as JSON, and by default trusts
+// the folder that config/read names and sets windows.sandbox.
+func fakeCodexConfig(args []string) {
+	// Codex's app server refuses a profile option.
+	if slices.Contains(args, "-p") {
+		fmt.Fprintln(os.Stderr, "error: unexpected argument '-p' found")
+		os.Exit(2)
+	}
+	var hooks []map[string]any
+	var defaultPermissions any
+	permissions := map[string]map[string]any{}
+	var name string
+	servers := map[string]any{}
+	trust := "untrusted"
+	if strings.Contains(strings.Join(args, " "), "trusted_hash=") {
+		trust = "trusted"
+	}
+	problem := os.Getenv("BOT_SESSIONS_HOOK_FAILURE")
+	var reviewer any
+	switch problem {
+	case "trust":
+		trust = "untrusted"
+	case "reviewer":
+		reviewer = "auto_review"
+	case "permissions":
+		// Managed settings replace the session's default_permissions.
+		defaultPermissions = ":read-only"
+	}
+	for _, arg := range args {
+		key, definition, _ := strings.Cut(arg, "=")
+		if key == "default_permissions" && problem != "permissions" {
+			defaultPermissions = json.RawMessage(definition)
+		}
+		if profile, field, ok := strings.Cut(strings.TrimPrefix(key, "permissions."), "."); ok && strings.HasPrefix(key, "permissions.") {
+			if permissions[profile] == nil {
+				permissions[profile] = map[string]any{}
+			}
+			// The fake reads a filesystem table of quoted folders as JSON.
+			permissions[profile][field] = json.RawMessage(strings.ReplaceAll(definition, `"="`, `":"`))
+		}
+		if strings.HasPrefix(key, "mcp_servers.") {
+			name = strings.TrimPrefix(key, "mcp_servers.")
+			program, rest, _ := strings.Cut(strings.TrimPrefix(definition, "{command="), ",args=")
+			raw, _, _ := strings.Cut(rest, ",enabled=")
+			servers[name] = map[string]any{"command": json.RawMessage(program), "args": json.RawMessage(raw), "enabled": true, "required": problem != "optional", "omit_tools_from": []string{"direct", "deferred", "code_mode"}}
+		}
+		if !strings.HasPrefix(key, "hooks.") || key == "hooks.state" {
+			continue
+		}
+		hooks = append(hooks, fakeCodexHooks(strings.TrimPrefix(key, "hooks."), definition, trust)...)
+	}
+	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	for {
+		var req struct {
+			ID     int
+			Method string
+			Params struct{ Cwd string }
+		}
+		if in.Decode(&req) != nil {
+			return
+		}
+		result := map[string]any{}
+		switch req.Method {
+		case "initialized":
+			continue
+		case "config/read":
+			result["config"] = map[string]any{"approvals_reviewer": reviewer, "mcp_servers": servers, "default_permissions": defaultPermissions, "permissions": permissions}
+			user := map[string]any{"projects": map[string]any{req.Params.Cwd: map[string]string{"trust_level": "trusted"}}, "windows": map[string]string{"sandbox": "elevated"}}
+			if v := os.Getenv("BOT_SESSIONS_FAKE_CODEX_USER"); v != "" {
+				user = nil
+				if err := json.Unmarshal([]byte(v), &user); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
+			}
+			result["layers"] = []any{
+				map[string]any{"name": map[string]string{"type": "sessionFlags"}, "config": map[string]any{}},
+				map[string]any{"name": map[string]string{"type": "user", "file": filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")}, "config": user},
+			}
+		case "hooks/list":
+			result["data"] = []any{map[string]any{"hooks": hooks}}
+		}
+		if out.Encode(map[string]any{"id": req.ID, "result": result}) != nil {
+			return
+		}
+	}
+}
+
+// fakeCodexHooks lists the handlers that the session flag hooks.<event>
+// defines, with keys and hashes as long as Codex's own.
+func fakeCodexHooks(event, definition, trust string) []map[string]any {
+	var parsed struct {
+		V []struct {
+			Matcher *string
+			Hooks   []map[string]any
+		}
+	}
+	if _, err := toml.Decode("v = "+definition, &parsed); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	const source = `C:\<session-flags>\config.toml`
+	snake := regexp.MustCompile(`([a-z])([A-Z])`).ReplaceAllString(event, "${1}_${2}")
+	var hooks []map[string]any
+	for g, group := range parsed.V {
+		for i, handler := range group.Hooks {
+			h := map[string]any{"eventName": strings.ToLower(event[:1]) + event[1:], "key": fmt.Sprintf("%s:%s:%d:%d", source, strings.ToLower(snake), g, i), "source": "sessionFlags", "sourcePath": source,
+				"currentHash": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(fmt.Sprint(event, g, i, handler)))), "trustStatus": trust, "enabled": true}
+			if group.Matcher != nil {
+				h["matcher"] = *group.Matcher
+			}
+			switch handler["type"] {
+			case "mcp_tool":
+				h["handlerType"], h["server"], h["tool"], h["statusMessage"] = "mcpTool", handler["server"], handler["tool"], handler["statusMessage"]
+			case "command":
+				h["handlerType"], h["command"] = "command", handler["command"]
+			}
+			if limit, ok := handler["additionalContextLimit"]; ok {
+				h["additionalContextLimit"] = limit
+			}
+			hooks = append(hooks, h)
+		}
+	}
+	return hooks
+}
+
+// logCodexArgs appends args to the file that BOT_SESSIONS_CODEX_LOG names,
+// one JSON list per line.
+func logCodexArgs(args []string) {
+	file := os.Getenv("BOT_SESSIONS_CODEX_LOG")
+	if file == "" {
+		return
+	}
+	data, _ := json.Marshal(args)
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err == nil {
+		_, err = f.Write(append(data, '\n'))
+		f.Close()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }

@@ -18,11 +18,6 @@ Weight is what a change adds for someone to maintain: code, files, formats and c
 
 - Comments say why. They leave out what the code does.
 
-## Spending
-
-- Any paid model call needs the maintainer's go-ahead each time.
-- A failed CI run on `main` starts one draft session without the go-ahead.
-
 ## Proofreading
 
 When asked to proofread a file:
@@ -39,11 +34,11 @@ Rules for this repository go in this section.
 
 ### Code layout
 
-Commands live in `package main`. Code that wraps one external program or forms its own boundary lives in its own package under `internal/`. The approval hook, which `bot-sessions approval` runs before each shell command in a session, forms its own boundary and lives in `internal/approval`. The chat check in `internal/chatcheck` and the `bot-sessions issue create` prompt in `internal/issueprompt` form their own boundaries too.
+Commands live in `package main`. Code that wraps one external program or forms its own boundary lives in its own package under `internal/`. The approval hook, which `bot-sessions approval` runs before each shell command in a session, forms its own boundary and lives in `internal/approval`. The chat check in `internal/chatcheck` and the `bot-sessions issue` prompt in `internal/issueprompt` form their own boundaries too.
 
 ### README
 
-The README shows the workflow as a Mermaid diagram before the first step section. Each step of the workflow gets a section in the README with one code block, one command and at most one sentence. Flags and command details stay in `bot-sessions <command> -h`. The README stays under 100 lines.
+The README shows the workflow as a Mermaid diagram before the first step section. Each step of the workflow gets a section in the README with one code block, one command and at most one sentence. Flags and command details stay in `bot-sessions <command> -h`. The README stays under 100 lines, leaving out the Supported agents table.
 
 ### Cutting a release
 

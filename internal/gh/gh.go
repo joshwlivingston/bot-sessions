@@ -129,6 +129,11 @@ func (g GH) Output(dir string, env []string, args ...string) ([]byte, error) {
 	return g.run(context.Background(), call{dir: dir, env: env}, args...)
 }
 
+// Input sends the checked draft bytes without reopening a mutable file.
+func (g GH) Input(dir string, stdin io.Reader, args ...string) ([]byte, error) {
+	return g.run(context.Background(), call{dir: dir, stdin: stdin}, args...)
+}
+
 // Version runs gh --version and reads its output.
 func (g GH) Version() (version.Info, error) {
 	out, err := g.Output("", nil, "--version")

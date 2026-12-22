@@ -2,6 +2,14 @@ show which open issues are building, ready, blocked or not ready
 
 Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready now lists only issues with the bot-sessions label, which a person with write access adds to approve an issue for bot-sessions. Not ready lists the open issues without it that are neither building nor blocked. An issue whose author lacks write access and edited its body after the label was added shows edited by @LOGIN after labeling.
 
+Auto mode: an auto file lists the bot-sessions commands that run without the approval prompt, one command name per line, such as merge. A file at one of three levels sets them. The first level that holds a file wins whole, and the levels never merge:
+
+  issue  plans/N.auto in the main worktree, which --auto writes for issue N
+  repo   .bot-sessions/auto in the repository
+  user   bot-sessions/auto in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
+
+An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed, and bot-sessions status N shows the error. A command line with --auto always asks. bot-sessions status shows each issue's auto commands and their level.
+
 Usage:
   bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [--all | N...]
 

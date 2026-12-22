@@ -43,6 +43,64 @@ func TestRuleTopicsFitInHookOutput(t *testing.T) {
 	}
 }
 
+func TestSessionRulesInLinkedWorktree(t *testing.T) {
+	t.Parallel()
+	e, repo, _, _ := newRulesRepo(t)
+	writeRule(t, repo, "override", "tests", "main checkout")
+	mustGit(t, e.dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "init")
+	wt := filepath.Join(t.TempDir(), "linked")
+	mustGit(t, e.dir, "worktree", "add", "--detach", wt, "HEAD")
+	dir := filepath.Join(wt, ".bot-sessions", "rules")
+	writeRule(t, dir, "override", "shared-rules", "Prefer shared rules.")
+	writeRule(t, dir, "override", "tests", "")
+	large := strings.Repeat("long rule\n", 2000)
+	writeRule(t, dir, "added", "a", large+"{upstreamRepo} {baseBranch} {upstreamRemote} {pushRemote}")
+	for i := 1; i <= 10; i++ {
+		writeRule(t, dir, "added", fmt.Sprintf("b%02d", i), fmt.Sprint(i))
+	}
+	got, err := e.sessionRules(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := *e
+	linked.dir = wt
+	var expected []string
+	for _, call := range rulesCalls() {
+		_, want, stderr := runRulesCmd(t, &linked, strings.Fields(call)[1:]...)
+		if stderr != "" || got[call] != want {
+			t.Fatalf("%s differs from the linked checkout: %s", call, stderr)
+		}
+		if want != "" {
+			expected = append(expected, want)
+		}
+	}
+	var loaded []string
+	for _, call := range rulesCalls() {
+		text, err := e.ruleText(wt, call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text != "" {
+			loaded = append(loaded, text)
+		}
+	}
+	if !slices.Equal(loaded, expected) {
+		t.Fatal("the rules hook text differs from the linked checkout")
+	}
+	if _, err := e.ruleText(wt, "status"); err == nil || err.Error() != `unknown rule call "status"` {
+		t.Fatalf("unknown call: %v", err)
+	}
+	if !strings.Contains(got["rules shared-rules"], precedence) || got["rules tests"] != "" || !strings.HasPrefix(got["rules added 1"], large) || got["rules added 10"] != "9\n" {
+		t.Fatal("wrong precedence, override or added slots")
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "override", "checklists.md"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sessionRules(wt); err == nil || !strings.Contains(err.Error(), "checklists.md") {
+		t.Fatalf("unreadable rules: %v", err)
+	}
+}
+
 func TestRuleTopicsMatchFiles(t *testing.T) {
 	t.Parallel()
 	entries, err := ruleTopicFiles.ReadDir("rules")
@@ -71,7 +129,7 @@ func TestRulePartsHoldKeptSections(t *testing.T) {
 			t.Errorf("the shared rules lack %q", h)
 		}
 	}
-	for _, h := range []string{"Least weight", "Verify independently", "Comments", "Spending", "Proofreading", "This project"} {
+	for _, h := range []string{"Least weight", "Verify independently", "Comments", "Proofreading", "This project"} {
 		if headings[h] {
 			t.Errorf("the shared rules hold %q", h)
 		}
