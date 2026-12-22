@@ -301,7 +301,7 @@ func (e *env) prGateLines(dir string, issue int, head string) ([]string, error) 
 	}
 	fix := newAfterFix(root, issue)
 	if h.SHA != head {
-		return []string{fmt.Sprintf("PR #%d's head is %s, and HEAD is %s. Run `%s` to push HEAD.", pr, shortSHA(h.SHA), shortSHA(head), fix.submit)}, nil
+		return []string{fmt.Sprintf("PR #%d's head is %s, and HEAD is %s. Run `%s` to push HEAD. If `bot-sessions submit` fails, ask the maintainer with a question tool that keeps the turn going, such as `AskUserQuestion`.", pr, shortSHA(h.SHA), shortSHA(head), fix.submit)}, nil
 	}
 	repo := e.handoverRepo(root, remote)
 	var lines []string
@@ -310,7 +310,7 @@ func (e *env) prGateLines(dir string, issue int, head string) ([]string, error) 
 		lines = append(lines, fmt.Sprintf("CI checks on HEAD %s are still running: %s. Wait for them with `gh pr checks %d --repo %s --watch`.", shortSHA(head), gh.CheckNames(running), pr, repo))
 	}
 	if len(failed) > 0 {
-		lines = append(lines, fmt.Sprintf("CI checks on HEAD %s failed: %s. %s Fix each failure in new commits, and after each commit review is closed, %s", shortSHA(head), gh.CheckNames(failed), readFailures(failed, repo), fix.text()))
+		lines = append(lines, fmt.Sprintf("CI checks on HEAD %s failed: %s. %s Fix each failure in new commits, and after each commit review is closed, %s", shortSHA(head), gh.CheckNames(failed), readFailures(pr, failed, repo), fix.text()))
 	}
 	switch h.Mergeable {
 	case "MERGEABLE":
@@ -324,7 +324,7 @@ func (e *env) prGateLines(dir string, issue int, head string) ([]string, error) 
 
 // readFailures names the command that prints each failed Actions run's log,
 // or the details page of a check outside Actions.
-func readFailures(failed []gh.Check, repo string) string {
+func readFailures(pr int, failed []gh.Check, repo string) string {
 	var reads []string
 	seen := map[string]bool{}
 	for _, c := range failed {
@@ -338,7 +338,7 @@ func readFailures(failed []gh.Check, repo string) string {
 		}
 	}
 	if len(reads) == 0 {
-		return fmt.Sprintf("Read the failures with `gh pr checks --repo %s`.", repo)
+		return fmt.Sprintf("Read the failures with `gh pr checks %d --repo %s`.", pr, repo)
 	}
 	return "Read each failure at " + strings.Join(reads, ", ") + "."
 }

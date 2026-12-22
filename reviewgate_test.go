@@ -348,7 +348,7 @@ func TestReviewGateBranchChecksPR(t *testing.T) {
 	}{
 		{name: "passing"},
 		{name: "head differs", change: func(h *gh.Head) { h.SHA = "0123abcdef" },
-			reason: []string{"- PR #20's head is 0123abc, and HEAD is HEADSHA. Run `bot-sessions -C MAIN submit 14` to push HEAD."}},
+			reason: []string{"- PR #20's head is 0123abc, and HEAD is HEADSHA. Run `bot-sessions -C MAIN submit 14` to push HEAD. If `bot-sessions submit` fails, ask the maintainer"}},
 		{name: "running", change: func(h *gh.Head) {
 			h.Checks = append(h.Checks, gh.Check{Name: "check (ubuntu-latest)", Status: "IN_PROGRESS"})
 		}, reason: []string{"- CI checks on HEAD HEADSHA are still running: check (ubuntu-latest). Wait for them with `gh pr checks 20 --repo <owner>/<repo> --watch`."}},
@@ -358,6 +358,9 @@ func TestReviewGateBranchChecksPR(t *testing.T) {
 			"- CI checks on HEAD HEADSHA failed: check (windows-latest). Read each failure at `gh run view 77 --repo <owner>/<repo> --log-failed`. Fix each failure in new commits, and after each commit review is closed, ",
 			"run `bot-sessions -C MAIN submit 14`, then show `bot-sessions -C MAIN restart 14 --reason \"<what was fixed>\"`",
 		}},
+		{name: "failed outside Actions", change: func(h *gh.Head) {
+			h.Checks = append(h.Checks, gh.Check{Name: "ci/external", State: "ERROR"})
+		}, reason: []string{"- CI checks on HEAD HEADSHA failed: ci/external. Read the failures with `gh pr checks 20 --repo <owner>/<repo>`. Fix each failure"}},
 		{name: "conflict", change: func(h *gh.Head) { h.Base, h.Mergeable = "dev", "CONFLICTING" },
 			reason: []string{"- PR #20 conflicts with dev. Run `git fetch origin` and `git merge origin/dev`, and resolve each conflict in the merge commit. After the commit review is closed, "}},
 		{name: "conflicts unknown", change: func(h *gh.Head) { h.Mergeable = "UNKNOWN" },
