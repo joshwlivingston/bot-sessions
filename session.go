@@ -100,6 +100,8 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer) (err error) {
 	worktree := e.dir
 	var message []byte
+	// named reports whether the error already names the kept message.
+	moved, named := false, false
 	// launch removes a failed draft's worktree and prompt file. The message
 	// moves out first, so draft --file can start it again.
 	keepMessage := func() {
@@ -108,7 +110,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 		}
 		if kept, err := keepDraftMessage(message); err == nil {
 			_ = os.Remove(e.path(opts.promptFile))
-			opts.promptFile, message = kept, nil
+			opts.promptFile, message, moved = kept, nil, true
 		}
 	}
 	// A wrapper that fails before the agent starts waits for Enter. Its
@@ -125,7 +127,12 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 			_ = e.dropOwnRecord(worktree, os.Getpid())
 		default:
 			keepMessage()
-			_ = e.failRecord(worktree, os.Getpid(), err.Error())
+			reason := err.Error()
+			// launch prints the recorded error, and the tab may be hidden.
+			if moved && !named {
+				reason += "; the first prompt stays in " + opts.promptFile
+			}
+			_ = e.failRecord(worktree, os.Getpid(), reason)
 		}
 	}()
 	if opts.promptFile != "" {
@@ -219,6 +226,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	})
 	if errors.Is(err, agent.ErrAccess) {
 		keepMessage()
+		named = true
 		return fmt.Errorf("%w\n  Retry:  %s", err, quoteWords(e.retryStart(root, *opts)))
 	}
 	if err != nil {

@@ -452,6 +452,38 @@ func TestCodexSessionRejectsUnsafeSettings(t *testing.T) {
 	}
 }
 
+func TestCodexDraftFailureNamesTheKeptMessage(t *testing.T) {
+	installCodexHelper(t)
+	e, wt := startedSession(t)
+	temp := t.TempDir()
+	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(name, temp)
+	}
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	writeFile(t, prompt, "a finding")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "trust")
+	t.Setenv("BOT_SESSIONS_ARGS", filepath.Join(t.TempDir(), "args"))
+	e.moveTo(wt)
+	var stderr strings.Builder
+	e.run([]string{"session", "--mode", "draft", "--prompt-file", prompt, "--", "codex"}, io.Discard, &stderr)
+	kept, err := filepath.Glob(filepath.Join(temp, "bot-sessions-draft-*.md"))
+	if err != nil || len(kept) != 1 || readFile(t, kept[0]) != "a finding" {
+		t.Fatalf("kept messages %q, %v, want one that holds the finding", kept, err)
+	}
+	if _, err := os.Stat(prompt); !os.IsNotExist(err) {
+		t.Errorf("prompt file stays: %v", err)
+	}
+	suffix := "; the first prompt stays in " + kept[0]
+	if got := stderr.String(); !strings.Contains(got, "trust") || !strings.HasSuffix(got, suffix+"\n") {
+		t.Errorf("stderr %q, want the trust error and %q", got, suffix)
+	}
+	records, err := e.loadSessions()
+	if err != nil || len(records) != 1 || !strings.Contains(records[0].Error, "trust") || !strings.HasSuffix(records[0].Error, suffix) {
+		t.Fatalf("records %+v, error %v, want the trust error and %q", records, err, suffix)
+	}
+}
+
 func TestSessionRecordsAndCleansUp(t *testing.T) {
 	e, wt := startedSession(t)
 	copied := filepath.Join(t.TempDir(), "records.json")
