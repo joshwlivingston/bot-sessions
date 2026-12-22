@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -272,6 +273,53 @@ func TestDoctorCodexSandbox(t *testing.T) {
 			}
 			if left, err := os.ReadDir(plans); err != nil || len(left) != 0 {
 				t.Errorf("plan folder holds %v, %v, want it empty", left, err)
+			}
+		})
+	}
+}
+
+func TestDoctorCodexSandboxTemp(t *testing.T) {
+	installCodexHelper(t)
+	for _, refused := range []bool{false, true} {
+		t.Run(fmt.Sprintf("refused=%t", refused), func(t *testing.T) {
+			dir := newRepo(t)
+			e := testEnv(t, dir)
+			fakeStart(t, e, "linux")
+			e.codexSandbox = defaultCodexSandbox
+			temp := t.TempDir()
+			for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+				t.Setenv(name, temp)
+			}
+			cache := t.TempDir()
+			t.Setenv("LOCALAPPDATA", cache)
+			t.Setenv("XDG_CACHE_HOME", cache)
+			if runtime.GOOS == "darwin" {
+				// macOS keeps the cache folder in HOME.
+				t.Setenv("HOME", cache)
+			}
+			grant := codex.CanGrant
+			t.Cleanup(func() { codex.CanGrant = grant })
+			codex.CanGrant = func(folder string) bool { return !refused || !e.samePath(folder, temp) }
+			want := temp
+			if refused {
+				cacheDir, err := os.UserCacheDir()
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = filepath.Join(cacheDir, "Temp")
+			}
+			file := filepath.Join(t.TempDir(), "args")
+			t.Setenv("BOT_SESSIONS_ARGS", file)
+			var stdout, stderr bytes.Buffer
+			e.run([]string{"doctor", "--agent", "codex"}, &stdout, &stderr)
+			if !strings.Contains(stdout.String(), "ok   codex sandbox: ") {
+				t.Fatalf("stdout = %q, want an ok codex sandbox line", stdout.String())
+			}
+			if got, vars := readFile(t, file+".probe-temp"), "TEMP="+want+" TMP="+want; got != vars {
+				t.Errorf("test file's command got %q, want %q", got, vars)
+			}
+			if got := os.Getenv("TEMP"); got != temp {
+				t.Errorf("doctor changed TEMP to %q, want %q", got, temp)
 			}
 		})
 	}
