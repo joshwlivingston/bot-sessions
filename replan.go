@@ -21,7 +21,7 @@ func newReplanCmd(e *env) *cobra.Command {
 			return e.runReplan(reason, kinds, args, stdout, stderr)
 		}),
 	}
-	cmd.Flags().StringVar(&reason, "reason", "", "add this reason for starting over to each new session's first prompt")
+	cmd.Flags().StringVar(&reason, "reason", "", "add this reason for going back to each new session's first prompt")
 	addKindFlags(cmd.Flags(), &kinds)
 	addAgentFlags(cmd, e)
 	return cmd

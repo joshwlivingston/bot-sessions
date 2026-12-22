@@ -13,7 +13,7 @@ Flags:
   -h, --help                help for replan
       --issues-only         leave pull requests out of the numbers and ranges
       --prs-only            leave issues out of the numbers and ranges
-      --reason string       add this reason for starting over to each new session's first prompt
+      --reason string       add this reason for going back to each new session's first prompt
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR
