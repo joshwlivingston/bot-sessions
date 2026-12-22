@@ -265,16 +265,23 @@ func TestIssueDraftInsideFiledDraftSessionOpensAtOnce(t *testing.T) {
 }
 
 func TestIssueDraftKeepsSetupAgent(t *testing.T) {
-	for _, tt := range []struct{ recorded, want, unwanted string }{
-		{"codex", "codex", "claude"},
-		{"", "claude", "codex"},
+	for _, tt := range []struct {
+		name, recorded, want, unwanted string
+		elsewhere                      bool
+	}{
+		{"codex", "codex", "codex", "claude", false},
+		{"claude", "", "claude", "codex", false},
+		{"codex elsewhere", "codex", "claude", "codex", true},
 	} {
-		t.Run(tt.want, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			e := testEnv(t, newStartRepo(t))
 			argvs := fakeStart(t, e, "windows")
 			e.lookPath = missingTool(tt.unwanted)
 			folder := t.TempDir()
 			addRecord(t, e, session.Session{Mode: session.SetupMode, Worktree: folder, Agent: tt.recorded})
+			if tt.elsewhere {
+				folder = t.TempDir()
+			}
 			t.Setenv(worktreeEnv, folder)
 			if code, _, stderr := runDraftCode(e, "x"); code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
