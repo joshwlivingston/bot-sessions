@@ -1,8 +1,8 @@
 // Package broker runs the approval broker. Each session's wrapper runs one,
-// and so does the approval server of a Codex session that bot-sessions
-// didn't open. It issues one-use tickets for commands that the maintainer
-// approved, and checks each protected bot-sessions command that runs in the
-// session.
+// and so does the approval server of a session that bot-sessions didn't
+// open. It issues one-use tickets for commands that the maintainer approved
+// through the run tool of the bot-sessions MCP server, and checks each
+// protected bot-sessions command that runs in the session.
 package broker
 
 import (
@@ -12,44 +12,35 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
-	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // ErrApproval is the error of a protected command that lacks the
 // maintainer's approval.
-var ErrApproval = errors.New("this command needs fresh maintainer approval in a live session")
+var ErrApproval = errors.New("in a session, this bot-sessions command runs only through the run tool of the bot-sessions MCP server, which asks the maintainer first; never run it from a shell in a session")
 
-// Call is the hook call that asked for a command's approval.
-type Call struct {
-	Session, Turn, ID, Event string
-	Command, Cwd, Shell      string
-	// Transcript is the path of the session's Codex rollout.
-	Transcript string
-}
-
-// Grant is a call and the bot-sessions commands that the maintainer
-// approved for it.
+// Grant holds the bot-sessions commands that the maintainer approved for one
+// call of the run tool. A grant without actions drops the grant that Ref
+// names, after its command ran.
 type Grant struct {
-	Call    Call
+	Ref     string
 	Actions []approval.Action
 }
 
 type ticket struct {
 	Grant
 	expires time.Time
-	runner  runner.Process
+	// helper is the approval server that runs the approved command as its
+	// child.
+	helper runner.Process
 }
 
 // Broker listens for the session's approval helper, runners and protected
@@ -59,7 +50,7 @@ type Broker struct {
 	net.Listener
 	owner, wrapper, agentProc runner.Process
 	agent                     agent.Agent
-	mode, shell, self         string
+	mode, self                string
 	commands                  approval.Commands
 	mu                        sync.Mutex
 	helper                    net.Conn
@@ -79,7 +70,7 @@ func NewBroker(a agent.Agent, mode, self string, commands approval.Commands) (*B
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{Listener: l, owner: p, wrapper: p, agent: a, mode: mode, self: self, commands: commands, shell: Shell(), tickets: map[string]*ticket{}}, nil
+	return &Broker{Listener: l, owner: p, wrapper: p, agent: a, mode: mode, self: self, commands: commands, tickets: map[string]*ticket{}}, nil
 }
 
 // DirectKey is the endpoint of the direct broker that serves the agent
@@ -99,36 +90,17 @@ func NewDirect(a agent.Agent, self string, commands approval.Commands) (*Broker,
 	if err != nil {
 		return nil, err
 	}
-	b := &Broker{Listener: l, owner: chain[0], agentProc: chain[1], agent: a, self: self, commands: commands, shell: Shell(), tickets: map[string]*ticket{}}
+	b := &Broker{Listener: l, owner: chain[0], agentProc: chain[1], agent: a, self: self, commands: commands, tickets: map[string]*ticket{}}
 	go b.serve()
 	return b, nil
 }
 
-// Authorize issues a ticket for g, and returns the command that redeems it.
-// A grant without actions ends its call.
+// Authorize issues a ticket for g to the direct broker's own process, the
+// approval server, and returns the ticket's reference.
 func (b *Broker) Authorize(g Grant) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	r := b.register(g)
-	if !r.OK {
-		return "", ErrApproval
-	}
-	return r.Run, nil
-}
-
-// Shell is the shell that runs an approved command: PowerShell on Windows,
-// and bash, or sh without it, elsewhere.
-func Shell() string {
-	if runtime.GOOS == "windows" {
-		if pwsh, err := exec.LookPath("pwsh"); err == nil {
-			return pwsh
-		}
-		return "powershell.exe"
-	}
-	if _, err := os.Stat("/bin/bash"); err != nil {
-		return "/bin/sh"
-	}
-	return "/bin/bash"
+	return b.register(g, b.owner).Ref, nil
 }
 
 // Endpoint locates the broker.
@@ -167,21 +139,21 @@ func (b *Broker) Close() error {
 	return err
 }
 
-// Request is a message to the broker. Role names the sender: helper, run,
-// done or invoke.
+// Request is a message to the broker. Role names the sender: helper or
+// invoke.
 type Request struct {
-	Role, Ref, Dir string
-	Args           []string
-	Skip           bool
+	Role, Dir string
+	Args      []string
+	Skip      bool
 }
 
 // Response is the broker's answer to a request. Self is the installed
-// bot-sessions that the wrapper runs.
+// bot-sessions that the wrapper runs, and Ref names a grant that the broker
+// registered.
 type Response struct {
-	OK                     bool
-	Mode, Shell, Run, Self string
-	Call                   Call
-	Action                 *approval.Action
+	OK              bool
+	Mode, Ref, Self string
+	Action          *approval.Action
 }
 
 func (b *Broker) handle(c net.Conn) {
@@ -223,7 +195,7 @@ func (b *Broker) handle(c net.Conn) {
 		b.mu.Unlock()
 		defer func() { b.mu.Lock(); b.helper = nil; clear(b.tickets); b.mu.Unlock() }()
 		_ = c.SetDeadline(time.Time{})
-		if enc.Encode(Response{OK: true, Mode: b.mode, Shell: b.shell}) != nil {
+		if enc.Encode(Response{OK: true, Mode: b.mode}) != nil {
 			return
 		}
 		for {
@@ -232,7 +204,7 @@ func (b *Broker) handle(c net.Conn) {
 				return
 			}
 			b.mu.Lock()
-			reply := b.register(g)
+			reply := b.register(g, peer)
 			b.mu.Unlock()
 			if enc.Encode(reply) != nil {
 				return
@@ -247,8 +219,7 @@ func (b *Broker) handle(c net.Conn) {
 
 // helperChain reports whether chain, from the helper up to the agent at
 // index agentAt, is the agent starting its approval helper. A shell
-// descendant may redeem a ticket but cannot impersonate the stdio server
-// that the agent starts. The agent itself, such as the node.exe that runs
+// descendant cannot impersonate the stdio server that the agent starts. The agent itself, such as the node.exe that runs
 // Codex CLI's npm package, is trusted because Start checked that the wrapper started it.
 func helperChain(a agent.Agent, chain []runner.Process, agentAt int) bool {
 	helpers := a.HelperPrograms()
@@ -263,83 +234,52 @@ func helperChain(a agent.Agent, chain []runner.Process, agentAt int) bool {
 	return true
 }
 
-func (b *Broker) register(g Grant) Response {
-	c := g.Call
+// register issues a ticket for g to helper, the approval server that runs
+// the approved command, or drops the ticket that a grant without actions
+// names.
+func (b *Broker) register(g Grant, helper runner.Process) Response {
 	for ref, t := range b.tickets {
-		old := t.Call
-		if time.Now().After(t.expires) || old.Session == c.Session && old.Turn == c.Turn && (c.ID == "" || c.ID == old.ID) {
+		if time.Now().After(t.expires) {
 			delete(b.tickets, ref)
 		}
 	}
-	// A grant without actions ends its call, such as after the command ran
-	// or the turn stopped, and only drops the call's tickets.
 	if len(g.Actions) == 0 {
+		if t := b.tickets[g.Ref]; t != nil && t.helper == helper {
+			delete(b.tickets, g.Ref)
+		}
 		return Response{OK: true}
-	}
-	if c.Shell != b.shell {
-		return Response{}
 	}
 	ref := rand.Text()
-	b.tickets[ref] = &ticket{Grant: g, expires: time.Now().Add(5 * time.Minute)}
-	program := "'" + strings.ReplaceAll(b.self, "'", "'\\''") + "'"
-	if IsPowerShell(b.shell) {
-		program = "& '" + strings.ReplaceAll(b.self, "'", "''") + "'"
-	}
-	run := program + " approval run " + ref
-	if IsPowerShell(b.shell) {
-		run += "; exit $LASTEXITCODE"
-	}
-	return Response{OK: true, Run: run}
+	b.tickets[ref] = &ticket{Grant: Grant{Ref: ref, Actions: g.Actions}, expires: time.Now().Add(5 * time.Minute), helper: helper}
+	return Response{OK: true, Ref: ref}
 }
 
-// consume answers a runner or a bot-sessions command. chain runs from the
-// peer up to the agent. same reports whether the peer runs the wrapper's
-// file.
+// consume answers a bot-sessions command. chain runs from the peer up to the
+// agent. same reports whether the peer runs the wrapper's file. A protected
+// command runs only as a descendant of the approval server that holds its
+// ticket.
 func (b *Broker) consume(r Request, chain []runner.Process, same bool) Response {
-	switch r.Role {
-	case "run":
-		t := b.tickets[r.Ref]
-		if t == nil || t.runner.PID != 0 || time.Now().After(t.expires) || !sameDir(t.Call.Cwd, r.Dir) {
-			return Response{}
+	if r.Role != "invoke" || len(r.Args) == 0 || r.Args[0] == "session" {
+		return Response{}
+	}
+	// The run tool runs the installed bot-sessions, so another file only
+	// runs the commands that a setup session leaves unprotected.
+	mode := b.mode
+	if !same {
+		mode = session.SetupMode
+	}
+	name := approval.CommandName(r.Args)
+	if len(b.agent.HelperPrograms()) == 0 || !b.commands[name].Protected(name, r.Args, mode, r.Skip) {
+		return Response{OK: true, Mode: b.mode, Self: b.self}
+	}
+	for _, t := range b.tickets {
+		if time.Now().After(t.expires) || !slices.Contains(chain[1:], t.helper) {
+			continue
 		}
-		t.runner = chain[0]
-		return Response{OK: true, Call: t.Call}
-	case "done":
-		if t := b.tickets[r.Ref]; t != nil && t.runner == chain[0] {
-			delete(b.tickets, r.Ref)
-		}
-		return Response{OK: true}
-	case "invoke":
-		if len(r.Args) == 0 {
-			return Response{}
-		}
-		if r.Args[0] == "session" {
-			return Response{}
-		}
-		// The hook asks before another bot-sessions file runs any command
-		// that a setup session protects.
-		mode := b.mode
-		if !same {
-			mode = session.SetupMode
-		}
-		name := r.Args[0]
-		if strings.HasPrefix(name, "-") || issuerange.IsArg(name) {
-			// A flag or an issue before any command word names the root
-			// command.
-			name = ""
-		}
-		if len(b.agent.HelperPrograms()) == 0 || !b.commands[name].Protected(name, r.Args, mode, r.Skip) {
-			return Response{OK: true, Mode: b.mode, Self: b.self}
-		}
-		for _, t := range b.tickets {
-			if time.Now().After(t.expires) || !slices.Contains(chain[1:], t.runner) {
-				continue
-			}
-			for i, a := range t.Actions {
-				if slices.Equal(a.Args, r.Args) && sameDir(a.Dir, r.Dir) && b.runs(a, chain[0], same) {
-					t.Actions = slices.Delete(t.Actions, i, i+1)
-					return Response{OK: true, Mode: b.mode, Self: b.self, Action: &a}
-				}
+		for i, a := range t.Actions {
+			if slices.Equal(a.Args, r.Args) && sameDir(a.Dir, r.Dir) && b.runs(a, chain[0], same) {
+				t.Actions = slices.Delete(t.Actions, i, i+1)
+				return Response{OK: true, Mode: b.mode, Self: b.self, Action: &a}
 			}
 		}
 	}
@@ -468,45 +408,4 @@ func Invoke(agents []agent.Agent, dir string, args []string, skip bool) (Respons
 		c.Close()
 	}
 	return r, c != nil, err
-}
-
-// Run runs the approved command that the ticket ref names, once, and
-// returns its exit code.
-func Run(agents []agent.Agent, ref, dir string) (int, error) {
-	c, r, err := Dial(agents, Request{Role: "run", Ref: ref, Dir: dir}, "")
-	if err != nil {
-		return 1, err
-	}
-	c.Close()
-	defer func() {
-		if done, _, _ := Dial(agents, Request{Role: "done", Ref: ref}, ""); done != nil {
-			done.Close()
-		}
-	}()
-	call := r.Call
-	args := []string{"-c", call.Command}
-	if IsPowerShell(call.Shell) {
-		args = []string{"-NoProfile", "-NonInteractive", "-Command", call.Command}
-	}
-	cmd := exec.Command(call.Shell, args...)
-	cmd.Dir = call.Cwd
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err = cmd.Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return exit.ExitCode(), nil
-	}
-	if err != nil {
-		return 1, err
-	}
-	return 0, nil
-}
-
-// IsPowerShell reports whether shell runs PowerShell.
-func IsPowerShell(shell string) bool {
-	switch strings.TrimSuffix(strings.ToLower(filepath.Base(shell)), ".exe") {
-	case "pwsh", "powershell":
-		return true
-	}
-	return false
 }

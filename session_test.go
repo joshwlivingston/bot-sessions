@@ -524,7 +524,7 @@ func TestCodexSession(t *testing.T) {
 				t.Fatalf("args %q, %v", got, err)
 			}
 			settings := strings.Join(got[:len(got)-3], " ")
-			for _, required := range []string{"hooks.SessionStart=", "hooks.PreToolUse=", `tool="rules"`, `onFailure="block"`, "trusted_hash=", "omit_tools_from="} {
+			for _, required := range []string{"hooks.SessionStart=", "hooks.PreToolUse=", `tool="rules"`, `onFailure="block"`, "trusted_hash=", `tool="check"`} {
 				if !strings.Contains(settings, required) {
 					t.Errorf("missing %q in %s", required, settings)
 				}

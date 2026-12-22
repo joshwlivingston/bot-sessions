@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/approvalserver"
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
@@ -31,16 +32,18 @@ func newApprovalCmd(e *env) *cobra.Command {
 	// didn't open, from the repository's opt-in settings.
 	cmd.AddCommand(&cobra.Command{Use: "serve [WRAPPER]", Hidden: true, Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		self, _ := e.selfPath()
+		s := &approvalserver.Server{
+			Commands: approvalCommands(),
+			Resolve:  e.approvalTargets,
+			Rules:    e.ruleText,
+			Ask:      approvalserver.Elicit,
+			Run:      approvalserver.Program(self),
+			ReadTurn: codex.Codex{}.ReadTurn,
+		}
 		if len(args) == 0 {
-			return codex.Direct(cmd.Context(), self, approvalCommands(), e.approvalTargets, e.ruleText)
+			return approvalserver.Direct(cmd.Context(), codex.Codex{}, self, s)
 		}
-		return codex.Helper(cmd.Context(), agentList(e.claude), args[0], self, approvalCommands(), e.approvalTargets, e.ruleText)
-	}}, &cobra.Command{Use: "run REFERENCE", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		code, err := broker.Run(agentList(e.claude), args[0], e.dir)
-		if err == nil && code != 0 {
-			return exitCodeError{code}
-		}
-		return err
+		return approvalserver.Helper(cmd.Context(), agentList(e.claude), args[0], s)
 	}})
 	return cmd
 }

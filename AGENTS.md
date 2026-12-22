@@ -34,7 +34,7 @@ Rules for this repository go in this section.
 
 ### Code layout
 
-Commands live in `package main`. Code that wraps one external program or forms its own boundary lives in its own package under `internal/`. The approval hook, which `bot-sessions approval` runs before each shell command in a session, forms its own boundary and lives in `internal/approval`. The chat check in `internal/chatcheck` and the `bot-sessions issue` prompt in `internal/issueprompt` form their own boundaries too.
+Commands live in `package main`. Code that wraps one external program or forms its own boundary lives in its own package under `internal/`. The approval hook, which `bot-sessions approval` runs before each shell command in a session, forms its own boundary and lives in `internal/approval`. The bot-sessions MCP server, whose run tool runs each protected bot-sessions command in a session, forms its own boundary and lives in `internal/approvalserver`. The chat check in `internal/chatcheck` and the `bot-sessions issue` prompt in `internal/issueprompt` form their own boundaries too.
 
 ### README
 

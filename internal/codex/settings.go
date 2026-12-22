@@ -41,7 +41,6 @@ type settings struct {
 			Command           string
 			Args              []string
 			Enabled, Required bool
-			Omit              []string `json:"omit_tools_from"`
 		} `json:"mcp_servers"`
 	}
 	// Layers lists Codex's config layers, highest first.
@@ -409,8 +408,8 @@ func commandHook(event, matcher, command string) RequiredHook {
 // token, and shows a truncated preview of longer text.
 const mcpContextLimit = 10000
 
-// rulesSeparator joins the texts of the rule calls that one hook loads.
-const rulesSeparator = "\n\n"
+// RulesSeparator joins the texts of the rule calls that one hook loads.
+const RulesSeparator = "\n\n"
 
 // rulesHook loads the texts of calls, such as "rules tests", through the
 // approval server's rules tool, as part of parts. A failure stops the
@@ -427,7 +426,7 @@ func rulesHook(server string, part, parts int, calls, texts []string) RequiredHo
 	for i, call := range calls {
 		quoted[i] = quote(call)
 	}
-	input := `{cwd="${cwd}",calls=[` + strings.Join(quoted, ",") + `],hash=` + quote(ruleHash(strings.Join(texts, rulesSeparator))) + "}"
+	input := `{cwd="${cwd}",calls=[` + strings.Join(quoted, ",") + `],hash=` + quote(RuleHash(strings.Join(texts, RulesSeparator))) + "}"
 	return RequiredHook{Event: "SessionStart", Matcher: startupMatcher, Server: server, Tool: "rules", Status: status, ContextLimit: &limit,
 		Definition: fmt.Sprintf(`{type="mcp_tool",server=%s,tool="rules",input=%s,statusMessage=%s,additionalContextLimit=%d,onFailure="block"}`, quote(server), input, quote(status), limit)}
 }
@@ -447,11 +446,11 @@ func rulesHooks(server string, calls []string, missing map[string]string) ([]Req
 		if len(text) > 4*mcpContextLimit {
 			return nil, fmt.Errorf("bot-sessions %s prints %d bytes, and a Codex hook loads at most %d bytes whole; shorten the rule", call, len(text), 4*mcpContextLimit)
 		}
-		if len(packs) == 0 || size+len(rulesSeparator)+len(text) > 4*mcpContextLimit {
+		if len(packs) == 0 || size+len(RulesSeparator)+len(text) > 4*mcpContextLimit {
 			packs = append(packs, pack{})
 			size = len(text)
 		} else {
-			size += len(rulesSeparator) + len(text)
+			size += len(RulesSeparator) + len(text)
 		}
 		p := &packs[len(packs)-1]
 		p.calls, p.texts = append(p.calls, call), append(p.texts, text)
@@ -905,7 +904,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 			}
 		}
 	}
-	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",omit_tools_from=["direct","deferred","code_mode"]}`)
+	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection"}`)
 	required := approvalHooks(name)
 	if turn != "" {
 		required = append(required, commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
@@ -923,7 +922,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 			return replaced(final.Layers, name)
 		}
 		server := final.Config.Servers[name]
-		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) || !slices.Contains(server.Omit, "direct") || !slices.Contains(server.Omit, "deferred") || !slices.Contains(server.Omit, "code_mode") {
+		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) {
 			return errors.New("couldn't enable the private approval server, check managed MCP settings")
 		}
 		return verifyRepoHooks(final, rules, identify, missing)

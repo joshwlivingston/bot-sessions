@@ -46,7 +46,6 @@ func TestDisableRepoApproval(t *testing.T) {
 		Command           string
 		Args              []string
 		Enabled, Required bool
-		Omit              []string `json:"omit_tools_from"`
 	}{ServerName: {Command: "bot-sessions", Enabled: true}}
 	approval := hook{Key: "repo:pre", EventName: "preToolUse", HandlerType: "mcpTool", Server: ServerName, Tool: "check", Enabled: true, TrustStatus: "trusted"}
 	untrusted := approval
@@ -150,8 +149,8 @@ func TestTrustOnlyGeneratedHook(t *testing.T) {
 
 func TestStopHooksRequireBothHandlers(t *testing.T) {
 	t.Parallel()
-	cleanup := approvalHooks("server")
-	required := []RequiredHook{cleanup[len(cleanup)-1], commandHook("Stop", "", "turn")}
+	stop := []field{{"type", "mcp_tool"}, {"server", "server"}, {"tool", "check"}, {"input", []field{{"event", "Stop"}}}}
+	required := []RequiredHook{{Event: "Stop", Server: "server", Tool: "check", Definition: tomlValue(stop)}, commandHook("Stop", "", "turn")}
 	trust := false
 	read := func(_ string, args []string) (settings, error) {
 		flags := strings.Join(args, " ")
@@ -211,8 +210,8 @@ func TestRulesHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []struct{ calls, hash, status string }{
-		{`["rules tests","rules writing-style","rules comments"]`, ruleHash(third + "\n\n" + third + "y\n\n" + third + "z"), "Loading bot-sessions rules, part 1 of 2"},
-		{`["rules checklists"]`, ruleHash(third), "Loading bot-sessions rules, part 2 of 2"},
+		{`["rules tests","rules writing-style","rules comments"]`, RuleHash(third + "\n\n" + third + "y\n\n" + third + "z"), "Loading bot-sessions rules, part 1 of 2"},
+		{`["rules checklists"]`, RuleHash(third), "Loading bot-sessions rules, part 2 of 2"},
 	}
 	if len(required) != len(want) {
 		t.Fatalf("%d hooks, want %d", len(required), len(want))
@@ -259,11 +258,11 @@ func TestRulesHooks(t *testing.T) {
 	if hooks, err := rulesHooks("server", calls, map[string]string{"rules tests": strings.Repeat("x", 4*mcpContextLimit)}); err != nil || len(hooks) != 1 {
 		t.Errorf("rule at the limit: %d hooks, %v", len(hooks), err)
 	}
-	half := (4*mcpContextLimit - len(rulesSeparator)) / 2
+	half := (4*mcpContextLimit - len(RulesSeparator)) / 2
 	for _, c := range []struct{ extra, hooks int }{{0, 1}, {1, 2}} {
 		pair := map[string]string{"rules tests": strings.Repeat("x", half), "rules comments": strings.Repeat("x", half+c.extra)}
 		if hooks, err := rulesHooks("server", calls, pair); err != nil || len(hooks) != c.hooks {
-			t.Errorf("two rules joined to %d bytes: %d hooks, %v, want %d", 2*half+len(rulesSeparator)+c.extra, len(hooks), err, c.hooks)
+			t.Errorf("two rules joined to %d bytes: %d hooks, %v, want %d", 2*half+len(RulesSeparator)+c.extra, len(hooks), err, c.hooks)
 		}
 	}
 	if _, err := rulesHooks("server", calls, map[string]string{"rules tests": "text", "rules comments": strings.Repeat("x", 4*mcpContextLimit+1)}); err == nil || err.Error() != "bot-sessions rules comments prints 40001 bytes, and a Codex hook loads at most 40000 bytes whole; shorten the rule" {
@@ -285,7 +284,7 @@ func TestMatchersAvoidCaret(t *testing.T) {
 		if r.Matcher == "" {
 			continue
 		}
-		want, other := "Bash", "mcp__x__Bash"
+		want, other := "mcp__server__run", "Bash"
 		if r.Event == "SessionStart" {
 			want, other = "startup", "resume"
 		}
@@ -293,18 +292,6 @@ func TestMatchersAvoidCaret(t *testing.T) {
 		if !re.MatchString(want) || re.MatchString(other) || re.MatchString(want+"x") {
 			t.Errorf("%s matcher %s", r.Event, r.Matcher)
 		}
-	}
-}
-
-func TestPermissionRequestHook(t *testing.T) {
-	t.Parallel()
-	i := slices.IndexFunc(approvalHooks("server"), func(r RequiredHook) bool { return r.Event == "PermissionRequest" })
-	if i < 0 {
-		t.Fatal("approval hooks lack PermissionRequest")
-	}
-	r := approvalHooks("server")[i]
-	if want := `{type="mcp_tool",server="server",tool="check",input={session="${session_id}",turn="${turn_id}",event="PermissionRequest",command="${tool_input.command}",cwd="${cwd}"}}`; r.Definition != want || r.Matcher != `\ABash\z` || r.Tool != "check" {
-		t.Errorf("hook %+v, want definition %s", r, want)
 	}
 }
 

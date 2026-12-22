@@ -314,7 +314,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 			t.Fatal(err)
 		}
 		addRecord(t, e, session.Session{Worktree: t.TempDir()})
-		if err := e.prune(io.Discard); err == nil || !strings.Contains(err.Error(), "fresh maintainer approval") {
+		if err := e.prune(io.Discard); err == nil || !strings.Contains(err.Error(), "run tool of the bot-sessions MCP server") {
 			t.Fatalf("changed selection: %v", err)
 		}
 		if records, err := e.loadSessions(); err != nil || len(records) != 1 {
@@ -331,7 +331,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 		}
 		e.approved = &d.Actions[0]
 		gone := deletedWorktree(t, e, dir)
-		if err := e.prune(io.Discard); err == nil || !strings.Contains(err.Error(), "fresh maintainer approval") {
+		if err := e.prune(io.Discard); err == nil || !strings.Contains(err.Error(), "run tool of the bot-sessions MCP server") {
 			t.Fatalf("changed entries: %v", err)
 		}
 		if entries, err := e.git.PrunableWorktrees(dir); err != nil || len(entries) != 1 || !e.samePath(filepath.FromSlash(entries[0]), gone) {
@@ -359,7 +359,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 		e.approved = &d.Actions[0]
 		targets[3] = gh.MergeTarget{OpenPRs: []int{6}}
 		var stderr bytes.Buffer
-		if e.merge([]int{3}, io.Discard, &stderr) != 1 || len(*merged) != 0 || !strings.Contains(stderr.String(), "fresh maintainer approval") {
+		if e.merge([]int{3}, io.Discard, &stderr) != 1 || len(*merged) != 0 || !strings.Contains(stderr.String(), "run tool of the bot-sessions MCP server") {
 			t.Fatalf("merged %v, stderr %s", *merged, stderr.String())
 		}
 	})
@@ -372,7 +372,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 		e.approved = &d.Actions[0]
 		ran := recordCommands(t, e)
 		var stderr bytes.Buffer
-		if e.runSteps([]step{{issue: 14, args: []string{"plan", "14"}}}, false, false, io.Discard, &stderr) != 1 || len(*ran) != 0 || !strings.Contains(stderr.String(), "fresh maintainer approval") {
+		if e.runSteps([]step{{issue: 14, args: []string{"plan", "14"}}}, false, false, io.Discard, &stderr) != 1 || len(*ran) != 0 || !strings.Contains(stderr.String(), "run tool of the bot-sessions MCP server") {
 			t.Fatalf("ran %v, stderr %s", *ran, stderr.String())
 		}
 	})
@@ -425,7 +425,7 @@ func TestChangedDraftAndSessionMode(t *testing.T) {
 	e.liveMode, e.approved = "draft", &a
 	writeFile(t, filepath.Join(dir, "body.md"), "second")
 	stderr.Reset()
-	if approval.Matches(*e.approved, "", approvalCommands(), dir, e.approved.Args, "draft", nil) || e.runIssue(req, io.Discard, &stderr) != 1 || !strings.Contains(stderr.String(), "fresh maintainer approval") || len(*calls) != 0 {
+	if approval.Matches(*e.approved, "", approvalCommands(), dir, e.approved.Args, "draft", nil) || e.runIssue(req, io.Discard, &stderr) != 1 || !strings.Contains(stderr.String(), "run tool of the bot-sessions MCP server") || len(*calls) != 0 {
 		t.Fatalf("changed draft: %s %v", stderr.String(), *calls)
 	}
 	writeFile(t, filepath.Join(dir, "body.md"), "first")
