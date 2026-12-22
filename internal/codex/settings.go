@@ -246,13 +246,22 @@ func (r RequiredHook) diff(h hook) string {
 	return ""
 }
 
-// missing explains why no hook in hooks matches r, from the first hook
-// that the session flags added for the same event and handler type.
+// missing explains why no hook in hooks matches r, from the hook that the
+// session flags added for the same event and handler type. The rules hooks
+// share both, so a hook with r's status message, server and tool comes
+// first.
 func (r RequiredHook) missing(hooks []hook) error {
-	for _, h := range hooks {
-		if h.Source == "sessionFlags" && strings.EqualFold(h.EventName, r.Event) && h.HandlerType == r.handlerType() {
-			return fmt.Errorf("couldn't enable the required Codex %s hook: %s", r.Event, r.diff(h))
-		}
+	same := func(h hook) bool {
+		return h.Source == "sessionFlags" && strings.EqualFold(h.EventName, r.Event) && h.HandlerType == r.handlerType()
+	}
+	i := slices.IndexFunc(hooks, func(h hook) bool {
+		return same(h) && h.StatusMessage == r.Status && h.Server == r.Server && h.Tool == r.Tool
+	})
+	if i < 0 {
+		i = slices.IndexFunc(hooks, same)
+	}
+	if i >= 0 {
+		return fmt.Errorf("couldn't enable the required Codex %s hook: %s", r.Event, r.diff(hooks[i]))
 	}
 	return fmt.Errorf("couldn't enable the required Codex %s hook: Codex lists no %s %s hook from the session flags", r.Event, r.Event, r.handlerType())
 }

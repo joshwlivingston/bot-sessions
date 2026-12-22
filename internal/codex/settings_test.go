@@ -196,7 +196,7 @@ func TestRulesHooks(t *testing.T) {
 	} {
 		read := func(_ string, args []string) (settings, error) {
 			hooks := slices.Clone(listed)
-			hooks[0].AdditionalContextLimit = c.limit
+			hooks[1].AdditionalContextLimit = c.limit
 			for i := range hooks {
 				if strings.Contains(strings.Join(args, " "), fmt.Sprintf(`"flags:%d"={trusted_hash="hash%d"}`, i, i)) {
 					hooks[i].TrustStatus = "trusted"
