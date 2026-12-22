@@ -27,8 +27,13 @@ func newApprovalCmd(e *env) *cobra.Command {
 			return approval.Run(e.hookAgent(false), e.stdin, stdout, stderr, e.approvalTargets)
 		}),
 	}
-	cmd.AddCommand(&cobra.Command{Use: "serve WRAPPER", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	// Without WRAPPER, the server serves a Codex session that bot-sessions
+	// didn't open, from the repository's opt-in settings.
+	cmd.AddCommand(&cobra.Command{Use: "serve [WRAPPER]", Hidden: true, Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		self, _ := e.selfPath()
+		if len(args) == 0 {
+			return codex.Direct(cmd.Context(), self, e.approvalTargets, e.ruleText)
+		}
 		return codex.Helper(cmd.Context(), agentList(e.claude), args[0], self, e.approvalTargets, e.ruleText)
 	}}, &cobra.Command{Use: "run REFERENCE", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		code, err := broker.Run(agentList(e.claude), args[0], e.dir)

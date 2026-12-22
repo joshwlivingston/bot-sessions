@@ -204,6 +204,23 @@ func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve
 	}, rules)
 }
 
+// Direct serves Codex in a session that bot-sessions didn't open, without
+// a wrapper or its broker. The session lacks a mode, so it can't file an
+// issue. A command that the maintainer confirms runs as Codex sent it.
+// self is the installed bot-sessions.
+func Direct(ctx context.Context, self string, resolve approval.Resolver, rules Rules) error {
+	return Serve(ctx, "", broker.Shell(), self, resolve, directAuthorize, rules)
+}
+
+// directAuthorize returns the confirmed command as it is, and ignores the
+// grants that end a call, which have nothing to drop without a broker.
+func directAuthorize(g broker.Grant) (string, error) {
+	if len(g.Actions) == 0 {
+		return "", nil
+	}
+	return g.Call.Command, nil
+}
+
 func approvalHooks(name string) []RequiredHook {
 	var hooks []RequiredHook
 	for _, event := range []string{"PreToolUse", "PermissionRequest", "PostToolUse", "Interrupt", "Stop"} {
