@@ -61,7 +61,7 @@ func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) in
 	report := func(c doctorCheck) {
 		fmt.Fprintf(stdout, "%-4s %s: %s\n", c.mark, c.name, c.text)
 		for _, fix := range c.fixes {
-			fmt.Fprintln(stdout, "     -> "+fix)
+			fmt.Fprintln(stdout, "     -> "+strings.ReplaceAll(fix, "\n", "\n        "))
 		}
 		if c.mark == markFail {
 			code = 1
@@ -69,7 +69,13 @@ func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) in
 	}
 	for _, t := range tools {
 		if t.name == defaultAgent {
-			report(e.toolCheck(agentTool(a)))
+			c := e.toolCheck(agentTool(a))
+			report(c)
+			if a.Name() == codex.Program && c.mark == markOK {
+				if c, ok := e.codexHooksCheck(); ok {
+					report(c)
+				}
+			}
 		} else if t.onThisSystem(e) && toolUsed(t.name) {
 			report(e.toolCheck(t))
 		}
@@ -351,6 +357,46 @@ func (e *env) doctorAgent() agent.Agent {
 		}
 	}
 	return list[0]
+}
+
+// codexHooksCheck fails when Codex can't load or trust a hook that a
+// session needs, and warns when Codex skips the repository's bot-sessions
+// hooks. It reports false outside a Git repository, and when git is
+// missing, because the session's rules come from the repository.
+func (e *env) codexHooksCheck() (doctorCheck, bool) {
+	const name = "codex hooks"
+	if _, err := e.lookPath("git"); err != nil {
+		return doctorCheck{}, false
+	}
+	root, err := e.git.Root(e.dir)
+	if err != nil {
+		return doctorCheck{}, false
+	}
+	problems, untrusted, err := e.codexHooks(e, filepath.FromSlash(root))
+	switch {
+	case err != nil:
+		return doctorCheck{mark: markFail, name: name, text: "can't check the hooks: " + err.Error()}, true
+	case len(problems) > 0:
+		return doctorCheck{mark: markFail, name: name, text: "Codex can't start a bot-sessions session with its hooks", fixes: problems}, true
+	case len(untrusted) > 0:
+		return doctorCheck{mark: markWarn, name: name, text: "Codex skips the repository's bot-sessions hooks", fixes: untrusted}, true
+	}
+	return doctorCheck{mark: markOK, name: name, text: "each session hook loads and has trust"}, true
+}
+
+// defaultCodexHooks runs codex.CheckHooks with the session's rules from the
+// repository at root.
+func defaultCodexHooks(e *env, root string) (problems, untrusted []string, err error) {
+	self, err := e.selfPath()
+	if err != nil {
+		return nil, nil, err
+	}
+	rules, err := e.sessionRules(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	problems, untrusted = codex.CheckHooks(root, self, rules, rulesCalls(), managedCalls)
+	return problems, untrusted, nil
 }
 
 // hookFile is the file in a repository where a's opt-in hooks live.

@@ -610,3 +610,73 @@ func TestProbeCommandKeepsExistingFile(t *testing.T) {
 		t.Fatalf("the probe left its file: %v", err)
 	}
 }
+
+func TestCheckHooks(t *testing.T) {
+	t.Parallel()
+	const self = "bot-sessions"
+	identify := func(command string) []string {
+		if strings.Contains(command, "rules tests") {
+			return []string{"rules tests"}
+		}
+		return nil
+	}
+	rules := map[string]string{"rules tests": "Tests run in CI."}
+	turn := HookProgram(self) + " session-hook --codex"
+	required := append(approvalHooks("bot_sessions_check"), commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
+	rulesRequired, err := rulesHooks("bot_sessions_check", []string{"rules tests"}, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	required = append(required, rulesRequired...)
+	repoHook := hook{Key: "/repo/.codex/hooks.json:session_start:0", Source: "project", SourcePath: "/repo/.codex/hooks.json", EventName: "sessionStart", HandlerType: "command", Command: "bot-sessions rules tests", Enabled: true, CurrentHash: "repo"}
+	userLayer := layer{Name: layerName{Type: "user", File: "/home/me/.codex/config.toml"}}
+	off := userLayer
+	off.Config.Features = map[string]any{"hooks": false}
+	skipped := layer{Name: layerName{Type: "project", DotCodexFolder: "/repo/.codex"}, DisabledReason: "the project is untrusted"}
+	steps := Codex{}.TrustSteps()
+	for _, tt := range []struct {
+		name          string
+		layers        []layer
+		repo          []hook
+		readErr       string
+		trust         bool
+		wantProblems  []string
+		wantUntrusted []string
+	}{
+		{name: "control", layers: []layer{userLayer}, repo: []hook{{Key: repoHook.Key, Source: "project", SourcePath: repoHook.SourcePath, EventName: "sessionStart", HandlerType: "command", Command: "bot-sessions rules tests", Enabled: true, CurrentHash: "repo", TrustStatus: "trusted"}}, trust: true},
+		{name: "hooks off", layers: []layer{off}, readErr: "enable features.hooks to start a Codex session", trust: true,
+			wantProblems: []string{"features.hooks = false in /home/me/.codex/config.toml turns off the hooks that bot-sessions needs; remove the setting or set it to true"}},
+		{name: "unloadable", layers: []layer{userLayer}, readErr: "couldn't load the worktree's Codex hooks, check /hooks", trust: true,
+			wantProblems: []string{"couldn't load the worktree's Codex hooks, check /hooks"}},
+		{name: "managed keeps trust", layers: []layer{userLayer}, trust: false,
+			wantProblems: []string{"the required Codex PreToolUse hook lacks trust, check /hooks and managed settings"}},
+		{name: "untrusted repository hook", layers: []layer{userLayer}, repo: []hook{repoHook}, trust: true,
+			wantUntrusted: []string{"Codex lacks trust for the bot-sessions hooks " + repoHook.Key, steps}},
+		{name: "skipped project", layers: []layer{skipped, userLayer}, trust: true,
+			wantUntrusted: []string{"Codex skips /repo/.codex: the project is untrusted", steps}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			read := func(_ string, args []string) (settings, error) {
+				flags := strings.Join(args, " ")
+				s := settings{Layers: tt.layers, Hooks: slices.Clone(tt.repo)}
+				if strings.Contains(flags, "hooks.") {
+					for i, r := range required {
+						h := hook{Key: fmt.Sprintf("flags:%d", i), Source: "sessionFlags", SourcePath: "flags", EventName: r.Event, CurrentHash: "hash", HandlerType: r.handlerType(), Command: r.Command, Server: r.Server, Tool: r.Tool, Matcher: r.Matcher, StatusMessage: r.Status, Enabled: true, AdditionalContextLimit: r.ContextLimit}
+						if tt.trust && strings.Contains(flags, "trusted_hash") {
+							h.TrustStatus = "trusted"
+						}
+						s.Hooks = append(s.Hooks, h)
+					}
+				}
+				if tt.readErr != "" {
+					return s, fmt.Errorf("%s", tt.readErr)
+				}
+				return s, nil
+			}
+			problems, untrusted := checkHooks("/repo", self, rules, []string{"rules tests"}, identify, read)
+			if !slices.Equal(problems, tt.wantProblems) || !slices.Equal(untrusted, tt.wantUntrusted) {
+				t.Errorf("problems = %q, untrusted = %q, want %q and %q", problems, untrusted, tt.wantProblems, tt.wantUntrusted)
+			}
+		})
+	}
+}

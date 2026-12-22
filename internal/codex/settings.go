@@ -85,6 +85,8 @@ type sandboxLayer struct {
 	Windows struct {
 		Sandbox *string `json:"sandbox" toml:"sandbox"`
 	} `json:"windows" toml:"windows"`
+	// Features names the layer that turns hooks off. A profile can't.
+	Features map[string]any `json:"features" toml:"-"`
 }
 
 // Inspect the effective layers in the agent's working directory. Starting
@@ -921,4 +923,94 @@ func checkReviewer(reviewer string) error {
 		return nil
 	}
 	return fmt.Errorf("approvals_reviewer is %q, and Codex sends approvals to it; set approvals_reviewer = \"user\" in config.toml, or remove the setting, and check managed settings", reviewer)
+}
+
+// CheckHooks loads the hooks that a session in dir needs, as Settings does,
+// without the sandbox probe and without starting a thread. self is the
+// bot-sessions program. problems explains each problem that keeps a session
+// from starting. untrusted explains the repository's bot-sessions hooks
+// that Codex skips until the maintainer trusts them.
+func CheckHooks(dir, self string, rules map[string]string, calls []string, identify func(string) []string) (problems, untrusted []string) {
+	return checkHooks(dir, self, rules, calls, identify, inspect)
+}
+
+func checkHooks(dir, self string, rules map[string]string, calls []string, identify func(string) []string, read func(string, []string) (settings, error)) (problems, untrusted []string) {
+	current, err := read(dir, nil)
+	if off := hooksOff(current.Layers); off != "" {
+		return []string{off}, nil
+	}
+	if err != nil {
+		return []string{err.Error()}, nil
+	}
+	untrusted = untrustedRepoHooks(current, identify)
+	missing, state, err := missingRules(current.Hooks, rules, identify)
+	if err != nil {
+		return []string{err.Error()}, untrusted
+	}
+	flags, repoState, err := disableRepoApproval(current)
+	if err != nil {
+		return []string{err.Error()}, untrusted
+	}
+	state = append(state, repoState...)
+	// The check reads the settings without starting the server.
+	const name = "bot_sessions_check"
+	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve"],enabled=true,required=true}`)
+	turn := HookProgram(self) + " session-hook --codex"
+	required := append(approvalHooks(name), commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
+	rulesRequired, err := rulesHooks(name, calls, missing)
+	if err != nil {
+		return []string{err.Error()}, untrusted
+	}
+	required = append(required, rulesRequired...)
+	if _, err := configure(dir, flags, state, required, read, func(settings) error { return nil }); err != nil {
+		return []string{err.Error()}, untrusted
+	}
+	return nil, untrusted
+}
+
+// hooksOff explains the highest enabled layer that turns hooks off, or
+// returns "" when hooks are on.
+func hooksOff(layers []layer) string {
+	for _, l := range layers {
+		if l.DisabledReason != "" {
+			continue
+		}
+		for _, key := range []string{"hooks", "codex_hooks"} {
+			if l.Config.Features[key] != false {
+				continue
+			}
+			where := l.Name.File
+			if where == "" {
+				where = "the " + l.Name.Type + " settings"
+			}
+			return "features." + key + " = false in " + where + " turns off the hooks that bot-sessions needs; remove the setting or set it to true"
+		}
+	}
+	return ""
+}
+
+// untrustedRepoHooks explains each repository bot-sessions hook that Codex
+// skips: the hooks in a project folder that Codex skips, and each enabled
+// hook that lacks trust.
+func untrustedRepoHooks(s settings, identify func(string) []string) []string {
+	var found []string
+	for _, l := range s.Layers {
+		if l.Name.DotCodexFolder != "" && l.DisabledReason != "" {
+			found = append(found, "Codex skips "+l.Name.DotCodexFolder+": "+l.DisabledReason)
+		}
+	}
+	var keys []string
+	for _, h := range s.Hooks {
+		owned := len(identify(h.Command)) > 0 || h.HandlerType == "mcpTool" && h.Server == ServerName
+		if owned && h.Source != "sessionFlags" && h.Enabled && !h.active() {
+			keys = append(keys, h.Key)
+		}
+	}
+	if len(keys) > 0 {
+		found = append(found, "Codex lacks trust for the bot-sessions hooks "+strings.Join(keys, ", "))
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return append(found, Codex{}.TrustSteps())
 }

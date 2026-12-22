@@ -177,6 +177,35 @@ func TestDoctorCodexOptIn(t *testing.T) {
 	}
 }
 
+func TestDoctorCodexHooks(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name                string
+		problems, untrusted []string
+		code                int
+		want                string
+	}{
+		{"ok", nil, nil, 0, "ok   codex hooks: each session hook loads and has trust\n"},
+		{"failing", []string{"couldn't load the worktree's Codex hooks, check /hooks"}, nil, 1, "fail codex hooks: Codex can't start a bot-sessions session with its hooks\n     -> couldn't load the worktree's Codex hooks, check /hooks\n"},
+		{"untrusted", nil, []string{"Codex lacks trust for the bot-sessions hooks k", "Before:\n  1. Trust."}, 0, "warn codex hooks: Codex skips the repository's bot-sessions hooks\n     -> Codex lacks trust for the bot-sessions hooks k\n     -> Before:\n          1. Trust.\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			e := testEnv(t, dir)
+			fakeStart(t, e, "linux")
+			if _, err := writeOptIn(dir, codex.Codex{}); err != nil {
+				t.Fatal(err)
+			}
+			e.codexHooks = func(*env, string) ([]string, []string, error) { return tt.problems, tt.untrusted, nil }
+			var stdout, stderr bytes.Buffer
+			code := e.run([]string{"doctor", "--agent", "codex"}, &stdout, &stderr)
+			if out := stdout.String(); code != tt.code || !strings.Contains(out, "ok   codex: codex-cli 0.176.0\n"+tt.want) {
+				t.Errorf("exit code = %d, stdout = %q, want %d and %q after the codex line", code, out, tt.code, tt.want)
+			}
+		})
+	}
+}
+
 func TestDoctorProblems(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
