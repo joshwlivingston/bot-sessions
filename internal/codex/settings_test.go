@@ -635,6 +635,8 @@ func TestCheckHooks(t *testing.T) {
 	on := layer{Name: layerName{Type: "project", File: "/repo/.codex/config.toml"}}
 	on.Config.Features = map[string]any{"hooks": true}
 	skipped := layer{Name: layerName{Type: "project", DotCodexFolder: "/repo/.codex"}, DisabledReason: "the project is untrusted"}
+	skippedOff := skipped
+	skippedOff.Config.Features = map[string]any{"hooks": false}
 	steps := Codex{}.TrustSteps()
 	for _, tt := range []struct {
 		name          string
@@ -651,7 +653,9 @@ func TestCheckHooks(t *testing.T) {
 		{name: "hooks on over off", layers: []layer{on, off}, features: map[string]any{"hooks": true}, trust: true},
 		{name: "reviewer", layers: []layer{userLayer}, reviewer: "auto_review", trust: true,
 			wantProblems: []string{`approvals_reviewer is "auto_review", and Codex sends approvals to it; set approvals_reviewer = "user" in config.toml, or remove the setting, and check managed settings`}},
-		{name: "hooks off", layers: []layer{skipped, off}, features: map[string]any{"hooks": false}, readErr: "enable features.hooks to start a Codex session", trust: true,
+		{name: "hooks off elsewhere", layers: []layer{on}, features: map[string]any{"hooks": false}, readErr: "enable features.hooks to start a Codex session", trust: true,
+			wantProblems: []string{"features.hooks = false in a config layer turns off the hooks that bot-sessions needs; remove the setting or set it to true"}},
+		{name: "hooks off", layers: []layer{skippedOff, off}, features: map[string]any{"hooks": false}, readErr: "enable features.hooks to start a Codex session", trust: true,
 			wantProblems: []string{"features.hooks = false in /home/me/.codex/config.toml turns off the hooks that bot-sessions needs; remove the setting or set it to true"}},
 		{name: "unloadable", layers: []layer{userLayer}, readErr: "couldn't load the worktree's Codex hooks, check /hooks", trust: true,
 			wantProblems: []string{"couldn't load the worktree's Codex hooks, check /hooks"}},

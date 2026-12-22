@@ -339,6 +339,8 @@ type options struct {
 	// sandboxArgs lists the indexes of the sandbox options and their
 	// values.
 	sandboxArgs []int
+	// bypass reports --dangerously-bypass-approvals-and-sandbox or --yolo.
+	bypass bool
 }
 
 // configFlags returns the options in args that change Codex's settings. The
@@ -388,7 +390,7 @@ func configFlags(args []string) (o options, err error) {
 		}
 	}
 	if bypass {
-		o.sandbox, o.sandboxArgs = "danger-full-access", nil
+		o.sandbox, o.sandboxArgs, o.bypass = "danger-full-access", nil, true
 	}
 	return o, nil
 }
@@ -828,7 +830,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 	}
 	switch {
 	case readOnly:
-		if o.sandbox == "danger-full-access" && o.sandboxArgs == nil {
+		if o.bypass {
 			return nil, errors.New("a setup session runs read-only; remove --yolo and --dangerously-bypass-approvals-and-sandbox from the Codex arguments")
 		}
 		// The session runs gh and bot-sessions doctor, which reach GitHub.
@@ -952,10 +954,9 @@ func checkReviewer(reviewer string) error {
 
 // CheckHooks loads the hooks that a session in dir needs, as Settings does,
 // without the sandbox probe, the private approval server's check and a
-// thread. self is the
-// bot-sessions program. problems explains each problem that keeps a session
-// from starting. untrusted explains the repository's bot-sessions hooks
-// that Codex skips until the maintainer trusts them.
+// thread. self is the bot-sessions program. problems explains each problem
+// that keeps a session from starting. untrusted explains the repository's
+// bot-sessions hooks that Codex skips until the maintainer trusts them.
 func CheckHooks(dir, self string, rules map[string]string, calls []string, identify func(string) []string) (problems, untrusted []string) {
 	return checkHooks(dir, self, rules, calls, identify, inspect)
 }
@@ -1002,7 +1003,8 @@ func checkHooks(dir, self string, rules map[string]string, calls []string, ident
 }
 
 // hooksOff explains the setting that turns hooks off in s, from the
-// highest enabled layer that sets it, or returns "" when hooks are on.
+// highest enabled layer that turns them off, or returns "" when hooks are
+// on.
 func hooksOff(s settings) string {
 	for _, key := range []string{"hooks", "codex_hooks"} {
 		if s.Config.Features[key] != false {
@@ -1010,7 +1012,7 @@ func hooksOff(s settings) string {
 		}
 		where := "a config layer"
 		for _, l := range s.Layers {
-			if _, ok := l.Config.Features[key]; ok && l.DisabledReason == "" {
+			if l.Config.Features[key] == false && l.DisabledReason == "" {
 				where = l.Name.File
 				if where == "" {
 					where = "the " + l.Name.Type + " settings"
