@@ -267,6 +267,10 @@ func unshown(drafts []Draft, chat []string, next string) (r gaps) {
 		// An empty body needs no block to show it.
 		blocks = []string{""}
 	}
+	// show refuses a command with any title or body that it can't read.
+	if slices.ContainsFunc(drafts, func(d Draft) bool { return !known(d) }) {
+		next = ""
+	}
 	var parts []string
 	for _, d := range drafts {
 		var lacks []string
@@ -285,7 +289,7 @@ func unshown(drafts []Draft, chat []string, next string) (r gaps) {
 		}
 		if len(lacks) > 0 {
 			part := "Action: " + d.Action + "\nRepository: " + d.Repo + "\nMissing: " + strings.Join(lacks, "; ")
-			if next != "" && textMissing && known(d) {
+			if next != "" && textMissing {
 				part += "\nNext: " + next
 			}
 			parts = append(parts, part)

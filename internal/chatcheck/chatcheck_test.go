@@ -266,6 +266,9 @@ func TestCheckShown(t *testing.T) {
 	if got, deny := Check(transcript(t, "Fix the approval hook"), []Draft{unread}, true, shownHash(DraftHash(unread)), next, readTurn); got != want || !deny {
 		t.Errorf("Check with an unread body shown = %q, %v, want %q, true", got, deny, want)
 	}
+	if got, _ := Check(transcript(t, "Filing it."), []Draft{drafts[0], unread}, true, nil, next, readTurn); strings.Contains(got, "Next:") {
+		t.Errorf("Check with an unread draft = %q, want it without a Next line", got)
+	}
 	both := []Draft{drafts[0], plans[0]}
 	if got, deny := Check(transcript(t, "Filing it."), both, true, shownHash(hash), "", readTurn); got != DenyUnshownPlan+"\n\n"+missingPlan || !deny {
 		t.Errorf("Check with a plan = %q, %v, want %q, true", got, deny, DenyUnshownPlan+"\n\n"+missingPlan)
