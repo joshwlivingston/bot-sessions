@@ -273,17 +273,17 @@ func TestReviewBranchReviewerArgs(t *testing.T) {
 	}
 }
 
-func TestReviewerProvider(t *testing.T) {
+func TestReviewerAgent(t *testing.T) {
 	t.Parallel()
 	e, dir, _ := branchReviewRepo(t)
-	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir, Provider: "codex"})
+	addRecord(t, e, session.Session{Issue: 9, Mode: "build", Worktree: dir, Agent: "codex"})
 	f := &fakeBranchReview{prs: []gh.BranchPR{{Number: 30, Issues: []int{9}}}}
 	f.install(t, e)
-	for _, tc := range []struct{ provider, args, problem string }{
+	for _, tc := range []struct{ agent, args, problem string }{
 		{"other", "", "choose claude or codex"},
 		{"claude", "--agent=codex", "either --reviewer-agent"},
 	} {
-		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-agent", tc.provider, "--reviewer-args", tc.args); code == 0 || !strings.Contains(stderr, tc.problem) || len(f.runs) != 0 {
+		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-agent", tc.agent, "--reviewer-args", tc.args); code == 0 || !strings.Contains(stderr, tc.problem) || len(f.runs) != 0 {
 			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
 		}
 	}
@@ -298,9 +298,9 @@ func TestReviewerProvider(t *testing.T) {
 			}
 		}
 	}
-	for provider, name := range map[string]string{"claude": "claude-code", "codex": "codex"} {
+	for choice, name := range map[string]string{"claude": "claude-code", "codex": "codex"} {
 		f.runs = nil
-		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-agent", provider, "--reviewer-args", "--model test"); code != 0 || len(f.runs) != 2 {
+		if code, _, stderr := runReviewBranchIn(t, e, dir, "--reviewer-agent", choice, "--reviewer-args", "--model test"); code != 0 || len(f.runs) != 2 {
 			t.Fatalf("runs %v, stderr %q", f.runs, stderr)
 		}
 		for _, r := range f.runs {

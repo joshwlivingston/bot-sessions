@@ -670,7 +670,7 @@ func claudeFlags(argv []string) string {
 	return strings.Join(argv[start+1:end], " ")
 }
 
-func TestPlanProviderArgs(t *testing.T) {
+func TestPlanAgentArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
@@ -691,7 +691,7 @@ func TestPlanProviderArgs(t *testing.T) {
 	}
 }
 
-func TestPlanProviderArgsUnclosedQuote(t *testing.T) {
+func TestPlanAgentArgsUnclosedQuote(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
@@ -710,7 +710,7 @@ func TestPlanProviderArgsUnclosedQuote(t *testing.T) {
 	}
 }
 
-func TestPlanProviders(t *testing.T) {
+func TestPlanAgents(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	launches := fakeStart(t, e, "windows")
@@ -738,12 +738,12 @@ func TestPlanProviders(t *testing.T) {
 	}
 }
 
-func TestInvalidStoredProvider(t *testing.T) {
+func TestInvalidStoredAgent(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	tabs := fakeStart(t, e, "windows")
 	draft := session.New(e.dir, 1, "draft")
-	draft.Provider = "other"
+	draft.Agent = "other"
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{14}}))
 	if code, _, stderr := runPlanCode(e, "14"); code == 0 || !strings.Contains(stderr, "unknown agent \"other\"; choose claude or codex") || len(*tabs) != 0 {
 		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)

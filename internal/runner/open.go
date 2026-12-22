@@ -10,17 +10,17 @@ import (
 )
 
 const (
-	ProviderEnv = "BOT_SESSIONS_PROVIDER_PID"
+	AgentEnv    = "BOT_SESSIONS_AGENT_PID"
 	ProgramEnv  = "BOT_SESSIONS_PROGRAM"
 	ModeEnv     = "BOT_SESSIONS_MODE"
 	WorktreeEnv = "BOT_SESSIONS_WORKTREE"
 )
 
-// A new terminal server or hand-off can outlive the provider that opened it.
+// A new terminal server or hand-off can outlive the agent that opened it.
 func OutsideSession() []string {
 	return slices.DeleteFunc(os.Environ(), func(v string) bool {
 		name, _, _ := strings.Cut(v, "=")
-		return strings.EqualFold(name, ProviderEnv) || strings.EqualFold(name, ProgramEnv) || strings.EqualFold(name, ModeEnv) || strings.EqualFold(name, WorktreeEnv)
+		return strings.EqualFold(name, AgentEnv) || strings.EqualFold(name, ProgramEnv) || strings.EqualFold(name, ModeEnv) || strings.EqualFold(name, WorktreeEnv)
 	})
 }
 

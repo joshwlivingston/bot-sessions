@@ -758,13 +758,13 @@ func TestContinueSessionsFromWorktreeBuildsMainPlan(t *testing.T) {
 	}
 }
 
-func TestBuildValidatesProvidersBeforeApproval(t *testing.T) {
+func TestBuildValidatesAgentsBeforeApproval(t *testing.T) {
 	t.Parallel()
 	e, dir, _, tabs := continuePlans(t, []int{14, 16}, nil)
 	for _, n := range []int{14, 16} {
 		writeFile(t, filepath.Join(dir, draftFile(n)), "# Plan\n")
 	}
-	if _, err := e.updateRecord(worktreeOf(t, e, 16), func(r *session.Session) { r.Provider = "codex" }); err != nil {
+	if _, err := e.updateRecord(worktreeOf(t, e, 16), func(r *session.Session) { r.Agent = "codex" }); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, stderr := runBuildCode(e, "--all", "--agent-args", "--model 'opus"); code == 0 || !strings.Contains(stderr, "--agent-args has an unclosed") || len(*tabs) != 0 || planFiles(t, dir) != "14.draft.md, 16.draft.md" {

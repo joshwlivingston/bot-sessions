@@ -365,7 +365,7 @@ func TestDraftMessage(t *testing.T) {
 	assertGolden(t, "test-draft-message", got)
 }
 
-func TestTestProviderNeedsDraft(t *testing.T) {
+func TestTestAgentNeedsDraft(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	recordDrafts(e)
@@ -475,7 +475,7 @@ func TestStartDraftRunsDraftWithoutSessionVariables(t *testing.T) {
 	t.Setenv(worktreeEnv, "elsewhere")
 	e := testEnv(t, t.TempDir())
 	e.selfPath = func() (string, error) { return os.Args[0], nil }
-	e.provider, e.text = "codex", "--model example"
+	e.agent, e.text = "codex", "--model example"
 	if err := defaultStartDraft(e, dir, "the tests failed", io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +484,7 @@ func TestStartDraftRunsDraftWithoutSessionVariables(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 9 || !slices.Equal(got[:4], []string{"-C", dir, "draft", "--file"}) || !slices.Equal(got[5:], []string{"--agent", "codex", "--agent-args", "--model example"}) {
-		t.Fatalf("args = %q, want -C %s draft --file FILE with the Codex provider and model", got, dir)
+		t.Fatalf("args = %q, want -C %s draft --file FILE with the Codex agent and model", got, dir)
 	}
 	if _, err := os.Stat(got[4]); !os.IsNotExist(err) {
 		t.Errorf("the message file %s is still there: %v", got[4], err)

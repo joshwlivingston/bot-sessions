@@ -137,10 +137,10 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	}
 	e.dir = root
 	a := e.agentFor(argv[0])
-	opts.Provider = recordAgent(a.Name())
+	opts.Agent = recordAgent(a.Name())
 	// The caller checked the default agent before it opened the tab.
 	if a.Name() != defaultAgent {
-		if err := e.requireProviders(a.Name()); err != nil {
+		if err := e.requireAgents(a.Name()); err != nil {
 			return err
 		}
 	}
@@ -150,12 +150,12 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		}
 	}
 	if opts.fresh != "" {
-		if err := e.startOver(root, opts.Issue, opts.Mode, opts.Provider, worktree, opts.fresh, stdout); err != nil {
+		if err := e.startOver(root, opts.Issue, opts.Mode, opts.Agent, worktree, opts.fresh, stdout); err != nil {
 			return err
 		}
 	}
 	rec := session.Session{
-		Provider:   opts.Provider,
+		Agent:      opts.Agent,
 		Issue:      opts.Issue,
 		Mode:       opts.Mode,
 		WrapperPID: os.Getpid(),
@@ -211,7 +211,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 	cmd.Dir = worktree
 	// A later value wins, so a mode or worktree inherited from an outer
 	// session is replaced.
-	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.ProviderEnv+"="+approvals.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
+	cmd.Env = append(os.Environ(), modeEnv+"="+opts.Mode, worktreeEnv+"="+worktree, runner.AgentEnv+"="+approvals.Endpoint(), runner.ProgramEnv+"="+filepath.ToSlash(self))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
@@ -240,7 +240,7 @@ func (e *env) wrapSession(opts opening, argv []string, stdout, stderr io.Writer)
 		close(watched)
 	}()
 	_ = cmd.Wait()
-	// A hand-off runs after the provider exits and must not inherit its approvals.
+	// A hand-off runs after the agent exits and must not inherit its approvals.
 	_ = approvals.Close()
 	close(exited)
 	// A late Ctrl+C from endAgent would reach the next command.
@@ -445,7 +445,7 @@ func (e *env) failHandOff(rec session.Session, reason string) error {
 	return e.updateSessions(func(records []session.Session) ([]session.Session, error) {
 		i := slices.IndexFunc(records, func(r session.Session) bool { return e.samePath(r.Worktree, rec.Worktree) })
 		if i < 0 {
-			return append(records, session.Session{Provider: rec.Provider, Issue: rec.Issue, Mode: rec.Mode, Worktree: rec.Worktree, Started: e.now(), Error: reason}), nil
+			return append(records, session.Session{Agent: rec.Agent, Issue: rec.Issue, Mode: rec.Mode, Worktree: rec.Worktree, Started: e.now(), Error: reason}), nil
 		}
 		if r := &records[i]; r.WrapperPID == 0 && r.Error == "" && !r.Closing() {
 			r.Error, r.AgentPID, r.Started = reason, 0, e.now()
@@ -475,7 +475,7 @@ func (e *env) takeOver(worktree string) error {
 // base, with a record in mode. The worktree's branch stays in the
 // repository. The old session's record is gone by then, so an error after
 // the worktree goes names the command that starts the issue again.
-func (e *env) startOver(root string, n int, mode, provider, worktree, base string, stdout io.Writer) error {
+func (e *env) startOver(root string, n int, mode, chosenAgent, worktree, base string, stdout io.Writer) error {
 	for _, rel := range []string{planFile(n), draftFile(n), approvalFile(n)} {
 		if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -503,7 +503,7 @@ func (e *env) startOver(root string, n int, mode, provider, worktree, base strin
 		// worktree remove then refuses to work without.
 		return fmt.Errorf("git worktree remove %s: %v: %s; delete the folder, run git -C %s worktree prune, then run %s", worktree, err, strings.TrimSpace(string(out)), shellQuote(root), again)
 	}
-	if err := e.addWorktree(root, opening{Session: &session.Session{Provider: provider, Issue: n, Mode: mode, Worktree: worktree}}, base); err != nil {
+	if err := e.addWorktree(root, opening{Session: &session.Session{Agent: chosenAgent, Issue: n, Mode: mode, Worktree: worktree}}, base); err != nil {
 		return fmt.Errorf("%v; run %s", err, again)
 	}
 	return nil

@@ -44,7 +44,7 @@ With --draft, each failed commit starts one bot-sessions draft session. Its mess
 		Args:        cobra.NoArgs,
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
-		if !opts.draft && (e.provider != "" || e.argsSet) {
+		if !opts.draft && (e.agent != "" || e.argsSet) {
 			fmt.Fprintf(stderr, "bot-sessions test: --agent and --agent-args need --draft\nusage: %s\n", testSynopsis)
 			return 2
 		}
@@ -62,7 +62,7 @@ With --draft, each failed commit starts one bot-sessions draft session. Its mess
 	cmd.Flags().StringVar(&opts.ref, "ref", "main", "test `REF`, a branch on the remote or a commit hash")
 	cmd.Flags().BoolVar(&opts.watch, "watch", false, "keep testing each new commit on REF until Ctrl+C")
 	cmd.Flags().BoolVar(&opts.draft, "draft", false, "start a bot-sessions draft session for each failed commit")
-	addProviderFlags(cmd, e)
+	addAgentFlags(cmd, e)
 	cmd.Flags().DurationVar(&opts.interval, "interval", 30*time.Minute, "wait `DURATION` between fetches with --watch")
 	return cmd
 }
@@ -94,7 +94,7 @@ func (e *env) runTest(opts testOptions, stdout, stderr io.Writer) int {
 		if !e.checkTools("test", e.toolsFor("draft"), stderr) {
 			return 1
 		}
-		if err := e.requireProviders(e.selectedProvider(0)); err != nil {
+		if err := e.requireAgents(e.selectedAgent(0)); err != nil {
 			return fail(err)
 		}
 	}
@@ -227,7 +227,7 @@ func defaultStartDraft(e *env, dir, message string, stdout, stderr io.Writer) er
 	if err != nil {
 		return err
 	}
-	args := e.withProviderArgs([]string{"draft", "--file", file.Name()})
+	args := e.withAgentArgs([]string{"draft", "--file", file.Name()})
 	cmd := exec.Command(self, append([]string{"-C", dir}, args...)...)
 	// A test that runs inside a session would pass on that session's
 	// worktree and mode.

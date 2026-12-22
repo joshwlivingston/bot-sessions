@@ -513,7 +513,7 @@ func TestContinueHandsOffInsidePlanSession(t *testing.T) {
 	}
 }
 
-func TestContinueProviderArgs(t *testing.T) {
+func TestContinueAgentArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
@@ -529,7 +529,7 @@ func TestContinueProviderArgs(t *testing.T) {
 	}
 }
 
-func TestContinueHandOffKeepsProviderArgs(t *testing.T) {
+func TestContinueHandOffKeepsAgentArgs(t *testing.T) {
 	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	writeApprovedDraft(t, dir, 14)
@@ -693,7 +693,7 @@ func TestContinueDryRun(t *testing.T) {
 	}
 }
 
-func TestContinueDryRunPrintsProviderArgs(t *testing.T) {
+func TestContinueDryRunPrintsAgentArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
@@ -1020,7 +1020,7 @@ func TestLaunchRejectsClaimWithoutChild(t *testing.T) {
 	}
 }
 
-func TestPartialLaunchKeepsProviderForStartedIssue(t *testing.T) {
+func TestPartialLaunchKeepsAgentForStartedIssue(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
@@ -1035,8 +1035,8 @@ func TestPartialLaunchKeepsProviderForStartedIssue(t *testing.T) {
 	})
 	code, _, stderr := runPlanCode(e, "14", "16", "--agent", "codex")
 	q := loadQueue(t, e)
-	if code != 1 || !strings.Contains(stderr, "boom") || q.Providers[14] != "codex" || q.Providers[16] != "claude" {
-		t.Fatalf("providers %v, stderr %q", q.Providers, stderr)
+	if code != 1 || !strings.Contains(stderr, "boom") || q.Agents[14] != "codex" || q.Agents[16] != "claude" {
+		t.Fatalf("agents %v, stderr %q", q.Agents, stderr)
 	}
 }
 
@@ -1127,12 +1127,12 @@ func TestLaunchKeepsAFailedRecordsErrorWhenAnotherSessionFails(t *testing.T) {
 	}
 }
 
-func TestContinueDraftProviders(t *testing.T) {
+func TestContinueDraftAgents(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	tabs := fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{41: openIssue, 42: openIssue, 43: openIssue}, []gh.Issue{issue(41), issue(42), issue(43)})
 	draft := session.New(e.dir, 1, "draft")
-	draft.Provider = "codex"
+	draft.Agent = "codex"
 	t.Setenv(worktreeEnv, draft.Worktree)
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{41, 42}}))
 	code, out, stderr := runContinueCode(e, "--dry-run", "43", "draft-1")
@@ -1166,7 +1166,7 @@ func TestContinueOverridesStoppedHandOff(t *testing.T) {
 	}
 }
 
-func TestContinueSavedProviderArgs(t *testing.T) {
+func TestContinueSavedAgentArgs(t *testing.T) {
 	t.Parallel()
 	for _, flag := range []string{"--claude-args", "--provider-args", "--agent-args"} {
 		e := testEnv(t, newStartRepo(t))
@@ -1183,7 +1183,7 @@ func TestContinueSavedProviderArgs(t *testing.T) {
 	}
 }
 
-func TestMixedProviderHandOff(t *testing.T) {
+func TestMixedAgentHandOff(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	tabs := fakeStart(t, e, "windows")
@@ -1191,7 +1191,7 @@ func TestMixedProviderHandOff(t *testing.T) {
 	next := []string{"continue", "14", "16"}
 	addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14}}))
 	draft := session.New(e.dir, 2, "draft")
-	draft.Provider = "codex"
+	draft.Agent = "codex"
 	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{16}}))
 	if code, out, stderr := runContinueCode(e, "14", "--dry-run"); code != 0 || out != "bot-sessions continue 14 16\n  #14 --agent claude\n  #16 --agent codex\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)

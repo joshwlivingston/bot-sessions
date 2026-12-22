@@ -216,12 +216,12 @@ func TestReadCommandLine(t *testing.T) {
 // started.
 func startWrapper(t *testing.T, e *env, dir string, issue int, mode string) (wrapper, child int, started time.Time) {
 	t.Helper()
-	return startProviderWrapper(t, e, dir, issue, mode, "claude")
+	return startAgentWrapper(t, e, dir, issue, mode, "claude")
 }
 
-func startProviderWrapper(t *testing.T, e *env, dir string, issue int, mode, provider string) (wrapper, child int, started time.Time) {
+func startAgentWrapper(t *testing.T, e *env, dir string, issue int, mode, choice string) (wrapper, child int, started time.Time) {
 	t.Helper()
-	cmd := helperCommand("wrapper", sessionArgs(dir, os.Args[0], opening{Session: &session.Session{Issue: issue, Mode: mode, Provider: provider}})[1:]...)
+	cmd := helperCommand("wrapper", sessionArgs(dir, os.Args[0], opening{Session: &session.Session{Issue: issue, Mode: mode, Agent: choice}})[1:]...)
 	cmd.Env = append(cmd.Env, "BOT_SESSIONS_HELPER_DIR="+dir)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -548,12 +548,12 @@ func TestAdoptCodexSession(t *testing.T) {
 	if err := e.dropRecord(wt); err != nil {
 		t.Fatal(err)
 	}
-	wrapper, child, _ := startProviderWrapper(t, e, wt, 14, "build", "codex")
+	wrapper, child, _ := startAgentWrapper(t, e, wt, 14, "build", "codex")
 	if err := e.adoptSessions(e.dir, 14, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	records, err := e.loadSessions()
-	if err != nil || len(records) != 1 || records[0].Provider != "codex" || records[0].WrapperPID != wrapper || records[0].AgentPID != child {
+	if err != nil || len(records) != 1 || records[0].Agent != "codex" || records[0].WrapperPID != wrapper || records[0].AgentPID != child {
 		t.Fatalf("adopted %+v, %v", records, err)
 	}
 	e.interrupt = func(*env, int) error {

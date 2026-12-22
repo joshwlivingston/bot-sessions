@@ -61,7 +61,7 @@ func (o opening) firstPrompt() string {
 // check, just before the worktrees are created, and may be nil.
 func (e *env) openNew(root string, sessions []opening, ask bool, before func() error, stdout io.Writer) error {
 	if ask && slices.ContainsFunc(sessions, func(s opening) bool {
-		a, err := e.agentNamed(e.selectedProvider(s.Issue))
+		a, err := e.agentNamed(e.selectedAgent(s.Issue))
 		return err == nil && a.OptIn()
 	}) {
 		if err := e.askOptIn(e, root, stdout); err != nil {
@@ -136,7 +136,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 		}
 	}()
 	for _, s := range sessions {
-		s.Provider = recordAgent(e.selectedProvider(s.Issue))
+		s.Agent = recordAgent(e.selectedAgent(s.Issue))
 		switch {
 		case s.replace:
 			// A failed record lets every command replace the session.
@@ -150,7 +150,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 			})
 		case s.existing:
 			err = e.updateSessions(func(r []session.Session) ([]session.Session, error) {
-				return append(r, session.Session{Provider: s.Provider, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
+				return append(r, session.Session{Agent: s.Agent, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
 			})
 		default:
 			err = e.addWorktree(root, s, base)
@@ -164,7 +164,7 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 	windows := make([]runner.Window, len(sessions))
 	for i, s := range sessions {
 		extra := e.extra
-		if e.handOffArgsOnly && e.selectedProvider(s.Issue) != e.handOffProvider {
+		if e.handOffArgsOnly && e.selectedAgent(s.Issue) != e.handOffAgent {
 			extra = nil
 		}
 		windows[i] = runner.Window{Name: s.title(root), Dir: s.Worktree, Argv: sessionArgs(root, self, s, extra...)}
@@ -185,13 +185,13 @@ func (e *env) launch(root, self, base string, sessions []opening, stdout io.Writ
 	started, waitErr := e.waitStarted(sessions[:launched], opened)
 	err = errors.Join(err, waitErr)
 	// A later refresh must honor a manual override of a queued workflow.
-	if e.provider != "" && slices.ContainsFunc(started, func(n int) bool {
-		return e.queued[n] != "" && e.queued[n] != e.provider
+	if e.agent != "" && slices.ContainsFunc(started, func(n int) bool {
+		return e.queued[n] != "" && e.queued[n] != e.agent
 	}) {
 		err = errors.Join(err, e.updateQueue(func(q *queueState) {
 			for _, n := range started {
-				if old := q.Providers[n]; old != "" && old == e.queued[n] {
-					q.Providers[n] = e.provider
+				if old := q.Agents[n]; old != "" && old == e.queued[n] {
+					q.Agents[n] = e.agent
 				}
 			}
 		}))
@@ -333,7 +333,7 @@ func (e *env) addWorktree(root string, s opening, base string) error {
 		// Left in place, it would share the path, and prune or end would
 		// remove the new session's worktree with it.
 		r = slices.DeleteFunc(r, func(old session.Session) bool { return e.samePath(old.Worktree, s.Worktree) })
-		return append(r, session.Session{Provider: s.Provider, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
+		return append(r, session.Session{Agent: s.Agent, Issue: s.Issue, Mode: s.Mode, Worktree: s.Worktree, Started: e.now()}), nil
 	})
 	if err != nil {
 		return err
@@ -362,7 +362,7 @@ func sessionArgs(root, self string, s opening, extra ...string) []string {
 		argv = append(argv, "--fresh", s.fresh)
 	}
 	argv = append(argv, "--")
-	a := agentOrDefault(agentList(claude.Claude{}), recordedAgent(s.Provider))
+	a := agentOrDefault(agentList(claude.Claude{}), recordedAgent(s.Agent))
 	return append(argv, a.Args(s.title(root), s.firstPrompt(), extra)...)
 }
 
@@ -378,7 +378,7 @@ func parseSessionArgs(argv []string) (*session.Session, bool) {
 	for i := 2; i < len(argv); i++ {
 		if argv[i] == "--" {
 			if i+1 < len(argv) {
-				s.Provider = recordAgent(agentName(argv[i+1]))
+				s.Agent = recordAgent(agentName(argv[i+1]))
 			}
 			break
 		}

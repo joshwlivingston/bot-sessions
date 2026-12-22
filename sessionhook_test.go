@@ -295,7 +295,7 @@ func TestCodexPlanTurns(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	dir := gateRepo(t, e, "main")
 	t.Setenv(worktreeEnv, dir)
-	waitRecords(t, e, session.Session{Provider: "codex", Issue: 14, Mode: "plan", Worktree: dir})
+	waitRecords(t, e, session.Session{Agent: "codex", Issue: 14, Mode: "plan", Worktree: dir})
 	setIssueStates(t, e, map[int]string{14: "OPEN"})
 	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0755); err != nil {
 		t.Fatal(err)
@@ -323,7 +323,7 @@ func TestCodexReviewStops(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	dir := gateRepo(t, e, "feat/x")
 	t.Setenv(worktreeEnv, dir)
-	waitRecords(t, e, session.Session{Provider: "codex", Issue: 14, Mode: "build", Worktree: dir})
+	waitRecords(t, e, session.Session{Agent: "codex", Issue: 14, Mode: "build", Worktree: dir})
 	setIssueStates(t, e, map[int]string{14: "OPEN"})
 	merged := false
 	e.mergedPR = func(*env, string, string) (bool, error) { return merged, nil }
@@ -405,8 +405,8 @@ func TestCodexThreadName(t *testing.T) {
 		rec  session.Session
 		want string
 	}{
-		{session.Session{Provider: "codex", Issue: 14, Mode: "build", Worktree: dir}, dir + "|019a-thread|" + repo + "/14 (build)"},
-		{session.Session{Provider: "codex", Mode: "draft", Worktree: draft}, draft + "|019a-thread|" + repo + "/draft-3 (draft)"},
+		{session.Session{Agent: "codex", Issue: 14, Mode: "build", Worktree: dir}, dir + "|019a-thread|" + repo + "/14 (build)"},
+		{session.Session{Agent: "codex", Mode: "draft", Worktree: draft}, draft + "|019a-thread|" + repo + "/draft-3 (draft)"},
 	} {
 		renames = nil
 		t.Setenv(worktreeEnv, tc.rec.Worktree)
@@ -424,7 +424,7 @@ func TestCodexThreadName(t *testing.T) {
 	}
 	fail = errors.New("no rollout found")
 	setSessionsDir(t, e)
-	addRecord(t, e, session.Session{Provider: "codex", Issue: 14, Mode: "plan", Worktree: dir})
+	addRecord(t, e, session.Session{Agent: "codex", Issue: 14, Mode: "plan", Worktree: dir})
 	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0755); err != nil {
 		t.Fatal(err)
 	}

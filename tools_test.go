@@ -181,22 +181,22 @@ func TestAgentRequirements(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	e.lookPath = missingTool("claude", "codex")
 	for _, a := range agentList(e.claude) {
-		err := e.requireProviders(a.Name())
+		err := e.requireAgents(a.Name())
 		fix := e.fixFor(a.Requirement().Install)
 		if err == nil || !strings.HasPrefix(err.Error(), a.Name()+" is not installed") || !strings.Contains(err.Error(), fix) {
-			t.Errorf("requireProviders(%s) = %v, want %s missing with fix %q", a.Name(), err, a.Name(), fix)
+			t.Errorf("requireAgents(%s) = %v, want %s missing with fix %q", a.Name(), err, a.Name(), fix)
 		}
 	}
 	e.lookPath = missingTool()
 	e.toolVersion = fakeVersionOutput("codex", "codex-cli 0.176.0")
-	if err := e.requireProviders("codex"); err != nil {
-		t.Errorf("requireProviders(codex) with codex 0.176.0 = %v, want nil", err)
+	if err := e.requireAgents("codex"); err != nil {
+		t.Errorf("requireAgents(codex) with codex 0.176.0 = %v, want nil", err)
 	}
 }
 
-func TestProviderPrerequisites(t *testing.T) {
+func TestAgentPrerequisites(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct{ provider, missing, version, want string }{
+	for _, tt := range []struct{ agent, missing, version, want string }{
 		{"codex", "claude", "", ""},
 		{"claude", "codex", "", ""},
 		{"codex", "codex", "", codex.InstallPage},
@@ -208,10 +208,10 @@ func TestProviderPrerequisites(t *testing.T) {
 		if tt.version != "" {
 			e.toolVersion = fakeVersionOutput("codex", tt.version)
 		}
-		code, _, stderr := runPlanCode(e, "14", "--agent", tt.provider)
+		code, _, stderr := runPlanCode(e, "14", "--agent", tt.agent)
 		if tt.want == "" {
-			if code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tt.provider) {
-				t.Errorf("provider %s: %v %s", tt.provider, *tabs, stderr)
+			if code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tt.agent) {
+				t.Errorf("agent %s: %v %s", tt.agent, *tabs, stderr)
 			}
 		} else if code != 1 || !strings.Contains(stderr, tt.want) || len(*tabs) != 0 {
 			t.Errorf("expected %s, got %s, %v", tt.want, stderr, *tabs)

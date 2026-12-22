@@ -34,7 +34,7 @@ func newDraftCmd(e *env) *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "read the message from this file")
-	addProviderFlags(cmd, e)
+	addAgentFlags(cmd, e)
 	return cmd
 }
 
@@ -92,8 +92,8 @@ func (e *env) draft(message string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	e.indexProviders(records)
-	if err := e.requireProviders(e.selectedProvider(0)); err != nil {
+	e.indexAgents(records)
+	if err := e.requireAgents(e.selectedAgent(0)); err != nil {
 		return err
 	}
 	if err := e.ensureIgnored(root, session.WorktreesFolder, stdout); err != nil {

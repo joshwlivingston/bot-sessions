@@ -199,7 +199,7 @@ func TestReviewHandsOffInsideBuildSession(t *testing.T) {
 	assertReviewSession(t, e, *argvs, wt, 14)
 }
 
-func TestReviewHandOffKeepsProviderArgs(t *testing.T) {
+func TestReviewHandOffKeepsAgentArgs(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
@@ -606,7 +606,7 @@ func TestReviewInsideBuildSessionGoesLast(t *testing.T) {
 	}
 }
 
-func TestSwitchProviderForReview(t *testing.T) {
+func TestSwitchAgentForReview(t *testing.T) {
 	for _, to := range []string{"claude", "codex"} {
 		t.Run(to, func(t *testing.T) {
 			root := newStartRepo(t)
@@ -618,7 +618,7 @@ func TestSwitchProviderForReview(t *testing.T) {
 				from = "codex"
 			}
 			wrapper := startSleeper(t)
-			addRecord(t, e, session.Session{Provider: from, Issue: 14, Mode: "build", WrapperPID: wrapper.pid, Worktree: wt, Started: wrapper.started})
+			addRecord(t, e, session.Session{Agent: from, Issue: 14, Mode: "build", WrapperPID: wrapper.pid, Worktree: wt, Started: wrapper.started})
 			readyReviews(t, e, wt)
 			t.Setenv(worktreeEnv, wt)
 			if code, _, diag := runReviewCode(e, "14", "--agent", to); code != 0 {

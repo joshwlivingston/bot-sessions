@@ -86,7 +86,7 @@ type sandboxLayer struct {
 	} `json:"windows" toml:"windows"`
 }
 
-// Inspect the effective layers in the provider's working directory. Starting
+// Inspect the effective layers in the agent's working directory. Starting
 // a thread just to inspect hooks would itself run the hooks.
 func inspect(dir string, flags []string) (s settings, err error) {
 	err = withAppServer(dir, flags, func(a *appServer) error {
@@ -328,7 +328,7 @@ type options struct {
 }
 
 // configFlags returns the options in args that change Codex's settings. The
-// prompt and ordinary provider options stay on the interactive CLI.
+// prompt and ordinary agent options stay on the interactive CLI.
 func configFlags(args []string) (o options, err error) {
 	bypass := false
 	for i := 0; i < len(args); i++ {

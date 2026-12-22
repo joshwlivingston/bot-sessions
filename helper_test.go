@@ -120,7 +120,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(fakeDraftHandOff(os.Args[2]))
 	case "codex-args", "claude-args":
-		if os.Getenv(runner.ProviderEnv) != "" {
+		if os.Getenv(runner.AgentEnv) != "" {
 			wd, err := os.Getwd()
 			if err != nil || os.WriteFile(os.Getenv("BOT_SESSIONS_ARGS")+".cwd", []byte(wd), 0o644) != nil {
 				os.Exit(1)
