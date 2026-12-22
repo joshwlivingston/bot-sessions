@@ -1596,12 +1596,18 @@ func previewsNext(args []string) bool {
 }
 
 // addHandOff says when a session that runs bot-sessions sub hands its tab
-// to the command. sub is "" for bot-sessions N. Outside a session, the
-// command runs at once.
+// to the command. sub is "" for bot-sessions N. bot-sessions end hands off
+// only when it names the session. Outside a session, the command runs at
+// once.
 func addHandOff(p *promptLines, sub, mode string, commands Commands) {
-	if mode != "" && commands[sub].HandOff {
-		p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
+	if mode == "" || !commands[sub].HandOff {
+		return
 	}
+	if sub == "end" {
+		p.add("Session", "when the command names this session, its step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
+		return
+	}
+	p.add("Session", "when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once")
 }
 
 // draftCall finds bot-sessions draft, or its copy bot-sessions issue draft,
