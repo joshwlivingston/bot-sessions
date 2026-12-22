@@ -191,7 +191,7 @@ func TestBuildSessionsClosesPlanSession(t *testing.T) {
 	wt := worktreeOf(t, e, 14)
 	planWrapper := startSleeper(t)
 	setWrapper(t, e, wt, planWrapper.pid, planWrapper.started)
-	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+	writeRendered(t, dir, 14, planFile(14), "Plan")
 
 	code, stdout, stderr := runBuildSessions(e, "14")
 	if code != 0 {
@@ -248,7 +248,7 @@ func TestBuildKeepsPlanSessionOnFailure(t *testing.T) {
 			wt := worktreeOf(t, e, 14)
 			planWrapper := startSleeper(t)
 			setWrapper(t, e, wt, planWrapper.pid, planWrapper.started)
-			writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+			writeRendered(t, dir, 14, planFile(14), "Plan")
 			tt.setup(t, e, dir, wt)
 
 			args := slices.Clone(tt.args)
@@ -290,7 +290,7 @@ func TestBuildSessionsKeepsEveryPlanSessionWhenOneRemovalIsDeclined(t *testing.T
 		wrapper := startSleeper(t)
 		setWrapper(t, e, worktreeOf(t, e, n), wrapper.pid, wrapper.started)
 		wrappers = append(wrappers, wrapper)
-		writeFile(t, filepath.Join(dir, "plans", strconv.Itoa(n)+".md"), "# Plan\n")
+		writeRendered(t, dir, n, planFile(n), "Plan")
 	}
 	writeFile(t, filepath.Join(worktreeOf(t, e, 16), "notes.txt"), "draft\n")
 	setStdin(e, "n\n")
@@ -322,7 +322,7 @@ func TestBuildSessionsAsksOnceBeforeClosingPlanSessions(t *testing.T) {
 		wrapper := startSleeper(t)
 		setWrapper(t, e, worktreeOf(t, e, n), wrapper.pid, wrapper.started)
 		wrappers = append(wrappers, wrapper)
-		writeFile(t, filepath.Join(dir, "plans", strconv.Itoa(n)+".md"), "# Plan\n")
+		writeRendered(t, dir, n, planFile(n), "Plan")
 	}
 	writeFile(t, filepath.Join(worktreeOf(t, e, 16), "notes.txt"), "draft\n")
 	setStdin(e, "y\n")

@@ -102,6 +102,7 @@ func TestApprovalDeclarations(t *testing.T) {
 		"help":          {NoApproval: true},
 		"interrupt":     {NoApproval: true},
 		"opt-in":        {NoApproval: true},
+		"render-plan":   {NoApproval: true},
 		"review-branch": {NoApproval: true},
 		"review-gate":   {NoApproval: true},
 		"rules":         {NoApproval: true},
@@ -439,4 +440,22 @@ func TestChangedDraftAndSessionMode(t *testing.T) {
 	if code := e.runIssue(req, io.Discard, &stderr); code != 0 {
 		t.Fatalf("approved body: %s", stderr.String())
 	}
+}
+
+func TestApprovalShowsRenderedDraft(t *testing.T) {
+	t.Parallel()
+	dir := approveRepo(t, 14)
+	e := testEnv(t, dir)
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
+	targets, err := e.approvalTargets(dir, []string{"approve", "14"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGolden(t, "approval-rendered-draft", targets.Details)
+	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan, edited\n")
+	targets, err = e.approvalTargets(dir, []string{"build", "14"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGolden(t, "approval-edited-draft", targets.Details)
 }

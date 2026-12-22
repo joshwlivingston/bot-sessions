@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -188,7 +187,7 @@ func TestApproveRepeatedNumberActsOnce(t *testing.T) {
 	t.Parallel()
 	dir := approveRepo(t, 14)
 	e := testEnv(t, dir)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	setRangeIssues(t, e, 14)
 	code, stdout, stderr := runApproveCode(e, "14", "14", "14:14")
 	if want := "approved #14; next: bot-sessions 14\n"; code != 0 || stdout != want {
@@ -200,8 +199,8 @@ func TestApprovePicker(t *testing.T) {
 	t.Parallel()
 	dir := approveRepo(t, 14, 16)
 	e := testEnv(t, dir)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
-	writeFile(t, filepath.Join(dir, "plans", "16.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
+	writeRendered(t, dir, 16, draftFile(16), "Plan")
 	// Down, then Space checks #16, and Enter confirms.
 	setPicker(e, "\x1b[B \r")
 	code, stdout, stderr := runApproveCode(e)
@@ -224,7 +223,7 @@ func TestApprovePickerCancel(t *testing.T) {
 	t.Parallel()
 	dir := approveRepo(t, 14)
 	e := testEnv(t, dir)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	setPicker(e, " q")
 	code, stdout, stderr := runApproveCode(e)
 	if code != 0 || !strings.HasSuffix(stdout, leaveAltScreen+"picked no issue\n") || stderr != "" {
@@ -249,7 +248,7 @@ func TestApproveByPullRequest(t *testing.T) {
 	t.Parallel()
 	dir := approveRepo(t, 14)
 	e := testEnv(t, dir)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	calls := setPRs(t, e, map[int][]int{20: {14}}, nil)
 	code, stdout, stderr := runApproveCode(e, "20")
 	if want := "PR #20 closes #14\napproved #14; next: bot-sessions 14\n"; code != 0 || stdout != want {

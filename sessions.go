@@ -171,6 +171,12 @@ func writeJSONFile(dir, name string, v any) (err error) {
 	if err != nil {
 		return err
 	}
+	return writeFileAtomic(dir, name, append(data, '\n'))
+}
+
+// writeFileAtomic replaces the file name in dir with data, so a reader sees
+// either the old file or the whole new one.
+func writeFileAtomic(dir, name string, data []byte) (err error) {
 	f, err := os.CreateTemp(dir, name+"-*.tmp")
 	if err != nil {
 		return err
@@ -181,7 +187,7 @@ func writeJSONFile(dir, name string, v any) (err error) {
 			os.Remove(f.Name())
 		}
 	}()
-	if _, err = f.Write(append(data, '\n')); err != nil {
+	if _, err = f.Write(data); err != nil {
 		return err
 	}
 	if err = f.Sync(); err != nil {
