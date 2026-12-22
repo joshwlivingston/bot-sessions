@@ -1,16 +1,14 @@
 package claude
 
 import (
-	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/hookfile"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -149,144 +147,21 @@ func WithSettings(argv []string, h Hooks) []string {
 
 // ProjectSettings is the settings file that holds only h.
 func ProjectSettings(h Hooks) []byte {
-	return indentJSON(map[string]any{"hooks": h.events()})
-}
-
-// indentJSON keeps > and & as they are, because people read the hook
-// commands.
-func indentJSON(v any) []byte {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		panic(err)
-	}
-	return b.Bytes()
+	return hookfile.IndentJSON(map[string]any{"hooks": h.events()})
 }
 
 // MergeProjectSettings replaces the hooks that owned reports in old, the
 // settings file's text, with h's hooks and keeps everything else. owned gets
-// each handler's command. Empty old starts a new file. changed is false when
-// old already holds h's hooks.
+// each handler's command.
 func MergeProjectSettings(old []byte, h Hooks, owned func(command string) bool) (data []byte, changed bool, err error) {
-	settings := map[string]any{}
-	if len(bytes.TrimSpace(old)) > 0 {
-		dec := json.NewDecoder(bytes.NewReader(old))
-		dec.UseNumber()
-		if err := dec.Decode(&settings); err != nil {
-			return nil, false, fmt.Errorf("%s: %v", SettingsFile, err)
-		}
-		if settings == nil {
-			return nil, false, fmt.Errorf("%s: the file holds null instead of an object", SettingsFile)
-		}
-	}
-	before, err := json.Marshal(settings)
-	if err != nil {
-		return nil, false, err
-	}
-	hooks, err := object(settings, "hooks")
-	if err != nil {
-		return nil, false, err
-	}
-	isOwned := func(handler any) bool {
-		m, ok := handler.(map[string]any)
-		if !ok {
-			return false
-		}
-		c, _ := m["command"].(string)
+	return hookfile.Merge(SettingsFile, old, h.events(), commandOwned(owned))
+}
+
+func commandOwned(owned func(command string) bool) func(map[string]any) bool {
+	return func(handler map[string]any) bool {
+		c, _ := handler["command"].(string)
 		return owned(c)
 	}
-	// current stays true while every event's owned groups match the wanted
-	// ones, wherever they sit among the repository's own groups.
-	current := true
-	for event, groups := range h.events() {
-		existing, err := array(hooks, event, "hooks.")
-		if err != nil {
-			return nil, false, err
-		}
-		var keptGroups []any
-		var ownedGroups []json.RawMessage
-		for _, g := range existing {
-			gm, ok := g.(map[string]any)
-			if !ok {
-				keptGroups = append(keptGroups, g)
-				continue
-			}
-			hs, _ := gm["hooks"].([]any)
-			var keptHandlers []any
-			for _, handler := range hs {
-				if !isOwned(handler) {
-					keptHandlers = append(keptHandlers, handler)
-				}
-			}
-			if len(keptHandlers) != len(hs) {
-				data, err := json.Marshal(g)
-				if err != nil {
-					return nil, false, err
-				}
-				ownedGroups = append(ownedGroups, data)
-			}
-			if len(keptHandlers) == 0 && len(hs) > 0 {
-				continue
-			}
-			if len(keptHandlers) != len(hs) {
-				gm["hooks"] = keptHandlers
-			}
-			keptGroups = append(keptGroups, gm)
-		}
-		hooks[event] = append(keptGroups, groups.([]any)...)
-		got, err := json.Marshal(ownedGroups)
-		if err != nil {
-			return nil, false, err
-		}
-		want, err := json.Marshal(groups)
-		if err != nil {
-			return nil, false, err
-		}
-		current = current && sameJSON(got, want)
-	}
-	after, err := json.Marshal(settings)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(bytes.TrimSpace(old)) > 0 && (current || sameJSON(before, after)) {
-		return old, false, nil
-	}
-	return indentJSON(settings), true, nil
-}
-
-// object returns parent[key] as an object, adding an empty one when it is
-// missing.
-func object(parent map[string]any, key string) (map[string]any, error) {
-	v, ok := parent[key]
-	if !ok || v == nil {
-		m := map[string]any{}
-		parent[key] = m
-		return m, nil
-	}
-	m, ok := v.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("%s: %s is %T instead of an object", SettingsFile, key, v)
-	}
-	return m, nil
-}
-
-func array(parent map[string]any, key, prefix string) ([]any, error) {
-	v, ok := parent[key]
-	if !ok || v == nil {
-		return nil, nil
-	}
-	a, ok := v.([]any)
-	if !ok {
-		return nil, fmt.Errorf("%s: %s%s is %T instead of a list", SettingsFile, prefix, key, v)
-	}
-	return a, nil
-}
-
-func sameJSON(a, b []byte) bool {
-	var x, y any
-	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
 // Only synchronous startup hooks can provide rules before the first turn.
@@ -324,35 +199,7 @@ func ProjectRules(dir string, calls func(command string) []string) map[string]bo
 }
 
 // ProjectHooksMatch reports whether dir's settings file holds a handler
-// whose command match reports. A missing or unreadable file yields false.
-// When the file fails to parse, match gets the file's whole text, so a
-// broken file that names a hook still counts.
+// whose command match reports, as hookfile.HasOwned does.
 func ProjectHooksMatch(dir string, match func(command string) bool) bool {
-	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(SettingsFile)))
-	if err != nil {
-		return false
-	}
-	var settings struct {
-		Hooks map[string]any `json:"hooks"`
-	}
-	if json.Unmarshal(data, &settings) != nil {
-		return match(string(data))
-	}
-	for _, groups := range settings.Hooks {
-		gs, _ := groups.([]any)
-		for _, g := range gs {
-			gm, _ := g.(map[string]any)
-			hs, _ := gm["hooks"].([]any)
-			for _, h := range hs {
-				m, ok := h.(map[string]any)
-				if !ok {
-					continue
-				}
-				if c, _ := m["command"].(string); match(c) {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	return hookfile.HasOwned(filepath.Join(dir, filepath.FromSlash(SettingsFile)), commandOwned(match))
 }

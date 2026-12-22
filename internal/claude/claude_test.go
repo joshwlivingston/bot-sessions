@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/hookfile"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -120,7 +121,7 @@ func TestMergeProjectSettings(t *testing.T) {
 		],
 		"PreSkillShellCommand": [{"matcher": "Bash|PowerShell", "hooks": [` + approval + `]}]
 	}}`
-	if !sameJSON(got, []byte(want)) {
+	if !hookfile.SameJSON(got, []byte(want)) {
 		t.Errorf("settings =\n%s\nwant\n%s", got, want)
 	}
 	if again, changed, err := MergeProjectSettings(got, h, owned); err != nil || changed || string(again) != string(got) {
