@@ -172,9 +172,8 @@ func fileBody(dir, file string) (text, path string, known bool) {
 // records the body file's bytes in targets.
 func issuePrompt(dir string, args []string, targets *Targets) (string, []chatcheck.Draft) {
 	prompt, draft := issueprompt.Describe(issueprompt.Call{
-		Args:       args,
-		ArgExpands: make([]bool, len(args)),
-		Dir:        dir,
+		Args: args,
+		Dir:  dir,
 		Body: func(file string) (string, bool) {
 			text, path, known := fileBody(dir, file)
 			if known {
@@ -611,26 +610,11 @@ func restartPrompt(dir string, args []string, currentMode string, commands Comma
 // Matches reports whether the command args, run in dir, still matches a,
 // the approved action: Describe gives the same prompt, targets and drafts.
 // A file that changed after the prompt, or a pull request that now closes
-// other issues, refuses. self is the installed bot-sessions, and the
-// session's broker checks that the running program is a.Program.
-func Matches(a Action, self string, commands Commands, dir string, args []string, mode string, resolve Resolver) bool {
+// other issues, refuses.
+func Matches(a Action, commands Commands, dir string, args []string, mode string, resolve Resolver) bool {
 	if !slices.Equal(args, a.Args) {
 		return false
 	}
-	name := CommandName(args)
-	var got Action
-	var err error
-	switch {
-	case a.Program == "":
-		got, err = Describe(dir, args, mode, commands, resolve)
-	case name == "issue" && session.DenyIssueCreate(mode) != "":
-		return false
-	default:
-		// A branch build may have commands that the installed one lacks.
-		if _, known := commands[name]; !known {
-			resolve = nil
-		}
-		got, err = describe(dir, args, mode, commands, resolve)
-	}
-	return err == nil && got.Prompt != "" && withProgram(got.Prompt, a.Program, self) == a.Prompt && reflect.DeepEqual(got.Targets, a.Targets) && reflect.DeepEqual(got.Drafts, a.Drafts)
+	got, err := Describe(dir, args, mode, commands, resolve)
+	return err == nil && got.Prompt == a.Prompt && reflect.DeepEqual(got.Targets, a.Targets) && reflect.DeepEqual(got.Drafts, a.Drafts)
 }

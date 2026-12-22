@@ -4,4 +4,4 @@ This turn's last message shows a bot-sessions command that hands the session to 
 bot-sessions -C <root> build 14
 ```
 
-Run the command with your shell tool now, in this turn. When it already ran, or the maintainer denied it, end the turn again.
+Run the command now, in this turn, with the run tool of the bot-sessions MCP server. When it already ran, or the maintainer denied it, end the turn again.

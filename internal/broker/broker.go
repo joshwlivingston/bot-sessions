@@ -281,28 +281,14 @@ func (b *Broker) consume(r Request, chain []runner.Process, same bool) Response 
 			continue
 		}
 		for i, a := range t.Actions {
-			if slices.Equal(a.Args, r.Args) && sameDir(a.Dir, r.Dir) && b.runs(a, chain[0], same) {
+			// The run tool runs the installed bot-sessions.
+			if same && slices.Equal(a.Args, r.Args) && sameDir(a.Dir, r.Dir) {
 				t.Actions = slices.Delete(t.Actions, i, i+1)
 				return Response{OK: true, Mode: b.mode, Self: b.self, Action: &a}
 			}
 		}
 	}
 	return Response{}
-}
-
-// runs reports whether peer is the program that the approved action a
-// names. same reports whether peer runs the wrapper's file.
-func (b *Broker) runs(a approval.Action, peer runner.Process, same bool) bool {
-	if same {
-		return a.Program == "" || sameFile(a.Program, b.self)
-	}
-	return a.Program != "" && sameFile(a.Program, peer.Name)
-}
-
-func sameFile(a, b string) bool {
-	x, err := os.Stat(a)
-	y, e := os.Stat(b)
-	return err == nil && e == nil && os.SameFile(x, y)
 }
 
 func sameDir(a, b string) bool {

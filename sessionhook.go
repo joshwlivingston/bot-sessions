@@ -85,7 +85,7 @@ func (e *env) runSessionHook(fromCodex bool, stdout, stderr io.Writer) int {
 		// question asks the maintainer first, so the turn ends.
 		var blocks []string
 		if done {
-			blocks = handOffBlocks(ev.LastMessage, ev.Cwd, rec.Mode)
+			blocks = handOffBlocks(ev.LastMessage)
 		}
 		if len(blocks) > 0 {
 			remind := false
@@ -125,20 +125,36 @@ func (e *env) nameCodexThread(rec session.Session, threadID string) error {
 }
 
 // handOffBlocks returns each fenced code block in the turn's last message
-// that runs a bot-sessions hand-off command, such as build or end.
-func handOffBlocks(last, cwd, mode string) []string {
+// that shows a bot-sessions hand-off command, such as build or end.
+func handOffBlocks(last string) []string {
 	var blocks []string
+	commands := approvalCommands()
 	for _, block := range chatcheck.CodeBlocks(strings.ReplaceAll(last, "\r\n", "\n")) {
-		// A nil resolver keeps the parser from calling gh.
-		commands := approvalCommands()
-		actions := approval.Evaluate(block, "", cwd, mode, "", commands, nil).Actions
-		if slices.ContainsFunc(actions, func(a approval.Action) bool {
-			return len(a.Args) > 0 && commands[a.Args[0]].HandOff
+		if slices.ContainsFunc(strings.Split(block, "\n"), func(line string) bool {
+			args, ok := botSessionsArgs(line)
+			return ok && commands[approval.CommandName(args)].HandOff
 		}) {
 			blocks = append(blocks, block)
 		}
 	}
 	return blocks
+}
+
+// botSessionsArgs returns the words after bot-sessions and its -C folders on
+// line, and whether line names bot-sessions.
+func botSessionsArgs(line string) ([]string, bool) {
+	words := strings.Fields(line)
+	for i, w := range words {
+		if executableName(strings.Trim(w, `"'&`)) != "bot-sessions" {
+			continue
+		}
+		args := words[i+1:]
+		for len(args) > 1 && args[0] == "-C" {
+			args = args[2:]
+		}
+		return args, len(args) > 0
+	}
+	return nil, false
 }
 
 // handOffReason tells the agent to run the hand-off commands in blocks.
@@ -148,7 +164,7 @@ func handOffReason(blocks []string) string {
 	for _, block := range blocks {
 		fmt.Fprintf(&b, "\n```\n%s\n```\n", block)
 	}
-	b.WriteString("\nRun the command with your shell tool now, in this turn. When it already ran, or the maintainer denied it, end the turn again.")
+	b.WriteString("\nRun the command now, in this turn, with the run tool of the bot-sessions MCP server. When it already ran, or the maintainer denied it, end the turn again.")
 	return b.String()
 }
 

@@ -92,18 +92,18 @@ func TestMatchesChangedFile(t *testing.T) {
 	body := filepath.Join(dir, "body.md")
 	writeFile(t, body, "first")
 	a := describeArgs(t, dir, "draft", "issue", "--repo", "o/r", "--title", "T", "--body-file", "body.md")
-	if !Matches(a, "", testCommands, dir, a.Args, "draft", nil) {
+	if !Matches(a, testCommands, dir, a.Args, "draft", nil) {
 		t.Fatal("refused the unchanged body")
 	}
 	writeFile(t, body, "second")
-	if Matches(a, "", testCommands, dir, a.Args, "draft", nil) {
+	if Matches(a, testCommands, dir, a.Args, "draft", nil) {
 		t.Error("accepted a changed body")
 	}
 	writeFile(t, body, "first")
-	if Matches(a, "", testCommands, dir, append(a.Args, "--label", "x"), "draft", nil) {
+	if Matches(a, testCommands, dir, append(a.Args, "--label", "x"), "draft", nil) {
 		t.Error("accepted other arguments")
 	}
-	if Matches(a, "", testCommands, dir, a.Args, "build", nil) {
+	if Matches(a, testCommands, dir, a.Args, "build", nil) {
 		t.Error("accepted an issue outside a draft session")
 	}
 }

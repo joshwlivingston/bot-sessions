@@ -343,7 +343,7 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		return nil
 	}
 	// r.Self is the installed bot-sessions, which a branch build is not.
-	if !approval.Matches(*a, r.Self, approvalCommands(), e.dir, e.runArgs, mode, e.approvalTargets) {
+	if !approval.Matches(*a, approvalCommands(), e.dir, e.runArgs, mode, e.approvalTargets) {
 		return broker.ErrChanged
 	}
 	return nil

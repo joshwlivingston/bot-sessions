@@ -103,33 +103,19 @@ func TestDryRunWithoutTicket(t *testing.T) {
 func TestBranchBuildTicket(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	branch := filepath.Join(t.TempDir(), "bot-sessions.exe")
-	other := filepath.Join(t.TempDir(), "bot-sessions.exe")
-	for _, p := range []string{branch, other} {
-		if err := os.WriteFile(p, []byte(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
 	b := &Broker{agent: helped, mode: "build", commands: testCommands, tickets: map[string]*ticket{}}
 	helper := runner.Process{PID: 17, Start: 231}
-	lineage := []runner.Process{{PID: 21, Start: 232, Name: branch}, helper}
+	lineage := []runner.Process{{PID: 21, Start: 232}, helper}
 	invoke := Request{Role: "invoke", Dir: dir, Args: []string{"draft", "x"}}
-	redeem := func(program string, same bool) Response {
-		t.Helper()
-		b.register(Grant{Actions: []approval.Action{{Dir: dir, Args: invoke.Args, Program: program}}}, helper)
-		return b.consume(invoke, lineage, same)
-	}
 	if !b.consume(invoke, lineage, true).OK {
 		t.Fatal("the installed bot-sessions needs a ticket for draft in a build session")
 	}
+	b.register(Grant{Actions: []approval.Action{{Dir: dir, Args: invoke.Args}}}, helper)
 	if b.consume(invoke, lineage, false).OK {
-		t.Fatal("a branch build ran draft without a ticket")
+		t.Fatal("a branch build redeemed a ticket for the installed bot-sessions")
 	}
-	if redeem(other, false).OK || redeem(branch, true).OK {
-		t.Fatal("redeemed a ticket for another program")
-	}
-	if got := redeem(branch, false); got.Action == nil || got.Action.Program != branch || got.Mode != "build" {
-		t.Fatalf("branch build: %+v", got)
+	if got := b.consume(invoke, lineage, true); got.Action == nil || got.Mode != "build" {
+		t.Fatalf("installed bot-sessions: %+v", got)
 	}
 }
 
