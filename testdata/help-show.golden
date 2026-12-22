@@ -1,6 +1,6 @@
 show the title and body that a protected command sends, and mark them as shown
 
-COMMAND and ARG are a protected command line without bot-sessions and its -C options, such as submit 12 or issue --title T --body-file body.md. show prints each title and body that the command sends, with its repository, labels, blockers, parent, issue and base branch, and the body in a fenced code block. It then marks each draft as shown. While the title, body and details stay as they are, the run tool lets the command run without checking the chat. show refuses to mark drafts that are longer than 10,000 characters in all, which Claude Code cuts. Show each such draft in chat, with the body in a fenced code block.
+COMMAND and ARG are a protected command line without bot-sessions and its -C options, such as submit 12 or issue --title T --body-file body.md. show prints each title and body that the command sends, with its repository, labels, blockers, parent, issue and base branch, and the body in a fenced code block. It then marks each draft as shown. While the title, body and details stay as they are, the run tool lets the command run without checking the chat.
 
 Usage:
   bot-sessions show COMMAND [ARG...]

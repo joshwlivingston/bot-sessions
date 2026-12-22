@@ -14,11 +14,6 @@ import (
 // ShowCommand is the command that shows another command's drafts.
 const ShowCommand = "show"
 
-// MaxShown is the longest ShowText, in characters, whose drafts
-// bot-sessions show marks as shown. Claude Code cuts a hook's message at
-// 10,000 characters, so the maintainer would see only part of longer text.
-const MaxShown = 10000
-
 // ShowDrafts describes the bot-sessions command args in dir, and returns
 // each draft whose title and body the command sends. It returns an error
 // when the command sends no title or body, or when it sends one that
