@@ -113,7 +113,7 @@ func gateReason(jobs []roborev.Job, skipped map[int]bool) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return "roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed. Ask a question about a finding or a denied prompt with a question tool that keeps the turn going, such as `AskUserQuestion`. Send an incidental finding to `bot-sessions draft \"<finding>\"`, or to `bot-sessions draft --file <path>`, and keep working.\n" + strings.Join(lines, "\n")
+	return "roborev reviews on this branch are running or unhandled. Keep the turn going and send the maintainer nothing until every review is closed. Ask a question about a finding or a denied prompt with a question that keeps the turn going, as the shared rules define it. Send an incidental finding to `bot-sessions draft \"<finding>\"`, or to `bot-sessions draft --file <path>`, and keep working.\n" + strings.Join(lines, "\n")
 }
 
 // reviewedLater reports whether a job with a higher id than failed is done
@@ -302,7 +302,7 @@ func (e *env) prGateLines(dir string, issue int, head string) ([]string, error) 
 	}
 	fix := newAfterFix(root, issue)
 	if h.SHA != head {
-		return []string{fmt.Sprintf("PR #%d's head is %s, and HEAD is %s. Run `%s` to push HEAD. If `bot-sessions submit` fails, ask the maintainer with a question tool that keeps the turn going, such as `AskUserQuestion`.", pr, shortSHA(h.SHA), shortSHA(head), fix.submit)}, nil
+		return []string{fmt.Sprintf("PR #%d's head is %s, and HEAD is %s. Run `%s` to push HEAD. If `bot-sessions submit` fails, ask the maintainer with a question that keeps the turn going, as the shared rules define it.", pr, shortSHA(h.SHA), shortSHA(head), fix.submit)}, nil
 	}
 	repo := e.handoverRepo(root, remote)
 	var lines []string
@@ -356,7 +356,7 @@ type afterFix struct {
 
 // text tells the session to update and submit the draft, then restart.
 func (f afterFix) text() string {
-	return fmt.Sprintf("update `%s` in the main worktree when the title or body changes, run `%s`, then show `%s` in a fenced code block and run it. If `bot-sessions submit` or `bot-sessions restart` fails, ask the maintainer with a question tool that keeps the turn going, such as `AskUserQuestion`.", f.draft, f.submit, f.restart)
+	return fmt.Sprintf("update `%s` in the main worktree when the title or body changes, run `%s`, then show `%s` in a fenced code block and run it. If `bot-sessions submit` or `bot-sessions restart` fails, ask the maintainer with a question that keeps the turn going, as the shared rules define it.", f.draft, f.submit, f.restart)
 }
 
 // isBranchReview reports whether ref labels a review of the diff or of the
@@ -491,4 +491,4 @@ func (e *env) defaultBranch(dir string) string {
 }
 
 // askOnFailure ends each branch gate line that asks for a new branch review.
-const askOnFailure = " If `bot-sessions review-branch` fails, ask the maintainer with a question tool that keeps the turn going, such as `AskUserQuestion`."
+const askOnFailure = " If `bot-sessions review-branch` fails, ask the maintainer with a question that keeps the turn going, as the shared rules define it."

@@ -112,6 +112,9 @@ type env struct {
 	toolVersion func(e *env, name string) (vers.Info, error)
 	// ghAuth fails when gh is signed out.
 	ghAuth func(e *env) error
+	// codexHooks loads the hooks that a Codex session in the repository at
+	// root needs, as codex.CheckHooks does.
+	codexHooks func(e *env, root string) (problems, untrusted []string, err error)
 	// newRunner opens, finds and ends sessions.
 	newRunner func(e *env) runner.Runner
 	// interrupt sends Ctrl+C to a process's console. It is nil outside
@@ -266,6 +269,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		pathBinaries:       binariesOnPath,
 		toolVersion:        defaultToolVersion,
 		ghAuth:             defaultGhAuth,
+		codexHooks:         defaultCodexHooks,
 		newRunner:          defaultNewRunner,
 		interrupt:          systemInterrupt(),
 		killWait:           runner.DefaultKillWait,

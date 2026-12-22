@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	// main.go's version variable holds the build's own version.
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
@@ -60,10 +61,10 @@ func TestDoctorOptIn(t *testing.T) {
 	tests := []struct{ name, settings, want string }{
 		{"missing", "", "warn opt-in: bot-sessions hooks not found in .claude/settings.json in <repo>\n     -> bot-sessions opt-in\n"},
 		{"foreign hooks only", `{"hooks": {}}`, "warn opt-in: bot-sessions hooks not found in .claude/settings.json in <repo>\n     -> bot-sessions opt-in\n"},
-		{"outdated", outdated, "warn opt-in: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions opt-in\n"},
-		{"without added topics", oldRepoSettings(true, builtInRulesCalls()...), "warn opt-in: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions opt-in\n"},
+		{"outdated", outdated, "warn opt-in: .claude/settings.json in <repo> is out of date\n     -> bot-sessions opt-in\n"},
+		{"without added topics", oldRepoSettings(true, builtInRulesCalls()...), "warn opt-in: .claude/settings.json in <repo> is out of date\n     -> bot-sessions opt-in\n"},
 		{"broken", `{"hooks": [`, "warn opt-in: .claude/settings.json: unexpected EOF; fix the file in <repo>\n"},
-		{"retired guard", strings.ReplaceAll(string(claude.ProjectSettings(optInHooks())), "bot-sessions approval", "bot-sessions guard"), "warn opt-in: .claude/settings.json in <repo> has outdated or partial hooks\n     -> bot-sessions opt-in\n"},
+		{"retired guard", strings.ReplaceAll(string(claude.ProjectSettings(optInHooks())), "bot-sessions approval", "bot-sessions guard"), "warn opt-in: .claude/settings.json in <repo> is out of date\n     -> bot-sessions opt-in\n"},
 		{"current", string(claude.ProjectSettings(optInHooks())), "ok   opt-in: .claude/settings.json in <repo> is current\n"},
 	}
 	for _, tt := range tests {
@@ -115,6 +116,93 @@ func TestDoctorCodexOnly(t *testing.T) {
 	code, out, stderr := runDoctorCode(t, e)
 	if code != 0 || !strings.Contains(out, "ok   codex: codex-cli 0.176.0") || strings.Contains(out, "fail claude:") {
 		t.Fatalf("doctor: %d %s %s", code, out, stderr)
+	}
+}
+
+func TestDoctorAgent(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ agent, missing, want, unwanted string }{
+		{"codex", "", "ok   codex: codex-cli 0.176.0\n", "claude:"},
+		{"codex", "claude", "ok   codex: codex-cli 0.176.0\n", "claude:"},
+		{"claude", "codex", "ok   claude: 2.1.332 (Claude Code)\n", "codex:"},
+	} {
+		t.Run(tt.agent+" without "+tt.missing, func(t *testing.T) {
+			e := testEnv(t, newRepo(t))
+			fakeStart(t, e, "linux")
+			e.lookPath = missingTool(tt.missing)
+			var stdout, stderr bytes.Buffer
+			code := e.run([]string{"doctor", "--agent", tt.agent}, &stdout, &stderr)
+			if out := stdout.String(); code != 0 || stderr.Len() != 0 || !strings.Contains(out, tt.want) || strings.Contains(out, tt.unwanted) {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and no %q line", code, out, stderr.String(), tt.want, tt.unwanted)
+			}
+		})
+	}
+	t.Run("unknown", func(t *testing.T) {
+		e := testEnv(t, newRepo(t))
+		var stdout, stderr bytes.Buffer
+		code := e.run([]string{"doctor", "--agent", "gemini"}, &stdout, &stderr)
+		if want := "bot-sessions doctor: unknown agent \"gemini\"; choose claude or codex\n"; code != 2 || stderr.String() != want || stdout.Len() != 0 {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2 and %q", code, stdout.String(), stderr.String(), want)
+		}
+	})
+}
+
+func TestDoctorCodexOptIn(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, want string }{
+		{"missing", "warn opt-in: bot-sessions hooks not found in .codex/hooks.json in <repo>\n     -> bot-sessions opt-in --agent codex\n"},
+		{"current", "ok   opt-in: .codex/hooks.json in <repo> is current\n"},
+		{"without config", "warn opt-in: .codex/config.toml in <repo> is out of date\n     -> bot-sessions opt-in --agent codex\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			e := testEnv(t, dir)
+			fakeStart(t, e, "linux")
+			if tt.name != "missing" {
+				if _, err := writeOptIn(dir, codex.Codex{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.name == "without config" {
+				if err := os.Remove(filepath.Join(dir, ".codex", "config.toml")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var stdout, stderr bytes.Buffer
+			e.run([]string{"doctor", "--agent", "codex"}, &stdout, &stderr)
+			if got := withoutRepo(t, e, stdout.String()); !strings.Contains(got, "\n"+tt.want) {
+				t.Errorf("stdout = %q, want it to contain %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDoctorCodexHooks(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name                string
+		problems, untrusted []string
+		code                int
+		want                string
+	}{
+		{"ok", nil, nil, 0, "ok   codex hooks: each session hook loads and has trust\n"},
+		{"failing", []string{"couldn't load the worktree's Codex hooks, check /hooks"}, nil, 1, "fail codex hooks: Codex can't start a bot-sessions session with its hooks\n     -> couldn't load the worktree's Codex hooks, check /hooks\n"},
+		{"untrusted", nil, []string{"Codex lacks trust for the bot-sessions hooks k", "Before:\n  1. Trust."}, 0, "warn codex hooks: Codex skips the repository's bot-sessions hooks\n     -> Codex lacks trust for the bot-sessions hooks k\n     -> Before:\n          1. Trust.\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newRepo(t)
+			e := testEnv(t, dir)
+			fakeStart(t, e, "linux")
+			if _, err := writeOptIn(dir, codex.Codex{}); err != nil {
+				t.Fatal(err)
+			}
+			e.codexHooks = func(*env, string) ([]string, []string, error) { return tt.problems, tt.untrusted, nil }
+			var stdout, stderr bytes.Buffer
+			code := e.run([]string{"doctor", "--agent", "codex"}, &stdout, &stderr)
+			if out := stdout.String(); code != tt.code || !strings.Contains(out, "ok   codex: codex-cli 0.176.0\n"+tt.want) {
+				t.Errorf("exit code = %d, stdout = %q, want %d and %q after the codex line", code, out, tt.code, tt.want)
+			}
+		})
 	}
 }
 

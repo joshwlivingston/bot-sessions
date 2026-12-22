@@ -12,7 +12,8 @@ Usage:
   bot-sessions doctor
 
 Flags:
-  -h, --help   help for doctor
+      --agent string   check only this agent: claude or codex (default claude, or codex when claude is missing and codex is on PATH)
+  -h, --help           help for doctor
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

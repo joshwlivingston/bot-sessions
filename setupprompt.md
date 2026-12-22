@@ -2,17 +2,24 @@ set up this repository for bot-sessions
 
 This session checks whether the repository in the current folder is ready for bot-sessions, and reports what it finds. The shared rules and the bot-sessions hooks are loaded in this session.
 
-The session only reads. It changes no file and makes no GitHub write. The Edit, Write and NotebookEdit tools are turned off. Shell commands only read, such as `git`, `gh` with `--method GET` and `bot-sessions doctor`. The one exception is the write request in [Blockers and parents](#blockers-and-parents), which GitHub refuses before it writes. Each change goes to a `bot-sessions draft` session at the end.
+The session only reads. It changes no file and makes no GitHub write. Shell commands only read, such as `git`, `gh` with `--method GET` and `bot-sessions doctor`. The one exception is the write request in [Blockers and parents](#blockers-and-parents), which GitHub refuses before it writes. Each change goes to a `bot-sessions draft` session at the end.
 
 Run each check in order, and report its result under its own heading.
 
 ## Tools and tokens
 
-Run `bot-sessions doctor`. Report each `warn` and `fail` line with its fix. When every line is `ok`, say so.
+Run `bot-sessions doctor --agent {{agent}}`. Report each `warn` and `fail` line with its fix. When every line is `ok`, say so.
 
 ## Rules and hooks
 
-Read each AGENTS.md and CLAUDE.md in the repository, and `.claude/settings.json`. Report each rule that conflicts with the shared rules, and each hook that conflicts with the bot-sessions hooks, with its file and line. The bot-sessions hooks are `bot-sessions approval` before each shell command, the `bot-sessions rules` calls at session start, the `bot-sessions review-gate` and `bot-sessions session-hook` Stop hooks, and the `bot-sessions session-hook` prompt hook. When nothing conflicts, say so.
+Read each AGENTS.md and CLAUDE.md in the repository, `.claude/settings.json`, `.codex/config.toml` and `.codex/hooks.json`. Report each rule that conflicts with the shared rules, and each hook that conflicts with the bot-sessions hooks, with its file and line. The bot-sessions hooks run these commands:
+
+- `bot-sessions approval` checks each shell command before it runs, and asks the maintainer before a command that acts for them.
+- `bot-sessions rules` loads the shared rules when a session starts.
+- `bot-sessions review-gate` keeps a turn going while a review on the branch is unfinished.
+- `bot-sessions session-hook` marks the session ready when a turn ends with the step's work done, and unready when the maintainer sends a message.
+
+When nothing conflicts, say so.
 
 ## Issue settings
 
@@ -32,7 +39,7 @@ Read each issue template and issue form under `.github/ISSUE_TEMPLATE`, and `.gi
 
 ## Open issues
 
-List the open issues without the `bot-sessions` label, with `gh issue list --state open --limit 1000 --search "-label:bot-sessions"`. Show each one's number and title in chat, one per line. Ask which ones to rewrite with a question that keeps the turn going, such as Claude Code's `AskUserQuestion` tool, where the maintainer types the numbers. For each issue picked, propose a draft session that rewrites that issue in place. Its message says to edit #N with `gh issue edit` in the issue format that the shared rules require, to add the `bot-sessions` label, and to file no new issue.
+List the open issues without the `bot-sessions` label, with `gh issue list --state open --limit 1000 --search "-label:bot-sessions"`. Show each one's number and title in chat, one per line. Ask which ones to rewrite with a question that keeps the turn going, as the shared rules define it, where the maintainer types the numbers. For each issue picked, propose a draft session that rewrites that issue in place. Its message says to edit #N with `gh issue edit` in the issue format that the shared rules require, to add the `bot-sessions` label, and to file no new issue.
 
 ## Proposed changes
 

@@ -85,6 +85,9 @@ type sandboxLayer struct {
 	Windows struct {
 		Sandbox *string `json:"sandbox" toml:"sandbox"`
 	} `json:"windows" toml:"windows"`
+	// Features holds the layer's feature flags, which hooksOff reads to
+	// name the file that turns hooks off. A profile can't change hooks.
+	Features map[string]any `json:"features" toml:"-"`
 }
 
 // Inspect the effective layers in the agent's working directory. Starting
@@ -859,21 +862,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) || !slices.Contains(server.Omit, "direct") || !slices.Contains(server.Omit, "deferred") || !slices.Contains(server.Omit, "code_mode") {
 			return errors.New("couldn't enable the private approval server, check managed MCP settings")
 		}
-		off, repoState, err := disableRepoApproval(final)
-		if err != nil {
-			return err
-		}
-		if len(off) > 0 || len(repoState) > 0 {
-			return errors.New("couldn't turn off the repository's bot-sessions approval hooks, check /hooks and managed settings")
-		}
-		remaining, duplicates, err := missingRules(final.Hooks, rules, identify)
-		if err != nil {
-			return err
-		}
-		if len(duplicates) > 0 || !maps.Equal(remaining, missing) {
-			return errors.New("the enabled Codex rule hooks changed, check /hooks for conflicts")
-		}
-		return nil
+		return verifyRepoHooks(final, rules, identify, missing)
 	})
 	if err != nil {
 		return nil, err
@@ -890,6 +879,27 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		added = append(added, "--no-daemon")
 	}
 	return slices.Insert(argv, 1, added...), nil
+}
+
+// verifyRepoHooks fails when final, the settings with the session's flags,
+// keeps a repository bot-sessions approval hook on, or loads other rule
+// hooks than missing left out.
+func verifyRepoHooks(final settings, rules map[string]string, identify func(string) []string, missing map[string]string) error {
+	off, repoState, err := disableRepoApproval(final)
+	if err != nil {
+		return err
+	}
+	if len(off) > 0 || len(repoState) > 0 {
+		return errors.New("couldn't turn off the repository's bot-sessions approval hooks, check /hooks and managed settings")
+	}
+	remaining, duplicates, err := missingRules(final.Hooks, rules, identify)
+	if err != nil {
+		return err
+	}
+	if len(duplicates) > 0 || !maps.Equal(remaining, missing) {
+		return errors.New("the enabled Codex rule hooks changed, check /hooks for conflicts")
+	}
+	return nil
 }
 
 // disableRepoApproval returns the flags and the hook state entries that turn
@@ -921,4 +931,103 @@ func checkReviewer(reviewer string) error {
 		return nil
 	}
 	return fmt.Errorf("approvals_reviewer is %q, and Codex sends approvals to it; set approvals_reviewer = \"user\" in config.toml, or remove the setting, and check managed settings", reviewer)
+}
+
+// CheckHooks loads the hooks that a session in dir needs, as Settings does,
+// without the sandbox probe, the private approval server's check and a
+// thread. self is the bot-sessions program. problems explains each problem
+// that keeps a session from starting. untrusted explains the repository's
+// bot-sessions hooks that Codex skips until the maintainer trusts them.
+func CheckHooks(dir, self string, rules map[string]string, calls []string, identify func(string) []string) (problems, untrusted []string) {
+	return checkHooks(dir, self, rules, calls, identify, inspect)
+}
+
+func checkHooks(dir, self string, rules map[string]string, calls []string, identify func(string) []string, read func(string, []string) (settings, error)) (problems, untrusted []string) {
+	current, err := read(dir, nil)
+	if off := hooksOff(current); off != "" {
+		return []string{off}, nil
+	}
+	if err != nil {
+		return []string{err.Error()}, nil
+	}
+	untrusted = untrustedRepoHooks(current, identify)
+	missing, state, err := missingRules(current.Hooks, rules, identify)
+	if err != nil {
+		return []string{err.Error()}, untrusted
+	}
+	flags, repoState, err := disableRepoApproval(current)
+	if err != nil {
+		return []string{err.Error()}, untrusted
+	}
+	state = append(state, repoState...)
+	// The check reads the settings without starting the server.
+	const name = "bot_sessions_check"
+	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve"],enabled=true,required=true}`)
+	turn := HookProgram(self) + " session-hook --codex"
+	required := append(approvalHooks(name), commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
+	rulesRequired, err := rulesHooks(name, calls, missing)
+	if err != nil {
+		return []string{err.Error()}, untrusted
+	}
+	required = append(required, rulesRequired...)
+	// The private approval server's check needs a running session.
+	verify := func(final settings) error {
+		if err := checkReviewer(final.Config.Reviewer); err != nil {
+			return err
+		}
+		return verifyRepoHooks(final, rules, identify, missing)
+	}
+	if _, err := configure(dir, flags, state, required, read, verify); err != nil {
+		return []string{err.Error()}, untrusted
+	}
+	return nil, untrusted
+}
+
+// hooksOff explains the setting that turns hooks off in s, from the
+// highest enabled layer that turns them off, or returns "" when hooks are
+// on.
+func hooksOff(s settings) string {
+	for _, key := range []string{"hooks", "codex_hooks"} {
+		if s.Config.Features[key] != false {
+			continue
+		}
+		where := "a config layer"
+		for _, l := range s.Layers {
+			if l.Config.Features[key] == false && l.DisabledReason == "" {
+				where = l.Name.File
+				if where == "" {
+					where = "the " + l.Name.Type + " settings"
+				}
+				break
+			}
+		}
+		return "features." + key + " = false in " + where + " turns off the hooks that bot-sessions needs; remove the setting or set it to true"
+	}
+	return ""
+}
+
+// untrustedRepoHooks explains each repository bot-sessions hook that Codex
+// skips: the hooks in a project folder that Codex skips, and each enabled
+// hook that lacks trust.
+func untrustedRepoHooks(s settings, identify func(string) []string) []string {
+	var found []string
+	for _, l := range s.Layers {
+		if l.Name.DotCodexFolder != "" && l.DisabledReason != "" {
+			found = append(found, "Codex skips "+l.Name.DotCodexFolder+": "+l.DisabledReason)
+		}
+	}
+	var keys []string
+	for _, h := range s.Hooks {
+		owned := len(identify(h.Command)) > 0 || h.HandlerType == "mcpTool" && h.Server == ServerName
+		if owned && h.Source != "sessionFlags" && h.Enabled && !h.active() {
+			keys = append(keys, h.Key)
+		}
+	}
+	if len(keys) > 0 {
+		found = append(found, "Codex lacks trust for the bot-sessions hooks "+strings.Join(keys, ", "))
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return append(found, Codex{}.TrustSteps())
 }
