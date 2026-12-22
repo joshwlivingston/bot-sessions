@@ -1,7 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func TestAgentNamed(t *testing.T) {
@@ -54,5 +63,70 @@ func TestRecordAgent(t *testing.T) {
 	}
 	if got := recordedAgent(""); got != "claude" {
 		t.Errorf("recordedAgent(\"\") = %q, want claude", got)
+	}
+}
+
+func TestCommandsRequireOnlyTheirAgent(t *testing.T) {
+	// fakeSetup makes the setup session's agent a stand-in that records its
+	// arguments.
+	fakeSetup := func(t *testing.T, e *env, agent string) {
+		if agent == "codex" {
+			installCodexHelper(t)
+		} else {
+			e.claude.NewCmd = func(ctx context.Context, args ...string) *exec.Cmd {
+				return exec.CommandContext(ctx, os.Args[0], args...)
+			}
+		}
+		t.Setenv("BOT_SESSIONS_HELPER", agent+"-args")
+		t.Setenv("BOT_SESSIONS_ARGS", filepath.Join(t.TempDir(), "args"))
+	}
+	type testCase struct {
+		name    string
+		missing []string
+		args    []string
+		code    int
+		// stderr is text that stderr holds, or "" for a run that names no
+		// missing agent.
+		stderr  string
+		prepare func(t *testing.T, e *env)
+	}
+	var cases []testCase
+	for _, group := range []struct{ agent, other string }{{"codex", "claude"}, {"claude", "codex"}} {
+		agent := group.agent
+		for _, args := range [][]string{{"setup"}, {"draft", "x"}, {"plan", "14"}, {"doctor"}} {
+			cases = append(cases, testCase{name: agent + " " + args[0], missing: []string{group.other}, args: append(args, "--agent", agent)})
+		}
+	}
+	cases[0].prepare = func(t *testing.T, e *env) { fakeSetup(t, e, "codex") }
+	cases[4].prepare = func(t *testing.T, e *env) { fakeSetup(t, e, "claude") }
+	both := []string{"claude", "codex"}
+	cases = append(cases,
+		testCase{name: "status", missing: both, args: []string{"status"}, prepare: func(t *testing.T, e *env) {
+			setProjects(t, e, t.TempDir())
+			setRepo(t, e, nil, nil)
+		}},
+		testCase{name: "opt-in", missing: both, args: []string{"opt-in"}},
+		testCase{name: "rules", missing: both, args: []string{"rules", "tests"}},
+		testCase{name: "approve", missing: both, args: []string{"approve", "14"}, prepare: func(t *testing.T, e *env) {
+			addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, e, 14)})
+			writeRendered(t, e.dir, 14, draftFile(14), "Plan")
+		}},
+		testCase{name: "codex missing", missing: []string{"codex"}, args: []string{"plan", "14", "--agent", "codex"}, code: 1, stderr: "codex is not installed; install it with: "},
+		testCase{name: "claude missing", missing: []string{"claude"}, args: []string{"plan", "14", "--agent", "claude"}, code: 1, stderr: "claude is not installed; install it with: "},
+	)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := testEnv(t, newStartRepo(t))
+			fakeStart(t, e, runtime.GOOS)
+			e.lookPath = missingTool(tc.missing...)
+			if tc.prepare != nil {
+				tc.prepare(t, e)
+			}
+			var stdout, stderr bytes.Buffer
+			code := e.run(tc.args, &stdout, &stderr)
+			if code != tc.code || tc.stderr == "" && strings.Contains(stderr.String(), "is not installed") || !strings.Contains(stderr.String(), tc.stderr) {
+				t.Errorf("%q: exit code = %d, stderr = %q, want %d and %q", tc.args, code, stderr.String(), tc.code, tc.stderr)
+			}
+		})
 	}
 }
