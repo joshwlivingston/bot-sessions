@@ -145,7 +145,7 @@ func handOffBlocks(last string) []string {
 func botSessionsArgs(line string) ([]string, bool) {
 	words := shellWords(line)
 	for i, w := range words {
-		if executableName(w) != "bot-sessions" {
+		if executableName(strings.TrimPrefix(w, "&")) != "bot-sessions" {
 			continue
 		}
 		args := words[i+1:]
