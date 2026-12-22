@@ -38,6 +38,7 @@ func newQueueCmd(e *env) *cobra.Command {
 	flags.BoolVar(&opts.remove, "remove", false, "take the named issues off the queue")
 	flags.BoolVar(&opts.refresh, "refresh", false, "check the queue now, as the poller does")
 	flags.BoolVar(&opts.stop, "stop", false, "stop the poller, and leave the queue as it is")
+	flags.BoolVar(&opts.log, "log", false, "print the poller's log")
 	flags.DurationVar(&opts.interval, "interval", queueInterval, "wait `DURATION` between the poller's checks, such as 30s, 2m or 1h30m; the queue keeps it")
 	// The process that queue starts runs the poller with --poll.
 	flags.BoolVar(&opts.poll, "poll", false, "run the poller")
@@ -63,9 +64,11 @@ With --remove, queue takes the named issues off the queue without asking. Each N
 
 With --refresh, queue checks the queue at once, in the terminal, as the poller does. It prints each queued issue's line, takes each issue whose blockers and sub-issues have all closed off the queue, and runs bot-sessions N without its questions. --refresh works whether or not the poller runs, and leaves the poller as it is.
 
-With --stop, queue stops the poller, and the queue stays as it is. Only queue N... and queue --all start the poller. After the computer restarts, run queue N... to start the poller again.`
+With --stop, queue stops the poller, and the queue stays as it is. Only queue N... and queue --all start the poller. After the computer restarts, run queue N... to start the poller again.
 
-const queueSynopsis = "bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop]"
+With --log, queue prints the poller's log.`
+
+const queueSynopsis = "bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop | --log]"
 
 const queueUsage = "usage: " + queueSynopsis
 
@@ -79,8 +82,8 @@ const (
 const queueInterval = 5 * time.Minute
 
 type queueOptions struct {
-	all, yes, remove, refresh, stop, poll bool
-	interval                              time.Duration
+	all, yes, remove, refresh, stop, poll, log bool
+	interval                                   time.Duration
 	// intervalSet is whether --interval was given.
 	intervalSet bool
 }
@@ -143,6 +146,8 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 		return usage("--agent-args needs --refresh")
 	case e.agent != "" && !opts.refresh && (opts.remove || !opts.all && len(args) == 0):
 		return usage("--agent needs issues to queue, --all or --refresh")
+	case opts.log && (opts.all || opts.yes || opts.remove || opts.refresh || opts.stop || opts.poll || opts.intervalSet || len(args) > 0):
+		return usage("--log can't be used with other flags or numbers")
 	case opts.poll && (opts.all || opts.yes || opts.remove || opts.refresh || opts.stop || opts.intervalSet || len(args) > 0):
 		return usage("--poll can't be used with other flags or numbers")
 	case opts.refresh && (opts.all || opts.yes || opts.remove || opts.stop || opts.intervalSet || len(args) > 0):
@@ -161,6 +166,9 @@ func (e *env) runQueue(opts queueOptions, args []string, stdout, stderr io.Write
 		return usage("--all can't be used with numbers")
 	case opts.remove && !opts.all && len(args) == 0:
 		return usage("--remove needs at least one number or range, or --all")
+	}
+	if opts.log {
+		return e.printLog(stdout, stderr)
 	}
 	if opts.poll {
 		return e.poll(stdout, stderr)
@@ -515,6 +523,28 @@ func (e *env) queueLogPath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, queueLog), nil
+}
+
+// printLog copies the poller's log to stdout.
+func (e *env) printLog(stdout, stderr io.Writer) int {
+	path, err := e.queueLogPath()
+	if err == nil {
+		var f *os.File
+		f, err = os.Open(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintln(stdout, "the poller has written no log")
+			return 0
+		}
+		if err == nil {
+			_, err = io.Copy(stdout, f)
+			f.Close()
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // printPoller prints the poller's process id, or that it is not running,

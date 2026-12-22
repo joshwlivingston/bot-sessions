@@ -189,6 +189,27 @@ func TestQueueList(t *testing.T) {
 	}
 }
 
+func TestQueueLog(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	code, stdout, stderr := runQueueCode(e, "--log")
+	if want := "the poller has written no log\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	log := "2026-01-02T03:04:05Z took #40 off the queue\n2026-01-02T03:09:05Z the queue is empty; the poller exits\n"
+	path := logPath(t, e)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(log), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr = runQueueCode(e, "--log")
+	if code != 0 || stdout != log || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, log)
+	}
+}
+
 func TestQueueIntervalWithoutIssues(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
@@ -324,6 +345,10 @@ func TestQueueRejectsArguments(t *testing.T) {
 		{[]string{"--interval", "1m", "--remove", "3"}, "--interval can't be used with --remove"},
 		{[]string{"--interval", "1m", "--poll"}, "--poll can't be used with other flags or numbers"},
 		{[]string{"--interval", "1m", "--refresh"}, "--refresh can't be used with other flags or numbers"},
+		{[]string{"--log", "3"}, "--log can't be used with other flags or numbers"},
+		{[]string{"--log", "--all"}, "--log can't be used with other flags or numbers"},
+		{[]string{"--log", "--stop"}, "--log can't be used with other flags or numbers"},
+		{[]string{"--log", "--interval", "1m"}, "--log can't be used with other flags or numbers"},
 	}
 	for _, tt := range tests {
 		e := testEnv(t, newStartRepo(t))

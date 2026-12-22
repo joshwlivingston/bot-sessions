@@ -18,8 +18,10 @@ With --refresh, queue checks the queue at once, in the terminal, as the poller d
 
 With --stop, queue stops the poller, and the queue stays as it is. Only queue N... and queue --all start the poller. After the computer restarts, run queue N... to start the poller again.
 
+With --log, queue prints the poller's log.
+
 Usage:
-  bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop]
+  bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop | --log]
 
 Flags:
       --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
@@ -27,6 +29,7 @@ Flags:
   -a, --all                 queue every open issue without a recorded session that bot-sessions --all skips as blocked; with --remove, empty the queue
   -h, --help                help for queue
       --interval DURATION   wait DURATION between the poller's checks, such as 30s, 2m or 1h30m; the queue keeps it (default 5m0s)
+      --log                 print the poller's log
       --refresh             check the queue now, as the poller does
       --remove              take the named issues off the queue
       --stop                stop the poller, and leave the queue as it is
