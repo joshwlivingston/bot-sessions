@@ -21,7 +21,7 @@ import (
 // CLI's. A command that runs automatically skips the form unless the chat
 // check warned. The maintainer types a code that the form shows, so a reply
 // from another form never suffices.
-func Elicit(ctx context.Context, req *mcp.CallToolRequest, _ Input, a approval.Action, warning string) error {
+func Elicit(ctx context.Context, req *mcp.CallToolRequest, _ approval.Call, a approval.Action, warning string) error {
 	if a.Targets.Auto && warning == "" {
 		return nil
 	}
@@ -89,4 +89,15 @@ func Direct(ctx context.Context, a agent.Agent, self string, s *Server) error {
 		s.Authorize = b.Authorize
 	}
 	return s.Serve(ctx)
+}
+
+// Approved checks the approval that Claude Code's permission prompt gave:
+// the approval hook sets the call's approval to the hash of the action that
+// the prompt showed. A call whose action differs at run time, such as after
+// a file changed, refuses.
+func Approved(_ context.Context, _ *mcp.CallToolRequest, c approval.Call, a approval.Action, _ string) error {
+	if c.Approval == "" || c.Approval != approval.Hash(a) {
+		return errors.New("The command changed after the maintainer's approval, or the approval hook didn't run, so it didn't run. Call the run tool again for a fresh approval.")
+	}
+	return nil
 }

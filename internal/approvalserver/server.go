@@ -7,7 +7,6 @@ package approvalserver
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,62 +27,10 @@ import (
 // RunTool is the run tool's name.
 const RunTool = "run"
 
-// Input is the run tool's input.
-type Input struct {
-	// Dir is the absolute folder that the command runs in.
-	Dir string `json:"dir"`
-	// Args are the words after bot-sessions, such as ["merge", "157"].
-	Args []string `json:"args"`
-	// Approval is the hash of the action that Claude Code's permission
-	// prompt showed. The approval hook sets it.
-	Approval string `json:"approval,omitempty"`
-}
-
-// Command is the folder and the arguments that the call runs, after the
-// -C options at the start of Args.
-func (in Input) Command() (dir string, args []string) {
-	dir, args = in.Dir, in.Args
-	for len(args) > 1 && args[0] == "-C" {
-		if filepath.IsAbs(args[1]) {
-			dir = args[1]
-		} else {
-			dir = filepath.Join(dir, args[1])
-		}
-		args = args[2:]
-	}
-	return filepath.Clean(dir), args
-}
-
-// Key identifies a call by its folder and arguments.
-func (in Input) Key() string {
-	data, _ := json.Marshal([]any{in.Dir, in.Args})
-	return fmt.Sprintf("%x", sha256.Sum256(data))
-}
-
-// Hash identifies what the prompt for a shows.
-func Hash(a approval.Action) string {
-	data, _ := json.Marshal(a)
-	return fmt.Sprintf("%x", sha256.Sum256(data))
-}
-
-// ReadInput reads the run tool's input. Codex's hook passes it as an object
-// or as its JSON text.
-func ReadInput(raw json.RawMessage) (Input, error) {
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		raw = json.RawMessage(text)
-	}
-	var in Input
-	if err := json.Unmarshal(raw, &in); err != nil || !filepath.IsAbs(in.Dir) || len(in.Args) == 0 {
-		return in, errors.New("the run tool needs dir, the absolute folder that the command runs in, and args, the words after bot-sessions, such as [\"merge\", \"157\"]")
-	}
-	return in, nil
-}
-
 // Asker asks the maintainer to approve a. warning starts the prompt when
 // the chat lacks a title or body that a sends. It returns an error when the
 // maintainer didn't approve.
-type Asker func(ctx context.Context, req *mcp.CallToolRequest, in Input, a approval.Action, warning string) error
+type Asker func(ctx context.Context, req *mcp.CallToolRequest, in approval.Call, a approval.Action, warning string) error
 
 // Authorize registers g with the session's broker for this server's process,
 // and returns the grant's reference. A grant without actions drops the
@@ -197,36 +144,9 @@ func deny(text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.TrimSuffix(b.String(), "\n")}}}
 }
 
-// Unreadable returns the denial for an action whose title, body or file the
-// prompt can't show, or "".
-func Unreadable(a approval.Action) string {
-	for _, draft := range a.Drafts {
-		for _, texts := range [][]chatcheck.Text{draft.Titles, draft.Bodies} {
-			for _, t := range texts {
-				if !t.Known {
-					return chatcheck.DenyUnknown
-				}
-			}
-		}
-	}
-	name := approval.CommandName(a.Args)
-	if name == "submit" && len(a.Targets.Issues) != len(a.Drafts) || name == "draft" && a.Targets.Files != nil && len(a.Targets.Files) == 0 {
-		return chatcheck.DenyUnknown
-	}
-	return ""
-}
-
-// describe describes the run tool's call in.
-func (s *Server) describe(in Input) (approval.Action, error) {
-	dir, args := in.Command()
-	a, err := approval.Describe(dir, args, s.Mode, s.Commands, s.Resolve)
-	if err != nil {
-		return a, err
-	}
-	if text := Unreadable(a); text != "" {
-		return a, errors.New(text)
-	}
-	return a, nil
+// describe describes the run tool's call c.
+func (s *Server) describe(c approval.Call) (approval.Action, error) {
+	return approval.DescribeCall(c, s.Mode, s.Commands, s.Resolve)
 }
 
 // check runs before Codex calls the run tool. It denies a call that can't
@@ -237,7 +157,7 @@ func (s *Server) check(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallTo
 	if err != nil {
 		return deny(err.Error()), nil
 	}
-	in, err := ReadInput(json.RawMessage(u.ToolInput))
+	in, err := approval.ReadCall(json.RawMessage(u.ToolInput))
 	if err != nil {
 		return deny(err.Error()), nil
 	}
@@ -263,7 +183,7 @@ func (s *Server) check(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallTo
 }
 
 // takeWarning returns and drops the chat check's warning for in.
-func (s *Server) takeWarning(in Input) string {
+func (s *Server) takeWarning(in approval.Call) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w := s.warnings[in.Key()]
@@ -274,7 +194,7 @@ func (s *Server) takeWarning(in Input) string {
 // run runs a protected command once the maintainer approves it, as a child
 // of this server, which holds the command's grant.
 func (s *Server) run(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	in, err := ReadInput(req.Params.Arguments)
+	in, err := approval.ReadCall(req.Params.Arguments)
 	if err != nil {
 		return failed(err.Error()), nil
 	}

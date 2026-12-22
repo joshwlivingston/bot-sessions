@@ -1,5 +1,0 @@
-bot-sessions approval blocked this write, because the chat in this turn lacks its exact title or body. Show the draft in chat, with the body in a fenced code block, then run the same command again.
-
-Action: bot-sessions issue
-Repository: o/r
-Missing: body

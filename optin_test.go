@@ -175,7 +175,7 @@ func optInHooks() claude.Hooks {
 // optInCommands lists every hook command that opt-in writes.
 func optInCommands() []string {
 	h := optInHooks()
-	return append([]string{h.Shell}, h.Start...)
+	return append([]string{h.Tool}, h.Start...)
 }
 
 // hookBash finds the shell that Claude Code runs hooks with. On Windows that is
@@ -247,7 +247,7 @@ func TestRepositoryApprovalUsesSessionProgram(t *testing.T) {
 		{program + ".moved", dir, "other approval"},
 		{program + ".moved", t.TempDir(), ""},
 	} {
-		cmd := exec.Command(bash, "-c", optInHooks().Shell)
+		cmd := exec.Command(bash, "-c", optInHooks().Tool)
 		cmd.Env = append(os.Environ(), "PATH="+tc.path, "BOT_SESSIONS_PROGRAM="+filepath.ToSlash(tc.self))
 		out, err := cmd.CombinedOutput()
 		if tc.want == "" {

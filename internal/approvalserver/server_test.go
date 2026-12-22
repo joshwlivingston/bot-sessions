@@ -131,7 +131,7 @@ func TestRunTool(t *testing.T) {
 			dir := repo(t)
 			f := newFixture(t, "build")
 			f.reply = tt.reply
-			got, failed := call(t, f.connect(t), RunTool, Input{Dir: dir, Args: []string{"merge", "4"}})
+			got, failed := call(t, f.connect(t), RunTool, approval.Call{Dir: dir, Args: []string{"merge", "4"}})
 			if !strings.HasPrefix(got, tt.want) || failed != tt.failed || len(f.ran) != tt.ran || len(f.forms) != 1 {
 				t.Fatalf("%q, failed %v, ran %v, %d forms", got, failed, f.ran, len(f.forms))
 			}
@@ -155,7 +155,7 @@ func TestRunToolDashC(t *testing.T) {
 	t.Parallel()
 	dir, other := repo(t), t.TempDir()
 	f := newFixture(t, "build")
-	call(t, f.connect(t), RunTool, Input{Dir: dir, Args: []string{"-C", other, "merge", "4"}})
+	call(t, f.connect(t), RunTool, approval.Call{Dir: dir, Args: []string{"-C", other, "merge", "4"}})
 	if len(f.ran) != 1 || !slices.Equal(f.ran[0], []string{filepath.Clean(other), "merge", "4"}) {
 		t.Errorf("ran %v, want merge 4 in %s", f.ran, other)
 	}
@@ -169,11 +169,11 @@ func TestRunToolRefuses(t *testing.T) {
 		in         any
 		want       string
 	}{
-		{"unprotected", "build", Input{Dir: dir, Args: []string{"status"}}, "runs without approval"},
-		{"relative folder", "build", Input{Dir: "x", Args: []string{"merge", "4"}}, "the run tool needs dir"},
-		{"no arguments", "build", Input{Dir: dir}, "the run tool needs dir"},
-		{"issue outside a draft session", "", Input{Dir: dir, Args: []string{"issue", "--repo", "o/r", "-t", "T", "-F", "body.md"}}, session.DenyIssueCreate("")},
-		{"unreadable body", "draft", Input{Dir: dir, Args: []string{"issue", "--repo", "o/r", "-t", "T", "-F", "missing.md"}}, chatcheck.DenyUnknown},
+		{"unprotected", "build", approval.Call{Dir: dir, Args: []string{"status"}}, "runs without approval"},
+		{"relative folder", "build", approval.Call{Dir: "x", Args: []string{"merge", "4"}}, "the run tool needs dir"},
+		{"no arguments", "build", approval.Call{Dir: dir}, "the run tool needs dir"},
+		{"issue outside a draft session", "", approval.Call{Dir: dir, Args: []string{"issue", "--repo", "o/r", "-t", "T", "-F", "body.md"}}, session.DenyIssueCreate("")},
+		{"unreadable body", "draft", approval.Call{Dir: dir, Args: []string{"issue", "--repo", "o/r", "-t", "T", "-F", "missing.md"}}, chatcheck.DenyUnknown},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t, tt.mode)
@@ -186,7 +186,7 @@ func TestRunToolRefuses(t *testing.T) {
 	t.Run("without a broker", func(t *testing.T) {
 		f := newFixture(t, "build")
 		f.server.Authorize = nil
-		if got, failed := call(t, f.connect(t), RunTool, Input{Dir: dir, Args: []string{"merge", "4"}}); !failed || got != NoBroker || len(f.forms) != 0 {
+		if got, failed := call(t, f.connect(t), RunTool, approval.Call{Dir: dir, Args: []string{"merge", "4"}}); !failed || got != NoBroker || len(f.forms) != 0 {
 			t.Errorf("%q, failed %v, %d forms; want the no-broker error without a form", got, failed, len(f.forms))
 		}
 	})
@@ -199,7 +199,7 @@ func TestRunToolAuto(t *testing.T) {
 		f := newFixture(t, "build")
 		f.reply = "decline"
 		f.server.Resolve = func(string, []string) (approval.Targets, error) { return approval.Targets{Auto: auto}, nil }
-		call(t, f.connect(t), RunTool, Input{Dir: dir, Args: []string{"merge", "4"}})
+		call(t, f.connect(t), RunTool, approval.Call{Dir: dir, Args: []string{"merge", "4"}})
 		if forms, ran := len(f.forms), len(f.ran); auto && (forms != 0 || ran != 1) || !auto && (forms != 1 || ran != 0) {
 			t.Errorf("auto %v: %d forms, ran %v", auto, forms, f.ran)
 		}
@@ -222,8 +222,8 @@ func TestCheckTool(t *testing.T) {
 	}
 	shown := rollout(item("UserMessage", "file it"), item("AgentMessage", "Title: Fix it\n\n```\nBody text.\n```"))
 	unshown := rollout(item("UserMessage", "file it"), item("AgentMessage", "Filing."))
-	issue := Input{Dir: dir, Args: []string{"issue", "--repo", "o/r", "--title", "Fix it", "--body-file", "body.md"}}
-	check := func(t *testing.T, f *fixture, cs *mcp.ClientSession, in Input, transcript string, asText bool) (decision, reason string) {
+	issue := approval.Call{Dir: dir, Args: []string{"issue", "--repo", "o/r", "--title", "Fix it", "--body-file", "body.md"}}
+	check := func(t *testing.T, f *fixture, cs *mcp.ClientSession, in approval.Call, transcript string, asText bool) (decision, reason string) {
 		t.Helper()
 		var input any = in
 		if asText {
@@ -253,7 +253,7 @@ func TestCheckTool(t *testing.T) {
 	t.Run("warning", func(t *testing.T) {
 		f := newFixture(t, "draft")
 		cs := f.connect(t)
-		in := Input{Dir: dir, Args: []string{"issue", "--repo", "o/r", "-t", "T", "-F", "body.md"}}
+		in := approval.Call{Dir: dir, Args: []string{"issue", "--repo", "o/r", "-t", "T", "-F", "body.md"}}
 		if d, _ := check(t, f, cs, in, "", false); d != "" {
 			t.Fatalf("unreadable chat: %s, want no decision", d)
 		}
@@ -319,5 +319,28 @@ func TestRunDescription(t *testing.T) {
 	got := RunDescription(approval.Commands{"": {HandOff: true}, "merge": {}, "status": {NoApproval: true}, "review-gate": {NoApproval: true}})
 	if want := "never from a shell: bot-sessions N, merge, review-gate --skip, draft in a setup session. "; !strings.Contains(got, want) {
 		t.Errorf("description = %q, want it to contain %q", got, want)
+	}
+}
+
+func TestApprovedHash(t *testing.T) {
+	t.Parallel()
+	dir := repo(t)
+	f := newFixture(t, "build")
+	f.server.Ask = Approved
+	cs := f.connect(t)
+	in := approval.Call{Dir: dir, Args: []string{"merge", "4"}}
+	a, err := approval.DescribeCall(in, "build", testCommands, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, given := range []string{"", "forged"} {
+		in.Approval = given
+		if got, failed := call(t, cs, RunTool, in); !failed || !strings.Contains(got, "fresh approval") || len(f.ran) != 0 {
+			t.Errorf("approval %q: %q, ran %v; want a refusal", given, got, f.ran)
+		}
+	}
+	in.Approval = approval.Hash(a)
+	if got, _ := call(t, cs, RunTool, in); len(f.ran) != 1 || len(f.forms) != 0 {
+		t.Errorf("matching approval: %q, ran %v, %d forms; want the command once without a form", got, f.ran, len(f.forms))
 	}
 }

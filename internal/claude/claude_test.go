@@ -61,10 +61,9 @@ func TestProjectSlug(t *testing.T) {
 
 func TestWithSettings(t *testing.T) {
 	t.Parallel()
-	got := WithSettings([]string{"claude", "--name", "x"}, Hooks{Shell: "g", Start: []string{"r1", "r2"}, Stop: []string{"s1", "s2"}, Prompt: []string{"p"}})
-	settings := `{"hooks":{` +
-		`"PreSkillShellCommand":[{"hooks":[{"command":"g","onFailure":"block","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell"}],` +
-		`"PreToolUse":[{"hooks":[{"command":"g","onFailure":"block","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell|Monitor"}],` +
+	got := WithSettings([]string{"claude", "--name", "x"}, Hooks{Tool: "g", Start: []string{"r1", "r2"}, Stop: []string{"s1", "s2"}, Prompt: []string{"p"}})
+	settings := `{"disabledMcpjsonServers":["bot-sessions"],"hooks":{` +
+		`"PreToolUse":[{"hooks":[{"command":"g","onFailure":"block","shell":"bash","type":"command"}],"matcher":"mcp__bot-sessions__run"}],` +
 		`"SessionStart":[{"hooks":[{"command":"r1","onFailure":"block","shell":"bash","type":"command"},{"command":"r2","onFailure":"block","shell":"bash","type":"command"}]}],` +
 		`"Stop":[{"hooks":[{"command":"s1","shell":"bash","type":"command"},{"command":"s2","shell":"bash","type":"command"}]}],` +
 		`"UserPromptSubmit":[{"hooks":[{"command":"p","shell":"bash","type":"command"}]}]}}`
@@ -75,87 +74,65 @@ func TestWithSettings(t *testing.T) {
 	if got := WithSettings(argv, Hooks{}); !slices.Equal(got, argv) {
 		t.Errorf("WithSettings without hooks = %q, want %q", got, argv)
 	}
+	if got := WithSettings(argv, Hooks{Stop: []string{"s"}}); strings.Contains(got[2], "disabledMcpjsonServers") {
+		t.Errorf("WithSettings without the approval hook = %q, want the repository's servers left on", got)
+	}
 }
 
 func TestSettings(t *testing.T) {
 	t.Parallel()
 	launch := agent.Launch{
 		Self:      "/opt/bot-sessions",
+		Endpoint:  "wrapper-1",
 		Argv:      []string{"claude", "go"},
 		Step:      session.Setup{Session: &session.Session{}},
 		RuleCalls: []string{"rules writing", "rules tests"},
 		RepoRules: func() map[string]bool { return map[string]bool{"rules writing": true} },
 	}
 	got, err := Claude{}.Settings(launch)
-	if err != nil || len(got) != 8 || !slices.Equal(got[:6], []string{"claude", "--disallowedTools", "Edit", "Write", "NotebookEdit", "--settings"}) || got[7] != "go" {
-		t.Fatalf("Settings in a setup session = %q, %v, want the denied tools before --settings", got, err)
+	mcp := `{"mcpServers":{"bot-sessions":{"args":["approval","serve","wrapper-1"],"command":"/opt/bot-sessions","type":"stdio"}}}`
+	if err != nil || len(got) != 10 || !slices.Equal(got[:8], []string{"claude", "--disallowedTools", "Edit", "Write", "NotebookEdit", "--mcp-config", mcp, "--settings"}) || got[9] != "go" {
+		t.Fatalf("Settings in a setup session = %q, %v, want the denied tools and the MCP server before --settings", got, err)
 	}
 	program := HookProgram("/opt/bot-sessions")
-	if !strings.Contains(got[6], program+" rules tests") || strings.Contains(got[6], "rules writing") || !strings.Contains(got[6], program+" approval") {
-		t.Errorf("settings = %s, want the approval hook and only the rule that the repository lacks", got[6])
+	if !strings.Contains(got[8], program+" rules tests") || strings.Contains(got[8], "rules writing") || !strings.Contains(got[8], `"command":"`+strings.ReplaceAll(program, `"`, `\"`)+` approval"`) {
+		t.Errorf("settings = %s, want the approval hook and only the rule that the repository lacks", got[8])
+	}
+	for _, shell := range []string{"Bash", "PowerShell", "Monitor", "PreSkillShellCommand"} {
+		if strings.Contains(got[8], shell) {
+			t.Errorf("settings = %s, want no hook on %s", got[8], shell)
+		}
 	}
 	launch.Step = nil
-	if got, err := (Claude{}).Settings(launch); err != nil || len(got) != 4 || got[1] != "--settings" {
-		t.Errorf("Settings without a step = %q, %v, want only --settings added", got, err)
+	if got, err := (Claude{}).Settings(launch); err != nil || len(got) != 6 || got[1] != "--mcp-config" || got[3] != "--settings" {
+		t.Errorf("Settings without a step = %q, %v, want only --mcp-config and --settings added", got, err)
 	}
 }
 
 func TestReadToolUse(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name, input string
-		want        agent.ToolUse
-		wantErr     bool
-	}{
-		{
-			name:  "tool input command",
-			input: `{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "gh pr list"}, "command": "other", "cwd": "/r"}`,
-			want:  agent.ToolUse{Event: "PreToolUse", Tool: "Bash", Command: "gh pr list", HasCommand: true, Cwd: "/r", ToolInput: `{"command": "gh pr list"}`},
-		},
-		{
-			name:  "transcript path",
-			input: `{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "gh pr list"}, "transcript_path": "/t/s.jsonl"}`,
-			want:  agent.ToolUse{Event: "PreToolUse", Tool: "Bash", Command: "gh pr list", HasCommand: true, ToolInput: `{"command": "gh pr list"}`, TranscriptPath: "/t/s.jsonl"},
-		},
-		{
-			name:  "top-level command",
-			input: `{"hook_event_name": "PreSkillShellCommand", "command": "gh pr list"}`,
-			want:  agent.ToolUse{Event: "PreSkillShellCommand", Command: "gh pr list", HasCommand: true, Skill: true},
-		},
-		{
-			name:  "missing command",
-			input: `{"hook_event_name": "PreToolUse", "tool_input": {"file": "x"}}`,
-			want:  agent.ToolUse{Event: "PreToolUse", ToolInput: `{"file": "x"}`},
-		},
-		{
-			name:    "bad JSON",
-			input:   `{"hook_event_name": "PreSkillShellCommand", "tool_name": 1}`,
-			want:    agent.ToolUse{Event: "PreSkillShellCommand", Skill: true},
-			wantErr: true,
-		},
+	input := `{"hook_event_name": "PreToolUse", "tool_name": "mcp__bot-sessions__run", "tool_input": {"dir": "/r", "args": ["merge", "4"]}, "cwd": "/r", "transcript_path": "/t/s.jsonl"}`
+	want := agent.ToolUse{Event: "PreToolUse", Tool: "mcp__bot-sessions__run", Cwd: "/r", ToolInput: `{"dir": "/r", "args": ["merge", "4"]}`, TranscriptPath: "/t/s.jsonl"}
+	if got, err := (Claude{}).ReadToolUse(strings.NewReader(input)); err != nil || got != want {
+		t.Errorf("ReadToolUse = %+v, %v, want %+v", got, err, want)
 	}
-	for _, tt := range tests {
-		got, err := (Claude{}).ReadToolUse(strings.NewReader(tt.input))
-		if got != tt.want || (err != nil) != tt.wantErr {
-			t.Errorf("%s: ReadToolUse = %+v, %v, want %+v with error %v", tt.name, got, err, tt.want, tt.wantErr)
-		}
-	}
-	if u, _ := (Claude{}).ReadToolUse(strings.NewReader(`{"hook_event_name": "PreSkillShellCommand"}`)); !u.FromSkill() {
-		t.Error("FromSkill = false for PreSkillShellCommand")
+	if got, err := (Claude{}).ReadToolUse(strings.NewReader(`{"hook_event_name": "PreToolUse", "tool_name": 1}`)); err == nil || got.Event != "PreToolUse" {
+		t.Errorf("ReadToolUse with a bad field = %+v, %v, want an error and the event", got, err)
 	}
 }
 
 func TestWriteDecision(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder
-	code := (Claude{}).WriteDecision(&b, agent.ToolUse{Event: "PreToolUse"}, agent.Decision{Kind: agent.Ask, Text: "a <write> & more"})
-	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"a \u003cwrite\u003e \u0026 more"}}` + "\n"
+	code := (Claude{}).WriteDecision(&b, agent.ToolUse{}, agent.Decision{Kind: agent.Ask, Text: "a <write> & more", Input: map[string]string{"dir": "/r"}})
+	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"a \u003cwrite\u003e \u0026 more","updatedInput":{"dir":"/r"}}}` + "\n"
 	if code != 0 || b.String() != want {
 		t.Errorf("WriteDecision = %d and wrote %q, want 0 and %q", code, b.String(), want)
 	}
 	b.Reset()
-	if code := (Claude{}).WriteDecision(&b, agent.ToolUse{Skill: true}, agent.Decision{Kind: agent.Deny, Text: "no"}); code != BlockStatus || b.String() != "" {
-		t.Errorf("WriteDecision for a skill = %d and wrote %q, want %d and nothing", code, b.String(), BlockStatus)
+	(Claude{}).WriteDecision(&b, agent.ToolUse{}, agent.Decision{Kind: agent.Deny, Text: "no"})
+	if want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}` + "\n"; b.String() != want {
+		t.Errorf("WriteDecision for deny wrote %q, want %q", b.String(), want)
 	}
 }
 

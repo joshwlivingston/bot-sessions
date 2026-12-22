@@ -74,32 +74,6 @@ func TestArgs(t *testing.T) {
 	}
 }
 
-func TestWriteDecision(t *testing.T) {
-	t.Parallel()
-	var b strings.Builder
-	(Codex{}).WriteDecision(&b, agent.ToolUse{}, agent.Decision{Kind: agent.Allow, Text: "run it"})
-	if want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"command":"run it"}}}` + "\n"; b.String() != want {
-		t.Errorf("WriteDecision for allow wrote %q, want %q", b.String(), want)
-	}
-	b.Reset()
-	(Codex{}).WriteDecision(&b, agent.ToolUse{}, agent.Decision{Kind: agent.Deny, Text: "no"})
-	if want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}` + "\n"; b.String() != want {
-		t.Errorf("WriteDecision for deny wrote %q, want %q", b.String(), want)
-	}
-}
-
-func TestReadToolUse(t *testing.T) {
-	t.Parallel()
-	input := `{"session":"s","turn":"t","event":"PreToolUse","id":"1","command":"gh pr list","cwd":"/r"}`
-	got, err := (Codex{}).ReadToolUse(strings.NewReader(input))
-	if want := (agent.ToolUse{Event: "PreToolUse", Command: "gh pr list", HasCommand: true, Cwd: "/r", ToolInput: input}); err != nil || got != want {
-		t.Errorf("ReadToolUse = %+v, %v, want %+v", got, err, want)
-	}
-	if got, err := (Codex{}).ReadToolUse(strings.NewReader(`{"event":"PreToolUse"`)); err == nil || got.HasCommand {
-		t.Errorf("ReadToolUse with broken JSON = %+v, %v, want an error and no command", got, err)
-	}
-}
-
 func TestHookHelper(t *testing.T) {
 	if os.Getenv("BOT_SESSIONS_HOOK_HELPER") != "1" {
 		t.Skip("runs only as the program that TestHookProgramRunsInHookShell starts")

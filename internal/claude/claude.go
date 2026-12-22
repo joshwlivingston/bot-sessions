@@ -49,7 +49,6 @@ const install = `curl -fsSL https://claude.ai/install.sh | bash`
 func (Claude) Requirement() agent.Requirement {
 	return agent.Requirement{
 		VersionArgs: []string{"--version"},
-		// The PreSkillShellCommand hook event came in 2.1.332.
 		MinVersion: "2.1.332",
 		Install: map[string]string{
 			"windows": `powershell -ExecutionPolicy ByPass -c "irm https://claude.ai/install.ps1 | iex"`,

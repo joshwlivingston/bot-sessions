@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,78 +23,6 @@ import (
 
 // goos is runtime.GOOS. Tests replace it to act as Windows.
 var goos = runtime.GOOS
-
-// Run makes Claude Code ask before a shell command runs a bot-sessions
-// command that acts for the maintainer, and shows the full text that each
-// such command sends. A session's own gh and git commands run on the
-// session's token, which decides the writes that GitHub accepts. The
-// permission prompt is the only approval, except for a command that the
-// maintainer's auto files let run without it. When the current turn's chat
-// lacks a title or body that bot-sessions issue or submit sends, the
-// prompt starts with a warning, and a body counts only inside a fenced code
-// block. For bot-sessions issue, the hook denies the command instead on
-// every run while the chat lacks its title or body, because the agent never
-// sees the warning. The hook denies a command whose title or body it can't read on every run,
-// because the prompt can't show it. A skill's shell command can't ask, so
-// the hook blocks it.
-// Any input the hook can't read asks too, because a bot-sessions command must
-// never pass unseen.
-//
-// Run reads a's hook input from stdin and returns the exit code.
-func Run(a agent.Agent, commands Commands, stdin io.Reader, stdout, stderr io.Writer, resolve Resolver) int {
-	in, err := a.ReadToolUse(stdin)
-	if err != nil {
-		return ask(a, in, fmt.Sprintf("bot-sessions approval couldn't read the hook input (%v), so it asks for every command.", err), stdout, stderr)
-	}
-	if !in.HasCommand {
-		return ask(a, in, "bot-sessions approval found no command in the tool input, so it asks.\n\nTool input:\n"+in.ToolInput, stdout, stderr)
-	}
-	psExe := ""
-	if in.Tool == "PowerShell" {
-		psExe = toolPowerShell()
-	}
-	// The hook runs as the installed bot-sessions.
-	self, _ := os.Executable()
-	d := Evaluate(in.Command, psExe, in.Cwd, os.Getenv(session.ModeEnv), self, commands, resolve)
-	if d.Denial != "" {
-		return deny(a, in, d.Denial, stdout, stderr)
-	}
-	reason := d.Request
-	if reason == "" {
-		return 0
-	}
-	text, denied := d.CheckChat(in.TranscriptPath, a.ReadTurn)
-	if denied {
-		return deny(a, in, text, stdout, stderr)
-	}
-	// The agent's own permission settings still apply to the whole line. A
-	// warning about the chat is for the maintainer, so it still asks.
-	if d.Auto && text == "" {
-		return 0
-	}
-	if text != "" {
-		reason = text + "\n\n" + reason
-	}
-	return ask(a, in, reason, stdout, stderr)
-}
-
-// deny writes a deny as the hook's output. A skill's shell command is
-// blocked, and reason goes to stderr.
-func deny(a agent.Agent, in agent.ToolUse, reason string, stdout, stderr io.Writer) int {
-	if in.FromSkill() {
-		fmt.Fprintln(stderr, "bot-sessions approval blocked this command. "+reason)
-	}
-	return a.WriteDecision(stdout, in, agent.Decision{Kind: agent.Deny, Text: reason})
-}
-
-// ask writes an ask as the hook's output. A skill's shell command
-// is blocked instead.
-func ask(a agent.Agent, in agent.ToolUse, reason string, stdout, stderr io.Writer) int {
-	if in.FromSkill() {
-		fmt.Fprintln(stderr, "A skill's shell command can't ask for approval, so bot-sessions approval blocked it. Run the command in the Bash or PowerShell tool instead.\n\n"+reason)
-	}
-	return a.WriteDecision(stdout, in, agent.Decision{Kind: agent.Ask, Text: reason})
-}
 
 // toolPowerShell is the program that Claude Code's PowerShell tool runs:
 // pwsh when it is on PATH, and Windows PowerShell otherwise.
