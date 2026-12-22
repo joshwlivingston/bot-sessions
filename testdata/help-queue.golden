@@ -6,7 +6,7 @@ queue N... adds the issues to the queue, prints each one's open blockers and ope
 
 The poller is a background process. Every 5 minutes, or at the interval that --interval saved, it reads each queued issue's blockers and sub-issues from GitHub. When they have all closed, the poller takes the issue off the queue and runs bot-sessions N without its questions. The poller exits when the queue is empty. It writes its output and errors to queue.log, in the folder that holds the session records.
 
-Without N, queue lists each queued issue with its open blockers and open sub-issues. It names the poller's process id, or says that the poller is not running, and names the interval between the poller's checks.
+Without N, queue prints a header with the number of queued issues and the interval between the poller's checks, or poller stopped when the poller is not running. A table follows, with each queued issue and the open blockers and open sub-issues that it waits on.
 
 --interval DURATION sets how long the poller waits between its checks. DURATION is a Go duration, such as 30s, 2m or 1h30m. The queue keeps the interval after the poller exits and after the computer restarts. A running poller uses it after its current wait. Without N or --all, queue --interval only saves the interval.
 
@@ -18,8 +18,10 @@ With --refresh, queue checks the queue at once, in the terminal, as the poller d
 
 With --stop, queue stops the poller, and the queue stays as it is. Only queue N... and queue --all start the poller. After the computer restarts, run queue N... to start the poller again.
 
+With --log, queue prints the poller's log.
+
 Usage:
-  bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop]
+  bot-sessions queue [[N... | --all [--yes]] [--interval DURATION] | --remove (N... | --all) | --refresh | --stop | --log]
 
 Flags:
       --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
@@ -27,6 +29,7 @@ Flags:
   -a, --all                 queue every open issue without a recorded session that bot-sessions --all skips as blocked; with --remove, empty the queue
   -h, --help                help for queue
       --interval DURATION   wait DURATION between the poller's checks, such as 30s, 2m or 1h30m; the queue keeps it (default 5m0s)
+      --log                 print the poller's log
       --refresh             check the queue now, as the poller does
       --remove              take the named issues off the queue
       --stop                stop the poller, and leave the queue as it is
