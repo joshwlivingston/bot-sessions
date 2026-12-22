@@ -188,7 +188,7 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 		return t, name, flags, nil
 	}
 	if name == "queue" && !queueSelects(cmd, all) {
-		return t, name, nil
+		return t, name, flags, nil
 	}
 	var sel selection
 	var details strings.Builder
