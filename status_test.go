@@ -1039,38 +1039,24 @@ func TestStatusNumbers(t *testing.T) {
 func TestStatusAuto(t *testing.T) {
 	t.Parallel()
 	e := setNumbersRepo(t)
-	if got, want := statusLine(t, runStatusOK(t, e), 1), "#1 #2 bug Prune old worktrees"; got != want {
+	args := [][]string{{}, {"3"}, {"21"}, {"--md", "21"}}
+	var without []string
+	for _, a := range args {
+		without = append(without, runStatusOK(t, e, a...))
+	}
+	if got, want := statusLine(t, without[0], 1), "#1 #2 bug Prune old worktrees"; got != want {
 		t.Errorf("without any file: %q, want %q", got, want)
 	}
 	user := filepath.Join(t.TempDir(), "auto")
 	e.userAutoFile = func() (string, error) { return user, nil }
 	writeAuto(t, user, "end")
-	if got, want := statusLine(t, runStatusOK(t, e), 1), "#1 #2, auto: end (user) bug Prune old worktrees"; got != want {
-		t.Errorf("user level: %q, want %q", got, want)
-	}
 	writeAuto(t, filepath.Join(e.dir, ".bot-sessions", "auto"), "submit", "merge")
 	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(21))), "review")
 	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(3))), "bad")
-	out := runStatusOK(t, e)
-	for n, want := range map[int]string{
-		1:  "#1 #2, auto: submit merge (repo) bug Prune old worktrees",
-		21: "#21 unplanned, auto: review (issue) bug Prune closed sessions",
-		3:  "#3 #2, auto error (issue) Issue 3",
-	} {
-		if got := statusLine(t, out, n); got != want {
-			t.Errorf("#%d: %q, want %q", n, got, want)
+	for i, a := range args {
+		if got := runStatusOK(t, e, a...); got != without[i] {
+			t.Errorf("status %v with auto files:\n%s\nwant the rows without them:\n%s", a, got, without[i])
 		}
-	}
-	if got, want := statusLine(t, runStatusOK(t, e, "3"), 3), `3.auto line 1: "bad" isn't a command that approval asks about`; !strings.Contains(got, want) {
-		t.Errorf("status 3: %q, want it to contain %q", got, want)
-	}
-	got := statusLine(t, runStatusOK(t, e, "21"), 21)
-	if want := filepath.Join(planDir, "21.auto") + ") bug Prune closed sessions"; !strings.Contains(got, "auto: review (issue ") || !strings.HasSuffix(got, want) {
-		t.Errorf("status 21: %q, want the issue level with a path that ends in %q", got, want)
-	}
-	md := runStatusOK(t, e, "--md", "21")
-	if want := markdownEscaper.Replace(filepath.Join(planDir, "21.auto")) + "))\n"; !strings.Contains(md, "(unplanned, auto: review (issue ") || !strings.HasSuffix(md, want) {
-		t.Errorf("status --md 21: %q, want the escaped path %q", md, want)
 	}
 }
 
