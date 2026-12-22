@@ -198,10 +198,12 @@ func TestDoctorCodexHooks(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.codexHooks = func(*env, string) ([]string, []string, error) { return tt.problems, tt.untrusted, nil }
+			e.codexSandbox = func(*env, string) ([]string, error) { return []string{"temp"}, nil }
 			var stdout, stderr bytes.Buffer
 			code := e.run([]string{"doctor", "--agent", "codex"}, &stdout, &stderr)
-			if out := stdout.String(); code != tt.code || !strings.Contains(out, "ok   codex: codex-cli 0.176.0\n"+tt.want) {
-				t.Errorf("exit code = %d, stdout = %q, want %d and %q after the codex line", code, out, tt.code, tt.want)
+			want := "ok   codex: codex-cli 0.176.0\n" + tt.want + "ok   codex sandbox: sessions can save their drafts in temp\n"
+			if out := stdout.String(); code != tt.code || !strings.Contains(out, want) {
+				t.Errorf("exit code = %d, stdout = %q, want %d and %q", code, out, tt.code, want)
 			}
 		})
 	}

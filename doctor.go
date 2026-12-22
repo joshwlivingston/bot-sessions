@@ -74,10 +74,8 @@ func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) in
 			if a.Name() == codex.Program && c.mark == markOK {
 				if c, ok := e.codexHooksCheck(); ok {
 					report(c)
-					if c.mark != markFail {
-						if c, ok := e.codexSandboxCheck(); ok {
-							report(c)
-						}
+					if c, ok := e.codexSandboxCheck(); ok {
+						report(c)
 					}
 				}
 			}
