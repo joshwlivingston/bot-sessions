@@ -632,11 +632,15 @@ func TestCheckHooks(t *testing.T) {
 	userLayer := layer{Name: layerName{Type: "user", File: "/home/me/.codex/config.toml"}}
 	off := userLayer
 	off.Config.Features = map[string]any{"hooks": false}
+	on := layer{Name: layerName{Type: "project", File: "/repo/.codex/config.toml"}}
+	on.Config.Features = map[string]any{"hooks": true}
 	skipped := layer{Name: layerName{Type: "project", DotCodexFolder: "/repo/.codex"}, DisabledReason: "the project is untrusted"}
 	steps := Codex{}.TrustSteps()
 	for _, tt := range []struct {
 		name          string
 		layers        []layer
+		features      map[string]any
+		reviewer      string
 		repo          []hook
 		readErr       string
 		trust         bool
@@ -644,7 +648,10 @@ func TestCheckHooks(t *testing.T) {
 		wantUntrusted []string
 	}{
 		{name: "control", layers: []layer{userLayer}, repo: []hook{{Key: repoHook.Key, Source: "project", SourcePath: repoHook.SourcePath, EventName: "sessionStart", HandlerType: "command", Command: "bot-sessions rules tests", Enabled: true, CurrentHash: "repo", TrustStatus: "trusted"}}, trust: true},
-		{name: "hooks off", layers: []layer{off}, readErr: "enable features.hooks to start a Codex session", trust: true,
+		{name: "hooks on over off", layers: []layer{on, off}, features: map[string]any{"hooks": true}, trust: true},
+		{name: "reviewer", layers: []layer{userLayer}, reviewer: "auto_review", trust: true,
+			wantProblems: []string{`approvals_reviewer is "auto_review", and Codex sends approvals to it; set approvals_reviewer = "user" in config.toml, or remove the setting, and check managed settings`}},
+		{name: "hooks off", layers: []layer{skipped, off}, features: map[string]any{"hooks": false}, readErr: "enable features.hooks to start a Codex session", trust: true,
 			wantProblems: []string{"features.hooks = false in /home/me/.codex/config.toml turns off the hooks that bot-sessions needs; remove the setting or set it to true"}},
 		{name: "unloadable", layers: []layer{userLayer}, readErr: "couldn't load the worktree's Codex hooks, check /hooks", trust: true,
 			wantProblems: []string{"couldn't load the worktree's Codex hooks, check /hooks"}},
@@ -659,6 +666,7 @@ func TestCheckHooks(t *testing.T) {
 			read := func(_ string, args []string) (settings, error) {
 				flags := strings.Join(args, " ")
 				s := settings{Layers: tt.layers, Hooks: slices.Clone(tt.repo)}
+				s.Config.Features, s.Config.Reviewer = tt.features, tt.reviewer
 				if strings.Contains(flags, "hooks.") {
 					for i, r := range required {
 						h := hook{Key: fmt.Sprintf("flags:%d", i), Source: "sessionFlags", SourcePath: "flags", EventName: r.Event, CurrentHash: "hash", HandlerType: r.handlerType(), Command: r.Command, Server: r.Server, Tool: r.Tool, Matcher: r.Matcher, StatusMessage: r.Status, Enabled: true, AdditionalContextLimit: r.ContextLimit}
