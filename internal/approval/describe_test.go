@@ -109,6 +109,7 @@ func TestMatchesChangedFile(t *testing.T) {
 }
 
 func TestDescribeSessionCommands(t *testing.T) {
+	t.Parallel()
 	repo := branchRepo(t, "main")
 	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
 	fork := branchRepo(t, "main")
@@ -181,6 +182,7 @@ func TestDescribeSessionCommands(t *testing.T) {
 }
 
 func TestDescribeHandOff(t *testing.T) {
+	t.Parallel()
 	repo := branchRepo(t, "main")
 	const line = "Session: when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once"
 	const endLine = "Session: when the command names this session, its step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once"
@@ -214,6 +216,7 @@ func TestDescribeHandOff(t *testing.T) {
 }
 
 func TestDescribeSetupDraft(t *testing.T) {
+	t.Parallel()
 	repo := branchRepo(t, "main")
 	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
 	file := filepath.Join(t.TempDir(), "finding.md")

@@ -123,6 +123,7 @@ func TestHookAllowsAuto(t *testing.T) {
 }
 
 func TestHookPassesOtherTools(t *testing.T) {
+	t.Parallel()
 	input := `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"bot-sessions merge 3"},"cwd":"/r"}`
 	var stdout, stderr bytes.Buffer
 	if code := Run(claude.Claude{}, testCommands, strings.NewReader(input), &stdout, &stderr, nil); code != 0 || stdout.Len() != 0 || stderr.Len() != 0 {

@@ -297,6 +297,7 @@ func TestHelperProcess(t *testing.T) {
 		}
 		return
 	}
+	t.Setenv("BOT_SESSIONS_TEST_CHILD", "")
 	dir := t.TempDir()
 	b, err := NewBroker(helped, "build", os.Args[0], testCommands)
 	if err != nil {
