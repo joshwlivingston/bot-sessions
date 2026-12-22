@@ -158,6 +158,10 @@ func TestCheckDeniesUnshownPlanAndBody(t *testing.T) {
 	if got, deny := Check(transcript(t, "Filing it."), both, true, readTurn); got != want || !deny {
 		t.Errorf("Check = %q, %v, want %q, true", got, deny, want)
 	}
+	summary := DenyUnshownPlan + " " + DenySummary + "\n\n" + missingBoth + "\n\n" + missingPlan
+	if got, deny := Check(summarized(t, "Filing it."), both, true, readTurn); got != summary || !deny {
+		t.Errorf("Check with a summary = %q, %v, want %q, true", got, deny, summary)
+	}
 	shown := "Title: Fix the approval hook\n\n```\nBody text.\n```\n\n# Plan for #14\n\n## 1. Do it"
 	if got, deny := Check(transcript(t, shown), both, true, readTurn); got != "" || deny {
 		t.Errorf("Check = %q, %v, want none", got, deny)
