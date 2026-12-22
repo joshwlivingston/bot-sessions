@@ -40,7 +40,7 @@ A question that keeps the turn going waits for the maintainer's answer in the sa
 
 Show a draft in chat before each `gh` write, and run the command right after the draft, without waiting for a reply.
 
-Before each bot-sessions command that sends a title or body, such as `bot-sessions submit` and `bot-sessions issue`, run `bot-sessions show <command>` with the [run tool](#the-run-tool), such as `bot-sessions -C C:/projects/app show submit 60`. It shows the draft in the maintainer's chat. Then call the run tool with the command. The run tool accepts the draft until its title, body or details change. When `bot-sessions show` refuses a draft that is too long, show the draft in chat with the items that follow.
+Before each bot-sessions command that sends a title or body, such as `bot-sessions submit` and `bot-sessions issue`, run `bot-sessions show <command>` with the [run tool](#the-run-tool), such as `bot-sessions -C C:/projects/app show submit 60`. It shows the draft in the maintainer's chat. Then call the run tool with the command. The run tool skips its check of the chat for the draft until its title, body or details change. A command that asks still asks. When `bot-sessions show` refuses a draft that is too long, show the draft in chat with the items that follow.
 
 Send each set of related writes as one command, joined with `&&`.
 
