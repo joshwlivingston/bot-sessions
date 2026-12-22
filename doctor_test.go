@@ -94,6 +94,20 @@ func TestDoctorOptIn(t *testing.T) {
 	}
 }
 
+func TestDoctorOptInMissingServer(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	_ = os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
+	writeFile(t, filepath.Join(dir, ".claude", "settings.json"), string(claude.ProjectSettings(optInHooks())))
+	fakeStart(t, e, "linux")
+	e.toolVersion = fakeVersions
+	_, stdout, _ := runDoctorCode(t, e)
+	if want := "warn opt-in: .mcp.json in <repo> is out of date\n     -> bot-sessions opt-in\n"; !strings.Contains(withoutRepo(t, e, stdout), "\n"+want) {
+		t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+	}
+}
+
 func TestDoctorAllTools(t *testing.T) {
 	t.Parallel()
 	for _, system := range []string{"linux", "windows"} {
