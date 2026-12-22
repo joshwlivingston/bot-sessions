@@ -39,10 +39,13 @@ func TestRulesTool(t *testing.T) {
 		if cwd != dir {
 			t.Errorf("rules(%q, %q)", cwd, call)
 		}
-		if call != "rules shared-rules" {
-			return "", errors.New("unknown rule call")
+		switch call {
+		case "rules shared-rules":
+			return "# Shared rules", nil
+		case "rules tests":
+			return "## Tests", nil
 		}
-		return "# Shared rules", nil
+		return "", errors.New("unknown rule call")
 	})
 	a, b := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(t.Context(), a, nil)
@@ -55,22 +58,28 @@ func TestRulesTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = cs.Close() }()
-	launch := ruleHash("# Shared rules")
+	both := []string{"rules shared-rules", "rules tests"}
+	launch := ruleHash("# Shared rules\n\n## Tests")
 	for _, tt := range []struct {
-		cwd, call, hash, want string
-		isError               bool
+		cwd     string
+		calls   []string
+		hash    string
+		want    string
+		isError bool
 	}{
-		{dir, "rules shared-rules", launch, `{"hookSpecificOutput":{"additionalContext":"# Shared rules","hookEventName":"SessionStart"}}`, false},
-		{dir, "rules shared-rules", ruleHash("# Older rules"), "session rules changed during startup, restart the session", true},
-		{dir, "rules other", launch, "unknown rule call", true},
-		{"relative", "rules shared-rules", launch, "the rules hook lacks the session's absolute directory", true},
+		{dir, both, launch, `{"hookSpecificOutput":{"additionalContext":"# Shared rules\n\n## Tests","hookEventName":"SessionStart"}}`, false},
+		{dir, both[:1], ruleHash("# Shared rules"), `{"hookSpecificOutput":{"additionalContext":"# Shared rules","hookEventName":"SessionStart"}}`, false},
+		{dir, both, ruleHash("# Shared rules\n\n## Older tests"), "session rules changed during startup, restart the session", true},
+		{dir, []string{"rules shared-rules", "rules other"}, launch, "unknown rule call", true},
+		{dir, nil, ruleHash(""), "the rules hook lacks its rule calls", true},
+		{"relative", both, launch, "the rules hook lacks the session's absolute directory", true},
 	} {
-		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "rules", Arguments: map[string]string{"cwd": tt.cwd, "call": tt.call, "hash": tt.hash}})
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "rules", Arguments: map[string]any{"cwd": tt.cwd, "calls": tt.calls, "hash": tt.hash}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := res.Content[0].(*mcp.TextContent).Text; got != tt.want || res.IsError != tt.isError {
-			t.Errorf("call %q, hash %q, cwd %q: %s, error %v", tt.call, tt.hash, tt.cwd, got, res.IsError)
+			t.Errorf("calls %q, hash %q, cwd %q: %s, error %v", tt.calls, tt.hash, tt.cwd, got, res.IsError)
 		}
 	}
 }
