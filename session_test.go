@@ -233,9 +233,14 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 			var stderr strings.Builder
 			e.run(args[1:], io.Discard, &stderr)
 			got := stderr.String()
-			want := "bot-sessions session: the session can't save its drafts: a shell command that creates a file in "
-			if !strings.HasPrefix(got, want) || !strings.Contains(got, " failed in Codex's sandbox with the permissions profile bot_sessions_") || !strings.Contains(got, ": Access is denied.; after you fix the access, run "+retry) {
-				t.Fatalf("stderr %q, want %q and %q", got, want, retry)
+			want := "bot-sessions session: the session can't save its drafts\n  Cause:  Codex's sandbox refused a test file in "
+			fix := "Check the [permissions] tables in the file, then retry."
+			if runtime.GOOS == "windows" {
+				fix = "Check windows.sandbox and the [permissions] tables in the file, then retry."
+			}
+			end := ".\n  File:   " + filepath.Join(os.Getenv("CODEX_HOME"), "config.toml") + "\n  Fix:    " + fix + "\n  Output: Access is denied.\n  Retry:  " + retry + "\n"
+			if !strings.HasPrefix(got, want) || !strings.HasSuffix(got, end) {
+				t.Fatalf("stderr %q, want %q and %q", got, want, end)
 			}
 			if _, err := os.Stat(file); !os.IsNotExist(err) {
 				t.Fatalf("provider started: %v", err)
@@ -301,17 +306,19 @@ func TestCodexSessionReadOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name, user, failure string
 		args                []string
-		want                string
+		cause, golden       string
 	}{
-		{"-s read-only", "", "", []string{"-s", "read-only"}, "Codex runs it under -s read-only"},
-		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", nil, "Codex runs it read-only without sandbox_mode or a trust_level for "},
-		{"managed", "", "permissions", nil, `default_permissions is ":read-only" instead of the profile that lets the session save its drafts, check managed settings`},
+		{"-s read-only", "", "", []string{"-s", "read-only"}, "Codex starts the session read-only because of -s read-only.", ""},
+		{"untrusted", `{"windows":{"sandbox":"elevated"}}`, "", nil, "", "codex-access-untrusted"},
+		{"managed", "", "permissions", nil, "A device policy replaces the session's permissions profile.", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, wt := startedSession(t)
 			root := e.dir
 			draft := filepath.Join(root, "plans", "14.draft.md")
 			writeFile(t, draft, "kept")
+			config := filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")
+			writeFile(t, config, "model = \"test\"\n")
 			file := filepath.Join(t.TempDir(), "args")
 			t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
 			t.Setenv("BOT_SESSIONS_ARGS", file)
@@ -322,15 +329,21 @@ func TestCodexSessionReadOnly(t *testing.T) {
 			args := append(append([]string{"session", "--issue", "14", "--mode", "plan", "--", "codex"}, tc.args...), "plan 14")
 			e.run(args, io.Discard, &stderr)
 			got := stderr.String()
-			retry := "; after you fix the access, run bot-sessions -C " + quoteWords([]string{root}) + " restart 14"
-			if !strings.HasPrefix(got, "bot-sessions session: the session can't save its drafts: "+tc.want) || !strings.HasSuffix(strings.TrimSpace(got), retry) {
-				t.Fatalf("stderr %q, want %q and %q", got, tc.want, retry)
+			if tc.golden != "" {
+				got = strings.ReplaceAll(got, config, "<codex-home>/config.toml")
+				got = strings.ReplaceAll(got, quoteWords([]string{root}), "<root>")
+				assertGolden(t, tc.golden, strings.ReplaceAll(got, root, "<root>"))
+			} else if retry := "\n  Retry:  bot-sessions -C " + quoteWords([]string{root}) + " restart 14\n"; !strings.HasPrefix(got, "bot-sessions session: the session can't save its drafts\n  Cause:  "+tc.cause+"\n") || !strings.HasSuffix(got, retry) {
+				t.Fatalf("stderr %q, want %q and %q", got, tc.cause, retry)
 			}
 			if _, err := os.Stat(file); !os.IsNotExist(err) {
 				t.Fatalf("provider started: %v", err)
 			}
 			if readFile(t, draft) != "kept" {
 				t.Errorf("14.draft.md changed")
+			}
+			if got := readFile(t, config); got != "model = \"test\"\n" {
+				t.Errorf("config.toml changed: %q", got)
 			}
 		})
 	}
