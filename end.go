@@ -33,8 +33,8 @@ func newEndCmd(e *env) *cobra.Command {
 
 const endSynopsis = "bot-sessions end (--all | N...)"
 
-// endInsideHelp explains end inside one of the sessions that it closes.
-const endInsideHelp = "Run inside a session that it names, whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. A plan, build or review session whose issue is closed counts as done. Inside a named session whose step isn't done, end refuses."
+// endInsideHelp explains end inside a session.
+const endInsideHelp = "Inside a session that it names and whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. A plan, build or review session whose issue is closed counts as done. Inside a named session whose step isn't done, end refuses. Inside a session that it leaves out, end closes the named sessions at once."
 
 const endUsage = "usage: " + endSynopsis
 
