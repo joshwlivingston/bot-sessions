@@ -150,7 +150,8 @@ func (s *Server) describe(c approval.Call) (approval.Action, error) {
 }
 
 // check runs before Codex calls the run tool. It denies a call that can't
-// run, and a call to file an issue whose title or body the chat lacks. Any
+// run, and a call that approval.DeniesUnshown names whose title or body the
+// chat lacks. Any
 // other warning from the chat check waits for the run tool's prompt.
 func (s *Server) check(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	u, err := codex.Codex{}.ReadToolUse(bytes.NewReader(req.Params.Arguments))
@@ -165,7 +166,7 @@ func (s *Server) check(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallTo
 	if err != nil {
 		return deny(err.Error()), nil
 	}
-	text, denied := chatcheck.Check(u.TranscriptPath, a.Drafts, approval.CommandName(a.Args) == "issue", s.ReadTurn)
+	text, denied := chatcheck.Check(u.TranscriptPath, a.Drafts, approval.DeniesUnshown(a), s.ReadTurn)
 	if denied {
 		return deny(text), nil
 	}

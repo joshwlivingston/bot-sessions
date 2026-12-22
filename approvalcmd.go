@@ -87,8 +87,9 @@ func (e *env) ruleText(dir, call string) (string, error) {
 // approvalTargets also sets whether the command runs without a prompt. A
 // command line with --auto always asks, so an agent can't widen its own
 // list. A command line with --skip-check always asks, so an agent can't
-// merge past a failed CI check on its own. A command that runs without a
-// prompt skips the chat check, so it carries no drafts.
+// merge past a failed CI check on its own. The plan drafts of approve and
+// build stay unchecked when the command runs without a prompt. The title and
+// body of submit come from approval.Describe and stay checked.
 func (e env) approvalTargets(dir string, args []string) (approval.Targets, error) {
 	t, name, err := e.resolveTargets(dir, args)
 	if err != nil || slices.ContainsFunc(args, alwaysAsks) {
