@@ -516,6 +516,22 @@ func TestCheckSandbox(t *testing.T) {
 	if gotProfile != "bot_sessions_check" || !slices.Equal(gotFolders, folders) {
 		t.Errorf("probe got profile %q and folders %q, want bot_sessions_check and %q", gotProfile, gotFolders, folders)
 	}
+
+	reads := 0
+	full := func(_ string, flags []string) (settings, error) {
+		reads++
+		var s settings
+		s.Layers = []layer{user(func(l *sandboxLayer) { l.Sandbox = text("danger-full-access") })}
+		return s, nil
+	}
+	var gotFlags []string
+	probe = func(_ string, flags, _ []string, profile string, _ []string, _ string) error {
+		gotFlags, gotProfile = flags, profile
+		return nil
+	}
+	if err := checkSandbox(dir, root, folders, "linux", full, probe); err != nil || reads != 1 || gotFlags != nil || gotProfile != ":danger-full-access" {
+		t.Errorf("full access: %v, %d reads, flags %q, profile %q, want one read and the profile :danger-full-access without flags", err, reads, gotFlags, gotProfile)
+	}
 }
 
 func TestReplacedPermissions(t *testing.T) {

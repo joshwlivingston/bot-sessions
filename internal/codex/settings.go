@@ -508,12 +508,16 @@ func tempFolders(folders []string) ([]string, map[string]string) {
 
 // CheckSandbox runs the checks that a session in dir, with root as the main
 // worktree, runs before it writes its drafts to folders, without starting
-// the session. It reads Codex's settings through the app server and writes
-// no config file. An error that keeps the session from saving its drafts is
-// an *agent.AccessError.
+// the session. It checks Codex's config files, and leaves out the options of
+// a Codex command line, such as -s and -p. It reads Codex's settings through
+// the app server and writes no config file. The test file's command gets the
+// TEMP and TMP that a session runs with. An error that keeps the session from
+// saving its drafts is an *agent.AccessError.
 func CheckSandbox(dir, root string, folders []string) error {
-	mapped, _ := tempFolders(folders)
-	return checkSandbox(dir, root, mapped, runtime.GOOS, inspect, probe)
+	mapped, changed := tempFolders(folders)
+	return checkSandbox(dir, root, mapped, runtime.GOOS, inspect, func(dir string, flags, own []string, profile string, folders []string, file string) error {
+		return probe(dir, flags, own, profile, folders, file, changed)
+	})
 }
 
 func checkSandbox(dir, root string, folders []string, goos string, read func(string, []string) (settings, error), probe func(dir string, flags, own []string, profile string, folders []string, file string) error) error {
@@ -791,9 +795,10 @@ func permissionFlags(name string, b base, folders []string) (flags []string, pro
 
 // probe runs a shell command that creates a file in each folder and removes
 // it, through Codex's sandbox with flags, the maintainer's profile option
-// own and the permissions profile. An error is an *agent.AccessError that
+// own and the permissions profile. env maps each variable that the command
+// gets in place of the process's own. An error is an *agent.AccessError that
 // names file, the user's config file.
-func probe(dir string, flags, own []string, profile string, folders []string, file string) error {
+func probe(dir string, flags, own []string, profile string, folders []string, file string, env map[string]string) error {
 	fix := "Check the [permissions] tables in the file, then retry."
 	if runtime.GOOS == "windows" {
 		fix = "Check windows.sandbox and the [permissions] tables in the file, then retry."
@@ -805,6 +810,12 @@ func probe(dir string, flags, own []string, profile string, folders []string, fi
 		cmd := command(ctx, argv)
 		cmd.Dir = dir
 		cmd.WaitDelay = time.Second
+		if len(env) > 0 {
+			cmd.Env = os.Environ()
+			for name, value := range env {
+				cmd.Env = append(cmd.Env, name+"="+value)
+			}
+		}
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
 		tree, err := runner.StartTree(cmd)
@@ -919,7 +930,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		return nil, err
 	}
 	if len(folders) > 0 {
-		if err := probe(dir, flags, own, profile, folders, userFile(layers)); err != nil {
+		if err := probe(dir, flags, own, profile, folders, userFile(layers), nil); err != nil {
 			return nil, err
 		}
 	}
