@@ -1,0 +1,49 @@
+package approval
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestReadCall(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	read := func(command, dir string) (Call, error) {
+		raw, _ := json.Marshal(map[string]string{"dir": dir, "command": command})
+		return ReadCall(raw)
+	}
+	for command, want := range map[string][]string{
+		"bot-sessions merge 157":                                          {"merge", "157"},
+		`bot-sessions -C C:\projects\app merge 157`:                       {"-C", `C:\projects\app`, "merge", "157"},
+		`bot-sessions issue --title "Fix the prompt" --body-file body.md`: {"issue", "--title", "Fix the prompt", "--body-file", "body.md"},
+	} {
+		got, err := read(command, dir)
+		if err != nil || got.Dir != dir || !slices.Equal(got.Args, want) {
+			t.Errorf("ReadCall(%q) = %q, %q, %v, want %q", command, got.Dir, got.Args, err, want)
+		}
+	}
+	usage := "the run tool needs dir, the absolute folder that the command runs in, and command, the command line that starts with bot-sessions, such as bot-sessions -C C:/projects/app merge 157"
+	for _, tt := range []struct{ command, dir, want string }{
+		{"gh issue list", dir, usage},
+		{"merge 157", dir, usage},
+		{"bot-sessions", dir, usage},
+		{`bot-sessions issue --title "Fix it`, dir, `command has an unclosed " quote. ` + usage},
+		{"bot-sessions merge 157", "app", usage},
+	} {
+		if _, err := read(tt.command, tt.dir); err == nil || err.Error() != tt.want {
+			t.Errorf("ReadCall(%q, %q) = %v, want error %q", tt.command, tt.dir, err, tt.want)
+		}
+	}
+}
+
+func TestReadCallText(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	text, _ := json.Marshal(map[string]string{"dir": dir, "command": "bot-sessions merge 4"})
+	raw, _ := json.Marshal(string(text))
+	if got, err := ReadCall(raw); err != nil || strings.Join(got.Args, " ") != "merge 4" {
+		t.Errorf("ReadCall(%s) = %q, %v, want merge 4", raw, got.Args, err)
+	}
+}

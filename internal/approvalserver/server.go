@@ -103,9 +103,9 @@ func (s *Server) Serve(ctx context.Context) error {
 
 var runSchema = json.RawMessage(`{"type":"object","properties":{` +
 	`"dir":{"type":"string","description":"The absolute folder that the command runs in, such as the main worktree that a -C option names."},` +
-	`"args":{"type":"array","items":{"type":"string"},"description":"The words after bot-sessions, such as [\"merge\", \"157\"]."},` +
+	`"command":{"type":"string","description":"The whole command line that the chat shows, starting with bot-sessions, such as bot-sessions -C C:/projects/app merge 157."},` +
 	`"approval":{"type":"string","description":"Leave it out. The approval hook sets it."}` +
-	`},"required":["dir","args"]}`)
+	`},"required":["dir","command"]}`)
 
 // RunDescription is the run tool's description, which names each command
 // that commands protects.
@@ -125,7 +125,8 @@ func RunDescription(commands approval.Commands) string {
 	names = append(names, "review-gate --skip", "draft in a setup session")
 	return "Runs a protected bot-sessions command after the maintainer approves it, and returns its exit code and output. " +
 		"In a session, these commands run only through this tool, never from a shell: " + strings.Join(names, ", ") + ". " +
-		"Before each call, show the command line in chat in a fenced code block, such as bot-sessions -C C:\\projects\\app merge 157, and show each title and body that it sends."
+		"Before each call, show the command line in chat in a fenced code block, such as bot-sessions -C C:\\projects\\app merge 157, and show each title and body that it sends. " +
+		"Set command to the same command line that the fenced code block shows."
 }
 
 func failed(text string) *mcp.CallToolResult {
