@@ -175,7 +175,7 @@ func TestQueueList(t *testing.T) {
 	}
 	list("queue-list-empty")
 	setQueue(t, e, 61, 40, 52, 60, 99)
-	list("queue-list-stopped")
+	list("queue-list")
 }
 
 func TestQueueLog(t *testing.T) {
