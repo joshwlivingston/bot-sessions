@@ -6,7 +6,6 @@ import (
 	"os"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
-	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
@@ -43,7 +42,7 @@ func (e *env) runShow(args []string, stdout, stderr io.Writer) int {
 	// A draft that changed after the hook showed it would be marked as shown
 	// unseen.
 	if e.approved != nil && e.approved.Prompt != text {
-		fmt.Fprintf(stderr, "bot-sessions show: %v\n", broker.ErrChanged)
+		fmt.Fprintln(stderr, "bot-sessions show: the drafts changed after the hook showed them in chat, so show didn't mark them as shown; call the run tool again")
 		return 1
 	}
 	fmt.Fprint(stdout, text)
