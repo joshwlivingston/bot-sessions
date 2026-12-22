@@ -595,7 +595,7 @@ func (e *env) runStepCommand(s step, ask bool, stdout, stderr io.Writer) error {
 	case "review":
 		return e.openReviewSessions(numbers, nil, stdout)
 	case "merge":
-		if e.merge(numbers, stdout, stderr) != 0 {
+		if e.merge(numbers, nil, stdout, stderr) != 0 {
 			return errReported
 		}
 		return nil

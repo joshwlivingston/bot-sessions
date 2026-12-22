@@ -378,7 +378,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 		e.approved = &a
 		targets[3] = gh.MergeTarget{OpenPRs: []int{6}}
 		var stderr bytes.Buffer
-		if e.merge([]int{3}, io.Discard, &stderr) != 1 || len(*merged) != 0 || !strings.Contains(stderr.String(), "changed after the maintainer approved it") {
+		if e.merge([]int{3}, nil, io.Discard, &stderr) != 1 || len(*merged) != 0 || !strings.Contains(stderr.String(), "changed after the maintainer approved it") {
 			t.Fatalf("merged %v, stderr %s", *merged, stderr.String())
 		}
 	})
@@ -511,6 +511,25 @@ func TestApprovalTargetsAuto(t *testing.T) {
 	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(7))), "plan", "nope")
 	if auto("plan", "7") {
 		t.Error("plan 7 runs automatically with an error in its auto file")
+	}
+}
+
+func TestApprovalTargetsSkipCheckAsks(t *testing.T) {
+	t.Parallel()
+	e, _ := setMerge(t, map[int]gh.MergeTarget{7: {OpenPRs: []int{9}}})
+	writeAuto(t, filepath.Join(e.dir, ".bot-sessions", "auto"), "merge")
+	for _, tt := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"merge", "7"}, true},
+		{[]string{"merge", "7", "--skip-check", "x"}, false},
+		{[]string{"merge", "7", "--skip-check=x"}, false},
+	} {
+		targets, err := e.approvalTargets(e.dir, tt.args)
+		if err != nil || targets.Auto != tt.want {
+			t.Errorf("%q: Auto = %v, %v, want %v", tt.args, targets.Auto, err, tt.want)
+		}
 	}
 }
 
