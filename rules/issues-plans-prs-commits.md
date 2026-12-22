@@ -14,7 +14,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 
 ### Issues
 
-- The title is a plain description, without a type or label. After [approval](#who-does-what), run `bot-sessions issue --repo {upstreamRepo} --title "..." --label <label> --body-file <path>`.
+- The title is a plain description, without a type or label. After [approval](#who-does-what), run `bot-sessions issue --repo {upstreamRepo} --title "..." --label <label> --body-file <path>` with the [run tool](#the-run-tool).
 - The body has three level-2 headings, in this order: `## Problem`, `## Desired outcome` and `## Acceptance criteria`. It has no other headings.
 - `## Problem` states the problem. `## Desired outcome` states the desired outcome. `## Acceptance criteria` lists the criteria as checkable items.
 - The body leaves out questions. The [plan step](#draft-plan-build-review) answers each question about implementation, such as which files, functions or libraries the change uses. A question about behavior or product asks what a program does or prints, or which commands and flags it accepts. Only the maintainer can answer it, and the [draft step](#draft-plan-build-review) asks it before the issue is filed.
