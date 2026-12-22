@@ -54,6 +54,17 @@ func ShowDrafts(dir string, args []string, mode string, commands Commands, resol
 		drafts = append(drafts, d)
 	}
 	if len(drafts) == 0 {
+		// A plan that render-plan must render again is left out of the drafts,
+		// and only a Problem line names it.
+		var problems []string
+		for _, line := range strings.Split(a.Targets.Details, "\n") {
+			if p, ok := strings.CutPrefix(line, "Problem: "); ok {
+				problems = append(problems, p)
+			}
+		}
+		if len(problems) > 0 {
+			return nil, fmt.Errorf("%s approves a plan that bot-sessions show can't show: %s", command, strings.Join(problems, "; "))
+		}
 		return nil, fmt.Errorf("%s sends no title, body or plan, so bot-sessions show has nothing to show", command)
 	}
 	return drafts, nil

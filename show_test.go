@@ -107,6 +107,23 @@ func TestShowPlan(t *testing.T) {
 	}
 }
 
+func TestShowRefusesAStalePlan(t *testing.T) {
+	t.Parallel()
+	e, wt := handOffPlan(t, false)
+	if _, err := e.updateRecord(wt, func(r *session.Session) {
+		r.TakeNext()
+		r.RecordNext([]string{"build", "14"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writeRendered(t, e.dir, 14, draftFile(14), "Plan")
+	writeFile(t, filepath.Join(e.dir, filepath.FromSlash(planFormFile(14))), planForm("Other plan"))
+	code, stdout, stderr := runShowArgs(e, "build", "14")
+	if want := "bot-sessions show: bot-sessions build 14 approves a plan that bot-sessions show can't show: #14: plans/14.draft.md differs from the rendering of plans/14.json; run bot-sessions render-plan 14\n"; code != 1 || stdout != "" || stderr != want {
+		t.Errorf("show = %d, %q, %q, want 1, \"\", %q", code, stdout, stderr, want)
+	}
+}
+
 func TestShowRefusesACommandWithoutADraft(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
