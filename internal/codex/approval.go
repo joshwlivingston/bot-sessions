@@ -206,8 +206,10 @@ func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve
 
 // Direct serves Codex in a session that bot-sessions didn't open, without
 // a wrapper or its broker. The session lacks a mode, so it can't file an
-// issue. A command that the maintainer confirms runs as Codex sent it.
-// self is the installed bot-sessions.
+// issue. A command that the maintainer confirms goes back to Codex as Codex
+// sent it. A protected bot-sessions command still checks for a live
+// session's broker when it runs, and fails without one. self is the
+// installed bot-sessions.
 func Direct(ctx context.Context, self string, resolve approval.Resolver, rules Rules) error {
 	return Serve(ctx, "", broker.Shell(), self, resolve, directAuthorize, rules)
 }
