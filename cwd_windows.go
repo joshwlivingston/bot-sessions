@@ -125,7 +125,7 @@ func (e *env) adoptSessions(root string, n int, stdout io.Writer) error {
 			continue
 		}
 		p := found[j]
-		rec := session.Session{Provider: p.session.Provider, Issue: n, Mode: p.session.Mode, WrapperPID: p.session.WrapperPID, Worktree: dir, Started: e.now()}
+		rec := session.Session{Agent: p.session.Agent, Issue: n, Mode: p.session.Mode, WrapperPID: p.session.WrapperPID, Worktree: dir, Started: e.now()}
 		// Without an agent PID, endSession ends the wrapper's tree.
 		if p.pid != p.session.WrapperPID {
 			rec.AgentPID = p.pid

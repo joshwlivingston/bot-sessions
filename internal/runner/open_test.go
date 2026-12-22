@@ -6,13 +6,13 @@ import (
 )
 
 func TestOutsideSession(t *testing.T) {
-	t.Setenv(ProviderEnv, "provider")
+	t.Setenv(AgentEnv, "agent")
 	t.Setenv(ProgramEnv, "program")
 	t.Setenv(ModeEnv, "build")
 	t.Setenv(WorktreeEnv, "worktree")
 	t.Setenv("BOT_SESSIONS_CONTROL", "keep")
 	env := OutsideSession()
-	for _, v := range []string{ProviderEnv + "=provider", ProgramEnv + "=program", ModeEnv + "=build", WorktreeEnv + "=worktree"} {
+	for _, v := range []string{AgentEnv + "=agent", ProgramEnv + "=program", ModeEnv + "=build", WorktreeEnv + "=worktree"} {
 		if slices.Contains(env, v) {
 			t.Errorf("inherited %s", v)
 		}

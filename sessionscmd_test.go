@@ -30,7 +30,7 @@ func TestSessionsCommand(t *testing.T) {
 	}
 	for _, r := range []session.Session{
 		{Issue: 18, Mode: "build", WrapperPID: dead.Process.Pid, Started: time.Now().Add(-time.Hour)},
-		{Provider: "codex", Issue: 14, Mode: "plan", WrapperPID: running, Started: time.Now()},
+		{Agent: "codex", Issue: 14, Mode: "plan", WrapperPID: running, Started: time.Now()},
 		{Issue: 12, Mode: "build", Started: time.Now().Add(-time.Hour)},
 		{Issue: 16, Mode: "plan", Started: time.Now()},
 		{Issue: 24, Mode: "build", Started: time.Now(), Error: "its tab opened, but the session didn't start within 30s"},

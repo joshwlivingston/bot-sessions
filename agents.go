@@ -30,7 +30,7 @@ func agentIn(list []agent.Agent, name string) (agent.Agent, error) {
 		}
 		names = append(names, a.Name())
 	}
-	return nil, fmt.Errorf("unknown provider %q; choose %s", name, strings.Join(names, " or "))
+	return nil, fmt.Errorf("unknown agent %q; choose %s", name, strings.Join(names, " or "))
 }
 
 // agentOrDefault returns the agent in list named name, and the default

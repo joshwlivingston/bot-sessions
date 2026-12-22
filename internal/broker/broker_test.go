@@ -174,7 +174,7 @@ func TestBranchBuild(t *testing.T) {
 	}
 	shell.Dir = dir
 	shell.Env = append(os.Environ(), "BOT_SESSIONS_BRANCH_CHILD=1", "BOT_SESSIONS_TEST_EXE="+os.Args[0], "BOT_SESSIONS_TEST_REF="+ref,
-		"BOT_SESSIONS_TEST_BRANCH="+copies["bot-sessions"], "BOT_SESSIONS_TEST_FOO="+copies["foo"], runner.ProviderEnv+"="+b.Endpoint())
+		"BOT_SESSIONS_TEST_BRANCH="+copies["bot-sessions"], "BOT_SESSIONS_TEST_FOO="+copies["foo"], runner.AgentEnv+"="+b.Endpoint())
 	var output strings.Builder
 	shell.Stdout, shell.Stderr = &output, &output
 	if err := shell.Start(); err != nil {
@@ -215,7 +215,7 @@ func TestHelperChain(t *testing.T) {
 }
 
 func TestLostWrapper(t *testing.T) {
-	t.Setenv(runner.ProviderEnv, "missing")
+	t.Setenv(runner.AgentEnv, "missing")
 	if _, _, err := Invoke(agents, t.TempDir(), []string{"plan", "4"}, false); err != ErrApproval {
 		t.Fatalf("lost wrapper: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestStandaloneClaude(t *testing.T) {
 			t.Fatal("filed from an unverified draft session")
 		}
 	case "":
-		t.Setenv(runner.ProviderEnv, "")
+		t.Setenv(runner.AgentEnv, "")
 		t.Setenv("BOT_SESSIONS_STANDALONE", os.Args[0])
 		program := filepath.Join(t.TempDir(), "claude.exe")
 		data, err := os.ReadFile(os.Args[0])
@@ -305,7 +305,7 @@ func TestRunnerProcess(t *testing.T) {
 	for ref := range b.tickets {
 		key = ref
 	}
-	// Keep the provider alive as the runner's parent, as Codex does.
+	// Keep the agent alive as the runner's parent, as Codex does.
 	shell := exec.Command(b.shell, "-c", `"$BOT_SESSIONS_TEST_EXE" -test.run '^TestRunnerProcess$'; exit $?`)
 	if IsPowerShell(b.shell) {
 		shell = exec.Command(b.shell, "-NoProfile", "-Command", `& $env:BOT_SESSIONS_TEST_EXE -test.run '^TestRunnerProcess$'; exit $LASTEXITCODE`)

@@ -180,10 +180,10 @@ func TestAdapterViolations(t *testing.T) {
 	}
 }
 
-// The provider adapters share hook event names and JSON fields.
+// The agent adapters share hook event names and JSON fields.
 var claudeFormats = []string{"--settings", "hookSpecificOutput", "hook_event_name", "tool_input", "PreToolUse", "PreSkillShellCommand", "SessionStart", "Stop", "UserPromptSubmit", ".claude/settings.json", ".jsonl"}
 
-// TestClaudeFormats fails when code outside a provider adapter holds a string
+// TestClaudeFormats fails when code outside an agent adapter holds a string
 // literal that names one of Claude Code's flags, settings, hook fields or
 // transcript files. It matches whole literals, because help text names
 // .claude/settings.json and PreToolUse for people to read.

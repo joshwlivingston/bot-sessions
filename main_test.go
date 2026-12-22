@@ -622,10 +622,13 @@ func TestToolArgsFlagsOnlyWhereToolStarts(t *testing.T) {
 		{"plan", "1", "--claude-args", "x"},
 		{"plan", "1", "--codex-args", "x"},
 		{"review-branch", "--roborev-args", "x"},
-		{"end", "1", "--provider-args", "x"},
-		{"status", "--provider-args", "x"},
-		{"review-branch", "--provider-args", "x"},
+		{"end", "1", "--agent-args", "x"},
+		{"status", "--agent-args", "x"},
+		{"review-branch", "--agent-args", "x"},
 		{"plan", "1", "--reviewer-args", "x"},
+		{"plan", "1", "--provider", "x"},
+		{"plan", "1", "--provider-args", "x"},
+		{"review-branch", "--reviewer-provider", "x"},
 	} {
 		var stdout, stderr bytes.Buffer
 		want := "bot-sessions " + args[0] + ": unknown flag: " + args[len(args)-2] + "\n"

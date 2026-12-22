@@ -122,7 +122,7 @@ func TestStatusCodexBuild(t *testing.T) {
 				prs = []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(9, "OPEN")}}}}
 			}
 			setRepo(t, e, []gh.Issue{issue(9)}, prs)
-			r := session.Session{Provider: "codex", Issue: 9, Mode: "build", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()}
+			r := session.Session{Agent: "codex", Issue: 9, Mode: "build", Worktree: e.dir, WrapperPID: os.Getpid(), AgentPID: os.Getpid(), Started: time.Now()}
 			if tc.change != nil {
 				tc.change(&r)
 			}

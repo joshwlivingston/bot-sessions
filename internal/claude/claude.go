@@ -60,7 +60,7 @@ func (Claude) Requirement() agent.Requirement {
 	}
 }
 
-// Name is Claude Code's --provider value and executable.
+// Name is Claude Code's --agent value and executable.
 func (Claude) Name() string { return Program }
 
 // Args is the command line that starts a Claude Code session with an

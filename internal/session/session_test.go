@@ -360,15 +360,36 @@ func TestDenyIssueCreate(t *testing.T) {
 	}
 }
 
-func TestProviderRecord(t *testing.T) {
+func TestAgentRecord(t *testing.T) {
 	t.Parallel()
-	data, err := json.Marshal(Session{Provider: "codex"})
+	data, err := json.Marshal(Session{Agent: "codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var s Session
-	if err := json.Unmarshal(data, &s); err != nil || s.Provider != "codex" {
-		t.Errorf("provider = %q, error %v", s.Provider, err)
+	if err := json.Unmarshal(data, &s); err != nil || s.Agent != "codex" {
+		t.Errorf("agent = %q, error %v", s.Agent, err)
+	}
+}
+
+func TestLegacyAgentFlags(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ next, want []string }{
+		{[]string{"build", "7", "--provider", "codex", "--provider-args=--model opus"}, []string{"build", "7", "--agent", "codex", "--agent-args=--model opus"}},
+		{[]string{"review", "7", "--provider=codex", "--provider-args", "--model opus"}, []string{"review", "7", "--agent=codex", "--agent-args", "--model opus"}},
+		{[]string{"build", "7", "--agent", "codex", "--agent-args", "--model opus"}, []string{"build", "7", "--agent", "codex", "--agent-args", "--model opus"}},
+	} {
+		data, err := json.Marshal(map[string]any{"issue": 7, "next": tc.next})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s Session
+		if err := json.Unmarshal(data, &s); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Next(); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("Next() = %q, want %q", got, tc.want)
+		}
 	}
 }
 

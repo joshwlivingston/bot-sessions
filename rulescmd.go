@@ -273,7 +273,7 @@ func (e *env) sessionTopic(root, topic string) (string, error) {
 }
 
 // The wrapper moves to the main checkout to let Windows remove a worktree.
-// Rules still belong to the provider's working tree.
+// Rules still belong to the agent's working tree.
 func (e *env) sessionRules(worktree string) (map[string]string, error) {
 	root, err := e.git.Root(worktree)
 	if err != nil {

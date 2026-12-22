@@ -6,12 +6,12 @@ Usage:
   bot-sessions review (--all | N...)
 
 Flags:
-  -a, --all                    review every issue whose recorded build session is ready
-  -h, --help                   help for review
-      --issues-only            leave pull requests out of the numbers and ranges
-      --provider string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
-      --provider-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
-      --prs-only               leave issues out of the numbers and ranges
+      --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
+      --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
+  -a, --all                 review every issue whose recorded build session is ready
+  -h, --help                help for review
+      --issues-only         leave pull requests out of the numbers and ranges
+      --prs-only            leave issues out of the numbers and ranges
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

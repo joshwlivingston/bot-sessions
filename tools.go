@@ -75,7 +75,7 @@ func agentTool(a agent.Agent) tool {
 	return tool{name: a.Name(), versionArgs: r.VersionArgs, minVersion: r.MinVersion, fix: r.Install, update: r.Update}
 }
 
-func (e *env) requireProviders(names ...string) error {
+func (e *env) requireAgents(names ...string) error {
 	var problems []error
 	for i, name := range names {
 		if slices.Contains(names[:i], name) {
