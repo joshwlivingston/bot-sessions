@@ -15,6 +15,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 )
 
@@ -77,6 +78,9 @@ func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) in
 					if c, ok := e.codexSandboxCheck(); ok {
 						report(c)
 					}
+				}
+				if c, ok := e.codexDaemon(e); ok {
+					report(c)
 				}
 			}
 		} else if t.onThisSystem(e) && toolUsed(t.name) {
@@ -439,6 +443,67 @@ func defaultCodexSandbox(e *env, root string) ([]string, error) {
 		}
 	}
 	return codex.CheckSandbox(root, worktree, folders)
+}
+
+// codexDaemonCheck warns when Codex's background server runs a bot-sessions
+// program other than the one on PATH. The server keeps the programs it
+// started with until it restarts. It reports false when it can't tell.
+func codexDaemonCheck(e *env) (doctorCheck, bool) {
+	onPath := e.pathBinaries("bot-sessions")
+	if len(onPath) == 0 {
+		return doctorCheck{}, false
+	}
+	daemon, running, err := codex.Daemon()
+	if err != nil || !running {
+		return doctorCheck{}, false
+	}
+	procs, err := runner.Processes()
+	if err != nil {
+		return doctorCheck{}, false
+	}
+	stale := staleDaemonPrograms(procs, daemon, onPath[0])
+	if len(stale) == 0 {
+		return doctorCheck{}, false
+	}
+	return doctorCheck{
+		mark:  markWarn,
+		name:  "codex daemon",
+		text:  fmt.Sprintf("Codex's background server runs %s, and PATH has %s", joinList(stale, "and"), onPath[0]),
+		fixes: []string{codex.RestartDaemon},
+	}, true
+}
+
+// staleDaemonPrograms returns each bot-sessions program that a descendant
+// of the daemon program runs, when it differs from onPath or its file is
+// gone. A parent counts only when it started no later than its child,
+// because a PID can be reused.
+func staleDaemonPrograms(procs []runner.Process, daemon, onPath string) []string {
+	byPID := map[int]runner.Process{}
+	for _, p := range procs {
+		byPID[p.PID] = p
+	}
+	server, current := runner.Process{Name: daemon}, runner.Process{Name: onPath}
+	underDaemon := func(p runner.Process) bool {
+		for range 128 {
+			parent, ok := byPID[p.Parent]
+			if !ok || parent.PID == p.PID || parent.Start > p.Start {
+				return false
+			}
+			if parent.SameProgram(server) {
+				return true
+			}
+			p = parent
+		}
+		return false
+	}
+	var stale []string
+	for _, p := range procs {
+		if p.Program() == "bot-sessions" && !p.SameProgram(current) && !slices.Contains(stale, p.Name) && underDaemon(p) {
+			stale = append(stale, p.Name)
+		}
+	}
+	slices.Sort(stale)
+	return stale
 }
 
 // hookFile is the file in a repository where a's opt-in hooks live.
