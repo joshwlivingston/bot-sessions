@@ -11,7 +11,7 @@ func TestMerge(t *testing.T) {
 	t.Parallel()
 	owned := func(h map[string]any) bool { c, _ := h["command"].(string); return strings.HasSuffix(c, " approval") }
 	approval := map[string]any{"type": "command", "command": "new approval"}
-	events := map[string]any{"PreToolUse": []any{map[string]any{"matcher": "Bash", "hooks": []any{approval}}}}
+	events := map[string][]any{"PreToolUse": []any{map[string]any{"matcher": "Bash", "hooks": []any{approval}}}}
 	old := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
 		{"type": "command", "command": "lint"},
 		{"type": "command", "command": "old approval"}

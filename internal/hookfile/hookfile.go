@@ -15,7 +15,7 @@ import (
 // with events, which maps each event to its groups, and keeps everything
 // else. Empty old starts a new file. changed is false when old already holds
 // events' groups. file names the file in errors.
-func Merge(file string, old []byte, events map[string]any, owned func(handler map[string]any) bool) (data []byte, changed bool, err error) {
+func Merge(file string, old []byte, events map[string][]any, owned func(handler map[string]any) bool) (data []byte, changed bool, err error) {
 	settings := map[string]any{}
 	if len(bytes.TrimSpace(old)) > 0 {
 		dec := json.NewDecoder(bytes.NewReader(old))
@@ -77,7 +77,7 @@ func Merge(file string, old []byte, events map[string]any, owned func(handler ma
 			}
 			keptGroups = append(keptGroups, gm)
 		}
-		hooks[event] = append(keptGroups, groups.([]any)...)
+		hooks[event] = append(keptGroups, groups...)
 		got, err := json.Marshal(ownedGroups)
 		if err != nil {
 			return nil, false, err

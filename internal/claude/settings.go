@@ -142,8 +142,8 @@ var shellMatchers = map[string]string{
 // events returns h's hook groups, by event. The settings leave out ask rules,
 // because Claude Code shows a matching rule in the prompt in place of the
 // hook's text.
-func (h Hooks) events() map[string]any {
-	hooks := map[string]any{}
+func (h Hooks) events() map[string][]any {
+	hooks := map[string][]any{}
 	if h.Shell != "" {
 		// The hooks run on every shell command, because an if filter misses
 		// forms that the approval hook reads, such as git -C dir push and bash -c "gh ...".
