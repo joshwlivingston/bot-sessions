@@ -99,6 +99,17 @@ func TestTestFails(t *testing.T) {
 	}
 }
 
+func TestTestRunsOutsideSession(t *testing.T) {
+	t.Setenv(modeEnv, "draft")
+	dir, _ := testFixture(t, goModule("package fixture\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMode(t *testing.T) {\n\tif m := os.Getenv(\""+modeEnv+"\"); m != \"\" {\n\t\tt.Fatalf(\"mode %q\", m)\n\t}\n}\n"))
+	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	code, stdout, stderr := runTestCmd(t, testEnv(t, dir))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0; stdout %q, stderr %q", code, stdout, stderr)
+	}
+	assertTestOutput(t, stdout, sha, "main", "passed")
+}
+
 func TestTestWithoutGoModule(t *testing.T) {
 	t.Parallel()
 	dir, _ := testFixture(t, map[string]string{"README.md": "x\n"})
@@ -359,10 +370,19 @@ func recordDrafts(e *env) *[]draftCall {
 
 func TestDraftMessage(t *testing.T) {
 	t.Parallel()
-	got := draftMessage("owner/repo", "main", "0123456789abcdef0123456789abcdef01234567",
-		"--- FAIL: TestBad (0.00s)\n    fixture_test.go:5: broken\nFAIL\n",
-		"Commits since the last green run:\n0123456 fix: break the fixture (#7)\n\nPull requests:\n#7\n")
+	got := draftMessage(testOptions{ref: "main"}) + "\n" + draftMessage(testOptions{repo: "owner/repo", ref: "topic"})
 	assertGolden(t, "test-draft-message", got)
+}
+
+func TestTestDraftRefusesWatch(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	drafts := recordDrafts(e)
+	code, _, stderr := runTestCmd(t, e, "--draft", "--watch")
+	want := "bot-sessions test: --draft and --watch can't be used together\nusage: " + testSynopsis + "\n"
+	if code != 2 || stderr != want || len(*drafts) != 0 {
+		t.Errorf("test --draft --watch = %d %q with drafts %+v, want 2 %q and none", code, stderr, *drafts, want)
+	}
 }
 
 func TestTestAgentNeedsDraft(t *testing.T) {
@@ -374,19 +394,21 @@ func TestTestAgentNeedsDraft(t *testing.T) {
 	}
 }
 
-func TestTestDraftForFailedRun(t *testing.T) {
+func TestTestDraftLeavesTestsToSession(t *testing.T) {
 	t.Parallel()
 	dir, _ := testFixture(t, goModule(failingTest))
 	e := testEnv(t, dir)
-	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
-	short := strings.TrimSpace(mustGit(t, dir, "rev-parse", "--short", "HEAD"))
 	// The draft folder is the path that git prints, which may differ from the
 	// temporary folder's short form.
 	top := filepath.FromSlash(strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel")))
 	drafts := recordDrafts(e)
 	e.lookPath = missingTool("claude")
-	if code, _, stderr := runTestCmd(t, e, "--draft", "--agent", "codex"); code != 1 {
-		t.Fatalf("exit code = %d, want 1; stderr %q", code, stderr)
+	code, stdout, stderr := runTestCmd(t, e, "--draft", "--agent", "codex")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
+	}
+	if strings.Contains(stdout, "testing") {
+		t.Errorf("stdout = %q, want no test run", stdout)
 	}
 	if len(*drafts) != 1 {
 		t.Fatalf("drafts = %+v, want one", *drafts)
@@ -395,52 +417,8 @@ func TestTestDraftForFailedRun(t *testing.T) {
 	if !e.samePath(d.dir, top) {
 		t.Errorf("draft dir = %s, want %s", d.dir, top)
 	}
-	prefix := "The tests failed on " + sha + " of "
-	suffix := "No earlier commit passed the tests.\n\nCommits:\n" + short + "\n"
-	if !strings.HasPrefix(d.message, prefix) || !strings.Contains(d.message, "broken") || !strings.HasSuffix(d.message, suffix) {
-		t.Errorf("message = %q, want %q first, the test output, and %q last", d.message, prefix, suffix)
-	}
-}
-
-func TestTestDraftSkipsGreenRun(t *testing.T) {
-	t.Parallel()
-	dir, _ := testFixture(t, goModule(passingTest))
-	e := testEnv(t, dir)
-	drafts := recordDrafts(e)
-	if code, _, stderr := runTestCmd(t, e, "--draft"); code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
-	}
-	if len(*drafts) != 0 {
-		t.Errorf("drafts = %+v, want none", *drafts)
-	}
-}
-
-func TestTestWatchDraftsEachFailedCommitOnce(t *testing.T) {
-	t.Parallel()
-	dir, _ := testFixture(t, goModule(passingTest))
-	e := testEnv(t, dir)
-	drafts := recordDrafts(e)
-	var broken string
-	watchPolls(t, e,
-		func() {
-			for name, data := range goModule(failingTest) {
-				writeFile(t, filepath.Join(dir, name), data)
-			}
-			commitAll(t, dir, "fix: break the fixture (#7)")
-			broken = strings.TrimSpace(mustGit(t, dir, "rev-parse", "--short", "HEAD"))
-			mustGit(t, dir, "push", "-q", "origin", "main")
-		},
-		func() {},
-	)
-	if code, _, stderr := runTestCmd(t, e, "--watch", "--draft"); code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
-	}
-	if len(*drafts) != 1 {
-		t.Fatalf("drafts = %+v, want one", *drafts)
-	}
-	want := "Commits since the last green run:\n" + broken + " fix: break the fixture (#7)\n\nPull requests:\n#7\n"
-	if msg := (*drafts)[0].message; !strings.HasSuffix(msg, want) {
-		t.Errorf("message = %q, want it to end with %q", msg, want)
+	if want := draftMessage(testOptions{ref: "main"}); d.message != want {
+		t.Errorf("message = %q, want %q", d.message, want)
 	}
 }
 
@@ -450,8 +428,8 @@ func TestTestRepoDraftKeepsMarkedClone(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	drafts := recordDrafts(e)
 	stubClone(t, e, origin)
-	if code, _, stderr := runTestCmd(t, e, "--repo", "owner/repo", "--draft"); code != 1 {
-		t.Fatalf("exit code = %d, want 1; stderr %q", code, stderr)
+	if code, _, stderr := runTestCmd(t, e, "--repo", "owner/repo", "--draft"); code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr %q", code, stderr)
 	}
 	if len(*drafts) != 1 {
 		t.Fatalf("drafts = %+v, want one", *drafts)
@@ -461,7 +439,7 @@ func TestTestRepoDraftKeepsMarkedClone(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(d.dir, ".git", "bot-sessions", ephemeralMarker)); err != nil {
 		t.Errorf("the draft clone lacks the marker: %v", err)
 	}
-	if !strings.Contains(d.message, " of owner/repo at main,") {
+	if !strings.Contains(d.message, "`bot-sessions test --repo owner/repo --ref main`") {
 		t.Errorf("message = %q, want it to name owner/repo", d.message)
 	}
 }
@@ -496,8 +474,7 @@ func TestStartDraftRunsDraftWithoutSessionVariables(t *testing.T) {
 
 func TestTestRepoDraftRemovesCloneWhenDraftFails(t *testing.T) {
 	t.Parallel()
-	dir, origin := testFixture(t, goModule(failingTest))
-	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	_, origin := testFixture(t, goModule(failingTest))
 	e := testEnv(t, t.TempDir())
 	recordDrafts(e)
 	var tried []string
@@ -507,7 +484,7 @@ func TestTestRepoDraftRemovesCloneWhenDraftFails(t *testing.T) {
 	}
 	stubClone(t, e, origin)
 	code, _, stderr := runTestCmd(t, e, "--repo", "owner/repo", "--draft")
-	if want := "bot-sessions test: the draft for " + sha + ": no terminal\n"; code != 1 || !strings.Contains(stderr, want) {
+	if want := "bot-sessions test: no terminal\n"; code != 1 || stderr != want {
 		t.Errorf("test = %d %q, want 1 and %q", code, stderr, want)
 	}
 	if len(tried) != 1 {

@@ -1,15 +1,3 @@
-The tests failed on 0123456789abcdef0123456789abcdef01234567 of owner/repo at main, in bot-sessions test.
+Run `bot-sessions test --ref main`, and draft an issue for each failure in its output. When the tests pass, stop and file nothing.
 
-Output:
-
-```
---- FAIL: TestBad (0.00s)
-    fixture_test.go:5: broken
-FAIL
-```
-
-Commits since the last green run:
-0123456 fix: break the fixture (#7)
-
-Pull requests:
-#7
+Run `bot-sessions test --repo owner/repo --ref topic`, and draft an issue for each failure in its output. When the tests pass, stop and file nothing.
