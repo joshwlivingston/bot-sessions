@@ -731,6 +731,11 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		return nil, err
 	}
 	n := len(flags)
+	off, repoState, err := disableRepoApproval(current)
+	if err != nil {
+		return nil, err
+	}
+	flags, state = append(flags, off...), append(state, repoState...)
 	name := "bot_sessions_" + rand.Text()[:10]
 	var permissions []string
 	var profile string
@@ -781,6 +786,9 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) || !slices.Contains(server.Omit, "direct") || !slices.Contains(server.Omit, "deferred") || !slices.Contains(server.Omit, "code_mode") {
 			return errors.New("couldn't enable the private approval server, check managed MCP settings")
 		}
+		if off, repoState, _ := disableRepoApproval(final); len(off) > 0 || len(repoState) > 0 {
+			return errors.New("couldn't turn off the repository's bot-sessions approval hooks, check /hooks and managed settings")
+		}
 		remaining, duplicates, err := missingRules(final.Hooks, rules, identify)
 		if err != nil {
 			return err
@@ -805,6 +813,27 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		added = append(added, "--no-daemon")
 	}
 	return slices.Insert(argv, 1, added...), nil
+}
+
+// disableRepoApproval returns the flags and the hook state entries that turn
+// off the approval server and hooks that opt-in writes into the project,
+// because the session's own server asks for each command. The project's rule
+// hooks stay, and missingRules counts them.
+func disableRepoApproval(s settings) (flags, state []string, err error) {
+	// Codex refuses a server table without a command in any config layer.
+	if server := s.Config.Servers[ServerName]; server.Enabled {
+		flags = []string{"-c", "mcp_servers." + ServerName + "={command=" + quote(server.Command) + ",enabled=false}"}
+	}
+	for _, h := range s.Hooks {
+		if h.HandlerType != "mcpTool" || h.Server != ServerName || !h.active() {
+			continue
+		}
+		if h.IsManaged {
+			return nil, nil, fmt.Errorf("check Codex hook %s, policy keeps a bot-sessions approval hook that would ask for each command twice", h.Key)
+		}
+		state = append(state, quote(h.Key)+"={enabled=false}")
+	}
+	return flags, state, nil
 }
 
 // checkReviewer refuses a reviewer other than the maintainer. Codex reports

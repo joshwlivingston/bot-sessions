@@ -2,6 +2,7 @@ package codex
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +36,48 @@ func TestRuleCoverage(t *testing.T) {
 		if err != nil || len(got) != tt.missing || len(off) != tt.disabled {
 			t.Fatalf("missing %v, disabled %v, error %v", got, off, err)
 		}
+	}
+}
+
+func TestDisableRepoApproval(t *testing.T) {
+	t.Parallel()
+	var s settings
+	s.Config.Servers = map[string]struct {
+		Command           string
+		Args              []string
+		Enabled, Required bool
+		Omit              []string `json:"omit_tools_from"`
+	}{ServerName: {Command: "bot-sessions", Enabled: true}}
+	approval := hook{Key: "repo:pre", EventName: "preToolUse", HandlerType: "mcpTool", Server: ServerName, Tool: "check", Enabled: true, TrustStatus: "trusted"}
+	untrusted := approval
+	untrusted.Key, untrusted.TrustStatus = "repo:stop", "untrusted"
+	other := approval
+	other.Key, other.Server = "repo:other", "other"
+	sh, _ := projectRulesCommand("rules tests")
+	zero := 0
+	rule := hook{Key: "repo:rules", EventName: "sessionStart", HandlerType: "command", Command: sh, Enabled: true, TrustStatus: "trusted", AdditionalContextLimit: &zero}
+	s.Hooks = []hook{approval, untrusted, other, rule}
+	flags, state, err := disableRepoApproval(s)
+	if want := []string{"-c", `mcp_servers.bot_sessions={command="bot-sessions",enabled=false}`}; err != nil || !slices.Equal(flags, want) {
+		t.Errorf("flags = %q, %v, want %q", flags, err, want)
+	}
+	if want := []string{`"repo:pre"={enabled=false}`}; !slices.Equal(state, want) {
+		t.Errorf("state = %q, want %q", state, want)
+	}
+	identify := func(c string) []string { return regexp.MustCompile(`rules \w+`).FindAllString(c, -1) }
+	missing, off, err := missingRules(s.Hooks, map[string]string{"rules tests": "text", "rules writing": "more"}, identify)
+	if err != nil || len(off) != 0 || !maps.Equal(missing, map[string]string{"rules writing": "more"}) {
+		t.Errorf("missing = %v, disabled %v, error %v, want the repository's rule hook kept", missing, off, err)
+	}
+	s.Config.Servers = nil
+	if flags, _, _ := disableRepoApproval(s); flags != nil {
+		t.Errorf("flags without the server = %q, want none", flags)
+	}
+	managed := approval
+	managed.IsManaged = true
+	s.Hooks = []hook{managed}
+	if _, _, err := disableRepoApproval(s); err == nil || !strings.Contains(err.Error(), "repo:pre") {
+		t.Errorf("managed approval hook: %v, want an error that names it", err)
 	}
 }
 
