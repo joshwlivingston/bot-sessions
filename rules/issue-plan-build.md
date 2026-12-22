@@ -4,7 +4,7 @@ All work goes through GitHub issues and pull requests. Each issue passes through
 
 N is the issue's number on GitHub.
 
-Each session ends with the command that opens the next step. The session shows the command in a fenced code block and runs it in the same turn. `bot-sessions approval` asks the maintainer before the command runs, unless the command runs automatically. When the maintainer denies the prompt for this command, the turn ends with the command in a fenced code block. When a turn's last message shows a hand-off command in a code block, and bot-sessions lacks a record of it, a Stop hook keeps the turn going once.
+Each session ends with the command that opens the next step. The session shows the command in a fenced code block and runs it in the same turn with the [run tool](#the-run-tool). The run tool asks the maintainer before the command runs, unless the command runs automatically. When the maintainer denies the prompt for this command, the turn ends with the command in a fenced code block. When a turn's last message shows a hand-off command in a code block, and bot-sessions lacks a record of it, a Stop hook keeps the turn going once.
 
 1. The capture step happens during other work. A finding outside the task goes to `bot-sessions draft`, which opens a new session that drafts an issue, or a set of linked issues, and files them after [approval](#who-does-what). See [Incidental findings](#incidental-findings). The work continues. The session that sends the finding doesn't plan or start the issues that the draft session files.
 2. The draft step is a new session, started with `draft an issue`. The text after `Message:` is the finding. The session drafts and files one issue, or one set of linked issues. In a linked set, each issue is linked to another issue in the set by a blocker, or by a parent and sub-issue.
@@ -16,7 +16,7 @@ Each session ends with the command that opens the next step. The session shows t
     - Check dependencies with each item under [Choosing the next issue](#checklists). Pass each open issue that must close first with `--blocked-by <n>`, and the parent with `--parent <n>`.
     - If an existing issue depends on a new one, add the blocker to it after filing, with the `gh api` command in [Issues](#issues), as [Drafts and writes](#drafts-and-writes) describes.
     - Run the [Before presenting an issue](#checklists) checklist for each issue.
-    - After the last answer, save each body in a file outside the repository. File each blocker and each parent before the issues that depend on it, with one `bot-sessions issue` per issue. Pass the numbers that earlier commands printed with `--blocked-by` and `--parent`.
+    - After the last answer, save each body in a file outside the repository. File each blocker and each parent before the issues that depend on it, with one `bot-sessions issue` per issue, each run with the [run tool](#the-run-tool). Pass the numbers that earlier commands printed with `--blocked-by` and `--parent`.
     - Show each issue's draft as [Who does what](#who-does-what) describes, and run its `bot-sessions issue` without waiting for a reply.
     - The session ends after it files the last issue in its set.
         - For each new issue that [Choosing the next issue](#checklists) would pick, show and run the command that opens its plan session, as [Draft, plan, build, review](#draft-plan-build-review) describes. The command names the main worktree's full path, as the plan step defines it, such as `bot-sessions -C C:\projects\app plan 126`.

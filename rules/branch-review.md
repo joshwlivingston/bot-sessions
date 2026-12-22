@@ -14,7 +14,7 @@ A review session checks the branch against #N and every issue that its PR closes
     - When a finding led to a fix commit or a change to the draft, restart the review as [Restart after a fix](#restart-after-a-fix) describes.
     - Wait for the PR's CI run on HEAD with `gh pr checks <pr> --repo {upstreamRepo} --watch`. Check that the PR merges into `{baseBranch}` without conflicts with `gh pr view <pr> --repo {upstreamRepo} --json mergeable`, which prints `MERGEABLE` when it does.
     - On a failed CI run, read the failure with `gh run view <run id> --repo {upstreamRepo} --log-failed`, and fix it in new commits. On a conflict, run `git fetch {upstreamRemote}` and `git merge {upstreamRemote}/{baseBranch}`, and resolve each conflict in the merge commit. Then restart the review as [Restart after a fix](#restart-after-a-fix) describes, which runs `bot-sessions submit N`.
-    - When the PR's CI run on HEAD passed, the PR merges without conflicts, and both reviews passed or each finding was declined, the PR waits for the maintainer's `bot-sessions merge N`, as [Who does what](#who-does-what) describes. When `bot-sessions status N` lists `merge` as automatic for #N, show `bot-sessions -C <main worktree> merge N` in a fenced code block and run it instead, then go on to the session's last message.
+    - When the PR's CI run on HEAD passed, the PR merges without conflicts, and both reviews passed or each finding was declined, the PR waits for the maintainer's `bot-sessions merge N`, as [Who does what](#who-does-what) describes. When `bot-sessions status N` lists `merge` as automatic for #N, show `bot-sessions -C <main worktree> merge N` in a fenced code block and run it with the [run tool](#the-run-tool) instead, then go on to the session's last message.
 6. After the PR is merged, check with `gh pr view` and `gh issue view` that the PR is merged and each issue it closes is closed. Then send the session's last message:
     - The first line names the merged PR and each closed issue, e.g. `#17 is merged, and #16 is closed.`
     - After the first line comes the command that closes the session, in a fenced code block, such as `bot-sessions -C C:\projects\app end 16`, with the main worktree's full path.
@@ -28,5 +28,5 @@ A Stop hook lets the turn end only after both branch reviews of HEAD, the diff r
 
 - Wait for each fix commit's review as [Branch, commit, review, merge](#branch-commit-review-merge) describes.
 - Update `plans/N.pr.md` in the main worktree when the title or body changes. Show the draft in chat with the items that [Who does what](#who-does-what) lists, with the base branch `{baseBranch}`.
-- Show and run `bot-sessions -C <main worktree> submit N`.
-- Show `bot-sessions -C <main worktree> restart N --reason "<what was fixed>"` in a fenced code block and run it. A new review session reviews the branch and the PR from a clean context, without a round limit.
+- Show `bot-sessions -C <main worktree> submit N` and run it with the [run tool](#the-run-tool).
+- Show `bot-sessions -C <main worktree> restart N --reason "<what was fixed>"` in a fenced code block and run it with the [run tool](#the-run-tool). A new review session reviews the branch and the PR from a clean context, without a round limit.
