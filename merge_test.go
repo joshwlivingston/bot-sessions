@@ -225,7 +225,7 @@ func TestMergeChecksCIAndConflicts(t *testing.T) {
 		}, "PR #21 at sha21 has CI checks that are still running: check (ubuntu-latest); run gh pr checks 21 --repo <owner>/<repo> --watch"},
 		{"failed CI", func(h *gh.Head) {
 			h.Checks = append(h.Checks, gh.Check{Name: "check (windows-latest)", Status: "COMPLETED", Conclusion: "FAILURE"})
-		}, "PR #21 at sha21 has failed CI checks: check (windows-latest)"},
+		}, `PR #21 at sha21 has failed CI checks: check (windows-latest); to merge without them, run bot-sessions merge 21 --skip-check "check (windows-latest)"`},
 		{"conflict", func(h *gh.Head) { h.Base, h.Mergeable = "dev", "CONFLICTING" }, "PR #21 conflicts with dev"},
 		{"conflicts unknown", func(h *gh.Head) { h.Base, h.Mergeable = "dev", "UNKNOWN" }, "GitHub is still checking PR #21 for conflicts with dev; run the command again"},
 	} {
@@ -245,6 +245,46 @@ func TestMergeChecksCIAndConflicts(t *testing.T) {
 			}
 			if len(*merged) != 0 {
 				t.Errorf("merged = %v, want none", *merged)
+			}
+		})
+	}
+}
+
+func TestMergeSkipCheck(t *testing.T) {
+	t.Parallel()
+	targets := map[int]gh.MergeTarget{20: {IsPR: true, State: "OPEN"}}
+	macos := gh.Check{Name: "check (macos-latest)", Status: "COMPLETED", Conclusion: "CANCELLED"}
+	windows := gh.Check{Name: "check (windows-latest)", Status: "COMPLETED", Conclusion: "FAILURE"}
+	running := gh.Check{Name: "check (ubuntu-latest)", Status: "IN_PROGRESS"}
+	for _, tc := range []struct {
+		name           string
+		checks         []gh.Check
+		args           []string
+		stdout, stderr string
+		wantMerged     []int
+	}{
+		{"both named", []gh.Check{macos, windows}, []string{"--skip-check", "check (macos-latest)", "--skip-check=check (windows-latest)"},
+			"PR #20: skipping failed CI check check (macos-latest)\nPR #20: skipping failed CI check check (windows-latest)\nmerging PR #20\n", "", []int{20}},
+		{"one named", []gh.Check{macos}, []string{"--skip-check", "check (macos-latest)"},
+			"PR #20: skipping failed CI check check (macos-latest)\nmerging PR #20\n", "", []int{20}},
+		{"one left unnamed", []gh.Check{macos, windows}, []string{"--skip-check", "check (macos-latest)"}, "",
+			`bot-sessions merge: PR #20 at sha20 has failed CI checks: check (windows-latest); to merge without them, run bot-sessions merge 20 --skip-check "check (macos-latest)" --skip-check "check (windows-latest)"` + "\nbot-sessions merge: merged nothing\n", nil},
+		{"running check named", []gh.Check{running}, []string{"--skip-check", "check (ubuntu-latest)"}, "",
+			"bot-sessions merge: PR #20 at sha20 has CI checks that are still running: check (ubuntu-latest); run gh pr checks 20 --repo <owner>/<repo> --watch\nbot-sessions merge: merged nothing\n", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, merged := setMerge(t, targets)
+			e.fetchPRHead = func(_ *env, _, _ string, pr int) (gh.Head, error) {
+				h := passingHead(pr)
+				h.Checks = append(h.Checks, tc.checks...)
+				return h, nil
+			}
+			code, stdout, stderr := runMergeCode(e, append([]string{"20"}, tc.args...)...)
+			if stdout != tc.stdout || stderr != tc.stderr || (code == 0) != (tc.stderr == "") {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want stdout %q and stderr %q", code, stdout, stderr, tc.stdout, tc.stderr)
+			}
+			if !slices.Equal(*merged, tc.wantMerged) {
+				t.Errorf("merged = %v, want %v", *merged, tc.wantMerged)
 			}
 		})
 	}

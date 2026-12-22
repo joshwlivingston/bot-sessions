@@ -359,7 +359,7 @@ func TestChangedApprovalEffects(t *testing.T) {
 		e.approved = &d.Actions[0]
 		targets[3] = gh.MergeTarget{OpenPRs: []int{6}}
 		var stderr bytes.Buffer
-		if e.merge([]int{3}, io.Discard, &stderr) != 1 || len(*merged) != 0 || !strings.Contains(stderr.String(), "fresh maintainer approval") {
+		if e.merge([]int{3}, nil, io.Discard, &stderr) != 1 || len(*merged) != 0 || !strings.Contains(stderr.String(), "fresh maintainer approval") {
 			t.Fatalf("merged %v, stderr %s", *merged, stderr.String())
 		}
 	})
