@@ -87,11 +87,12 @@ func Check(path string, drafts []Draft, deny bool, shown func(Draft) bool, read 
 }
 
 // unshownDrafts returns drafts without the titles and bodies that shown
-// reports. A plan counts only in chat, so it stays.
+// reports. A plan counts only in chat, so it stays. A draft with a title or
+// body that bot-sessions can't read stays too, because nobody saw that text.
 func unshownDrafts(drafts []Draft, shown func(Draft) bool) []Draft {
 	var left []Draft
 	for _, d := range drafts {
-		if shown != nil && shown(d) {
+		if shown != nil && known(d) && shown(d) {
 			d.Titles, d.Bodies = nil, nil
 		}
 		if len(d.Titles)+len(d.Bodies)+len(d.Plans) > 0 {
@@ -99,6 +100,16 @@ func unshownDrafts(drafts []Draft, shown func(Draft) bool) []Draft {
 		}
 	}
 	return left
+}
+
+// known reports whether bot-sessions read each of d's titles and bodies.
+func known(d Draft) bool {
+	for _, t := range append(slices.Clone(d.Titles), d.Bodies...) {
+		if !t.Known {
+			return false
+		}
+	}
+	return true
 }
 
 // Wait is how long Check waits for the transcript to show a draft.

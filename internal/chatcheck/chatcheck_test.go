@@ -255,6 +255,11 @@ func TestCheckShown(t *testing.T) {
 	if got, deny := Check(transcript(t, "Filing it."), drafts, true, shownHash(DraftHash(changed)), readTurn); got != DenyUnshown+"\n\n"+missingBoth || !deny {
 		t.Errorf("Check with another draft shown = %q, %v, want %q, true", got, deny, DenyUnshown+"\n\n"+missingBoth)
 	}
+	unread := Draft{Action: "a", Repo: "o/r", Titles: drafts[0].Titles, Bodies: []Text{{}}}
+	want := DenyUnknown + " " + DenyUnread + "\n\nAction: a\nRepository: o/r\nMissing: body, which bot-sessions can't read"
+	if got, deny := Check(transcript(t, "Filing it."), []Draft{unread}, true, shownHash(DraftHash(unread)), readTurn); got != want || !deny {
+		t.Errorf("Check with an unread body shown = %q, %v, want %q, true", got, deny, want)
+	}
 	both := []Draft{drafts[0], plans[0]}
 	if got, deny := Check(transcript(t, "Filing it."), both, true, shownHash(hash), readTurn); got != DenyUnshownPlan+"\n\n"+missingPlan || !deny {
 		t.Errorf("Check with a plan = %q, %v, want %q, true", got, deny, DenyUnshownPlan+"\n\n"+missingPlan)
