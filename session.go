@@ -226,7 +226,8 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	})
 	if errors.Is(err, agent.ErrAccess) {
 		keepMessage()
-		opts.messageNamed = true
+		// Only a draft's Retry command names its prompt file.
+		opts.messageNamed = opts.Mode == "draft"
 		return fmt.Errorf("%w\n  Retry:  %s", err, quoteWords(e.retryStart(root, *opts)))
 	}
 	if err != nil {
