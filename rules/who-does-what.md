@@ -40,7 +40,7 @@ A question that keeps the turn going waits for the maintainer's answer in the sa
 
 Show a draft in chat before each `gh` write, and run the command right after the draft, without waiting for a reply.
 
-Before each bot-sessions command that sends a title or body, such as `bot-sessions submit` and `bot-sessions issue`, run `bot-sessions show <command>` with the [run tool](#the-run-tool), such as `bot-sessions -C C:/projects/app show submit 60`. It shows the draft in the maintainer's chat. Then call the run tool with the command. The run tool skips its check of the chat for the draft until its title, body or details change. A command that doesn't run automatically still raises the maintainer's prompt. When `bot-sessions show` refuses a draft that is too long, show the draft in chat with the items that a draft for a write that sends text lists.
+Before each bot-sessions command that sends a title or body, such as `bot-sessions submit` and `bot-sessions issue`, run `bot-sessions show <command>` with the [run tool](#the-run-tool), such as `bot-sessions -C C:/projects/app show submit 60`. It shows the draft in the maintainer's chat. Then call the run tool with the command. The run tool skips its check of the chat for the draft until its title, body or details change. A command that doesn't run automatically still raises the maintainer's prompt. When `bot-sessions show` refuses a draft that is too long, show the draft in chat with each item in the list for a write that sends text.
 
 Send each set of related writes as one command, joined with `&&`.
 
@@ -57,6 +57,6 @@ For several writes, give each write its own section, and repeat the repository i
 
 A draft for a close names the issue and the reason. A draft for setting a blocker or a parent, moving an issue to the top level, or reopening an issue names both issues.
 
-When the maintainer denies the prompt for `bot-sessions issue`, ask what to change with a [question that keeps the turn going](#questions-that-keep-the-turn-going). Then update the draft with their changes, and run `bot-sessions show` again before the command.
+When the maintainer denies the prompt for `bot-sessions issue`, ask what to change with a [question that keeps the turn going](#questions-that-keep-the-turn-going). Then update the draft with their changes, and show it again as [Drafts and writes](#drafts-and-writes) describes.
 
 Run GitHub writes as plain `gh` commands in the agent's shell tool, and `bot-sessions issue` with the run tool. Don't write to GitHub from a script. When a command with several writes fails, read each target back with `gh issue view` or `gh pr view`, and report which writes ran and which were skipped.
