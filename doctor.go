@@ -474,9 +474,11 @@ func codexDaemonCheck(e *env) (doctorCheck, bool) {
 }
 
 // staleDaemonPrograms returns each bot-sessions program that a descendant
-// of the daemon program runs, when it differs from onPath or its file is
-// gone. A parent counts only when it started no later than its child,
-// because a PID can be reused.
+// of the daemon program runs, when it is a different file from onPath or
+// its file is gone. Linux marks a replaced or removed program with
+// " (deleted)". On macOS and Windows, a program replaced at the same path
+// counts as onPath. A parent counts only when it started no later than its
+// child, because a PID can be reused.
 func staleDaemonPrograms(procs []runner.Process, daemon, onPath string) []string {
 	byPID := map[int]runner.Process{}
 	for _, p := range procs {
@@ -498,7 +500,8 @@ func staleDaemonPrograms(procs []runner.Process, daemon, onPath string) []string
 	}
 	var stale []string
 	for _, p := range procs {
-		if p.Program() == "bot-sessions" && !p.SameProgram(current) && !slices.Contains(stale, p.Name) && underDaemon(p) {
+		live := runner.Process{Name: strings.TrimSuffix(p.Name, " (deleted)")}
+		if live.Program() == "bot-sessions" && (live.Name != p.Name || !p.SameProgram(current)) && !slices.Contains(stale, p.Name) && underDaemon(p) {
 			stale = append(stale, p.Name)
 		}
 	}

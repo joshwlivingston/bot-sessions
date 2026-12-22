@@ -267,6 +267,7 @@ func TestStaleDaemonPrograms(t *testing.T) {
 	}{
 		{"old program under the server", []runner.Process{server, node, {PID: 12, Parent: 11, Start: 120, Name: old}, {PID: 13, Parent: 10, Start: 130, Name: old}}, []string{old}},
 		{"deleted program under the server", []runner.Process{server, {PID: 12, Parent: 10, Start: 120, Name: gone}}, []string{gone}},
+		{"replaced program on Linux", []runner.Process{server, {PID: 12, Parent: 10, Start: 120, Name: current + " (deleted)"}}, []string{current + " (deleted)"}},
 		{"program on PATH under the server", []runner.Process{server, {PID: 12, Parent: 10, Start: 120, Name: current}}, nil},
 		{"old program outside the server", []runner.Process{server, {PID: 12, Parent: 1, Start: 120, Name: old}}, nil},
 		{"parent started after its child", []runner.Process{server, {PID: 12, Parent: 10, Start: 90, Name: old}}, nil},
