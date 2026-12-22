@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
-
 	// main.go's version variable holds the build's own version.
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -199,7 +197,7 @@ func TestAgentPrerequisites(t *testing.T) {
 	for _, tt := range []struct{ agent, missing, version, want string }{
 		{"codex", "claude", "", ""},
 		{"claude", "codex", "", ""},
-		{"codex", "codex", "", codex.InstallPage},
+		{"codex", "codex", "", "irm https://chatgpt.com/codex/install.ps1"},
 		{"codex", "claude", "codex-cli 0.175.0", "0.176.0"},
 	} {
 		e := testEnv(t, newStartRepo(t))

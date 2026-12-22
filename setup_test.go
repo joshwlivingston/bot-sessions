@@ -60,6 +60,36 @@ func TestSetupStopsWithoutClaude(t *testing.T) {
 	}
 }
 
+func TestSetupCodexAdvice(t *testing.T) {
+	const unix = "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+	for system, fix := range map[string]string{
+		"windows": `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"`,
+		"darwin":  unix,
+		"linux":   unix,
+	} {
+		for _, tt := range []struct{ name, version, want string }{
+			{"missing", "", "codex is not installed; install it with: " + fix},
+			{"old", "codex-cli 0.175.0", "codex 0.175.0 is older than 0.176.0, the oldest version bot-sessions works with; update it with: " + fix},
+		} {
+			t.Run(system+" "+tt.name, func(t *testing.T) {
+				e := testEnv(t, newStartRepo(t))
+				fakeStart(t, e, system)
+				if tt.version == "" {
+					e.lookPath = missingTool("claude", "codex")
+				} else {
+					e.lookPath = missingTool("claude")
+					e.toolVersion = fakeVersionOutput("codex", tt.version)
+				}
+				var stdout, stderr strings.Builder
+				code := e.run([]string{"setup", "--agent", "codex"}, &stdout, &stderr)
+				if want := "bot-sessions setup: " + tt.want + "\n"; code != 1 || stderr.String() != want {
+					t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr.String(), want)
+				}
+			})
+		}
+	}
+}
+
 func TestSetupRefusesArguments(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())

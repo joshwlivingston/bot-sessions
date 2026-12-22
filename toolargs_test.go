@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -47,7 +46,7 @@ func TestMixedAgentCheck(t *testing.T) {
 	e.lookPath = missingTool("claude", "codex")
 	records := []session.Session{{Mode: "build", Issue: 14, Agent: "codex"}}
 	err := e.resolveAgents(records, []int{12, 14})
-	if err == nil || !strings.Contains(err.Error(), "claude is not installed") || !strings.Contains(err.Error(), codex.InstallPage) {
+	if err == nil || !strings.Contains(err.Error(), "claude is not installed") || !strings.Contains(err.Error(), "irm https://chatgpt.com/codex/install.ps1") {
 		t.Fatalf("mixed selection: %v", err)
 	}
 	e.agent = "codex"

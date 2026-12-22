@@ -126,13 +126,21 @@ func (Codex) FirstPrompts([]string) ([]agent.Prompt, bool, error) {
 // CLI.
 const InstallPage = "https://developers.openai.com/codex/cli/"
 
+// installers are the standalone installers that InstallPage names. Each
+// one installs Codex CLI and updates an installed copy.
+var installers = map[string]string{
+	"windows": `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"`,
+	"darwin":  "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+	"linux":   "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+}
+
 // Requirement is Codex CLI's prerequisite check.
 func (Codex) Requirement() agent.Requirement {
 	return agent.Requirement{
 		VersionArgs: []string{"--version"},
 		MinVersion:  "0.176.0",
-		Install:     map[string]string{"linux": InstallPage},
-		Update:      map[string]string{"linux": InstallPage},
+		Install:     installers,
+		Update:      installers,
 	}
 }
 
