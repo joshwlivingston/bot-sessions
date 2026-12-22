@@ -147,7 +147,7 @@ func newOriginRepo(t *testing.T) (string, string) {
 // for 14, and an origin. It already ignores the plan and worktree folders.
 func newStartRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := resolvedTempDir(t)
 	copyOriginFixture(t, fixtures.start, dir)
 	return dir
 }

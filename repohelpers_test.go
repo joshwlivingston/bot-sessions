@@ -177,9 +177,20 @@ func (e *env) moveTo(dir string) {
 }
 
 // newRepo creates an empty Git repository.
+// resolvedTempDir returns a new temp folder, spelled the way git prints
+// it: through /private on macOS, and with long names on Windows.
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func newRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := resolvedTempDir(t)
 	copyFixture(t, fixtures.empty, dir)
 	return dir
 }
