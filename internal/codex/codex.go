@@ -138,10 +138,6 @@ var powershellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", 
 // share the session's console.
 func (Codex) Interruptible() bool { return false }
 
-// OptIn reports false, because Codex CLI ignores the hooks that opt-in
-// writes to Claude Code's settings.
-func (Codex) OptIn() bool { return false }
-
 // HelperPrograms names the programs that may sit between the approval helper
 // and the process that the wrapper started, such as the node.exe that runs
 // Codex CLI's npm package.

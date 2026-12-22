@@ -93,7 +93,7 @@ func TestDoctorAllTools(t *testing.T) {
 		t.Run(system, func(t *testing.T) {
 			dir := newRepo(t)
 			e := testEnv(t, dir)
-			if _, err := writeOptIn(dir); err != nil {
+			if _, err := writeOptIn(dir, claude.Claude{}); err != nil {
 				t.Fatal(err)
 			}
 			fakeStart(t, e, system)
@@ -154,7 +154,7 @@ func TestDoctorToken(t *testing.T) {
 				}
 				return alias
 			}
-			if _, err := writeOptIn(dir); err != nil {
+			if _, err := writeOptIn(dir, claude.Claude{}); err != nil {
 				t.Fatal(err)
 			}
 			fakeStart(t, e, "linux")
@@ -230,7 +230,7 @@ func TestDoctorMinimumVersions(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
-	if _, err := writeOptIn(dir); err != nil {
+	if _, err := writeOptIn(dir, claude.Claude{}); err != nil {
 		t.Fatal(err)
 	}
 	fakeStart(t, e, "linux")
@@ -374,7 +374,7 @@ func doctorWithRemotes(t *testing.T, probe func(session bool, method, path strin
 	mustGit(t, dir, "remote", "add", "fork", "https://github.com/me/r.git")
 	e := testEnv(t, dir)
 	e.probe = answerProbes(probe)
-	if _, err := writeOptIn(dir); err != nil {
+	if _, err := writeOptIn(dir, claude.Claude{}); err != nil {
 		t.Fatal(err)
 	}
 	fakeStart(t, e, "linux")

@@ -204,10 +204,73 @@ func Helper(ctx context.Context, agents []agent.Agent, key, self string, resolve
 	}, rules)
 }
 
-func approvalHooks(name string) []RequiredHook {
-	var hooks []RequiredHook
+// Direct serves Codex in a session that bot-sessions didn't open, without
+// a wrapper or its broker. The session lacks a mode, so it can't file an
+// issue. A command that the maintainer confirms goes back to Codex as Codex
+// sent it. A protected bot-sessions command still checks for a live
+// session's broker when it runs, and fails without one. self is the
+// installed bot-sessions.
+func Direct(ctx context.Context, self string, resolve approval.Resolver, rules Rules) error {
+	return Serve(ctx, "", broker.Shell(), self, resolve, directAuthorize, rules)
+}
+
+// directAuthorize returns the confirmed command as it is, and ignores the
+// grants that end a call, which have nothing to drop without a broker.
+func directAuthorize(g broker.Grant) (string, error) {
+	if len(g.Actions) == 0 {
+		return "", nil
+	}
+	return g.Call.Command, nil
+}
+
+// field is one key of a hook handler, in the order that Codex's docs list
+// it. The value is a string, an int or a []field.
+type field struct {
+	key   string
+	value any
+}
+
+// tomlValue renders v as a TOML inline value.
+func tomlValue(v any) string {
+	switch v := v.(type) {
+	case string:
+		return quote(v)
+	case []field:
+		parts := make([]string, 0, len(v))
+		for _, f := range v {
+			parts = append(parts, f.key+"="+tomlValue(f.value))
+		}
+		return "{" + strings.Join(parts, ",") + "}"
+	}
+	return fmt.Sprint(v)
+}
+
+// jsonValue is v as a JSON object.
+func jsonValue(v any) any {
+	fields, ok := v.([]field)
+	if !ok {
+		return v
+	}
+	m := make(map[string]any, len(fields))
+	for _, f := range fields {
+		m[f.key] = jsonValue(f.value)
+	}
+	return m
+}
+
+// handler is one hook handler and the event and matcher that it runs on.
+type handler struct {
+	event, matcher string
+	fields         []field
+}
+
+// approvalHandlers returns the hooks that send each shell command and the
+// end of each call and turn to the approval server name. With block, a
+// failed call to the server blocks the command.
+func approvalHandlers(name string, block bool) []handler {
+	var hooks []handler
 	for _, event := range []string{"PreToolUse", "PermissionRequest", "PostToolUse", "Interrupt", "Stop"} {
-		input := `session="${session_id}",turn="${turn_id}",event=` + quote(event)
+		input := []field{{"session", "${session_id}"}, {"turn", "${turn_id}"}, {"event", event}}
 		matcher := ""
 		if event != "Interrupt" && event != "Stop" {
 			// The npm shim passes arguments through cmd.exe, which drops ^.
@@ -215,16 +278,24 @@ func approvalHooks(name string) []RequiredHook {
 		}
 		// Codex sends PermissionRequest hooks without a tool call id.
 		if event == "PreToolUse" || event == "PostToolUse" {
-			input += `,id="${tool_use_id}"`
+			input = append(input, field{"id", "${tool_use_id}"})
 		}
 		if event == "PreToolUse" || event == "PermissionRequest" {
-			input += `,command="${tool_input.command}",cwd="${cwd}"`
+			input = append(input, field{"command", "${tool_input.command}"}, field{"cwd", "${cwd}"})
 		}
-		failure := ""
-		if event == "PreToolUse" {
-			failure = `,onFailure="block"`
+		fields := []field{{"type", "mcp_tool"}, {"server", name}, {"tool", "check"}, {"input", input}}
+		if block && event == "PreToolUse" {
+			fields = append(fields, field{"onFailure", "block"})
 		}
-		hooks = append(hooks, RequiredHook{Event: event, Matcher: matcher, Server: name, Tool: "check", Definition: `{type="mcp_tool",server=` + quote(name) + `,tool="check",input={` + input + "}" + failure + "}"})
+		hooks = append(hooks, handler{event, matcher, fields})
+	}
+	return hooks
+}
+
+func approvalHooks(name string) []RequiredHook {
+	var hooks []RequiredHook
+	for _, h := range approvalHandlers(name, true) {
+		hooks = append(hooks, RequiredHook{Event: h.event, Matcher: h.matcher, Server: name, Tool: "check", Definition: tomlValue(h.fields)})
 	}
 	return hooks
 }

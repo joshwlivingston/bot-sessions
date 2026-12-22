@@ -37,9 +37,17 @@ type Agent interface {
 
 	// Settings adds the session's hooks and rules to l.Argv.
 	Settings(l Launch) (argv []string, err error)
-	// OptIn reports whether the agent reads the hooks that opt-in writes
-	// to the repository.
-	OptIn() bool
+	// OptIn returns each file in the repository at root that opt-in writes,
+	// with the agent's hooks for the rule calls in calls. It reads and checks
+	// every file first, so a malformed file returns an error before any file
+	// is written. identify lists the bot-sessions calls in a hook's command.
+	OptIn(root string, calls []string, identify func(command string) []string) ([]File, error)
+	// OptedIn reports whether the repository at root holds any of the
+	// agent's opt-in hooks, current or outdated.
+	OptedIn(root string, identify func(command string) []string) bool
+	// TrustSteps lists what the maintainer does before the agent runs the
+	// opt-in hooks, or is empty when the hooks run without a step.
+	TrustSteps() string
 	// HelperPrograms names the programs that may sit between the agent and
 	// the approval helper. An empty list means that the agent asks through
 	// its own hook, and the approval broker lets every command pass.
@@ -103,6 +111,17 @@ func (e *AccessError) Error() string {
 }
 
 func (e *AccessError) Is(target error) bool { return target == ErrAccess }
+
+// File is one file that opt-in writes.
+type File struct {
+	// Path is the file's path from the repository's root, with forward
+	// slashes, such as .claude/settings.json.
+	Path string
+	// Data is the file's new text.
+	Data []byte
+	// Changed is false when the file already holds Data.
+	Changed bool
+}
 
 // Process is a session's running agent.
 type Process struct {

@@ -71,17 +71,22 @@ func NewBroker(a agent.Agent, mode, self string) (*Broker, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &Broker{Listener: l, wrapper: p, agent: a, mode: mode, self: self, tickets: map[string]*ticket{}}
-	b.shell = "/bin/bash"
+	return &Broker{Listener: l, wrapper: p, agent: a, mode: mode, self: self, shell: Shell(), tickets: map[string]*ticket{}}, nil
+}
+
+// Shell is the shell that runs an approved command: PowerShell on Windows,
+// and bash, or sh without it, elsewhere.
+func Shell() string {
 	if runtime.GOOS == "windows" {
-		b.shell, err = exec.LookPath("pwsh")
-		if err != nil {
-			b.shell = "powershell.exe"
+		if pwsh, err := exec.LookPath("pwsh"); err == nil {
+			return pwsh
 		}
-	} else if _, err := os.Stat(b.shell); err != nil {
-		b.shell = "/bin/sh"
+		return "powershell.exe"
 	}
-	return b, nil
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		return "/bin/sh"
+	}
+	return "/bin/bash"
 }
 
 // Endpoint locates the broker.

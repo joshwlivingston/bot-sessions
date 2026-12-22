@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
@@ -615,7 +616,7 @@ func (e *env) runHandOff(s step, ask bool, stdout, stderr io.Writer) error {
 	}
 	run := *e
 	if !ask {
-		run.askOptIn = func(*env, string, io.Writer) error { return nil }
+		run.askOptIn = func(*env, string, agent.Agent, io.Writer) error { return nil }
 	}
 	run.handOffAgent = s.saved
 	run.handOffArgsOnly = !e.argsSet && s.saved != ""

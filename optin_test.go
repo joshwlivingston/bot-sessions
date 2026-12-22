@@ -14,10 +14,10 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
 
-func runOptInCode(t *testing.T, e *env) (int, string, string) {
+func runOptInCode(t *testing.T, e *env, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := e.run([]string{"opt-in"}, &stdout, &stderr)
+	code := e.run(append([]string{"opt-in"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -35,6 +35,33 @@ func TestOptInWritesHooks(t *testing.T) {
 	assertGolden(t, "opt-in-settings.json", readFile(t, filepath.Join(dir, ".claude", "settings.json")))
 	if got := mustGit(t, dir, "status", "--porcelain"); got != "?? .claude/\n" {
 		t.Errorf("git status = %q, want the folder untracked", got)
+	}
+}
+
+func TestOptInAgentClaudeWritesTheDefaultFile(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	code, stdout, stderr := runOptInCode(t, e, "--agent", "claude")
+	if code != 0 || stdout != "wrote .claude/settings.json; review and commit it\n" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	assertGolden(t, "opt-in-settings.json", readFile(t, filepath.Join(dir, ".claude", "settings.json")))
+	if _, err := os.Stat(filepath.Join(dir, ".codex")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf(".codex: %v, want it missing", err)
+	}
+}
+
+func TestOptInRefusesUnknownAgent(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	code, stdout, stderr := runOptInCode(t, e, "--agent", "gemini")
+	if want := "bot-sessions opt-in: unknown agent \"gemini\"; choose claude or codex\n"; code != 2 || stdout != "" || stderr != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".claude")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf(".claude: %v, want it missing", err)
 	}
 }
 
@@ -139,6 +166,12 @@ func TestOptInRefusesBrokenSettings(t *testing.T) {
 	}
 }
 
+// optInHooks returns the hooks that opt-in writes into Claude Code's
+// settings.
+func optInHooks() claude.Hooks {
+	return claude.OptInHooks(rulesCalls())
+}
+
 // optInCommands lists every hook command that opt-in writes.
 func optInCommands() []string {
 	h := optInHooks()
@@ -214,7 +247,7 @@ func TestRepositoryApprovalUsesSessionProgram(t *testing.T) {
 		{program + ".moved", dir, "other approval"},
 		{program + ".moved", t.TempDir(), ""},
 	} {
-		cmd := exec.Command(bash, "-c", repoApprovalCommand)
+		cmd := exec.Command(bash, "-c", optInHooks().Shell)
 		cmd.Env = append(os.Environ(), "PATH="+tc.path, "BOT_SESSIONS_PROGRAM="+filepath.ToSlash(tc.self))
 		out, err := cmd.CombinedOutput()
 		if tc.want == "" {
@@ -241,5 +274,118 @@ func TestRepoHooksFindsOptInHooks(t *testing.T) {
 	}
 	if rules := e.repoRules(dir); len(rules) != len(rulesCalls()) {
 		t.Errorf("repoRules = %v, want every rules call", rules)
+	}
+}
+
+const codexTrustSteps = `Before Codex runs these hooks:
+  1. Trust this project in Codex.
+  2. Open /hooks in Codex and trust each bot-sessions hook. Trust them again after each change to .codex/hooks.json.
+  3. Keep bot-sessions on PATH.
+`
+
+func TestOptInCodexWritesFiles(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	code, stdout, stderr := runOptInCode(t, e, "--agent", "codex")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	}
+	if want := "wrote .codex/config.toml; review and commit it\nwrote .codex/hooks.json; review and commit it\n" + codexTrustSteps; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	assertGolden(t, "opt-in-codex-config.toml", readFile(t, filepath.Join(dir, ".codex", "config.toml")))
+	assertGolden(t, "opt-in-codex-hooks.json", readFile(t, filepath.Join(dir, ".codex", "hooks.json")))
+	if got := mustGit(t, dir, "status", "--porcelain"); got != "?? .codex/\n" {
+		t.Errorf("git status = %q, want only .codex untracked", got)
+	}
+	code, stdout, _ = runOptInCode(t, e, "--agent", "codex")
+	if want := ".codex/config.toml and .codex/hooks.json already hold the current hooks; nothing changed\n"; code != 0 || stdout != want {
+		t.Errorf("second run: exit code = %d, stdout = %q, want %q", code, stdout, want)
+	}
+}
+
+func TestOptInCodexKeepsOtherSettings(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	for _, d := range []string{".codex", ".claude"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config := "# The project's model.\nmodel = \"o3\"\n\n[mcp_servers.other]\ncommand = \"other\" # kept\n"
+	hooks := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "lint-hook"}]}]}}`
+	claudeSettings := `{"permissions": {"allow": ["Bash(go test *)"]}}`
+	writeFile(t, filepath.Join(dir, ".codex", "config.toml"), config)
+	writeFile(t, filepath.Join(dir, ".codex", "hooks.json"), hooks)
+	writeFile(t, filepath.Join(dir, ".claude", "settings.json"), claudeSettings)
+	if code, _, stderr := runOptInCode(t, e, "--agent", "codex"); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	}
+	want := config + "\n" + readFile(t, filepath.Join(testdataDir, "opt-in-codex-config.toml.golden"))
+	if got := readFile(t, filepath.Join(dir, ".codex", "config.toml")); got != want {
+		t.Errorf("config.toml =\n%s\nwant\n%s", got, want)
+	}
+	var got struct {
+		Hooks map[string][]map[string]any
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(dir, ".codex", "hooks.json"))), &got); err != nil {
+		t.Fatal(err)
+	}
+	if pre := got.Hooks["PreToolUse"]; len(pre) != 2 || pre[0]["matcher"] != "Bash" || len(got.Hooks["SessionStart"]) != 1 {
+		t.Errorf("hooks = %v, want the repository's hook, then the approval hook", got.Hooks)
+	}
+	if got := readFile(t, filepath.Join(dir, ".claude", "settings.json")); got != claudeSettings {
+		t.Errorf(".claude/settings.json = %s, want it left as it was", got)
+	}
+}
+
+func TestOptInCodexReplacesOutdatedServer(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".codex", "config.toml")
+	writeFile(t, path, "model = \"o3\"\n\n[mcp_servers.bot_sessions]\ncommand = \"old\"\n# The server's arguments.\nargs = [\"x\"]\n\n[mcp_servers.bot_sessions.env]\nKEY = \"value\"\n\n# Other server\n[mcp_servers.other]\ncommand = \"other\"\n")
+	if code, _, stderr := runOptInCode(t, e, "--agent", "codex"); code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	}
+	want := "model = \"o3\"\n\n" + readFile(t, filepath.Join(testdataDir, "opt-in-codex-config.toml.golden")) + "# The server's arguments.\n\n\n# Other server\n[mcp_servers.other]\ncommand = \"other\"\n"
+	if got := readFile(t, path); got != want {
+		t.Errorf("config.toml =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestOptInCodexRefusesBrokenFiles(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, config, hooks, want string }{
+		{"broken config", "model = ", `{}`, "bot-sessions opt-in: .codex/config.toml: "},
+		{"broken hooks", "", `{"hooks": [`, "bot-sessions opt-in: .codex/hooks.json: "},
+		{"inline servers", "mcp_servers = { other = { command = \"x\" } }\n", `{}`, "bot-sessions opt-in: .codex/config.toml: couldn't add the [mcp_servers.bot_sessions] table; write each MCP server in the file as its own [mcp_servers.<name>] table and run opt-in again\n"},
+		{"dotted server", "mcp_servers.bot_sessions.command = \"old\"\n", `{}`, "bot-sessions opt-in: .codex/config.toml defines mcp_servers.bot_sessions outside a [mcp_servers.bot_sessions] table; remove mcp_servers.bot_sessions from the file and run opt-in again\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newRepo(t)
+			e := testEnv(t, dir)
+			if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			config, hooks := filepath.Join(dir, ".codex", "config.toml"), filepath.Join(dir, ".codex", "hooks.json")
+			writeFile(t, config, tc.config)
+			writeFile(t, hooks, tc.hooks)
+			code, _, stderr := runOptInCode(t, e, "--agent", "codex")
+			if code != 1 || !strings.HasPrefix(stderr, tc.want) {
+				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, tc.want)
+			}
+			if got := readFile(t, config); got != tc.config {
+				t.Errorf("config.toml = %q, want it left as it was", got)
+			}
+			if got := readFile(t, hooks); got != tc.hooks {
+				t.Errorf("hooks.json = %q, want it left as it was", got)
+			}
+		})
 	}
 }

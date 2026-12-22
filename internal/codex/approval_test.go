@@ -2,13 +2,16 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -221,5 +224,60 @@ func TestPermissionRequest(t *testing.T) {
 		if got := check("PermissionRequest", tt.turn, tt.command); got != tt.want {
 			t.Errorf("%q in turn %q after %q: %s, want %s", tt.command, tt.turn, tt.end, got, tt.want)
 		}
+	}
+}
+
+func TestDirectApproval(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	forms := 0
+	server := approvalServer("", "bash", "", nil, directAuthorize, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		forms++
+		_, tail, _ := strings.Cut(req.Params.Message, "Type ")
+		confirmation, _, _ := strings.Cut(tail, " to run")
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirmation": confirmation}}, nil
+	}})
+	a, b := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(t.Context(), a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss.Close() }()
+	cs, err := client.Connect(t.Context(), b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	check := func(event, command string) string {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: event, Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: command}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	if got := check("PreToolUse", "gh pr list"); got != "{}" || forms != 0 {
+		t.Errorf("unprotected command: %s, %d forms, want {} and none", got, forms)
+	}
+	const plan = "bot-sessions plan 4"
+	if got := check("PermissionRequest", plan); got != "{}" {
+		t.Errorf("PermissionRequest before approval: %s, want {}", got)
+	}
+	allow := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"command":"` + plan + `"}}}`
+	if got := check("PreToolUse", plan); got != allow || forms != 1 {
+		t.Errorf("confirmed command: %s, %d forms, want %s after one form", got, forms, allow)
+	}
+	if got, want := check("PermissionRequest", plan), `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`; got != want {
+		t.Errorf("PermissionRequest after approval: %s, want %s", got, want)
+	}
+	var out struct {
+		HookSpecificOutput struct{ PermissionDecision, PermissionDecisionReason string }
+	}
+	got := check("PreToolUse", "bot-sessions issue --repo o/r --title T --body-file "+filepath.Join(dir, "body.md"))
+	if err := json.Unmarshal([]byte(got), &out); err != nil {
+		t.Fatalf("issue: %s: %v", got, err)
+	}
+	if o := out.HookSpecificOutput; o.PermissionDecision != "deny" || o.PermissionDecisionReason != session.DenyIssueCreate("") || forms != 1 {
+		t.Errorf("issue: %s, %d forms, want the denial for a session without a mode and no form", got, forms)
 	}
 }
