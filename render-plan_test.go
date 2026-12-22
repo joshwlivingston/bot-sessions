@@ -1,0 +1,66 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+)
+
+// planForm is a valid plan form whose single step's title is title.
+func planForm(title string) string {
+	return `{"branch": "feat/x", "steps": [{"title": "` + title + `", "do": ["Change x."], "verify": ["Run x."]}]}`
+}
+
+// renderPlan writes form as issue n's plan form in dir, the main worktree,
+// and renders it as the draft with bot-sessions render-plan.
+func renderPlan(t *testing.T, e *env, dir string, n int, form string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "plans", strconv.Itoa(n)+".json"), form)
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"render-plan", strconv.Itoa(n)}, &stdout, &stderr); code != 0 {
+		t.Fatalf("render-plan %d: exit code = %d, stderr:\n%s", n, code, stderr.String())
+	}
+}
+
+func TestRenderPlan(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	if err := os.MkdirAll(filepath.Join(dir, "plans"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "plans", "7.json"), planForm("Change x"))
+	var stdout, stderr bytes.Buffer
+	if code := e.run([]string{"render-plan", "7"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	want := "# Plan for #7\n\nBranch: `feat/x`\n\n## 1. Change x\n\nDo:\n\n- Change x.\n\nVerify:\n\n- Run x.\n"
+	if stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+	if got := readFile(t, filepath.Join(dir, "plans", "7.draft.md")); got != want {
+		t.Errorf("draft = %q, want %q", got, want)
+	}
+
+	writeFile(t, filepath.Join(dir, "plans", "7.json"), `{"branch": "feat/x", "steps": [{"title": "Change x", "do": ["Change x."]}]}`)
+	stdout.Reset()
+	stderr.Reset()
+	if code := e.run([]string{"render-plan", "7"}, &stdout, &stderr); code != 1 {
+		t.Errorf("invalid form: exit code = %d, want 1", code)
+	}
+	wantErr := "bot-sessions render-plan: plans/7.json is invalid:\nsteps[0].verify: add at least one bullet\n"
+	if stderr.String() != wantErr || stdout.Len() != 0 {
+		t.Errorf("invalid form: stdout = %q, stderr = %q, want stderr %q", stdout.String(), stderr.String(), wantErr)
+	}
+	if got := readFile(t, filepath.Join(dir, "plans", "7.draft.md")); got != want {
+		t.Errorf("invalid form: draft = %q, want it unchanged as %q", got, want)
+	}
+	if tmps, _ := filepath.Glob(filepath.Join(dir, "plans", "7.draft.md.*")); len(tmps) > 0 {
+		t.Errorf("temporary files stay: %v", tmps)
+	}
+}

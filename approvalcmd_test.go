@@ -102,6 +102,7 @@ func TestApprovalDeclarations(t *testing.T) {
 		"help":          {NoApproval: true},
 		"interrupt":     {NoApproval: true},
 		"opt-in":        {NoApproval: true},
+		"render-plan":   {NoApproval: true},
 		"review-branch": {NoApproval: true},
 		"review-gate":   {NoApproval: true},
 		"rules":         {NoApproval: true},
