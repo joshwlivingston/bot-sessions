@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -84,6 +85,7 @@ func rulesTool(rules Rules) mcp.ToolHandler {
 
 // Only the authenticated wrapper can turn an accepted form into a runner
 // command. A reply out of order or from a prior form must never suffice.
+// A nil authorize means the session lacks a broker.
 func approvalServer(mode, shell, self string, commands approval.Commands, resolve approval.Resolver, authorize Authorize, rules Rules) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "bot-sessions", Version: "1"}, nil)
 	var mu sync.Mutex
@@ -102,6 +104,9 @@ func approvalServer(mode, shell, self string, commands approval.Commands, resolv
 				return i.Session == c.Session && i.Turn == c.Turn && (c.Event != "PostToolUse" || i.ID == c.ID)
 			})
 			mu.Unlock()
+			if authorize == nil {
+				return result(map[string]any{}), nil
+			}
 			_, err := authorize(broker.Grant{Call: c})
 			return result(map[string]any{}), err
 		case "PermissionRequest":
@@ -132,6 +137,9 @@ func approvalServer(mode, shell, self string, commands approval.Commands, resolv
 		}
 		if len(d.Actions) == 0 {
 			return decision(false, d.Request), nil
+		}
+		if authorize == nil {
+			return decision(false, NoBroker), nil
 		}
 		for _, a := range d.Actions {
 			for _, draft := range a.Drafts {
@@ -220,23 +228,25 @@ func Helper(ctx context.Context, agents []agent.Agent, key, self string, command
 	}, rules)
 }
 
+// NoBroker is the denial of a protected command in a session whose approval
+// broker couldn't start.
+const NoBroker = "This Codex session couldn't start its approval broker, so protected bot-sessions commands can't run here."
+
 // Direct serves Codex in a session that bot-sessions didn't open, without
-// a wrapper or its broker. The session lacks a mode, so it can't file an
-// issue. A command that the maintainer confirms goes back to Codex as Codex
-// sent it. A protected bot-sessions command still checks for a live
-// session's broker when it runs, and fails without one. self is the
+// a wrapper. It runs the session's broker itself, for the Codex process that
+// started it, until Codex exits. The session lacks a mode, so it can't file
+// an issue. Without its broker, the server still serves the rules and the
+// hooks, and refuses every protected command before its form. self is the
 // installed bot-sessions, and commands are its approval declarations.
 func Direct(ctx context.Context, self string, commands approval.Commands, resolve approval.Resolver, rules Rules) error {
-	return Serve(ctx, "", broker.Shell(), self, commands, resolve, directAuthorize, rules)
-}
-
-// directAuthorize returns the confirmed command as it is, and ignores the
-// grants that end a call, which have nothing to drop without a broker.
-func directAuthorize(g broker.Grant) (string, error) {
-	if len(g.Actions) == 0 {
-		return "", nil
+	var authorize Authorize
+	if b, err := broker.NewDirect(Codex{}, self, commands); err != nil {
+		fmt.Fprintf(os.Stderr, "bot-sessions approval serve: %v. Protected bot-sessions commands can't run in this session.\n", err)
+	} else {
+		defer func() { _ = b.Close() }()
+		authorize = b.Authorize
 	}
-	return g.Call.Command, nil
+	return Serve(ctx, "", broker.Shell(), self, commands, resolve, authorize, rules)
 }
 
 // field is one key of a hook handler, in the order that Codex's docs list

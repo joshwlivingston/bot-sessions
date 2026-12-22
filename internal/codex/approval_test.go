@@ -243,31 +243,40 @@ func TestDirectApproval(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	forms := 0
-	server := approvalServer("", "bash", "", testCommands, nil, directAuthorize, nil)
+	const run = "bot-sessions approval run ref"
+	server := approvalServer("", "bash", "", testCommands, nil, func(g broker.Grant) (string, error) {
+		if len(g.Actions) == 0 {
+			return "", nil
+		}
+		return run, nil
+	}, nil)
 	client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		forms++
 		_, tail, _ := strings.Cut(req.Params.Message, "Type ")
 		confirmation, _, _ := strings.Cut(tail, " to run")
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirmation": confirmation}}, nil
 	}})
-	a, b := mcp.NewInMemoryTransports()
-	ss, err := server.Connect(t.Context(), a, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ss.Close() }()
-	cs, err := client.Connect(t.Context(), b, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = cs.Close() }()
-	check := func(event, command string) string {
-		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: event, Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: command}})
+	connect := func(server *mcp.Server) func(event, command string) string {
+		a, b := mcp.NewInMemoryTransports()
+		ss, err := server.Connect(t.Context(), a, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return res.Content[0].(*mcp.TextContent).Text
+		t.Cleanup(func() { _ = ss.Close() })
+		cs, err := client.Connect(t.Context(), b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+		return func(event, command string) string {
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: event, Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: command}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res.Content[0].(*mcp.TextContent).Text
+		}
 	}
+	check := connect(server)
 	if got := check("PreToolUse", "gh pr list"); got != "{}" || forms != 0 {
 		t.Errorf("unprotected command: %s, %d forms, want {} and none", got, forms)
 	}
@@ -275,11 +284,14 @@ func TestDirectApproval(t *testing.T) {
 	if got := check("PermissionRequest", plan); got != "{}" {
 		t.Errorf("PermissionRequest before approval: %s, want {}", got)
 	}
-	allow := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"command":"` + plan + `"}}}`
+	allow := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"command":"` + run + `"}}}`
 	if got := check("PreToolUse", plan); got != allow || forms != 1 {
 		t.Errorf("confirmed command: %s, %d forms, want %s after one form", got, forms, allow)
 	}
-	if got, want := check("PermissionRequest", plan), `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`; got != want {
+	if got := check("PermissionRequest", plan); got != "{}" {
+		t.Errorf("PermissionRequest for the original command: %s, want {}", got)
+	}
+	if got, want := check("PermissionRequest", run), `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}`; got != want {
 		t.Errorf("PermissionRequest after approval: %s, want %s", got, want)
 	}
 	var out struct {
@@ -291,5 +303,17 @@ func TestDirectApproval(t *testing.T) {
 	}
 	if o := out.HookSpecificOutput; o.PermissionDecision != "deny" || o.PermissionDecisionReason != session.DenyIssueCreate("") || forms != 1 {
 		t.Errorf("issue: %s, %d forms, want the denial for a session without a mode and no form", got, forms)
+	}
+	// Without its broker, the server refuses each protected command.
+	check = connect(approvalServer("", "bash", "", testCommands, nil, nil, nil))
+	if got := check("Stop", ""); got != "{}" {
+		t.Errorf("Stop without a broker: %s, want {}", got)
+	}
+	got = check("PreToolUse", plan)
+	if err := json.Unmarshal([]byte(got), &out); err != nil {
+		t.Fatalf("plan without a broker: %s: %v", got, err)
+	}
+	if o := out.HookSpecificOutput; o.PermissionDecision != "deny" || o.PermissionDecisionReason != NoBroker || forms != 1 {
+		t.Errorf("plan without a broker: %s, %d forms, want the denial without a form", got, forms)
 	}
 }

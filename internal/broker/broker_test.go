@@ -1,10 +1,15 @@
 package broker
 
 import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +17,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 // stub is an agent with a name and helper programs.
@@ -342,6 +348,192 @@ func TestRunnerProcess(t *testing.T) {
 		_, err := os.Stat(dir + string(os.PathSeparator) + name + ".txt")
 		if (err == nil) != (name == "kept") {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestDirectBroker runs copies of the test binary as Codex and as
+// bot-sessions in a Codex session that bot-sessions didn't open. The Codex
+// copy starts the bot-sessions copy as its approval server, which runs the
+// direct broker.
+func TestDirectBroker(t *testing.T) {
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(stage string, args ...string) *exec.Cmd {
+		cmd := exec.Command(os.Getenv("BOT_SESSIONS_TEST_EXE"), append([]string{"-test.run", "^TestDirectBroker$"}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "BOT_SESSIONS_DIRECT="+stage)
+		return cmd
+	}
+	switch os.Getenv("BOT_SESSIONS_DIRECT") {
+	case "":
+		t.Setenv(runner.AgentEnv, "")
+		exe := ""
+		if runtime.GOOS == "windows" {
+			exe = ".exe"
+		}
+		data, err := os.ReadFile(os.Args[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		copies := map[string]string{}
+		for _, name := range []string{"codex", "bot-sessions", "impostor"} {
+			copies[name] = filepath.Join(t.TempDir(), name+exe)
+			if name == "impostor" {
+				copies[name] = filepath.Join(t.TempDir(), "bot-sessions"+exe)
+			}
+			if err := os.WriteFile(copies[name], data, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		codex := exec.Command(copies["codex"], "-test.run", "^TestDirectBroker$")
+		codex.Dir = t.TempDir()
+		codex.Env = append(os.Environ(), "BOT_SESSIONS_DIRECT=codex", "BOT_SESSIONS_TEST_EXE="+copies["bot-sessions"], "BOT_SESSIONS_TEST_IMPOSTOR="+copies["impostor"])
+		if out, err := codex.CombinedOutput(); err != nil {
+			t.Fatalf("codex: %v, %s", err, out)
+		}
+	case "codex":
+		probe := func(name string) {
+			t.Helper()
+			if out, err := run("probe").CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v, %s", name, err, out)
+			}
+		}
+		probe("without a broker")
+		// One impostor runs the command's file under another parent. The
+		// other runs another file named bot-sessions that Codex started.
+		launch := run("launch")
+		other := run("impostor")
+		other.Path = os.Getenv("BOT_SESSIONS_TEST_IMPOSTOR")
+		for name, impostor := range map[string]*exec.Cmd{"another parent": launch, "another file": other} {
+			_ = os.Remove("ready")
+			var output strings.Builder
+			impostor.Stdout, impostor.Stderr = &output, &output
+			if err := impostor.Start(); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				if _, err := os.Stat("ready"); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%s: the impostor didn't listen: %s", name, output.String())
+				}
+			}
+			probe(name)
+			if err := impostor.Wait(); err != nil {
+				t.Fatalf("%s: %v, %s", name, err, output.String())
+			}
+		}
+		server := run("server")
+		in, err := server.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := server.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := server.Start(); err != nil {
+			t.Fatal(err)
+		}
+		r := bufio.NewReader(out)
+		line, _ := r.ReadString('\n')
+		_, ref, ok := strings.Cut(strings.TrimSpace(line), " approval run ")
+		// PowerShell's run command ends with its exit code.
+		ref, _, _ = strings.Cut(ref, ";")
+		var ran []byte
+		if ok {
+			cmd := run("runner")
+			cmd.Env = append(cmd.Env, "BOT_SESSIONS_TEST_REF="+ref)
+			ran, err = cmd.CombinedOutput()
+		}
+		in.Close()
+		rest, _ := io.ReadAll(r)
+		if e := server.Wait(); !ok || err != nil || e != nil {
+			t.Fatalf("server: %q, %v, %s\nrunner: %v, %s", line, e, rest, err, ran)
+		}
+	case "launch":
+		if out, err := run("impostor").CombinedOutput(); err != nil {
+			t.Fatalf("impostor: %v, %s", err, out)
+		}
+	case "impostor":
+		chain, err := runner.Ancestry(os.Getpid())
+		i := slices.IndexFunc(chain, func(p runner.Process) bool { return p.Program() == "codex" })
+		if err != nil || i < 0 {
+			t.Fatalf("ancestry: %v, %v", chain, err)
+		}
+		l, err := runner.Listen(DirectKey(chain[i]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		time.AfterFunc(time.Minute, func() { l.Close() })
+		if err := os.WriteFile("ready", nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		var r Request
+		if json.NewDecoder(c).Decode(&r) == nil {
+			_ = json.NewEncoder(c).Encode(Response{OK: true, Action: &approval.Action{Args: r.Args}})
+		}
+	case "probe":
+		if _, _, err := Invoke(agents, dir, []string{"plan", "4"}, false); err != ErrApproval {
+			t.Fatalf("plan 4: %v, want ErrApproval", err)
+		}
+	case "server":
+		b, err := NewDirect(helped, os.Getenv("BOT_SESSIONS_TEST_EXE"), testCommands)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = b.Close() }()
+		script := `BOT_SESSIONS_DIRECT=inner "$BOT_SESSIONS_TEST_EXE" -test.run '^TestDirectBroker$' || exit 1; exit 7`
+		if IsPowerShell(b.shell) {
+			script = `$env:BOT_SESSIONS_DIRECT = "inner"; & $env:BOT_SESSIONS_TEST_EXE -test.run '^TestDirectBroker$'; if ($LASTEXITCODE) { exit 1 }; exit 7`
+		}
+		call := Call{Session: "s", Turn: "t", ID: "one", Event: "PreToolUse", Cwd: dir, Command: script, Shell: Shell()}
+		cmd, err := b.Authorize(Grant{call, []approval.Action{{Dir: dir, Args: []string{"plan", "4"}}, {Dir: dir, Args: []string{"issue"}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Println(cmd)
+		_, _ = io.Copy(io.Discard, os.Stdin)
+	case "runner":
+		ref := os.Getenv("BOT_SESSIONS_TEST_REF")
+		if code, err := Run(agents, ref, t.TempDir()); err != ErrApproval {
+			t.Fatalf("another directory: exit %d, error %v", code, err)
+		}
+		if code, err := Run(agents, ref, dir); err != nil || code != 7 {
+			t.Fatalf("exit %d, error %v", code, err)
+		}
+		if _, err := Run(agents, ref, dir); err != ErrApproval {
+			t.Fatalf("second run: %v, want ErrApproval", err)
+		}
+	case "inner":
+		for _, c := range []struct {
+			dir  string
+			args []string
+		}{{dir, []string{"plan", "5"}}, {t.TempDir(), []string{"plan", "4"}}, {dir, []string{"build", "9"}}} {
+			if _, _, err := Invoke(agents, c.dir, c.args, false); err != ErrApproval {
+				t.Errorf("%v in %s: %v, want ErrApproval", c.args, c.dir, err)
+			}
+		}
+		r, live, err := Invoke(agents, dir, []string{"plan", "4"}, false)
+		if err != nil || r.Action == nil || r.Mode != "" || !live {
+			t.Fatalf("approved command: %+v, live %v, error %v", r, live, err)
+		}
+		if _, _, err := Invoke(agents, dir, []string{"plan", "4"}, false); err != ErrApproval {
+			t.Fatalf("second invoke: %v, want ErrApproval", err)
+		}
+		r, live, err = Invoke(agents, dir, []string{"issue"}, false)
+		if err != nil || !live || r.Mode != "" || session.DenyIssueCreate(r.Mode) == "" {
+			t.Fatalf("issue: %+v, live %v, error %v", r, live, err)
 		}
 	}
 }

@@ -1,6 +1,8 @@
-// Package broker runs the approval broker. Each session's wrapper runs one.
-// It issues one-use tickets for commands that the maintainer approved, and
-// checks each protected bot-sessions command that runs in the session.
+// Package broker runs the approval broker. Each session's wrapper runs one,
+// and so does the approval server of a Codex session that bot-sessions
+// didn't open. It issues one-use tickets for commands that the maintainer
+// approved, and checks each protected bot-sessions command that runs in the
+// session.
 package broker
 
 import (
@@ -49,17 +51,18 @@ type ticket struct {
 }
 
 // Broker listens for the session's approval helper, runners and protected
-// commands.
+// commands. owner is the process that runs the broker. A direct broker
+// lacks a wrapper.
 type Broker struct {
 	net.Listener
-	wrapper, agentProc runner.Process
-	agent              agent.Agent
-	mode, shell, self  string
-	commands           approval.Commands
-	mu                 sync.Mutex
-	helper             net.Conn
-	issued             bool
-	tickets            map[string]*ticket
+	owner, wrapper, agentProc runner.Process
+	agent                     agent.Agent
+	mode, shell, self         string
+	commands                  approval.Commands
+	mu                        sync.Mutex
+	helper                    net.Conn
+	issued                    bool
+	tickets                   map[string]*ticket
 }
 
 // NewBroker starts listening for a's session in mode. self is the
@@ -74,7 +77,41 @@ func NewBroker(a agent.Agent, mode, self string, commands approval.Commands) (*B
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{Listener: l, wrapper: p, agent: a, mode: mode, self: self, commands: commands, shell: Shell(), tickets: map[string]*ticket{}}, nil
+	return &Broker{Listener: l, owner: p, wrapper: p, agent: a, mode: mode, self: self, commands: commands, shell: Shell(), tickets: map[string]*ticket{}}, nil
+}
+
+// DirectKey is the endpoint of the direct broker that serves the agent
+// process p.
+func DirectKey(p runner.Process) string { return "direct-" + p.Key() }
+
+// NewDirect starts the broker of a session that bot-sessions didn't open.
+// a's process, which started this one, takes the wrapper's place, and the
+// session lacks a mode. self is the bot-sessions program that runs an
+// approved command, and commands are its approval declarations.
+func NewDirect(a agent.Agent, self string, commands approval.Commands) (*Broker, error) {
+	chain, err := runner.Ancestry(os.Getpid())
+	if len(chain) < 2 || chain[1].Program() != a.Name() || len(a.HelperPrograms()) == 0 {
+		return nil, fmt.Errorf("couldn't verify that %s started the approval server: %v", a.Name(), err)
+	}
+	l, err := runner.Listen(DirectKey(chain[1]))
+	if err != nil {
+		return nil, err
+	}
+	b := &Broker{Listener: l, owner: chain[0], agentProc: chain[1], agent: a, self: self, commands: commands, shell: Shell(), tickets: map[string]*ticket{}}
+	go b.serve()
+	return b, nil
+}
+
+// Authorize issues a ticket for g, and returns the command that redeems it.
+// A grant without actions ends its call.
+func (b *Broker) Authorize(g Grant) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := b.register(g)
+	if !r.OK {
+		return "", ErrApproval
+	}
+	return r.Run, nil
 }
 
 // Shell is the shell that runs an approved command: PowerShell on Windows,
@@ -102,16 +139,18 @@ func (b *Broker) Start(pid int) error {
 		return fmt.Errorf("couldn't verify the agent's parent: %v", err)
 	}
 	b.agentProc = chain[0]
-	go func() {
-		for {
-			c, err := b.Accept()
-			if err != nil {
-				return
-			}
-			go b.handle(c)
-		}
-	}()
+	go b.serve()
 	return nil
+}
+
+func (b *Broker) serve() {
+	for {
+		c, err := b.Accept()
+		if err != nil {
+			return
+		}
+		go b.handle(c)
+	}
 }
 
 // Close stops the broker and drops every ticket.
@@ -152,18 +191,20 @@ func (b *Broker) handle(c net.Conn) {
 	}
 	// A peer that runs another file named bot-sessions, such as a branch
 	// build, may only ask whether a command may run.
-	same := peer.SameProgram(b.wrapper)
+	same := peer.SameProgram(b.owner)
 	if !same && peer.Program() != "bot-sessions" {
 		return
 	}
 	chain, _ := runner.Ancestry(peer.PID)
 	i := slices.Index(chain, b.agentProc)
-	if i < 1 || i+1 >= len(chain) || chain[0] != peer || chain[i+1] != b.wrapper {
+	direct := b.wrapper == runner.Process{}
+	if i < 1 || chain[0] != peer || !direct && (i+1 >= len(chain) || chain[i+1] != b.wrapper) {
 		return
 	}
 	enc, dec := json.NewEncoder(c), json.NewDecoder(c)
 	var r Request
-	if dec.Decode(&r) != nil || !same && r.Role != "invoke" {
+	// A direct broker runs in the approval server, which needs no helper.
+	if dec.Decode(&r) != nil || !same && r.Role != "invoke" || direct && r.Role == "helper" {
 		return
 	}
 	if r.Role == "helper" {
@@ -332,7 +373,9 @@ func sameDir(a, b string) bool {
 // by process ancestry even after cd, -C or a clean environment, and a
 // branch build of bot-sessions by the endpoint in runner.AgentEnv. key
 // and that endpoint are locators, never authorization: the broker checks
-// each peer. agents lists every agent.
+// each peer. Without a wrapper, key or endpoint, Dial sends r to the
+// direct broker of the nearest agent above this process that approves
+// through a helper. agents lists every agent.
 func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, error) {
 	agentEndpoint := os.Getenv(runner.AgentEnv)
 	chain, err := runner.Ancestry(os.Getpid())
@@ -372,12 +415,45 @@ func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, erro
 		c.Close()
 		return nil, Response{}, ErrApproval
 	}
+	if helped && key == "" && agentEndpoint == "" {
+		if c, reply, ok := dialDirect(agents, chain, r); ok {
+			return c, reply, nil
+		}
+		return nil, Response{}, ErrApproval
+	}
 	// A standalone agent that asks through its own hook still uses it. Only
 	// a live wrapper can attest that the agent is in draft mode.
 	if r.Role != "invoke" || helped || agentEndpoint != "" || hooked && len(r.Args) > 0 && r.Args[0] == "issue" {
 		return nil, Response{}, ErrApproval
 	}
 	return nil, Response{}, nil
+}
+
+// dialDirect sends r to the direct broker of the nearest agent in chain
+// that approves through a helper. Any process can listen at the agent's
+// key, so the listener must run this process's own file and the agent must
+// have started it. The real server listens from the agent's start, so a
+// later process can't take its key.
+func dialDirect(agents []agent.Agent, chain []runner.Process, r Request) (net.Conn, Response, bool) {
+	i := slices.IndexFunc(chain[1:], func(p runner.Process) bool {
+		return slices.ContainsFunc(agents, func(a agent.Agent) bool { return p.Program() == a.Name() && len(a.HelperPrograms()) > 0 })
+	})
+	if i < 0 {
+		return nil, Response{}, false
+	}
+	ag := chain[i+1]
+	c, peer, err := runner.Dial(DirectKey(ag))
+	if err != nil {
+		return nil, Response{}, false
+	}
+	up, _ := runner.Ancestry(peer.PID)
+	var reply Response
+	if peer.SameProgram(chain[0]) && len(up) >= 2 && up[0] == peer && up[1] == ag &&
+		json.NewEncoder(c).Encode(r) == nil && json.NewDecoder(c).Decode(&reply) == nil && reply.OK {
+		return c, reply, true
+	}
+	c.Close()
+	return nil, Response{}, false
 }
 
 // Invoke asks the session's broker whether the protected bot-sessions
