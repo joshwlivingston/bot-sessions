@@ -390,8 +390,19 @@ func (e *env) optInCheck(a agent.Agent) (doctorCheck, bool) {
 		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v; fix the file in %s", err, root)}, true
 	case !a.OptedIn(root, managedCalls):
 		return warn("bot-sessions hooks not found in " + where)
-	case slices.ContainsFunc(files, func(f agent.File) bool { return f.Changed }):
-		return warn(where + " has outdated or partial hooks")
+	}
+	var changed []string
+	for _, f := range files {
+		if f.Changed {
+			changed = append(changed, f.Path)
+		}
+	}
+	switch len(changed) {
+	case 0:
+	case 1:
+		return warn(changed[0] + " in " + root + " is out of date")
+	default:
+		return warn(joinList(changed, "and") + " in " + root + " are out of date")
 	}
 	return doctorCheck{mark: markOK, name: name, text: where + " is current"}, true
 }
