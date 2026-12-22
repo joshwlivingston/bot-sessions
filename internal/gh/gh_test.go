@@ -343,7 +343,7 @@ func TestParseBranchPRs(t *testing.T) {
 
 func TestParsePRHead(t *testing.T) {
 	t.Parallel()
-	out := `{"headRefName":"feat/x","headRefOid":"abc","headRepositoryOwner":{"login":"me"},"headRepository":{"name":"r"},"mergeable":"CONFLICTING","statusCheckRollup":[
+	out := `{"headRefName":"feat/x","headRefOid":"abc","headRepositoryOwner":{"login":"me"},"headRepository":{"name":"r"},"baseRefName":"dev","mergeable":"CONFLICTING","statusCheckRollup":[
 		{"__typename":"CheckRun","name":"test (windows)","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/77/job/8"},
 		{"__typename":"CheckRun","name":"lint","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-01-01T00:00:00Z"},
 		{"__typename":"CheckRun","name":"lint","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-01-02T00:00:00Z"},
@@ -358,8 +358,8 @@ func TestParsePRHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.Branch != "feat/x" || h.SHA != "abc" || h.Repo != "me/r" || h.Mergeable != "CONFLICTING" {
-		t.Errorf("head = %+v, want feat/x at abc in me/r, CONFLICTING", h)
+	if h.Branch != "feat/x" || h.SHA != "abc" || h.Repo != "me/r" || h.Base != "dev" || h.Mergeable != "CONFLICTING" {
+		t.Errorf("head = %+v, want feat/x at abc in me/r into dev, CONFLICTING", h)
 	}
 	running, failed := h.CI()
 	if got := CheckNames(running); got != "ci/pending, test (ubuntu), vet" {

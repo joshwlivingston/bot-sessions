@@ -40,6 +40,8 @@ type Head struct {
 	SHA    string
 	// Repo is the head repository as OWNER/NAME.
 	Repo string
+	// Base is the branch that the pull request merges into.
+	Base string
 	// Mergeable is MERGEABLE, CONFLICTING or UNKNOWN. GitHub reports
 	// UNKNOWN while it computes the answer.
 	Mergeable string
@@ -202,7 +204,7 @@ func (g GH) IssueThreads(dir, repo string, issues []int) ([]IssueThread, error) 
 // repo, with its CI checks and whether it merges without conflicts.
 func (g GH) PRHead(dir, repo string, pr int) (Head, error) {
 	var out json.RawMessage
-	if err := g.readJSON(dir, repo, &out, "pr", "view", fmt.Sprint(pr), "--json", "headRefName,headRefOid,headRepositoryOwner,headRepository,mergeable,statusCheckRollup"); err != nil {
+	if err := g.readJSON(dir, repo, &out, "pr", "view", fmt.Sprint(pr), "--json", "headRefName,headRefOid,headRepositoryOwner,headRepository,baseRefName,mergeable,statusCheckRollup"); err != nil {
 		return Head{}, err
 	}
 	return parsePRHead(out)
@@ -218,7 +220,8 @@ func parsePRHead(out []byte) (Head, error) {
 		Repo struct {
 			Name string `json:"name"`
 		} `json:"headRepository"`
-		Mergeable string `json:"mergeable"`
+		BaseRefName string `json:"baseRefName"`
+		Mergeable   string `json:"mergeable"`
 		Checks    []struct {
 			Typename   string `json:"__typename"`
 			Name       string `json:"name"`
@@ -235,7 +238,7 @@ func parsePRHead(out []byte) (Head, error) {
 	if err := json.Unmarshal(out, &v); err != nil {
 		return Head{}, fmt.Errorf("reading the gh pr view output: %v", err)
 	}
-	h := Head{Branch: v.HeadRefName, SHA: v.HeadRefOid, Repo: v.Owner.Login + "/" + v.Repo.Name, Mergeable: v.Mergeable}
+	h := Head{Branch: v.HeadRefName, SHA: v.HeadRefOid, Repo: v.Owner.Login + "/" + v.Repo.Name, Base: v.BaseRefName, Mergeable: v.Mergeable}
 	for _, c := range v.Checks {
 		if c.Typename == "StatusContext" {
 			h.Checks = append(h.Checks, Check{Name: c.Context, State: c.State, URL: c.TargetURL})

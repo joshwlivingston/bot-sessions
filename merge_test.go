@@ -53,6 +53,7 @@ func passingHead(pr int) gh.Head {
 	return gh.Head{
 		Branch:    fmt.Sprintf("feat/%d", pr),
 		SHA:       fmt.Sprintf("sha%d", pr),
+		Base:      "main",
 		Mergeable: "MERGEABLE",
 		Checks:    []gh.Check{{Name: "test", Status: "COMPLETED", Conclusion: "SUCCESS"}},
 	}

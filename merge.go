@@ -110,10 +110,10 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 	if !failed {
 		var problems []string
 		heads, problems = e.checkBranchReviews(root, remote, prs)
-		base, repo := e.defaultBranch(root), e.handoverRepo(root, remote)
+		repo := e.handoverRepo(root, remote)
 		for _, pr := range prs {
 			if head, ok := heads[pr]; ok {
-				problems = append(problems, prReadyProblems(pr, head, base, repo)...)
+				problems = append(problems, prReadyProblems(pr, head, repo)...)
 			}
 		}
 		for _, problem := range problems {
@@ -179,9 +179,9 @@ func (e *env) checkBranchReviews(root, remote string, prs []int) (heads map[int]
 
 // prReadyProblems lists what keeps pull request pr from merging besides its
 // branch reviews: CI checks on its head that are running or failed, and a
-// conflict with base. repo, as OWNER/NAME, goes into the command that
-// waits for the checks.
-func prReadyProblems(pr int, head gh.Head, base, repo string) []string {
+// conflict with its base branch. repo, as OWNER/NAME, goes into the command
+// that waits for the checks.
+func prReadyProblems(pr int, head gh.Head, repo string) []string {
 	var problems []string
 	running, failed := head.CI()
 	if len(running) > 0 {
@@ -193,9 +193,9 @@ func prReadyProblems(pr int, head gh.Head, base, repo string) []string {
 	switch head.Mergeable {
 	case "MERGEABLE":
 	case "CONFLICTING":
-		problems = append(problems, fmt.Sprintf("PR #%d conflicts with %s", pr, base))
+		problems = append(problems, fmt.Sprintf("PR #%d conflicts with %s", pr, head.Base))
 	default:
-		problems = append(problems, fmt.Sprintf("GitHub is still checking PR #%d for conflicts with %s; run the command again", pr, base))
+		problems = append(problems, fmt.Sprintf("GitHub is still checking PR #%d for conflicts with %s; run the command again", pr, head.Base))
 	}
 	return problems
 }
