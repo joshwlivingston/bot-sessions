@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -20,7 +21,7 @@ const autoHelp = `Auto mode: an auto file lists the bot-sessions commands that r
   repo   .bot-sessions/auto in the repository
   user   bot-sessions/auto in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
 
-An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed. A command line with --auto always asks.`
+An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed. bot-sessions restart also runs without a prompt when the file lists the mode of each session that it opens, such as plan for restart N --mode plan. A command line with --auto always asks.`
 
 // autoLevel is one place that an auto file can be: issue, repo or user.
 type autoLevel struct {
@@ -94,6 +95,54 @@ func (e *env) runsAuto(root, name string, issues []int) (bool, error) {
 		auto = auto && slices.Contains(names, name)
 	}
 	return auto, nil
+}
+
+// restartRunsAuto reports whether bot-sessions restart runs without a prompt
+// for each issue in issues. An issue's auto file lets restart run when it
+// lists restart, or lists the step that restart opens: mode when it is set,
+// or else the mode of each recorded session of the issue. An issue without
+// such a session asks. Errors are returned as runsAuto returns them.
+func (e *env) restartRunsAuto(root string, issues []int, mode string) (bool, error) {
+	if len(issues) == 0 {
+		return false, nil
+	}
+	var records []session.Session
+	if mode == "" {
+		var err error
+		if records, err = e.loadSessions(); err != nil {
+			return false, err
+		}
+	}
+	for _, n := range issues {
+		names, _, err := e.autoCommands(root, n)
+		if err != nil {
+			return false, err
+		}
+		if slices.Contains(names, "restart") {
+			continue
+		}
+		if mode != "" {
+			if !slices.Contains(names, mode) {
+				return false, nil
+			}
+			continue
+		}
+		found := false
+		for _, r := range records {
+			// restart restarts these sessions.
+			if r.Issue != n || !r.HasIssue() || !r.Known() {
+				continue
+			}
+			found = true
+			if !slices.Contains(names, r.Mode) {
+				return false, nil
+			}
+		}
+		if !found {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // autoNames are the commands that an auto file may name: each command that

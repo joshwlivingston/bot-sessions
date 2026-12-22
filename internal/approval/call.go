@@ -108,3 +108,11 @@ func DescribeCall(c Call, mode string, commands Commands, resolve Resolver) (Act
 	}
 	return a, nil
 }
+
+// DeniesUnshown reports whether the run tool denies a while the current
+// turn's chat lacks a title or body that a sends, in place of a warning in
+// the prompt. The agent never sees the warning, and a command that runs
+// automatically has no prompt to show it.
+func DeniesUnshown(a Action) bool {
+	return CommandName(a.Args) == "issue" || a.Targets.Auto
+}

@@ -19,10 +19,10 @@ import (
 // that the maintainer's auto files let run without it. When the current
 // turn's chat lacks a title or body that the command sends, the prompt
 // starts with a warning, and a body counts only inside a fenced code block.
-// For bot-sessions issue, the hook denies the call instead on every run
-// while the chat lacks its title or body, because the agent never sees the
-// warning. The hook denies a call whose title or body it can't read, because
-// the prompt can't show it.
+// For bot-sessions issue and for a command that runs automatically, the
+// hook denies the call instead on every run while the chat lacks its title
+// or body, as DeniesUnshown describes. The hook denies a call whose title
+// or body it can't read, because the prompt can't show it.
 //
 // An ask or an allow sets the call's approval to the hash of the action
 // that the prompt shows. The run tool refuses the call when the action
@@ -48,7 +48,7 @@ func Run(a agent.Agent, commands Commands, stdin io.Reader, stdout, _ io.Writer,
 	if err != nil {
 		return decide(agent.Decision{Kind: agent.Deny, Text: err.Error()})
 	}
-	text, denied := chatcheck.Check(in.TranscriptPath, act.Drafts, CommandName(act.Args) == "issue", a.ReadTurn)
+	text, denied := chatcheck.Check(in.TranscriptPath, act.Drafts, DeniesUnshown(act), a.ReadTurn)
 	if denied {
 		return decide(agent.Decision{Kind: agent.Deny, Text: text})
 	}

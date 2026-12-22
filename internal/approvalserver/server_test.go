@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,7 +26,7 @@ func TestMain(m *testing.M) {
 }
 
 // testCommands lets status run without a prompt, and asks before the rest.
-var testCommands = approval.Commands{"status": {NoApproval: true}, "merge": {}, "plan": {HandOff: true}, "issue": {}}
+var testCommands = approval.Commands{"status": {NoApproval: true}, "merge": {}, "plan": {HandOff: true}, "issue": {}, "submit": {}}
 
 // fixture is a server whose broker and program the test records.
 type fixture struct {
@@ -265,6 +266,41 @@ func TestCheckTool(t *testing.T) {
 		call(t, cs, RunTool, in)
 		if len(f.forms) != 2 || strings.Contains(f.forms[1], chatcheck.NoChatWarning) {
 			t.Errorf("second form = %q, want it without the used warning", f.forms)
+		}
+	})
+	t.Run("automatic submit", func(t *testing.T) {
+		root := t.TempDir()
+		for _, args := range [][]string{
+			{"init", "-q", "-b", "main"},
+			{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"},
+			{"remote", "add", "origin", "https://github.com/o/r.git"},
+			{"worktree", "add", "-q", "-b", "feat/x", session.IssueDir(root, 3)},
+		} {
+			if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		top, err := exec.Command("git", "-C", root, "rev-parse", "--show-toplevel").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		root = filepath.FromSlash(strings.TrimSpace(string(top)))
+		if err := os.MkdirAll(filepath.Join(root, "plans"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "plans", "3.pr.md"), []byte("feat: add x\n\nAdds x.\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f := newFixture(t, "build")
+		f.server.Resolve = func(string, []string) (approval.Targets, error) { return approval.Targets{Auto: true}, nil }
+		cs := f.connect(t)
+		submit := approval.Call{Dir: root, Args: []string{"submit", "3"}}
+		if d, reason := check(t, f, cs, submit, unshown, false); d != "deny" || !strings.HasPrefix(reason, chatcheck.DenyUnshown) {
+			t.Errorf("unshown draft: %s %q, want the unshown denial", d, reason)
+		}
+		shownPR := rollout(item("UserMessage", "submit"), item("AgentMessage", "Title: feat: add x\n\n```\nAdds x.\n```"))
+		if d, reason := check(t, f, cs, submit, shownPR, false); d != "" {
+			t.Errorf("shown draft: %s %q, want no decision", d, reason)
 		}
 	})
 	t.Run("denied command", func(t *testing.T) {

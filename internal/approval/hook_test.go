@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -118,6 +120,8 @@ func TestHookDenies(t *testing.T) {
 		{"unshown body", "draft", chatTranscript(t, "Filing it now."), issue, chatcheck.DenyUnshown},
 		{"unreadable body", "draft", shown, []string{"issue", "--repo", "o/r", "--title", "Fix it", "--body-file", "missing.md"}, chatcheck.DenyUnknown},
 		{"unprotected command", "build", shown, []string{"status"}, "bot-sessions status runs without approval"},
+		{"restart --fresh", "build", shown, []string{"restart", "7", "--mode", "plan", "--fresh"}, DenyFresh},
+		{"restart --fresh=true", "review", shown, []string{"restart", "--fresh=true", "--mode", "plan", "7"}, DenyFresh},
 		{"missing arguments", "build", shown, nil, "the run tool needs dir"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -172,6 +176,39 @@ func TestHookAllowsAuto(t *testing.T) {
 	}
 	if got := runHook(t, dir, chatTranscript(t, "Planning."), resolve, "plan", "5"); got.Decision != "ask" || got.Input.Approval == "" {
 		t.Errorf("plan: output = %+v, want an ask with a hash", got)
+	}
+}
+
+func TestHookDeniesAutoUnshown(t *testing.T) {
+	t.Setenv(session.ModeEnv, "build")
+	repo := branchRepo(t, "main")
+	top, err := exec.Command("git", "-C", repo, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo = filepath.FromSlash(strings.TrimSpace(string(top)))
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	mustGit(t, repo, "worktree", "add", "-q", "-b", "feat/x", session.IssueDir(repo, 3))
+	if err := os.Mkdir(filepath.Join(repo, "plans"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "plans", "3.pr.md"), "feat: add x\n\nAdds x.\n")
+	auto := func(_ string, _ []string) (Targets, error) { return Targets{Auto: true}, nil }
+	unshown := chatTranscript(t, "Submitting.")
+	got := runHook(t, repo, unshown, auto, "submit", "3")
+	if got.Decision != "deny" || !strings.HasPrefix(got.Reason, chatcheck.DenyUnshown+"\n\n") || !strings.Contains(got.Reason, "\nMissing: ") || got.Input.Approval != "" {
+		t.Errorf("unshown: output = %+v, want a deny that names what is missing", got)
+	}
+	a, err := Describe(repo, []string{"submit", "3"}, "build", testCommands, auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := chatTranscript(t, "Title: feat: add x\n\n```\nAdds x.\n```")
+	if got := runHook(t, repo, shown, auto, "submit", "3"); got.Decision != "allow" || got.Input.Approval != Hash(a) {
+		t.Errorf("shown: output = %+v, want an allow with the action's hash", got)
+	}
+	if got := runHook(t, repo, unshown, nil, "submit", "3"); got.Decision != "ask" || !strings.HasPrefix(got.Reason, chatcheck.UnshownWarning+"\n\n") {
+		t.Errorf("not auto: output = %+v, want an ask that starts with the warning", got)
 	}
 }
 
