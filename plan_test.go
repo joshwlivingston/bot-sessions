@@ -88,6 +88,36 @@ func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
 	}
 }
 
+func TestPlanAutoWaitsForHandOff(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	wt := t.TempDir()
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}))
+	t.Setenv(worktreeEnv, wt)
+	if code, _, stderr := runPlanCode(e, "50", "--auto", "merge"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	path := filepath.Join(e.dir, filepath.FromSlash(autoFile(50)))
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("before the hand-off: %s: %v, want it missing", path, err)
+	}
+	os.Unsetenv(worktreeEnv)
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := e.run(next, &out, &errOut); code != 0 {
+		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
+	}
+	if got, want := readFile(t, path), "merge\n"; got != want {
+		t.Errorf("after the hand-off: %s = %q, want %q", path, got, want)
+	}
+}
+
 func TestPlanInsideUnfiledDraftSessionOpensAtOnce(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
@@ -787,6 +817,35 @@ func TestPlanAgentArgsUnclosedQuote(t *testing.T) {
 	}
 	if _, err := os.Stat(worktreeOf(t, e, 14)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("worktree for 14: %v, want it missing", err)
+	}
+}
+
+func TestPlanAuto(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14", "--auto", "submit, review,merge"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	path := filepath.Join(e.dir, filepath.FromSlash(autoFile(14)))
+	if got, want := readFile(t, path), "submit\nreview\nmerge\n"; got != want {
+		t.Errorf("%s = %q, want %q", path, got, want)
+	}
+	if code, _, stderr := runPlanCode(e, "12", "--auto="); code != 0 {
+		t.Fatalf("--auto=: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got := readFile(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(12)))); got != "" {
+		t.Errorf("plans/12.auto = %q, want empty", got)
+	}
+	code, stdout, stderr := runPlanCode(e, "13", "--auto", "merge,status")
+	if want := `bot-sessions plan: --auto: "status" isn't a command that approval asks about; use one of approve, build,`; code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, empty and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, filepath.FromSlash(autoFile(13)))); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("plans/13.auto: %v, want it missing", err)
+	}
+	if len(*argvs) != 2 {
+		t.Errorf("commands = %q, want two", *argvs)
 	}
 }
 

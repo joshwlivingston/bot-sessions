@@ -25,7 +25,7 @@ func newBuildCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(buildSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + buildHelp,
+		Long:        summary + "\n\n" + buildHelp + "\n\n" + autoHelp,
 		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runBuild(all, kinds, args, stdout, stderr)
@@ -34,6 +34,7 @@ func newBuildCmd(e *env) *cobra.Command {
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "approve and continue every recorded plan session")
 	addKindFlags(cmd.Flags(), &kinds)
 	addAgentFlags(cmd, e)
+	addAutoFlag(cmd, e)
 	return cmd
 }
 

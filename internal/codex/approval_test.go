@@ -320,6 +320,58 @@ func TestDirectApproval(t *testing.T) {
 	}
 }
 
+func TestAutoApproval(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		name          string
+		auto          bool
+		forms, grants int
+	}{
+		{"auto", true, 0, 1},
+		{"asks", false, 1, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			forms, grants := 0, 0
+			resolve := func(string, []string) (approval.Targets, error) { return approval.Targets{Auto: tt.auto}, nil }
+			server := approvalServer("build", "bash", "", testCommands, resolve, func(g broker.Grant) (string, error) {
+				grants++
+				if len(g.Actions) != 1 || !g.Actions[0].Targets.Auto {
+					t.Errorf("grant: %+v", g)
+				}
+				return "bot-sessions approval run ref", nil
+			}, nil)
+			client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+				forms++
+				return &mcp.ElicitResult{Action: "decline"}, nil
+			}})
+			a, b := mcp.NewInMemoryTransports()
+			ss, err := server.Connect(t.Context(), a, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ss.Close() }()
+			cs, err := client.Connect(t.Context(), b, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cs.Close() }()
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: "PreToolUse", Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: "bot-sessions merge 4"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := res.Content[0].(*mcp.TextContent).Text
+			want := "deny"
+			if tt.auto {
+				want = "bot-sessions approval run ref"
+			}
+			if !strings.Contains(got, want) || forms != tt.forms || grants != tt.grants {
+				t.Errorf("%s, %d forms, %d grants; want %q, %d forms, %d grants", got, forms, grants, want, tt.forms, tt.grants)
+			}
+		})
+	}
+}
+
 func TestApprovalChatCheck(t *testing.T) {
 	old := chatcheck.Wait
 	chatcheck.Wait = 0
@@ -348,9 +400,10 @@ func TestApprovalChatCheck(t *testing.T) {
 	const draft = "Title: Fix it\n\n```\nBody text.\n```"
 	const issue = "bot-sessions issue --repo o/r --title \"Fix it\" --body-file body.md"
 	const full = issue + " --label bug --blocked-by 4 --parent 2"
+	var resolve approval.Resolver
 	check := func(t *testing.T, transcript, command string) (reply, form string, forms, grants int) {
 		t.Helper()
-		server := approvalServer("draft", "bash", "", testCommands, nil, func(broker.Grant) (string, error) {
+		server := approvalServer("draft", "bash", "", testCommands, resolve, func(broker.Grant) (string, error) {
 			grants++
 			return "runner", nil
 		}, nil)
@@ -443,6 +496,16 @@ func TestApprovalChatCheck(t *testing.T) {
 		reason := denied(t, shown, issue+` && bot-sessions issue --repo o/s --title "Other" --body-file other.md`, chatcheck.DenyUnshown)
 		if !strings.Contains(reason, "Repository: o/s\nMissing: title; body") || strings.Contains(reason, "Repository: o/r") {
 			t.Errorf("denial = %q, want it to name only the second draft", reason)
+		}
+	})
+	t.Run("auto", func(t *testing.T) {
+		resolve = func(string, []string) (approval.Targets, error) { return approval.Targets{Auto: true}, nil }
+		t.Cleanup(func() { resolve = nil })
+		if form := opens(t, "", issue); !strings.Contains(form, "\n\n"+chatcheck.NoChatWarning+"\n\n") {
+			t.Errorf("form = %q, want the warning", form)
+		}
+		if reply, _, forms, grants := check(t, shown, issue); !strings.Contains(reply, "runner") || forms != 0 || grants != 1 {
+			t.Errorf("reply %q, %d forms, %d grants; want runner without a form", reply, forms, grants)
 		}
 	})
 }

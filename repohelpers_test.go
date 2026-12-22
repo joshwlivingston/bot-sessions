@@ -145,6 +145,7 @@ func testEnv(t *testing.T, dir string) *env {
 	e.fetchUnlabeled = func(*env, string, string, []int) ([]int, string, error) { return nil, "o/r", nil }
 	// The developer's own rules would change what rules prints.
 	e.userRulesDir = func() (string, error) { return "", errors.New("tests have no user level") }
+	e.userAutoFile = func() (string, error) { return "", errors.New("tests have no user level") }
 	e.machineRulesDir = func() string { return filepath.Join(os.TempDir(), "bot-sessions-tests-lack-a-machine-level") }
 	// A test that reads a token's access sets its own answers.
 	e.probe = func(*env, bool, string, string, string) (int, string, error) {

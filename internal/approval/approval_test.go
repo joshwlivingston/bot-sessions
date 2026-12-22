@@ -824,6 +824,9 @@ func TestSessionCommandPrompt(t *testing.T) {
 		{"unparsed short flags", "Bash", "cat <<EOF\n$(bot-sessions -ny 42)\nEOF", repo, "bot-sessions approval doesn't read the commands that the shell expands in this text"},
 		{"unparsed end of flags", "Bash", "cat <<EOF\n$(bot-sessions -- 42)\nEOF", repo, "bot-sessions approval doesn't read the commands that the shell expands in this text"},
 		{"without arguments", "Bash", "bot-sessions prune", repo, "Action: bot-sessions prune\nRepository: o/r (from the origin remote)\nArguments: none"},
+		{"auto list", "Bash", "bot-sessions plan 3 --auto submit,merge", repo, "Arguments: #3, --auto, submit,merge\nAuto: for each issue, these commands run without a prompt: submit,merge"},
+		{"empty auto list", "Bash", "bot-sessions build 3 --auto=", repo, "Arguments: #3, --auto=\nAuto: for each issue, these commands run without a prompt: none; every command asks"},
+		{"next step after the auto list", "Bash", "bot-sessions --auto merge 42", repo, "Action: bot-sessions N (the next workflow step)\nRepository: o/r (from the origin remote)\nArguments: --auto, merge, #42\nAuto: for each issue, these commands run without a prompt: merge"},
 		{"upstream remote", "Bash", "bot-sessions merge 3", fork, "Repository: them/r (from the upstream remote)"},
 		{"expanded number", "Bash", "bot-sessions merge $N", repo, "Warning: the shell expands some of the arguments"},
 		{"expanded help", "Bash", "bot-sessions merge $N --help", repo, "Arguments: $N, --help"},
@@ -1449,4 +1452,42 @@ func TestSharedDecision(t *testing.T) {
 	if d := Evaluate("bot-sessions status", "", dir, "build", "", testCommands, nil); d.Request != "" || d.Denial != "" || len(d.Actions) != 0 {
 		t.Errorf("read: %+v", d)
 	}
+}
+
+func TestAutoSkipsPrompt(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "body.md"), "Body text.\n")
+	auto := func(_ string, args []string) (Targets, error) {
+		return Targets{Auto: args[0] == "merge" || args[0] == "issue"}, nil
+	}
+	asks := func(string, []string) (Targets, error) { return Targets{}, nil }
+	run := func(resolve Resolver, command, transcript string) (int, string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		code := Run(claude.Claude{}, testCommands, strings.NewReader(hookInputWith("PreToolUse", "Bash", command, dir, transcript)), &stdout, &stderr, resolve)
+		return code, stdout.String()
+	}
+	if code, out := run(auto, "bot-sessions merge 5", ""); code != 0 || out != "" {
+		t.Errorf("auto merge: exit code %d, stdout %q; want 0 and no output", code, out)
+	}
+	_, out := run(asks, "bot-sessions merge 5", "")
+	askReason(t, out)
+	_, out = run(auto, "bot-sessions merge 5 && bot-sessions submit 5", "")
+	askReason(t, out)
+	_, out = run(auto, "bot-sessions merge 5; cat cmds.txt | sh", "")
+	askReason(t, out)
+	const issue = `bot-sessions issue --repo o/r -t "Fix the approval hook" -F body.md`
+	_, out = run(auto, issue, chatTranscript(t, "I will file it now."))
+	unshownDenial(t, out)
+	_, out = run(auto, issue, "")
+	if reason := askReason(t, out); !strings.HasPrefix(reason, chatcheck.NoChatWarning) {
+		t.Errorf("auto issue without a transcript: reason = %q, want the warning", reason)
+	}
+	shown := chatTranscript(t, "Repository: o/r\nTitle: Fix the approval hook\n\n```markdown\nBody text.\n```")
+	if code, out := run(auto, issue, shown); code != 0 || out != "" {
+		t.Errorf("auto issue: exit code %d, stdout %q; want 0 and no output", code, out)
+	}
+	_, out = run(asks, issue, shown)
+	askReason(t, out)
 }

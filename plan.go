@@ -20,7 +20,7 @@ func newPlanCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(planSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + planHelp,
+		Long:        summary + "\n\n" + planHelp + "\n\n" + autoHelp,
 		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runPlan(all, kinds, args, stdout, stderr)
@@ -29,6 +29,7 @@ func newPlanCmd(e *env) *cobra.Command {
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "plan every issue that is ready now, lacks a recorded session, and is unplanned or has a stale plan")
 	addKindFlags(cmd.Flags(), &kinds)
 	addAgentFlags(cmd, e)
+	addAutoFlag(cmd, e)
 	return cmd
 }
 
@@ -145,6 +146,9 @@ func (e *env) planSessions(issues []int, ask bool, stdout io.Writer) error {
 	// Inside a ready session, the session's tab runs the command after the
 	// session's turn ends.
 	if ok, err := e.handOff(stdout); ok || err != nil {
+		return err
+	}
+	if err := e.writeAutoFiles(issues); err != nil {
 		return err
 	}
 	return e.openNew(root, sessions, ask, nil, stdout)

@@ -442,6 +442,78 @@ func TestChangedDraftAndSessionMode(t *testing.T) {
 	}
 }
 
+// writeAuto writes names, one per line, to the auto file at path.
+func writeAuto(t *testing.T, path string, names ...string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	text := ""
+	for _, n := range names {
+		text += n + "\n"
+	}
+	writeFile(t, path, text)
+}
+
+func TestApprovalTargetsAuto(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	user := filepath.Join(t.TempDir(), "auto")
+	e.userAutoFile = func() (string, error) { return user, nil }
+	auto := func(args ...string) bool {
+		t.Helper()
+		targets, err := e.approvalTargets(e.dir, args)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return targets.Auto
+	}
+	if auto("plan", "7") {
+		t.Error("plan 7 without any file runs automatically")
+	}
+	writeAuto(t, user, "plan")
+	if !auto("plan", "7") {
+		t.Error("plan 7 with the user level: asks, want automatic")
+	}
+	if auto("plan", "7", "--auto", "plan") || auto("plan", "7", "--auto=plan") {
+		t.Error("plan 7 --auto plan runs automatically, want it to ask")
+	}
+	writeAuto(t, filepath.Join(e.dir, ".bot-sessions", "auto"), "review")
+	if auto("plan", "7") || !auto("review", "7") {
+		t.Error("the repo level didn't replace the user level")
+	}
+	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(7))), "plan")
+	if !auto("plan", "7") || auto("review", "7") || !auto("review", "8") {
+		t.Error("the issue level didn't replace the repo level for issue 7 only")
+	}
+	if auto("plan", "7", "8") {
+		t.Error("plan 7 8 runs automatically, but issue 8 asks before plan")
+	}
+	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(7))), "plan", "nope")
+	if auto("plan", "7") {
+		t.Error("plan 7 runs automatically with an error in its auto file")
+	}
+}
+
+func TestApprovalTargetsAutoNextStep(t *testing.T) {
+	t.Parallel()
+	e, _ := handOffPlan(t, false)
+	repo := filepath.Join(e.dir, ".bot-sessions", "auto")
+	for _, tt := range []struct {
+		names []string
+		want  bool
+	}{
+		{[]string{"end"}, true},
+		{[]string{"plan"}, false},
+	} {
+		writeAuto(t, repo, tt.names...)
+		d := approval.Evaluate("bot-sessions 14", "", e.dir, "build", "", approvalCommands(), e.approvalTargets)
+		if d.Denial != "" || len(d.Actions) != 1 || len(d.Actions[0].Targets.Steps) != 1 || d.Auto != tt.want {
+			t.Errorf("bot-sessions 14 with %q: %+v, want Auto %v", tt.names, d, tt.want)
+		}
+	}
+}
+
 func TestApprovalShowsRenderedDraft(t *testing.T) {
 	t.Parallel()
 	dir := approveRepo(t, 14)

@@ -755,6 +755,34 @@ func TestNextDryRunPrintsAgentArgs(t *testing.T) {
 	}
 }
 
+func TestNextAuto(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12)})
+	ran := recordCommands(t, e)
+	path := filepath.Join(e.dir, filepath.FromSlash(autoFile(12)))
+	if code, _, stderr := runNextCode(e, "--dry-run", "--auto", "merge", "12"); code != 0 {
+		t.Fatalf("dry run: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("dry run: %s: %v, want it missing", path, err)
+	}
+	code, stdout, stderr := runNextCode(e, "--all", "--auto", "merge")
+	if want := "bot-sessions: --all can't be used with --auto\n"; code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
+		t.Errorf("--all --auto: exit code = %d, stdout = %q, stderr = %q, want 2 and %q", code, stdout, stderr, want)
+	}
+	if code, _, stderr := runNextCode(e, "--auto", "merge,end", "12"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got, want := readFile(t, path), "merge\nend\n"; got != want {
+		t.Errorf("%s = %q, want %q", path, got, want)
+	}
+	if want := []string{"plan 12"}; !slices.Equal(*ran, want) {
+		t.Errorf("commands = %q, want %q", *ran, want)
+	}
+}
+
 func TestNextContinuesAfterFailedCommand(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))

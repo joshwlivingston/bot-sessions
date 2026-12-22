@@ -1,0 +1,94 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// autoRepo returns an env whose user auto file is user, and a main worktree
+// root, with the issue, repo and user files that files names by level.
+func autoRepo(t *testing.T, files map[string]string) (e *env, root string) {
+	t.Helper()
+	root = t.TempDir()
+	user := filepath.Join(t.TempDir(), "auto")
+	e = testEnv(t, root)
+	e.userAutoFile = func() (string, error) { return user, nil }
+	for _, l := range e.autoLevels(root, 7) {
+		if text, ok := files[l.name]; ok {
+			if err := os.MkdirAll(filepath.Dir(l.path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, l.path, text)
+		}
+	}
+	return e, root
+}
+
+func TestAutoCommandsLevels(t *testing.T) {
+	tests := []struct {
+		name      string
+		files     map[string]string
+		n         int
+		want      []string
+		wantLevel string
+	}{
+		{"none", nil, 7, nil, ""},
+		{"user", map[string]string{"user": "merge\n"}, 7, []string{"merge"}, "user"},
+		{"repo wins over user", map[string]string{"repo": "submit\nend\n", "user": "merge\n"}, 7, []string{"submit", "end"}, "repo"},
+		{"issue wins over repo", map[string]string{"issue": "\nreview\r\n\n", "repo": "submit\n", "user": "merge\n"}, 7, []string{"review"}, "issue"},
+		{"empty issue file runs nothing", map[string]string{"issue": "", "repo": "submit\n"}, 7, []string{}, "issue"},
+		{"another issue uses the repo level", map[string]string{"issue": "review\n", "repo": "submit\n"}, 8, []string{"submit"}, "repo"},
+		{"without an issue", map[string]string{"issue": "review\n", "repo": "submit\n"}, 0, []string{"submit"}, "repo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, root := autoRepo(t, tt.files)
+			got, level, err := e.autoCommands(root, tt.n)
+			if err != nil || !slices.Equal(got, tt.want) || level.name != tt.wantLevel {
+				t.Errorf("autoCommands(%d) = %q, %q, %v; want %q, %q", tt.n, got, level.name, err, tt.want, tt.wantLevel)
+			}
+		})
+	}
+}
+
+func TestAutoCommandsUnknownName(t *testing.T) {
+	e, root := autoRepo(t, map[string]string{"repo": "merge\n\nstatus\n"})
+	got, _, err := e.autoCommands(root, 7)
+	path := filepath.Join(root, ".bot-sessions", "auto")
+	want := path + ` line 3: "status" isn't a command that approval asks about; use one of`
+	if err == nil || !strings.HasPrefix(err.Error(), want) || got != nil {
+		t.Errorf("autoCommands = %q, %v; want an error that starts with %q", got, err, want)
+	}
+	if e.runsAuto(root, "merge", []int{7}) {
+		t.Error("runsAuto(merge) = true with an error in the file, want false")
+	}
+}
+
+func TestRunsAuto(t *testing.T) {
+	e, root := autoRepo(t, map[string]string{"issue": "merge\n", "repo": "submit\n"})
+	for _, tt := range []struct {
+		name   string
+		issues []int
+		want   bool
+	}{
+		{"merge", []int{7}, true},
+		{"merge", []int{7, 8}, false},
+		{"submit", []int{8}, true},
+		{"submit", nil, true},
+		{"merge", nil, false},
+	} {
+		if got := e.runsAuto(root, tt.name, tt.issues); got != tt.want {
+			t.Errorf("runsAuto(%s, %v) = %v, want %v", tt.name, tt.issues, got, tt.want)
+		}
+	}
+}
+
+func TestAutoNames(t *testing.T) {
+	want := []string{"approve", "build", "draft", "end", "issue", "merge", "plan", "prune", "queue", "restart", "review", "review-gate", "submit"}
+	if got := autoNames(); !slices.Equal(got, want) {
+		t.Errorf("autoNames() = %q, want %q", got, want)
+	}
+}

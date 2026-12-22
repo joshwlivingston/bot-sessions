@@ -101,6 +101,9 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 			missing = append(missing, n)
 			continue
 		}
+		if err := e.writeAutoFiles([]int{n}); err != nil {
+			return missing, err
+		}
 		data, err := e.checkedFile(filepath.Join(root, filepath.FromSlash(draftFile(n))))
 		if errors.Is(err, fs.ErrNotExist) {
 			_, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
