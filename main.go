@@ -14,6 +14,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
@@ -450,16 +451,31 @@ func wrapFlags(width int, usages string) string {
 	return strings.Join(lines, "\n")
 }
 
-// wrapColumn wraps text into the column that starts at col, and indents each
-// later line to col. A width of 0, from output that isn't a terminal, or a
-// column narrower than minTitleWidth leaves text on one line.
+// wrapColumn wraps text at spaces into the column that starts at col, and
+// indents each later line to col. A width of 0, from output that isn't a
+// terminal, or a column narrower than minTitleWidth leaves text on one line.
 func wrapColumn(text string, col, width int) string {
 	// Some consoles add a blank line after a row that fills the last column.
 	room := width - 1 - col
 	if width == 0 || room < minTitleWidth {
 		return text
 	}
-	return strings.Join(wrapTitle(text, room), "\n"+strings.Repeat(" ", col))
+	// A word wider than the column, such as a URL, stays whole on its own
+	// line, so that a terminal can still open it.
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(text) {
+		switch {
+		case line == "":
+			line = word
+		case utf8.RuneCountInString(line)+1+utf8.RuneCountInString(word) <= room:
+			line += " " + word
+		default:
+			lines = append(lines, line)
+			line = word
+		}
+	}
+	return strings.Join(append(lines, line), "\n"+strings.Repeat(" ", col))
 }
 
 // selfCommand returns the bot-sessions command line that runs args with the

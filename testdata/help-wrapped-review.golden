@@ -13,8 +13,7 @@ Flags:
                             and human approval. The MCP
                             helper ships with bot-sessions.
                             Install Codex at
-                            https://developers.openai.com/c
-                            odex/cli/
+                            https://developers.openai.com/codex/cli/
       --agent-args string   pass flags to each session this
                             command opens as one quoted
                             argument, such as "--model
