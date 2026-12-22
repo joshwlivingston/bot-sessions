@@ -254,6 +254,7 @@ var serialTests = map[string]string{
 	"wait_unix_test.go:TestWaitStopsOnInterrupt":                               "sends SIGINT, which reaches every test that waits for it",
 	"main_test.go:TestCompleteWritesNothingToStderr":                           "a completion request points os.Stderr at the null device",
 	"main_test.go:TestCompleteFlagErrorWritesNothingToStderr":                  "a completion request points os.Stderr at the null device",
+	"internal/codex/approval_test.go:TestApprovalChatCheck":                    "swaps chatcheck.Wait",
 }
 
 // TestTestsRunInParallel fails on each t.Chdir call in the module's test
