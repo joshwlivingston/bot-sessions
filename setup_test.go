@@ -36,7 +36,7 @@ func TestSetupRunsSessionInCallersFolder(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, file)), &args); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"--model", "opus", setupPrompt}; len(args) < 3 || !slices.Equal(args[len(args)-3:], want) {
+	if want := []string{"--model", "opus", setupText("claude")}; len(args) < 3 || !slices.Equal(args[len(args)-3:], want) {
 		t.Errorf("args = %q, want them to end with --model opus and the setup prompt", args)
 	}
 	if got := readFile(t, file+".mode"); got != "setup" {
@@ -47,6 +47,45 @@ func TestSetupRunsSessionInCallersFolder(t *testing.T) {
 	}
 	if records, err := e.loadSessions(); err != nil || len(records) != 0 {
 		t.Errorf("records after = %+v, %v, want none", records, err)
+	}
+}
+
+func TestSetupRunsCodexWithoutClaude(t *testing.T) {
+	installCodexHelper(t)
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, runtime.GOOS)
+	e.lookPath = missingTool("claude")
+	sub := filepath.Join(e.dir, "docs")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.moveTo(sub)
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	var stdout, stderr strings.Builder
+	if code := e.run([]string{"setup", "--agent", "codex"}, &stdout, &stderr); code != 0 || stderr.String() != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr.String())
+	}
+	var args []string
+	if err := json.Unmarshal([]byte(readFile(t, file)), &args); err != nil {
+		t.Fatal(err)
+	}
+	if len(args) == 0 || args[len(args)-1] != setupText("codex") || !strings.Contains(args[len(args)-1], "Run `bot-sessions doctor --agent codex`.") {
+		t.Errorf("args = %q, want them to end with the Codex setup prompt", args)
+	}
+	if got := readFile(t, file+".mode"); got != "setup" {
+		t.Errorf("%s = %q, want setup", modeEnv, got)
+	}
+	if got := readFile(t, file+".worktree"); !e.samePath(got, sub) {
+		t.Errorf("%s = %q, want %q", worktreeEnv, got, sub)
+	}
+}
+
+func TestSetupPrompt(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []string{"claude", "codex"} {
+		assertGolden(t, "setup-prompt-"+agent, setupText(agent))
 	}
 }
 
