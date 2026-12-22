@@ -229,17 +229,21 @@ func TestRulesHooks(t *testing.T) {
 		t.Errorf("one hook: %v %v", one, err)
 	}
 	for _, c := range []struct {
-		name  string
-		limit *int
-		want  string
+		name string
+		at   int
+		edit func(*hook)
+		want string
 	}{
-		{"match", &limit, ""},
-		{"unlimited", &zero, "additionalContextLimit is 0 instead of 10000"},
-		{"default", nil, "additionalContextLimit is null instead of 10000"},
+		{"match", 1, func(*hook) {}, ""},
+		{"second unlimited", 1, func(h *hook) { h.AdditionalContextLimit = &zero }, "additionalContextLimit is 0 instead of 10000"},
+		{"second default", 1, func(h *hook) { h.AdditionalContextLimit = nil }, "additionalContextLimit is null instead of 10000"},
+		{"first unlimited", 0, func(h *hook) { h.AdditionalContextLimit = &zero }, "additionalContextLimit is 0 instead of 10000"},
+		{"first default", 0, func(h *hook) { h.AdditionalContextLimit = nil }, "additionalContextLimit is null instead of 10000"},
+		{"fallback", 1, func(h *hook) { h.StatusMessage = "Loading other rules" }, `status message is "Loading bot-sessions rules, part 1 of 2" instead of "Loading bot-sessions rules, part 2 of 2"`},
 	} {
 		read := func(_ string, args []string) (settings, error) {
 			hooks := slices.Clone(listed)
-			hooks[1].AdditionalContextLimit = c.limit
+			c.edit(&hooks[c.at])
 			for i := range hooks {
 				if strings.Contains(strings.Join(args, " "), fmt.Sprintf(`"flags:%d"={trusted_hash="hash%d"}`, i, i)) {
 					hooks[i].TrustStatus = "trusted"
