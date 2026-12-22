@@ -308,6 +308,20 @@ func fakeCodexSandbox(args []string) int {
 			}
 		}
 	}
+	if os.Getenv("BOT_SESSIONS_HOOK_FAILURE") == "orphan" {
+		// Leave a child in the working folder, as Codex's Windows sandbox
+		// setup helper does when the sandbox fails.
+		child := helperCommand("sleep")
+		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if err := os.WriteFile(os.Getenv("BOT_SESSIONS_ORPHAN"), []byte(fmt.Sprint(child.Process.Pid)), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		allowed = false
+	}
 	if !allowed {
 		fmt.Fprintln(os.Stderr, "Access is denied.")
 		return 1

@@ -27,6 +27,14 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Println(child.Process.Pid)
 		time.Sleep(time.Minute)
+	case "orphan":
+		// Start a sleep child, print its PID and exit before it.
+		child := helperCommand("sleep")
+		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(child.Process.Pid)
 	case "interrupt":
 		// The test binary sends Ctrl+C as bot-sessions interrupt does.
 		pid, _ := strconv.Atoi(os.Args[1])

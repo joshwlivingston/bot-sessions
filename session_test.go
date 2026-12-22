@@ -274,6 +274,58 @@ func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 	}
 }
 
+func TestCodexDraftStartEndsProbeLeftovers(t *testing.T) {
+	installCodexHelper(t)
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	root := e.dir
+	if code, _, stderr := runDraftCode(e, "a finding"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	s := opening{Session: session.New(root, 1, "draft"), promptFile: draftPromptFile(root, 1)}
+	s.Agent = "codex"
+	wt := s.Worktree
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(name, t.TempDir())
+	}
+	orphan := filepath.Join(t.TempDir(), "orphan")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_HOOK_FAILURE", "orphan")
+	t.Setenv("BOT_SESSIONS_ORPHAN", orphan)
+	t.Setenv("BOT_SESSIONS_ARGS", filepath.Join(t.TempDir(), "args"))
+	inside := *e
+	inside.moveTo(wt)
+	var stderr strings.Builder
+	inside.run(sessionArgs(root, sessionSelf, s)[1:], io.Discard, &stderr)
+	if got, want := stderr.String(), "the session can't save its drafts"; !strings.Contains(got, want) {
+		t.Fatalf("stderr %q, want %q", got, want)
+	}
+	pid, err := strconv.Atoi(readFile(t, orphan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
+	})
+	if runner.Alive(pid, time.Time{}) {
+		t.Errorf("the probe's child %d still runs", pid)
+	}
+	var stdout strings.Builder
+	if _, err := e.closeSession(root, session.Session{Worktree: wt}, false, false, func(string) bool { return false }, &stdout); err != nil {
+		t.Fatalf("closeSession: %v, stdout %q", err, stdout.String())
+	}
+	for _, path := range []string{wt, draftPromptFile(root, 1)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s stays: %v, stdout %q", path, err, stdout.String())
+		}
+	}
+}
+
 func TestCodexSessionDropsWorkspaceWriteOption(t *testing.T) {
 	installCodexHelper(t)
 	e, wt := startedSession(t)
