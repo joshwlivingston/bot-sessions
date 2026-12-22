@@ -83,7 +83,9 @@ func (e *env) runsAuto(root, name string, issues []int) bool {
 }
 
 // autoNames are the commands that an auto file may name: each command that
-// approval asks about.
+// approval asks about. issue, review-gate and draft are declared to run
+// without a prompt, but approval.Command.Protected and the hook's walkLine
+// still ask before them in some cases.
 func autoNames() []string {
 	names := []string{"issue", "review-gate", "draft"}
 	for name, c := range approvalCommands() {
