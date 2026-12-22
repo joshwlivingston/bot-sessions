@@ -1477,6 +1477,10 @@ func TestAutoSkipsPrompt(t *testing.T) {
 	const issue = `bot-sessions issue --repo o/r -t "Fix the approval hook" -F body.md`
 	_, out = run(auto, issue, chatTranscript(t, "I will file it now."))
 	unshownDenial(t, out)
+	_, out = run(auto, issue, "")
+	if reason := askReason(t, out); !strings.HasPrefix(reason, chatcheck.NoChatWarning) {
+		t.Errorf("auto issue without a transcript: reason = %q, want the warning", reason)
+	}
 	shown := chatTranscript(t, "Repository: o/r\nTitle: Fix the approval hook\n\n```markdown\nBody text.\n```")
 	if code, out := run(auto, issue, shown); code != 0 || out != "" {
 		t.Errorf("auto issue: exit code %d, stdout %q; want 0 and no output", code, out)

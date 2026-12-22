@@ -76,8 +76,9 @@ func Run(a agent.Agent, commands Commands, stdin io.Reader, stdout, stderr io.Wr
 	if denied {
 		return deny(a, in, text, stdout, stderr)
 	}
-	// The agent's own permission settings still apply to the whole line.
-	if d.Auto {
+	// The agent's own permission settings still apply to the whole line. A
+	// warning about the chat is for the maintainer, so it still asks.
+	if d.Auto && text == "" {
 		return 0
 	}
 	if text != "" {
@@ -313,7 +314,7 @@ func (d *Decision) walkLine(command, psExe, cwd, mode, self string, commands Com
 				if draft != nil {
 					drafts = append(drafts, *draft)
 				}
-				add(issueCall.botSessionsDir, issueCall.first, text, Targets{}, drafts...)
+				add(issueCall.botSessionsDir, issueCall.first, text, autoTargets(resolve, c, botSessionsCall{issueCall.botSessionsDir, issueCall.sub + 1}), drafts...)
 				d.creates = true
 			}
 		}
