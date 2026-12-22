@@ -738,8 +738,8 @@ func TestQueueRefreshAgentArgs(t *testing.T) {
 		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 	}
 	for _, tab := range *tabs {
-		i := slices.Index(tab, "--add-dir")
-		if i < 1 || tab[i-1] != "codex" || i+1 >= len(tab) || tab[i+1] != "my dir" {
+		i := slices.Index(tab, "codex")
+		if i < 0 || len(tab) < i+5 || !slices.Equal(tab[i:i+5], []string{"codex", "-c", "tui.terminal_title=[]", "--add-dir", "my dir"}) {
 			t.Errorf("tab %q", tab)
 		}
 	}

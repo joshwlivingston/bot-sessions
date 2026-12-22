@@ -843,6 +843,12 @@ const startAllList = "#18 is blocked by #12\n#22's build session is still in pro
 	"draft-2 is ready, but its record names no filed issue; run bot-sessions N for each issue that it filed\n" +
 	"bot-sessions plan 12\nbot-sessions merge 14\nbot-sessions review 16\nbot-sessions end 20\nbot-sessions plan 41\n"
 
+// startAllDryRun is startAllList as --dry-run prints it, with the agent that
+// each opened session uses.
+const startAllDryRun = "#18 is blocked by #12\n#22's build session is still in progress\n" +
+	"draft-2 is ready, but its record names no filed issue; run bot-sessions N for each issue that it filed\n" +
+	"bot-sessions plan 12 --agent claude\nbot-sessions merge 14\nbot-sessions review 16 --agent claude\nbot-sessions end 20\nbot-sessions plan 41 --agent claude\n"
+
 func TestNextAll(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -855,7 +861,7 @@ func TestNextAll(t *testing.T) {
 		{"empty input", "", []string{"--all"}, startAllList + "Run 5 commands? [y/N] ran no command\n", nil},
 		{"yes", "y\n", []string{"--all"}, startAllList + "Run 5 commands? [y/N] bot-sessions plan 12\n", []string{"plan 12", "merge 14", "review 16", "end 20", "plan 41"}},
 		{"--yes", "", []string{"--yes", "--all"}, startAllList + "bot-sessions plan 12\n", []string{"plan 12 without asking", "merge 14 without asking", "review 16 without asking", "end 20 without asking", "plan 41 without asking"}},
-		{"dry run", "", []string{"--all", "-n"}, startAllList, nil},
+		{"dry run", "", []string{"--all", "-n"}, startAllDryRun, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
