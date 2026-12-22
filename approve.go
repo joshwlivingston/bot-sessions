@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -118,6 +119,10 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 		if err != nil {
 			return missing, err
 		}
+		if err := checkRendered(root, n, draftFile(n), data); err != nil {
+			fmt.Fprintf(stdout, "#%d stays unapproved: %v\n", n, err)
+			continue
+		}
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(approvalFile(n))), []byte(blobHashBytes(data)+"\n"), 0o644); err != nil {
 			return missing, err
 		}
@@ -165,6 +170,11 @@ func (e *env) saveApproved(root string, n int, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "#%d's plan changed after approval; run %s again\n", n, e.selfCommand("approve", strconv.Itoa(n)))
 		return nil
 	}
+	// The form may have changed after approval without a new rendering.
+	if err := checkRendered(root, n, draftFile(n), draft); err != nil {
+		fmt.Fprintf(stdout, "#%d's approved plan stays unsaved: %v\n", n, err)
+		return nil
+	}
 	plan := path(planFile(n))
 	if e.approved != nil {
 		if err := os.WriteFile(plan, draft, 0644); err != nil {
@@ -183,6 +193,29 @@ func (e *env) saveApproved(root string, n int, stdout io.Writer) error {
 		return err
 	}
 	return os.Remove(approval)
+}
+
+// checkRendered fails when data, the file at rel in root, differs from the
+// rendering of issue n's plan form, or when the form is missing or invalid.
+// Comparing with a fresh rendering refuses a hand-written draft, a draft
+// edited after rendering, and a draft that a later edit of the form left
+// behind.
+func checkRendered(root string, n int, rel string, data []byte) error {
+	again := "bot-sessions render-plan " + strconv.Itoa(n)
+	want, err := renderedPlan(root, n)
+	var pathErr *fs.PathError
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%s is missing; write the plan form there and run %s", planFormFile(n), again)
+	case errors.As(err, &pathErr):
+		return err
+	case err != nil:
+		return fmt.Errorf("%s is invalid; fix it and run %s:\n%v", planFormFile(n), again, err)
+	}
+	if !bytes.Equal(data, want) {
+		return fmt.Errorf("%s differs from the rendering of %s; run %s", rel, planFormFile(n), again)
+	}
+	return nil
 }
 
 // planReady reports whether issue n's plan is approved or saved, no

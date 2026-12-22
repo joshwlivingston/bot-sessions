@@ -114,7 +114,7 @@ func TestRestartMode(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	runningSession(t, e, dir, 14, "plan", "feat/x")
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	if code, _, stderr := runApproveCode(e, "14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -132,7 +132,7 @@ func TestRestartMode(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "plans", "14.pr.md")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("plans/14.pr.md: err = %v, want it removed", err)
 	}
-	if got := readFile(t, filepath.Join(dir, "plans", "14.md")); got != "# Plan\n" {
+	if got := readFile(t, filepath.Join(dir, "plans", "14.md")); got != renderedForm(14, "Plan") {
 		t.Errorf("plans/14.md = %q, want the approved draft", got)
 	}
 	if got := recordedModes(t, e); got != "14 plan" {
@@ -570,8 +570,8 @@ func TestRestartAll(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
-	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
-	writeFile(t, filepath.Join(dir, "plans", "16.md"), "# Plan\n")
+	writeRendered(t, dir, 14, planFile(14), "Plan")
+	writeRendered(t, dir, 16, planFile(16), "Plan")
 	runningSession(t, e, dir, 14, "plan", "feat/x")
 	runningSession(t, e, dir, 16, "build", "feat/y")
 	addRecord(t, e, session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-1")})
@@ -624,5 +624,22 @@ func TestRestartFreshAgent(t *testing.T) {
 		if code, _, stderr := runRestartCode(e, append([]string{"--mode", "plan", "--fresh", "14"}, tc.flags...)...); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tc.want) {
 			t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
 		}
+	}
+}
+
+func TestRestartBuildRefusesHandWrittenPlan(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	argvs := fakeReview(t, e, nil, nil, nil)
+	runningSession(t, e, dir, 14, "build", "feat/x")
+	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
+	code, _, stderr := runRestartCode(e, "14")
+	want := "bot-sessions restart: #14: plans/14.json is missing; write the plan form there and run bot-sessions render-plan 14\n"
+	if code != 1 || !strings.HasPrefix(stderr, want) {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("tabs = %q, want none", tabs(*argvs))
 	}
 }

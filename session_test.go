@@ -1155,7 +1155,7 @@ func TestSessionFresh(t *testing.T) {
 	writeFile(t, filepath.Join(wt, "done.txt"), "done\n")
 	commitAll(t, wt, "work")
 	writeFile(t, filepath.Join(wt, "wip.txt"), "unsaved\n")
-	for _, name := range []string{"14.md", "14.draft.md", "14.approved"} {
+	for _, name := range []string{"14.md", "14.draft.md", "14.approved", "14.json"} {
 		writeFile(t, filepath.Join(root, "plans", name), "x\n")
 	}
 	setWrapper(t, e, wt, 999999, time.Now().Add(-time.Hour))
@@ -1177,12 +1177,12 @@ func TestSessionFresh(t *testing.T) {
 			t.Errorf("%s: %v, want it gone", name, err)
 		}
 	}
-	for _, name := range []string{"14.md", "14.draft.md", "14.approved"} {
+	for _, name := range []string{"14.md", "14.draft.md", "14.approved", "14.json"} {
 		if _, err := os.Stat(filepath.Join(root, "plans", name)); !os.IsNotExist(err) {
 			t.Errorf("plans/%s: %v, want it deleted", name, err)
 		}
 	}
-	if got := readFile(t, filepath.Join(root, "plans", "12.md")); got != "# Plan\n" {
+	if got := readFile(t, filepath.Join(root, "plans", "12.md")); got != renderedForm(12, "Plan") {
 		t.Errorf("plans/12.md = %q, want another issue's plan kept", got)
 	}
 	mustGit(t, root, "rev-parse", "--verify", "-q", "feat/x")

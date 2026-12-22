@@ -163,7 +163,7 @@ func (e *env) readyToBuild(issues []int, all bool, stdout io.Writer) (ready, onB
 			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
 		}
 	}
-	planned, current, err := e.planCurrent(root, candidates, stdout)
+	planned, current, refused, err := e.planCurrent(root, candidates, stdout)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -181,6 +181,7 @@ func (e *env) readyToBuild(issues []int, all bool, stdout io.Writer) (ready, onB
 			onBranch = append(onBranch, n)
 		case current[n]:
 			ready = append(ready, n)
+		case refused[n]:
 		case !planned[n]:
 			fmt.Fprintf(stdout, "#%d is still planning: %s is missing\n", n, planFile(n))
 		default:
@@ -193,37 +194,49 @@ func (e *env) readyToBuild(issues []int, all bool, stdout io.Writer) (ready, onB
 // planCurrent saves each issue's approved draft as its plan file. planned
 // holds the issues whose plan file exists in root, the main worktree, and
 // current holds those whose plan file was saved after the issue last
-// changed.
-func (e *env) planCurrent(root string, issues []int, stdout io.Writer) (planned, current map[int]bool, err error) {
+// changed. refused holds the issues whose plan file differs from the
+// rendering of their plan form, which planCurrent reports.
+func (e *env) planCurrent(root string, issues []int, stdout io.Writer) (planned, current, refused map[int]bool, err error) {
 	saved := map[int]time.Time{}
+	refused = map[int]bool{}
 	var withPlan []int
 	for _, n := range issues {
 		if err := e.saveApproved(root, n, stdout); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(planFile(n))))
+		path := filepath.Join(root, filepath.FromSlash(planFile(n)))
+		info, err := os.Stat(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if err := checkRendered(root, n, planFile(n), data); err != nil {
+			fmt.Fprintf(stdout, "#%d is still planning: %v\n", n, err)
+			refused[n] = true
+			continue
 		}
 		saved[n] = info.ModTime()
 		withPlan = append(withPlan, n)
 	}
 	planned, current = map[int]bool{}, map[int]bool{}
 	if len(withPlan) == 0 {
-		return planned, current, nil
+		return planned, current, refused, nil
 	}
 	changed, err := e.fetchChanged(e, root, e.upstreamRemote(root), withPlan)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, n := range withPlan {
 		planned[n] = true
 		current[n] = !saved[n].Before(changed[n])
 	}
-	return planned, current, nil
+	return planned, current, refused, nil
 }
 
 // openBuildSessions opens a build session for each issue, whose plan is

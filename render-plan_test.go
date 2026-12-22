@@ -7,11 +7,28 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/planform"
 )
 
 // planForm is a valid plan form whose single step's title is title.
 func planForm(title string) string {
 	return `{"branch": "feat/x", "steps": [{"title": "` + title + `", "do": ["Change x."], "verify": ["Run x."]}]}`
+}
+
+// renderedForm is issue n's rendering of planForm(title).
+func renderedForm(n int, title string) string {
+	return string(planform.Render(n, planform.Form{Branch: "feat/x", Steps: []planform.Step{{Title: title, Do: []string{"Change x."}, Verify: []string{"Run x."}}}}))
+}
+
+// writeRendered writes planForm(title) as issue n's plan form in dir, the
+// main worktree, and its rendering to rel. It returns the rendering.
+func writeRendered(t *testing.T, dir string, n int, rel, title string) string {
+	t.Helper()
+	writeFile(t, filepath.Join(dir, filepath.FromSlash(planFormFile(n))), planForm(title))
+	rendered := renderedForm(n, title)
+	writeFile(t, filepath.Join(dir, filepath.FromSlash(rel)), rendered)
+	return rendered
 }
 
 // renderPlan writes form as issue n's plan form in dir, the main worktree,
