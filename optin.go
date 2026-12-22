@@ -96,17 +96,22 @@ func writeOptIn(root string, a agent.Agent) ([]agent.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	return files, writeFiles(root, files)
+}
+
+// writeFiles writes each changed file into root.
+func writeFiles(root string, files []agent.File) error {
 	for _, f := range files {
 		if !f.Changed {
 			continue
 		}
 		path := filepath.Join(root, filepath.FromSlash(f.Path))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return nil, err
+			return err
 		}
 		if err := os.WriteFile(path, f.Data, 0o644); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return files, nil
+	return nil
 }

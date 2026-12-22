@@ -559,8 +559,9 @@ func declinedFile(a agent.Agent) string {
 	return optInDeclined + "-" + a.Name()
 }
 
-// offerOptIn asks once whether to write a's opt-in files into root. A yes
-// writes them, and an empty line or any other answer records a no for a.
+// offerOptIn asks once whether to write a's opt-in files into root, and
+// names each file that changes. A yes writes them, and an empty line or any
+// other answer records a no for a.
 // When input ends before an answer, as in a script, nothing is written or
 // recorded, so the question comes back in a terminal.
 func (e *env) offerOptIn(root string, a agent.Agent, stdout io.Writer) error {
@@ -575,23 +576,28 @@ func (e *env) offerOptIn(root string, a agent.Agent, stdout io.Writer) error {
 	if _, err := os.Stat(marker); err == nil {
 		return nil
 	}
+	agentName := strings.ToUpper(a.Name()[:1]) + a.Name()[1:]
+	// A file that opt-in can't merge leaves the question for a later start,
+	// and the session still opens.
 	files, err := a.OptIn(root, rulesCalls(), managedCalls)
 	if err != nil {
-		return err
+		fmt.Fprintf(stdout, "Skipped the question about covering every %s session in this repo: %v\n", agentName, err)
+		return nil
 	}
 	var paths []string
 	for _, f := range files {
-		paths = append(paths, f.Path)
+		if f.Changed {
+			paths = append(paths, f.Path)
+		}
 	}
-	fmt.Fprintf(stdout, "Cover every %s session in this repo? This writes %s. [y/N] ", strings.ToUpper(a.Name()[:1])+a.Name()[1:], strings.Join(paths, " and "))
+	fmt.Fprintf(stdout, "Cover every %s session in this repo? This writes %s. [y/N] ", agentName, strings.Join(paths, " and "))
 	answer, ok := readLine(e.stdin)
 	if !ok {
 		fmt.Fprintln(stdout)
 		return nil
 	}
 	if ans := strings.ToLower(strings.TrimSpace(answer)); ans == "y" || ans == "yes" {
-		files, err := writeOptIn(root, a)
-		if err != nil {
+		if err := writeFiles(root, files); err != nil {
 			return err
 		}
 		printOptIn(stdout, a, files)

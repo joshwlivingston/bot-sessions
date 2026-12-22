@@ -644,6 +644,28 @@ func TestPlanOptInAsksEachAgent(t *testing.T) {
 	}
 }
 
+func TestPlanOptInSkipsQuestionForBrokenFile(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const config = "mcp_servers = { other = { command = \"x\" } }\n"
+	writeFile(t, filepath.Join(dir, ".codex", "config.toml"), config)
+	stdout := planAsking(t, e, "14", "n\n", "--provider", "codex")
+	if want := "Skipped the question about covering every Codex session in this repo: .codex/config.toml: couldn't add the [mcp_servers.bot_sessions] table"; !strings.HasPrefix(stdout, want) || !strings.Contains(stdout, "\nstarted ") {
+		t.Errorf("stdout = %q, want %q, then the session", stdout, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "bot-sessions", optInDeclined+"-codex")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("decline marker: %v, want none", err)
+	}
+	if got := readFile(t, filepath.Join(dir, ".codex", "config.toml")); got != config {
+		t.Errorf("config.toml = %q, want it left as it was", got)
+	}
+}
+
 func TestPlanOptInCodexYesWritesFiles(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
