@@ -24,7 +24,7 @@ func runBuildCode(e *env, args ...string) (int, string, string) {
 
 func TestBuild(t *testing.T) {
 	t.Parallel()
-	e, dir, _, argvs := continuePlans(t, []int{14, 16}, nil)
+	e, dir, _, argvs := buildPlans(t, []int{14, 16}, nil)
 	drafts := map[string]string{"14": "# Plan\r\n\r\n- Step one\r\n", "16": "# Plan\n"}
 	for n, body := range drafts {
 		writeFile(t, filepath.Join(dir, "plans", n+".draft.md"), body)
@@ -54,7 +54,7 @@ func TestBuild(t *testing.T) {
 
 func TestBuildAll(t *testing.T) {
 	t.Parallel()
-	e, dir, _, argvs := continuePlans(t, []int{14, 16}, nil)
+	e, dir, _, argvs := buildPlans(t, []int{14, 16}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	code, stdout, stderr := runBuildCode(e, "--all")
 	if code != 0 {
@@ -69,13 +69,13 @@ func TestBuildAll(t *testing.T) {
 }
 
 func TestBuildHandsOffInsidePlanSession(t *testing.T) {
-	e, dir, pids, argvs := continuePlans(t, []int{14}, nil)
+	e, dir, pids, argvs := buildPlans(t, []int{14}, nil)
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	wt := worktreeOf(t, e, 14)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runBuildCode(e, "14")
-	if want := "approved #14\nthe plan session for #14 closes after this turn when it is ready, and then bot-sessions continue 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	if want := "approved #14\nthe plan session for #14 closes after this turn when it is ready, and then bot-sessions 14 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -91,8 +91,8 @@ func TestBuildHandsOffInsidePlanSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || !slices.Equal(records[0].Next(), []string{"continue", "14"}) || records[0].HandedOff() {
-		t.Fatalf("records = %+v, want the plan session with continue 14 as its next command", records)
+	if len(records) != 1 || !slices.Equal(records[0].Next(), []string{"14"}) || records[0].HandedOff() {
+		t.Fatalf("records = %+v, want the plan session with 14 as its next command", records)
 	}
 
 	// The wrapper runs the next command after the turn ends, outside the
@@ -126,7 +126,7 @@ func TestBuildLeavesFiles(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+			e, dir, _, argvs := buildPlans(t, []int{14}, nil)
 			code, stdout, stderr := runBuildCode(e, tt.args...)
 			if code != 0 || stdout != tt.want {
 				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, tt.want)
@@ -145,7 +145,7 @@ func TestBuildLeavesFiles(t *testing.T) {
 
 func TestBuildSavedPlan(t *testing.T) {
 	t.Parallel()
-	e, dir, _, argvs := continuePlans(t, []int{14}, []int{14})
+	e, dir, _, argvs := buildPlans(t, []int{14}, []int{14})
 	code, stdout, stderr := runBuildCode(e, "14")
 	want := "#14's plan is already saved in plans/14.md\nclosing the plan session for #14\nremoved " + worktreeOf(t, e, 14) + "\n" +
 		"started " + filepath.Base(dir) + "/14 (build): build 14\n"
@@ -172,7 +172,7 @@ func TestBuildRejectsArguments(t *testing.T) {
 
 func TestBuildRecordedPlanWithoutGitHub(t *testing.T) {
 	t.Parallel()
-	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	setPRs(t, e, nil, errors.New("gh is offline"))
 	code, stdout, stderr := runBuildCode(e, "14", "20")
@@ -186,7 +186,7 @@ func TestBuildRecordedPlanWithoutGitHub(t *testing.T) {
 
 func TestBuildInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
 	t.Parallel()
-	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	wt := worktreeOf(t, e, 14)
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
@@ -201,17 +201,17 @@ func TestBuildInsideWorktreeKeepsSessionAfterLookupError(t *testing.T) {
 	}
 }
 
-// runContinueSessions runs continueSessions, the part of build that opens
+// runBuildSessions runs startBuildSessions, the part of build that opens
 // build sessions, on args: an optional -C DIR, then --all or issue numbers.
-// A session that it runs in records continue with args as its hand-off
+// A session that it runs in records bot-sessions with args as its hand-off
 // command.
-func runContinueSessions(e *env, args ...string) (int, string, string) {
+func runBuildSessions(e *env, args ...string) (int, string, string) {
 	e2 := *e
 	e = &e2
 	if len(args) > 1 && args[0] == "-C" {
 		e.callerDirs, e.dir, args = []string{args[1]}, args[1], args[2:]
 	}
-	e.runArgs = append([]string{"continue"}, args...)
+	e.runArgs = slices.Clone(args)
 	var stdout, stderr bytes.Buffer
 	all, issues := false, []int{}
 	for _, a := range args {
@@ -225,17 +225,17 @@ func runContinueSessions(e *env, args ...string) (int, string, string) {
 		}
 		issues = append(issues, n)
 	}
-	if err := e.continueSessions(issues, all, true, nil, &stdout); err != nil {
-		fmt.Fprintf(&stderr, "bot-sessions continue: %v\n", err)
+	if err := e.startBuildSessions(issues, all, true, nil, &stdout); err != nil {
+		fmt.Fprintf(&stderr, "bot-sessions: %v\n", err)
 		return 1, stdout.String(), stderr.String()
 	}
 	return 0, stdout.String(), stderr.String()
 }
 
-// continuePlans starts plan sessions for each issue, each with a running
+// buildPlans starts plan sessions for each issue, each with a running
 // wrapper, and saves a plan for each issue in saved. newStartRepo saves the
 // plan for 12.
-func continuePlans(t *testing.T, issues, saved []int) (*env, string, map[int]sleeper, *[][]string) {
+func buildPlans(t *testing.T, issues, saved []int) (*env, string, map[int]sleeper, *[][]string) {
 	t.Helper()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -277,10 +277,10 @@ func recordedModes(t *testing.T, e *env) string {
 	return strings.Join(modes, ", ")
 }
 
-func TestContinueSessionsAll(t *testing.T) {
+func TestBuildSessionsAll(t *testing.T) {
 	t.Parallel()
-	e, dir, pids, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
-	code, stdout, stderr := runContinueSessions(e, "--all")
+	e, dir, pids, argvs := buildPlans(t, []int{14, 16}, []int{14, 16})
+	code, stdout, stderr := runBuildSessions(e, "--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -304,10 +304,10 @@ func TestContinueSessionsAll(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsNamedIssue(t *testing.T) {
+func TestBuildSessionsNamedIssue(t *testing.T) {
 	t.Parallel()
-	e, _, pids, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
-	if code, _, stderr := runContinueSessions(e, "14"); code != 0 {
+	e, _, pids, argvs := buildPlans(t, []int{14, 16}, []int{14, 16})
+	if code, _, stderr := runBuildSessions(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := prompts(*argvs), "build 14"; got != want {
@@ -321,7 +321,7 @@ func TestContinueSessionsNamedIssue(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsLeavesPlanningSessions(t *testing.T) {
+func TestBuildSessionsLeavesPlanningSessions(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
@@ -333,9 +333,9 @@ func TestContinueSessionsLeavesPlanningSessions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e, _, pids, argvs := continuePlans(t, []int{14, 16}, []int{14})
+			e, _, pids, argvs := buildPlans(t, []int{14, 16}, []int{14})
 			setChanged(t, e, time.Now().Add(tt.changed), nil)
-			code, stdout, stderr := runContinueSessions(e, "--all")
+			code, stdout, stderr := runBuildSessions(e, "--all")
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
@@ -359,11 +359,11 @@ func TestContinueSessionsLeavesPlanningSessions(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsNothingReady(t *testing.T) {
+func TestBuildSessionsNothingReady(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
-	code, stdout, stderr := runContinueSessions(e, "--all")
+	code, stdout, stderr := runBuildSessions(e, "--all")
 	if want := "no plan session is ready to continue\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
@@ -372,7 +372,7 @@ func TestContinueSessionsNothingReady(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsSkipsBuildAndClosingSessions(t *testing.T) {
+func TestBuildSessionsSkipsBuildAndClosingSessions(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
@@ -382,7 +382,7 @@ func TestContinueSessionsSkipsBuildAndClosingSessions(t *testing.T) {
 	addRecord(t, e, session.Session{Issue: 14, Mode: "plan", Worktree: worktreeOf(t, e, 14), ClosingPID: os.Getpid(), ClosingStarted: time.Now()})
 	addRecord(t, e, session.Session{Issue: 18, Mode: "execute", Worktree: worktreeOf(t, e, 18)})
 	for _, args := range [][]string{{"--all"}, {"12", "14", "18"}} {
-		code, stdout, stderr := runContinueSessions(e, args...)
+		code, stdout, stderr := runBuildSessions(e, args...)
 		want := "no plan session is ready to continue\n"
 		if args[0] != "--all" {
 			want = "#12 has a build session\n#14's plan session is closing\n#18 has no recorded plan session\n" + want
@@ -399,14 +399,14 @@ func TestContinueSessionsSkipsBuildAndClosingSessions(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsSkipsPlanSessionElsewhere(t *testing.T) {
+func TestBuildSessionsSkipsPlanSessionElsewhere(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
 	elsewhere := t.TempDir()
 	addRecord(t, e, session.Session{Issue: 12, Mode: "plan", Worktree: elsewhere})
-	code, stdout, stderr := runContinueSessions(e, "--all")
-	want := "#12's plan session runs in " + elsewhere + " instead of " + worktreeOf(t, e, 12) + "; end it, then run bot-sessions continue 12\nno plan session is ready to continue\n"
+	code, stdout, stderr := runBuildSessions(e, "--all")
+	want := "#12's plan session runs in " + elsewhere + " instead of " + worktreeOf(t, e, 12) + "; end it, then run bot-sessions 12\nno plan session is ready to continue\n"
 	if code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -415,7 +415,7 @@ func TestContinueSessionsSkipsPlanSessionElsewhere(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsKeepsPlanSession(t *testing.T) {
+func TestBuildSessionsKeepsPlanSession(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
@@ -424,18 +424,18 @@ func TestContinueSessionsKeepsPlanSession(t *testing.T) {
 	}{
 		{"inside the plan worktree", func(t *testing.T, e *env, wt string) {
 			e.moveTo(wt)
-		}, "bot-sessions continue: run bot-sessions continue outside <wt>, because starting the build session for #14 ends the plan session there\n"},
+		}, "bot-sessions: run bot-sessions 14 outside <wt>, because starting the build session for #14 ends the plan session there\n"},
 		{"removal declined", func(t *testing.T, e *env, wt string) {
 			writeFile(t, filepath.Join(wt, "notes.txt"), "draft\n")
 			setStdin(e, "n\n")
-		}, "bot-sessions continue: <wt> stays, so the build session for #14 can't start there\n"},
+		}, "bot-sessions: <wt> stays, so the build session for #14 can't start there\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e, _, pids, argvs := continuePlans(t, []int{14}, []int{14})
+			e, _, pids, argvs := buildPlans(t, []int{14}, []int{14})
 			wt := worktreeOf(t, e, 14)
 			tt.setup(t, e, wt)
-			code, _, stderr := runContinueSessions(e, "--all")
+			code, _, stderr := runBuildSessions(e, "--all")
 			if want := strings.ReplaceAll(tt.wantErr, "<wt>", wt); code != 1 || stderr != want {
 				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 			}
@@ -452,9 +452,23 @@ func TestContinueSessionsKeepsPlanSession(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsSavesApprovedDraft(t *testing.T) {
+func TestBuildSessionsInsidePlanWorktreeNamesEveryIssue(t *testing.T) {
 	t.Parallel()
-	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+	e, _, _, argvs := buildPlans(t, []int{14, 16}, []int{14, 16})
+	wt := worktreeOf(t, e, 14)
+	e.moveTo(wt)
+	code, _, stderr := runBuildSessions(e, "14", "16")
+	if want := "bot-sessions: run bot-sessions 14 16 outside " + wt + ", because starting the build session for #14 ends the plan session there\n"; code != 1 || stderr != want {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+	if len(*argvs) != 0 {
+		t.Errorf("commands = %q, want none", *argvs)
+	}
+}
+
+func TestBuildSessionsSavesApprovedDraft(t *testing.T) {
+	t.Parallel()
+	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
 	draft := filepath.Join(dir, "plans", "14.draft.md")
 	writeFile(t, draft, "# Plan\r\n\r\n- Step one\r\n")
 	if code, _, stderr := runApproveCode(e, "14"); code != 0 {
@@ -464,7 +478,7 @@ func TestContinueSessionsSavesApprovedDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, _, stderr := runContinueSessions(e, "14"); code != 0 {
+	if code, _, stderr := runBuildSessions(e, "14"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if got, want := prompts(*argvs), "build 14"; got != want {
@@ -482,7 +496,7 @@ func TestContinueSessionsSavesApprovedDraft(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsKeepsUnsavedApproval(t *testing.T) {
+func TestBuildSessionsKeepsUnsavedApproval(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
@@ -496,7 +510,7 @@ func TestContinueSessionsKeepsUnsavedApproval(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e, dir, pids, argvs := continuePlans(t, []int{14}, nil)
+			e, dir, pids, argvs := buildPlans(t, []int{14}, nil)
 			draft := filepath.Join(dir, "plans", "14.draft.md")
 			writeFile(t, draft, "# Plan\n")
 			if code, _, stderr := runApproveCode(e, "14"); code != 0 {
@@ -506,7 +520,7 @@ func TestContinueSessionsKeepsUnsavedApproval(t *testing.T) {
 				writeFile(t, draft, "# Plan, revised\n")
 			}
 			setChanged(t, e, time.Now().Add(tt.changed), nil)
-			code, stdout, stderr := runContinueSessions(e, "14")
+			code, stdout, stderr := runBuildSessions(e, "14")
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
@@ -523,15 +537,15 @@ func TestContinueSessionsKeepsUnsavedApproval(t *testing.T) {
 	}
 }
 
-func TestContinueSavesApprovedDraft(t *testing.T) {
+func TestBuildSavesApprovedDraft(t *testing.T) {
 	t.Parallel()
-	e, dir, _, argvs := continuePlans(t, []int{14}, nil)
+	e, dir, _, argvs := buildPlans(t, []int{14}, nil)
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	if code, _, stderr := runApproveCode(e, "14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
-	code, stdout, stderr := runContinueCode(e, "14")
+	code, stdout, stderr := runNextCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -555,9 +569,9 @@ func writeApprovedDraft(t *testing.T, dir string, n int) {
 	writeFile(t, filepath.Join(dir, filepath.FromSlash(approvalFile(n))), hashObject(t, draft)+"\n")
 }
 
-func TestContinueSessionsRemovesApprovalWithoutDraft(t *testing.T) {
+func TestBuildSessionsRemovesApprovalWithoutDraft(t *testing.T) {
 	t.Parallel()
-	e, dir, _, _ := continuePlans(t, []int{14}, nil)
+	e, dir, _, _ := buildPlans(t, []int{14}, nil)
 	draft := filepath.Join(dir, "plans", "14.draft.md")
 	writeFile(t, draft, "# Plan\n")
 	if code, _, stderr := runApproveCode(e, "14"); code != 0 {
@@ -567,7 +581,7 @@ func TestContinueSessionsRemovesApprovalWithoutDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "#14's approved plan is gone: plans/14.draft.md is missing; removed plans/14.approved\n#14 is still planning: plans/14.md is missing\n"
-	if code, stdout, stderr := runContinueSessions(e, "14"); code != 0 || !strings.HasPrefix(stdout, want) {
+	if code, stdout, stderr := runBuildSessions(e, "14"); code != 0 || !strings.HasPrefix(stdout, want) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 	if got := planFiles(t, dir); got != "" {
@@ -575,12 +589,12 @@ func TestContinueSessionsRemovesApprovalWithoutDraft(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsAllHandsOffBeforeRestarting(t *testing.T) {
-	e, _, pids, argvs := continuePlans(t, []int{14, 16}, []int{14, 16})
+func TestBuildSessionsAllHandsOffBeforeRestarting(t *testing.T) {
+	e, _, pids, argvs := buildPlans(t, []int{14, 16}, []int{14, 16})
 	mustGit(t, worktreeOf(t, e, 16), "checkout", "-q", "-b", "feat/x")
 	t.Setenv(worktreeEnv, worktreeOf(t, e, 14))
-	code, stdout, stderr := runContinueSessions(e, "--all")
-	if want := "the plan session for #14 closes after this turn when it is ready, and then bot-sessions continue 14 16 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
+	code, stdout, stderr := runBuildSessions(e, "--all")
+	if want := "the plan session for #14 closes after this turn when it is ready, and then bot-sessions 14 16 runs in its tab\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0, %q and none", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -593,9 +607,9 @@ func TestContinueSessionsAllHandsOffBeforeRestarting(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsKeepsRestartedPlanSessionWorktree(t *testing.T) {
+func TestBuildSessionsKeepsRestartedPlanSessionWorktree(t *testing.T) {
 	t.Parallel()
-	e, dir, pids, argvs := continuePlans(t, []int{14, 16}, []int{16})
+	e, dir, pids, argvs := buildPlans(t, []int{14, 16}, []int{16})
 	wt := worktreeOf(t, e, 14)
 	mustGit(t, wt, "checkout", "-q", "-b", "feat/x")
 	commitAll(t, wt, "work")
@@ -604,7 +618,7 @@ func TestContinueSessionsKeepsRestartedPlanSessionWorktree(t *testing.T) {
 	if code, _, stderr := runApproveCode(e, "14"); code != 0 {
 		t.Fatalf("approve: exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if code, _, stderr := runContinueSessions(e, "14", "16"); code != 0 {
+	if code, _, stderr := runBuildSessions(e, "14", "16"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	want := []string{"--issue 16 --mode build build 16", "--issue 14 --mode build --replace build 14"}
@@ -621,14 +635,14 @@ func TestContinueSessionsKeepsRestartedPlanSessionWorktree(t *testing.T) {
 		t.Errorf("plans/14.md = %q, want the approved draft", got)
 	}
 	if !pids[14].running() {
-		t.Error("continue ended the plan session on a branch; its new tab's wrapper ends it")
+		t.Error("startBuildSessions ended the plan session on a branch; its new tab's wrapper ends it")
 	}
 	if pids[16].running() {
 		t.Error("the detached plan session for 16 still runs")
 	}
 }
 
-func TestContinueSessionsSkipsWorktreeThatGitCantRead(t *testing.T) {
+func TestBuildSessionsSkipsWorktreeThatGitCantRead(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		damage func(t *testing.T, wt string)
@@ -644,30 +658,30 @@ func TestContinueSessionsSkipsWorktreeThatGitCantRead(t *testing.T) {
 		}, " lacks a readable .git entry: "},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e, _, _, argvs := continuePlans(t, []int{14}, []int{14})
+			e, _, _, argvs := buildPlans(t, []int{14}, []int{14})
 			wt := worktreeOf(t, e, 14)
 			tc.damage(t, wt)
-			code, stdout, stderr := runContinueSessions(e, "14")
+			code, stdout, stderr := runBuildSessions(e, "14")
 			if code != 0 {
 				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 			}
-			hint := "; run bot-sessions end 14, then bot-sessions continue 14\nno plan session is ready to continue\n"
+			hint := "; run bot-sessions end 14, then bot-sessions 14\nno plan session is ready to continue\n"
 			if !strings.HasPrefix(stdout, "#14 stays in planning") || !strings.Contains(stdout, tc.want) || !strings.HasSuffix(stdout, hint) {
 				t.Errorf("stdout = %q, want #14 kept in planning with %q and the hint %q", stdout, tc.want, hint)
 			}
 			if len(*argvs) != 0 {
-				t.Errorf("continue opened tabs: %q", *argvs)
+				t.Errorf("startBuildSessions opened tabs: %q", *argvs)
 			}
 		})
 	}
 }
 
-func TestContinueSessionsIgnoresOldConfig(t *testing.T) {
+func TestBuildSessionsIgnoresOldConfig(t *testing.T) {
 	t.Parallel()
-	e, dir, _, argvs := continuePlans(t, []int{12, 14}, []int{12})
+	e, dir, _, argvs := buildPlans(t, []int{12, 14}, []int{12})
 	writeFile(t, filepath.Join(dir, ".bot-sessions.json"), `{"planPrompt": "/plan issue {n}", "planFile": "docs/{n}.md"}`)
 	writeNested(t, filepath.Join(dir, "docs", "14.md"), "# Plan\n")
-	code, stdout, stderr := runContinueSessions(e, "12", "14")
+	code, stdout, stderr := runBuildSessions(e, "12", "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -695,11 +709,11 @@ func setChanged(t *testing.T, e *env, changed time.Time, err error) *[][]int {
 	return &calls
 }
 
-func TestContinueSessionsWithoutPlansSkipsChangeLookup(t *testing.T) {
+func TestBuildSessionsWithoutPlansSkipsChangeLookup(t *testing.T) {
 	t.Parallel()
-	e, _, _, argvs := continuePlans(t, []int{14}, nil)
+	e, _, _, argvs := buildPlans(t, []int{14}, nil)
 	calls := setChanged(t, e, time.Time{}, errors.New("unexpected lookup"))
-	code, stdout, stderr := runContinueSessions(e, "14")
+	code, stdout, stderr := runBuildSessions(e, "14")
 	if want := "#14 is still planning: plans/14.md is missing\nno plan session is ready to continue\n"; code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
@@ -711,12 +725,12 @@ func TestContinueSessionsWithoutPlansSkipsChangeLookup(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsChangeLookupFails(t *testing.T) {
+func TestBuildSessionsChangeLookupFails(t *testing.T) {
 	t.Parallel()
-	e, _, pids, argvs := continuePlans(t, []int{12, 14}, []int{12})
+	e, _, pids, argvs := buildPlans(t, []int{12, 14}, []int{12})
 	setChanged(t, e, time.Time{}, errors.New("gh api graphql: exit status 1: Bad credentials"))
-	code, stdout, stderr := runContinueSessions(e, "12", "14")
-	if want := "bot-sessions continue: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want || stdout != "" {
+	code, stdout, stderr := runBuildSessions(e, "12", "14")
+	if want := "bot-sessions: gh api graphql: exit status 1: Bad credentials\n"; code != 1 || stderr != want || stdout != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1, none and %q", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -727,7 +741,7 @@ func TestContinueSessionsChangeLookupFails(t *testing.T) {
 	}
 }
 
-func TestContinueSessionsFromWorktreeBuildsMainPlan(t *testing.T) {
+func TestBuildSessionsFromWorktreeBuildsMainPlan(t *testing.T) {
 	t.Parallel()
 	e, mainWT, wt, argvs := newStartWorktree(t)
 	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
@@ -735,12 +749,12 @@ func TestContinueSessionsFromWorktreeBuildsMainPlan(t *testing.T) {
 	}
 	*argvs = nil
 	// Sessions open in their own worktrees under the main worktree, wherever
-	// continue runs.
+	// bot-sessions N runs.
 	want := filepath.Join(mainWT, ".bot-sessions", "worktrees", "issue-12")
 	wrapper := startSleeper(t)
 	setWrapper(t, e, want, wrapper.pid, wrapper.started)
 	writeFile(t, filepath.Join(mainWT, "plans", "12.md"), "# Plan\n")
-	code, stdout, stderr := runContinueSessions(e, "12")
+	code, stdout, stderr := runBuildSessions(e, "12")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -754,13 +768,13 @@ func TestContinueSessionsFromWorktreeBuildsMainPlan(t *testing.T) {
 		t.Errorf("argv = %q, want -d %s", (*argvs)[0], want)
 	}
 	if wt == mainWT {
-		t.Fatal("continue ran in the main worktree")
+		t.Fatal("startBuildSessions ran in the main worktree")
 	}
 }
 
 func TestBuildValidatesAgentsBeforeApproval(t *testing.T) {
 	t.Parallel()
-	e, dir, _, tabs := continuePlans(t, []int{14, 16}, nil)
+	e, dir, _, tabs := buildPlans(t, []int{14, 16}, nil)
 	for _, n := range []int{14, 16} {
 		writeFile(t, filepath.Join(dir, draftFile(n)), "# Plan\n")
 	}

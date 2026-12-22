@@ -76,7 +76,7 @@ type env struct {
 	dequeuedAgents map[int]string
 	// A queued choice takes precedence over an older stopped handoff.
 	handOffAgent string
-	// A nested continue sees hand-offs its parent will already have taken.
+	// A nested bot-sessions N sees hand-offs its parent will already have taken.
 	resolvedHandOffs []string
 	handOffArgsOnly  bool
 	// reviewerArgs holds the words of this run's --reviewer-args, which the
@@ -128,8 +128,8 @@ type env struct {
 	fetchUnlabeled func(e *env, root, remote string, issues []int) (unlabeled []int, repo string, err error)
 	// askOptIn asks whether to opt the repository in.
 	askOptIn func(e *env, root string, stdout io.Writer) error
-	// runCommand runs one command that continue prints. With ask false, plan
-	// and build skip the opt-in question.
+	// runCommand runs one command that bot-sessions N prints. With ask
+	// false, plan and build skip the opt-in question.
 	runCommand func(e *env, s step, ask bool, stdout, stderr io.Writer) error
 	// now is the clock.
 	now func() time.Time
@@ -265,7 +265,7 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		fetchChanged:       defaultFetchChanged,
 		fetchUnlabeled:     defaultFetchUnlabeled,
 		askOptIn:           (*env).offerOptIn,
-		runCommand:         (*env).runContinueCommand,
+		runCommand:         (*env).runStepCommand,
 		now:                time.Now,
 		sleep:              sleepContext,
 		ghRepo:             defaultGhRepo,
@@ -386,7 +386,6 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 	root.AddCommand(
 		newApproveCmd(e),
 		newBuildCmd(e),
-		newContinueCmd(e),
 		newDoctorCmd(e),
 		newDraftCmd(e),
 		newEndCmd(e),
@@ -412,8 +411,10 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newTestCmd(e),
 		newWaitCmd(e),
 	)
+	addNextFlags(root, e)
+	// Each Use line already names the command's flags.
+	root.DisableFlagsInUseLine = true
 	for _, c := range allCommands(root) {
-		// Each Use line already names the command's flags.
 		c.DisableFlagsInUseLine = true
 	}
 	return root
@@ -568,10 +569,19 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		e.dir = dir
 	}
 	root := newRootCmd(e, stdout, stderr)
+	// A root flag with one dash, as in bot-sessions -mode plan 1, would let
+	// Cobra read plan as the command.
+	if len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		if err := singledash.Check(root.Flags(), args[:1]); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions: %v\n%s", err, root.UsageString())
+			return 2
+		}
+	}
 	// Cobra finds a command after flags, as in bot-sessions --title T issue.
 	// The approval hook reads the command from the first word, so the command must come
-	// first.
-	if len(args) > 1 && strings.HasPrefix(args[0], "-") {
+	// first. The root command's own flags, as in bot-sessions --mode build 42,
+	// come first.
+	if cmd, _, err := root.Find(args); (err != nil || cmd != root) && len(args) > 1 && strings.HasPrefix(args[0], "-") {
 		fmt.Fprintf(stderr, "bot-sessions: %s comes before the command; name the command first\n%s", args[0], root.UsageString())
 		return 2
 	}
@@ -611,6 +621,20 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		if err := singledash.Check(cmd.Flags(), rest); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
 			return 2
+		}
+	}
+	// The root command's flags would fail first in a mistyped command with a
+	// flag, as in bot-sessions stauts --watch, and hide the suggestion.
+	if len(args) > 0 && args[0] != cobra.ShellCompRequestCmd && args[0] != cobra.ShellCompNoDescRequestCmd {
+		root.InitDefaultHelpCmd()
+		root.InitDefaultCompletionCmd(args...)
+		if cmd, _, err := root.Find(args); err == nil && cmd == root {
+			if word := singledash.FirstArg(root.Flags(), args); word != "" {
+				if err := root.Args(root, []string{word}); err != nil {
+					fmt.Fprintf(stderr, "bot-sessions: %v\n%s", err, root.UsageString())
+					return 2
+				}
+			}
 		}
 	}
 	// Cobra reads os.Args when the arguments are nil.
@@ -655,13 +679,23 @@ func commandTools(cmd *cobra.Command) []string {
 	return nil
 }
 
-// findCommand returns the command at path, such as "rules export".
+// findCommand returns the command at path, such as "rules export", or the
+// root command for "".
 func findCommand(path string) *cobra.Command {
 	cmd, _, err := newRootCmd(&env{}, io.Discard, io.Discard).Find(strings.Fields(path))
-	if err != nil || cmd.CommandPath() != "bot-sessions "+path {
+	if err != nil || cmd.CommandPath() != commandLine(path) {
 		panic("bot-sessions: no command named " + path)
 	}
 	return cmd
+}
+
+// commandLine is the command line of the command at path, such as
+// "bot-sessions rules export", or "bot-sessions" for "".
+func commandLine(path string) string {
+	if path == "" {
+		return "bot-sessions"
+	}
+	return "bot-sessions " + path
 }
 
 // allCommands returns every command under root, subcommands included.

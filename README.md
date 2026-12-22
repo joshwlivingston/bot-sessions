@@ -110,3 +110,10 @@ irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.
 ```sh
 bot-sessions setup
 ```
+
+## Run the next step
+```sh
+bot-sessions N
+```
+
+This command runs whichever of plan, build, review, merge and end comes next for issue N.

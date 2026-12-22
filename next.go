@@ -18,61 +18,77 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newContinueCmd(e *env) *cobra.Command {
-	var opts continueOptions
-	cmd := &cobra.Command{
-		Use:         strings.TrimPrefix(continueSynopsis, "bot-sessions "),
-		Short:       continueSummary,
-		Long:        continueSummary + "\n\n" + continueHelp,
-		Annotations: toolsAnnotation("git", "gh", "roborev", "wt", "tmux"),
-		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return e.runContinue(opts, args, stdout, stderr)
-		}),
+// addNextFlags makes root run the next workflow step for each issue that
+// its arguments name.
+func addNextFlags(root *cobra.Command, e *env) {
+	var opts nextOptions
+	root.Use = nextSynopsis
+	root.Long = root.Short + "\n\n" + nextHelp
+	root.Annotations = toolsAnnotation("git", "gh", "roborev", "wt", "tmux")
+	root.Args = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 || issuerange.IsArg(args[0]) {
+			return nil
+		}
+		// Cobra sets the distance only for the suggestions it makes itself.
+		if cmd.SuggestionsMinimumDistance <= 0 {
+			cmd.SuggestionsMinimumDistance = 2
+		}
+		suggest := ""
+		if s := cmd.SuggestionsFor(args[0]); len(s) > 0 {
+			suggest = "\n\nDid you mean this?\n\t" + strings.Join(s, "\n\t") + "\n"
+		}
+		return fmt.Errorf("unknown command %q for %q%s", args[0], cmd.CommandPath(), suggest)
 	}
-	flags := cmd.Flags()
+	root.RunE = func(cmd *cobra.Command, args []string) error {
+		// A command line without arguments or flags names nothing to act on.
+		if len(args) == 0 && cmd.Flags().NFlag() == 0 {
+			return cmd.Help()
+		}
+		return runE(func(args []string, stdout, stderr io.Writer) int {
+			return e.runNext(opts, args, stdout, stderr)
+		})(cmd, args)
+	}
+	flags := root.Flags()
 	flags.StringVarP(&opts.mode, "mode", "m", "", "run this stage's command for each issue instead: plan, build, review, merge or end")
 	flags.BoolVarP(&opts.all, "all", "a", false, "run the next step for every open issue, every issue with a recorded session and every ready draft session")
 	flags.BoolVarP(&opts.yes, "yes", "y", false, "with --all, run the commands without asking, and skip the opt-in question")
-	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that continue would run, and run none of them")
+	flags.BoolVarP(&opts.dryRun, "dry-run", "n", false, "print the commands that bot-sessions would run, and run none of them")
 	addKindFlags(flags, &opts.kinds)
-	addAgentFlags(cmd, e)
-	return cmd
+	addAgentFlags(root, e)
 }
 
-const continueSummary = "run the next workflow step for each issue"
+const nextHelp = selectionArgsHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run in its tab after its turn ends. For each issue, bot-sessions N uses the first rule that matches:
 
-const continueHelp = selectionHelp + " " + prClosesHelp + ` N may also be a draft session's label, such as draft-1. A hand-off command is the command that a session records to run in its tab after its turn ends. For each issue, continue uses the first rule that matches:
+  1. A session of the issue has a hand-off command, and its tab has stopped: it runs the hand-off command.
+  2. A session of the issue has a hand-off command, and its tab still runs: it prints that the session hands off to that command after its turn.
+  3. The issue is closed and has recorded sessions: it runs bot-sessions end N.
+  4. The issue is closed: it prints that the issue is done.
+  5. One open pull request closes the issue, and its branch reviews are done and closed: it runs bot-sessions merge N.
+  6. A ready build session is recorded, or an open pull request closes the issue and the issue has no recorded session: it runs bot-sessions review N.
+  7. A plan session is recorded, and its plan is approved or saved: it runs bot-sessions build N.
+  8. A session is recorded: it prints that the session is still in progress.
+  9. The issue has open blockers or open sub-issues: it prints them.
+  10. The issue lacks the bot-sessions label: it prints that the issue lacks the label.
+  11. Otherwise, it runs bot-sessions plan N.
 
-  1. A session of the issue has a hand-off command, and its tab has stopped: continue runs the hand-off command.
-  2. A session of the issue has a hand-off command, and its tab still runs: continue prints that the session hands off to that command after its turn.
-  3. The issue is closed and has recorded sessions: continue runs bot-sessions end N.
-  4. The issue is closed: continue prints that the issue is done.
-  5. One open pull request closes the issue, and its branch reviews are done and closed: continue runs bot-sessions merge N.
-  6. A ready build session is recorded, or an open pull request closes the issue and the issue has no recorded session: continue runs bot-sessions review N.
-  7. A plan session is recorded, and its plan is approved or saved: continue runs bot-sessions build N.
-  8. A session is recorded: continue prints that the session is still in progress.
-  9. The issue has open blockers or open sub-issues: continue prints them.
-  10. The issue lacks the bot-sessions label: continue prints that it lacks the label.
-  11. Otherwise, continue runs bot-sessions plan N.
+A session is ready as bot-sessions wait -h describes. For a draft session's label, bot-sessions prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed. When the session is ready without filing an issue, bot-sessions prints that it filed no issue.
 
-A session is ready as bot-sessions wait -h describes. For a draft session's label, continue prints that the session is still in progress until it is ready, then uses the rules for each issue that the session filed. When the session is ready without filing an issue, continue prints that it filed no issue.
+For a range of more than 10 numbers, bot-sessions N finds each issue's next step, then asks once before it runs the commands, when stdin is a terminal.
 
-For a range of more than 10 numbers, continue finds each issue's next step, then asks once before it runs the commands, when stdin is a terminal.
+With --mode, bot-sessions runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, bot-sessions runs bot-sessions restart --mode STAGE N instead.
 
-With --mode, continue runs the named stage's command for each issue. When the issue has a recorded session and the stage is plan, build or review, continue runs bot-sessions restart --mode STAGE N instead.
+With --all, bot-sessions finds the next step for every open issue, every issue with a recorded session and every ready draft session. It prints the line for each issue without a command, lists each command, then asks once before it runs them.
 
-With --all, continue finds the next step for every open issue, every issue with a recorded session and every ready draft session. It prints the line for each issue without a command, lists each command, then asks once before it runs them.
+bot-sessions prints each command before it runs it. With --dry-run, bot-sessions prints the commands and runs none of them.`
 
-continue prints each command before it runs it. With --dry-run, continue prints the commands and runs none of them.`
+const nextSynopsis = "bot-sessions [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)"
 
-const continueSynopsis = "bot-sessions continue [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)"
+const nextUsage = "usage: " + nextSynopsis
 
-const continueUsage = "usage: " + continueSynopsis
+// nextModes lists the stages that --mode accepts.
+var nextModes = []string{"plan", "build", "review", "merge", "end"}
 
-// continueModes lists the stages that continue --mode accepts.
-var continueModes = []string{"plan", "build", "review", "merge", "end"}
-
-type continueOptions struct {
+type nextOptions struct {
 	mode   string
 	all    bool
 	yes    bool
@@ -80,13 +96,15 @@ type continueOptions struct {
 	kinds  kindFlags
 }
 
-func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io.Writer) int {
+func (e *env) runNext(opts nextOptions, args []string, stdout, stderr io.Writer) int {
 	usage := func(format string, a ...any) int {
-		fmt.Fprintf(stderr, "bot-sessions continue: "+format+"\n%s\n", append(a, continueUsage)...)
+		fmt.Fprintf(stderr, "bot-sessions: "+format+"\n%s\n", append(a, nextUsage)...)
 		return 2
 	}
 	switch {
-	case opts.mode != "" && !slices.Contains(continueModes, opts.mode):
+	case len(args) == 0 && !opts.all && opts.kinds.name() == "":
+		return usage("name at least one issue number or range, or use --all")
+	case opts.mode != "" && !slices.Contains(nextModes, opts.mode):
 		return usage("--mode is %q; use plan, build, review, merge or end", opts.mode)
 	case opts.mode != "" && opts.all:
 		return usage("--all can't be used with --mode")
@@ -95,14 +113,14 @@ func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io
 	case opts.mode != "" && slices.ContainsFunc(args, issuerange.IsDraftLabel):
 		return usage("--mode can't be used with a draft label")
 	}
-	sel, code, ok := e.selectIssues(actionSelector("continue", opts.kinds), opts.all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("", opts.kinds), opts.all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
 	if sel.all {
-		return e.continueAll(opts.yes, opts.dryRun, stdout, stderr)
+		return e.nextAll(opts.yes, opts.dryRun, stdout, stderr)
 	}
-	steps, ok := e.continueSteps(sel.issues, sel.labels, opts.mode, stderr)
+	steps, ok := e.issueSteps(sel.issues, sel.labels, opts.mode, stderr)
 	if !ok {
 		return 1
 	}
@@ -121,9 +139,9 @@ func (e *env) runContinue(opts continueOptions, args []string, stdout, stderr io
 	return e.runSteps(steps, opts.dryRun, true, stdout, stderr)
 }
 
-// step is what continue does for one issue or draft session: run the command
-// args, or print note. handOff is the worktree of the session that recorded
-// args as its hand-off command.
+// step is what bot-sessions N does for one issue or draft session: run the
+// command args, or print note. handOff is the worktree of the session that
+// recorded args as its hand-off command.
 type step struct {
 	agents  []string
 	issue   int
@@ -136,7 +154,7 @@ type step struct {
 	handOff string
 }
 
-// stageFacts is what continue knows about one issue.
+// stageFacts is what bot-sessions N knows about one issue.
 type stageFacts struct {
 	open bool
 	// openPRs are the open pull requests in this repository that close the
@@ -161,7 +179,7 @@ type stageFacts struct {
 	labeled bool
 }
 
-// nextStep applies continue's rules, in order, to issue n.
+// nextStep applies bot-sessions N's rules, in order, to issue n.
 func (e *env) nextStep(n int, f stageFacts) step {
 	num := strconv.Itoa(n)
 	hasMode := func(mode string, ready bool) bool {
@@ -209,7 +227,7 @@ func waiting(f stageFacts) bool {
 }
 
 // draftIssues returns the issues that draft session r filed, or the note
-// that says why continue can't plan them yet. A ready session that filed
+// that says why bot-sessions can't plan them yet. A ready session that filed
 // nothing returns neither.
 func (e *env) draftIssues(r session.Session) (filed []int, note string) {
 	d := session.Draft{Session: &r}
@@ -220,7 +238,7 @@ func (e *env) draftIssues(r session.Session) (filed []int, note string) {
 	case !d.Filed():
 		return nil, ""
 	case len(filed) == 0:
-		return nil, fmt.Sprintf("%s is ready, but its record names no filed issue; run %s for each issue that it filed", r.Label(), e.selfCommand("continue", "N"))
+		return nil, fmt.Sprintf("%s is ready, but its record names no filed issue; run %s for each issue that it filed", r.Label(), e.selfCommand("N"))
 	}
 	return filed, ""
 }
@@ -235,13 +253,13 @@ func modeStep(n int, mode string, f stageFacts) step {
 	return step{args: []string{mode, num}}
 }
 
-// continueAll runs the next step for every open issue, every issue with a
+// nextAll runs the next step for every open issue, every issue with a
 // recorded session and every ready draft session. It lists the commands
 // and asks once before it runs them, unless yes is set. With yes, it skips
 // the opt-in question too.
-func (e *env) continueAll(yes, dryRun bool, stdout, stderr io.Writer) int {
+func (e *env) nextAll(yes, dryRun bool, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
-		fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
+		fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
 		return 1
 	}
 	root, err := e.startRoot()
@@ -333,9 +351,9 @@ func (e *env) nextSteps(root string, records []session.Session) (steps []step, i
 	return steps, issues, nil
 }
 
-// continueCandidates lists each issue for which continue --all finds a command,
+// nextCandidates lists each issue for which bot-sessions --all finds a command,
 // with the command. A ready draft session's issues are among them.
-func (e *env) continueCandidates() ([]candidate, error) {
+func (e *env) nextCandidates() ([]candidate, error) {
 	return e.stepCandidates(func(step) bool { return true })
 }
 
@@ -363,13 +381,13 @@ func (e *env) stepCandidates(keep func(step) bool) ([]candidate, error) {
 	return cands, nil
 }
 
-// continueSteps finds the step for each issue and draft label, or with mode
+// issueSteps finds the step for each issue and draft label, or with mode
 // the step that runs that stage. It reports each number that isn't an
 // issue, and each label without a draft session, on stderr, and then ok is
 // false.
-func (e *env) continueSteps(numbers []int, labels []string, mode string, stderr io.Writer) (steps []step, ok bool) {
+func (e *env) issueSteps(numbers []int, labels []string, mode string, stderr io.Writer) (steps []step, ok bool) {
 	fail := func(format string, a ...any) {
-		fmt.Fprintf(stderr, "bot-sessions continue: "+format+"\n", a...)
+		fmt.Fprintf(stderr, "bot-sessions: "+format+"\n", a...)
 		ok = false
 	}
 	root, err := e.startRoot()
@@ -452,7 +470,7 @@ func newStep(s step, handOffs *[]string) (step, bool) {
 	return s, true
 }
 
-// loadStageFacts reads what continue needs about each issue from GitHub,
+// loadStageFacts reads what bot-sessions N needs about each issue from GitHub,
 // roborev, the records and the plan files. work holds the repository's open
 // issues, or is nil to load them. missing lists the numbers that aren't
 // issues in repo, the upstream repository as OWNER/NAME, and facts leaves
@@ -502,7 +520,7 @@ func (e *env) loadStageFacts(root string, numbers []int, records []session.Sessi
 			if r.Issue == n && r.Known() && r.HasIssue() {
 				f.records = append(f.records, r)
 			}
-			if next := r.Next(); len(next) > 0 && r.Known() && !slices.Contains(e.resolvedHandOffs, r.Worktree) && (r.Issue == n && r.HasIssue() || slices.Contains(next[1:], strconv.Itoa(n))) {
+			if next := r.Next(); len(next) > 0 && r.Known() && !slices.Contains(e.resolvedHandOffs, r.Worktree) && (r.Issue == n && r.HasIssue() || slices.Contains(stepWords(next), strconv.Itoa(n))) {
 				f.handOffs = append(f.handOffs, r)
 			}
 		}
@@ -533,15 +551,15 @@ func (e *env) loadStageFacts(root string, numbers []int, records []session.Sessi
 // errReported is a command's failure that the command already printed.
 var errReported = errors.New("the command failed")
 
-// runContinueCommand runs s's bot-sessions command in this process, which
+// runStepCommand runs s's bot-sessions command in this process, which
 // keeps the -C options and the working directory.
-func (e *env) runContinueCommand(s step, ask bool, stdout, stderr io.Writer) error {
+func (e *env) runStepCommand(s step, ask bool, stdout, stderr io.Writer) error {
 	if s.handOff != "" {
 		return e.runHandOff(s, ask, stdout, stderr)
 	}
 	args := s.args
 	// A session that hands off runs this step's command again after its
-	// turn ends. continue's own command line would take the step again from
+	// turn ends. bot-sessions N's own command line would take the step again from
 	// the beginning, and build would then find no draft to approve.
 	old := e.runArgs
 	e.runArgs = e.withAgentArgs(args)
@@ -576,12 +594,12 @@ func (e *env) runContinueCommand(s step, ask bool, stdout, stderr io.Writer) err
 	case "restart":
 		return e.restart(numbers, mode, "", false, nil, stdout)
 	}
-	return fmt.Errorf("continue can't run %s", args[0])
+	return fmt.Errorf("bot-sessions can't run %s", args[0])
 }
 
 // runHandOff runs a stopped session's hand-off command in the main worktree,
 // as the session's wrapper would have. It first clears the command from the
-// record, so that two runs of continue can't both run it. With ask false,
+// record, so that two runs of bot-sessions N can't both run it. With ask false,
 // the command skips the opt-in question.
 func (e *env) runHandOff(s step, ask bool, stdout, stderr io.Writer) error {
 	root, err := e.startRoot()
@@ -653,7 +671,7 @@ func (e *env) stepLine(s step, preview bool) string {
 // stop the steps that follow, and makes the exit code 1.
 func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer) int {
 	if err := e.prepareSteps(steps); err != nil {
-		fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
+		fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
 		return 1
 	}
 	if e.approved != nil {
@@ -686,7 +704,7 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 			}
 		}
 		if err := e.requireAgents(agents...); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions continue: %v\n", err)
+			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
 			return 1
 		}
 	}
@@ -713,12 +731,29 @@ func (e *env) runSteps(steps []step, dryRun, ask bool, stdout, stderr io.Writer)
 		}
 		if err := run.runCommand(&run, s, ask, stdout, stderr); err != nil {
 			if !errors.Is(err, errReported) {
-				fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.args[0], err)
+				fmt.Fprintf(stderr, "%s: %v\n", stepPrefix(s.args), err)
 			}
 			code = 1
 		}
 	}
 	return code
+}
+
+// stepWords is args without the subcommand's name, when args name one.
+func stepWords(args []string) []string {
+	if stepPrefix(args) == "bot-sessions" {
+		return args
+	}
+	return args[1:]
+}
+
+// stepPrefix is the command that a step's error names: the subcommand that
+// args run, or the root command for a hand-off such as 42 or --mode plan 42.
+func stepPrefix(args []string) string {
+	if strings.HasPrefix(args[0], "-") || issuerange.IsArg(args[0]) {
+		return "bot-sessions"
+	}
+	return "bot-sessions " + args[0]
 }
 
 // startRoot returns the main worktree. Plan files are gitignored, so they

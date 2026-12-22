@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"io"
 	"maps"
@@ -80,10 +79,10 @@ func TestExpandRanges(t *testing.T) {
 		{name: "plain numbers", args: []string{"3", "draft-1", "3"}, issues: []int{3},
 			want: selection{issues: []int{3}, labels: []string{"draft-1"}}, ok: true},
 		{name: "no issue", args: []string{"20:30"}, issues: []int{5},
-			code: 1, stderr: "bot-sessions continue: \"20:30\" names no issue or pull request\n", wantLookups: [][2]int{{20, 30}}},
-		{name: "large range for continue", args: []string{"20:30"}, issues: eleven, answer: "n",
+			code: 1, stderr: "bot-sessions: \"20:30\" names no issue or pull request\n", wantLookups: [][2]int{{20, 30}}},
+		{name: "large range for bot-sessions N", args: []string{"20:30"}, issues: eleven, answer: "n",
 			want: selection{issues: eleven, large: true}, ok: true, wantLookups: [][2]int{{20, 30}}},
-		{name: "large range of issues only for continue", kinds: kindFlags{issuesOnly: true}, args: []string{"20:30"}, issues: eleven,
+		{name: "large range of issues only for bot-sessions N", kinds: kindFlags{issuesOnly: true}, args: []string{"20:30"}, issues: eleven,
 			want: selection{issues: eleven, large: true}, ok: true, wantLookups: [][2]int{{20, 30}}},
 		{name: "large range for plan without a terminal", sel: "plan", args: []string{"20:30"}, issues: eleven,
 			want: selection{issues: eleven}, ok: true, stderr: note, wantLookups: [][2]int{{20, 30}}},
@@ -97,7 +96,7 @@ func TestExpandRanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lookups := setRangeIssues(t, e, tc.issues...)
 			setRangeAnswer(t, e, tc.answer)
-			s := actionSelector(cmp.Or(tc.sel, "continue"), tc.kinds)
+			s := actionSelector(tc.sel, tc.kinds)
 			items, err := issuerange.ParseArgs(tc.args, true)
 			if err != nil {
 				t.Fatal(err)
@@ -120,16 +119,15 @@ func TestExpandRanges(t *testing.T) {
 // selectingCommands lists each command that selects issues through
 // selectIssues, with its usage line.
 var selectingCommands = map[string]string{
-	"approve":  approveUsage,
-	"build":    buildUsage,
-	"continue": continueUsage,
-	"plan":     planUsage,
-	"restart":  restartUsage,
-	"merge":    mergeUsage,
-	"end":      endUsage,
-	"review":   reviewUsage,
-	"submit":   submitUsage,
-	"wait":     waitUsage,
+	"approve": approveUsage,
+	"build":   buildUsage,
+	"plan":    planUsage,
+	"restart": restartUsage,
+	"merge":   mergeUsage,
+	"end":     endUsage,
+	"review":  reviewUsage,
+	"submit":  submitUsage,
+	"wait":    waitUsage,
 }
 
 func TestSelectionUsageErrors(t *testing.T) {
@@ -160,6 +158,32 @@ func TestSelectionUsageErrors(t *testing.T) {
 	}
 }
 
+func TestNextSelectionUsageErrors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--dry-run"}, "name at least one issue number or range, or use --all"},
+		{[]string{"--all", "14"}, "--all can't be used with numbers"},
+		{[]string{"14", "--all"}, "--all can't be used with numbers"},
+		{[]string{"14", "abc"}, `"abc" is neither an issue number nor a range FIRST:LAST`},
+		{[]string{"14", "0"}, `"0" is neither an issue number nor a range FIRST:LAST`},
+		{[]string{"14", "400:395"}, `"400:395" is a range whose FIRST is greater than its LAST`},
+		{[]string{"--issues-only", "--prs-only", "14"}, "--issues-only can't be used with --prs-only"},
+		{[]string{"--all", "--prs-only"}, "--prs-only can't be used with --all"},
+		{[]string{"--issues-only"}, "--issues-only needs at least one number or range"},
+	} {
+		e := testEnv(t, t.TempDir())
+		var stdout, stderr bytes.Buffer
+		code := e.run(tc.args, &stdout, &stderr)
+		want := "bot-sessions: " + tc.want + "\n" + nextUsage + "\n"
+		if code != 2 || stderr.String() != want || stdout.Len() != 0 {
+			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q; want 2, none and %q", tc.args, code, stdout.String(), stderr.String(), want)
+		}
+	}
+}
+
 func TestApproveRepeatedNumberActsOnce(t *testing.T) {
 	t.Parallel()
 	dir := approveRepo(t, 14)
@@ -167,7 +191,7 @@ func TestApproveRepeatedNumberActsOnce(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	setRangeIssues(t, e, 14)
 	code, stdout, stderr := runApproveCode(e, "14", "14", "14:14")
-	if want := "approved #14; next: bot-sessions continue 14\n"; code != 0 || stdout != want {
+	if want := "approved #14; next: bot-sessions 14\n"; code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and %q", code, stdout, stderr, want)
 	}
 }
@@ -188,7 +212,7 @@ func TestApprovePicker(t *testing.T) {
 	if !strings.Contains(stdout, want) {
 		t.Errorf("stdout = %q, want the list %q", stdout, want)
 	}
-	if want := leaveAltScreen + "approved #16; next: bot-sessions continue 16\n"; !strings.HasSuffix(stdout, want) {
+	if want := leaveAltScreen + "approved #16; next: bot-sessions 16\n"; !strings.HasSuffix(stdout, want) {
 		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
 	}
 	if got, want := planFiles(t, dir), "12.md, 14.draft.md, 16.approved, 16.draft.md"; got != want {
@@ -228,7 +252,7 @@ func TestApproveByPullRequest(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
 	calls := setPRs(t, e, map[int][]int{20: {14}}, nil)
 	code, stdout, stderr := runApproveCode(e, "20")
-	if want := "PR #20 closes #14\napproved #14; next: bot-sessions continue 14\n"; code != 0 || stdout != want {
+	if want := "PR #20 closes #14\napproved #14; next: bot-sessions 14\n"; code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and %q", code, stdout, stderr, want)
 	}
 	if want := [][]int{{20}}; !slices.EqualFunc(*calls, want, slices.Equal) {
@@ -236,14 +260,14 @@ func TestApproveByPullRequest(t *testing.T) {
 	}
 }
 
-func TestContinueByPullRequest(t *testing.T) {
+func TestNextByPullRequest(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	setPRs(t, e, map[int][]int{20: {14}}, nil)
 	ran := recordCommands(t, e)
-	code, stdout, stderr := runContinueCode(e, "20")
+	code, stdout, stderr := runNextCode(e, "20")
 	if code != 0 || !strings.HasPrefix(stdout, "PR #20 closes #14\n") {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and the pull request's issue first", code, stdout, stderr)
 	}

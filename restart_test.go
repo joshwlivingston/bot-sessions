@@ -247,7 +247,7 @@ func TestRestartRefusesUnrecordedIssue(t *testing.T) {
 	argvs := fakeReview(t, e, nil, nil, nil)
 	runningSession(t, e, dir, 14, "build", "feat/x")
 	code, _, stderr := runRestartCode(e, "14", "15")
-	if want := "bot-sessions restart: #15 has no recorded session; run bot-sessions continue 15\n"; code != 1 || stderr != want {
+	if want := "bot-sessions restart: #15 has no recorded session; run bot-sessions 15\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	if got, want := tabs(*argvs), []string{"--issue 14 --mode build --replace build 14"}; !slices.Equal(got, want) {
@@ -263,7 +263,7 @@ func TestRestartSkipsUnknownModeRecords(t *testing.T) {
 	runningSession(t, e, dir, 14, "build", "feat/x")
 	addRecord(t, e, session.Session{Issue: 15, Mode: "execute", Worktree: worktreeOf(t, e, 15)})
 	code, _, stderr := runRestartCode(e, "14", "15")
-	if want := "bot-sessions restart: #15 has no recorded session; run bot-sessions continue 15\n"; code != 1 || stderr != want {
+	if want := "bot-sessions restart: #15 has no recorded session; run bot-sessions 15\n"; code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
 	if got, want := tabs(*argvs), []string{"--issue 14 --mode build --replace build 14"}; !slices.Equal(got, want) {
@@ -277,7 +277,7 @@ func TestRestartHintKeepsDashC(t *testing.T) {
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "restart", "15")
-	want := "bot-sessions restart: #15 has no recorded session; run bot-sessions -C " + shellQuote(dir) + " continue 15\n"
+	want := "bot-sessions restart: #15 has no recorded session; run bot-sessions -C " + shellQuote(dir) + " 15\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -295,7 +295,7 @@ func TestRestartMissingWorktreeHintKeepsDashC(t *testing.T) {
 	addRecord(t, e, session.Session{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now().Add(-time.Hour)})
 	code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "restart", "14")
 	self := "bot-sessions -C " + shellQuote(dir)
-	want := "bot-sessions restart: #14's worktree " + wt + " is missing; run " + self + " end 14, then " + self + " continue 14\n"
+	want := "bot-sessions restart: #14's worktree " + wt + " is missing; run " + self + " end 14, then " + self + " 14\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -423,7 +423,7 @@ func TestRestartInsideWorktreeKeepsSessionAfterError(t *testing.T) {
 	runningSession(t, e, dir, 16, "build", "feat/y")
 	e.moveTo(wt)
 	code, _, stderr := runRestartCode(e, "--reason", "x", "14", "15", "16")
-	want := "bot-sessions restart: #15 has no recorded session; run bot-sessions continue 15\n#14's session stays open, so these errors stay readable; run the command again for #14\n"
+	want := "bot-sessions restart: #15 has no recorded session; run bot-sessions 15\n#14's session stays open, so these errors stay readable; run the command again for #14\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -522,7 +522,7 @@ func TestRestartRefusesMissingWorktree(t *testing.T) {
 	wt := worktreeOf(t, e, 14)
 	addRecord(t, e, session.Session{Issue: 14, Mode: "build", Worktree: wt, Started: time.Now().Add(-time.Hour)})
 	code, _, stderr := runRestartCode(e, "14")
-	want := "bot-sessions restart: #14's worktree " + wt + " is missing; run bot-sessions end 14, then bot-sessions continue 14\n"
+	want := "bot-sessions restart: #14's worktree " + wt + " is missing; run bot-sessions end 14, then bot-sessions 14\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}

@@ -280,7 +280,7 @@ func TestQueueAll(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			e := newQueueEnv(t)
-			// #52 has a recorded session, and continue --all doesn't skip it.
+			// #52 has a recorded session, and bot-sessions --all doesn't skip it.
 			addRecord(t, e, session.Session{Issue: 52, Mode: "plan", Worktree: filepath.Join(e.dir, "wt-52")})
 			setStdin(e, tt.input)
 			code, stdout, stderr := runQueueCode(e, tt.args...)
@@ -847,12 +847,12 @@ func TestQueuedAgentsOnContinue(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, stderr := runContinueCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions plan 16 --agent codex\n" {
+	if code, out, stderr := runNextCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions plan 16 --agent codex\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
-	next := []string{"continue", "14", "16", "--agent", "claude", "--agent-args", "--model opus"}
+	next := []string{"14", "16", "--agent", "claude", "--agent-args", "--model opus"}
 	addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14, 16}}))
-	if code, out, stderr := runContinueCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions continue 14 16\n  #14 --agent claude --agent-args \"--model opus\"\n  #16 --agent codex\n" {
+	if code, out, stderr := runNextCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions 14 16\n  #14 --agent claude --agent-args \"--model opus\"\n  #16 --agent codex\n" {
 		t.Fatalf("preview %q, stderr %q", out, stderr)
 	}
 	if code, _, stderr := runQueueCode(e, "--refresh"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
