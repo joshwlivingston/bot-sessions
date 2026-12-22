@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -90,8 +91,12 @@ func TestSettings(t *testing.T) {
 	if err != nil || len(got) != 8 || !slices.Equal(got[:6], []string{"claude", "--disallowedTools", "Edit", "Write", "NotebookEdit", "--settings"}) || got[7] != "go" {
 		t.Fatalf("Settings in a setup session = %q, %v, want the denied tools before --settings", got, err)
 	}
-	program := HookProgram("/opt/bot-sessions")
-	if !strings.Contains(got[6], program+" rules tests") || strings.Contains(got[6], "rules writing") || !strings.Contains(got[6], program+" approval") {
+	// The settings hold each hook command as a JSON string.
+	inJSON := func(command string) string {
+		data, _ := json.Marshal(HookProgram("/opt/bot-sessions") + " " + command)
+		return strings.Trim(string(data), `"`)
+	}
+	if !strings.Contains(got[6], inJSON("rules tests")) || strings.Contains(got[6], "rules writing") || !strings.Contains(got[6], inJSON("approval")) {
 		t.Errorf("settings = %s, want the approval hook and only the rule that the repository lacks", got[6])
 	}
 	launch.Step = nil

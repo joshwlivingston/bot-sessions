@@ -544,6 +544,7 @@ func TestSessionFreshStopsIdleShell(t *testing.T) {
 }
 
 func TestAdoptCodexSession(t *testing.T) {
+	t.Parallel()
 	e, wt := startedSession(t)
 	if err := e.dropRecord(wt); err != nil {
 		t.Fatal(err)

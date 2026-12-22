@@ -17,8 +17,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// testCommands lets status run without a prompt, and asks before the rest.
-var testCommands = approval.Commands{"status": {NoApproval: true}}
+// testCommands lets status run without a prompt, and asks before plan and
+// review. The hook skips a command that it lacks.
+var testCommands = approval.Commands{"status": {NoApproval: true}, "plan": {HandOff: true}, "review": {HandOff: true}}
 
 func TestCancelledApproval(t *testing.T) {
 	t.Parallel()

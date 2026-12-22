@@ -608,9 +608,9 @@ func TestHelpWrapsDescriptions(t *testing.T) {
 		{[]string{"-h"}, 60, "help-wrapped-root"},
 		{[]string{"rules", "-h"}, 60, "help-wrapped-rules"},
 		{[]string{"review", "-h"}, 60, "help-wrapped-review"},
-		{[]string{"-h"}, 200, "usage"},
-		{[]string{"rules", "-h"}, 200, "help-rules"},
-		{[]string{"review", "-h"}, 200, "help-review"},
+		{[]string{"-h"}, 300, "usage"},
+		{[]string{"rules", "-h"}, 300, "help-rules"},
+		{[]string{"review", "-h"}, 300, "help-review"},
 	} {
 		e.termWidth = func(io.Writer) int { return c.width }
 		var stdout, stderr bytes.Buffer

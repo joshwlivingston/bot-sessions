@@ -90,6 +90,7 @@ func TestSetupPrompt(t *testing.T) {
 }
 
 func TestSetupStopsWithoutClaude(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, runtime.GOOS)
 	e.lookPath = missingTool("claude")

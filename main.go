@@ -624,7 +624,8 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 	// Windows PowerShell 5.1 shows a completion request's stderr on the
 	// console, and Cobra writes a debug line there. Cobra writes flag parse
 	// errors to os.Stderr directly, past SetErr.
-	if len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd) {
+	completing := len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd)
+	if completing {
 		root.SetErr(io.Discard)
 		if null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
 			defer null.Close()
@@ -634,8 +635,9 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	// pflag reads a long flag with one dash, such as -mode plan, as short
-	// flags without an error when the first letter takes a value.
-	if cmd, rest, err := root.Find(args); err == nil && !cmd.DisableFlagParsing {
+	// flags without an error when the first letter takes a value. A
+	// completion request reports its flag errors as a completion directive.
+	if cmd, rest, err := root.Find(args); err == nil && !completing && !cmd.DisableFlagParsing {
 		cmd.InitDefaultHelpFlag()
 		if err := singledash.Check(cmd.Flags(), rest); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
@@ -644,7 +646,7 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 	}
 	// The root command's flags would fail first in a mistyped command with a
 	// flag, as in bot-sessions stauts --watch, and hide the suggestion.
-	if len(args) > 0 && args[0] != cobra.ShellCompRequestCmd && args[0] != cobra.ShellCompNoDescRequestCmd {
+	if len(args) > 0 && !completing {
 		root.InitDefaultHelpCmd()
 		root.InitDefaultCompletionCmd(args...)
 		if cmd, _, err := root.Find(args); err == nil && cmd == root {

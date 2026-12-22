@@ -27,6 +27,7 @@ const valid = `{
 }`
 
 func TestLoad(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, form, want string }{
 		{"no branch", `{"steps": [{"title": "t", "do": ["d"], "verify": ["v"]}]}`, "branch: write one line"},
 		{"two-line branch", `{"branch": "a\nb", "steps": [{"title": "t", "do": ["d"], "verify": ["v"]}]}`, "branch: write one line"},
@@ -55,6 +56,7 @@ func TestLoad(t *testing.T) {
 }
 
 func TestRender(t *testing.T) {
+	t.Parallel()
 	f, err := load(t, valid)
 	if err != nil {
 		t.Fatal(err)

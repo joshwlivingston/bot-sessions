@@ -245,6 +245,7 @@ var serialTests = map[string]string{
 	"internal/chatcheck/chatcheck_test.go:TestCheck":                           "swaps the package's Wait",
 	"internal/chatcheck/chatcheck_test.go:TestCheckWaitsForLateText":           "swaps the package's Wait",
 	"internal/chatcheck/chatcheck_test.go:TestCheckDeniesFirst":                "swaps the package's Wait",
+	"internal/chatcheck/chatcheck_test.go:TestCheckDeniesUnshown":              "swaps the package's Wait",
 	"session_test.go:TestSessionReleasesClaimWhenClaudeFailsToStart":           "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestSessionFreshFailureNamesTheRecovery":                  "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestDraftSessionKeepsThePromptWhenClaudeFailsToStart":     "runs the session wrapper in the test process, which changes its folder",
@@ -253,6 +254,7 @@ var serialTests = map[string]string{
 	"wait_unix_test.go:TestWaitStopsOnInterrupt":                               "sends SIGINT, which reaches every test that waits for it",
 	"main_test.go:TestCompleteWritesNothingToStderr":                           "a completion request points os.Stderr at the null device",
 	"main_test.go:TestCompleteFlagErrorWritesNothingToStderr":                  "a completion request points os.Stderr at the null device",
+	"internal/codex/approval_test.go:TestApprovalChatCheck":                    "swaps chatcheck.Wait",
 }
 
 // TestTestsRunInParallel fails on each t.Chdir call in the module's test

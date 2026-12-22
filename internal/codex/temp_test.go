@@ -7,6 +7,7 @@ import (
 )
 
 func TestSessionTemp(t *testing.T) {
+	t.Parallel()
 	const system, user = `C:\WINDOWS\TEMP`, `C:\Users\a\AppData\Local\Temp`
 	fallback := func() (string, error) { return user, nil }
 	for _, tc := range []struct {
