@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -60,13 +61,20 @@ func (o opening) firstPrompt() string {
 // With ask, it asks the opt-in question first. before runs after every
 // check, just before the worktrees are created, and may be nil.
 func (e *env) openNew(root string, sessions []opening, ask bool, before func() error, stdout io.Writer) error {
-	if ask && slices.ContainsFunc(sessions, func(s opening) bool {
-		a, err := e.agentNamed(e.selectedProvider(s.Issue))
-		// Only Claude Code's opt-in writes its hooks so far.
-		return err == nil && a.Name() == defaultAgent
-	}) {
-		if err := e.askOptIn(e, root, stdout); err != nil {
-			return err
+	if ask {
+		// Each agent gets its own question, in the order the sessions name
+		// them.
+		var agents []agent.Agent
+		for _, s := range sessions {
+			a, err := e.agentNamed(e.selectedProvider(s.Issue))
+			if err == nil && !slices.ContainsFunc(agents, func(b agent.Agent) bool { return b.Name() == a.Name() }) {
+				agents = append(agents, a)
+			}
+		}
+		for _, a := range agents {
+			if err := e.askOptIn(e, root, a, stdout); err != nil {
+				return err
+			}
 		}
 	}
 	if err := e.ensurePlanFolder(root, planDir, stdout); err != nil {
@@ -539,37 +547,54 @@ func (e *env) ignoreFolder(root, folder string) (string, error) {
 }
 
 // optInDeclined is the file in sessionsDir that records a no to the opt-in
-// question, so start asks only once in each repository.
+// question for Claude Code, so start asks only once in each repository.
+// Another agent's file adds a dash and the agent's name.
 const optInDeclined = "opt-in-declined"
 
-// offerOptIn asks once whether to write the opt-in hooks into root's
-// .claude/settings.json. A yes writes them, and an empty line or any other
-// answer records a no. When input ends before an answer, as in a script,
-// nothing is written or recorded, so the question comes back in a terminal.
-func (e *env) offerOptIn(root string, stdout io.Writer) error {
-	if e.claude.OptedIn(root, managedCalls) {
+// declinedFile is the file that records a no to a's opt-in question.
+func declinedFile(a agent.Agent) string {
+	if a.Name() == defaultAgent {
+		return optInDeclined
+	}
+	return optInDeclined + "-" + a.Name()
+}
+
+// offerOptIn asks once whether to write a's opt-in files into root. A yes
+// writes them, and an empty line or any other answer records a no for a.
+// When input ends before an answer, as in a script, nothing is written or
+// recorded, so the question comes back in a terminal.
+func (e *env) offerOptIn(root string, a agent.Agent, stdout io.Writer) error {
+	if a.OptedIn(root, managedCalls) {
 		return nil
 	}
 	dir, err := e.sessionsDir(e)
 	if err != nil {
 		return err
 	}
-	marker := filepath.Join(dir, optInDeclined)
+	marker := filepath.Join(dir, declinedFile(a))
 	if _, err := os.Stat(marker); err == nil {
 		return nil
 	}
-	fmt.Fprint(stdout, "Cover every Claude session in this repo? This writes .claude/settings.json. [y/N] ")
+	files, err := a.OptIn(root, rulesCalls(), managedCalls)
+	if err != nil {
+		return err
+	}
+	var paths []string
+	for _, f := range files {
+		paths = append(paths, f.Path)
+	}
+	fmt.Fprintf(stdout, "Cover every %s session in this repo? This writes %s. [y/N] ", strings.ToUpper(a.Name()[:1])+a.Name()[1:], strings.Join(paths, " and "))
 	answer, ok := readLine(e.stdin)
 	if !ok {
 		fmt.Fprintln(stdout)
 		return nil
 	}
-	if a := strings.ToLower(strings.TrimSpace(answer)); a == "y" || a == "yes" {
-		files, err := writeOptIn(root, e.claude)
+	if ans := strings.ToLower(strings.TrimSpace(answer)); ans == "y" || ans == "yes" {
+		files, err := writeOptIn(root, a)
 		if err != nil {
 			return err
 		}
-		printOptIn(stdout, e.claude, files)
+		printOptIn(stdout, a, files)
 		return nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {

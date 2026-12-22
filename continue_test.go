@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -69,7 +70,7 @@ func fakeStart(t *testing.T, e *env, system string) *[][]string {
 	t.Helper()
 	var argvs [][]string
 	// The opt-in question has its own tests.
-	e.askOptIn = func(*env, string, io.Writer) error { return nil }
+	e.askOptIn = func(*env, string, agent.Agent, io.Writer) error { return nil }
 	// Every number names an issue.
 	e.fetchNumbers = func(*env, string, string, []int) (map[int][]int, error) { return map[int][]int{}, nil }
 	// Every issue last changed before its plan was saved.

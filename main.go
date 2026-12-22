@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/codex"
@@ -126,8 +127,8 @@ type env struct {
 	// gh.ReadyLabel, and returns them with the repository as gh's --repo
 	// takes it: OWNER/NAME on github.com, and HOST/OWNER/NAME elsewhere.
 	fetchUnlabeled func(e *env, root, remote string, issues []int) (unlabeled []int, repo string, err error)
-	// askOptIn asks whether to opt the repository in.
-	askOptIn func(e *env, root string, stdout io.Writer) error
+	// askOptIn asks whether to opt the repository in for an agent.
+	askOptIn func(e *env, root string, a agent.Agent, stdout io.Writer) error
 	// runCommand runs one command that continue prints. With ask false, plan
 	// and build skip the opt-in question.
 	runCommand func(e *env, s step, ask bool, stdout, stderr io.Writer) error

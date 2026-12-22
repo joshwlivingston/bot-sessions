@@ -544,11 +544,11 @@ const optInQuestion = "Cover every Claude session in this repo? This writes .cla
 
 // planAsking runs plan for issue with the opt-in question on and input as
 // the answers.
-func planAsking(t *testing.T, e *env, issue, input string) string {
+func planAsking(t *testing.T, e *env, issue, input string, flags ...string) string {
 	t.Helper()
 	e.askOptIn = (*env).offerOptIn
 	setStdin(e, input)
-	code, stdout, stderr := runPlanCode(e, issue)
+	code, stdout, stderr := runPlanCode(e, append([]string{issue}, flags...)...)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -600,6 +600,64 @@ func TestPlanOptInNoIsRemembered(t *testing.T) {
 				t.Errorf("second plan: stdout = %q, want no question", stdout)
 			}
 		})
+	}
+}
+
+const codexOptInQuestion = "Cover every Codex session in this repo? This writes .codex/config.toml and .codex/hooks.json. [y/N] "
+
+func TestPlanOptInAsksEachAgent(t *testing.T) {
+	t.Parallel()
+	codex := []string{"--provider", "codex"}
+	for _, tc := range []struct {
+		name          string
+		first, second []string
+		asks          string
+	}{
+		{"Claude Code first", nil, codex, codexOptInQuestion},
+		{"Codex first", codex, nil, optInQuestion},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			e := testEnv(t, dir)
+			fakeStart(t, e, "windows")
+			stdout := planAsking(t, e, "14", "n\n", tc.first...)
+			if strings.Count(stdout, "Cover every") != 1 || strings.Contains(stdout, tc.asks) {
+				t.Errorf("first plan: stdout = %q, want one question for the other agent", stdout)
+			}
+			if stdout := planAsking(t, e, "16", "n\n", tc.second...); !strings.HasPrefix(stdout, tc.asks+"started ") {
+				t.Errorf("second plan: stdout = %q, want %q, then the session", stdout, tc.asks)
+			}
+			if stdout := planAsking(t, e, "12", "y\n", tc.second...); strings.Contains(stdout, "Cover every") {
+				t.Errorf("third plan: stdout = %q, want no question after both answers", stdout)
+			}
+			for _, f := range []string{optInDeclined, optInDeclined + "-codex"} {
+				if _, err := os.Stat(filepath.Join(dir, ".git", "bot-sessions", f)); err != nil {
+					t.Errorf("%s: %v, want the no recorded", f, err)
+				}
+			}
+			for _, f := range []string{".claude", ".codex"} {
+				if _, err := os.Stat(filepath.Join(dir, f)); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("%s: %v, want it missing", f, err)
+				}
+			}
+		})
+	}
+}
+
+func TestPlanOptInCodexYesWritesFiles(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	stdout := planAsking(t, e, "14", "y\n", "--provider", "codex")
+	if want := codexOptInQuestion + "wrote .codex/config.toml; review and commit it\nwrote .codex/hooks.json; review and commit it\n" + codexTrustSteps; !strings.HasPrefix(stdout, want) {
+		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	}
+	if strings.Contains(planAsking(t, e, "16", "y\n", "--provider", "codex"), codexOptInQuestion) {
+		t.Error("second plan asked again after a yes")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".claude")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf(".claude: %v, want it missing", err)
 	}
 }
 
