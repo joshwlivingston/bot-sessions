@@ -205,6 +205,31 @@ func TestCodexSessionDraftPermissions(t *testing.T) {
 	}
 }
 
+func TestCodexSetupReadOnly(t *testing.T) {
+	installCodexHelper(t)
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, runtime.GOOS)
+	file := filepath.Join(t.TempDir(), "args")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", file)
+	var stderr strings.Builder
+	if code := e.run([]string{"setup", "--agent", "codex", "--agent-args", "-s workspace-write"}, io.Discard, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	argv, profile, folders := codexPermissions(t, file)
+	if !strings.HasPrefix(profile, "bot_sessions_") || len(folders) != 0 {
+		t.Fatalf("profile %q, folders %q, want a bot-sessions profile without writable folders", profile, folders)
+	}
+	for _, want := range []string{"permissions." + profile + `.extends=":read-only"`, "permissions." + profile + ".network.enabled=true"} {
+		if !slices.Contains(argv, want) {
+			t.Errorf("args %q, want %s", argv, want)
+		}
+	}
+	if slices.Contains(argv, "-s") || slices.Contains(argv, "workspace-write") {
+		t.Errorf("args %q, want the sandbox option removed", argv)
+	}
+}
+
 func TestCodexSessionWithoutDraftAccess(t *testing.T) {
 	installCodexHelper(t)
 	for _, tc := range []struct{ mode, draft string }{
