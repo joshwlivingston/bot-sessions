@@ -34,7 +34,11 @@ func (Claude) WriteDecision(w io.Writer, _ agent.ToolUse, d agent.Decision) int 
 	if d.Input != nil {
 		out["updatedInput"] = d.Input
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": out})
+	output := map[string]any{"hookSpecificOutput": out}
+	if d.Message != "" {
+		output["systemMessage"] = d.Message
+	}
+	_ = json.NewEncoder(w).Encode(output)
 	return 0
 }
 

@@ -59,6 +59,30 @@ func ShowDrafts(dir string, args []string, mode string, commands Commands, resol
 	return drafts, nil
 }
 
+// showAction describes bot-sessions show: its prompt is the markdown of
+// each draft that the shown command sends. Showing a draft changes nothing,
+// so the call runs without a prompt and leaves Drafts empty.
+func showAction(dir string, args []string, mode string, commands Commands, resolve Resolver) (Action, error) {
+	drafts, err := ShowDrafts(dir, args[1:], mode, commands, resolve)
+	if err != nil {
+		return Action{}, err
+	}
+	var texts []string
+	for _, d := range drafts {
+		texts = append(texts, chatcheck.Markdown(d))
+	}
+	return Action{Dir: dir, Args: args, Prompt: strings.Join(texts, "\n"), Targets: Targets{Auto: true}}, nil
+}
+
+// ShowMessage is the text that the agent's UI shows in the maintainer's
+// chat for a, or "" when a doesn't run bot-sessions show.
+func ShowMessage(a Action) string {
+	if CommandName(a.Args) != ShowCommand {
+		return ""
+	}
+	return a.Prompt
+}
+
 // shownDir is the folder that records the drafts that bot-sessions show
 // showed in dir's repository: shown in the bot-sessions folder of the Git
 // common directory, which every worktree shares.

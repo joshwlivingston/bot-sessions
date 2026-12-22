@@ -28,10 +28,12 @@ const (
 
 // Decision is a tool hook's answer: allow, ask or deny, with its text. The
 // permission prompt shows the text of ask and deny. Input, when it is set,
-// replaces the tool's input.
+// replaces the tool's input. Message, when it is set, is text that the
+// agent's UI shows to the maintainer in the chat.
 type Decision struct {
 	Kind, Text string
 	Input      any
+	Message    string
 }
 
 // TurnEvent is the input of a hook that runs when a turn ends or when the

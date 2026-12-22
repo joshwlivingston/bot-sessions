@@ -18,7 +18,9 @@ import (
 // hookOutput is the approval hook's output for Claude Code.
 type hookOutput struct {
 	Decision, Reason string
-	Input            Call
+	// Message is the hook's systemMessage.
+	Message string
+	Input   Call
 	// Fields are the updated input's JSON fields.
 	Fields map[string]any
 }
@@ -42,6 +44,7 @@ func runHook(t *testing.T, dir, transcript string, resolve Resolver, args ...str
 		t.Fatalf("exit code %d, stderr %q", code, stderr.String())
 	}
 	var out struct {
+		SystemMessage      string
 		HookSpecificOutput struct {
 			HookEventName, PermissionDecision, PermissionDecisionReason string
 			UpdatedInput                                                json.RawMessage
@@ -51,7 +54,7 @@ func runHook(t *testing.T, dir, transcript string, resolve Resolver, args ...str
 		t.Fatalf("stdout %q: %v", stdout.String(), err)
 	}
 	h := out.HookSpecificOutput
-	got := hookOutput{Decision: h.PermissionDecision, Reason: h.PermissionDecisionReason}
+	got := hookOutput{Decision: h.PermissionDecision, Reason: h.PermissionDecisionReason, Message: out.SystemMessage}
 	if len(h.UpdatedInput) > 0 {
 		if err := json.Unmarshal(h.UpdatedInput, &got.Input); err != nil {
 			t.Fatal(err)
@@ -177,8 +180,10 @@ func TestHookAllowsAuto(t *testing.T) {
 	}
 }
 
-func TestHookDeniesAutoUnshown(t *testing.T) {
-	t.Setenv(session.ModeEnv, "build")
+// submitRepo is a repository with issue 3's worktree on feat/x and its pull
+// request draft, and an origin on GitHub. It returns the main worktree.
+func submitRepo(t *testing.T) string {
+	t.Helper()
 	repo := branchRepo(t, "main")
 	top, err := exec.Command("git", "-C", repo, "rev-parse", "--show-toplevel").Output()
 	if err != nil {
@@ -191,6 +196,12 @@ func TestHookDeniesAutoUnshown(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(repo, "plans", "3.pr.md"), "feat: add x\n\nAdds x.\n")
+	return repo
+}
+
+func TestHookDeniesAutoUnshown(t *testing.T) {
+	t.Setenv(session.ModeEnv, "build")
+	repo := submitRepo(t)
 	auto := func(_ string, _ []string) (Targets, error) { return Targets{Auto: true}, nil }
 	unshown := chatTranscript(t, "Submitting.")
 	got := runHook(t, repo, unshown, auto, "submit", "3")
@@ -219,5 +230,41 @@ func TestHookPassesOtherTools(t *testing.T) {
 	}
 	if got := runHook(t, t.TempDir(), "", nil, "status"); got.Decision != "deny" {
 		t.Errorf("run tool control: output = %+v, want a deny", got)
+	}
+}
+
+func TestHookShow(t *testing.T) {
+	t.Setenv(session.ModeEnv, "build")
+	repo := submitRepo(t)
+	auto := func(_ string, _ []string) (Targets, error) { return Targets{Auto: true}, nil }
+	unshown := chatTranscript(t, "Submitting.")
+	got := runHook(t, repo, unshown, auto, "show", "submit", "3")
+	a, err := Describe(repo, []string{"show", "submit", "3"}, "build", testCommands, auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Action: bot-sessions submit\nRepository: o/r (from the origin remote)\nIssue: #3\nBase: main\nTitle: feat: add x\n\n```\nAdds x.\n```\n"
+	if got.Decision != "allow" || got.Message != want || got.Input.Approval != Hash(a) {
+		t.Errorf("show: output = %+v, want an allow with the draft as its message", got)
+	}
+	if got := runHook(t, repo, unshown, auto, "submit", "3"); got.Decision != "deny" || got.Message != "" {
+		t.Errorf("before show records the draft: output = %+v, want a deny", got)
+	}
+	drafts, err := ShowDrafts(repo, []string{"submit", "3"}, "build", testCommands, auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordShown(repo, drafts[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := runHook(t, repo, unshown, auto, "submit", "3"); got.Decision != "allow" || got.Input.Approval == "" {
+		t.Errorf("after show: output = %+v, want an allow with a hash", got)
+	}
+	writeFile(t, filepath.Join(repo, "plans", "3.pr.md"), "feat: add x\n\nAdds x and y.\n")
+	if got := runHook(t, repo, unshown, auto, "submit", "3"); got.Decision != "deny" || !strings.HasPrefix(got.Reason, chatcheck.DenyUnshown) {
+		t.Errorf("after the body changed: output = %+v, want a deny", got)
+	}
+	if got := runHook(t, repo, unshown, auto, "show", "build", "3"); got.Decision != "deny" || !strings.Contains(got.Reason, "sends no title or body") {
+		t.Errorf("show without a draft: output = %+v, want a deny", got)
 	}
 }

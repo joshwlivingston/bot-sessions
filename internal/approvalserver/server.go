@@ -171,6 +171,9 @@ func (s *Server) check(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallTo
 	if denied {
 		return deny(text), nil
 	}
+	if msg := approval.ShowMessage(a); msg != "" {
+		return result(map[string]any{"systemMessage": msg}), nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.warnings == nil {

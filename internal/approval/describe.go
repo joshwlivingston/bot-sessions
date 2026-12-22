@@ -70,6 +70,9 @@ func hasFlag(args []string, name string) bool {
 func describe(dir string, args []string, mode string, commands Commands, resolve Resolver) (Action, error) {
 	dir = filepath.Clean(dir)
 	name := CommandName(args)
+	if name == ShowCommand {
+		return showAction(dir, args, mode, commands, resolve)
+	}
 	rest := args
 	if name != "" {
 		rest = args[1:]
