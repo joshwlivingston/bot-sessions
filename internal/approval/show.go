@@ -20,9 +20,9 @@ const ShowCommand = "show"
 const MaxShown = 10000
 
 // ShowDrafts describes the bot-sessions command args in dir, and returns
-// each draft whose title and body the command sends. It returns an error
-// when the command sends no title or body, or when it sends one that
-// bot-sessions can't read.
+// each draft whose title and body the command sends, or whose plan it
+// approves. It returns an error when the command sends no title, body or
+// plan, or when it sends a title or body that bot-sessions can't read.
 func ShowDrafts(dir string, args []string, mode string, commands Commands, resolve Resolver) ([]chatcheck.Draft, error) {
 	name := CommandName(args)
 	switch {
@@ -38,7 +38,7 @@ func ShowDrafts(dir string, args []string, mode string, commands Commands, resol
 	command := "bot-sessions " + strings.Join(args, " ")
 	var drafts []chatcheck.Draft
 	for _, d := range a.Drafts {
-		if len(d.Titles)+len(d.Bodies) == 0 {
+		if len(d.Titles)+len(d.Bodies)+len(d.Plans) == 0 {
 			continue
 		}
 		for _, texts := range [][]chatcheck.Text{d.Titles, d.Bodies} {
@@ -54,7 +54,7 @@ func ShowDrafts(dir string, args []string, mode string, commands Commands, resol
 		drafts = append(drafts, d)
 	}
 	if len(drafts) == 0 {
-		return nil, fmt.Errorf("%s sends no title or body, so bot-sessions show has nothing to show", command)
+		return nil, fmt.Errorf("%s sends no title, body or plan, so bot-sessions show has nothing to show", command)
 	}
 	return drafts, nil
 }

@@ -240,6 +240,7 @@ func TestMarkdown(t *testing.T) {
 		Bodies:  []Text{{Text: "The draft shows in chat.\n\n```\nbot-sessions show submit 709\n```\n\nCloses #709\n", Known: true}},
 	}
 	assertGolden(t, "markdown-submit", Markdown(submit))
+	assertGolden(t, "markdown-plan", Markdown(plans[0]))
 }
 
 func TestCheckShown(t *testing.T) {
@@ -272,5 +273,13 @@ func TestCheckShown(t *testing.T) {
 	both := []Draft{drafts[0], plans[0]}
 	if got, deny := Check(transcript(t, "Filing it."), both, true, shownHash(hash), "", readTurn); got != DenyUnshownPlan+"\n\n"+missingPlan || !deny {
 		t.Errorf("Check with a plan = %q, %v, want %q, true", got, deny, DenyUnshownPlan+"\n\n"+missingPlan)
+	}
+	if got, deny := Check(transcript(t, "Approving it."), plans, false, shownHash(DraftHash(plans[0])), "", readTurn); got != "" || deny {
+		t.Errorf("Check with the plan shown = %q, %v, want none", got, deny)
+	}
+	changedPlan := plans[0]
+	changedPlan.Plans = []Plan{{Path: "/repo/plans/14.draft.md", Text: "# Plan for #14\n\n## 1. Do it again\n"}}
+	if got, deny := Check(transcript(t, "Approving it."), []Draft{changedPlan}, false, shownHash(DraftHash(plans[0])), "", readTurn); !strings.HasPrefix(got, DenyUnshownPlan) || !deny {
+		t.Errorf("Check with a changed plan = %q, %v, want the unshown plan denial", got, deny)
 	}
 }

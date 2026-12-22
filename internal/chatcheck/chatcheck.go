@@ -52,7 +52,7 @@ const DenyUnread = "bot-sessions approval can't read a title or body that the sh
 //
 // When deny is set, Check denies on every run while the chat lacks a draft.
 // Otherwise it warns. Check denies on every run while the chat lacks a plan,
-// whatever deny is. A title and body that shown reports count as shown,
+// whatever deny is. A title, body and plan that shown reports count as shown,
 // whatever the chat holds. shown may be nil. next is the command that shows
 // the drafts, which a denial names on a Next line for each draft whose title
 // or body the chat lacks.
@@ -91,14 +91,14 @@ func Check(path string, drafts []Draft, deny bool, shown func(Draft) bool, next 
 	return "", false
 }
 
-// unshownDrafts returns drafts without the titles and bodies that shown
-// reports. A plan counts only in chat, so it stays. A draft with a title or
-// body that bot-sessions can't read stays too, because nobody saw that text.
+// unshownDrafts returns drafts without the titles, bodies and plans that
+// shown reports. A draft with a title or body that bot-sessions can't read
+// stays, because nobody saw that text.
 func unshownDrafts(drafts []Draft, shown func(Draft) bool) []Draft {
 	var left []Draft
 	for _, d := range drafts {
 		if shown != nil && known(d) && shown(d) {
-			d.Titles, d.Bodies = nil, nil
+			d.Titles, d.Bodies, d.Plans = nil, nil, nil
 		}
 		if len(d.Titles)+len(d.Bodies)+len(d.Plans) > 0 {
 			left = append(left, d)
@@ -155,9 +155,10 @@ type Draft struct {
 }
 
 // Markdown shows d for the maintainer: the action, the repository, each
-// detail and each title, one per line, then each body in a fenced code block.
-// Each fence is one backtick longer than the longest run of backticks in its
-// body, so a code block inside the body stays inside it.
+// detail and each title, one per line, then each body in a fenced code block,
+// then each plan as render-plan printed it. Each fence is one backtick longer
+// than the longest run of backticks in its body, so a code block inside the
+// body stays inside it.
 func Markdown(d Draft) string {
 	lines := []string{"Action: " + d.Action, "Repository: " + d.Repo}
 	lines = append(lines, d.Details...)
@@ -168,6 +169,9 @@ func Markdown(d Draft) string {
 		body := strings.TrimRight(strings.ReplaceAll(b.Text, "\r\n", "\n"), "\n")
 		fence := strings.Repeat("`", max(3, longestBacktickRun(body)+1))
 		lines = append(lines, "", fence, body, fence)
+	}
+	for _, p := range d.Plans {
+		lines = append(lines, "", strings.TrimRight(strings.ReplaceAll(p.Text, "\r\n", "\n"), "\n"))
 	}
 	return strings.Join(lines, "\n") + "\n"
 }
@@ -186,11 +190,15 @@ func longestBacktickRun(s string) int {
 	return longest
 }
 
-// DraftHash identifies d's action, repository, details, titles and bodies.
-// A draft whose text changes gets another hash. Plans count only in chat,
-// so the hash leaves them out.
+// DraftHash identifies d's action, repository, details, titles, bodies and
+// plans. A draft whose text changes gets another hash. A draft without plans
+// keeps the hash that it had before plans counted.
 func DraftHash(d Draft) string {
-	data, _ := json.Marshal([]any{d.Action, d.Repo, d.Details, d.Titles, d.Bodies})
+	fields := []any{d.Action, d.Repo, d.Details, d.Titles, d.Bodies}
+	if len(d.Plans) > 0 {
+		fields = append(fields, d.Plans)
+	}
+	data, _ := json.Marshal(fields)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 

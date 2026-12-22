@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func runShowArgs(e *env, args ...string) (int, string, string) {
@@ -61,11 +62,56 @@ func TestShowIssueRecordsTheDraft(t *testing.T) {
 	}
 }
 
+func TestShowPlan(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"build", "14"}, {"approve", "14"}, {"14"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Parallel()
+			e, wt := handOffPlan(t, false)
+			if _, err := e.updateRecord(wt, func(r *session.Session) {
+				r.TakeNext()
+				r.RecordNext([]string{"build", "14"})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			plan := writeRendered(t, e.dir, 14, draftFile(14), "Plan")
+			code, stdout, stderr := runShowArgs(e, args...)
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+			}
+			action := "build"
+			if args[0] == "approve" {
+				action = "approve"
+			}
+			if want := "Action: bot-sessions " + action + "\n"; !strings.HasPrefix(stdout, want) {
+				t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+			}
+			if !strings.HasSuffix(stdout, "\n\n"+plan) {
+				t.Errorf("stdout = %q, want it to end with the plan %q", stdout, plan)
+			}
+			shown := func() bool {
+				drafts, err := approval.ShowDrafts(e.dir, args, "", approvalCommands(), e.approvalTargets)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return approval.ShownDraft(e.dir)(drafts[0])
+			}
+			if !shown() {
+				t.Error("the plan isn't recorded as shown")
+			}
+			writeRendered(t, e.dir, 14, draftFile(14), "Other plan")
+			if shown() {
+				t.Error("the changed plan is recorded as shown")
+			}
+		})
+	}
+}
+
 func TestShowRefusesACommandWithoutADraft(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	code, stdout, stderr := runShowArgs(e, "draft", "Add the bug label.")
-	if want := "bot-sessions show: bot-sessions draft Add the bug label. sends no title or body, so bot-sessions show has nothing to show\n"; code != 1 || stdout != "" || stderr != want {
+	if want := "bot-sessions show: bot-sessions draft Add the bug label. sends no title, body or plan, so bot-sessions show has nothing to show\n"; code != 1 || stdout != "" || stderr != want {
 		t.Errorf("show = %d, %q, %q, want 1, \"\", %q", code, stdout, stderr, want)
 	}
 }
