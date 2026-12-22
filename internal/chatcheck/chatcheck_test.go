@@ -223,6 +223,7 @@ func TestCheckWaitsForLateText(t *testing.T) {
 }
 
 func TestMarkdown(t *testing.T) {
+	t.Parallel()
 	issue := Draft{
 		Action:  "bot-sessions issue",
 		Repo:    "o/r",

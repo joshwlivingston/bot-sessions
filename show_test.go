@@ -16,6 +16,7 @@ func runShowArgs(e *env, args ...string) (int, string, string) {
 }
 
 func TestShowSubmit(t *testing.T) {
+	t.Parallel()
 	e, _, root := submitRepo(t)
 	writePRDraft(t, root, 12, "feat: add a\n\nAdds a.\n\nCloses #12.\n")
 	code, stdout, stderr := runShowArgs(e, "submit", "12")
@@ -30,6 +31,7 @@ func TestShowSubmit(t *testing.T) {
 }
 
 func TestShowIssueRecordsTheDraft(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	e := testEnv(t, dir)
 	body := filepath.Join(dir, "body.md")
@@ -60,6 +62,7 @@ func TestShowIssueRecordsTheDraft(t *testing.T) {
 }
 
 func TestShowRefusesACommandWithoutADraft(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newRepo(t))
 	code, stdout, stderr := runShowArgs(e, "draft", "Add the bug label.")
 	if want := "bot-sessions show: bot-sessions draft Add the bug label. sends no title or body, so bot-sessions show has nothing to show\n"; code != 1 || stdout != "" || stderr != want {

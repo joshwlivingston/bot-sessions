@@ -243,6 +243,7 @@ var serialTests = map[string]string{
 	"internal/chatcheck/chatcheck_test.go:TestCheckWaitsForLateText":           "swaps the package's Wait",
 	"internal/chatcheck/chatcheck_test.go:TestCheckDeniesFirst":                "swaps the package's Wait",
 	"internal/chatcheck/chatcheck_test.go:TestCheckDeniesUnshown":              "swaps the package's Wait",
+	"internal/chatcheck/chatcheck_test.go:TestCheckShown":                      "swaps the package's Wait",
 	"session_test.go:TestSessionReleasesClaimWhenClaudeFailsToStart":           "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestSessionFreshFailureNamesTheRecovery":                  "runs the session wrapper in the test process, which changes its folder",
 	"session_test.go:TestDraftSessionKeepsThePromptWhenClaudeFailsToStart":     "runs the session wrapper in the test process, which changes its folder",
