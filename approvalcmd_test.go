@@ -542,6 +542,8 @@ func TestApprovalTargetsAutoRestart(t *testing.T) {
 		{[]string{"restart"}, []string{"restart", "7", "--mode", "build"}, true},
 		{nil, []string{"restart", "7", "--mode", "plan"}, false},
 		{[]string{"plan"}, []string{"restart", "7", "--mode", "plan", "--auto", "plan"}, false},
+		{[]string{"plan"}, []string{"restart", "7", "--mode", "plan", "--fresh"}, false},
+		{[]string{"restart"}, []string{"restart", "7", "--mode", "plan", "--fresh"}, true},
 	} {
 		writeAuto(t, repo, tt.names...)
 		targets, err := e.approvalTargets(e.dir, tt.args)

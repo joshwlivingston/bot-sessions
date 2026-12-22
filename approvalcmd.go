@@ -104,7 +104,8 @@ func (e env) approvalTargets(dir string, args []string) (approval.Targets, error
 			var autoErr error
 			if name == "restart" {
 				mode, _ := flags.GetString("mode")
-				t.Auto, autoErr = e.restartRunsAuto(root, t.Issues, mode)
+				fresh, _ := flags.GetBool("fresh")
+				t.Auto, autoErr = e.restartRunsAuto(root, t.Issues, mode, fresh)
 			} else {
 				t.Auto, autoErr = e.runsAuto(root, name, t.Issues)
 			}
@@ -131,8 +132,9 @@ func alwaysAsks(word string) bool {
 }
 
 // resolveTargets also returns the command's name, which is "" for the root
-// command, and its parsed flags. Approval cannot run a command's preflight or interactive picker.
-// Parse its flags with Cobra and use only the read side of its selector.
+// command, and its parsed flags. Approval cannot run a command's preflight
+// or interactive picker. Parse its flags with Cobra and use only the read
+// side of its selector.
 func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name string, flags *pflag.FlagSet, err error) {
 	e.dir = dir
 	e.callerDirs = nil
