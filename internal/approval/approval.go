@@ -209,7 +209,7 @@ type Commands map[string]Command
 func Evaluate(command, psExe, cwd, mode, self string, commands Commands, resolve Resolver) Decision {
 	var d Decision
 	parts := d.walkLine(command, psExe, cwd, mode, self, commands, resolve, 0)
-	// The first denial names the command that the line runs first.
+	// A denial from the walk takes priority over the issue-creation denial.
 	if denial := session.DenyIssueCreate(mode); d.creates && denial != "" && d.Denial == "" {
 		d.Denial = denial
 	}
