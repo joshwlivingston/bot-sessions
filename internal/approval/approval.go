@@ -202,8 +202,10 @@ func Evaluate(command, psExe, cwd, mode, self string, resolve Resolver) Decision
 	return d
 }
 
-func Protected(name, mode string, skip bool) bool {
-	return slices.Contains(sessionCommands, name) || name == "issue" || isNextArg(name) ||
+// Protected reports whether bot-sessions asks the maintainer before it runs
+// the command name with args, the arguments after the -C options.
+func Protected(name string, args []string, mode string, skip bool) bool {
+	return slices.Contains(sessionCommands, name) || name == "issue" || isNextArg(name) && !previewsNext(args) ||
 		name == "review-gate" && skip || name == "draft" && mode == session.SetupMode
 }
 
@@ -1451,24 +1453,15 @@ func runsRoot(c shellCommand, first int) bool {
 
 // nextPrompt describes bot-sessions N, which runs each issue's next
 // workflow step: the repository and each argument, with issue numbers as
-// #N. It returns "" for --help and --version, which print text and act on
-// nothing.
+// #N. It returns "" for --help, --version and a dry run, which print text
+// and act on nothing.
 func nextPrompt(c shellCommand, call botSessionsCall, mode string) string {
 	args, expanded := c.words[call.first:], c.changesFrom(call.start)
-	// Cobra parses the root command's flags with pflag too.
-	flags := pflag.NewFlagSet("bot-sessions", pflag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	help := flags.BoolP("help", "h", false, "")
-	version := flags.BoolP("version", "v", false, "")
-	flags.StringP("mode", "m", "", "")
-	flags.BoolP("all", "a", false, "")
-	flags.BoolP("yes", "y", false, "")
-	flags.BoolP("dry-run", "n", false, "")
-	flags.Bool("issues-only", false, "")
-	flags.Bool("prs-only", false, "")
-	flags.String("agent", "", "")
-	flags.String("agent-args", "", "")
-	if flags.Parse(args) == nil && (*help || *version) && !expanded {
+	flags := nextFlags()
+	parsed := flags.Parse(args) == nil
+	help, _ := flags.GetBool("help")
+	version, _ := flags.GetBool("version")
+	if !expanded && (parsed && (help || version) || previewsNext(args)) {
 		return ""
 	}
 	p := &promptLines{}
@@ -1481,6 +1474,44 @@ func nextPrompt(c shellCommand, call botSessionsCall, mode string) string {
 	addArguments(p, args)
 	addHandOff(p, "", mode)
 	return p.String()
+}
+
+// nextFlags is the root command's flag set without -C. Cobra parses the root
+// command's flags with pflag too.
+func nextFlags() *pflag.FlagSet {
+	flags := pflag.NewFlagSet("bot-sessions", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.BoolP("help", "h", false, "")
+	flags.BoolP("version", "v", false, "")
+	flags.StringP("mode", "m", "", "")
+	flags.BoolP("all", "a", false, "")
+	flags.BoolP("yes", "y", false, "")
+	flags.BoolP("dry-run", "n", false, "")
+	flags.Bool("issues-only", false, "")
+	flags.Bool("prs-only", false, "")
+	flags.String("agent", "", "")
+	flags.String("agent-args", "", "")
+	return flags
+}
+
+// previewsNext reports whether args, the arguments after bot-sessions and
+// its -C options, run bot-sessions N as a dry run, which prints each step and
+// runs none. A word that names a subcommand, or a flag that the root command
+// lacks, means bot-sessions may run something else.
+func previewsNext(args []string) bool {
+	flags := nextFlags()
+	if flags.Parse(args) != nil {
+		return false
+	}
+	if dry, _ := flags.GetBool("dry-run"); !dry {
+		return false
+	}
+	for _, a := range flags.Args() {
+		if !issuerange.IsArg(a) {
+			return false
+		}
+	}
+	return true
 }
 
 // addHandOff says when a session that runs bot-sessions sub hands its tab

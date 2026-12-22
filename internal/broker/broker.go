@@ -276,7 +276,7 @@ func (b *Broker) consume(r Request, chain []runner.Process, same bool) Response 
 		if !same {
 			mode = session.SetupMode
 		}
-		if len(b.agent.HelperPrograms()) == 0 || !approval.Protected(r.Args[0], mode, r.Skip) {
+		if len(b.agent.HelperPrograms()) == 0 || !approval.Protected(r.Args[0], r.Args, mode, r.Skip) {
 			return Response{OK: true, Mode: b.mode, Self: b.self}
 		}
 		for _, t := range b.tickets {
