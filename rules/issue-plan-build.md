@@ -9,7 +9,7 @@ Each session ends with the command that opens the next step. The session shows t
 1. The capture step happens during other work. A finding outside the task goes to `bot-sessions draft`, which opens a new session that drafts an issue, or a set of linked issues, and files them after [approval](#who-does-what). See [Incidental findings](#incidental-findings). The work continues. The session that sends the finding doesn't plan or start the issues that the draft session files.
 2. The draft step is a new session, started with `draft an issue`. The text after `Message:` is the finding. The session drafts and files one issue, or one set of issues that blockers or parent links join.
     - Search existing issues, as [Before presenting an issue](#checklists) describes. Name each issue that covers part of the message, and leave that part out of the set. If one covers the whole message, stop.
-    - When the message holds more than one issue, ask the maintainer to confirm a split, with each issue and link, before drafting, with a question that keeps the turn going.
+    - When the message holds more than one issue, propose the split before drafting, naming each issue and link. Confirm it with a question that keeps the turn going.
     - Send each unlinked finding to its own `bot-sessions draft` session.
     - Write each title, label and body as [Issues](#issues) describes.
     - Before showing the drafts, ask each question about [behavior or product](#issues) with a question that keeps the turn going. Write each answer into the desired outcome or the acceptance criteria.
