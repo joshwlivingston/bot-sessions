@@ -5,7 +5,7 @@ A review session checks the branch against #N and every issue that its PR closes
 1. Run `bot-sessions review-branch`. It queues two reviews. The diff review checks the diff against the issues. The PR review checks the PR's title and body against the diff, the issues and [Pull requests](#pull-requests). Wait for each with `roborev wait --job <id>`, and read each with `roborev show --job <id>`.
 2. On `Verdict: fail` in the diff review, handle each finding:
     - Finish each unmet criterion in a new commit.
-    - Remove each change outside every criterion that the PR leaves out of its deviations. Remove it in a new commit, and send it to `bot-sessions draft`.
+    - Remove each change outside every criterion in a new commit, and send it to `bot-sessions draft`, unless the PR lists the change as a deviation with a reason.
     - Decline a finding with a one-line reason when it names an exempt change, misreads a criterion, or asks for a criterion that the branch can't meet. Decline a finding that names a deviation that the PR lists with a reason, without asking the maintainer. Record the reason with `roborev comment <id> "<reason>"`. The PR lists each declined unmet criterion as a deviation.
     - When the plan is wrong, run `bot-sessions -C <main worktree> restart N --mode plan --reason "<text>"` with the [run tool](#the-run-tool). When a finding needs planned work that the build session left undone, run the same command with `--mode build`. Show the command in a fenced code block first.
 3. On `Verdict: fail` in the PR review, fix each finding in `plans/N.pr.md` in the main worktree, or decline it with a one-line reason. Record the reason with `roborev comment <id> "<reason>"`.
