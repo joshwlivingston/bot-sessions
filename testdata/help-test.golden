@@ -8,15 +8,15 @@ test prints the commit it tested and the result. It exits 0 when the tests pass,
 
 With --watch, test fetches REF every --interval and tests its newest commit when that commit has no result yet. The results stay in memory until test exits. A failed fetch prints the error, and the next poll tries again. When REF names neither a branch nor a commit hash before its first test, test exits 1. Ctrl+C stops the watch, and test exits 0.
 
-With --draft, each failed commit starts one bot-sessions draft session. Its message names the commit, the test output, and the commits and merged pull requests since the last commit that passed in the same test process. Without --repo, the draft session opens in the repository in the current folder. With --repo, each draft session opens in a new clone in a temporary folder, which is removed after the last session in it ends.
+With --draft, test opens one bot-sessions draft session and leaves the tests to it. The session runs the bot-sessions test command with the same --repo and --ref, and drafts an issue for each failure in its output. When the tests pass, the session files nothing. Without --repo, the draft session opens in the repository in the current folder. With --repo, the draft session opens in a new clone in a temporary folder, which is removed after the last session in it ends. --draft can't be used with --watch.
 
 Usage:
-  bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION]] [--draft [--agent NAME] [--agent-args ARGS]]
+  bot-sessions test [--repo OWNER/REPO] [--ref REF] [--watch [--interval DURATION] | --draft [--agent NAME] [--agent-args ARGS]]
 
 Flags:
       --agent string        choose claude or codex (default claude for new workflows). Codex CLI 0.176.0 or later requires trusted session hooks and human approval. The MCP helper ships with bot-sessions. Install Codex at https://developers.openai.com/codex/cli/
       --agent-args string   pass flags to each session this command opens as one quoted argument, such as "--model opus"
-      --draft               start a bot-sessions draft session for each failed commit
+      --draft               open a bot-sessions draft session that runs the tests and drafts an issue for each failure
   -h, --help                help for test
       --interval DURATION   wait DURATION between fetches with --watch (default 30m0s)
       --ref REF             test REF, a branch on the remote or a commit hash (default "main")
