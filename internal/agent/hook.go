@@ -94,14 +94,4 @@ type Turn struct {
 	// each message on its own, so a code block can't span two of them.
 	// Thinking parts and tool inputs are left out.
 	Texts []string
-	// Results holds the command of each tool use whose input has one, such
-	// as Bash or PowerShell, and its result, in order. A tool use that lacks
-	// a result yet stays out.
-	Results []ToolResult
-}
-
-// ToolResult is the command in a tool use's input, and the text of its
-// result.
-type ToolResult struct {
-	Command, Text string
 }

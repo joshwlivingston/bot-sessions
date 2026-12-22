@@ -251,10 +251,6 @@ not json
 	if want := []string{"Title: x", "Body: y"}; !slices.Equal(got.Texts, want) {
 		t.Errorf("ReadTurn Texts = %q, want %q", got.Texts, want)
 	}
-	want := []agent.ToolResult{{Command: "gh issue create", Text: "PreToolUse:Bash hook error: denied"}, {Command: "ls", Text: "a.txt"}}
-	if !slices.Equal(got.Results, want) {
-		t.Errorf("ReadTurn Results = %q, want %q", got.Results, want)
-	}
 	if _, err := (Claude{}).ReadTurn(filepath.Join(t.TempDir(), "missing.jsonl")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("ReadTurn with a missing file returned error %v, want fs.ErrNotExist", err)
 	}

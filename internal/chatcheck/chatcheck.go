@@ -19,8 +19,8 @@ const NoChatWarning = "Warning: bot-sessions can't read the session's chat, so i
 // off a long body, so the chat is where the maintainer usually reads it.
 const UnshownWarning = "Warning: the chat in this turn lacks this write's exact title or body. Read the full text in this prompt before you approve."
 
-// DenyUnshown starts the hook's denial the first time in a turn that the
-// chat lacks a command's title or body. The agent never sees a warning in the
+// DenyUnshown starts the hook's denial on every run while the turn's chat
+// lacks a command's title or body. The agent never sees a warning in the
 // permission prompt, but it sees a denial.
 const DenyUnshown = "bot-sessions approval blocked this write, because the chat in this turn lacks its exact title or body. Show the draft in chat, with the body in a fenced code block, then run the same command again."
 
@@ -34,21 +34,19 @@ const DenyUnread = "bot-sessions approval can't read a title or body that the sh
 
 // Check reads the current turn's chat from the transcript at path and
 // compares it with drafts. It returns the text that starts the permission
-// prompt, or "" when the chat shows every draft. deny is true when a title
-// or body can't be read, and text is then the whole denial.
+// prompt, or "" when the chat shows every draft. denied is true when
+// text is the whole denial.
 //
-// When command is set and the chat lacks a draft, Check denies the first
-// time in the turn. A Claude Code transcript can lag behind the chat, so
-// once the turn holds that denial for the same command, Check warns instead.
-// An empty command always warns.
-func Check(path string, drafts []Draft, command string, read func(path string) (agent.Turn, error)) (text string, deny bool) {
+// When deny is set, Check denies on every run while the chat lacks a draft.
+// Otherwise it warns.
+func Check(path string, drafts []Draft, deny bool, read func(path string) (agent.Turn, error)) (text string, denied bool) {
 	if len(drafts) == 0 {
 		return "", false
 	}
 	if path == "" {
 		return NoChatWarning, false
 	}
-	missing, unread, unknown, results, err := chatMissing(path, drafts, Wait, read)
+	missing, unread, unknown, err := chatMissing(path, drafts, Wait, read)
 	switch {
 	case err != nil:
 		return NoChatWarning, false
@@ -58,20 +56,12 @@ func Check(path string, drafts []Draft, command string, read func(path string) (
 			msg += " " + DenyUnread
 		}
 		return msg + "\n\n" + missing, true
-	case missing != "" && command != "" && !deniedBefore(results, command):
+	case missing != "" && deny:
 		return DenyUnshown + "\n\n" + missing, true
 	case missing != "":
 		return UnshownWarning + "\n\n" + missing, false
 	}
 	return "", false
-}
-
-// deniedBefore reports whether an earlier result for command holds the
-// DenyUnshown denial.
-func deniedBefore(results []agent.ToolResult, command string) bool {
-	return slices.ContainsFunc(results, func(r agent.ToolResult) bool {
-		return r.Command == command && strings.Contains(r.Text, DenyUnshown)
-	})
 }
 
 // Wait is how long Check waits for the transcript to show a draft.
@@ -82,18 +72,17 @@ var Wait = 5 * time.Second
 // chatMissing reads the current turn's chat from the transcript at path and
 // describes each draft it lacks, as unshown does. While a draft that the hook
 // can read is missing, it reads the transcript again every 100 ms until wait
-// has passed. results holds the turn's results for tool uses that have a
-// command.
-func chatMissing(path string, drafts []Draft, wait time.Duration, read func(path string) (agent.Turn, error)) (missing string, unread, unknown bool, results []agent.ToolResult, err error) {
+// has passed.
+func chatMissing(path string, drafts []Draft, wait time.Duration, read func(path string) (agent.Turn, error)) (missing string, unread, unknown bool, err error) {
 	deadline := time.Now().Add(wait)
 	for {
 		turn, err := read(path)
 		if err != nil {
-			return "", false, false, nil, err
+			return "", false, false, err
 		}
 		missing, unread, unknown = unshown(drafts, turn.Texts)
 		if missing == "" || unknown || !time.Now().Before(deadline) {
-			return missing, unread, unknown, turn.Results, nil
+			return missing, unread, unknown, nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

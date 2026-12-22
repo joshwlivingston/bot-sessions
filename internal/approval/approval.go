@@ -40,9 +40,9 @@ var goos = runtime.GOOS
 // permission prompt is the only approval. When the current turn's chat
 // lacks a title or body that bot-sessions issue or submit sends, the
 // prompt starts with a warning, and a body counts only inside a fenced code
-// block. For bot-sessions issue, the hook denies the command instead
-// the first time in a turn, because the agent never sees the warning. The
-// hook denies a command whose title or body it can't read on every run,
+// block. For bot-sessions issue, the hook denies the command instead on
+// every run while the chat lacks its title or body, because the agent never
+// sees the warning. The hook denies a command whose title or body it can't read on every run,
 // because the prompt can't show it. A skill's shell command can't ask, so
 // the hook blocks it.
 // Any input the hook can't read asks too, because a bot-sessions command must
@@ -71,11 +71,7 @@ func Run(a agent.Agent, stdin io.Reader, stdout, stderr io.Writer, resolve Resol
 	if reason == "" {
 		return 0
 	}
-	command := ""
-	if d.creates {
-		command = in.Command
-	}
-	text, denied := chatcheck.Check(in.TranscriptPath, d.drafts, command, a.ReadTurn)
+	text, denied := chatcheck.Check(in.TranscriptPath, d.drafts, d.creates, a.ReadTurn)
 	if denied {
 		return deny(a, in, text, stdout, stderr)
 	}

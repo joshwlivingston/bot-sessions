@@ -277,17 +277,6 @@ func decision(t *testing.T, event, tool, command, dir string) string {
 	return "none"
 }
 
-// unshownReason returns the reason when stdout asks with the unshown draft
-// warning, and fails otherwise.
-func unshownReason(t *testing.T, stdout string) string {
-	t.Helper()
-	reason := askReason(t, stdout)
-	if !strings.HasPrefix(reason, chatcheck.UnshownWarning+"\n\n") {
-		t.Errorf("reason = %q, want it to start with the unshown draft warning", reason)
-	}
-	return reason
-}
-
 // unshownDenial returns the reason when stdout denies with the unshown draft
 // denial, and fails otherwise.
 func unshownDenial(t *testing.T, stdout string) string {
@@ -1184,7 +1173,9 @@ func TestRequiresShownDraft(t *testing.T) {
 				t.Errorf("reason = %q, want a Missing line", reason)
 			}
 			_, stdout, _ = decide(t, "PreToolUse", command, afterDenial(t, unshownChat, command, reason))
-			unshownReason(t, stdout)
+			if again := unshownDenial(t, stdout); again != reason {
+				t.Errorf("rerun denial = %q, want %q", again, reason)
+			}
 			_, stdout, _ = decide(t, "PreToolUse", command, shown)
 			askReason(t, stdout)
 		})
@@ -1196,11 +1187,9 @@ func TestRequiresShownDraft(t *testing.T) {
 		denial := unshownDenial(t, stdout)
 		assertGolden(t, "approval-draft-unshown-deny", denial)
 		_, stdout, _ = decide(t, "PreToolUse", command, afterDenial(t, chat, command, denial))
-		reason := unshownReason(t, stdout)
-		if !strings.Contains(reason, "\nMissing: body\n") || !strings.HasSuffix(reason, "Body (from body.md):\nBody text.") {
-			t.Errorf("reason = %q, want Missing: body and the body text", reason)
+		if again := unshownDenial(t, stdout); again != denial {
+			t.Errorf("rerun denial = %q, want %q", again, denial)
 		}
-		assertGolden(t, "approval-draft-unshown-ask", reason)
 	})
 	t.Run("title missing", func(t *testing.T) {
 		_, stdout, _ := decide(t, "PreToolUse", `bot-sessions issue --repo o/r -t "Fix it" -F body.md`, shown)
