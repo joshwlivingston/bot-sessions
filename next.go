@@ -121,12 +121,7 @@ func (e *env) runNext(opts nextOptions, args []string, stdout, stderr io.Writer)
 	if !ok {
 		return code
 	}
-	if !opts.dryRun {
-		if err := e.writeAutoFiles(sel.issues); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
-			return 1
-		}
-	}
+
 	if sel.all {
 		return e.nextAll(opts.yes, opts.dryRun, stdout, stderr)
 	}
@@ -144,6 +139,12 @@ func (e *env) runNext(opts nextOptions, args []string, stdout, stderr io.Writer)
 		if commands > 0 && !newConfirm(e.stdin, stdout)(fmt.Sprintf("Continue %d sessions?", commands)) {
 			fmt.Fprintln(stdout, "ran no command")
 			return 0
+		}
+	}
+	if !opts.dryRun {
+		if err := e.writeAutoFiles(sel.issues); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions: %v\n", err)
+			return 1
 		}
 	}
 	return e.runSteps(steps, opts.dryRun, true, stdout, stderr)

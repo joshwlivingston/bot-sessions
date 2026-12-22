@@ -86,9 +86,7 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 	if err := e.resolveAgents(records, issues); err != nil {
 		return errors.Join(earlier, err)
 	}
-	if err := e.writeAutoFiles(issues); err != nil {
-		return errors.Join(earlier, err)
-	}
+
 	var targets []session.Session
 	for _, n := range issues {
 		found := false
@@ -112,6 +110,11 @@ func (e *env) restart(issues []int, mode, reason string, fresh bool, earlier err
 	// keeps the command here, where the session shows it.
 	if len(targets) > 0 && errors.Join(errs...) == nil {
 		if ok, err := e.handOff(stdout); ok || err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+	}
+	for _, r := range targets {
+		if err := e.writeAutoFiles([]int{r.Issue}); err != nil {
 			return errors.Join(append(errs, err)...)
 		}
 	}

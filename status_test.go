@@ -1091,6 +1091,10 @@ func TestStatusAuto(t *testing.T) {
 	if want := filepath.Join(planDir, "21.auto") + ") bug Prune closed sessions"; !strings.Contains(got, "auto: review (issue ") || !strings.HasSuffix(got, want) {
 		t.Errorf("status 21: %q, want the issue level with a path that ends in %q", got, want)
 	}
+	md := runStatusOK(t, e, "--md", "21")
+	if want := markdownEscaper.Replace(filepath.Join(planDir, "21.auto")) + "))\n"; !strings.Contains(md, "(unplanned, auto: review (issue ") || !strings.HasSuffix(md, want) {
+		t.Errorf("status --md 21: %q, want the escaped path %q", md, want)
+	}
 }
 
 func TestStatusNumbersMarkdown(t *testing.T) {

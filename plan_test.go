@@ -88,6 +88,36 @@ func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
 	}
 }
 
+func TestPlanAutoWaitsForHandOff(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	wt := t.TempDir()
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}))
+	t.Setenv(worktreeEnv, wt)
+	if code, _, stderr := runPlanCode(e, "50", "--auto", "merge"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	path := filepath.Join(e.dir, filepath.FromSlash(autoFile(50)))
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("before the hand-off: %s: %v, want it missing", path, err)
+	}
+	os.Unsetenv(worktreeEnv)
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := e.run(next, &out, &errOut); code != 0 {
+		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
+	}
+	if got, want := readFile(t, path), "merge\n"; got != want {
+		t.Errorf("after the hand-off: %s = %q, want %q", path, got, want)
+	}
+}
+
 func TestPlanInsideUnfiledDraftSessionOpensAtOnce(t *testing.T) {
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")

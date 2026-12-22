@@ -133,9 +133,7 @@ func (e *env) runStatus(opts statusOptions, args []string, stdout, stderr io.Wri
 	if !reportMissing(stderr, items, opts.filter.typed) {
 		return 2
 	}
-	for _, it := range items {
-		it.showAutoPath = len(opts.filter.numbers) > 0
-	}
+
 	if opts.md {
 		writeMarkdown(stdout, items, opts.filter)
 	} else {
@@ -1059,7 +1057,10 @@ func arrange(rows []*item, byNum map[int]*item) []entry {
 	return entries
 }
 
-func (e entry) note() string {
+func (e entry) note() string { return e.noteWith(e.autoNote()) }
+
+// noteWith is the note with auto as its auto note, which Markdown escapes.
+func (e entry) noteWith(auto string) string {
 	var notes []string
 	if note := e.stateNote(); note != "" {
 		notes = append(notes, note)
@@ -1067,10 +1068,17 @@ func (e entry) note() string {
 	if e.queued {
 		notes = append(notes, "queued")
 	}
-	if note := e.autoNote(); note != "" {
-		notes = append(notes, note)
+	if auto != "" {
+		notes = append(notes, auto)
 	}
 	return strings.Join(notes, ", ")
+}
+
+// showAutoPaths makes the notes name each auto file when f names issues.
+func showAutoPaths(items []*item, f statusFilter) {
+	for _, it := range items {
+		it.showAutoPath = len(f.numbers) > 0
+	}
 }
 
 // autoNote names the commands that run without a prompt for the issue, and
@@ -1202,6 +1210,7 @@ const wrapNoteWidth = 20
 // because some consoles add a blank line after a row that fills the last
 // column.
 func writeStatus(w io.Writer, items []*item, width int, f statusFilter) {
+	showAutoPaths(items, f)
 	gs := groups(filtered(items, f))
 	if emptyView(gs) {
 		fmt.Fprintln(w, emptyMessage(f))
@@ -1329,6 +1338,7 @@ func escapeTitle(title string) string {
 // writeMarkdown prints each group as a heading over a list, with sub-issues
 // nested under their parent. Each row shows the title, then the labels.
 func writeMarkdown(w io.Writer, items []*item, f statusFilter) {
+	showAutoPaths(items, f)
 	gs := groups(filtered(items, f))
 	if emptyView(gs) {
 		fmt.Fprintln(w, emptyMessage(f))
@@ -1361,7 +1371,7 @@ func writeMarkdown(w io.Writer, items []*item, f statusFilter) {
 				fmt.Fprintf(w, "- #%d %s\n", e.Number, title)
 				continue
 			}
-			fmt.Fprintf(w, "%s- #%d %s (%s)\n", indent, e.Number, title, e.note())
+			fmt.Fprintf(w, "%s- #%d %s (%s)\n", indent, e.Number, title, e.noteWith(markdownEscaper.Replace(e.autoNote())))
 		}
 	}
 }

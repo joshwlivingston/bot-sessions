@@ -94,14 +94,14 @@ func (e *env) approve(issues []int, all, hint bool, stdout io.Writer) (missing [
 			return nil, err
 		}
 	}
-	if err := e.writeAutoFiles(issues); err != nil {
-		return nil, err
-	}
 	for _, n := range issues {
 		if !isPlan(n) {
 			fmt.Fprintf(stdout, "#%d has no recorded plan session\n", n)
 			missing = append(missing, n)
 			continue
+		}
+		if err := e.writeAutoFiles([]int{n}); err != nil {
+			return missing, err
 		}
 		data, err := e.checkedFile(filepath.Join(root, filepath.FromSlash(draftFile(n))))
 		if errors.Is(err, fs.ErrNotExist) {

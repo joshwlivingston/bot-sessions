@@ -136,9 +136,6 @@ func (e *env) planSessions(issues []int, ask bool, stdout io.Writer) error {
 	if err := e.resolveAgents(records, issues); err != nil {
 		return err
 	}
-	if err := e.writeAutoFiles(issues); err != nil {
-		return err
-	}
 	sessions := make([]opening, len(issues))
 	for i, n := range issues {
 		sessions[i] = opening{Session: session.New(root, n, "plan")}
@@ -149,6 +146,9 @@ func (e *env) planSessions(issues []int, ask bool, stdout io.Writer) error {
 	// Inside a ready session, the session's tab runs the command after the
 	// session's turn ends.
 	if ok, err := e.handOff(stdout); ok || err != nil {
+		return err
+	}
+	if err := e.writeAutoFiles(issues); err != nil {
 		return err
 	}
 	return e.openNew(root, sessions, ask, nil, stdout)

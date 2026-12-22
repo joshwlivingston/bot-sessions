@@ -122,9 +122,6 @@ func (e *env) openReviewSessions(issues []int, fromPR map[int]int, stdout io.Wri
 	if err := e.resolveAgents(records, issues); err != nil {
 		return err
 	}
-	if err := e.writeAutoFiles(issues); err != nil {
-		return err
-	}
 	inside := os.Getenv(worktreeEnv)
 	own := slices.IndexFunc(issues, func(n int) bool { return inside != "" && e.samePath(session.IssueDir(root, n), inside) })
 	var errs []error
@@ -227,6 +224,9 @@ func (e *env) prepareWorktree(root string, issue, pr int, head gh.Head, dir stri
 		if ok, err := e.handOff(stdout); ok || err != nil {
 			return ok, err
 		}
+	}
+	if err := e.writeAutoFiles([]int{issue}); err != nil {
+		return false, err
 	}
 	records, err := e.loadSessions()
 	if err != nil {
