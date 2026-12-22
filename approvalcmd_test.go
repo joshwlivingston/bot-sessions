@@ -139,6 +139,7 @@ func TestApprovalDeclarations(t *testing.T) {
 		"end":           {HandOff: true},
 		"plan":          {HandOff: true},
 		"restart":       {HandOff: true},
+		"replan":        {HandOff: true},
 		"review":        {HandOff: true},
 		"approve":       {},
 		"issue":         {},
@@ -562,6 +563,28 @@ func TestApprovalTargetsAutoRestart(t *testing.T) {
 	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(7))), "build")
 	if targets, err := e.approvalTargets(e.dir, []string{"restart", "7", "--mode", "build"}); err != nil || !targets.Auto {
 		t.Errorf("restart 7 --mode build with plans/7.auto listing build: Auto = %v, %v, want true", targets.Auto, err)
+	}
+}
+
+func TestApprovalTargetsAutoReplan(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	e.userAutoFile = func() (string, error) { return filepath.Join(t.TempDir(), "auto"), nil }
+	addRecord(t, e, session.Session{Issue: 7, Mode: "build", Worktree: worktreeOf(t, e, 7)})
+	file := filepath.Join(e.dir, filepath.FromSlash(autoFile(7)))
+	for _, tt := range []struct {
+		names []string
+		want  bool
+	}{
+		{[]string{"replan"}, true},
+		{[]string{"restart", "plan"}, false},
+		{nil, false},
+	} {
+		writeAuto(t, file, tt.names...)
+		targets, err := e.approvalTargets(e.dir, []string{"replan", "7", "--reason", "x"})
+		if err != nil || targets.Auto != tt.want {
+			t.Errorf("replan with %q: Auto = %v, %v, want %v", tt.names, targets.Auto, err, tt.want)
+		}
 	}
 }
 

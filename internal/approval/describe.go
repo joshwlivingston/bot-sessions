@@ -29,8 +29,8 @@ import (
 // Describe records the bytes of each file that the prompt shows in
 // Targets.Files, so the command refuses a file that changed after the
 // prompt. It returns an error for a command that runs without approval,
-// for help, for bot-sessions issue outside a draft session, for
-// bot-sessions restart --fresh, and for targets that resolve can't find.
+// for help, for bot-sessions issue outside a draft session, and for
+// targets that resolve can't find.
 func Describe(dir string, args []string, mode string, commands Commands, resolve Resolver) (Action, error) {
 	name := CommandName(args)
 	if len(args) == 0 || !commands[name].Protected(name, args, mode, name == "review-gate" && hasFlag(args[1:], "--skip")) {
@@ -41,9 +41,6 @@ func Describe(dir string, args []string, mode string, commands Commands, resolve
 			return Action{}, errors.New(denial)
 		}
 	}
-	if name == "restart" && hasFlag(args[1:], "--fresh") {
-		return Action{}, errors.New(DenyFresh) //nolint:staticcheck // The text is the run tool's result, which the agent reads as sentences.
-	}
 	if name == "" && commandAfterFlags(args) {
 		return Action{}, fmt.Errorf("bot-sessions %s names a command after flags, which bot-sessions refuses; name the command first", strings.Join(args, " "))
 	}
@@ -53,11 +50,6 @@ func Describe(dir string, args []string, mode string, commands Commands, resolve
 	}
 	return a, err
 }
-
-// DenyFresh refuses bot-sessions restart --fresh in a session. --fresh
-// deletes the issue's plan files and discards the worktree's uncommitted
-// files, so only the maintainer runs it, in a terminal.
-const DenyFresh = "Only the maintainer runs bot-sessions restart --fresh, in a terminal. Run bot-sessions restart N --mode plan --reason \"<text>\" instead, or ask the maintainer to start over."
 
 // CommandName is the top-level command that args run: the first word, or
 // "" for the root command, which a flag or an issue before any command word
@@ -113,6 +105,8 @@ func describe(dir string, args []string, mode string, commands Commands, resolve
 		text = draftPrompt(dir, rest, &targets)
 	case "restart":
 		text = restartPrompt(dir, rest, mode, commands)
+	case "replan":
+		text = replanPrompt(dir, rest, mode, commands)
 	case "submit":
 		text, drafts = submitPrompt(dir, rest, &targets)
 	default:
@@ -608,6 +602,43 @@ func restartPrompt(dir string, args []string, currentMode string, commands Comma
 	if *reason != "" {
 		p.addText("Reason", *reason)
 	}
+	return p.String()
+}
+
+// replanPrompt describes bot-sessions replan, which discards work, so the
+// prompt names what it deletes. It returns "" for --help.
+func replanPrompt(dir string, args []string, currentMode string, commands Commands) string {
+	// Cobra parses the command's flags with pflag too.
+	flags := pflag.NewFlagSet("replan", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.Bool("issues-only", false, "")
+	flags.Bool("prs-only", false, "")
+	flags.String("agent", "", "")
+	flags.String("agent-args", "", "")
+	reason := flags.String("reason", "", "")
+	help := flags.BoolP("help", "h", false, "")
+	err := flags.Parse(args)
+	if err == nil && *help {
+		return ""
+	}
+	p := &promptLines{}
+	p.add("Action", "bot-sessions replan")
+	p.add("Repository", upstreamRepo(dir))
+	p.add("Folder", dir)
+	if err != nil {
+		p.add("Problem", fmt.Sprintf("the arguments don't parse (%v)", err))
+		return p.String()
+	}
+	addHandOff(p, "replan", currentMode, commands)
+	var numbers []string
+	for _, a := range flags.Args() {
+		numbers = append(numbers, issueRef(a))
+	}
+	p.add("Numbers", strings.Join(numbers, ", "))
+	if *reason != "" {
+		p.addText("Reason", *reason)
+	}
+	p.add("Deletes", "each issue's plans/N.md and plans/N.json, and each of its worktrees with their uncommitted files; each worktree is recreated from the default branch")
 	return p.String()
 }
 

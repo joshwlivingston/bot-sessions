@@ -1,0 +1,8 @@
+Action: bot-sessions replan
+Repository: o/r (from the origin remote)
+Folder: <dir>
+Session: when this session's step is done and no other command waits for its tab, the session closes after this turn and the command runs in its tab; otherwise the command runs at once
+Numbers: #14
+Reason:
+The issue changed.
+Deletes: each issue's plans/N.md and plans/N.json, and each of its worktrees with their uncommitted files; each worktree is recreated from the default branch

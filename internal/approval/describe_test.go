@@ -340,9 +340,18 @@ func TestDescribeRestart(t *testing.T) {
 		}
 	}
 	_ = refused(t, repo, "build", "restart", "-h")
-	if err := refused(t, repo, "build", "restart", "14", "--mode", "plan", "--fresh"); err.Error() != DenyFresh {
-		t.Errorf("restart --fresh: err = %v, want %q", err, DenyFresh)
+	if got, want := describeArgs(t, repo, "build", "restart", "14", "--mode", "plan", "--fresh").Prompt, "Problem: the arguments don't parse (unknown flag: --fresh)"; !strings.Contains(got, want) {
+		t.Errorf("restart --fresh: prompt = %q, want it to contain %q", got, want)
 	}
+}
+
+func TestDescribeReplan(t *testing.T) {
+	t.Parallel()
+	repo := branchRepo(t, "main")
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	got := describeArgs(t, repo, "build", "replan", "14", "--reason", "The issue changed.").Prompt
+	assertGolden(t, "approval-replan", strings.ReplaceAll(got, filepath.Clean(repo), "<dir>"))
+	_ = refused(t, repo, "build", "replan", "-h")
 }
 
 func TestDescribeReviewGate(t *testing.T) {
