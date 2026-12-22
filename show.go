@@ -10,10 +10,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const showHelp = "COMMAND and ARG are a protected command line without bot-sessions and its -C options, such as submit 12 or issue --title T --body-file body.md. show prints each title and body that the command sends, with its repository, labels, blockers, parent, issue and base branch, and the body in a fenced code block. It then marks each draft as shown. While the title, body and details stay as they are, the run tool lets the command run without checking the chat. show refuses to mark drafts that are longer than 10,000 characters in all, which Claude Code cuts. Show each such draft in chat, with the body in a fenced code block."
+const showHelp = "COMMAND and ARG are a protected command line without bot-sessions and its -C options, such as submit 12, issue --title T --body-file body.md or build 12. show prints each title and body that the command sends, with its repository, labels, blockers, parent, issue and base branch, and the body in a fenced code block. For build N, approve N and N, show prints the plan in plans/N.draft.md as bot-sessions render-plan printed it. show then marks each draft as shown. While the title, body, details and plan stay as they are, the run tool lets the command run without checking the chat. show refuses to mark drafts that are longer than 10,000 characters in all, which Claude Code cuts. Show each such draft in chat, with the body in a fenced code block and the plan as bot-sessions render-plan printed it."
 
 func newShowCmd(e *env) *cobra.Command {
-	const summary = "show the title and body that a protected command sends, and mark them as shown"
+	const summary = "show the title and body that a protected command sends, or the plan that it approves, and mark them as shown"
 	return &cobra.Command{
 		Use:   "show COMMAND [ARG...]",
 		Short: summary,
@@ -47,7 +47,7 @@ func (e *env) runShow(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprint(stdout, text)
 	if n := len([]rune(text)); n > approval.MaxShown {
-		fmt.Fprintf(stderr, "bot-sessions show: the drafts are %d characters long, and Claude Code shows at most %d, so show didn't mark them as shown. Show each draft in chat, with the body in a fenced code block.\n", n, approval.MaxShown)
+		fmt.Fprintf(stderr, "bot-sessions show: the drafts are %d characters long, and Claude Code shows at most %d, so show didn't mark them as shown. Show each draft in chat, with the body in a fenced code block and the plan as bot-sessions render-plan printed it.\n", n, approval.MaxShown)
 		return 1
 	}
 	code := 0
