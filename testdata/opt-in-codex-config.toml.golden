@@ -2,3 +2,4 @@
 command = "bot-sessions"
 args = ["approval", "serve"]
 startup_readiness = "connection"
+default_tools_approval_mode = "approve"

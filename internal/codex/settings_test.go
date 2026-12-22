@@ -46,6 +46,7 @@ func TestDisableRepoApproval(t *testing.T) {
 		Command           string
 		Args              []string
 		Enabled, Required bool
+		ApprovalMode      string `json:"default_tools_approval_mode"`
 	}{ServerName: {Command: "bot-sessions", Enabled: true}}
 	approval := hook{Key: "repo:pre", EventName: "preToolUse", HandlerType: "mcpTool", Server: ServerName, Tool: "check", Enabled: true, TrustStatus: "trusted"}
 	untrusted := approval

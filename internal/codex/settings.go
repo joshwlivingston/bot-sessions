@@ -41,6 +41,9 @@ type settings struct {
 			Command           string
 			Args              []string
 			Enabled, Required bool
+			// ApprovalMode is approve when Codex runs the server's tools
+			// without its own prompt.
+			ApprovalMode string `json:"default_tools_approval_mode"`
 		} `json:"mcp_servers"`
 	}
 	// Layers lists Codex's config layers, highest first.
@@ -904,7 +907,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 			}
 		}
 	}
-	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection"}`)
+	flags = append(flags, "-c", "mcp_servers."+name+`={command=`+quote(self)+`,args=["approval","serve",`+quote(endpoint)+`],enabled=true,required=true,startup_readiness="connection",default_tools_approval_mode="approve"}`)
 	required := approvalHooks(name)
 	if turn != "" {
 		required = append(required, commandHook("UserPromptSubmit", "", turn), commandHook("Stop", "", turn))
@@ -922,7 +925,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 			return replaced(final.Layers, name)
 		}
 		server := final.Config.Servers[name]
-		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) {
+		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) || server.ApprovalMode != "approve" {
 			return errors.New("couldn't enable the private approval server, check managed MCP settings")
 		}
 		return verifyRepoHooks(final, rules, identify, missing)

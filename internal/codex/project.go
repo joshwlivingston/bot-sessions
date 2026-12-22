@@ -26,11 +26,13 @@ const ServerName = "bot_sessions"
 
 // serverTable is the approval server in the project's config. The server
 // stays optional, so a contributor without bot-sessions can still open
-// Codex. The model sees its run tool.
+// Codex. The model sees its run tool, whose own form is the only approval,
+// so Codex runs the server's tools without its prompt.
 const serverTable = `[mcp_servers.` + ServerName + `]
 command = "bot-sessions"
 args = ["approval", "serve"]
 startup_readiness = "connection"
+default_tools_approval_mode = "approve"
 `
 
 // projectRulesCommand runs call, such as "rules tests", when bot-sessions is
