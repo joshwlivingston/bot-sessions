@@ -154,13 +154,41 @@ func TestHookRequiresShownPlan(t *testing.T) {
 			if args[0] == "build" {
 				assertGolden(t, "approval-plan-unshown-deny", got.Reason)
 			}
-			if got.Decision != "deny" || !strings.HasPrefix(got.Reason, chatcheck.DenyUnshownPlan+"\n\n") || !strings.HasSuffix(got.Reason, "\nMissing: plan in /repo/plans/14.draft.md") {
+			next := "\nNext: bot-sessions show " + strings.Join(args, " ")
+			if got.Decision != "deny" || !strings.HasPrefix(got.Reason, chatcheck.DenyUnshownPlan+"\n\n") || !strings.HasSuffix(got.Reason, "\nMissing: plan in /repo/plans/14.draft.md"+next) {
 				t.Errorf("output = %+v, want the unshown plan denial", got)
 			}
 			if got := runHook(t, dir, shown, resolve, args...); got.Decision != "ask" || got.Input.Approval == "" {
 				t.Errorf("shown plan: output = %+v, want an ask with a hash", got)
 			}
 		})
+	}
+}
+
+func TestHookShownPlan(t *testing.T) {
+	t.Setenv(session.ModeEnv, "plan")
+	repo := branchRepo(t, "main")
+	plan := "# Plan for #3\n\n## 1. Change x\n"
+	resolve := func(_ string, args []string) (Targets, error) {
+		return Targets{Issues: []int{3}, Drafts: []chatcheck.Draft{{Action: "bot-sessions build", Repo: "o/r", Plans: []chatcheck.Plan{{Path: "/repo/plans/3.draft.md", Text: plan}}}}}, nil
+	}
+	unshown := chatTranscript(t, "The plan is ready.")
+	if got := runHook(t, repo, unshown, resolve, "build", "3"); got.Decision != "deny" {
+		t.Errorf("before show records the plan: output = %+v, want a deny", got)
+	}
+	drafts, err := ShowDrafts(repo, []string{"build", "3"}, "plan", testCommands, resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordShown(repo, drafts[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := runHook(t, repo, unshown, resolve, "build", "3"); got.Decision != "ask" || got.Input.Approval == "" {
+		t.Errorf("after show: output = %+v, want an ask with a hash", got)
+	}
+	plan = "# Plan for #3\n\n## 1. Change y\n"
+	if got := runHook(t, repo, unshown, resolve, "build", "3"); got.Decision != "deny" || !strings.HasPrefix(got.Reason, chatcheck.DenyUnshownPlan) {
+		t.Errorf("after the plan changed: output = %+v, want the unshown plan denial", got)
 	}
 }
 
@@ -264,7 +292,7 @@ func TestHookShow(t *testing.T) {
 	if got := runHook(t, repo, unshown, auto, "submit", "3"); got.Decision != "deny" || !strings.HasPrefix(got.Reason, chatcheck.DenyUnshown) {
 		t.Errorf("after the body changed: output = %+v, want a deny", got)
 	}
-	if got := runHook(t, repo, unshown, auto, "show", "build", "3"); got.Decision != "deny" || !strings.Contains(got.Reason, "sends no title or body") {
+	if got := runHook(t, repo, unshown, auto, "show", "build", "3"); got.Decision != "deny" || !strings.Contains(got.Reason, "sends no title, body or plan") {
 		t.Errorf("show without a draft: output = %+v, want a deny", got)
 	}
 }
