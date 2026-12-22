@@ -197,9 +197,9 @@ type Command struct {
 
 // Commands maps each top-level bot-sessions command's name to its
 // declaration. The root command's name is "". A name that the map lacks has
-// the zero Command, which asks. The hook asks before such a word only when
-// another bot-sessions file, such as a branch build, runs it, because the
-// installed bot-sessions rejects a word that it lacks before anything runs.
+// the zero Command, which asks. For a command line that the hook parses, it
+// skips such a word when the installed bot-sessions runs it, because that
+// program rejects the word before anything runs.
 type Commands map[string]Command
 
 // Evaluate decides whether command needs the maintainer's approval. self is
