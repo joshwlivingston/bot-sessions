@@ -57,7 +57,7 @@ func newStatusCmd(e *env) *cobra.Command {
 const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [--all | N...]"
 
 // statusHelp explains the numbers that status accepts.
-const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready now lists only issues with the " + gh.ReadyLabel + " label, which a person with write access adds to approve an issue for bot-sessions. Not ready lists the open issues without it that are neither building nor blocked. An issue whose author lacks write access and edited its body after the label was added shows edited by @LOGIN after labeling."
+const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready now lists only issues with the " + gh.ReadyLabel + " label. Not ready lists the open issues without it that are neither building nor blocked."
 
 type statusOptions struct {
 	md, watch bool
@@ -644,9 +644,6 @@ type item struct {
 	hiddenSubs int
 	// labeled is whether the issue has gh.ReadyLabel.
 	labeled bool
-	// outsideEditor is the login of an author without write access who
-	// edited the body after gh.ReadyLabel was added, or "".
-	outsideEditor string
 	// auto holds the commands that run without a prompt for the issue, from
 	// autoLevel, or autoErr when that file has an error. showAutoPath adds
 	// the file's path to the note.
@@ -677,9 +674,6 @@ func classify(repo gh.Repo, planSaved func(int) (time.Time, bool), sessions map[
 	var items []*item
 	for _, is := range repo.Issues {
 		it := &item{Issue: is, pr: prs[is.Number], session: sessions[is.Number], labeled: is.HasLabel(gh.ReadyLabel)}
-		if it.labeled {
-			it.outsideEditor = is.OutsideEditor()
-		}
 		it.blockers = blockers(repo.Name, open, &is)
 		for _, ref := range is.BlockedBy.Nodes {
 			if ref.State == "OPEN" && ref.Repository.NameWithOwner == repo.Name {
@@ -1101,21 +1095,8 @@ func (e entry) autoNote() string {
 	return "auto: " + strings.Join(e.auto, " ") + " (" + where + ")"
 }
 
-// stateNote is the note without the queue's mark. An outside edit shows in
-// every state and on parent headings, because sessions check status for it.
+// stateNote is the note without the queue's mark.
 func (e entry) stateNote() string {
-	note := e.baseNote()
-	switch {
-	case e.outsideEditor == "":
-		return note
-	case note == "":
-		return "edited by @" + e.outsideEditor + " after labeling"
-	}
-	return note + ", edited by @" + e.outsideEditor + " after labeling"
-}
-
-// baseNote is the note without the queue's mark and the outside edit.
-func (e entry) baseNote() string {
 	failed := ""
 	if e.failed {
 		failed = ", session failed"

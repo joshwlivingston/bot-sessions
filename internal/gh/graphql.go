@@ -37,42 +37,11 @@ type Issue struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
-	Author            *Actor `json:"author"`
-	AuthorAssociation string `json:"authorAssociation"`
-	// Editor is the person who last edited the body.
-	Editor *Actor `json:"editor"`
-	// LabelEvents are the issue's latest labeled events.
-	LabelEvents struct {
-		Nodes []struct {
-			CreatedAt time.Time `json:"createdAt"`
-			Label     struct {
-				Name string `json:"name"`
-			} `json:"label"`
-		} `json:"nodes"`
-	} `json:"labelEvents"`
 	ChangeTimes
 }
 
-// Actor is a GitHub account.
-type Actor struct {
-	Login string `json:"login"`
-}
-
-// ReadyLabel marks an issue that a person with write access approved for
-// bot-sessions.
+// ReadyLabel marks an issue that is ready for bot-sessions.
 const ReadyLabel = "bot-sessions"
-
-// WriteAccess reports whether bot-sessions treats an author with GitHub's
-// authorAssociation association as having write access. MEMBER and
-// COLLABORATOR can include people with less access, but one field covers
-// every issue and comment without a permission lookup for each login.
-func WriteAccess(association string) bool {
-	switch association {
-	case "OWNER", "MEMBER", "COLLABORATOR":
-		return true
-	}
-	return false
-}
 
 // HasLabel reports whether the issue has the label name.
 func (is Issue) HasLabel(name string) bool {
@@ -84,51 +53,28 @@ func (is Issue) HasLabel(name string) bool {
 	return false
 }
 
-// OutsideEditor returns the login of an author without write access who
-// edited the issue's body after ReadyLabel was last added, or "". Only the
-// author or a person with write access can edit the body, so an edit by
-// the author is the only outside edit. When the labeled event is missing
-// from the latest events, every outside edit counts.
-func (is Issue) OutsideEditor() string {
-	if is.Editor == nil || is.Author == nil || is.LastEditedAt == nil || is.Editor.Login != is.Author.Login || WriteAccess(is.AuthorAssociation) {
-		return ""
-	}
-	var labeled time.Time
-	for _, ev := range is.LabelEvents.Nodes {
-		if strings.EqualFold(ev.Label.Name, ReadyLabel) && ev.CreatedAt.After(labeled) {
-			labeled = ev.CreatedAt
-		}
-	}
-	if !is.LastEditedAt.After(labeled) {
-		return ""
-	}
-	return is.Editor.Login
-}
-
 // ChangeTimes are the GitHub fields that together tell when an issue last
 // changed. Labels, blockers, the parent, sub-issues and the title show up
-// only as timeline events. The timeline leaves out comments and what a
-// comment can cause, because a comment from an author without write access
-// is no change.
+// only as timeline events. Comments come from their own field, because the
+// timeline's updatedAt misses a comment's edits.
 type ChangeTimes struct {
 	LastEditedAt *time.Time `json:"lastEditedAt"`
 	Comments     struct {
-		Nodes []ChangeComment `json:"nodes"`
+		Nodes []CommentTimes `json:"nodes"`
 	} `json:"comments"`
 	Timeline struct {
 		UpdatedAt *time.Time `json:"updatedAt"`
 	} `json:"timelineItems"`
 }
 
-// ChangeComment is one of an issue's comments, with the fields that date a change.
-type ChangeComment struct {
-	AuthorAssociation string     `json:"authorAssociation"`
-	CreatedAt         time.Time  `json:"createdAt"`
-	LastEditedAt      *time.Time `json:"lastEditedAt"`
+// CommentTimes are when one of an issue's comments was created and last edited.
+type CommentTimes struct {
+	CreatedAt    time.Time  `json:"createdAt"`
+	LastEditedAt *time.Time `json:"lastEditedAt"`
 }
 
 // Changed returns the latest of c's times, which is when the issue last
-// changed. It skips comments from authors without write access.
+// changed.
 func (c ChangeTimes) Changed() time.Time {
 	var latest time.Time
 	later := func(t *time.Time) {
@@ -139,10 +85,8 @@ func (c ChangeTimes) Changed() time.Time {
 	later(c.LastEditedAt)
 	later(c.Timeline.UpdatedAt)
 	for _, cm := range c.Comments.Nodes {
-		if WriteAccess(cm.AuthorAssociation) {
-			later(&cm.CreatedAt)
-			later(cm.LastEditedAt)
-		}
+		later(&cm.CreatedAt)
+		later(cm.LastEditedAt)
 	}
 	return latest
 }
@@ -178,19 +122,15 @@ type MergeTarget struct {
 
 const refFields = `number state repository { nameWithOwner }`
 
-// changeItemTypes are the timeline's item types that only a person with
-// write access, or the author through an edit, can cause. ISSUE_COMMENT is
-// left out, and so are mentions, subscriptions and references, which a
-// comment or an issue from anyone can cause.
+// changeItemTypes are the timeline's item types that change an issue.
+// ISSUE_COMMENT is left out, because comments(last: 100) reads comments.
+// Mentions, subscriptions and references are left out, because another
+// issue or comment causes them without a change to this issue.
 const changeItemTypes = `ADDED_TO_PROJECT_EVENT ADDED_TO_PROJECT_V2_EVENT ASSIGNED_EVENT CLOSED_EVENT COMMENT_DELETED_EVENT CONNECTED_EVENT CONVERTED_FROM_DRAFT_EVENT CONVERTED_NOTE_TO_ISSUE_EVENT CONVERTED_TO_DISCUSSION_EVENT DEMILESTONED_EVENT DISCONNECTED_EVENT LABELED_EVENT LOCKED_EVENT MARKED_AS_DUPLICATE_EVENT MILESTONED_EVENT MOVED_COLUMNS_IN_PROJECT_EVENT PINNED_EVENT PROJECT_V2_ITEM_STATUS_CHANGED_EVENT REMOVED_FROM_PROJECT_EVENT REMOVED_FROM_PROJECT_V2_EVENT RENAMED_TITLE_EVENT REOPENED_EVENT TRANSFERRED_EVENT UNASSIGNED_EVENT UNLABELED_EVENT UNLOCKED_EVENT USER_BLOCKED_EVENT UNMARKED_AS_DUPLICATE_EVENT UNPINNED_EVENT ISSUE_COMMENT_PINNED_EVENT ISSUE_COMMENT_UNPINNED_EVENT ISSUE_TYPE_ADDED_EVENT ISSUE_TYPE_REMOVED_EVENT ISSUE_TYPE_CHANGED_EVENT ISSUE_FIELD_ADDED_EVENT ISSUE_FIELD_REMOVED_EVENT ISSUE_FIELD_CHANGED_EVENT SUB_ISSUE_ADDED_EVENT SUB_ISSUE_REMOVED_EVENT PARENT_ISSUE_ADDED_EVENT PARENT_ISSUE_REMOVED_EVENT BLOCKED_BY_ADDED_EVENT BLOCKING_ADDED_EVENT BLOCKED_BY_REMOVED_EVENT BLOCKING_REMOVED_EVENT`
 
 // changeFields read ChangeTimes. The filtered timeline's updatedAt skips
-// comments, which comments(last: 100) reads with their authors.
-const changeFields = `lastEditedAt comments(last: 100) { nodes { authorAssociation createdAt lastEditedAt } } timelineItems(last: 1, itemTypes: [` + changeItemTypes + `]) { updatedAt }`
-
-// authorFields read an issue's author, its last editor and the times that
-// labels were added.
-const authorFields = `author { login } authorAssociation editor { login } labelEvents: timelineItems(last: 20, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } }`
+// comments, which comments(last: 100) reads.
+const changeFields = `lastEditedAt comments(last: 100) { nodes { createdAt lastEditedAt } } timelineItems(last: 1, itemTypes: [` + changeItemTypes + `]) { updatedAt }`
 
 const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
@@ -198,7 +138,7 @@ const repoQuery = `query($owner: String!, $name: String!, $cursor: String) {
     issues(states: OPEN, first: 100, after: $cursor, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title ` + changeFields + ` ` + authorFields + `
+        number title ` + changeFields + `
         parent { ` + refFields + ` }
         blockedBy(first: 50) { nodes { ` + refFields + ` } }
         subIssues(first: 100) { nodes { ` + refFields + ` } }

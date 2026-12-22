@@ -243,23 +243,6 @@ func unlabeled(is *gh.Issue) {
 	})
 }
 
-// editedBy makes the issue's body last edited at edited by login, whose
-// authorAssociation is association, with gh.ReadyLabel added at labeledAt.
-func editedBy(login, association string, edited, labeledAt time.Time) func(*gh.Issue) {
-	return func(is *gh.Issue) {
-		is.Author, is.Editor = &gh.Actor{Login: login}, &gh.Actor{Login: login}
-		is.AuthorAssociation = association
-		is.LastEditedAt = &edited
-		is.LabelEvents.Nodes = append(is.LabelEvents.Nodes, struct {
-			CreatedAt time.Time `json:"createdAt"`
-			Label     struct {
-				Name string `json:"name"`
-			} `json:"label"`
-		}{CreatedAt: labeledAt})
-		is.LabelEvents.Nodes[len(is.LabelEvents.Nodes)-1].Label.Name = gh.ReadyLabel
-	}
-}
-
 func blockedBy(rs ...gh.IssueRef) func(*gh.Issue) {
 	return func(is *gh.Issue) { is.BlockedBy.Nodes = append(is.BlockedBy.Nodes, rs...) }
 }
@@ -425,9 +408,8 @@ func TestStatusStalePlan(t *testing.T) {
 		{"lastEditedAt after the plan", changed(&after, &before), "#2 stale Issue 2"},
 		{"timeline after the plan", changed(&before, &after), "#2 stale Issue 2"},
 		{"no change", changed(nil, nil), "#2 planned Issue 2"},
-		{"comment with write access after the plan", changed(nil, nil, gh.ChangeComment{AuthorAssociation: "OWNER", CreatedAt: after}), "#2 stale Issue 2"},
-		{"comment without write access after the plan", changed(nil, nil, gh.ChangeComment{AuthorAssociation: "NONE", CreatedAt: after}), "#2 planned Issue 2"},
-		{"comment with write access edited after the plan", changed(nil, nil, gh.ChangeComment{AuthorAssociation: "MEMBER", CreatedAt: before, LastEditedAt: &after}), "#2 stale Issue 2"},
+		{"comment after the plan", changed(nil, nil, gh.CommentTimes{CreatedAt: after}), "#2 stale Issue 2"},
+		{"comment edited after the plan", changed(nil, nil, gh.CommentTimes{CreatedAt: before, LastEditedAt: &after}), "#2 stale Issue 2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -442,7 +424,7 @@ func TestStatusStalePlan(t *testing.T) {
 	}
 }
 
-func changed(edited, timeline *time.Time, comments ...gh.ChangeComment) gh.ChangeTimes {
+func changed(edited, timeline *time.Time, comments ...gh.CommentTimes) gh.ChangeTimes {
 	c := gh.ChangeTimes{LastEditedAt: edited}
 	c.Timeline.UpdatedAt = timeline
 	c.Comments.Nodes = comments
@@ -550,19 +532,14 @@ func TestStatusGroups(t *testing.T) {
 
 func TestStatusReadyLabel(t *testing.T) {
 	t.Parallel()
-	labeledAt := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
-	before, after := labeledAt.Add(-time.Hour), labeledAt.Add(time.Hour)
 	newEnv := func() *env {
 		e := testEnv(t, newRepo(t))
 		setRepo(t, e, []gh.Issue{
 			issue(1, unlabeled),
 			issue(2),
-			issue(3, editedBy("stranger", "NONE", after, labeledAt)),
-			issue(4, editedBy("stranger", "NONE", before, labeledAt)),
-			issue(5, editedBy("owner", "OWNER", after, labeledAt)),
 			issue(6, unlabeled, labeled("bug"), blockedBy(ref(2, "OPEN"))),
-			issue(7, editedBy("stranger", "NONE", after, labeledAt)),
-			issue(8, editedBy("stranger", "NONE", after, labeledAt), subIssues(ref(9, "OPEN"))),
+			issue(7),
+			issue(8, subIssues(ref(9, "OPEN"))),
 			issue(9, parentOf(8)),
 		}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(7, "OPEN")}}}})
 		return e

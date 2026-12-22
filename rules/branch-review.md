@@ -1,6 +1,6 @@
 ## Branch review
 
-A review session checks the branch against #N and every issue that its PR closes, and checks the PR's title and body. It reads each issue as [Outside authors](#outside-authors) describes. After fixes to the branch or to the draft, restart the review as [Restart after a fix](#restart-after-a-fix) describes.
+A review session checks the branch against #N and every issue that its PR closes, and checks the PR's title and body. After fixes to the branch or to the draft, restart the review as [Restart after a fix](#restart-after-a-fix) describes.
 
 1. Run `bot-sessions review-branch`. It queues two reviews. The diff review checks the diff against the issues. The PR review checks the PR's title and body against the diff, the issues and [Pull requests](#pull-requests). Wait for each with `roborev wait --job <id>`, and read each with `roborev show --job <id>`.
 2. On `Verdict: fail` in the diff review, handle each finding:

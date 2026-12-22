@@ -108,7 +108,7 @@ func Parse(args []string) (Request, error) {
 
 // Validate checks the request that the flags filled and the positional
 // arguments, which bot-sessions issue rejects. It adds gh.ReadyLabel
-// to the labels, because a filed issue is approved for bot-sessions.
+// to the labels, because a filed issue is ready for bot-sessions.
 func Validate(req *Request, args []string) error {
 	req.Parent = strings.TrimPrefix(req.Parent, "#")
 	if !slices.ContainsFunc(req.Labels, func(l string) bool { return strings.EqualFold(l, gh.ReadyLabel) }) {

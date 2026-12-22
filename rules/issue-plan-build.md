@@ -26,7 +26,7 @@ Each session ends with the command that opens the next step. The session shows t
         - A new issue without open blockers stays off the queue.
         - Don't plan the issues.
 3. The plan step is a new session, started with `plan N`. It only plans.
-    - Read #N's body, comments, parent, sub-issues and blockers, as [Outside authors](#outside-authors) describes. Read the repository's rules.
+    - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
     - If `plans/N.md` already exists, compare it with #N as it is now, and revise `plans/N.json`.
     - A plan session that `restart` opened has a reason in its first prompt. It revises `plans/N.json` for that reason. After `restart --fresh`, `plans/N.md` and `plans/N.json` are gone, and the session writes a new plan.
     - If [Choosing the next issue](#checklists) would skip #N, name the dependency. If the dependency isn't recorded as a blocker, show the blocker's draft and add it, as [Drafts and writes](#drafts-and-writes) describes. Then stop.
@@ -45,7 +45,7 @@ Each session ends with the command that opens the next step. The session shows t
 
     - `bot-sessions approve N` and `bot-sessions build N` are the only ways to approve a plan. When the maintainer replies "approved" or similar, show the command in a fenced code block again and run it. Don't save the plan. See [Implementation plans](#implementation-plans).
 4. The build step is a new session, started with `build N`.
-    - Read `plans/N.md` in the main worktree and #N, as [Outside authors](#outside-authors) describes. If the plan file is missing, say so and stop. Don't plan in the build session.
+    - Read `plans/N.md` in the main worktree and #N. If the plan file is missing, say so and stop. Don't plan in the build session.
     - Follow [Branch, commit, review, merge](#branch-commit-review-merge).
     - If the plan is wrong in a way that changes scope, ask the maintainer with a [question that keeps the turn going](#questions-that-keep-the-turn-going). After a yes, show `bot-sessions -C <main worktree> restart N --mode plan --reason "<what is wrong>"` in a fenced code block and run it. Don't re-plan.
 5. The review step is a new session, started with `review N`. Follow [Branch review](#branch-review).
