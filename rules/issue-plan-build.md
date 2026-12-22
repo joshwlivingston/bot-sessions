@@ -22,7 +22,7 @@ Each session ends with the command that opens the next step. The session shows t
         - For each new issue that [Choosing the next issue](#checklists) would pick, show and run the command that opens its plan session, as [Draft, plan, build, review](#draft-plan-build-review) describes. The command names the main worktree's full path, as the plan step defines it, such as `bot-sessions -C C:\projects\app plan 126`.
         - For each new issue with an open blocker, follow its blockers, and their blockers, until each path reaches an open issue that [Choosing the next issue](#checklists) would pick. Show and run the plan command for each of those issues, with the main worktree's full path.
         - Leave out each blocker that `bot-sessions status` lists as building. Its build session already runs.
-        - Then show and run one `bot-sessions -C <main worktree> queue N...` command. It names each new issue with an open blocker, and each blocked issue between it and the issues that get a plan session, such as `bot-sessions -C C:\projects\app queue 127 128`. The queue runs each issue's next step after its blockers close.
+        - Then show and run one `bot-sessions -C <main worktree> queue N...` command. It names each new issue with an open blocker, and each open blocked issue on the paths to its blockers, such as `bot-sessions -C C:\projects\app queue 127 128`. The queue runs each issue's next step after its blockers and sub-issues close.
         - A new issue without open blockers stays off the queue.
         - Don't plan the issues.
 3. The plan step is a new session, started with `plan N`. It only plans.
