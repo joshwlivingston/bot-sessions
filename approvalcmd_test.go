@@ -185,7 +185,11 @@ func TestApprovalQueue(t *testing.T) {
 	if want := "Issues: " + refs([]int{40, 61}); err != nil || !strings.Contains(a.Prompt, want) {
 		t.Fatalf("queue 40 61: %q, %v, want %q", a.Prompt, err, want)
 	}
-	for _, args := range [][]string{{"queue"}, {"queue", "--all"}, {"queue", "--refresh"}, {"queue", "--remove", "40"}} {
+	a, err = approval.Describe(e.dir, []string{"queue", "--all", "--yes"}, "build", approvalCommands(), e.approvalTargets)
+	if want := "Issues: " + refs([]int{40, 41}); err != nil || !strings.Contains(a.Prompt, want) {
+		t.Fatalf("queue --all --yes: %q, %v, want %q", a.Prompt, err, want)
+	}
+	for _, args := range [][]string{{"queue"}, {"queue", "--refresh"}, {"queue", "--remove", "40"}} {
 		if _, err := approval.Describe(e.dir, args, "build", approvalCommands(), e.approvalTargets); err != nil {
 			t.Errorf("%v: %v", args, err)
 		}
