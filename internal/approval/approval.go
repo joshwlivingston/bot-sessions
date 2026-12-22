@@ -1394,8 +1394,8 @@ type botSessionsCall struct {
 	first int
 }
 
-// commandWord matches a word that may name a command.
-var commandWord = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+// commandWord matches a word that Cobra may read as a command's name.
+var commandWord = regexp.MustCompile(`^[A-Za-z][\w-]*$`)
 
 // botSessionsCalls finds each bot-sessions program word in c, run from dir.
 // Each call's first is the index after the command word, the first word
