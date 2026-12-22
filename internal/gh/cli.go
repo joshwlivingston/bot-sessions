@@ -50,7 +50,10 @@ type Head struct {
 // Check is one CI check on a pull request's head: a check run, which has a
 // status and a conclusion, or a commit status, which has a state.
 type Check struct {
-	Name       string
+	Name string
+	// Workflow is a check run's Actions workflow, or "" outside Actions.
+	Workflow   string
+	StartedAt  string
 	Status     string
 	Conclusion string
 	State      string
@@ -71,8 +74,18 @@ var runURL = regexp.MustCompile(`/actions/runs/(\d+)`)
 
 // CI sorts the head's checks into those still running and those that
 // failed. A check that passed, was skipped or ended neutral is in neither.
+// Of several runs of one check, as a rerun leaves, only the newest counts,
+// as gh pr checks counts them.
 func (h Head) CI() (running, failed []Check) {
+	type key struct{ workflow, name string }
+	newest := map[key]Check{}
 	for _, c := range h.Checks {
+		k := key{c.Workflow, c.Name}
+		if old, ok := newest[k]; !ok || c.StartedAt > old.StartedAt {
+			newest[k] = c
+		}
+	}
+	for _, c := range newest {
 		switch {
 		case c.Status != "" && c.Status != "COMPLETED", c.State == "PENDING", c.State == "EXPECTED":
 			running = append(running, c)
@@ -207,6 +220,8 @@ func parsePRHead(out []byte) (Head, error) {
 		Checks    []struct {
 			Typename   string `json:"__typename"`
 			Name       string `json:"name"`
+			Workflow   string `json:"workflowName"`
+			StartedAt  string `json:"startedAt"`
 			Context    string `json:"context"`
 			Status     string `json:"status"`
 			Conclusion string `json:"conclusion"`
@@ -224,7 +239,7 @@ func parsePRHead(out []byte) (Head, error) {
 			h.Checks = append(h.Checks, Check{Name: c.Context, State: c.State, URL: c.TargetURL})
 			continue
 		}
-		h.Checks = append(h.Checks, Check{Name: c.Name, Status: c.Status, Conclusion: c.Conclusion, URL: c.DetailsURL})
+		h.Checks = append(h.Checks, Check{Name: c.Name, Workflow: c.Workflow, StartedAt: c.StartedAt, Status: c.Status, Conclusion: c.Conclusion, URL: c.DetailsURL})
 	}
 	return h, nil
 }

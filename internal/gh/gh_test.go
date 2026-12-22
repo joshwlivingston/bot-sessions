@@ -345,7 +345,8 @@ func TestParsePRHead(t *testing.T) {
 	t.Parallel()
 	out := `{"headRefName":"feat/x","headRefOid":"abc","headRepositoryOwner":{"login":"me"},"headRepository":{"name":"r"},"mergeable":"CONFLICTING","statusCheckRollup":[
 		{"__typename":"CheckRun","name":"test (windows)","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/77/job/8"},
-		{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"SUCCESS"},
+		{"__typename":"CheckRun","name":"lint","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-01-02T00:00:00Z"},
+		{"__typename":"CheckRun","name":"lint","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-01-01T00:00:00Z"},
 		{"__typename":"CheckRun","name":"docs","status":"COMPLETED","conclusion":"SKIPPED"},
 		{"__typename":"CheckRun","name":"test (ubuntu)","status":"IN_PROGRESS","conclusion":""},
 		{"__typename":"StatusContext","context":"ci/external","state":"ERROR","targetUrl":"https://ci.example/1"},
@@ -364,6 +365,9 @@ func TestParsePRHead(t *testing.T) {
 	}
 	if got := CheckNames(failed); got != "ci/external, test (windows)" {
 		t.Errorf("failed = %q, want \"ci/external, test (windows)\"", got)
+	}
+	if len(failed) != 2 {
+		t.Fatalf("failed = %v, want two checks", failed)
 	}
 	if got := []string{failed[0].RunID(), failed[1].RunID()}; !slices.Equal(got, []string{"", "77"}) {
 		t.Errorf("run ids = %q, want [\"\" 77]", got)
