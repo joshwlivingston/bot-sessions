@@ -55,7 +55,7 @@ func Run(a agent.Agent, commands Commands, stdin io.Reader, stdout, _ io.Writer,
 	call.Approval = Hash(act)
 	// A warning about the chat is for the maintainer, so it still asks.
 	if act.Targets.Auto && text == "" {
-		return decide(agent.Decision{Kind: agent.Allow, Input: call, Message: ShowMessage(act)})
+		return decide(agent.Decision{Kind: agent.Allow, Input: call})
 	}
 	reason := act.Prompt
 	if text != "" {

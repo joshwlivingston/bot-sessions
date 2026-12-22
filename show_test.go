@@ -133,26 +133,6 @@ func TestShowRefusesACommandWithoutADraft(t *testing.T) {
 	}
 }
 
-func TestShowRefusesToMarkALongDraft(t *testing.T) {
-	t.Parallel()
-	dir := newRepo(t)
-	e := testEnv(t, dir)
-	body := filepath.Join(dir, "body.md")
-	writeFile(t, body, strings.Repeat("a", approval.MaxShown)+"\n")
-	args := []string{"issue", "--repo", "o/r", "--title", "Fix it", "--body-file", body}
-	code, stdout, stderr := runShowArgs(e, args...)
-	if code != 1 || !strings.Contains(stdout, "Title: Fix it\n") || !strings.Contains(stderr, "so show didn't mark them as shown") {
-		t.Fatalf("show = %d, stdout of %d characters, stderr %q; want 1 and the refusal", code, len(stdout), stderr)
-	}
-	drafts, err := approval.ShowDrafts(dir, args, "", approvalCommands(), e.approvalTargets)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if approval.ShownDraft(dir)(drafts[0]) {
-		t.Error("the long draft is recorded as shown")
-	}
-}
-
 func TestShowRefusesADraftThatChangedAfterTheHookShowedIt(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
@@ -162,7 +142,7 @@ func TestShowRefusesADraftThatChangedAfterTheHookShowedIt(t *testing.T) {
 	args := []string{"issue", "--repo", "o/r", "--title", "Fix it", "--body-file", body}
 	e.approved = &approval.Action{Prompt: "Title: Fix it\n\n```\nOld body.\n```\n"}
 	var stdout, stderr bytes.Buffer
-	if code := e.runShow(args, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "the drafts changed after the hook showed them in chat") {
+	if code := e.runShow(args, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "the drafts changed after the run tool approved the call") {
 		t.Errorf("show = %d, %q, %q; want 1 and the changed error", code, stdout.String(), stderr.String())
 	}
 	drafts, err := approval.ShowDrafts(dir, args, "", approvalCommands(), e.approvalTargets)
