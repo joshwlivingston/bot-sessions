@@ -1,0 +1,15 @@
+Action: bot-sessions submit
+Repository: o/r (from the origin remote)
+Issue: #709
+Base: main
+Title: feat: show a draft
+
+````
+The draft shows in chat.
+
+```
+bot-sessions show submit 709
+```
+
+Closes #709
+````

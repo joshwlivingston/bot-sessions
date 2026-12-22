@@ -54,10 +54,7 @@ func defaultGhRepo(e *env, root, remote string) (host, repo string, err error) {
 // issues and pull requests: upstream when the clone in root has that remote,
 // and origin otherwise.
 func (e *env) upstreamRemote(root string) string {
-	if e.hasRemote(root, "upstream") {
-		return "upstream"
-	}
-	return "origin"
+	return e.git.UpstreamRemote(root)
 }
 
 // pushRemote is the remote that branches are pushed to: fork when the clone

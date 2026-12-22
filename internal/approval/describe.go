@@ -523,6 +523,7 @@ func submitPrompt(dir string, args []string, targets *Targets) (string, []chatch
 	if r := (git.Git{}).RemoteRepo(dir, pushRemote); r != "" {
 		pushRemote += " (" + r + ")"
 	}
+	base := (git.Git{}).DefaultBranch(root)
 	var drafts []chatcheck.Draft
 	for _, n := range numbers {
 		p.add("Issue", fmt.Sprintf("#%d", n))
@@ -555,7 +556,8 @@ func submitPrompt(dir string, args []string, targets *Targets) (string, []chatch
 		}
 		p.add("Title", title)
 		p.addText("Body", body)
-		drafts = append(drafts, chatcheck.Draft{Action: "bot-sessions submit", Repo: repo, Titles: []chatcheck.Text{{Text: title, Known: true}}, Bodies: []chatcheck.Text{{Text: body, Known: true}}})
+		details := []string{fmt.Sprintf("Issue: #%d", n), "Base: " + base}
+		drafts = append(drafts, chatcheck.Draft{Action: "bot-sessions submit", Repo: repo, Details: details, Titles: []chatcheck.Text{{Text: title, Known: true}}, Bodies: []chatcheck.Text{{Text: body, Known: true}}})
 	}
 	return p.String(), drafts
 }

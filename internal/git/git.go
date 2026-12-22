@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
@@ -284,6 +285,35 @@ func (g Git) RemoteRepo(dir, remote string) string {
 		return ""
 	}
 	return nwo
+}
+
+// UpstreamRemote is the remote whose repository holds the base branch,
+// issues and pull requests: upstream when the clone in dir has that remote,
+// and origin otherwise.
+func (g Git) UpstreamRemote(dir string) string {
+	if remotes, err := g.Remotes(dir); err == nil && slices.Contains(remotes, "upstream") {
+		return "upstream"
+	}
+	return "origin"
+}
+
+// RemoteDefaultBranch is remote's default branch. It reports false when
+// <remote>/HEAD is unset.
+func (g Git) RemoteDefaultBranch(dir, remote string) (string, bool) {
+	ref, err := g.Output(dir, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD")
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimPrefix(ref, remote+"/"), true
+}
+
+// DefaultBranch is the upstream remote's default branch, or main when
+// <remote>/HEAD is unset. Pull requests target it.
+func (g Git) DefaultBranch(dir string) string {
+	if b, ok := g.RemoteDefaultBranch(dir, g.UpstreamRemote(dir)); ok {
+		return b
+	}
+	return "main"
 }
 
 // RemoteHeads lists the branches that remote holds, as the remote itself

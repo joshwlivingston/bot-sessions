@@ -4,6 +4,9 @@
 package chatcheck
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -49,8 +52,10 @@ const DenyUnread = "bot-sessions approval can't read a title or body that the sh
 //
 // When deny is set, Check denies on every run while the chat lacks a draft.
 // Otherwise it warns. Check denies on every run while the chat lacks a plan,
-// whatever deny is.
-func Check(path string, drafts []Draft, deny bool, read func(path string) (agent.Turn, error)) (text string, denied bool) {
+// whatever deny is. A title and body that shown reports count as shown,
+// whatever the chat holds. shown may be nil.
+func Check(path string, drafts []Draft, deny bool, shown func(Draft) bool, read func(path string) (agent.Turn, error)) (text string, denied bool) {
+	drafts = unshownDrafts(drafts, shown)
 	if len(drafts) == 0 {
 		return "", false
 	}
@@ -79,6 +84,21 @@ func Check(path string, drafts []Draft, deny bool, read func(path string) (agent
 		return UnshownWarning + "\n\n" + r.missing, false
 	}
 	return "", false
+}
+
+// unshownDrafts returns drafts without the titles and bodies that shown
+// reports. A plan counts only in chat, so it stays.
+func unshownDrafts(drafts []Draft, shown func(Draft) bool) []Draft {
+	var left []Draft
+	for _, d := range drafts {
+		if shown != nil && shown(d) {
+			d.Titles, d.Bodies = nil, nil
+		}
+		if len(d.Titles)+len(d.Bodies)+len(d.Plans) > 0 {
+			left = append(left, d)
+		}
+	}
+	return left
 }
 
 // Wait is how long Check waits for the transcript to show a draft.
@@ -110,9 +130,52 @@ func chatMissing(path string, drafts []Draft, wait time.Duration, read func(path
 // plans that it approves, which the chat must show before the command runs.
 type Draft struct {
 	Action, Repo string
-	Titles       []Text
-	Bodies       []Text
-	Plans        []Plan
+	// Details are the lines that the draft shows besides its title and
+	// body, such as "Labels: feat" or "Base: main".
+	Details []string
+	Titles  []Text
+	Bodies  []Text
+	Plans   []Plan
+}
+
+// Markdown shows d for the maintainer: the action, the repository, each
+// detail and each title, one per line, then each body in a fenced code block.
+// Each fence is one backtick longer than the longest run of backticks in its
+// body, so a code block inside the body stays inside it.
+func Markdown(d Draft) string {
+	lines := []string{"Action: " + d.Action, "Repository: " + d.Repo}
+	lines = append(lines, d.Details...)
+	for _, t := range d.Titles {
+		lines = append(lines, "Title: "+t.Text)
+	}
+	for _, b := range d.Bodies {
+		body := strings.TrimRight(strings.ReplaceAll(b.Text, "\r\n", "\n"), "\n")
+		fence := strings.Repeat("`", max(3, longestBacktickRun(body)+1))
+		lines = append(lines, "", fence, body, fence)
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// longestBacktickRun is the length of the longest run of backticks in s.
+func longestBacktickRun(s string) int {
+	longest, run := 0, 0
+	for _, c := range s {
+		if c == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	return longest
+}
+
+// DraftHash identifies d's action, repository, details, titles and bodies.
+// A draft whose text changes gets another hash. Plans count only in chat,
+// so the hash leaves them out.
+func DraftHash(d Draft) string {
+	data, _ := json.Marshal([]any{d.Action, d.Repo, d.Details, d.Titles, d.Bodies})
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 // Plan is a rendered plan that a command approves.

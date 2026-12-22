@@ -96,11 +96,7 @@ func (e *env) rulesParamsFor(root, base string) rulesParams {
 // remoteDefaultBranch is remote's default branch. It reports false when
 // <remote>/HEAD is unset.
 func (e *env) remoteDefaultBranch(dir, remote string) (string, bool) {
-	ref, err := e.git.Output(dir, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD")
-	if err != nil {
-		return "", false
-	}
-	return strings.TrimPrefix(ref, remote+"/"), true
+	return e.git.RemoteDefaultBranch(dir, remote)
 }
 
 // placeholders lists the names that renderRules fills.

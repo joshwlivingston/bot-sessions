@@ -1,0 +1,10 @@
+Action: bot-sessions issue
+Repository: o/r
+Labels: feat
+Blocked by: #12
+Parent: #10
+Title: Fix the approval hook
+
+```
+Body text.
+```
