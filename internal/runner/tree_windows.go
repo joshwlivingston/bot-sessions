@@ -43,6 +43,7 @@ func StartTree(cmd *exec.Cmd) (*Tree, error) {
 	}
 	if err := join(job, uint32(cmd.Process.Pid)); err != nil {
 		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		_ = windows.CloseHandle(job)
 		return nil, err
 	}

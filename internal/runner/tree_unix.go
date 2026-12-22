@@ -18,7 +18,9 @@ type Tree struct {
 }
 
 // StartTree starts cmd in a new process group, so that End can end every
-// process it starts.
+// process it starts. The group leaves the terminal's foreground group, so
+// cmd must leave the terminal alone. A process that moves to another group
+// escapes End.
 func StartTree(cmd *exec.Cmd) (*Tree, error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
@@ -31,7 +33,8 @@ func StartTree(cmd *exec.Cmd) (*Tree, error) {
 }
 
 // End ends every process in the tree and waits up to DefaultKillWait for
-// them to exit.
+// them to exit. Call it after cmd.Wait, because the group lasts until its
+// leader is reaped.
 func (t *Tree) End() error {
 	if err := syscall.Kill(-t.pgid, syscall.SIGKILL); err != nil {
 		if errors.Is(err, syscall.ESRCH) {
