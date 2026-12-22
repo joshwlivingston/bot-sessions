@@ -20,7 +20,6 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
-	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 type hook struct {
@@ -339,8 +338,6 @@ type options struct {
 	// sandboxArgs lists the indexes of the sandbox options and their
 	// values.
 	sandboxArgs []int
-	// bypass reports --dangerously-bypass-approvals-and-sandbox or --yolo.
-	bypass bool
 }
 
 // configFlags returns the options in args that change Codex's settings. The
@@ -390,7 +387,7 @@ func configFlags(args []string) (o options, err error) {
 		}
 	}
 	if bypass {
-		o.sandbox, o.sandboxArgs, o.bypass = "danger-full-access", nil, true
+		o.sandbox, o.sandboxArgs = "danger-full-access", nil
 	}
 	return o, nil
 }
@@ -488,8 +485,7 @@ func (Codex) Settings(l agent.Launch) ([]string, error) {
 			return nil, err
 		}
 	}
-	_, readOnly := l.Step.(session.Setup)
-	argv, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, folders, readOnly)
+	argv, err := sessionFlags(l.Worktree, l.Root, l.Self, l.Endpoint, turn, l.Argv, l.Rules, l.RuleCalls, l.Identify, folders)
 	if errors.Is(err, agent.ErrAccess) {
 		return nil, err
 	}
@@ -799,9 +795,8 @@ func probeCommand(folder, name string) []string {
 
 // sessionFlags returns argv with the session's flags, in dir, with root as
 // the main worktree. When folders lists draft folders, the flags select a
-// permissions profile that lets the session write to them. readOnly selects
-// a profile that reads files and reaches the network, and writes nowhere.
-func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string, folders []string, readOnly bool) ([]string, error) {
+// permissions profile that lets the session write to them.
+func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules map[string]string, calls []string, identify func(string) []string, folders []string) ([]string, error) {
 	o, err := configFlags(argv[1:])
 	if err != nil {
 		return nil, err
@@ -828,21 +823,7 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case readOnly:
-		if o.bypass {
-			return nil, errors.New("a setup session runs read-only; remove --yolo and --dangerously-bypass-approvals-and-sandbox from the Codex arguments")
-		}
-		// The session runs gh and bot-sessions doctor, which reach GitHub.
-		permissions, profile = permissionFlags(name, base{parent: ":read-only", network: true}, nil)
-		flags = append(flags, permissions...)
-		// -s overrides default_permissions, which would let the session
-		// write.
-		argv = slices.Clone(argv)
-		for _, i := range slices.Backward(o.sandboxArgs) {
-			argv = slices.Delete(argv, i+1, i+2)
-		}
-	case len(folders) > 0:
+	if len(folders) > 0 {
 		b, err := sandboxBase(layers, o.sandbox, dir, root, runtime.GOOS)
 		if err != nil {
 			return nil, err
