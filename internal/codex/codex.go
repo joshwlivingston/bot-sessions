@@ -1,8 +1,8 @@
 package codex
 
 import (
+	"bufio"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -71,14 +71,53 @@ func (Codex) WriteDecision(w io.Writer, _ agent.ToolUse, d agent.Decision) int {
 	return 0
 }
 
-// ReadTurn fails, because Codex keeps no transcript that bot-sessions
-// reads.
-func (Codex) ReadTurn(string) (agent.Turn, error) {
-	return agent.Turn{}, errors.ErrUnsupported
+// ReadTurn reads the current turn's chat from the Codex rollout at path.
+// A message that the maintainer types, including one sent while the agent
+// works, starts a new turn. A tool's output sits on other lines, which the
+// chat leaves out.
+func (Codex) ReadTurn(path string) (agent.Turn, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return agent.Turn{}, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 64<<20)
+	var turn agent.Turn
+	for sc.Scan() {
+		var line struct {
+			Type    string `json:"type"`
+			Payload struct {
+				Type string `json:"type"`
+				Item struct {
+					Type    string `json:"type"`
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"item"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(sc.Bytes(), &line) != nil || line.Type != "event_msg" || line.Payload.Type != "item_completed" {
+			continue
+		}
+		switch line.Payload.Item.Type {
+		case "UserMessage":
+			turn = agent.Turn{}
+		case "AgentMessage":
+			var texts []string
+			for _, c := range line.Payload.Item.Content {
+				texts = append(texts, c.Text)
+			}
+			if t := strings.Join(texts, "\n"); t != "" {
+				turn.Texts = append(turn.Texts, t)
+			}
+		}
+	}
+	return turn, sc.Err()
 }
 
-// FirstPrompts reports false, because Codex keeps no transcript that
-// bot-sessions reads.
+// FirstPrompts reports false, because bot-sessions doesn't look up a
+// worktree's Codex rollouts.
 func (Codex) FirstPrompts([]string) ([]agent.Prompt, bool, error) {
 	return nil, false, nil
 }
