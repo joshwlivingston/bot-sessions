@@ -108,7 +108,7 @@ func (e *env) merge(numbers []int, skipChecks []string, stdout, stderr io.Writer
 		}
 	}
 	if e.approved != nil && !slices.Equal(prs, e.approved.Targets.PRs) {
-		fail("%v", broker.ErrApproval)
+		fail("%v", broker.ErrChanged)
 	}
 	var heads map[int]gh.Head
 	skipped := map[int][]gh.Check{}

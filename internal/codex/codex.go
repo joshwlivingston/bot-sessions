@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
-	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -47,24 +46,25 @@ func (c Codex) ReadStop(r io.Reader) (string, error) {
 	return ev.Cwd, err
 }
 
-// ReadToolUse reads the approval server's call, which Codex's hook before
-// a shell command sends.
+// ReadToolUse reads the approval server's check call, which Codex's hook
+// sends before each call of the run tool: the tool's input and the session's
+// transcript.
 func (Codex) ReadToolUse(r io.Reader) (agent.ToolUse, error) {
 	data, err := io.ReadAll(r)
-	var c broker.Call
-	if err == nil {
-		err = json.Unmarshal(data, &c)
+	var in struct {
+		Input      json.RawMessage
+		Transcript string
 	}
-	return agent.ToolUse{Event: c.Event, Command: c.Command, HasCommand: c.Command != "", Cwd: c.Cwd, ToolInput: string(data)}, err
+	if err == nil {
+		err = json.Unmarshal(data, &in)
+	}
+	return agent.ToolUse{Event: "PreToolUse", ToolInput: string(in.Input), TranscriptPath: in.Transcript}, err
 }
 
-// WriteDecision writes the approval server's reply. An allowed command
-// runs as d's text in place of the original command.
+// WriteDecision writes the approval server's reply to the check call.
 func (Codex) WriteDecision(w io.Writer, _ agent.ToolUse, d agent.Decision) int {
 	out := map[string]any{"hookEventName": "PreToolUse", "permissionDecision": d.Kind}
-	if d.Kind == agent.Allow {
-		out["updatedInput"] = map[string]string{"command": d.Text}
-	} else {
+	if d.Kind != agent.Allow {
 		out["permissionDecisionReason"] = d.Text
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": out})

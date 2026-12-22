@@ -8,28 +8,15 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 )
 
-// ToolUse is the input of a hook that runs before a tool or a skill's shell
-// command.
+// ToolUse is the input of a hook that runs before a tool.
 type ToolUse struct {
 	Event string
 	Tool  string
-	// Command is the shell command, and HasCommand reports whether the input
-	// holds one.
-	Command    string
-	HasCommand bool
-	Cwd        string
+	Cwd   string
 	// ToolInput is the tool's input as raw JSON.
 	ToolInput string
 	// TranscriptPath is the session's transcript file.
 	TranscriptPath string
-	// Skill reports whether a skill's shell command started the hook. A
-	// skill's shell command can only run or be blocked.
-	Skill bool
-}
-
-// FromSkill reports whether a skill's shell command started the hook.
-func (u ToolUse) FromSkill() bool {
-	return u.Skill
 }
 
 // Decision kinds.
@@ -40,10 +27,11 @@ const (
 )
 
 // Decision is a tool hook's answer: allow, ask or deny, with its text. The
-// permission prompt shows the text of ask and deny. The text of allow is
-// the command that runs.
+// permission prompt shows the text of ask and deny. Input, when it is set,
+// replaces the tool's input.
 type Decision struct {
 	Kind, Text string
+	Input      any
 }
 
 // TurnEvent is the input of a hook that runs when a turn ends or when the

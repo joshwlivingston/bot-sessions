@@ -12,9 +12,9 @@ Run `bot-sessions doctor --agent codex`. Report each `warn` and `fail` line with
 
 ## Rules and hooks
 
-Read each AGENTS.md and CLAUDE.md in the repository, `.claude/settings.json`, `.codex/config.toml` and `.codex/hooks.json`. Report each rule that conflicts with the shared rules, and each hook that conflicts with the bot-sessions hooks, with its file and line. The bot-sessions hooks run these commands:
+Read each AGENTS.md and CLAUDE.md in the repository, `.claude/settings.json`, `.mcp.json`, `.codex/config.toml` and `.codex/hooks.json`. Report each rule that conflicts with the shared rules, and each hook that conflicts with the bot-sessions hooks, with its file and line. The bot-sessions hooks run these commands:
 
-- `bot-sessions approval` checks each shell command before it runs, and asks the maintainer before a command that acts for them.
+- `bot-sessions approval` shows each call of the run tool of the bot-sessions MCP server in the permission prompt. The run tool runs each bot-sessions command that acts for the maintainer.
 - `bot-sessions rules` loads the shared rules when a session starts.
 - `bot-sessions review-gate` keeps a turn going while a review on the branch is unfinished.
 - `bot-sessions session-hook` marks the session ready when a turn ends with the step's work done, and unready when the maintainer sends a message.
@@ -43,4 +43,4 @@ List the open issues without the `bot-sessions` label, with `gh issue list --sta
 
 ## Proposed changes
 
-End with one `bot-sessions draft "<message>"` command for each proposed change, each in its own fenced code block. A message names the finding, its file and line or its issue number, and the change. Then run each command. `bot-sessions approval` asks the maintainer before each one runs.
+End with one `bot-sessions draft "<message>"` command for each proposed change, each in its own fenced code block. A message names the finding, its file and line or its issue number, and the change. Then run each command with the run tool of the bot-sessions MCP server, which asks the maintainer before each one runs.

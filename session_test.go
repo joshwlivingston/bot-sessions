@@ -542,7 +542,7 @@ func TestCodexSession(t *testing.T) {
 				t.Fatalf("args %q, %v", got, err)
 			}
 			settings := strings.Join(got[:len(got)-3], " ")
-			for _, required := range []string{"hooks.SessionStart=", "hooks.PreToolUse=", `tool="rules"`, `onFailure="block"`, "trusted_hash=", "omit_tools_from="} {
+			for _, required := range []string{"hooks.SessionStart=", "hooks.PreToolUse=", `tool="rules"`, `onFailure="block"`, "trusted_hash=", `tool="check"`} {
 				if !strings.Contains(settings, required) {
 					t.Errorf("missing %q in %s", required, settings)
 				}
@@ -560,7 +560,7 @@ func TestCodexSession(t *testing.T) {
 func TestCodexSessionRejectsUnsafeSettings(t *testing.T) {
 	installCodexHelper(t)
 	for _, tt := range []struct{ problem, want string }{
-		{"trust", "trust"}, {"reviewer", "approvals_reviewer"}, {"optional", "private approval server"},
+		{"trust", "trust"}, {"reviewer", "approvals_reviewer"}, {"optional", "private approval server"}, {"prompting", "private approval server"},
 	} {
 		t.Run(tt.problem, func(t *testing.T) {
 			e, wt := startedSession(t)
@@ -1760,15 +1760,18 @@ type sessionHooks struct {
 	}
 }
 
-// parseSessionArgv checks that got starts with --settings and ends with the
+// parseSessionArgv checks that got starts with --mcp-config and --settings and ends with the
 // arguments that start passed, and returns the settings.
 func parseSessionArgv(t *testing.T, got []string) sessionHooks {
 	t.Helper()
-	if len(got) != 5 || got[0] != "--settings" || !slices.Equal(got[2:], []string{"--name", "x", "build 14"}) {
-		t.Fatalf("args = %q, want --settings JSON, then the start arguments", got)
+	if len(got) != 7 || got[0] != "--mcp-config" || got[2] != "--settings" || !slices.Equal(got[4:], []string{"--name", "x", "build 14"}) {
+		t.Fatalf("args = %q, want --mcp-config and --settings JSON, then the start arguments", got)
+	}
+	if !strings.Contains(got[1], `"args":["approval","serve",`) {
+		t.Errorf("--mcp-config = %s, want the bot-sessions server that runs approval serve", got[1])
 	}
 	var s sessionHooks
-	if err := json.Unmarshal([]byte(got[1]), &s); err != nil {
+	if err := json.Unmarshal([]byte(got[3]), &s); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -1884,9 +1887,9 @@ func TestSessionsRunApprovalAndRules(t *testing.T) {
 	for _, mode := range []string{"plan", "build"} {
 		t.Run(mode, func(t *testing.T) {
 			s := parseSessionArgv(t, sessionArgv(t, mode))
-			for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+			for _, event := range []string{"PreToolUse"} {
 				g := s.Hooks[event]
-				if len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" approval" || g[0].Hooks[0].Shell != "bash" {
+				if len(g) != 1 || g[0].Matcher != claude.RunTool || g[0].Hooks[0].Command != sessionProgram+" approval" || g[0].Hooks[0].Shell != "bash" {
 					t.Errorf("%s hooks = %+v, want the approval hook by its absolute path", event, g)
 				}
 			}
@@ -1988,7 +1991,7 @@ func TestSessionKeepsApprovalWhenRepositoryCheckIsPartial(t *testing.T) {
 	delete(settings["hooks"], "PreSkillShellCommand")
 	data, _ := json.Marshal(settings)
 	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, string(data)))
-	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+	for _, event := range []string{"PreToolUse"} {
 		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" approval" {
 			t.Errorf("%s hooks = %+v, want the session's approval hook", event, g)
 		}
@@ -1998,7 +2001,7 @@ func TestSessionKeepsApprovalWhenRepositoryCheckIsPartial(t *testing.T) {
 func TestSessionKeepsBlockingApprovalWithLegacyHooks(t *testing.T) {
 	settings := oldRepoSettings(true, rulesCalls()...)
 	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, settings))
-	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+	for _, event := range []string{"PreToolUse"} {
 		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].OnFailure != "block" || g[0].Hooks[0].Command != sessionProgram+" approval" {
 			t.Errorf("%s lacks a blocking approval hook: %+v", event, g)
 		}
@@ -2053,7 +2056,7 @@ func TestSessionKeepsApprovalWhenRepositoryApprovalHasAnIfFilter(t *testing.T) {
 		t.Fatalf("settings lack the if filter:\n%s", settings)
 	}
 	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, settings))
-	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+	for _, event := range []string{"PreToolUse"} {
 		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" approval" {
 			t.Errorf("%s hooks = %+v, want the session's approval hook", event, g)
 		}
@@ -2066,7 +2069,7 @@ func TestSessionAddsApprovalWhenRepositoryRunsRetiredGuard(t *testing.T) {
 		t.Fatalf("settings lack the retired hook:\n%s", settings)
 	}
 	s := parseSessionArgv(t, sessionWithRepoSettings(t, "build", sessionSelf, settings))
-	for _, event := range []string{"PreToolUse", "PreSkillShellCommand"} {
+	for _, event := range []string{"PreToolUse"} {
 		if g := s.Hooks[event]; len(g) != 1 || g[0].Hooks[0].Command != sessionProgram+" approval" {
 			t.Errorf("%s hooks = %+v, want the session's approval hook", event, g)
 		}
@@ -2084,13 +2087,17 @@ func TestPlanSessionKeepsBlockingApprovalWithCurrentHooks(t *testing.T) {
 
 func TestSessionSettingsHoldOnlyHooks(t *testing.T) {
 	t.Parallel()
-	got := claude.WithSettings([]string{"claude"}, claude.Hooks{Shell: "x approval", Start: []string{"x rules tests"}, Stop: []string{"x review-gate"}})[2]
-	var settings map[string]map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(got), &settings); err != nil {
+	got := claude.WithSettings([]string{"claude"}, claude.Hooks{Tool: "x approval", Start: []string{"x rules tests"}, Stop: []string{"x review-gate"}})[2]
+	var settings struct {
+		Hooks    map[string]json.RawMessage
+		Disabled []string `json:"disabledMcpjsonServers"`
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(got), &settings); err != nil || json.Unmarshal([]byte(got), &keys) != nil {
 		t.Fatal(err)
 	}
-	if len(settings) != 1 || len(settings["hooks"]) != 4 {
-		t.Errorf("settings = %s, want only four hook events", got)
+	if len(keys) != 2 || len(settings.Hooks) != 3 || !slices.Equal(settings.Disabled, []string{"bot-sessions"}) {
+		t.Errorf("settings = %s, want three hook events and the repository's bot-sessions server turned off", got)
 	}
 }
 
@@ -2205,7 +2212,7 @@ func runClaudeWithGate(t *testing.T, managed, managedOnly bool) []string {
 	// own timeout panics past it.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	argv := claude.WithSettings([]string{"claude", "-p", "Reply with ok.", "--model", "haiku"}, claude.Hooks{Shell: markCommand("approval"), Stop: []string{markCommand("gate")}})
+	argv := claude.WithSettings([]string{"claude", "-p", "Reply with ok.", "--model", "haiku"}, claude.Hooks{Tool: markCommand("approval"), Stop: []string{markCommand("gate")}})
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = repo
 	// An npm shim's node child can outlive the kill and hold the pipes open.

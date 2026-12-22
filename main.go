@@ -614,7 +614,7 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	// Cobra finds a command after flags, as in bot-sessions --title T issue.
-	// The approval hook reads the command from the first word, so the command must come
+	// Approval reads the command from the first word, so the command must come
 	// first. The root command's own flags, as in bot-sessions --mode build 42,
 	// come first.
 	if cmd, _, err := root.Find(args); (err != nil || cmd != root) && len(args) > 1 && strings.HasPrefix(args[0], "-") {
@@ -622,7 +622,7 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	// Cobra also finds a subcommand after flags, as in bot-sessions rules
-	// --level repo export. The approval hook reads the subcommand from the word after its
+	// --level repo export. Approval reads the subcommand from the word after its
 	// parent.
 	if cmd, _, err := root.Find(args); err == nil {
 		var path []*cobra.Command

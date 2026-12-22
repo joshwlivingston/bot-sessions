@@ -7,18 +7,13 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 )
 
-// BlockStatus is the exit status that blocks a skill's shell command.
-const BlockStatus = 2
-
-// ReadToolUse reads a tool hook's input. The command comes from the tool's
-// input, or from the top-level command of a skill's shell command. On an
-// error, the fields that decoded are kept.
+// ReadToolUse reads a tool hook's input. On an error, the fields that
+// decoded are kept.
 func (Claude) ReadToolUse(r io.Reader) (agent.ToolUse, error) {
 	var in struct {
 		HookEventName string          `json:"hook_event_name"`
 		ToolName      string          `json:"tool_name"`
 		ToolInput     json.RawMessage `json:"tool_input"`
-		Command       string          `json:"command"`
 		Cwd           string          `json:"cwd"`
 		Transcript    string          `json:"transcript_path"`
 	}
@@ -26,32 +21,20 @@ func (Claude) ReadToolUse(r io.Reader) (agent.ToolUse, error) {
 	if err == nil {
 		err = json.Unmarshal(data, &in)
 	}
-	u := agent.ToolUse{Event: in.HookEventName, Tool: in.ToolName, Cwd: in.Cwd, ToolInput: string(in.ToolInput), TranscriptPath: in.Transcript, Skill: in.HookEventName == "PreSkillShellCommand"}
-	var ti struct {
-		Command *string `json:"command"`
-	}
-	if len(in.ToolInput) > 0 && json.Unmarshal(in.ToolInput, &ti) == nil && ti.Command != nil {
-		u.Command, u.HasCommand = *ti.Command, true
-	} else if in.Command != "" {
-		u.Command, u.HasCommand = in.Command, true
-	}
-	return u, err
+	return agent.ToolUse{Event: in.HookEventName, Tool: in.ToolName, Cwd: in.Cwd, ToolInput: string(in.ToolInput), TranscriptPath: in.Transcript}, err
 }
 
-// WriteDecision writes a tool hook's decision, ask or deny, with the reason
-// that the permission prompt shows. A skill's shell command can't ask, so
-// it gets BlockStatus and no output instead.
-func (Claude) WriteDecision(w io.Writer, u agent.ToolUse, d agent.Decision) int {
-	if u.FromSkill() {
-		return BlockStatus
+// WriteDecision writes a tool hook's decision, with the reason that the
+// permission prompt shows, and the input that replaces the tool's input.
+func (Claude) WriteDecision(w io.Writer, _ agent.ToolUse, d agent.Decision) int {
+	out := map[string]any{"hookEventName": "PreToolUse", "permissionDecision": d.Kind}
+	if d.Text != "" {
+		out["permissionDecisionReason"] = d.Text
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"hookSpecificOutput": map[string]string{
-			"hookEventName":            "PreToolUse",
-			"permissionDecision":       d.Kind,
-			"permissionDecisionReason": d.Text,
-		},
-	})
+	if d.Input != nil {
+		out["updatedInput"] = d.Input
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": out})
 	return 0
 }
 

@@ -1,12 +1,14 @@
 package claude
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -15,12 +17,13 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
-// Settings adds the session's hooks to l.Argv. The wrapper adds them after
-// wt and tmux have parsed the arguments. Repository rules can run once, but
-// approval must use this executable.
+// Settings adds the session's hooks and the bot-sessions MCP server to
+// l.Argv. The wrapper adds them after wt and tmux have parsed the
+// arguments. Repository rules can run once, but approval must use this
+// executable.
 func (Claude) Settings(l agent.Launch) ([]string, error) {
 	program := HookProgram(l.Self)
-	h := Hooks{Shell: program + " approval"}
+	h := Hooks{Tool: program + " approval"}
 	repo := l.RepoRules()
 	for _, call := range l.RuleCalls {
 		if !repo[call] {
@@ -34,6 +37,7 @@ func (Claude) Settings(l agent.Launch) ([]string, error) {
 	h.Stop = append(h.Stop, program+" session-hook")
 	h.Prompt = []string{program + " session-hook"}
 	argv := WithSettings(l.Argv, h)
+	argv = slices.Insert(argv, 1, "--mcp-config", MCPConfig(l.Self, "approval", "serve", l.Endpoint))
 	if _, ok := l.Step.(session.Setup); ok {
 		// --disallowedTools takes every word up to the next flag, so it goes
 		// before --settings instead of before the prompt.
@@ -54,6 +58,23 @@ func HookProgram(self string) string {
 	return "p='" + strings.ReplaceAll(filepath.ToSlash(self), "'", `'\''`) + `'; [ -f "$p" ] || p=bot-sessions; "$p"`
 }
 
+// ServerName is the bot-sessions MCP server's name in Claude Code.
+const ServerName = "bot-sessions"
+
+// RunTool is the name of the bot-sessions MCP server's run tool in Claude
+// Code.
+const RunTool = "mcp__" + ServerName + "__run"
+
+// MCPConfig is the --mcp-config text with the bot-sessions MCP server, which
+// runs command with args.
+func MCPConfig(command string, args ...string) string {
+	data, err := json.Marshal(map[string]any{"mcpServers": map[string]any{ServerName: map[string]any{"type": "stdio", "command": command, "args": args}}})
+	if err != nil {
+		panic(err)
+	}
+	return string(data)
+}
+
 // Contributors without bot-sessions can still work in an opted-in repository.
 const repoApprovalCommand = `if [ -f "$BOT_SESSIONS_PROGRAM" ]; then "$BOT_SESSIONS_PROGRAM" approval; elif [ -n "$BOT_SESSIONS_PROGRAM" ] || command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi`
 
@@ -64,10 +85,10 @@ func repoRulesCommand(call string) string {
 }
 
 // OptInHooks returns the hooks that opt-in writes into the repository's
-// settings: the approval hook on every shell command and one SessionStart
-// hook for each rule call in calls.
+// settings: the approval hook on the run tool and one SessionStart hook for
+// each rule call in calls.
 func OptInHooks(calls []string) Hooks {
-	h := Hooks{Shell: repoApprovalCommand}
+	h := Hooks{Tool: repoApprovalCommand}
 	for _, call := range calls {
 		h.Start = append(h.Start, repoRulesCommand(call))
 	}
@@ -83,32 +104,99 @@ func owned(identify func(command string) []string) func(map[string]any) bool {
 	}
 }
 
-// OptIn returns .claude/settings.json with the opt-in hooks, and keeps every
-// other setting in the file.
+// OptIn returns .claude/settings.json with the opt-in hooks and .mcp.json
+// with the bot-sessions MCP server, and keeps every other setting and server
+// in the files.
 func (Claude) OptIn(root string, calls []string, identify func(string) []string) ([]agent.File, error) {
-	old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(SettingsFile)))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+	read := func(file string) ([]byte, error) {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return data, err
 	}
-	data, changed, err := hookfile.Merge(SettingsFile, old, OptInHooks(calls).events(), owned(identify))
+	oldSettings, err := read(SettingsFile)
 	if err != nil {
 		return nil, err
 	}
-	return []agent.File{{Path: SettingsFile, Data: data, Changed: changed}}, nil
+	oldServers, err := read(MCPFile)
+	if err != nil {
+		return nil, err
+	}
+	settings, settingsChanged, err := hookfile.Merge(SettingsFile, oldSettings, OptInHooks(calls).events(), owned(identify))
+	if err != nil {
+		return nil, err
+	}
+	servers, serversChanged, err := mergeServer(oldServers)
+	if err != nil {
+		return nil, err
+	}
+	return []agent.File{
+		{Path: SettingsFile, Data: settings, Changed: settingsChanged},
+		{Path: MCPFile, Data: servers, Changed: serversChanged},
+	}, nil
+}
+
+// MCPFile is Claude Code's project MCP config, relative to the repository's
+// root.
+const MCPFile = ".mcp.json"
+
+// projectServer is the bot-sessions MCP server in .mcp.json, which runs the
+// bot-sessions on PATH.
+var projectServer = map[string]any{"type": "stdio", "command": "bot-sessions", "args": []any{"approval", "serve"}}
+
+// mergeServer returns old, the text of .mcp.json, with the bot-sessions
+// server. A current server leaves old as it is.
+func mergeServer(old []byte) (data []byte, changed bool, err error) {
+	config := map[string]any{}
+	if len(bytes.TrimSpace(old)) > 0 {
+		if err := json.Unmarshal(old, &config); err != nil {
+			return nil, false, fmt.Errorf("%s: %v", MCPFile, err)
+		}
+		if config == nil {
+			return nil, false, fmt.Errorf("%s: the file holds null instead of an object", MCPFile)
+		}
+	}
+	servers, ok := config["mcpServers"].(map[string]any)
+	if config["mcpServers"] != nil && !ok {
+		return nil, false, fmt.Errorf("%s: mcpServers isn't an object; fix it and run opt-in again", MCPFile)
+	}
+	if servers == nil {
+		servers = map[string]any{}
+	}
+	if reflect.DeepEqual(servers[ServerName], projectServer) {
+		return old, false, nil
+	}
+	servers[ServerName] = projectServer
+	config["mcpServers"] = servers
+	return hookfile.IndentJSON(config), true, nil
 }
 
 // OptedIn reports whether .claude/settings.json holds any bot-sessions hook,
-// as hookfile.HasOwned reads it.
+// as hookfile.HasOwned reads it, or .mcp.json names the bot-sessions server.
 func (Claude) OptedIn(root string, identify func(string) []string) bool {
-	return hookfile.HasOwned(filepath.Join(root, filepath.FromSlash(SettingsFile)), owned(identify))
+	if hookfile.HasOwned(filepath.Join(root, filepath.FromSlash(SettingsFile)), owned(identify)) {
+		return true
+	}
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(MCPFile)))
+	var config struct {
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	return err == nil && json.Unmarshal(data, &config) == nil && config.MCPServers[ServerName] != nil
 }
 
-// TrustSteps is empty, because Claude Code runs the project's hooks without
-// a step.
-func (Claude) TrustSteps() string { return "" }
+// TrustSteps lists what the maintainer does before Claude Code starts the
+// project's bot-sessions server. Claude Code runs the project's hooks
+// without a step.
+func (Claude) TrustSteps() string {
+	return `Before Claude Code starts the bot-sessions MCP server:
+  1. Approve the bot-sessions server from ` + MCPFile + ` when Claude Code asks at its next start, or in /mcp.
+  2. Keep bot-sessions on PATH.`
+}
 
-// HelperPrograms is empty, because Claude Code asks through its own hook.
-func (Claude) HelperPrograms() []string { return nil }
+// HelperPrograms names Claude Code, which starts the bot-sessions MCP
+// server itself.
+func (Claude) HelperPrograms() []string { return []string{Program} }
 
 // SettingsFile is Claude Code's project settings file, relative to the
 // repository's root.
@@ -117,8 +205,8 @@ const SettingsFile = ".claude/settings.json"
 // Hooks lists the hook commands that bot-sessions puts in Claude Code's
 // settings. An empty field leaves its hooks out.
 type Hooks struct {
-	// Shell runs before each command of the shell tools.
-	Shell string
+	// Tool runs before each call of the run tool.
+	Tool string
 	// Start runs when a session starts, one handler per command.
 	Start []string
 	// Stop runs when Claude Code is about to end its turn, one handler per
@@ -130,13 +218,7 @@ type Hooks struct {
 }
 
 func (h Hooks) empty() bool {
-	return h.Shell == "" && len(h.Start) == 0 && len(h.Stop) == 0 && len(h.Prompt) == 0
-}
-
-// shellMatchers names the shell tools, by hook event.
-var shellMatchers = map[string]string{
-	"PreToolUse":           "Bash|PowerShell|Monitor",
-	"PreSkillShellCommand": "Bash|PowerShell",
+	return h.Tool == "" && len(h.Start) == 0 && len(h.Stop) == 0 && len(h.Prompt) == 0
 }
 
 // events returns h's hook groups, by event. The settings leave out ask rules,
@@ -144,12 +226,8 @@ var shellMatchers = map[string]string{
 // hook's text.
 func (h Hooks) events() map[string][]any {
 	hooks := map[string][]any{}
-	if h.Shell != "" {
-		// The hooks run on every shell command, because an if filter misses
-		// forms that the approval hook reads, such as git -C dir push and bash -c "gh ...".
-		for event, matcher := range shellMatchers {
-			hooks[event] = []any{map[string]any{"matcher": matcher, "hooks": []any{requiredHandler(h.Shell)}}}
-		}
+	if h.Tool != "" {
+		hooks["PreToolUse"] = []any{map[string]any{"matcher": RunTool, "hooks": []any{requiredHandler(h.Tool)}}}
 	}
 	if len(h.Start) > 0 {
 		var handlers []any
@@ -183,13 +261,19 @@ func bashHandler(command string) map[string]any {
 }
 
 // WithSettings adds --settings with h right after argv[0], or returns argv
-// as it is when h is empty. The settings hold only hooks, which Claude Code
-// merges into every other settings level instead of replacing them.
+// as it is when h is empty. Claude Code merges the hooks into every other
+// settings level instead of replacing them. With the approval hook, the
+// settings turn off a bot-sessions server in the repository's .mcp.json,
+// because the session's own server runs.
 func WithSettings(argv []string, h Hooks) []string {
 	if h.empty() {
 		return argv
 	}
-	data, err := json.Marshal(map[string]any{"hooks": h.events()})
+	settings := map[string]any{"hooks": h.events()}
+	if h.Tool != "" {
+		settings["disabledMcpjsonServers"] = []string{ServerName}
+	}
+	data, err := json.Marshal(settings)
 	if err != nil {
 		panic(err)
 	}

@@ -8,14 +8,12 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 )
 
-// call is a Call for args whose words the shell leaves as written, with the
-// body file read as body.
+// call is a Call for args, with the body file read as body.
 func call(dir, body string, args ...string) Call {
 	return Call{
-		Args:       args,
-		ArgExpands: make([]bool, len(args)),
-		Dir:        dir,
-		Body:       func(string) (string, bool) { return body, true },
+		Args: args,
+		Dir:  dir,
+		Body: func(string) (string, bool) { return body, true },
 	}
 }
 
@@ -34,9 +32,6 @@ func TestDescribe(t *testing.T) {
 
 func TestDescribeProblems(t *testing.T) {
 	t.Parallel()
-	expanded := call("", "", "--title", "$X", "--help")
-	expanded.Expanded = true
-	expanded.Warnings = []string{"the shell expands some of the arguments"}
 	for _, tc := range []struct {
 		name string
 		call Call
@@ -44,7 +39,6 @@ func TestDescribeProblems(t *testing.T) {
 	}{
 		{"help", call("", "", "--help"), ""},
 		{"bad flags", call("", "", "--title", "T", "--body-file", "b.md", "--parent", "x"), "Action: bot-sessions issue\nProblem: the arguments don't parse (--parent \"x\" is not a number), so the command files nothing"},
-		{"expanded help", expanded, "Action: bot-sessions issue\nWarning: the shell expands some of the arguments\nProblem: the arguments as written ask for help, but the expanded command may file an issue"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, draft := Describe(tc.call); got != tc.want || draft != nil {
@@ -54,29 +48,23 @@ func TestDescribeProblems(t *testing.T) {
 	}
 }
 
-func TestDescribeUnknownTexts(t *testing.T) {
+func TestDescribeUnreadBody(t *testing.T) {
 	t.Parallel()
-	args := []string{"--repo", "o/r", "--title", "$T", "--body-file", "b.md"}
-	expandsTitle := call("", "Body.", args...)
-	expandsTitle.ArgExpands = []bool{false, false, false, true, false, false}
-	dirExpands := call("", "Body.", args...)
-	dirExpands.DirExpands = true
-	unread := call("", "(b.md is missing)", args...)
+	args := []string{"--repo", "o/r", "--title", "T", "--body-file", "b.md"}
+	unread := call("", "", args...)
 	unread.Body = func(string) (string, bool) { return "(b.md is missing)", false }
 	for _, tc := range []struct {
-		name               string
-		call               Call
-		titleKnown, bodyOK bool
+		name   string
+		call   Call
+		bodyOK bool
 	}{
-		{"control", call("", "Body.", args...), true, true},
-		{"expanded title", expandsTitle, false, true},
-		{"expanded folder", dirExpands, true, false},
-		{"unread body", unread, true, false},
+		{"control", call("", "Body.", args...), true},
+		{"unread body", unread, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, draft := Describe(tc.call)
-			if draft.Titles[0].Known != tc.titleKnown || draft.Bodies[0].Known != tc.bodyOK {
-				t.Errorf("draft = %+v, want title known %v and body known %v", draft, tc.titleKnown, tc.bodyOK)
+			if !draft.Titles[0].Known || draft.Bodies[0].Known != tc.bodyOK {
+				t.Errorf("draft = %+v, want a known title and body known %v", draft, tc.bodyOK)
 			}
 		})
 	}
@@ -105,10 +93,6 @@ func TestIssueRepo(t *testing.T) {
 		got, _ := Describe(c)
 		return got
 	}
-	withEnv := func(c Call, repo string, set bool) Call {
-		c.EnvRepo, c.GhRepoSet = repo, set
-		return c
-	}
 	create := []string{"-t", "T", "-F", "b.md"}
 	for _, tc := range []struct {
 		name string
@@ -116,11 +100,9 @@ func TestIssueRepo(t *testing.T) {
 		want string
 	}{
 		{"repo flag", call(repo, "", append(create, "--repo", "o/r")...), "Repository: o/r\n"},
-		{"GH_REPO assignment", withEnv(call(dir, "", create...), "o/env", false), "Repository: o/env\n"},
 		{"origin remote", call(repo, "", create...), "Repository: own/app (from the origin remote)\n"},
 		{"upstream before origin", call(fork, "", create...), "Repository: them/app (from the upstream remote)\n"},
 		{"unknown repository", call(dir, "", create...), "Repository: unknown; gh picks it from the folder " + dir + "\n"},
-		{"GH_REPO set earlier in the line", withEnv(call(repo, "", create...), "", true), "Repository: unknown; an earlier command in the line sets GH_REPO\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := prompt(tc.call); !strings.Contains(got, tc.want) {

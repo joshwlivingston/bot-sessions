@@ -9,41 +9,67 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/approvalserver"
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
-	"github.com/joshwlivingston/bot-sessions/internal/codex"
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
+	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
 )
 
 func newApprovalCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:    "approval",
-		Short:  "show a bot-sessions command in the permission prompt",
-		Long:   "show a bot-sessions command in the permission prompt\n\nClaude Code runs this command as a PreToolUse hook. It reads the hook's JSON from standard input.",
+		Short:  "show a call of the bot-sessions MCP server's run tool in the permission prompt",
+		Long:   "show a call of the bot-sessions MCP server's run tool in the permission prompt\n\nClaude Code runs this command as a PreToolUse hook before each call of the run tool. It reads the hook's JSON from standard input.",
 		Hidden: true,
 		RunE: runE(func(_ []string, stdout, stderr io.Writer) int {
 			return approval.Run(e.hookAgent(false), approvalCommands(), e.stdin, stdout, stderr, e.approvalTargets)
 		}),
 		Annotations: withoutApproval(nil),
 	}
-	// Without WRAPPER, the server serves a Codex session that bot-sessions
-	// didn't open, from the repository's opt-in settings.
+	// Without WRAPPER, the server serves a session that bot-sessions didn't
+	// open, from the repository's opt-in settings.
 	cmd.AddCommand(&cobra.Command{Use: "serve [WRAPPER]", Hidden: true, Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		self, _ := e.selfPath()
+		a := serverAgent(agentList(e.claude))
+		s := &approvalserver.Server{
+			Commands: approvalCommands(),
+			Resolve:  e.approvalTargets,
+			Rules:    e.ruleText,
+			Ask:      serverAsker(a),
+			Run:      approvalserver.Program(self),
+			ReadTurn: a.ReadTurn,
+		}
 		if len(args) == 0 {
-			return codex.Direct(cmd.Context(), self, approvalCommands(), e.approvalTargets, e.ruleText)
+			return approvalserver.Direct(cmd.Context(), a, self, s)
 		}
-		return codex.Helper(cmd.Context(), agentList(e.claude), args[0], self, approvalCommands(), e.approvalTargets, e.ruleText)
-	}}, &cobra.Command{Use: "run REFERENCE", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		code, err := broker.Run(agentList(e.claude), args[0], e.dir)
-		if err == nil && code != 0 {
-			return exitCodeError{code}
-		}
-		return err
+		return approvalserver.Helper(cmd.Context(), agentList(e.claude), args[0], s)
 	}})
 	return cmd
+}
+
+// serverAgent is the agent in list whose process started this one, or the
+// first agent when none did.
+func serverAgent(list []agent.Agent) agent.Agent {
+	chain, _ := runner.Ancestry(os.Getpid())
+	if len(chain) < 2 {
+		return list[0]
+	}
+	return agentOrDefault(list, chain[1].Program())
+}
+
+// serverAsker is how the run tool asks the maintainer in a's session.
+// Claude Code asks in its permission prompt before the call, and Codex CLI
+// shows the server's form.
+func serverAsker(a agent.Agent) approvalserver.Asker {
+	if a.Name() == claude.Program {
+		return approvalserver.Approved
+	}
+	return approvalserver.Elicit
 }
 
 // ruleText returns the text that call, one of rulesCalls, prints in dir.
@@ -328,7 +354,7 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		if e.samePath(e.approved.Dir, e.dir) && slices.Equal(e.approved.Args, e.runArgs) {
 			return nil
 		}
-		return broker.ErrApproval
+		return broker.ErrChanged
 	}
 	r, live, err := broker.Invoke(agentList(e.claude), e.dir, e.runArgs, skip)
 	if err != nil {
@@ -340,8 +366,8 @@ func (e *env) checkApproval(cmd *cobra.Command) error {
 		return nil
 	}
 	// r.Self is the installed bot-sessions, which a branch build is not.
-	if !approval.Matches(*a, r.Self, approvalCommands(), e.dir, e.runArgs, mode, e.approvalTargets) {
-		return broker.ErrApproval
+	if !approval.Matches(*a, approvalCommands(), e.dir, e.runArgs, mode, e.approvalTargets) {
+		return broker.ErrChanged
 	}
 	return nil
 }
@@ -354,7 +380,7 @@ func (e *env) checkedFile(path string) ([]byte, error) {
 			return nil, err
 		}
 		if !found || err != nil || string(b) != want {
-			return nil, broker.ErrApproval
+			return nil, broker.ErrChanged
 		}
 	}
 	return b, err

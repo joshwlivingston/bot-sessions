@@ -237,11 +237,8 @@ func TestClaudeFormats(t *testing.T) {
 // t.Setenv, as PATH:TEST with PATH relative to the module root, with the
 // reason each one runs alone.
 var serialTests = map[string]string{
-	"internal/approval/approval_test.go:TestSplitsQuotes":                      "stubs the package's PowerShell lookup",
-	"internal/approval/approval_test.go:TestBodyFileSource":                    "swaps the package's goos and cygpath",
-	"internal/approval/approval_test.go:TestSessionCommandPrompt":              "swaps the package's goos and cygpath",
-	"internal/approval/approval_test.go:TestWithoutCygpath":                    "swaps the package's goos and cygpath",
-	"internal/approval/approval_test.go:TestReviewGatePrompt":                  "swaps the package's findJob",
+	"internal/approval/describe_test.go:TestDescribeReviewGate":                "swaps the package's findJob",
+	"internal/broker/broker_test.go:TestHelperProcess":                         "listens at the test process's broker endpoint, which one broker holds at a time",
 	"internal/chatcheck/chatcheck_test.go:TestCheck":                           "swaps the package's Wait",
 	"internal/chatcheck/chatcheck_test.go:TestCheckWaitsForLateText":           "swaps the package's Wait",
 	"internal/chatcheck/chatcheck_test.go:TestCheckDeniesFirst":                "swaps the package's Wait",

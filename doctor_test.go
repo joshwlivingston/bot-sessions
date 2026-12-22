@@ -67,6 +67,7 @@ func TestDoctorOptIn(t *testing.T) {
 		{"without added topics", oldRepoSettings(true, builtInRulesCalls()...), "warn opt-in: .claude/settings.json in <repo> is out of date\n     -> bot-sessions opt-in\n"},
 		{"broken", `{"hooks": [`, "warn opt-in: .claude/settings.json: unexpected EOF; fix the file in <repo>\n"},
 		{"retired guard", strings.ReplaceAll(string(claude.ProjectSettings(optInHooks())), "bot-sessions approval", "bot-sessions guard"), "warn opt-in: .claude/settings.json in <repo> is out of date\n     -> bot-sessions opt-in\n"},
+		{"old shell hook", oldRepoSettings(true, rulesCalls()...), "warn opt-in: .claude/settings.json in <repo> is out of date\n     -> bot-sessions opt-in\n"},
 		{"current", string(claude.ProjectSettings(optInHooks())), "ok   opt-in: .claude/settings.json in <repo> is current\n"},
 	}
 	for _, tt := range tests {
@@ -76,6 +77,10 @@ func TestDoctorOptIn(t *testing.T) {
 			if tt.settings != "" {
 				_ = os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
 				writeFile(t, filepath.Join(dir, ".claude", "settings.json"), tt.settings)
+			}
+			// A repository with bot-sessions hooks also holds the current server.
+			if strings.Contains(tt.settings, "bot-sessions") {
+				writeFile(t, filepath.Join(dir, ".mcp.json"), readFile(t, filepath.Join(testdataDir, "opt-in-mcp.json.golden")))
 			}
 			fakeStart(t, e, "linux")
 			e.toolVersion = fakeVersions
@@ -87,6 +92,21 @@ func TestDoctorOptIn(t *testing.T) {
 				t.Errorf("stdout = %q, want it to contain %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDoctorOptInMissingServer(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	_ = os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
+	writeFile(t, filepath.Join(dir, ".claude", "settings.json"), string(claude.ProjectSettings(optInHooks())))
+	fakeStart(t, e, "linux")
+	e.toolVersion = fakeVersions
+	code, stdout, stderr := runDoctorCode(t, e)
+	got := withoutRepo(t, e, stdout)
+	if want := "warn opt-in: .mcp.json in <repo> is out of date\n     -> bot-sessions opt-in\n"; code != 0 || stderr != "" || !strings.Contains(got, "\n"+want) {
+		t.Errorf("exit code = %d, stderr = %q, stdout = %q, want it to contain %q", code, stderr, got, want)
 	}
 }
 

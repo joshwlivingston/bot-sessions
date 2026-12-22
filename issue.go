@@ -231,19 +231,13 @@ func (e *env) runIssue(req issueflags.Request, stdout, stderr io.Writer) int {
 	}
 	var body []byte
 	if e.approved != nil {
-		if len(e.approved.Drafts) != 1 || len(e.approved.Drafts[0].Bodies) != 1 {
-			fmt.Fprintln(stderr, broker.ErrApproval)
-			return 1
-		}
-		want := e.approved.Drafts[0].Bodies[0]
+		// The prompt can't show standard input.
 		var err error
-		if req.BodyFile == "-" {
-			body, err = io.ReadAll(e.stdin)
-		} else {
-			body, err = os.ReadFile(e.path(req.BodyFile))
+		if req.BodyFile != "-" {
+			body, err = e.checkedFile(e.path(req.BodyFile))
 		}
-		if err != nil || !want.Known || string(body) != want.Text {
-			fmt.Fprintln(stderr, broker.ErrApproval)
+		if req.BodyFile == "-" || err != nil {
+			fmt.Fprintln(stderr, broker.ErrChanged)
 			return 1
 		}
 		req.BodyFile = "-"

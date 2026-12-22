@@ -16,8 +16,8 @@ func newOptInCmd(e *env) *cobra.Command {
 	var name string
 	cmd := &cobra.Command{
 		Use:         "opt-in",
-		Short:       "write the hooks that load the rules and the approval hook into every session of an agent in this repository",
-		Long:        "write the hooks that load the rules and the approval hook into every session of an agent in this repository\n\nFor Claude Code, the hooks go into .claude/settings.json. For Codex CLI, the approval server goes into .codex/config.toml, and the hooks go into .codex/hooks.json. Every other setting in the files stays as it is. bot-sessions leaves the files uncommitted. Review them and commit them.",
+		Short:       "write the bot-sessions MCP server, the hook that approves its run tool, and the hooks that load the rules into every session of an agent in this repository",
+		Long:        "write the bot-sessions MCP server, the hook that approves its run tool, and the hooks that load the rules into every session of an agent in this repository\n\nThe run tool of the bot-sessions MCP server runs each protected bot-sessions command in a session. For Claude Code, the server goes into .mcp.json, and the hooks go into .claude/settings.json. For Codex CLI, the server goes into .codex/config.toml, and the hooks go into .codex/hooks.json. Every other setting in the files stays as it is. bot-sessions leaves the files uncommitted. Review them and commit them.",
 		Annotations: withoutApproval(toolsAnnotation("git")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runOptIn(name, args, stdout, stderr)

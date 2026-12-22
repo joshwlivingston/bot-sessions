@@ -398,7 +398,11 @@ func fakeCodexConfig(args []string) {
 			name = strings.TrimPrefix(key, "mcp_servers.")
 			program, rest, _ := strings.Cut(strings.TrimPrefix(definition, "{command="), ",args=")
 			raw, _, _ := strings.Cut(rest, ",enabled=")
-			servers[name] = map[string]any{"command": json.RawMessage(program), "args": json.RawMessage(raw), "enabled": true, "required": problem != "optional", "omit_tools_from": []string{"direct", "deferred", "code_mode"}}
+			server := map[string]any{"command": json.RawMessage(program), "args": json.RawMessage(raw), "enabled": true, "required": problem != "optional"}
+			if strings.Contains(definition, `default_tools_approval_mode="approve"`) && problem != "prompting" {
+				server["default_tools_approval_mode"] = "approve"
+			}
+			servers[name] = server
 		}
 		if !strings.HasPrefix(key, "hooks.") || key == "hooks.state" {
 			continue

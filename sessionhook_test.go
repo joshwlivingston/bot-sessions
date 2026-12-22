@@ -502,3 +502,27 @@ func TestSessionHookRemindsHandOff(t *testing.T) {
 		})
 	}
 }
+
+func TestHandOffBlocks(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, block string
+		want        bool
+	}{
+		{"build with -C", `bot-sessions -C C:\projects\app build 60`, true},
+		{"quoted -C with a space", `bot-sessions -C "C:\Program Files\app" build 60`, true},
+		{"quoted program with a space", `& 'C:\Program Files\bot-sessions\bot-sessions.exe' end 16`, true},
+		{"call operator without a space", "&bot-sessions end 16", true},
+		{"next step", "bot-sessions 60", true},
+		{"end after another line", "cd x\nbot-sessions end 16", true},
+		{"git -C", "git -C C:/projects/bot-sessions log --oneline -3", false},
+		{"merge", "bot-sessions merge 60", false},
+		{"status", "bot-sessions -C C:/x status", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := handOffBlocks("Next:\n\n```\n" + tc.block + "\n```\n"); (len(got) == 1) != tc.want {
+				t.Errorf("handOffBlocks = %q, want a hand-off %v", got, tc.want)
+			}
+		})
+	}
+}

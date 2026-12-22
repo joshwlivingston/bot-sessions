@@ -26,12 +26,13 @@ const ServerName = "bot_sessions"
 
 // serverTable is the approval server in the project's config. The server
 // stays optional, so a contributor without bot-sessions can still open
-// Codex, and its tools stay hidden from the model, as in sessions.
+// Codex. The model sees its run tool, whose own form is the only approval,
+// so Codex runs the server's tools without its prompt.
 const serverTable = `[mcp_servers.` + ServerName + `]
 command = "bot-sessions"
 args = ["approval", "serve"]
 startup_readiness = "connection"
-omit_tools_from = ["direct", "deferred", "code_mode"]
+default_tools_approval_mode = "approve"
 `
 
 // projectRulesCommand runs call, such as "rules tests", when bot-sessions is
@@ -42,9 +43,9 @@ func projectRulesCommand(call string) (sh, powershell string) {
 }
 
 // projectHooks returns the hooks that opt-in writes into hooks.json, by
-// event: the approval hooks on the project's server, and one SessionStart
-// hook for each rule call in calls. A failed approval call lets the command
-// run, as the Claude Code hook does when bot-sessions is missing.
+// event: the approval hook on the project's run tool, and one SessionStart
+// hook for each rule call in calls. A failed check lets the call reach the
+// run tool, whose form still asks.
 func projectHooks(calls []string) map[string][]any {
 	events := map[string][]any{}
 	for _, h := range approvalHandlers(ServerName, false) {

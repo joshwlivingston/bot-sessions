@@ -40,57 +40,57 @@ var (
 func TestOneUse(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	b := &Broker{agent: helped, shell: "bash", mode: "build", commands: testCommands, tickets: map[string]*ticket{}}
-	call := Call{Session: "s", Turn: "t", Event: "PreToolUse", ID: "one", Cwd: dir, Command: "bot-sessions build 4", Shell: "bash"}
+	b := &Broker{agent: helped, mode: "build", commands: testCommands, tickets: map[string]*ticket{}}
 	a := approval.Action{Dir: dir, Args: []string{"build", "4"}}
-	issue := func() Request {
-		run := b.register(Grant{call, []approval.Action{a}})
-		_, key, ok := strings.Cut(run.Run, " approval run ")
-		if !ok || key == "" {
-			t.Fatal("missing runner reference")
-		}
-		return Request{Role: "run", Dir: dir, Ref: key}
-	}
-	parent := runner.Process{PID: 17, Start: 231}
+	helper := runner.Process{PID: 17, Start: 231}
 	peer := runner.Process{PID: 21, Start: 232}
+	lineage := []runner.Process{peer, helper}
 	invoke := Request{Role: "invoke", Dir: dir, Args: a.Args}
-	r := issue()
-	if b.consume(invoke, []runner.Process{peer}, true).OK || b.consume(Request{Role: "run", Dir: t.TempDir(), Ref: r.Ref}, []runner.Process{parent}, true).OK {
-		t.Fatal("accepted a skipped hook or a different worktree")
+	grant := func() string {
+		t.Helper()
+		ref := b.register(Grant{Actions: []approval.Action{a}}, helper).Ref
+		if ref == "" {
+			t.Fatal("missing grant reference")
+		}
+		return ref
 	}
-	if got := b.consume(r, []runner.Process{parent}, true); got.Call != call || b.consume(r, []runner.Process{parent}, true).OK {
-		t.Fatalf("wrong or reusable call: %+v", got)
-	}
-	changed := invoke
+	grant()
+	changed, moved := invoke, invoke
 	changed.Args = []string{"build", "5"}
-	lineage := []runner.Process{peer, parent}
-	reused := parent
+	moved.Dir = t.TempDir()
+	reused := helper
 	reused.Start++
-	if b.consume(changed, lineage, true).OK || b.consume(invoke, []runner.Process{peer, reused}, true).OK {
-		t.Fatal("accepted changed arguments or a reused process ID")
+	if b.consume(invoke, []runner.Process{peer}, true).OK || b.consume(invoke, []runner.Process{peer, reused}, true).OK {
+		t.Fatal("accepted a command outside the helper's descendants")
+	}
+	if b.consume(changed, lineage, true).OK || b.consume(moved, lineage, true).OK {
+		t.Fatal("accepted changed arguments or another folder")
 	}
 	if got := b.consume(invoke, lineage, true); got.Action == nil || got.Mode != "build" || b.consume(invoke, lineage, true).OK {
 		t.Fatalf("missing or reusable approval: %+v", got)
 	}
-	for _, event := range []string{"Interrupt", "PostToolUse", "Stop", "timeout"} {
-		r := issue()
-		if event == "timeout" {
-			b.tickets[r.Ref].expires = time.Now().Add(-time.Second)
-		} else {
-			end := call
-			end.Event = event
-			b.register(Grant{Call: end})
-		}
-		if b.consume(r, []runner.Process{parent}, true).OK {
-			t.Errorf("accepted after %s", event)
-		}
+	ref := grant()
+	b.register(Grant{Ref: ref}, peer)
+	if b.tickets[ref] == nil {
+		t.Fatal("another process dropped the grant")
+	}
+	b.register(Grant{Ref: ref}, helper)
+	if b.consume(invoke, lineage, true).OK {
+		t.Error("accepted a dropped grant")
+	}
+	b.tickets[grant()].expires = time.Now().Add(-time.Second)
+	if b.consume(invoke, lineage, true).OK {
+		t.Error("accepted an expired grant")
+	}
+	if !strings.Contains(ErrApproval.Error(), "run tool of the bot-sessions MCP server") {
+		t.Errorf("ErrApproval = %q, want it to name the run tool", ErrApproval)
 	}
 }
 
 func TestDryRunWithoutTicket(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	b := &Broker{agent: helped, shell: "bash", mode: "build", tickets: map[string]*ticket{}}
+	b := &Broker{agent: helped, mode: "build", tickets: map[string]*ticket{}}
 	peer := []runner.Process{{PID: 21, Start: 232}}
 	if got := b.consume(Request{Role: "invoke", Dir: dir, Args: []string{"--dry-run", "42"}}, peer, true); !got.OK || got.Action != nil {
 		t.Errorf("dry run = %+v, want OK without an action", got)
@@ -103,75 +103,55 @@ func TestDryRunWithoutTicket(t *testing.T) {
 func TestBranchBuildTicket(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	branch := filepath.Join(t.TempDir(), "bot-sessions.exe")
-	other := filepath.Join(t.TempDir(), "bot-sessions.exe")
-	for _, p := range []string{branch, other} {
-		if err := os.WriteFile(p, []byte(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	b := &Broker{agent: helped, shell: "bash", mode: "build", commands: testCommands, tickets: map[string]*ticket{}}
-	call := Call{Session: "s", Turn: "t", Event: "PreToolUse", ID: "one", Cwd: dir, Command: "x", Shell: "bash"}
-	parent := runner.Process{PID: 17, Start: 231}
-	lineage := []runner.Process{{PID: 21, Start: 232, Name: branch}, parent}
+	b := &Broker{agent: helped, mode: "build", commands: testCommands, tickets: map[string]*ticket{}}
+	helper := runner.Process{PID: 17, Start: 231}
+	lineage := []runner.Process{{PID: 21, Start: 232}, helper}
 	invoke := Request{Role: "invoke", Dir: dir, Args: []string{"draft", "x"}}
-	redeemArgs := func(invoke Request, program string, same bool) Response {
-		t.Helper()
-		run := b.register(Grant{call, []approval.Action{{Dir: dir, Args: invoke.Args, Program: program}}})
-		_, ref, _ := strings.Cut(run.Run, " approval run ")
-		if !b.consume(Request{Role: "run", Dir: dir, Ref: ref}, []runner.Process{parent}, true).OK {
-			t.Fatal("refused the runner")
-		}
-		return b.consume(invoke, lineage, same)
-	}
-	redeem := func(program string, same bool) Response {
-		t.Helper()
-		return redeemArgs(invoke, program, same)
-	}
 	if !b.consume(invoke, lineage, true).OK {
 		t.Fatal("the installed bot-sessions needs a ticket for draft in a build session")
 	}
+	b.register(Grant{Actions: []approval.Action{{Dir: dir, Args: invoke.Args}}}, helper)
 	if b.consume(invoke, lineage, false).OK {
-		t.Fatal("a branch build ran draft without a ticket")
+		t.Fatal("a branch build redeemed a ticket for the installed bot-sessions")
 	}
-	if redeem(other, false).OK {
-		t.Fatal("redeemed a ticket for another program")
-	}
-	// draft runs unprotected in a build session, so the installed
-	// bot-sessions runs it without the ticket.
-	if got := redeem(branch, true); got.Action != nil {
-		t.Fatalf("the installed bot-sessions redeemed the branch build's ticket: %+v", got)
-	}
-	if got := redeem(branch, false); got.Action == nil || got.Action.Program != branch || got.Mode != "build" {
-		t.Fatalf("branch build: %+v", got)
-	}
-	// plan is protected in a build session, so each program needs the ticket.
-	plan := Request{Role: "invoke", Dir: dir, Args: []string{"plan", "4"}}
-	if got := redeemArgs(plan, branch, true); got.OK {
-		t.Fatalf("the installed bot-sessions redeemed the branch build's plan ticket: %+v", got)
-	}
-	if got := redeemArgs(plan, branch, false); got.Action == nil || got.Action.Program != branch {
-		t.Fatalf("branch build plan: %+v", got)
+	if got := b.consume(invoke, lineage, true); got.Action == nil || got.Mode != "build" {
+		t.Fatalf("installed bot-sessions: %+v", got)
 	}
 }
 
+// copyTest copies the test binary to name in a new folder and returns its
+// path.
+func copyTest(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // TestBranchBuild runs copies of the test binary as a branch build of
-// bot-sessions under a Claude Code session's broker, which approves through
-// the hook's prompt. A copy with another name is refused. Neither copy may
-// claim a ticket as its runner.
+// bot-sessions under a Claude Code session's broker, which lets each
+// command pass. A copy with another name is refused.
 func TestBranchBuild(t *testing.T) {
-	t.Parallel()
-	if os.Getenv("BOT_SESSIONS_BRANCH_CHILD") != "" {
-		dir, err := os.Getwd()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c, _, err := Dial(agents, Request{Role: "run", Ref: os.Getenv("BOT_SESSIONS_TEST_REF"), Dir: dir}, ""); err != ErrApproval {
-			if c != nil {
-				c.Close()
+	switch os.Getenv("BOT_SESSIONS_BRANCH_CHILD") {
+	case "agent":
+		for _, program := range []string{os.Getenv("BOT_SESSIONS_TEST_BRANCH"), os.Getenv("BOT_SESSIONS_TEST_FOO")} {
+			cmd := exec.Command(program, "-test.run", "^TestBranchBuild$")
+			cmd.Env = append(os.Environ(), "BOT_SESSIONS_BRANCH_CHILD=copy")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v, %s", program, err, out)
 			}
-			t.Fatalf("run from a copy: error %v, want ErrApproval", err)
 		}
+		return
+	case "copy":
 		r, live, err := Invoke(agents, t.TempDir(), []string{"draft", "x"}, false)
 		if strings.HasPrefix(filepath.Base(os.Args[0]), "bot-sessions") {
 			if err != nil || !live || r.Self != os.Getenv("BOT_SESSIONS_TEST_EXE") {
@@ -187,48 +167,19 @@ func TestBranchBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = b.Close() }()
-	dir := t.TempDir()
-	call := Call{Session: "s", Turn: "t", ID: "one", Event: "PreToolUse", Cwd: dir, Command: "x", Shell: b.shell}
-	_, ref, _ := strings.Cut(b.register(Grant{call, []approval.Action{{Dir: dir, Args: []string{"draft", "x"}}}}).Run, " approval run ")
-	// PowerShell's run command ends with its exit code.
-	ref, _, _ = strings.Cut(ref, ";")
-	exe := ""
-	if runtime.GOOS == "windows" {
-		exe = ".exe"
-	}
-	data, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	copies := map[string]string{}
-	for _, name := range []string{"bot-sessions", "foo"} {
-		copies[name] = filepath.Join(t.TempDir(), name+exe)
-		if err := os.WriteFile(copies[name], data, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	shell := exec.Command(b.shell, "-c", `"$BOT_SESSIONS_TEST_BRANCH" -test.run '^TestBranchBuild$' && "$BOT_SESSIONS_TEST_FOO" -test.run '^TestBranchBuild$'`)
-	if IsPowerShell(b.shell) {
-		shell = exec.Command(b.shell, "-NoProfile", "-Command", `& $env:BOT_SESSIONS_TEST_BRANCH '-test.run=^TestBranchBuild$'; if ($LASTEXITCODE) { exit 1 }; & $env:BOT_SESSIONS_TEST_FOO '-test.run=^TestBranchBuild$'; exit $LASTEXITCODE`)
-	}
-	shell.Dir = dir
-	shell.Env = append(os.Environ(), "BOT_SESSIONS_BRANCH_CHILD=1", "BOT_SESSIONS_TEST_EXE="+os.Args[0], "BOT_SESSIONS_TEST_REF="+ref,
-		"BOT_SESSIONS_TEST_BRANCH="+copies["bot-sessions"], "BOT_SESSIONS_TEST_FOO="+copies["foo"], runner.AgentEnv+"="+b.Endpoint())
+	agent := exec.Command(os.Args[0], "-test.run", "^TestBranchBuild$")
+	agent.Env = append(os.Environ(), "BOT_SESSIONS_BRANCH_CHILD=agent", "BOT_SESSIONS_TEST_EXE="+os.Args[0],
+		"BOT_SESSIONS_TEST_BRANCH="+copyTest(t, "bot-sessions"), "BOT_SESSIONS_TEST_FOO="+copyTest(t, "foo"), runner.AgentEnv+"="+b.Endpoint())
 	var output strings.Builder
-	shell.Stdout, shell.Stderr = &output, &output
-	if err := shell.Start(); err != nil {
+	agent.Stdout, agent.Stderr = &output, &output
+	if err := agent.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Start(shell.Process.Pid); err != nil {
+	if err := b.Start(agent.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
-	if err := shell.Wait(); err != nil {
-		t.Fatalf("child: %v, %s", err, output.String())
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if tk := b.tickets[ref]; tk == nil || tk.runner.PID != 0 {
-		t.Fatal("a copy claimed the ticket")
+	if err := agent.Wait(); err != nil {
+		t.Fatalf("agent: %v, %s", err, output.String())
 	}
 }
 
@@ -291,82 +242,99 @@ func TestStandaloneClaude(t *testing.T) {
 	}
 }
 
-func TestRunnerProcess(t *testing.T) {
-	if os.Getenv("BOT_SESSIONS_TEST_CHILD") != "" {
+// TestHelperProcess runs copies of the test binary as a session's agent,
+// as the approval server that the agent starts, and as the approved
+// command that the server runs.
+func TestHelperProcess(t *testing.T) {
+	stage := func(name string) *exec.Cmd {
+		cmd := exec.Command(os.Args[0], "-test.run", "^TestHelperProcess$")
+		cmd.Env = append(os.Environ(), "BOT_SESSIONS_TEST_CHILD="+name)
+		return cmd
+	}
+	switch os.Getenv("BOT_SESSIONS_TEST_CHILD") {
+	case "agent":
+		helper := stage("helper")
+		in, err := helper.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var output strings.Builder
+		helper.Stdout, helper.Stderr = &output, &output
+		if err := helper.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile("helper.pid", []byte(fmt.Sprint(helper.Process.Pid)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// The test registers the grant, then closes stdin.
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		in.Close()
+		if err := helper.Wait(); err != nil {
+			t.Fatalf("helper: %v, %s", err, output.String())
+		}
+		return
+	case "helper":
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		if out, err := stage("command").CombinedOutput(); err != nil {
+			t.Fatalf("command: %v, %s", err, out)
+		}
+		return
+	case "command":
 		dir, err := os.Getwd()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if os.Getenv("BOT_SESSIONS_TEST_INNER") != "" {
-			args := []string{"plan", "4"}
-			if _, _, err := Invoke(agents, dir, []string{"plan", "5"}, false); err == nil {
-				t.Fatal("accepted another issue")
-			}
-			r, live, err := Invoke(agents, dir, args, false)
-			if err != nil || r.Action == nil || r.Mode != "build" || !live {
-				t.Fatalf("approved command: %+v, %v, %v", r, live, err)
-			}
-			if err := os.WriteFile("kept.txt", []byte("approved"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			if _, _, err := Invoke(agents, dir, args, false); err == nil {
-				t.Fatal("replayed an invocation")
-			}
-			return
+		args := []string{"plan", "4"}
+		if _, _, err := Invoke(agents, dir, []string{"plan", "5"}, false); err != ErrApproval {
+			t.Fatalf("another issue: %v, want ErrApproval", err)
 		}
-		if _, _, err := Invoke(agents, dir, []string{"issue"}, false); err == nil {
-			t.Fatal("direct issue filing succeeded")
+		r, live, err := Invoke(agents, dir, args, false)
+		if err != nil || r.Action == nil || r.Mode != "build" || !live {
+			t.Fatalf("approved command: %+v, %v, %v", r, live, err)
 		}
-		ref := os.Getenv("BOT_SESSIONS_TEST_CHILD")
-		if code, err := Run(agents, ref, dir); err != nil || code != 7 {
-			t.Fatalf("exit %d, error %v", code, err)
-		}
-		if _, err := Run(agents, ref, dir); err == nil {
-			t.Fatal("replayed a reference")
+		if _, _, err := Invoke(agents, dir, args, false); err != ErrApproval {
+			t.Fatalf("replayed an invocation: %v", err)
 		}
 		return
 	}
-	t.Setenv("BOT_SESSIONS_TEST_CHILD", "")
-	t.Setenv("SHELL", "/missing/login-shell")
 	dir := t.TempDir()
 	b, err := NewBroker(helped, "build", os.Args[0], testCommands)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = b.Close() }()
-	script := `BOT_SESSIONS_TEST_INNER=1 "$BOT_SESSIONS_TEST_EXE" -test.run '^TestRunnerProcess$' || exit 1; exit 7; echo skipped > skipped.txt`
-	if IsPowerShell(b.shell) {
-		script = `$env:BOT_SESSIONS_TEST_INNER = "1"; & $env:BOT_SESSIONS_TEST_EXE '-test.run=^TestRunnerProcess$'; if ($LASTEXITCODE) { exit 1 }; exit 7; echo skipped > skipped.txt`
-	}
-	call := Call{Session: "s", Turn: "t", ID: "one", Event: "PreToolUse", Cwd: dir, Command: script, Shell: b.shell}
-	b.register(Grant{call, []approval.Action{{Dir: dir, Args: []string{"plan", "4"}}}})
-	var key string
-	for ref := range b.tickets {
-		key = ref
-	}
-	// Keep the agent alive as the runner's parent, as Codex does.
-	shell := exec.Command(b.shell, "-c", `"$BOT_SESSIONS_TEST_EXE" -test.run '^TestRunnerProcess$'; exit $?`)
-	if IsPowerShell(b.shell) {
-		shell = exec.Command(b.shell, "-NoProfile", "-Command", `& $env:BOT_SESSIONS_TEST_EXE '-test.run=^TestRunnerProcess$'; exit $LASTEXITCODE`)
-	}
-	shell.Dir = dir
-	shell.Env = append(os.Environ(), "BOT_SESSIONS_TEST_CHILD="+key, "BOT_SESSIONS_TEST_EXE="+os.Args[0], "BOT_SESSIONS_MODE=draft")
+	agent := stage("agent")
+	agent.Dir = dir
 	var output strings.Builder
-	shell.Stdout, shell.Stderr = &output, &output
-	if err := shell.Start(); err != nil {
+	agent.Stdout, agent.Stderr = &output, &output
+	in, err := agent.StdinPipe()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Start(shell.Process.Pid); err != nil {
+	if err := agent.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if err := shell.Wait(); err != nil {
-		t.Fatalf("child: %v, %s", err, output.String())
+	defer in.Close()
+	if err := b.Start(agent.Process.Pid); err != nil {
+		t.Fatal(err)
 	}
-	for _, name := range []string{"kept", "skipped"} {
-		_, err := os.Stat(dir + string(os.PathSeparator) + name + ".txt")
-		if (err == nil) != (name == "kept") {
-			t.Errorf("%s: %v", name, err)
+	var pid int
+	for deadline := time.Now().Add(30 * time.Second); pid == 0; time.Sleep(50 * time.Millisecond) {
+		data, _ := os.ReadFile(filepath.Join(dir, "helper.pid"))
+		if _, err := fmt.Sscan(string(data), &pid); err != nil && time.Now().After(deadline) {
+			t.Fatalf("the agent didn't start its helper: %s", output.String())
 		}
+	}
+	chain, err := runner.Ancestry(pid)
+	if err != nil || len(chain) == 0 {
+		t.Fatalf("helper ancestry: %v, %v", chain, err)
+	}
+	b.mu.Lock()
+	b.register(Grant{Actions: []approval.Action{{Dir: dir, Args: []string{"plan", "4"}}}}, chain[0])
+	b.mu.Unlock()
+	in.Close()
+	if err := agent.Wait(); err != nil {
+		t.Fatalf("agent: %v, %s", err, output.String())
 	}
 }
 
@@ -459,19 +427,12 @@ func TestDirectBroker(t *testing.T) {
 		}
 		r := bufio.NewReader(out)
 		line, _ := r.ReadString('\n')
-		_, ref, ok := strings.Cut(strings.TrimSpace(line), " approval run ")
-		// PowerShell's run command ends with its exit code.
-		ref, _, _ = strings.Cut(ref, ";")
-		var ran []byte
-		if ok {
-			cmd := run("runner")
-			cmd.Env = append(cmd.Env, "BOT_SESSIONS_TEST_REF="+ref)
-			ran, err = cmd.CombinedOutput()
-		}
+		// A process outside the server's descendants can't use its grant.
+		probe("outside the server")
 		in.Close()
 		rest, _ := io.ReadAll(r)
-		if e := server.Wait(); !ok || err != nil || e != nil {
-			t.Fatalf("server: %q, %v, %s\nrunner: %v, %s", line, e, rest, err, ran)
+		if err := server.Wait(); strings.TrimSpace(line) != "granted" || err != nil {
+			t.Fatalf("server: %q, %v, %s", line, err, rest)
 		}
 	case "launch":
 		if out, err := run("impostor").CombinedOutput(); err != nil {
@@ -512,27 +473,13 @@ func TestDirectBroker(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = b.Close() }()
-		script := `BOT_SESSIONS_DIRECT=inner "$BOT_SESSIONS_TEST_EXE" -test.run '^TestDirectBroker$' || exit 1; exit 7`
-		if IsPowerShell(b.shell) {
-			script = `$env:BOT_SESSIONS_DIRECT = "inner"; & $env:BOT_SESSIONS_TEST_EXE '-test.run=^TestDirectBroker$'; if ($LASTEXITCODE) { exit 1 }; exit 7`
-		}
-		call := Call{Session: "s", Turn: "t", ID: "one", Event: "PreToolUse", Cwd: dir, Command: script, Shell: Shell()}
-		cmd, err := b.Authorize(Grant{call, []approval.Action{{Dir: dir, Args: []string{"plan", "4"}}, {Dir: dir, Args: []string{"issue"}}}})
-		if err != nil {
+		if _, err := b.Authorize(Grant{Actions: []approval.Action{{Dir: dir, Args: []string{"plan", "4"}}, {Dir: dir, Args: []string{"issue"}}}}); err != nil {
 			t.Fatal(err)
 		}
-		fmt.Println(cmd)
+		fmt.Println("granted")
 		_, _ = io.Copy(io.Discard, os.Stdin)
-	case "runner":
-		ref := os.Getenv("BOT_SESSIONS_TEST_REF")
-		if code, err := Run(agents, ref, t.TempDir()); err != ErrApproval {
-			t.Fatalf("another directory: exit %d, error %v", code, err)
-		}
-		if code, err := Run(agents, ref, dir); err != nil || code != 7 {
-			t.Fatalf("exit %d, error %v", code, err)
-		}
-		if _, err := Run(agents, ref, dir); err != ErrApproval {
-			t.Fatalf("second run: %v, want ErrApproval", err)
+		if out, err := run("inner").CombinedOutput(); err != nil {
+			t.Fatalf("inner: %v, %s", err, out)
 		}
 	case "inner":
 		for _, c := range []struct {

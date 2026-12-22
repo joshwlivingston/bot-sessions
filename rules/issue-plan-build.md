@@ -4,7 +4,7 @@ All work goes through GitHub issues and pull requests. Each issue passes through
 
 N is the issue's number on GitHub.
 
-Each session ends with the command that opens the next step. The session shows the command in a fenced code block and runs it in the same turn. `bot-sessions approval` asks the maintainer before the command runs, unless the command runs automatically. When the maintainer denies the prompt for this command, the turn ends with the command in a fenced code block. When a turn's last message shows a hand-off command in a code block, and bot-sessions lacks a record of it, a Stop hook keeps the turn going once.
+Each session ends with the command that opens the next step. The session shows the command in a fenced code block and runs it in the same turn with the [run tool](#the-run-tool). The run tool asks the maintainer before the command runs, unless the command runs automatically. When the maintainer denies the prompt for this command, the turn ends with the command in a fenced code block. When a turn's last message shows a hand-off command in a code block, and bot-sessions lacks a record of it, a Stop hook keeps the turn going once.
 
 1. The capture step happens during other work. A finding outside the task goes to `bot-sessions draft`, which opens a new session that drafts an issue, or a set of linked issues, and files them after [approval](#who-does-what). See [Incidental findings](#incidental-findings). The work continues. The session that sends the finding doesn't plan or start the issues that the draft session files.
 2. The draft step is a new session, started with `draft an issue`. The text after `Message:` is the finding. The session drafts and files one issue, or one set of issues that blockers or parent links join.
@@ -15,11 +15,11 @@ Each session ends with the command that opens the next step. The session shows t
     - Before showing the drafts, ask each question about [behavior or product](#issues) with a [question that keeps the turn going](#questions-that-keep-the-turn-going). Write each answer into the desired outcome or the acceptance criteria.
     - Check dependencies as [Choosing the next issue](#checklists) describes. Pass each open issue that must close first with `--blocked-by <n>`, and the parent with `--parent <n>`. When an existing issue depends on a new one, add the blocker after filing, with the `gh api` command in [Issues](#issues).
     - Run the [Before presenting an issue](#checklists) checklist for each issue.
-    - After the last answer, file each blocker and each parent before the issues that depend on it, with one `bot-sessions issue` per issue, and pass the numbers that earlier commands printed.
+    - After the last answer, save each body in a file outside the repository. File each blocker and each parent before the issues that depend on it, with one `bot-sessions issue` per issue, each run with the [run tool](#the-run-tool). Pass the numbers that earlier commands printed with `--blocked-by` and `--parent`.
     - Show each draft as [Who does what](#who-does-what) describes, and run its `bot-sessions issue` without waiting for a reply.
     - The session ends after it files the last issue in its set.
-        - Follow each new issue's open blockers, and their open blockers, until each path reaches an open issue that [Choosing the next issue](#checklists) would pick, or one that `bot-sessions status` lists as building. Among the new issues and the issues that end each path, show and run the plan command for each one that [Choosing the next issue](#checklists) would pick, with the main worktree's full path, such as `bot-sessions -C C:\projects\app plan 126`. A building issue gets no plan command.
-        - Then show and run one queue command with the main worktree's full path, such as `bot-sessions -C C:\projects\app queue 127 128`. It names each new issue with an open blocker, and each open blocked issue on the paths from a new issue to its blockers. The queue runs each issue's next step after its blockers and sub-issues close. A new issue without open blockers stays off the queue.
+        - Follow each new issue's open blockers, and their open blockers, until each path reaches an open issue that [Choosing the next issue](#checklists) would pick, or one that `bot-sessions status` lists as building. Among the new issues and the issues that end each path, show the plan command for each one that [Choosing the next issue](#checklists) would pick, with the main worktree's full path, such as `bot-sessions -C C:\projects\app plan 126`, and run it with the [run tool](#the-run-tool). A building issue gets no plan command.
+        - Then show one queue command with the main worktree's full path, such as `bot-sessions -C C:\projects\app queue 127 128`, and run it with the run tool. It names each new issue with an open blocker, and each open blocked issue on the paths from a new issue to its blockers. The queue runs each issue's next step after its blockers and sub-issues close. A new issue without open blockers stays off the queue.
         - Don't plan the issues.
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
@@ -28,7 +28,7 @@ Each session ends with the command that opens the next step. The session shows t
     - If [Choosing the next issue](#checklists) would skip #N, name the dependency. If the dependency isn't recorded as a blocker, show the blocker's draft and add it, as [Drafts and writes](#drafts-and-writes) describes. Then stop.
     - If an answer would change the plan, ask and wait.
     - Write the plan as a form in `plans/N.json` in the main worktree: the first folder that `git worktree list` prints, or in a bare repository the worktree on the default branch. A session in a linked worktree writes it there too. `bot-sessions render-plan -h` shows the form's fields.
-    - Each time you write the form, run `bot-sessions render-plan N`. It writes `plans/N.draft.md` and prints the plan. Show its output in chat as printed. `bot-sessions approval` denies `bot-sessions build N`, `bot-sessions approve N` and `bot-sessions N` until the chat in the current turn shows the text of `plans/N.draft.md`, unless the command runs automatically. Don't use the agent's plan mode.
+    - Each time you write the form, run `bot-sessions render-plan N`. It writes `plans/N.draft.md` and prints the plan. Show its output in chat as printed. The run tool denies `bot-sessions build N`, `bot-sessions approve N` and `bot-sessions N` until the chat in the current turn shows the text of `plans/N.draft.md`, unless the command runs automatically. Don't use the agent's plan mode.
     - When `render-plan` names a field, fix that field in `plans/N.json` and run `render-plan` again.
     - The plan refers to #N. It never rewrites #N.
     - Change nothing in the repository. Don't create a worktree, branch or commit, and don't edit code or docs. In the repository, `plans/N.json` is the only file that the session writes. Only `render-plan` writes `plans/N.draft.md`. A plan session never writes `plans/N.md`.
@@ -39,9 +39,9 @@ Each session ends with the command that opens the next step. The session shows t
         bot-sessions -C C:\projects\app build 60
         ```
 
-    - `bot-sessions approve N` and `bot-sessions build N` are the only ways to approve a plan. When the maintainer replies "approved" or similar, show the command in a fenced code block again and run it. Don't save the plan. See [Implementation plans](#implementation-plans).
+    - `bot-sessions approve N` and `bot-sessions build N` are the only ways to approve a plan. When the maintainer replies "approved" or similar, show the command in a fenced code block again and run it with the [run tool](#the-run-tool). Don't save the plan. See [Implementation plans](#implementation-plans).
 4. The build step is a new session, started with `build N`.
     - Read `plans/N.md` in the main worktree and #N. If the plan file is missing, say so and stop. Don't plan in the build session.
     - Follow [Branch, commit, review, merge](#branch-commit-review-merge).
-    - If the plan is wrong in a way that changes scope, ask the maintainer with a [question that keeps the turn going](#questions-that-keep-the-turn-going). After a yes, show `bot-sessions -C <main worktree> restart N --mode plan --reason "<what is wrong>"` in a fenced code block and run it. Don't re-plan.
+    - If the plan is wrong in a way that changes scope, ask the maintainer with a [question that keeps the turn going](#questions-that-keep-the-turn-going). After a yes, show `bot-sessions -C <main worktree> restart N --mode plan --reason "<what is wrong>"` in a fenced code block and run it with the [run tool](#the-run-tool). Don't re-plan.
 5. The review step is a new session, started with `review N`. Follow [Branch review](#branch-review).

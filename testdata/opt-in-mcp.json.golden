@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "bot-sessions": {
+      "args": [
+        "approval",
+        "serve"
+      ],
+      "command": "bot-sessions",
+      "type": "stdio"
+    }
+  }
+}

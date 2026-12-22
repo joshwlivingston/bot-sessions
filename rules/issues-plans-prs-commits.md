@@ -14,7 +14,7 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
 
 ### Issues
 
-- The title is a plain description, without a type or label. After [approval](#who-does-what), run `bot-sessions issue --repo {upstreamRepo} --title "..." --label <label> --body-file <path>`.
+- The title is a plain description, without a type or label. After [approval](#who-does-what), run `bot-sessions issue --repo {upstreamRepo} --title "..." --label <label> --body-file <path>` with the [run tool](#the-run-tool).
 - The body has three level-2 headings, in this order: `## Problem`, `## Desired outcome` and `## Acceptance criteria`. It has no other headings.
 - `## Problem` states the problem. `## Desired outcome` states the desired outcome. `## Acceptance criteria` lists the criteria as checkable items.
 - The body leaves out questions. The [plan step](#draft-plan-build-review) answers each question about implementation, such as which files, functions or libraries the change uses. A question about behavior or product asks what a program does or prints, or which commands and flags it accepts. Only the maintainer can answer it, and the [draft step](#draft-plan-build-review) asks it before the issue is filed.
@@ -70,8 +70,8 @@ Leave out AI attribution everywhere. Don't add "Generated with Claude Code" line
     - Run the [Before opening a PR](#checklists) checklist.
     - Write the PR's final title and body from [Pull requests](#pull-requests). Save them in `plans/N.pr.md` in the main worktree: the title on the first line, a blank line, then the body.
     - Show the draft in chat with the items that [Who does what](#who-does-what) lists, with the base branch `{baseBranch}`.
-    - Show and run the command that pushes the branch and opens the PR, as [Draft, plan, build, review](#draft-plan-build-review) describes, such as `bot-sessions -C C:\projects\app submit 60`, with the main worktree's full path.
-    - Then show and run the command that reviews the branch, such as `bot-sessions -C C:\projects\app review 60`, with the main worktree's full path.
+    - Show the command that pushes the branch and opens the PR, and run it with the [run tool](#the-run-tool), as [Draft, plan, build, review](#draft-plan-build-review) describes, such as `bot-sessions -C C:\projects\app submit 60`, with the main worktree's full path.
+    - Then show the command that reviews the branch, and run it with the run tool, such as `bot-sessions -C C:\projects\app review 60`, with the main worktree's full path.
 5. Review with roborev and by hand. [Who does what](#who-does-what) names who merges the PR. The issue closes itself.
 
 The branch types are `feat`, `fix`, `docs`, `refactor`, `perf`, `style`, `test`, `ci` and `chore`. Labels match the types, except that `fix` uses the `bug` label.

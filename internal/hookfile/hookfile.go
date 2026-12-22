@@ -13,8 +13,10 @@ import (
 
 // Merge replaces the handlers that owned reports in old, the text of file,
 // with events, which maps each event to its groups, and keeps everything
-// else. Empty old starts a new file. changed is false when old already holds
-// events' groups. file names the file in errors.
+// else. An owned handler under an event that events lacks, such as one that
+// an older bot-sessions wrote, is dropped. Empty old starts a new file.
+// changed is false when old already holds events' groups. file names the
+// file in errors.
 func Merge(file string, old []byte, events map[string][]any, owned func(handler map[string]any) bool) (data []byte, changed bool, err error) {
 	settings := map[string]any{}
 	if len(bytes.TrimSpace(old)) > 0 {
@@ -42,7 +44,18 @@ func Merge(file string, old []byte, events map[string][]any, owned func(handler 
 	// current stays true while every event's owned groups match the wanted
 	// ones, wherever they sit among the repository's own groups.
 	current := true
-	for event, groups := range events {
+	names := map[string]bool{}
+	for event := range hooks {
+		names[event] = true
+	}
+	for event := range events {
+		names[event] = true
+	}
+	for event := range names {
+		groups, wanted := events[event]
+		if _, isList := hooks[event].([]any); !wanted && !isList {
+			continue
+		}
 		existing, err := array(file, hooks, event, "hooks.")
 		if err != nil {
 			return nil, false, err
@@ -78,6 +91,15 @@ func Merge(file string, old []byte, events map[string][]any, owned func(handler 
 			keptGroups = append(keptGroups, gm)
 		}
 		hooks[event] = append(keptGroups, groups...)
+		if !wanted && len(ownedGroups) == 0 {
+			// The event holds only the repository's own hooks, which stay
+			// as they are.
+			hooks[event] = existing
+			continue
+		}
+		if !wanted && len(keptGroups) == 0 {
+			delete(hooks, event)
+		}
 		got, err := json.Marshal(ownedGroups)
 		if err != nil {
 			return nil, false, err
