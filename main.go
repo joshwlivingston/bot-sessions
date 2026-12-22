@@ -433,6 +433,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newQueueCmd(e),
 		newReleaseCmd(e),
 		newRenderPlanCmd(e),
+		newReplanCmd(e),
 		newRestartCmd(e),
 		newReviewCmd(e),
 		newReviewBranchCmd(e),

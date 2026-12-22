@@ -17,20 +17,19 @@ import (
 
 func newRestartCmd(e *env) *cobra.Command {
 	var mode, reason string
-	var fresh, all bool
+	var all bool
 	var kinds kindFlags
 	const summary = "open a new session in each issue's worktree and mode, and close the old one"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(restartSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before the new session starts, so a session can restart itself. Without --fresh, the worktree's branch, commits and uncommitted files stay as they are. A new build session starts without the pull request draft plans/N.pr.md, and writes its own. A session that already stopped restarts too.\n\n" + restartHelp + "\n\n" + autoHelp,
+		Long:        summary + "\n\nThe new session starts a new conversation. Its tab closes the old session before the new session starts, so a session can restart itself. The worktree's branch, commits and uncommitted files stay as they are. To start an issue over from the default branch, run bot-sessions replan. A new build session starts without the pull request draft plans/N.pr.md, and writes its own. A session that already stopped restarts too.\n\n" + restartHelp + "\n\n" + autoHelp,
 		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
-			return e.runRestart(mode, reason, fresh, all, kinds, args, stdout, stderr)
+			return e.runRestart(mode, reason, all, kinds, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().StringVarP(&mode, "mode", "m", "", "open every new session in this mode instead: plan, build or review")
-	cmd.Flags().BoolVar(&fresh, "fresh", false, "with --mode plan, start over: delete the issue's plan files, and recreate each worktree from the default branch, which discards its uncommitted files")
 	cmd.Flags().StringVar(&reason, "reason", "", "add this reason for going back to each new session's first prompt")
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "restart every recorded plan, build and review session")
 	addKindFlags(cmd.Flags(), &kinds)
@@ -39,26 +38,22 @@ func newRestartCmd(e *env) *cobra.Command {
 	return cmd
 }
 
-const restartSynopsis = "bot-sessions restart [--mode plan|build|review] [--fresh] [--reason TEXT] (--all | N...)"
+const restartSynopsis = "bot-sessions restart [--mode plan|build|review] [--reason TEXT] (--all | N...)"
 
 const restartUsage = "usage: " + restartSynopsis
 
 const restartHelp = selectionHelp + " " + prClosesHelp + " --all names every recorded plan, build and review session."
 
-func (e *env) runRestart(mode, reason string, fresh, all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
+func (e *env) runRestart(mode, reason string, all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
 	if st, ok := session.Lookup(mode); mode != "" && (!ok || !st.HasIssue()) {
 		fmt.Fprintf(stderr, "bot-sessions restart: --mode is %q; use plan, build or review\n", mode)
-		return 2
-	}
-	if st, _ := session.Lookup(mode); fresh && (st == nil || !st.StartsOver()) {
-		fmt.Fprintf(stderr, "bot-sessions restart: --fresh needs --mode plan\n%s\n", restartUsage)
 		return 2
 	}
 	sel, code, ok := e.selectIssues(actionSelector("restart", kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
-	if err := e.restart(sel.issues, mode, reason, fresh, sel.lookupErr, stdout); err != nil {
+	if err := e.restart(sel.issues, mode, reason, false, sel.lookupErr, stdout); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions restart: %v\n", err)
 		return 1
 	}

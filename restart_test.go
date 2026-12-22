@@ -171,35 +171,21 @@ func TestRestartReason(t *testing.T) {
 	}
 }
 
-func TestRestartFresh(t *testing.T) {
-	t.Parallel()
-	dir := newStartRepo(t)
-	e := testEnv(t, dir)
-	argvs := fakeReview(t, e, nil, nil, nil)
-	runningSession(t, e, dir, 14, "build", "feat/x")
-	base := strings.TrimSpace(mustGit(t, dir, "rev-parse", "origin/main"))
-	if code, _, stderr := runRestartCode(e, "--mode", "plan", "--fresh", "14"); code != 0 {
-		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
-	}
-	if got, want := tabs(*argvs), []string{"--issue 14 --mode plan --replace --fresh " + base + " plan 14"}; !slices.Equal(got, want) {
-		t.Errorf("tabs = %q, want %q", got, want)
-	}
-}
-
-func TestRestartFreshNeedsPlanMode(t *testing.T) {
+func TestRestartRefusesFresh(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	runningSession(t, e, dir, 14, "plan", "feat/x")
-	for _, args := range [][]string{{"--mode", "build", "--fresh", "14"}, {"--fresh", "14"}} {
-		code, stdout, stderr := runRestartCode(e, args...)
-		if want := "bot-sessions restart: --fresh needs --mode plan\n" + restartUsage + "\n"; code != 2 || stdout != "" || stderr != want {
-			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q, want 2 and %q", args, code, stdout, stderr, want)
-		}
+	code, stdout, stderr := runRestartCode(e, "--mode", "plan", "--fresh", "14")
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "unknown flag: --fresh") {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2 and unknown flag: --fresh", code, stdout, stderr)
 	}
 	if len(*argvs) != 0 {
 		t.Errorf("restart opened tabs: %q", *argvs)
+	}
+	if code, _, stderr := runRestartCode(e, "--mode", "plan", "14"); code != 0 || len(*argvs) != 1 {
+		t.Errorf("without --fresh: exit code = %d, tabs = %q, stderr:\n%s", code, *argvs, stderr)
 	}
 }
 
@@ -605,25 +591,6 @@ func TestRestartQueuedAgent(t *testing.T) {
 	}
 	if code, _, stderr := runRestartCode(e, "14", "--agent", "claude"); code != 0 || loadQueue(t, e).Agents[14] != "claude" {
 		t.Fatalf("queue %v, stderr %q", loadQueue(t, e), stderr)
-	}
-}
-
-func TestRestartFreshAgent(t *testing.T) {
-	t.Parallel()
-	e := testEnv(t, newStartRepo(t))
-	tabs := fakeReview(t, e, nil, nil, nil)
-	runningSession(t, e, e.dir, 14, "build", "feat/x")
-	if _, err := e.updateRecord(worktreeOf(t, e, 14), func(r *session.Session) { r.Agent = "codex" }); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		flags []string
-		want  string
-	}{{nil, "codex"}, {[]string{"--agent", "claude"}, "claude"}} {
-		*tabs = nil
-		if code, _, stderr := runRestartCode(e, append([]string{"--mode", "plan", "--fresh", "14"}, tc.flags...)...); code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tc.want) {
-			t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
-		}
 	}
 }
 

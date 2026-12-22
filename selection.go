@@ -164,6 +164,10 @@ func selectorFor(name string, kinds kindFlags) (selector, bool) {
 		s = selector{name: "restart", usage: restartUsage, kinds: kinds, recorded: true, candidates: func(e *env) ([]candidate, error) {
 			return recordCandidates(e, session.Session.HasIssue)
 		}}
+	case "replan":
+		s = selector{name: "replan", usage: replanUsage, kinds: kinds, recorded: true, candidates: func(e *env) ([]candidate, error) {
+			return recordCandidates(e, session.Session.HasIssue)
+		}}
 	case "":
 		s = selector{name: "", usage: nextUsage, labels: true, ownAll: true, candidates: (*env).nextCandidates, kinds: kinds, askLater: true}
 	case "end":
