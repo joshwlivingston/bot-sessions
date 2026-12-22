@@ -98,6 +98,7 @@ var testCommands = Commands{
 	"end":           {HandOff: true},
 	"plan":          {HandOff: true},
 	"restart":       {HandOff: true},
+	"replan":        {HandOff: true},
 	"review":        {HandOff: true},
 	"approve":       {},
 	"issue":         {},

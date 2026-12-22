@@ -24,7 +24,7 @@ Each session ends with the command that opens the next step. The session shows t
 3. The plan step is a new session, started with `plan N`. It only plans.
     - Read #N's body, comments, parent, sub-issues and blockers. Read the repository's rules.
     - If `plans/N.md` already exists, compare it with #N as it is now, and revise `plans/N.json`.
-    - A plan session that `restart` opened has a reason in its first prompt. It revises `plans/N.json` for that reason. After `restart --fresh`, `plans/N.md` and `plans/N.json` are gone, and the session writes a new plan.
+    - A plan session that `restart` opened has a reason in its first prompt. It revises `plans/N.json` for that reason. After `replan`, `plans/N.md` and `plans/N.json` are gone, and the session writes a new plan.
     - If [Choosing the next issue](#checklists) would skip #N, name the dependency. If the dependency isn't recorded as a blocker, show the blocker's draft and add it, as [Drafts and writes](#drafts-and-writes) describes. Then stop.
     - If an answer would change the plan, ask and wait.
     - Write the plan as a form in `plans/N.json` in the main worktree: the first folder that `git worktree list` prints, or in a bare repository the worktree on the default branch. A session in a linked worktree writes it there too. `bot-sessions render-plan -h` shows the form's fields.

@@ -137,21 +137,20 @@ func TestSteps(t *testing.T) {
 		hooks       []string
 		next        []string
 		filesIssues bool
-		startsOver  bool
 	}{
-		{New("/r/app", 2, "draft"), false, "app/draft-2 (draft)", "", "a draft session", nil, []string{"5"}, true, false},
-		{New("/r/app", 5, "plan"), true, "app/5 (plan)", "plan 5", "the plan session for #5", nil, []string{"5"}, false, true},
-		{New("/r/app", 5, "build"), true, "app/5 (build)", "build 5", "the build session for #5", []string{"p review-gate"}, []string{"5"}, false, false},
-		{New("/r/app", 5, "review"), true, "app/5 (review)", "review 5", "the review session for #5", []string{"p review-gate --branch"}, []string{"5"}, false, false},
-		{New("/r/app", 0, "setup"), false, "app (setup)", "", "a setup session", nil, nil, false, false},
+		{New("/r/app", 2, "draft"), false, "app/draft-2 (draft)", "", "a draft session", nil, []string{"5"}, true},
+		{New("/r/app", 5, "plan"), true, "app/5 (plan)", "plan 5", "the plan session for #5", nil, []string{"5"}, false},
+		{New("/r/app", 5, "build"), true, "app/5 (build)", "build 5", "the build session for #5", []string{"p review-gate"}, []string{"5"}, false},
+		{New("/r/app", 5, "review"), true, "app/5 (review)", "review 5", "the review session for #5", []string{"p review-gate --branch"}, []string{"5"}, false},
+		{New("/r/app", 0, "setup"), false, "app (setup)", "", "a setup session", nil, nil, false},
 	} {
 		t.Run(tc.s.Mode, func(t *testing.T) {
 			st := tc.s.Step()
 			if st == nil {
 				t.Fatal("Step() = nil")
 			}
-			got := []any{st.HasIssue(), st.Title("app"), st.FirstPrompt(), st.Describe(), st.StopHooks("p"), st.NextCommand([]string{"build", "5"}), st.FilesIssues(), st.StartsOver()}
-			want := []any{tc.hasIssue, tc.title, tc.prompt, tc.describe, tc.hooks, tc.next, tc.filesIssues, tc.startsOver}
+			got := []any{st.HasIssue(), st.Title("app"), st.FirstPrompt(), st.Describe(), st.StopHooks("p"), st.NextCommand([]string{"build", "5"}), st.FilesIssues()}
+			want := []any{tc.hasIssue, tc.title, tc.prompt, tc.describe, tc.hooks, tc.next, tc.filesIssues}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("got %v, want %v", got, want)
 			}
@@ -390,8 +389,8 @@ func TestRelease(t *testing.T) {
 	if _, ok := st.(Release); !ok {
 		t.Fatalf("Step() = %T, want Release", st)
 	}
-	got := []any{st.HasIssue(), s.HasIssue(), st.Title("app"), s.Label(), st.Describe(), st.FirstPrompt(), st.StopHooks("p"), st.FilesIssues(), st.StartsOver(), st.Replaces("build"), st.Issues(), st.Dir(root, 7)}
-	want := []any{false, false, "app/release-v1.2.0 (release)", "release-v1.2.0", "the release session for v1.2.0", "", []string{"p review-gate"}, false, false, false, []int(nil), s.Worktree}
+	got := []any{st.HasIssue(), s.HasIssue(), st.Title("app"), s.Label(), st.Describe(), st.FirstPrompt(), st.StopHooks("p"), st.FilesIssues(), st.Replaces("build"), st.Issues(), st.Dir(root, 7)}
+	want := []any{false, false, "app/release-v1.2.0 (release)", "release-v1.2.0", "the release session for v1.2.0", "", []string{"p review-gate"}, false, false, []int(nil), s.Worktree}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}

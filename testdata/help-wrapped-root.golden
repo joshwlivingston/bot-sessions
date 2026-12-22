@@ -64,6 +64,8 @@ Available Commands:
                 run
   render-plan   check issue N's plan form and render it as
                 the plan draft
+  replan        start each issue over in a new plan session,
+                and close the old session
   restart       open a new session in each issue's worktree
                 and mode, and close the old one
   review        open a review session that checks each

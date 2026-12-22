@@ -102,7 +102,7 @@ func TestRunsAuto(t *testing.T) {
 
 func TestAutoNames(t *testing.T) {
 	t.Parallel()
-	want := []string{"approve", "build", "draft", "end", "issue", "merge", "plan", "prune", "queue", "restart", "review", "review-gate", "submit"}
+	want := []string{"approve", "build", "draft", "end", "issue", "merge", "plan", "prune", "queue", "replan", "restart", "review", "review-gate", "submit"}
 	if got := autoNames(); !slices.Equal(got, want) {
 		t.Errorf("autoNames() = %q, want %q", got, want)
 	}

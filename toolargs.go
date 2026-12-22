@@ -140,7 +140,7 @@ func addReviewerArgsFlag(cmd *cobra.Command, e *env) {
 }
 
 func launches(args []string) bool {
-	return len(args) > 0 && (stepPrefix(args) == "bot-sessions" || slices.Contains([]string{"plan", "build", "review", "restart", "draft"}, args[0]))
+	return len(args) > 0 && (stepPrefix(args) == "bot-sessions" || slices.Contains([]string{"plan", "build", "review", "restart", "replan", "draft"}, args[0]))
 }
 
 func (e *env) withAgentArgs(args []string) []string {

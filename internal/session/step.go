@@ -48,9 +48,6 @@ type Step interface {
 	Prepare(c Checks) error
 	// FilesIssues reports whether the step's session may file issues.
 	FilesIssues() bool
-	// StartsOver reports whether restart --fresh may open the step. --fresh
-	// deletes the plan files, which every later step reads.
-	StartsOver() bool
 	// Replaces reports whether the step's session takes over a running
 	// session in mode in its worktree, instead of refusing to open there.
 	Replaces(mode string) bool
@@ -195,8 +192,6 @@ func (s issueStep) Prepare(Checks) error { return nil }
 
 func (s issueStep) FilesIssues() bool { return false }
 
-func (s issueStep) StartsOver() bool { return false }
-
 func (s issueStep) Replaces(string) bool { return false }
 
 func (s issueStep) Issues() []int { return []int{s.Issue} }
@@ -257,8 +252,6 @@ func (d Draft) Done(Checks) (bool, error) { return true, nil }
 func (d Draft) Prepare(Checks) error { return nil }
 
 func (d Draft) FilesIssues() bool { return true }
-
-func (d Draft) StartsOver() bool { return false }
 
 func (d Draft) Replaces(string) bool { return false }
 
@@ -325,8 +318,6 @@ func (s Setup) Prepare(Checks) error { return nil }
 
 func (s Setup) FilesIssues() bool { return false }
 
-func (s Setup) StartsOver() bool { return false }
-
 func (s Setup) Replaces(string) bool { return false }
 
 func (s Setup) Issues() []int { return nil }
@@ -337,8 +328,6 @@ func (s Setup) Over(EndChecks) (string, bool) { return "", false }
 
 // Plan is a session that plans an issue.
 type Plan struct{ issueStep }
-
-func (p Plan) StartsOver() bool { return true }
 
 // Done reports whether the session wrote its plan draft since the
 // maintainer's last message, or since it started, or whether its issue is
@@ -505,8 +494,6 @@ func (r Release) Done(c Checks) (bool, error) {
 func (r Release) Prepare(Checks) error { return nil }
 
 func (r Release) FilesIssues() bool { return false }
-
-func (r Release) StartsOver() bool { return false }
 
 func (r Release) Replaces(string) bool { return false }
 
