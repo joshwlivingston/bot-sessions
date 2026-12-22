@@ -15,7 +15,7 @@ The agent writes issues and pull requests, and pushes with `bot-sessions submit 
     - After writing, read it back with `gh issue view` or `gh pr view` and report what it shows.
 - The agent may set a blocker or a parent, move an issue to the top level, and reopen an issue, as [Drafts and writes](#drafts-and-writes) describes.
 - A build or review session runs `bot-sessions submit N`, and the approval prompt for the command is the approval. The command pushes issue N's branch to `{pushRemote}`, and opens or updates its pull request from `plans/N.pr.md` in the main worktree. When GitHub refuses the push, hand the maintainer the exact command. Push only with `bot-sessions submit N`, or when the maintainer asks.
-- The maintainer merges the pull request with `bot-sessions merge N` in a terminal, after both branch reviews are done and closed. Hand over the exact command. Ask what it printed.
+- The maintainer merges the pull request with `bot-sessions merge N` in a terminal, after both branch reviews are done and closed, the CI run on the PR's head passed, and the PR merges without conflicts. The command refuses a PR that fails any of these checks, and names the reason. Hand over the exact command. Ask what it printed.
 - A handed-over command works from any folder and branch.
     - A git command names the worktree's full path with `-C` and names the branch, e.g. `git -C C:\projects\app\.bot-sessions\worktrees\x log --oneline {upstreamRemote}/{baseBranch}..feat/csv-export`.
     - A gh command names the repository with `--repo`, and the PR or issue number when the command acts on one, e.g. `gh pr checks 12 --repo {upstreamRepo} --watch`.
