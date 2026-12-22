@@ -318,6 +318,9 @@ var commitHash = regexp.MustCompile(`^[0-9a-fA-F]{4,64}$`)
 func goTest(ctx context.Context, dir string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "go", "test", "./...")
 	cmd.Dir = dir
+	// A draft session runs bot-sessions test, and its tests would pass on
+	// that session's worktree and mode.
+	cmd.Env = runner.OutsideSession()
 	return cmd
 }
 

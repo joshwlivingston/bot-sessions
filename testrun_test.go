@@ -99,6 +99,17 @@ func TestTestFails(t *testing.T) {
 	}
 }
 
+func TestTestRunsOutsideSession(t *testing.T) {
+	t.Setenv(modeEnv, "draft")
+	dir, _ := testFixture(t, goModule("package fixture\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMode(t *testing.T) {\n\tif m := os.Getenv(\""+modeEnv+"\"); m != \"\" {\n\t\tt.Fatalf(\"mode %q\", m)\n\t}\n}\n"))
+	sha := strings.TrimSpace(mustGit(t, dir, "rev-parse", "HEAD"))
+	code, stdout, stderr := runTestCmd(t, testEnv(t, dir))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0; stdout %q, stderr %q", code, stdout, stderr)
+	}
+	assertTestOutput(t, stdout, sha, "main", "passed")
+}
+
 func TestTestWithoutGoModule(t *testing.T) {
 	t.Parallel()
 	dir, _ := testFixture(t, map[string]string{"README.md": "x\n"})
