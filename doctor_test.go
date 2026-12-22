@@ -102,9 +102,10 @@ func TestDoctorOptInMissingServer(t *testing.T) {
 	writeFile(t, filepath.Join(dir, ".claude", "settings.json"), string(claude.ProjectSettings(optInHooks())))
 	fakeStart(t, e, "linux")
 	e.toolVersion = fakeVersions
-	_, stdout, _ := runDoctorCode(t, e)
-	if want := "warn opt-in: .mcp.json in <repo> is out of date\n     -> bot-sessions opt-in\n"; !strings.Contains(withoutRepo(t, e, stdout), "\n"+want) {
-		t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+	code, stdout, stderr := runDoctorCode(t, e)
+	got := withoutRepo(t, e, stdout)
+	if want := "warn opt-in: .mcp.json in <repo> is out of date\n     -> bot-sessions opt-in\n"; code != 0 || stderr != "" || !strings.Contains(got, "\n"+want) {
+		t.Errorf("exit code = %d, stderr = %q, stdout = %q, want it to contain %q", code, stderr, got, want)
 	}
 }
 
