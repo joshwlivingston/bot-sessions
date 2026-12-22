@@ -121,6 +121,7 @@ func TestHookDenies(t *testing.T) {
 	}{
 		{"issue outside a draft session", "build", shown, issue, session.DenyIssueCreate("build")},
 		{"unshown body", "draft", chatTranscript(t, "Filing it now."), issue, chatcheck.DenyUnshown},
+		{"unshown body names show", "draft", chatTranscript(t, "Filing it now."), issue, chatcheck.DenyUnshown + "\n\nAction: bot-sessions issue\nRepository: o/r\nMissing: title; body\nNext: bot-sessions show issue --repo o/r --title 'Fix it' --body-file body.md"},
 		{"unreadable body", "draft", shown, []string{"issue", "--repo", "o/r", "--title", "Fix it", "--body-file", "missing.md"}, chatcheck.DenyUnknown},
 		{"unprotected command", "build", shown, []string{"status"}, "bot-sessions status runs without approval"},
 		{"missing arguments", "build", shown, nil, "the run tool needs dir"},
@@ -205,7 +206,7 @@ func TestHookDeniesAutoUnshown(t *testing.T) {
 	auto := func(_ string, _ []string) (Targets, error) { return Targets{Auto: true}, nil }
 	unshown := chatTranscript(t, "Submitting.")
 	got := runHook(t, repo, unshown, auto, "submit", "3")
-	if got.Decision != "deny" || !strings.HasPrefix(got.Reason, chatcheck.DenyUnshown+"\n\n") || !strings.Contains(got.Reason, "\nMissing: ") || got.Input.Approval != "" {
+	if got.Decision != "deny" || !strings.HasPrefix(got.Reason, chatcheck.DenyUnshown+"\n\n") || !strings.HasSuffix(got.Reason, "\nMissing: title; body\nNext: bot-sessions show submit 3") || got.Input.Approval != "" {
 		t.Errorf("unshown: output = %+v, want a deny that names what is missing", got)
 	}
 	a, err := Describe(repo, []string{"submit", "3"}, "build", testCommands, auto)
