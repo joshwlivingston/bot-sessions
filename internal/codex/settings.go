@@ -786,7 +786,11 @@ func sessionFlags(dir, root, self, endpoint, turn string, argv []string, rules m
 		if !server.Enabled || !server.Required || server.Command != self || !slices.Equal(server.Args, []string{"approval", "serve", endpoint}) || !slices.Contains(server.Omit, "direct") || !slices.Contains(server.Omit, "deferred") || !slices.Contains(server.Omit, "code_mode") {
 			return errors.New("couldn't enable the private approval server, check managed MCP settings")
 		}
-		if off, repoState, _ := disableRepoApproval(final); len(off) > 0 || len(repoState) > 0 {
+		off, repoState, err := disableRepoApproval(final)
+		if err != nil {
+			return err
+		}
+		if len(off) > 0 || len(repoState) > 0 {
 			return errors.New("couldn't turn off the repository's bot-sessions approval hooks, check /hooks and managed settings")
 		}
 		remaining, duplicates, err := missingRules(final.Hooks, rules, identify)
