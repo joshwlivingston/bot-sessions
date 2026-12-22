@@ -1,18 +1,5 @@
 {
   "hooks": {
-    "PreSkillShellCommand": [
-      {
-        "hooks": [
-          {
-            "command": "if [ -f \"$BOT_SESSIONS_PROGRAM\" ]; then \"$BOT_SESSIONS_PROGRAM\" approval; elif [ -n \"$BOT_SESSIONS_PROGRAM\" ] || command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi",
-            "onFailure": "block",
-            "shell": "bash",
-            "type": "command"
-          }
-        ],
-        "matcher": "Bash|PowerShell"
-      }
-    ],
     "PreToolUse": [
       {
         "hooks": [
@@ -23,7 +10,7 @@
             "type": "command"
           }
         ],
-        "matcher": "Bash|PowerShell|Monitor"
+        "matcher": "mcp__bot-sessions__run"
       }
     ],
     "SessionStart": [

@@ -121,3 +121,14 @@ func TestHookAllowsAuto(t *testing.T) {
 		t.Errorf("plan: output = %+v, want an ask with a hash", got)
 	}
 }
+
+func TestHookPassesOtherTools(t *testing.T) {
+	input := `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"bot-sessions merge 3"},"cwd":"/r"}`
+	var stdout, stderr bytes.Buffer
+	if code := Run(claude.Claude{}, testCommands, strings.NewReader(input), &stdout, &stderr, nil); code != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Errorf("Bash: exit code %d, stdout %q, stderr %q; want 0 and no output", code, stdout.String(), stderr.String())
+	}
+	if got := runHook(t, t.TempDir(), "", nil, "status"); got.Decision != "deny" {
+		t.Errorf("run tool control: output = %+v, want a deny", got)
+	}
+}

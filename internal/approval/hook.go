@@ -8,6 +8,7 @@ import (
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
+	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -33,6 +34,11 @@ func Run(a agent.Agent, commands Commands, stdin io.Reader, stdout, _ io.Writer,
 	in, err := a.ReadToolUse(stdin)
 	if err != nil {
 		return decide(agent.Decision{Kind: agent.Deny, Text: fmt.Sprintf("bot-sessions approval couldn't read the hook input (%v), so the command didn't run.", err)})
+	}
+	// Settings that an older opt-in wrote run the hook before each shell
+	// command, which this hook leaves to the agent's own permissions.
+	if in.Tool != claude.RunTool {
+		return 0
 	}
 	call, err := ReadCall(json.RawMessage(in.ToolInput))
 	if err != nil {
