@@ -508,9 +508,19 @@ func TestApprovalTargetsAuto(t *testing.T) {
 	if auto("plan", "7", "8") {
 		t.Error("plan 7 8 runs automatically, but issue 8 asks before plan")
 	}
-	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(7))), "plan", "nope")
+	targets, err := e.approvalTargets(e.dir, []string{"plan", "7"})
+	if err != nil || targets.AutoProblem != "" {
+		t.Errorf("plan 7 with a valid file: AutoProblem = %q, %v, want empty", targets.AutoProblem, err)
+	}
+	issueFile := filepath.Join(e.dir, filepath.FromSlash(autoFile(7)))
+	writeAuto(t, issueFile, "plan", "nope")
 	if auto("plan", "7") {
 		t.Error("plan 7 runs automatically with an error in its auto file")
+	}
+	targets, err = e.approvalTargets(e.dir, []string{"plan", "7"})
+	want := issueFile + ` line 2: "nope" isn't a command that approval asks about`
+	if err != nil || !strings.HasPrefix(targets.AutoProblem, want) {
+		t.Errorf("plan 7 with nope on line 2: AutoProblem = %q, %v, want a prefix %q", targets.AutoProblem, err, want)
 	}
 }
 

@@ -406,3 +406,33 @@ func TestDescribeTargets(t *testing.T) {
 		t.Errorf("issue: action = %+v, %v, want a prompt that asks", a, err)
 	}
 }
+
+func TestDescribeAutoProblem(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	repo := branchRepo(t, "main")
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/o/r.git")
+	writeFile(t, filepath.Join(repo, "body.md"), "Body.\n")
+	const problem = `/r/plans/3.auto line 2: "nope" isn't a command that approval asks about`
+	for _, tt := range []struct {
+		name    string
+		mode    string
+		problem string
+		args    []string
+	}{
+		{"plan", "build", problem, []string{"plan", "3"}},
+		{"issue", "draft", problem, []string{"issue", "-t", "T", "-F", "body.md"}},
+		{"plan without a problem", "build", "", []string{"plan", "3"}},
+	} {
+		resolve := func(string, []string) (Targets, error) {
+			return Targets{AutoProblem: tt.problem}, nil
+		}
+		a, err := Describe(repo, tt.args, tt.mode, testCommands, resolve)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		has := strings.Contains(a.Prompt, "\nProblem: "+problem)
+		if has != (tt.problem != "") || strings.Contains(a.Prompt, "Problem:") != has {
+			t.Errorf("%s: prompt = %q, want the Problem line %v", tt.name, a.Prompt, tt.problem != "")
+		}
+	}
+}

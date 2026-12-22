@@ -79,18 +79,22 @@ func (e *env) autoCommands(root string, n int) (names []string, level autoLevel,
 
 // runsAuto reports whether bot-sessions name runs without a prompt for each
 // issue in issues, or, without issues, for the repository. A file with an
-// error makes every command ask.
-func (e *env) runsAuto(root, name string, issues []int) bool {
+// error makes every command ask, and runsAuto returns the first such error
+// so the prompt can name it.
+func (e *env) runsAuto(root, name string, issues []int) (bool, error) {
 	if len(issues) == 0 {
 		issues = []int{0}
 	}
 	for _, n := range issues {
 		names, _, err := e.autoCommands(root, n)
-		if err != nil || !slices.Contains(names, name) {
-			return false
+		if err != nil {
+			return false, err
+		}
+		if !slices.Contains(names, name) {
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 // autoNames are the commands that an auto file may name: each command that

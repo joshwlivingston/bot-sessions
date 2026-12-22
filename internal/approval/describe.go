@@ -81,7 +81,7 @@ func describe(dir string, args []string, mode string, commands Commands, resolve
 		case name == "issue" || name == "draft" || name == "review-gate":
 			// These commands select no issues, so only whether they run
 			// without a prompt counts.
-			targets = Targets{Auto: err == nil && t.Auto}
+			targets = Targets{Auto: err == nil && t.Auto, AutoProblem: t.AutoProblem}
 		case err != nil:
 			label := name
 			if label == "" {
@@ -116,6 +116,9 @@ func describe(dir string, args []string, mode string, commands Commands, resolve
 	drafts = append(drafts, targets.Drafts...)
 	if targets.Details != "" {
 		text += "\n" + targets.Details
+	}
+	if targets.AutoProblem != "" {
+		text += "\nProblem: " + targets.AutoProblem
 	}
 	return Action{Dir: dir, Args: args, Prompt: text, Targets: targets, Drafts: drafts}, nil
 }

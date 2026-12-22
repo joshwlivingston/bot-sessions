@@ -99,7 +99,11 @@ func (e env) approvalTargets(dir string, args []string) (approval.Targets, error
 	} else {
 		e.dir = dir
 		if root, err := e.startRoot(); err == nil {
-			t.Auto = e.runsAuto(root, name, t.Issues)
+			var autoErr error
+			t.Auto, autoErr = e.runsAuto(root, name, t.Issues)
+			if autoErr != nil {
+				t.AutoProblem = autoErr.Error()
+			}
 		}
 	}
 	if t.Auto {
@@ -259,6 +263,9 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 			}
 			line := e.stepLine(step, true)
 			t.Steps = append(t.Steps, approval.Action{Dir: root, Args: words, Targets: targets, Prompt: line})
+			if t.AutoProblem == "" {
+				t.AutoProblem = targets.AutoProblem
+			}
 			t.Drafts = append(t.Drafts, targets.Drafts...)
 			fmt.Fprintln(&details, line)
 			if targets.Details != "" {

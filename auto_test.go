@@ -64,8 +64,8 @@ func TestAutoCommandsUnknownName(t *testing.T) {
 	if err == nil || !strings.HasPrefix(err.Error(), want) || got != nil {
 		t.Errorf("autoCommands = %q, %v; want an error that starts with %q", got, err, want)
 	}
-	if e.runsAuto(root, "merge", []int{7}) {
-		t.Error("runsAuto(merge) = true with an error in the file, want false")
+	if ok, runErr := e.runsAuto(root, "merge", []int{7}); ok || runErr == nil || runErr.Error() != err.Error() {
+		t.Errorf("runsAuto(merge) = %v, %v; want false, %v", ok, runErr, err)
 	}
 }
 
@@ -83,8 +83,8 @@ func TestRunsAuto(t *testing.T) {
 		{"submit", nil, true},
 		{"merge", nil, false},
 	} {
-		if got := e.runsAuto(root, tt.name, tt.issues); got != tt.want {
-			t.Errorf("runsAuto(%s, %v) = %v, want %v", tt.name, tt.issues, got, tt.want)
+		if got, err := e.runsAuto(root, tt.name, tt.issues); got != tt.want || err != nil {
+			t.Errorf("runsAuto(%s, %v) = %v, %v; want %v, nil", tt.name, tt.issues, got, err, tt.want)
 		}
 	}
 }
