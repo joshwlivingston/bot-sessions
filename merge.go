@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
@@ -238,10 +237,11 @@ func (e *env) prReadyProblems(pr int, head gh.Head, repo string, skipChecks []st
 }
 
 // pasteSafe reports whether name keeps its text inside double quotes in
-// PowerShell, cmd and POSIX shells.
+// PowerShell, cmd and POSIX shells. PowerShell also reads curly quotes as
+// quotes, so only printable ASCII passes.
 func pasteSafe(name string) bool {
 	return !strings.ContainsFunc(name, func(r rune) bool {
-		return strings.ContainsRune("$`%!\"\\", r) || unicode.IsControl(r)
+		return r < ' ' || r > '~' || strings.ContainsRune("$`%!\"\\", r)
 	})
 }
 
