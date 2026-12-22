@@ -1265,6 +1265,61 @@ func TestNextSavedAgentArgs(t *testing.T) {
 	}
 }
 
+// workflowStep runs one step's command for issue 14 and checks that its tab
+// opens agent, and that issue 14's record holds agent.
+func workflowStep(t *testing.T, e *env, tabs *[][]string, agent string, args ...string) {
+	t.Helper()
+	*tabs = nil
+	if code, _, stderr := runNextCode(e, args...); code != 0 {
+		t.Fatalf("%q: exit code = %d, stderr:\n%s", args, code, stderr)
+	}
+	other := map[string]string{"claude": "codex", "codex": "claude"}[agent]
+	if len(*tabs) != 1 || !slices.Contains((*tabs)[0], agent) || slices.Contains((*tabs)[0], other) {
+		t.Fatalf("%q: tabs = %q, want one that opens %s", args, *tabs, agent)
+	}
+	records, err := e.loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(records, func(r session.Session) bool { return r.Issue == 14 && r.Mode == args[0] })
+	if i < 0 || recordedAgent(records[i].Agent) != agent {
+		t.Fatalf("%q: records = %+v, want a %s record for #14 with agent %s", args, records, args[0], agent)
+	}
+	// The fake runner starts no wrapper. An old start makes the session
+	// count as ended, so the next step can replace it.
+	if _, err := e.updateRecord(records[i].Worktree, func(r *session.Session) { r.Started = time.Now().Add(-time.Hour) }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCodexOnlyWorkflow(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	tabs := fakeReview(t, e, nil, nil, nil)
+	e.lookPath = missingTool("claude")
+	draft := session.New(e.dir, 1, "draft")
+	draft.Agent = "codex"
+	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{14}}))
+	workflowStep(t, e, tabs, "codex", "plan", "14")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
+	workflowStep(t, e, tabs, "codex", "build", "14")
+	mustGit(t, worktreeOf(t, e, 14), "switch", "-q", "-c", "feat/x")
+	workflowStep(t, e, tabs, "codex", "review", "14")
+}
+
+func TestSwitchAgentsBetweenSteps(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	tabs := fakeReview(t, e, nil, nil, nil)
+	workflowStep(t, e, tabs, "claude", "plan", "14")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
+	workflowStep(t, e, tabs, "codex", "build", "14", "--agent", "codex")
+	mustGit(t, worktreeOf(t, e, 14), "switch", "-q", "-c", "feat/x")
+	workflowStep(t, e, tabs, "claude", "review", "14", "--agent", "claude")
+}
+
 func TestMixedAgentHandOff(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
