@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/prdraft"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -33,7 +34,7 @@ func newReviewGateCmd(e *env) *cobra.Command {
 			return e.runReviewGate(branch, stdout, stderr)
 		}),
 	}
-	cmd.Flags().BoolVar(&branch, "branch", false, "also wait until both branch reviews of HEAD, of the diff and of the pull request, are done and closed, as a review session does")
+	cmd.Flags().BoolVar(&branch, "branch", false, "also wait until both branch reviews of HEAD, of the diff and of the pull request, are done and closed, and in a recorded session until the pull request's CI run on HEAD passes and its branch merges without conflicts, as a review session does")
 	cmd.Flags().IntVar(&skip, "skip", 0, "stop blocking on failed roborev job `ID`")
 	return cmd
 }
@@ -237,19 +238,109 @@ func (e *env) branchGate(dir string, jobs []roborev.Job, skipped map[int]bool) (
 	}
 	var fix afterFix
 	if rec != nil && reviewedSince(jobs, rec.Started) {
-		worktrees, err := e.git.WorktreePaths(dir)
+		root, err := e.mainWorktree(dir)
 		if err != nil {
 			recErr = errors.Join(recErr, err)
 		} else {
-			root := shellQuote(filepath.FromSlash(worktrees[0]))
-			fix = afterFix{
-				draft:   prdraft.Path(rec.Issue),
-				submit:  fmt.Sprintf("bot-sessions -C %s submit %d", root, rec.Issue),
-				restart: fmt.Sprintf("bot-sessions -C %s restart %d --reason \"<what was fixed>\"", root, rec.Issue),
-			}
+			fix = newAfterFix(root, rec.Issue)
 		}
 	}
-	return branchGateReason(jobs, skipped, head, dirty, fix), recErr
+	if reason := branchGateReason(jobs, skipped, head, dirty, fix); reason != "" || rec == nil {
+		return reason, recErr
+	}
+	lines, err := e.prGateLines(dir, rec.Issue, head)
+	if len(lines) == 0 {
+		return "", errors.Join(recErr, err)
+	}
+	return "This review session hands over the pull request only after its CI run on HEAD passes and its branch merges into its base branch without conflicts. Keep the turn going and send the maintainer nothing until then.\n- " + strings.Join(lines, "\n- "), recErr
+}
+
+// mainWorktree is the main worktree's path for the repository that holds dir.
+func (e *env) mainWorktree(dir string) (string, error) {
+	worktrees, err := e.git.WorktreePaths(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.FromSlash(worktrees[0]), nil
+}
+
+func newAfterFix(root string, issue int) afterFix {
+	quoted := shellQuote(root)
+	return afterFix{
+		draft:   prdraft.Path(issue),
+		submit:  fmt.Sprintf("bot-sessions -C %s submit %d", quoted, issue),
+		restart: fmt.Sprintf("bot-sessions -C %s restart %d --reason \"<what was fixed>\"", quoted, issue),
+	}
+}
+
+// prGateLines says what keeps the branch's pull request from going to the
+// maintainer: a head other than HEAD, CI checks on HEAD that are running or
+// failed, or a conflict with the base branch. It is empty when the branch
+// lacks exactly one open pull request, because review-branch reports that.
+func (e *env) prGateLines(dir string, issue int, head string) ([]string, error) {
+	root, err := e.mainWorktree(dir)
+	if err != nil {
+		return nil, err
+	}
+	branch, err := e.git.Output(dir, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return nil, fmt.Errorf("git rev-parse --abbrev-ref HEAD: %v", err)
+	}
+	remote := e.upstreamRemote(root)
+	prs, err := e.listBranchPRs(e, root, remote, branch)
+	if err != nil {
+		return nil, fmt.Errorf("gh pr list: %v", err)
+	}
+	if len(prs) != 1 {
+		return nil, nil
+	}
+	pr := prs[0].Number
+	h, err := e.fetchPRHead(e, root, remote, pr)
+	if err != nil {
+		return nil, fmt.Errorf("PR #%d: %v", pr, err)
+	}
+	fix := newAfterFix(root, issue)
+	if h.SHA != head {
+		return []string{fmt.Sprintf("PR #%d's head is %s, and HEAD is %s. Run `%s` to push HEAD.", pr, shortSHA(h.SHA), shortSHA(head), fix.submit)}, nil
+	}
+	repo := e.handoverRepo(root, remote)
+	var lines []string
+	running, failed := h.CI()
+	if len(running) > 0 {
+		lines = append(lines, fmt.Sprintf("CI checks on HEAD %s are still running: %s. Wait for them with `gh pr checks %d --repo %s --watch`.", shortSHA(head), gh.CheckNames(running), pr, repo))
+	}
+	if len(failed) > 0 {
+		lines = append(lines, fmt.Sprintf("CI checks on HEAD %s failed: %s. %s Fix each failure in new commits, and after each commit review is closed, %s", shortSHA(head), gh.CheckNames(failed), readFailures(failed, repo), fix.text()))
+	}
+	switch h.Mergeable {
+	case "MERGEABLE":
+	case "CONFLICTING":
+		lines = append(lines, fmt.Sprintf("PR #%d conflicts with %s. Run `git fetch %s` and `git merge %s/%s`, and resolve each conflict in the merge commit. After the commit review is closed, %s", pr, h.Base, remote, remote, h.Base, fix.text()))
+	default:
+		lines = append(lines, fmt.Sprintf("GitHub is still checking PR #%d for conflicts with %s. Wait a minute, then run `gh pr view %d --repo %s --json mergeable`.", pr, h.Base, pr, repo))
+	}
+	return lines, nil
+}
+
+// readFailures names the command that prints each failed Actions run's log,
+// or the details page of a check outside Actions.
+func readFailures(failed []gh.Check, repo string) string {
+	var reads []string
+	seen := map[string]bool{}
+	for _, c := range failed {
+		read := c.URL
+		if id := c.RunID(); id != "" {
+			read = fmt.Sprintf("`gh run view %s --repo %s --log-failed`", id, repo)
+		}
+		if read != "" && !seen[read] {
+			seen[read] = true
+			reads = append(reads, read)
+		}
+	}
+	if len(reads) == 0 {
+		return fmt.Sprintf("Read the failures with `gh pr checks --repo %s`.", repo)
+	}
+	return "Read each failure at " + strings.Join(reads, ", ") + "."
 }
 
 // afterFix holds the steps that follow fix commits in a review session that
