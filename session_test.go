@@ -1563,15 +1563,8 @@ func setupSession(t *testing.T, argv ...string) (*env, string) {
 	t.Helper()
 	e := testEnv(t, newStartRepo(t))
 	main := e.dir
-	// wrapSession moves the process to the main worktree.
-	before, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(before) }()
 	var stdout, stderr strings.Builder
-	opts := opening{Session: &session.Session{Mode: session.SetupMode}}
-	if err := e.wrapSession(&opts, append([]string{os.Args[0]}, argv...), &stdout, &stderr); err != nil || stderr.String() != "" || stdout.String() != "" {
+	if err := e.wrapSetupSession(append([]string{os.Args[0]}, argv...), &stdout, &stderr); err != nil || stderr.String() != "" || stdout.String() != "" {
 		t.Fatalf("err = %v, stdout = %q, stderr:\n%s", err, stdout.String(), stderr.String())
 	}
 	return e, main

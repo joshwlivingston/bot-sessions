@@ -888,6 +888,7 @@ func TestSessionCommandPrompt(t *testing.T) {
 }
 
 func TestDryRunInCompoundCommand(t *testing.T) {
+	t.Parallel()
 	repo := branchRepo(t, "main")
 	_, stdout, _ := runInput(t, hookInput(t, "PreToolUse", "Bash", "bot-sessions --dry-run 41 && bot-sessions 42", repo))
 	reason := askReason(t, stdout)
@@ -897,6 +898,7 @@ func TestDryRunInCompoundCommand(t *testing.T) {
 }
 
 func TestProtected(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want bool
@@ -1072,6 +1074,7 @@ func TestBranchBuildPrompt(t *testing.T) {
 }
 
 func TestPathReadsPreserveInstalledDecisions(t *testing.T) {
+	t.Parallel()
 	repo := branchRepo(t, "main")
 	for _, shell := range []struct{ name, read string }{
 		{"", `printf '%s\n' "$PATH"`},

@@ -43,22 +43,26 @@ func (e *env) runSetup(stdout, stderr io.Writer) int {
 	if !e.preflight("setup", stderr) {
 		return 1
 	}
-	// wrapSession moves the process to the main worktree. The process
-	// returns to its folder afterward, so a caller in the same process,
-	// such as a test, keeps its folder.
-	if prev, err := os.Getwd(); err == nil {
-		defer func() { _ = os.Chdir(prev) }()
-	}
 	a, err := e.agentNamed(e.selectedAgent(0))
 	if err != nil {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)
 		return 1
 	}
-	argv := a.Args("", setupPrompt, e.extra)
-	opts := opening{Session: &session.Session{Mode: session.SetupMode}}
-	if err := e.wrapSession(&opts, argv, stdout, stderr); err != nil {
+	if err := e.wrapSetupSession(a.Args("", setupPrompt, e.extra), stdout, stderr); err != nil {
 		fmt.Fprintf(stderr, "bot-sessions setup: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// wrapSetupSession runs a setup session with argv. wrapSession moves the
+// process to the main worktree. The process returns to its folder
+// afterward, so a caller in the same process, such as a test, keeps its
+// folder.
+func (e *env) wrapSetupSession(argv []string, stdout, stderr io.Writer) error {
+	if prev, err := os.Getwd(); err == nil {
+		defer func() { _ = os.Chdir(prev) }()
+	}
+	opts := opening{Session: &session.Session{Mode: session.SetupMode}}
+	return e.wrapSession(&opts, argv, stdout, stderr)
 }

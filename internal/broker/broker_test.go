@@ -160,6 +160,7 @@ func TestBranchBuildTicket(t *testing.T) {
 // the hook's prompt. A copy with another name is refused. Neither copy may
 // claim a ticket as its runner.
 func TestBranchBuild(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("BOT_SESSIONS_BRANCH_CHILD") != "" {
 		dir, err := os.Getwd()
 		if err != nil {

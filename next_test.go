@@ -1060,6 +1060,7 @@ func TestLaunchWaitsForRegistration(t *testing.T) {
 }
 
 func TestLaunchRejectsClaimWithoutChild(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	wrapperRun(t, e, time.Millisecond, func(r *session.Session) {
