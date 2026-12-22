@@ -298,6 +298,10 @@ func TestCodexSessionTemp(t *testing.T) {
 			cache := t.TempDir()
 			t.Setenv("LOCALAPPDATA", cache)
 			t.Setenv("XDG_CACHE_HOME", cache)
+			if runtime.GOOS == "darwin" {
+				// macOS keeps the cache folder in HOME.
+				t.Setenv("HOME", cache)
+			}
 			grant := codex.CanGrant
 			t.Cleanup(func() { codex.CanGrant = grant })
 			codex.CanGrant = func(folder string) bool { return !tc.refused || !e.samePath(folder, temp) }
@@ -322,6 +326,11 @@ func TestCodexSessionTemp(t *testing.T) {
 			for _, suffix := range []string{".probe-temp", ".temp"} {
 				if got := readFile(t, file+suffix); got != vars {
 					t.Errorf("%s = %q, want %q", suffix, got, vars)
+				}
+			}
+			if tc.mode == "draft" {
+				if _, _, folders := codexPermissions(t, file); !slices.ContainsFunc(folders, func(f string) bool { return e.samePath(f, want) }) || tc.refused && slices.ContainsFunc(folders, func(f string) bool { return e.samePath(f, temp) }) {
+					t.Errorf("writable folders %q, want %q without %q", folders, want, temp)
 				}
 			}
 		})
