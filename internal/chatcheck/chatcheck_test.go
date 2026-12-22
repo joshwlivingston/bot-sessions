@@ -257,7 +257,7 @@ func TestCheckShown(t *testing.T) {
 	}
 	unread := Draft{Action: "a", Repo: "o/r", Titles: drafts[0].Titles, Bodies: []Text{{}}}
 	want := DenyUnknown + " " + DenyUnread + "\n\nAction: a\nRepository: o/r\nMissing: body, which bot-sessions can't read"
-	if got, deny := Check(transcript(t, "Filing it."), []Draft{unread}, true, shownHash(DraftHash(unread)), readTurn); got != want || !deny {
+	if got, deny := Check(transcript(t, "Fix the approval hook"), []Draft{unread}, true, shownHash(DraftHash(unread)), readTurn); got != want || !deny {
 		t.Errorf("Check with an unread body shown = %q, %v, want %q, true", got, deny, want)
 	}
 	both := []Draft{drafts[0], plans[0]}
