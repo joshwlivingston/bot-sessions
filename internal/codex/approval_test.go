@@ -317,3 +317,55 @@ func TestDirectApproval(t *testing.T) {
 		t.Errorf("plan without a broker: %s, %d forms, want the denial without a form", got, forms)
 	}
 }
+
+func TestAutoApproval(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		name          string
+		auto          bool
+		forms, grants int
+	}{
+		{"auto", true, 0, 1},
+		{"asks", false, 1, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			forms, grants := 0, 0
+			resolve := func(string, []string) (approval.Targets, error) { return approval.Targets{Auto: tt.auto}, nil }
+			server := approvalServer("build", "bash", "", testCommands, resolve, func(g broker.Grant) (string, error) {
+				grants++
+				if len(g.Actions) != 1 || !g.Actions[0].Targets.Auto {
+					t.Errorf("grant: %+v", g)
+				}
+				return "bot-sessions approval run ref", nil
+			}, nil)
+			client := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, &mcp.ClientOptions{ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+				forms++
+				return &mcp.ElicitResult{Action: "decline"}, nil
+			}})
+			a, b := mcp.NewInMemoryTransports()
+			ss, err := server.Connect(t.Context(), a, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ss.Close() }()
+			cs, err := client.Connect(t.Context(), b, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cs.Close() }()
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "check", Arguments: broker.Call{Event: "PreToolUse", Session: "s", Turn: "t", ID: "call", Cwd: dir, Command: "bot-sessions merge 4"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := res.Content[0].(*mcp.TextContent).Text
+			want := "deny"
+			if tt.auto {
+				want = "bot-sessions approval run ref"
+			}
+			if !strings.Contains(got, want) || forms != tt.forms || grants != tt.grants {
+				t.Errorf("%s, %d forms, %d grants; want %q, %d forms, %d grants", got, forms, grants, want, tt.forms, tt.grants)
+			}
+		})
+	}
+}

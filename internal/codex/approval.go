@@ -158,12 +158,16 @@ func approvalServer(mode, shell, self string, commands approval.Commands, resolv
 		}
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
-		confirmation := "approve " + rand.Text()[:6]
-		form := &mcp.ElicitParams{Mode: "form", Message: fmt.Sprintf("Directory: %s\nShell: %s\nCommand:\n%s\n\n%s\n\nType %s to run this command once.", c.Cwd, c.Shell, c.Command, d.Request, confirmation),
-			RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"confirmation": map[string]string{"type": "string", "title": "Type " + confirmation}}, "required": []string{"confirmation"}}}
-		reply, err := req.Session.Elicit(ctx, form)
-		if err != nil || ctx.Err() != nil || reply == nil || reply.Action != "accept" || len(reply.Content) != 1 || reply.Content["confirmation"] != confirmation {
-			return decision(false, "The maintainer didn't confirm this command. Request fresh approval to run it."), nil
+		// A command that runs automatically still gets a ticket, so it runs
+		// only as approval read it.
+		if !d.Auto {
+			confirmation := "approve " + rand.Text()[:6]
+			form := &mcp.ElicitParams{Mode: "form", Message: fmt.Sprintf("Directory: %s\nShell: %s\nCommand:\n%s\n\n%s\n\nType %s to run this command once.", c.Cwd, c.Shell, c.Command, d.Request, confirmation),
+				RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"confirmation": map[string]string{"type": "string", "title": "Type " + confirmation}}, "required": []string{"confirmation"}}}
+			reply, err := req.Session.Elicit(ctx, form)
+			if err != nil || ctx.Err() != nil || reply == nil || reply.Action != "accept" || len(reply.Content) != 1 || reply.Content["confirmation"] != confirmation {
+				return decision(false, "The maintainer didn't confirm this command. Request fresh approval to run it."), nil
+			}
 		}
 		res, run := authorizeOnce(ctx, broker.Grant{Call: c, Actions: d.Actions}, authorize)
 		if run != "" {

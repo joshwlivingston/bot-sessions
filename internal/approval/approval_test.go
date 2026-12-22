@@ -1450,3 +1450,37 @@ func TestSharedDecision(t *testing.T) {
 		t.Errorf("read: %+v", d)
 	}
 }
+
+func TestAutoSkipsPrompt(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "body.md"), "Body text.\n")
+	auto := func(_ string, args []string) (Targets, error) {
+		return Targets{Auto: args[0] == "merge" || args[0] == "issue"}, nil
+	}
+	asks := func(string, []string) (Targets, error) { return Targets{}, nil }
+	run := func(resolve Resolver, command, transcript string) (int, string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		code := Run(claude.Claude{}, testCommands, strings.NewReader(hookInputWith("PreToolUse", "Bash", command, dir, transcript)), &stdout, &stderr, resolve)
+		return code, stdout.String()
+	}
+	if code, out := run(auto, "bot-sessions merge 5", ""); code != 0 || out != "" {
+		t.Errorf("auto merge: exit code %d, stdout %q; want 0 and no output", code, out)
+	}
+	_, out := run(asks, "bot-sessions merge 5", "")
+	askReason(t, out)
+	_, out = run(auto, "bot-sessions merge 5 && bot-sessions submit 5", "")
+	askReason(t, out)
+	_, out = run(auto, "bot-sessions merge 5; cat cmds.txt | sh", "")
+	askReason(t, out)
+	const issue = `bot-sessions issue --repo o/r -t "Fix the approval hook" -F body.md`
+	_, out = run(auto, issue, chatTranscript(t, "I will file it now."))
+	unshownDenial(t, out)
+	shown := chatTranscript(t, "Repository: o/r\nTitle: Fix the approval hook\n\n```markdown\nBody text.\n```")
+	if code, out := run(auto, issue, shown); code != 0 || out != "" {
+		t.Errorf("auto issue: exit code %d, stdout %q; want 0 and no output", code, out)
+	}
+	_, out = run(asks, issue, shown)
+	askReason(t, out)
+}
