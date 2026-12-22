@@ -154,7 +154,8 @@ func TestHookRequiresShownPlan(t *testing.T) {
 			if args[0] == "build" {
 				assertGolden(t, "approval-plan-unshown-deny", got.Reason)
 			}
-			if got.Decision != "deny" || !strings.HasPrefix(got.Reason, chatcheck.DenyUnshownPlan+"\n\n") || !strings.HasSuffix(got.Reason, "\nMissing: plan in /repo/plans/14.draft.md") {
+			next := "\nNext: bot-sessions show " + strings.Join(args, " ")
+			if got.Decision != "deny" || !strings.HasPrefix(got.Reason, chatcheck.DenyUnshownPlan+"\n\n") || !strings.HasSuffix(got.Reason, "\nMissing: plan in /repo/plans/14.draft.md"+next) {
 				t.Errorf("output = %+v, want the unshown plan denial", got)
 			}
 			if got := runHook(t, dir, shown, resolve, args...); got.Decision != "ask" || got.Input.Approval == "" {

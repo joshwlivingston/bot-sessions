@@ -277,6 +277,10 @@ func TestCheckShown(t *testing.T) {
 	if got, deny := Check(transcript(t, "Approving it."), plans, false, shownHash(DraftHash(plans[0])), "", readTurn); got != "" || deny {
 		t.Errorf("Check with the plan shown = %q, %v, want none", got, deny)
 	}
+	const planNext = "bot-sessions show build 14"
+	if got, deny := Check(transcript(t, "Approving it."), plans, false, nil, planNext, readTurn); got != DenyUnshownPlan+"\n\n"+missingPlan+"\nNext: "+planNext || !deny {
+		t.Errorf("Check with an unshown plan = %q, %v, want the denial with a Next line", got, deny)
+	}
 	changedPlan := plans[0]
 	changedPlan.Plans = []Plan{{Path: "/repo/plans/14.draft.md", Text: "# Plan for #14\n\n## 1. Do it again\n"}}
 	if got, deny := Check(transcript(t, "Approving it."), []Draft{changedPlan}, false, shownHash(DraftHash(plans[0])), "", readTurn); !strings.HasPrefix(got, DenyUnshownPlan) || !deny {
