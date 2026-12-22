@@ -885,6 +885,23 @@ func TestBuildRefusesUnrenderedPlan(t *testing.T) {
 			t.Errorf("commands = %q, want none and a running plan session", *argvs)
 		}
 	})
+	t.Run("unreadable form", func(t *testing.T) {
+		e, dir, _, argvs := buildPlans(t, []int{14}, []int{14})
+		form := filepath.Join(dir, "plans", "14.json")
+		if err := os.Remove(form); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(form, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		code, stdout, stderr := runBuildSessions(e, "14")
+		if code != 1 || !strings.Contains(stderr, "14.json") || strings.Contains(stdout, "still planning") {
+			t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and the read error", code, stdout, stderr)
+		}
+		if len(*argvs) != 0 {
+			t.Errorf("commands = %q, want none", *argvs)
+		}
+	})
 	t.Run("hand-written plan file", func(t *testing.T) {
 		e, dir, pids, argvs := buildPlans(t, []int{14}, nil)
 		writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
