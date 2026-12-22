@@ -243,23 +243,6 @@ func unlabeled(is *gh.Issue) {
 	})
 }
 
-// editedBy makes the issue's body last edited at edited by login, whose
-// authorAssociation is association, with gh.ReadyLabel added at labeledAt.
-func editedBy(login, association string, edited, labeledAt time.Time) func(*gh.Issue) {
-	return func(is *gh.Issue) {
-		is.Author, is.Editor = &gh.Actor{Login: login}, &gh.Actor{Login: login}
-		is.AuthorAssociation = association
-		is.LastEditedAt = &edited
-		is.LabelEvents.Nodes = append(is.LabelEvents.Nodes, struct {
-			CreatedAt time.Time `json:"createdAt"`
-			Label     struct {
-				Name string `json:"name"`
-			} `json:"label"`
-		}{CreatedAt: labeledAt})
-		is.LabelEvents.Nodes[len(is.LabelEvents.Nodes)-1].Label.Name = gh.ReadyLabel
-	}
-}
-
 func blockedBy(rs ...gh.IssueRef) func(*gh.Issue) {
 	return func(is *gh.Issue) { is.BlockedBy.Nodes = append(is.BlockedBy.Nodes, rs...) }
 }
@@ -425,9 +408,8 @@ func TestStatusStalePlan(t *testing.T) {
 		{"lastEditedAt after the plan", changed(&after, &before), "#2 stale Issue 2"},
 		{"timeline after the plan", changed(&before, &after), "#2 stale Issue 2"},
 		{"no change", changed(nil, nil), "#2 planned Issue 2"},
-		{"comment with write access after the plan", changed(nil, nil, gh.ChangeComment{AuthorAssociation: "OWNER", CreatedAt: after}), "#2 stale Issue 2"},
-		{"comment without write access after the plan", changed(nil, nil, gh.ChangeComment{AuthorAssociation: "NONE", CreatedAt: after}), "#2 planned Issue 2"},
-		{"comment with write access edited after the plan", changed(nil, nil, gh.ChangeComment{AuthorAssociation: "MEMBER", CreatedAt: before, LastEditedAt: &after}), "#2 stale Issue 2"},
+		{"comment after the plan", changed(nil, nil, gh.CommentTimes{CreatedAt: after}), "#2 stale Issue 2"},
+		{"comment edited after the plan", changed(nil, nil, gh.CommentTimes{CreatedAt: before, LastEditedAt: &after}), "#2 stale Issue 2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -442,7 +424,7 @@ func TestStatusStalePlan(t *testing.T) {
 	}
 }
 
-func changed(edited, timeline *time.Time, comments ...gh.ChangeComment) gh.ChangeTimes {
+func changed(edited, timeline *time.Time, comments ...gh.CommentTimes) gh.ChangeTimes {
 	c := gh.ChangeTimes{LastEditedAt: edited}
 	c.Timeline.UpdatedAt = timeline
 	c.Comments.Nodes = comments
@@ -550,19 +532,14 @@ func TestStatusGroups(t *testing.T) {
 
 func TestStatusReadyLabel(t *testing.T) {
 	t.Parallel()
-	labeledAt := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
-	before, after := labeledAt.Add(-time.Hour), labeledAt.Add(time.Hour)
 	newEnv := func() *env {
 		e := testEnv(t, newRepo(t))
 		setRepo(t, e, []gh.Issue{
 			issue(1, unlabeled),
 			issue(2),
-			issue(3, editedBy("stranger", "NONE", after, labeledAt)),
-			issue(4, editedBy("stranger", "NONE", before, labeledAt)),
-			issue(5, editedBy("owner", "OWNER", after, labeledAt)),
 			issue(6, unlabeled, labeled("bug"), blockedBy(ref(2, "OPEN"))),
-			issue(7, editedBy("stranger", "NONE", after, labeledAt)),
-			issue(8, editedBy("stranger", "NONE", after, labeledAt), subIssues(ref(9, "OPEN"))),
+			issue(7),
+			issue(8, subIssues(ref(9, "OPEN"))),
 			issue(9, parentOf(8)),
 		}, []gh.PR{{Number: 30, ClosingIssuesReferences: gh.RefList{Nodes: []gh.IssueRef{ref(7, "OPEN")}}}})
 		return e
@@ -1062,38 +1039,24 @@ func TestStatusNumbers(t *testing.T) {
 func TestStatusAuto(t *testing.T) {
 	t.Parallel()
 	e := setNumbersRepo(t)
-	if got, want := statusLine(t, runStatusOK(t, e), 1), "#1 #2 bug Prune old worktrees"; got != want {
+	args := [][]string{{}, {"3"}, {"21"}, {"--md", "21"}}
+	var without []string
+	for _, a := range args {
+		without = append(without, runStatusOK(t, e, a...))
+	}
+	if got, want := statusLine(t, without[0], 1), "#1 #2 bug Prune old worktrees"; got != want {
 		t.Errorf("without any file: %q, want %q", got, want)
 	}
 	user := filepath.Join(t.TempDir(), "auto")
 	e.userAutoFile = func() (string, error) { return user, nil }
 	writeAuto(t, user, "end")
-	if got, want := statusLine(t, runStatusOK(t, e), 1), "#1 #2, auto: end (user) bug Prune old worktrees"; got != want {
-		t.Errorf("user level: %q, want %q", got, want)
-	}
 	writeAuto(t, filepath.Join(e.dir, ".bot-sessions", "auto"), "submit", "merge")
 	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(21))), "review")
 	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(3))), "bad")
-	out := runStatusOK(t, e)
-	for n, want := range map[int]string{
-		1:  "#1 #2, auto: submit merge (repo) bug Prune old worktrees",
-		21: "#21 unplanned, auto: review (issue) bug Prune closed sessions",
-		3:  "#3 #2, auto error (issue) Issue 3",
-	} {
-		if got := statusLine(t, out, n); got != want {
-			t.Errorf("#%d: %q, want %q", n, got, want)
+	for i, a := range args {
+		if got := runStatusOK(t, e, a...); got != without[i] {
+			t.Errorf("status %v with auto files:\n%s\nwant the rows without them:\n%s", a, got, without[i])
 		}
-	}
-	if got, want := statusLine(t, runStatusOK(t, e, "3"), 3), `3.auto line 1: "bad" isn't a command that approval asks about`; !strings.Contains(got, want) {
-		t.Errorf("status 3: %q, want it to contain %q", got, want)
-	}
-	got := statusLine(t, runStatusOK(t, e, "21"), 21)
-	if want := filepath.Join(planDir, "21.auto") + ") bug Prune closed sessions"; !strings.Contains(got, "auto: review (issue ") || !strings.HasSuffix(got, want) {
-		t.Errorf("status 21: %q, want the issue level with a path that ends in %q", got, want)
-	}
-	md := runStatusOK(t, e, "--md", "21")
-	if want := markdownEscaper.Replace(filepath.Join(planDir, "21.auto")) + "))\n"; !strings.Contains(md, "(unplanned, auto: review (issue ") || !strings.HasSuffix(md, want) {
-		t.Errorf("status --md 21: %q, want the escaped path %q", md, want)
 	}
 }
 

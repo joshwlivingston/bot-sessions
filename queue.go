@@ -55,7 +55,7 @@ queue N... adds the issues to the queue, prints each one's open blockers and ope
 
 The poller is a background process. Every 5 minutes, or at the interval that --interval saved, it reads each queued issue's blockers and sub-issues from GitHub. When they have all closed, the poller takes the issue off the queue and runs bot-sessions N without its questions. The poller exits when the queue is empty. It writes its output and errors to queue.log, in the folder that holds the session records.
 
-Without N, queue prints a header with the number of queued issues and the interval between the poller's checks, or poller stopped when the poller is not running. A table follows, with each queued issue and the open blockers and open sub-issues that it waits on.
+Without N, queue prints a table with each queued issue and the open blockers and open sub-issues that it waits on, or the queue is empty when the queue holds no issue.
 
 --interval DURATION sets how long the poller waits between its checks. DURATION is a Go duration, such as 30s, 2m or 1h30m. The queue keeps the interval after the poller exits and after the computer restarts. A running poller uses it after its current wait. Without N or --all, queue --interval only saves the interval.
 
@@ -309,8 +309,7 @@ func (e *env) queueAll(yes bool, stdout, stderr io.Writer) int {
 	return e.ensurePoller(root, stdout, stderr)
 }
 
-// listQueue prints the queue's header, a table of the queued issues and
-// what each one waits on, and where to find the poller's log.
+// listQueue prints a table of the queued issues and what each one waits on.
 func (e *env) listQueue(stdout, stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "bot-sessions queue: %v\n", err)
@@ -320,66 +319,33 @@ func (e *env) listQueue(stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	var facts map[int]stageFacts
-	var missing []int
-	var repo string
-	if len(q.Issues) > 0 {
-		root, err := e.startRoot()
-		if err != nil {
-			return fail(err)
-		}
-		records, err := e.loadSessions()
-		if err != nil {
-			return fail(err)
-		}
-		facts, missing, repo, err = e.loadStageFacts(root, q.Issues, records, nil)
-		if err != nil {
-			return fail(err)
-		}
+	if len(q.Issues) == 0 {
+		fmt.Fprintln(stdout, "the queue is empty")
+		return 0
 	}
-	fmt.Fprintln(stdout, e.queueHeader(q))
-	if len(q.Issues) > 0 {
-		fmt.Fprintln(stdout)
-		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "Issue\tWaiting on")
-		for _, n := range q.Issues {
-			cell := fmt.Sprintf("isn't an issue in %s", repo)
-			if !slices.Contains(missing, n) {
-				cell = waitingOn(facts[n])
-			}
-			fmt.Fprintf(tw, "#%d\t%s\n", n, cell)
-		}
-		tw.Flush()
+	root, err := e.startRoot()
+	if err != nil {
+		return fail(err)
 	}
-	fmt.Fprintln(stdout)
-	fmt.Fprintln(stdout, "See `bot-sessions queue --log`")
+	records, err := e.loadSessions()
+	if err != nil {
+		return fail(err)
+	}
+	facts, missing, repo, err := e.loadStageFacts(root, q.Issues, records, nil)
+	if err != nil {
+		return fail(err)
+	}
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "Issue\tWaiting on")
+	for _, n := range q.Issues {
+		cell := fmt.Sprintf("isn't an issue in %s", repo)
+		if !slices.Contains(missing, n) {
+			cell = waitingOn(facts[n])
+		}
+		fmt.Fprintf(tw, "#%d\t%s\n", n, cell)
+	}
+	tw.Flush()
 	return 0
-}
-
-// queueHeader names the number of queued issues and the interval between
-// the poller's checks, or that the poller is stopped.
-func (e *env) queueHeader(q queueState) string {
-	count := fmt.Sprintf("%d issues", len(q.Issues))
-	if len(q.Issues) == 1 {
-		count = "1 issue"
-	}
-	poller := "poller stopped"
-	if e.pollerRunning(q.Poller) {
-		poller = "every " + shortDuration(q.interval(e.queueInterval))
-	}
-	return "Queue · " + count + " · " + poller
-}
-
-// shortDuration is d as Go writes it, without a trailing 0s or 0m.
-func shortDuration(d time.Duration) string {
-	s := d.String()
-	if t, ok := strings.CutSuffix(s, "m0s"); ok {
-		s = t + "m"
-	}
-	if t, ok := strings.CutSuffix(s, "h0m"); ok {
-		s = t + "h"
-	}
-	return s
 }
 
 // waitingOn lists a queued issue's open blockers, then its open

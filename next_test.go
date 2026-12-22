@@ -147,7 +147,7 @@ func newOriginRepo(t *testing.T) (string, string) {
 // for 14, and an origin. It already ignores the plan and worktree folders.
 func newStartRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := resolvedTempDir(t)
 	copyOriginFixture(t, fixtures.start, dir)
 	return dir
 }
@@ -846,8 +846,8 @@ func TestDashCStartPrintsCommandWithDashC(t *testing.T) {
 // setStartAll gives bot-sessions --all one issue for each step: #12 to plan,
 // #14 to merge, #16 to review and #20 to end, #41 that a ready draft
 // session filed, and #18 and #22, which have no step. draft-2 is ready and
-// filed an issue but names none, draft-3 is still working, and draft-4 is
-// ready and filed nothing.
+// filed an issue but names none, draft-3 is still working, and draft-4 and a
+// release session are ready and filed nothing.
 func setStartAll(t *testing.T, e *env, dir string) {
 	t.Helper()
 	setStages(t, e, map[int]gh.MergeTarget{
@@ -865,11 +865,18 @@ func setStartAll(t *testing.T, e *env, dir string) {
 	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-2")}, recordState{ready: true, filed: true}))
 	addRecord(t, e, session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-3")})
 	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: filepath.Join(dir, "draft-4")}, recordState{ready: true}))
+	addRecord(t, e, withState(session.Session{Mode: "release", Worktree: filepath.Join(dir, "release-v1.0.0")}, recordState{ready: true}))
 }
 
 const startAllList = "#18 is blocked by #12\n#22's build session is still in progress\n" +
 	"draft-2 is ready, but its record names no filed issue; run bot-sessions N for each issue that it filed\n" +
 	"bot-sessions plan 12\nbot-sessions merge 14\nbot-sessions review 16\nbot-sessions end 20\nbot-sessions plan 41\n"
+
+// startAllDryRun is startAllList as --dry-run prints it, with the agent that
+// each opened session uses.
+const startAllDryRun = "#18 is blocked by #12\n#22's build session is still in progress\n" +
+	"draft-2 is ready, but its record names no filed issue; run bot-sessions N for each issue that it filed\n" +
+	"bot-sessions plan 12 --agent claude\nbot-sessions merge 14\nbot-sessions review 16 --agent claude\nbot-sessions end 20\nbot-sessions plan 41 --agent claude\n"
 
 func TestNextAll(t *testing.T) {
 	t.Parallel()
@@ -883,7 +890,7 @@ func TestNextAll(t *testing.T) {
 		{"empty input", "", []string{"--all"}, startAllList + "Run 5 commands? [y/N] ran no command\n", nil},
 		{"yes", "y\n", []string{"--all"}, startAllList + "Run 5 commands? [y/N] bot-sessions plan 12\n", []string{"plan 12", "merge 14", "review 16", "end 20", "plan 41"}},
 		{"--yes", "", []string{"--yes", "--all"}, startAllList + "bot-sessions plan 12\n", []string{"plan 12 without asking", "merge 14 without asking", "review 16 without asking", "end 20 without asking", "plan 41 without asking"}},
-		{"dry run", "", []string{"--all", "-n"}, startAllList, nil},
+		{"dry run", "", []string{"--all", "-n"}, startAllDryRun, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1082,6 +1089,7 @@ func TestLaunchWaitsForRegistration(t *testing.T) {
 }
 
 func TestLaunchRejectsClaimWithoutChild(t *testing.T) {
+	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	wrapperRun(t, e, time.Millisecond, func(r *session.Session) {

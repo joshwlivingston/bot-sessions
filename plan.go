@@ -71,7 +71,7 @@ func (e *env) checkLabeled(issues []int, stderr io.Writer) bool {
 		return false
 	}
 	for _, n := range unlabeled {
-		fmt.Fprintf(stderr, "bot-sessions plan: #%d lacks the %s label; a person with write access adds it with: gh issue edit %d --repo %s --add-label %s\n", n, gh.ReadyLabel, n, repo, gh.ReadyLabel)
+		fmt.Fprintf(stderr, "bot-sessions plan: #%d lacks the %s label; add it with: gh issue edit %d --repo %s --add-label %s\n", n, gh.ReadyLabel, n, repo, gh.ReadyLabel)
 	}
 	return len(unlabeled) == 0
 }

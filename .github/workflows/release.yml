@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   goreleaser:
@@ -19,8 +20,17 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Refuse a tag whose commit lacks a green CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --event push --status success --json databaseId --jq length)
+          if [ "$passed" -lt 1 ]; then
+            echo "::error::commit $GITHUB_SHA lacks a ci.yml run from a push to main that succeeded"
+            exit 1
+          fi
       - name: Write the tag's CHANGELOG.md section as the release notes
-        run: go run ./internal/cmd/changelog notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+        run: go run . release --notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
       - uses: goreleaser/goreleaser-action@v7
         with:
           version: "~> v2"

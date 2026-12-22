@@ -202,6 +202,15 @@ type env struct {
 	fetchIssueStates func(e *env, root, remote string, numbers []int) (map[int]string, error)
 	// mergedPR reports whether a merged pull request has branch as its head.
 	mergedPR func(e *env, dir, branch string) (bool, error)
+	// fetchCommitRuns lists the workflow runs that a push of commit sha
+	// started in a remote's repository.
+	fetchCommitRuns func(e *env, root, remote, sha string) ([]gh.Run, error)
+	// fetchReleasePRs lists the pull requests in a remote's repository whose
+	// head is branch in that repository, in any state.
+	fetchReleasePRs func(e *env, root, remote, branch string) ([]gh.HeadPR, error)
+	// closingIssues asks GitHub for a remote's repository's URL and the
+	// issues that the pull requests prs close.
+	closingIssues func(e *env, root, remote string, prs []int) (string, []gh.ClosedIssue, error)
 	// renameThread sets the name of the Codex thread threadID, from a
 	// session in dir.
 	renameThread func(dir, threadID, name string) error
@@ -311,6 +320,9 @@ func newEnvIn(dir string, stdin io.Reader) *env {
 		waitReviews:        defaultWaitReviews,
 		fetchIssueStates:   defaultFetchIssueStates,
 		mergedPR:           defaultMergedPR,
+		fetchCommitRuns:    defaultFetchCommitRuns,
+		fetchReleasePRs:    defaultFetchReleasePRs,
+		closingIssues:      defaultClosingIssues,
 		renameThread:       codex.Rename,
 		sessionsDir:        defaultSessionsDir,
 		lockTimeout:        lockTimeout,
@@ -415,6 +427,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newPlanCmd(e),
 		newPruneCmd(e),
 		newQueueCmd(e),
+		newReleaseCmd(e),
 		newRenderPlanCmd(e),
 		newRestartCmd(e),
 		newReviewCmd(e),
@@ -624,7 +637,8 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 	// Windows PowerShell 5.1 shows a completion request's stderr on the
 	// console, and Cobra writes a debug line there. Cobra writes flag parse
 	// errors to os.Stderr directly, past SetErr.
-	if len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd) {
+	completing := len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd)
+	if completing {
 		root.SetErr(io.Discard)
 		if null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
 			defer null.Close()
@@ -634,8 +648,9 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	// pflag reads a long flag with one dash, such as -mode plan, as short
-	// flags without an error when the first letter takes a value.
-	if cmd, rest, err := root.Find(args); err == nil && !cmd.DisableFlagParsing {
+	// flags without an error when the first letter takes a value. A
+	// completion request reports its flag errors as a completion directive.
+	if cmd, rest, err := root.Find(args); err == nil && !completing && !cmd.DisableFlagParsing {
 		cmd.InitDefaultHelpFlag()
 		if err := singledash.Check(cmd.Flags(), rest); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n%s", cmd.CommandPath(), err, cmd.UsageString())
@@ -644,7 +659,7 @@ func (e *env) run(args []string, stdout, stderr io.Writer) int {
 	}
 	// The root command's flags would fail first in a mistyped command with a
 	// flag, as in bot-sessions stauts --watch, and hide the suggestion.
-	if len(args) > 0 && args[0] != cobra.ShellCompRequestCmd && args[0] != cobra.ShellCompNoDescRequestCmd {
+	if len(args) > 0 && !completing {
 		root.InitDefaultHelpCmd()
 		root.InitDefaultCompletionCmd(args...)
 		if cmd, _, err := root.Find(args); err == nil && cmd == root {

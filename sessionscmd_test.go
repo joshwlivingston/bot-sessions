@@ -61,7 +61,7 @@ func TestSessionsCommandWithoutGitHub(t *testing.T) {
 		return nil, errors.New("gh api graphql: offline")
 	}
 	code, stdout, stderr := runSessionsCode(t, e)
-	if code != 0 || !strings.Contains(stdout, "#12    plan  claude    unknown") || stderr != "bot-sessions sessions: issue states are unknown: gh api graphql: offline\n" {
+	if code != 0 || !strings.Contains(stdout, "#12    plan  claude  unknown") || stderr != "bot-sessions sessions: issue states are unknown: gh api graphql: offline\n" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 }

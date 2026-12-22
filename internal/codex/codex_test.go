@@ -75,6 +75,7 @@ func TestArgs(t *testing.T) {
 }
 
 func TestHookHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("BOT_SESSIONS_HOOK_HELPER") != "1" {
 		t.Skip("runs only as the program that TestHookProgramRunsInHookShell starts")
 	}
@@ -84,6 +85,7 @@ func TestHookHelper(t *testing.T) {
 }
 
 func TestHookProgramRunsInHookShell(t *testing.T) {
+	t.Parallel()
 	test, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

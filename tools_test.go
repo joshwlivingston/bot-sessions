@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joshwlivingston/bot-sessions/internal/gh"
+
 	// main.go's version variable holds the build's own version.
 	vers "github.com/joshwlivingston/bot-sessions/internal/version"
 )
@@ -128,6 +130,7 @@ func TestNextReportsOldTool(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "linux")
+	setStages(t, e, map[int]gh.MergeTarget{12: openIssue}, []gh.Issue{issue(12)})
 	e.toolVersion = fakeVersionOutput("claude", "2.1.331 (Claude Code)\n")
 	code, stdout, stderr := runNextCode(e, "12")
 	want := "bot-sessions: claude 2.1.331 is older than 2.1.332, the oldest version bot-sessions works with; update it with: claude update\n"

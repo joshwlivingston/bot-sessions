@@ -285,3 +285,72 @@ func CreatedIssue(out []byte) (number, url string, ok bool) {
 	}
 	return m[1], m[0], true
 }
+
+// Run is one GitHub Actions workflow run.
+type Run struct {
+	ID         int64  `json:"databaseId"`
+	Workflow   string `json:"workflowName"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	URL        string `json:"url"`
+}
+
+// CommitRuns lists the workflow runs in repo that a push of commit sha
+// started.
+func (g GH) CommitRuns(dir, repo, sha string) ([]Run, error) {
+	var runs []Run
+	err := g.readJSON(dir, repo, &runs, "run", "list", "--commit", sha, "--event", "push", "--limit", "100", "--json", "databaseId,workflowName,status,conclusion,url")
+	return runs, err
+}
+
+// HeadPR is a pull request whose head is a branch, in any state.
+type HeadPR struct {
+	Number int
+	// State is OPEN, CLOSED or MERGED.
+	State string
+	URL   string
+	// HeadSHA is the head branch's last commit.
+	HeadSHA string
+	// MergeCommit is the commit that merging made, or "" before a merge.
+	MergeCommit string
+}
+
+// HeadPRs lists the pull requests in repo, in the HOST/OWNER/NAME form,
+// whose head is branch in a repository that headOwner owns.
+func (g GH) HeadPRs(dir, repo, branch, headOwner string) ([]HeadPR, error) {
+	var out json.RawMessage
+	if err := g.readJSON(dir, repo, &out, "pr", "list", "--head", branch, "--state", "all", "--limit", "100", "--json", "number,state,url,headRefOid,mergeCommit,headRepositoryOwner"); err != nil {
+		return nil, err
+	}
+	return parseHeadPRs(out, headOwner)
+}
+
+func parseHeadPRs(out []byte, headOwner string) ([]HeadPR, error) {
+	var list []struct {
+		Number      int    `json:"number"`
+		State       string `json:"state"`
+		URL         string `json:"url"`
+		HeadRefOid  string `json:"headRefOid"`
+		MergeCommit *struct {
+			Oid string `json:"oid"`
+		} `json:"mergeCommit"`
+		HeadOwner struct {
+			Login string `json:"login"`
+		} `json:"headRepositoryOwner"`
+	}
+	if err := json.Unmarshal(out, &list); err != nil {
+		return nil, fmt.Errorf("reading the gh pr list output: %v", err)
+	}
+	var prs []HeadPR
+	for _, p := range list {
+		if !strings.EqualFold(p.HeadOwner.Login, headOwner) {
+			continue
+		}
+		pr := HeadPR{Number: p.Number, State: p.State, URL: p.URL, HeadSHA: p.HeadRefOid}
+		if p.MergeCommit != nil {
+			pr.MergeCommit = p.MergeCommit.Oid
+		}
+		prs = append(prs, pr)
+	}
+	return prs, nil
+}

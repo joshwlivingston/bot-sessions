@@ -113,6 +113,7 @@ func describe(dir string, args []string, mode string, commands Commands, resolve
 	if text == "" {
 		return Action{}, nil
 	}
+	drafts = append(drafts, targets.Drafts...)
 	if targets.Details != "" {
 		text += "\n" + targets.Details
 	}

@@ -1,6 +1,6 @@
 // Package chatcheck checks that the chat in the current turn showed the
-// title and body that a bot-sessions command sends, before the permission
-// prompt asks for it.
+// title and body that a bot-sessions command sends, and the plan that it
+// approves, before the permission prompt asks for it.
 package chatcheck
 
 import (
@@ -24,6 +24,11 @@ const UnshownWarning = "Warning: the chat in this turn lacks this write's exact 
 // permission prompt, but it sees a denial.
 const DenyUnshown = "bot-sessions approval blocked this write, because the chat in this turn lacks its exact title or body. Show the draft in chat, with the body in a fenced code block, then run the same command again."
 
+// DenyUnshownPlan starts the hook's denial on every run while the turn's chat
+// lacks a plan that a command approves. A tool result stays hidden from the
+// maintainer, who reads the plan only in chat.
+const DenyUnshownPlan = "bot-sessions approval blocked this command, because the chat in this turn lacks the plan that the Missing line names. Show the plan in chat as bot-sessions render-plan printed it, then run the same command again."
+
 // DenyUnknown is the hook's message when a write's title or body is one that
 // the hook can't read, so neither the chat nor the prompt can show it.
 const DenyUnknown = "bot-sessions approval blocked this write, because it can't read the write's title or body, and the permission prompt must show the full text. A Missing entry with a which clause names text that bot-sessions can't read."
@@ -38,7 +43,8 @@ const DenyUnread = "bot-sessions approval can't read a title or body that the sh
 // text is the whole denial.
 //
 // When deny is set, Check denies on every run while the chat lacks a draft.
-// Otherwise it warns.
+// Otherwise it warns. Check denies on every run while the chat lacks a plan,
+// whatever deny is.
 func Check(path string, drafts []Draft, deny bool, read func(path string) (agent.Turn, error)) (text string, denied bool) {
 	if len(drafts) == 0 {
 		return "", false
@@ -46,20 +52,26 @@ func Check(path string, drafts []Draft, deny bool, read func(path string) (agent
 	if path == "" {
 		return NoChatWarning, false
 	}
-	missing, unread, unknown, err := chatMissing(path, drafts, Wait, read)
+	r, err := chatMissing(path, drafts, Wait, read)
 	switch {
 	case err != nil:
 		return NoChatWarning, false
-	case unknown:
+	case r.unknown:
 		msg := DenyUnknown
-		if unread {
+		if r.unread {
 			msg += " " + DenyUnread
 		}
-		return msg + "\n\n" + missing, true
-	case missing != "" && deny:
-		return DenyUnshown + "\n\n" + missing, true
-	case missing != "":
-		return UnshownWarning + "\n\n" + missing, false
+		return msg + "\n\n" + r.missing, true
+	case r.plan:
+		msg := DenyUnshownPlan
+		if deny && r.text {
+			msg += " " + DenyUnshown
+		}
+		return msg + "\n\n" + r.missing, true
+	case r.missing != "" && deny:
+		return DenyUnshown + "\n\n" + r.missing, true
+	case r.missing != "":
+		return UnshownWarning + "\n\n" + r.missing, false
 	}
 	return "", false
 }
@@ -73,27 +85,34 @@ var Wait = 5 * time.Second
 // describes each draft it lacks, as unshown does. While a draft that the hook
 // can read is missing, it reads the transcript again every 100 ms until wait
 // has passed.
-func chatMissing(path string, drafts []Draft, wait time.Duration, read func(path string) (agent.Turn, error)) (missing string, unread, unknown bool, err error) {
+func chatMissing(path string, drafts []Draft, wait time.Duration, read func(path string) (agent.Turn, error)) (gaps, error) {
 	deadline := time.Now().Add(wait)
 	for {
 		turn, err := read(path)
 		if err != nil {
-			return "", false, false, err
+			return gaps{}, err
 		}
-		missing, unread, unknown = unshown(drafts, turn.Texts)
-		if missing == "" || unknown || !time.Now().Before(deadline) {
-			return missing, unread, unknown, nil
+		r := unshown(drafts, turn.Texts)
+		if r.missing == "" || r.unknown || !time.Now().Before(deadline) {
+			return r, nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 }
 
-// Draft is the text that one bot-sessions command sends to GitHub, which
-// the chat must show before the write runs.
+// Draft is the text that one bot-sessions command sends to GitHub, or the
+// plans that it approves, which the chat must show before the command runs.
 type Draft struct {
 	Action, Repo string
 	Titles       []Text
 	Bodies       []Text
+	Plans        []Plan
+}
+
+// Plan is a rendered plan that a command approves.
+type Plan struct {
+	// Path is the plan file's full path.
+	Path, Text string
 }
 
 // Text is one title or body of a Draft.
@@ -107,13 +126,23 @@ type Text struct {
 	Source string
 }
 
-// unshown describes each draft whose title or body chat's messages lack, or
-// returns "" when they show them all. A title counts anywhere in a message. A
-// body counts only inside one fenced code block, because chat renders prose
-// as markdown, which hides link targets and HTML comments. unknown reports
-// whether the hook couldn't read a title or body, and unread whether the shell,
-// standard input or a missing file is the cause.
-func unshown(drafts []Draft, chat []string) (missing string, unread, unknown bool) {
+// gaps describes what the chat lacks. missing describes each draft whose
+// title, body or plan the chat lacks, or is "" when it shows them all.
+// unknown reports whether the hook couldn't read a title or body, and unread
+// whether the shell, standard input or a missing file is the cause. plan
+// reports whether the chat lacks a plan, and text whether it lacks a title or
+// body.
+type gaps struct {
+	missing                     string
+	unread, unknown, plan, text bool
+}
+
+// unshown compares drafts with chat's messages. A title or a plan counts
+// anywhere in one message. A plan is markdown that the agent shows as
+// render-plan printed it. A body counts only inside one fenced code block,
+// because chat renders prose as markdown, which hides link targets and HTML
+// comments.
+func unshown(drafts []Draft, chat []string) (r gaps) {
 	var blocks []string
 	for i, message := range chat {
 		chat[i] = strings.ReplaceAll(message, "\r\n", "\n")
@@ -122,19 +151,19 @@ func unshown(drafts []Draft, chat []string) (missing string, unread, unknown boo
 	check := func(label string, texts []Text, places []string) string {
 		for _, t := range texts {
 			if !t.Known {
-				unknown = true
+				r.unknown = true
 			}
 			if !t.Known && t.Source != "" {
 				return label + ", which " + t.Source
 			}
 			if !t.Known {
-				unread = true
+				r.unread = true
 				return label + ", which bot-sessions can't read"
 			}
 		}
 		for _, t := range texts {
 			text := strings.TrimSpace(strings.ReplaceAll(t.Text, "\r\n", "\n"))
-			if !slices.ContainsFunc(places, func(p string) bool { return strings.Contains(p, text) }) {
+			if !shows(places, text) {
 				return label
 			}
 		}
@@ -150,13 +179,26 @@ func unshown(drafts []Draft, chat []string) (missing string, unread, unknown boo
 		for _, m := range []string{check("title", d.Titles, chat), check("body", d.Bodies, blocks)} {
 			if m != "" {
 				lacks = append(lacks, m)
+				r.text = true
+			}
+		}
+		for _, p := range d.Plans {
+			if !shows(chat, strings.TrimSpace(strings.ReplaceAll(p.Text, "\r\n", "\n"))) {
+				lacks = append(lacks, "plan in "+p.Path)
+				r.plan = true
 			}
 		}
 		if len(lacks) > 0 {
 			parts = append(parts, "Action: "+d.Action+"\nRepository: "+d.Repo+"\nMissing: "+strings.Join(lacks, "; "))
 		}
 	}
-	return strings.Join(parts, "\n\n"), unread, unknown
+	r.missing = strings.Join(parts, "\n\n")
+	return r
+}
+
+// shows reports whether one of places holds text.
+func shows(places []string, text string) bool {
+	return slices.ContainsFunc(places, func(p string) bool { return strings.Contains(p, text) })
 }
 
 // CodeBlocks returns the content of each fenced code block in markdown, by

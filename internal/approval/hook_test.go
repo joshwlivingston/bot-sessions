@@ -105,6 +105,35 @@ func TestHookDenies(t *testing.T) {
 	}
 }
 
+func TestHookRequiresShownPlan(t *testing.T) {
+	t.Setenv(session.ModeEnv, "plan")
+	dir := t.TempDir()
+	const plan = "# Plan for #14\n\nBranch: `feat/x`\n\n## 1. Change x\n"
+	resolve := func(_ string, args []string) (Targets, error) {
+		action := "bot-sessions " + args[0]
+		if args[0] == "14" {
+			action = "bot-sessions build"
+		}
+		return Targets{Issues: []int{14}, Drafts: []chatcheck.Draft{{Action: action, Repo: "o/r", Plans: []chatcheck.Plan{{Path: "/repo/plans/14.draft.md", Text: plan}}}}}, nil
+	}
+	unshown := chatTranscript(t, "The plan is ready.")
+	shown := chatTranscript(t, "Here is the plan.\n\n"+plan+"\nApproving it now.")
+	for _, args := range [][]string{{"build", "14"}, {"approve", "14"}, {"14"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			got := runHook(t, dir, unshown, resolve, args...)
+			if args[0] == "build" {
+				assertGolden(t, "approval-plan-unshown-deny", got.Reason)
+			}
+			if got.Decision != "deny" || !strings.HasPrefix(got.Reason, chatcheck.DenyUnshownPlan+"\n\n") || !strings.HasSuffix(got.Reason, "\nMissing: plan in /repo/plans/14.draft.md") {
+				t.Errorf("output = %+v, want the unshown plan denial", got)
+			}
+			if got := runHook(t, dir, shown, resolve, args...); got.Decision != "ask" || got.Input.Approval == "" {
+				t.Errorf("shown plan: output = %+v, want an ask with a hash", got)
+			}
+		})
+	}
+}
+
 func TestHookAllowsAuto(t *testing.T) {
 	t.Setenv(session.ModeEnv, "build")
 	dir := branchRepo(t, "main")

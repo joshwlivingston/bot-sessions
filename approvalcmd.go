@@ -13,6 +13,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/approval"
 	"github.com/joshwlivingston/bot-sessions/internal/approvalserver"
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
+	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
@@ -85,7 +86,8 @@ func (e *env) ruleText(dir, call string) (string, error) {
 
 // approvalTargets also sets whether the command runs without a prompt. A
 // command line with --auto always asks, so an agent can't widen its own
-// list.
+// list. A command that runs without a prompt skips the chat check, so it
+// carries no drafts.
 func (e env) approvalTargets(dir string, args []string) (approval.Targets, error) {
 	t, name, err := e.resolveTargets(dir, args)
 	if err != nil || slices.ContainsFunc(args, func(a string) bool { return a == "--auto" || strings.HasPrefix(a, "--auto=") }) {
@@ -93,11 +95,14 @@ func (e env) approvalTargets(dir string, args []string) (approval.Targets, error
 	}
 	if name == "" {
 		t.Auto = len(t.Steps) > 0 && !slices.ContainsFunc(t.Steps, func(a approval.Action) bool { return !a.Targets.Auto })
-		return t, nil
+	} else {
+		e.dir = dir
+		if root, err := e.startRoot(); err == nil {
+			t.Auto = e.runsAuto(root, name, t.Issues)
+		}
 	}
-	e.dir = dir
-	if root, err := e.startRoot(); err == nil {
-		t.Auto = e.runsAuto(root, name, t.Issues)
+	if t.Auto {
+		t.Drafts = nil
 	}
 	return t, nil
 }
@@ -233,7 +238,7 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 				// takeStoppedNext clears this record before the nested command runs.
 				e.resolvedHandOffs = append(e.resolvedHandOffs, step.handOff)
 			}
-			if len(words) == 0 || words[0] != "merge" && !approvalCommands()[words[0]].HandOff {
+			if len(words) == 0 || words[0] != "merge" && !handOffCommand(words[0]) {
 				return t, name, errors.New("unrecognized next step")
 			}
 			targets, err := e.approvalTargets(root, words)
@@ -242,6 +247,7 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 			}
 			line := e.stepLine(step, true)
 			t.Steps = append(t.Steps, approval.Action{Dir: root, Args: words, Targets: targets, Prompt: line})
+			t.Drafts = append(t.Drafts, targets.Drafts...)
 			fmt.Fprintln(&details, line)
 			if targets.Details != "" {
 				fmt.Fprintln(&details, targets.Details)
@@ -280,6 +286,7 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 		if err != nil {
 			return t, name, err
 		}
+		draft := chatcheck.Draft{Action: "bot-sessions " + name, Repo: e.git.RemoteRepo(root, e.upstreamRemote(root))}
 		for _, n := range t.Issues {
 			path := filepath.Join(root, filepath.FromSlash(draftFile(n)))
 			data, err := os.ReadFile(path)
@@ -295,6 +302,10 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 				continue
 			}
 			fmt.Fprintf(&details, "%s:\n%s\n", draftFile(n), strings.TrimRight(string(data), "\n"))
+			draft.Plans = append(draft.Plans, chatcheck.Plan{Path: path, Text: string(data)})
+		}
+		if len(draft.Plans) > 0 {
+			t.Drafts = append(t.Drafts, draft)
 		}
 	}
 	t.Details = strings.TrimSpace(details.String())
@@ -361,4 +372,15 @@ func (e *env) checkedFile(path string) ([]byte, error) {
 		}
 	}
 	return b, err
+}
+
+// handOffCommand reports whether a hand-off may start with word. A word
+// that names no command, such as the issue number in bot-sessions N, runs
+// the root command.
+func handOffCommand(word string) bool {
+	commands := approvalCommands()
+	if c, ok := commands[word]; ok {
+		return c.HandOff
+	}
+	return commands[""].HandOff
 }

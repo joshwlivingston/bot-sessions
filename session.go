@@ -76,7 +76,7 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 		return 2
 	}
 	if !known && opts.Mode != "" {
-		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review or draft\n", opts.Mode)
+		fmt.Fprintf(stderr, "bot-sessions session: --mode is %q; use plan, build, review, draft or release\n", opts.Mode)
 		return 2
 	}
 	// wrapSession moves the process to the main worktree, and the pause
@@ -87,7 +87,7 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 		defer func() { _ = os.Chdir(prev) }()
 	}
 	if err := e.wrapSession(&opts, args, stdout, stderr); err != nil {
-		if _, serr := os.Stat(e.path(opts.promptFile)); opts.promptFile != "" && serr == nil {
+		if _, serr := os.Stat(e.path(opts.promptFile)); opts.promptFile != "" && !opts.messageNamed && serr == nil {
 			err = fmt.Errorf("%v; the first prompt stays in %s", err, opts.promptFile)
 		}
 		fmt.Fprintf(stderr, "bot-sessions session: %v\n", err)
@@ -101,8 +101,7 @@ func (e *env) runSession(opts opening, args []string, stdout, stderr io.Writer) 
 func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer) (err error) {
 	worktree := e.dir
 	var message []byte
-	// named reports whether the error already names the kept message.
-	moved, named := false, false
+	moved := false
 	// launch removes a failed draft's worktree and prompt file. The message
 	// moves out first, so draft --file can start it again.
 	keepMessage := func() {
@@ -130,7 +129,7 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 			keepMessage()
 			reason := err.Error()
 			// launch prints the recorded error, and the tab may be hidden.
-			if moved && !named {
+			if moved && !opts.messageNamed {
 				reason += "; the first prompt stays in " + opts.promptFile
 			}
 			_ = e.failRecord(worktree, os.Getpid(), reason)
@@ -227,7 +226,8 @@ func (e *env) wrapSession(opts *opening, argv []string, stdout, stderr io.Writer
 	})
 	if errors.Is(err, agent.ErrAccess) {
 		keepMessage()
-		named = true
+		// Only a draft's Retry command names its prompt file.
+		opts.messageNamed = opts.Mode == "draft"
 		return fmt.Errorf("%w\n  Retry:  %s", err, quoteWords(e.retryStart(root, *opts)))
 	}
 	if err != nil {

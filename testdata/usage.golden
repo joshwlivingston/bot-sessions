@@ -30,7 +30,7 @@ Auto mode: an auto file lists the bot-sessions commands that run without the app
   repo   .bot-sessions/auto in the repository
   user   bot-sessions/auto in the account's config folder, such as %AppData% on Windows and ~/.config on Linux
 
-An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed, and bot-sessions status N shows the error. A command line with --auto always asks. bot-sessions status shows each issue's auto commands and their level.
+An empty file makes every command ask. Without any file, every command asks. A name that approval never asks about makes every command ask until the file is fixed. A command line with --auto always asks.
 
 Usage:
   bot-sessions [--dry-run] [--yes] (--all | [--mode plan|build|review|merge|end] N... | draft-K...)
@@ -50,6 +50,7 @@ Available Commands:
   plan          open a plan session for each issue, or for the issues a pull request closes
   prune         close each closed issue's sessions, remove their worktrees, and drop git's entries for deleted worktrees
   queue         keep a list of blocked issues, and run each one's next step when its blockers close
+  release       cut, tag and push a release, one stage each run
   render-plan   check issue N's plan form and render it as the plan draft
   restart       open a new session in each issue's worktree and mode, and close the old one
   review        open a review session that checks each issue's branch against the issue

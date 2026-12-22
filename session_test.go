@@ -479,6 +479,24 @@ func TestCodexSessionReadOnly(t *testing.T) {
 	}
 }
 
+func TestCodexReadOnlyPlanSessionNamesThePromptFile(t *testing.T) {
+	installCodexHelper(t)
+	e, wt := startedSession(t)
+	prompt := filepath.Join(t.TempDir(), "restart-14.md")
+	writeFile(t, prompt, "plan 14")
+	t.Setenv("BOT_SESSIONS_HELPER", "codex-args")
+	t.Setenv("BOT_SESSIONS_ARGS", filepath.Join(t.TempDir(), "args"))
+	e.moveTo(wt)
+	var stderr strings.Builder
+	e.run([]string{"session", "--issue", "14", "--mode", "plan", "--prompt-file", prompt, "--", "codex", "-s", "read-only"}, io.Discard, &stderr)
+	if want := " restart 14; the first prompt stays in " + prompt + "\n"; !strings.HasSuffix(stderr.String(), want) {
+		t.Errorf("stderr %q, want it to end with %q", stderr.String(), want)
+	}
+	if got := readFile(t, prompt); got != "plan 14" {
+		t.Errorf("prompt file = %q, want it kept", got)
+	}
+}
+
 func TestCodexSession(t *testing.T) {
 	installCodexHelper(t)
 	for _, tc := range []struct {
@@ -1482,32 +1500,60 @@ func TestIssueSessionPassesThePromptFileLast(t *testing.T) {
 	}
 }
 
+// keepDraftsIn points the temp folder at a new folder, where a failed
+// draft session keeps its message.
+func keepDraftsIn(t *testing.T) string {
+	t.Helper()
+	temp := t.TempDir()
+	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(name, temp)
+	}
+	return temp
+}
+
+// checkKeptDraft checks that the message moved from file to one kept file
+// in temp, and that stderr ends by naming it.
+func checkKeptDraft(t *testing.T, temp, file, stderr string) {
+	t.Helper()
+	kept, err := filepath.Glob(filepath.Join(temp, "bot-sessions-draft-*.md"))
+	if err != nil || len(kept) != 1 || readFile(t, kept[0]) != "the message" {
+		t.Fatalf("kept messages %q, %v, want one that holds the message", kept, err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Errorf("prompt file stays: %v", err)
+	}
+	if suffix := "; the first prompt stays in " + kept[0] + "\n"; !strings.HasSuffix(stderr, suffix) {
+		t.Errorf("stderr = %q, want it to end with %q", stderr, suffix)
+	}
+}
+
 func TestDraftSessionKeepsThePromptWhenClaudeFailsToStart(t *testing.T) {
 	e, wt := startedSession(t)
+	temp := keepDraftsIn(t)
 	e.moveTo(wt)
 	e.stdin = strings.NewReader("\n")
 	file := filepath.Join(t.TempDir(), "draft-1.md")
 	writeFile(t, file, "the message")
 	var stdout, stderr strings.Builder
 	argv := []string{"session", "--mode", "draft", "--prompt-file", file, "--", filepath.Join(t.TempDir(), "missing-claude")}
-	if code := e.run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "; the first prompt stays in "+file+"\n") {
-		t.Errorf("exit code = %d, stderr = %q, want the prompt file named", code, stderr.String())
+	if code := e.run(argv, &stdout, &stderr); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
 	}
-	if got := readFile(t, file); got != "the message" {
-		t.Errorf("prompt file = %q, want it kept", got)
-	}
+	checkKeptDraft(t, temp, file, stderr.String())
 }
 
 func TestDraftSessionOutsideARepositoryNamesThePrompt(t *testing.T) {
 	e := testEnv(t, t.TempDir())
+	temp := keepDraftsIn(t)
 	e.moveTo(t.TempDir())
 	e.stdin = strings.NewReader("\n")
 	file := filepath.Join(t.TempDir(), "draft-1.md")
 	writeFile(t, file, "the message")
 	var stdout, stderr strings.Builder
-	if code := e.run([]string{"session", "--mode", "draft", "--prompt-file", file, "--", "claude"}, &stdout, &stderr); code != 0 || !strings.HasSuffix(stderr.String(), "; the first prompt stays in "+file+"\n") {
-		t.Errorf("exit code = %d, stderr = %q, want the prompt file named", code, stderr.String())
+	if code := e.run([]string{"session", "--mode", "draft", "--prompt-file", file, "--", "claude"}, &stdout, &stderr); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
 	}
+	checkKeptDraft(t, temp, file, stderr.String())
 }
 
 func TestDraftSessionRunsApprovalAndRulesWithoutReviewGate(t *testing.T) {
@@ -1580,15 +1626,8 @@ func setupSession(t *testing.T, argv ...string) (*env, string) {
 	t.Helper()
 	e := testEnv(t, newStartRepo(t))
 	main := e.dir
-	// wrapSession moves the process to the main worktree.
-	before, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(before) }()
 	var stdout, stderr strings.Builder
-	opts := opening{Session: &session.Session{Mode: session.SetupMode}}
-	if err := e.wrapSession(&opts, append([]string{os.Args[0]}, argv...), &stdout, &stderr); err != nil || stderr.String() != "" || stdout.String() != "" {
+	if err := e.wrapSetupSession(append([]string{os.Args[0]}, argv...), &stdout, &stderr); err != nil || stderr.String() != "" || stdout.String() != "" {
 		t.Fatalf("err = %v, stdout = %q, stderr:\n%s", err, stdout.String(), stderr.String())
 	}
 	return e, main
@@ -1705,7 +1744,7 @@ func TestSessionRejectsExecuteMode(t *testing.T) {
 	e := testEnv(t, t.TempDir())
 	var stdout, stderr strings.Builder
 	code := e.run([]string{"session", "--issue", "14", "--mode", "execute", "--", "claude"}, &stdout, &stderr)
-	if want := "bot-sessions session: --mode is \"execute\"; use plan, build, review or draft\n"; code != 2 || stderr.String() != want {
+	if want := "bot-sessions session: --mode is \"execute\"; use plan, build, review, draft or release\n"; code != 2 || stderr.String() != want {
 		t.Errorf("exit code = %d, stderr = %q, want %q", code, stderr.String(), want)
 	}
 	if _, got, _ := runWrappedSession(t, []string{"--issue", "14", "--mode", "build"}, func(*env, string) {}); got != "build" {
@@ -2290,8 +2329,10 @@ func TestHandOff(t *testing.T) {
 	}{
 		{"outside a session", "", withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}), false, nil, ""},
 		{"next command recorded", wt, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true, next: []string{"plan", "50"}}), false, []string{"plan", "50"}, ""},
-		{"step unfinished", wt, session.Session{Mode: "draft", Worktree: wt}, false, nil, ""},
+		{"step unfinished", wt, session.Session{Mode: session.SetupMode, Worktree: wt}, false, nil, ""},
 		{"session without a mode", wt, session.Session{Worktree: wt}, false, nil, ""},
+		{"unfiled draft session", wt, session.Session{Mode: "draft", Worktree: wt}, true, []string{"plan", "51"},
+			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs in its tab\n"},
 		{"filed draft session", wt, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}), true, []string{"plan", "51"},
 			"the draft session for " + filepath.Base(wt) + " closes after this turn when it is ready, and then bot-sessions plan 51 runs in its tab\n"},
 	} {

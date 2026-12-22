@@ -441,7 +441,8 @@ func TestDirectBroker(t *testing.T) {
 	case "impostor":
 		chain, err := runner.Ancestry(os.Getpid())
 		i := slices.IndexFunc(chain, func(p runner.Process) bool { return p.Program() == "codex" })
-		if err != nil || i < 0 {
+		// On Windows the chain ends with an error at a parent that has exited.
+		if i < 0 {
 			t.Fatalf("ancestry: %v, %v", chain, err)
 		}
 		l, err := runner.Listen(DirectKey(chain[i]))

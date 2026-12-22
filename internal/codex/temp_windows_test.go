@@ -6,6 +6,7 @@ import (
 )
 
 func TestCanGrant(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if !canGrant(dir) {
 		t.Errorf("canGrant(%q) = false, want true", dir)

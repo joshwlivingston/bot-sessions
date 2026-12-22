@@ -28,6 +28,7 @@ func autoRepo(t *testing.T, files map[string]string) (e *env, root string) {
 }
 
 func TestAutoCommandsLevels(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		files     map[string]string
@@ -55,6 +56,7 @@ func TestAutoCommandsLevels(t *testing.T) {
 }
 
 func TestAutoCommandsUnknownName(t *testing.T) {
+	t.Parallel()
 	e, root := autoRepo(t, map[string]string{"repo": "merge\n\nstatus\n"})
 	got, _, err := e.autoCommands(root, 7)
 	path := filepath.Join(root, ".bot-sessions", "auto")
@@ -68,6 +70,7 @@ func TestAutoCommandsUnknownName(t *testing.T) {
 }
 
 func TestRunsAuto(t *testing.T) {
+	t.Parallel()
 	e, root := autoRepo(t, map[string]string{"issue": "merge\n", "repo": "submit\n"})
 	for _, tt := range []struct {
 		name   string
@@ -87,6 +90,7 @@ func TestRunsAuto(t *testing.T) {
 }
 
 func TestAutoNames(t *testing.T) {
+	t.Parallel()
 	want := []string{"approve", "build", "draft", "end", "issue", "merge", "plan", "prune", "queue", "restart", "review", "review-gate", "submit"}
 	if got := autoNames(); !slices.Equal(got, want) {
 		t.Errorf("autoNames() = %q, want %q", got, want)

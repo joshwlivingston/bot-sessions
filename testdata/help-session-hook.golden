@@ -1,12 +1,11 @@
 record whether a session is ready for the next step
 
-Claude Code runs this command as a Stop hook and as a UserPromptSubmit hook. It reads the hook's JSON from standard input, and bot-sessions wait reads what it records.
-
 Usage:
   bot-sessions session-hook
 
 Flags:
-  -h, --help   help for session-hook
+      --codex   read a Codex turn in the wrapper's worktree
+  -h, --help    help for session-hook
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

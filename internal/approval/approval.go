@@ -22,6 +22,9 @@ type Targets struct {
 	Labels  []string
 	Details string
 	Files   map[string]string
+	// Drafts are the plans that the command approves, which the chat must
+	// show. A command that runs without a prompt leaves it empty.
+	Drafts []chatcheck.Draft
 	// Auto is set when the maintainer's auto files let the command run
 	// without a prompt.
 	Auto bool

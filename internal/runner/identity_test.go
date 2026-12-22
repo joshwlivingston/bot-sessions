@@ -38,6 +38,7 @@ func copyTestBinary(t *testing.T) string {
 }
 
 func TestIdentifyPath(t *testing.T) {
+	t.Parallel()
 	first, second := copyTestBinary(t), copyTestBinary(t)
 	paths := []string{first, first, second}
 	var procs []Process

@@ -31,7 +31,7 @@ func newStatusCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + statusHelp + "\n\n" + autoHelp,
+		Long:        summary + "\n\n" + statusHelp,
 		Annotations: withoutApproval(toolsAnnotation("git", "gh")),
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
@@ -57,7 +57,7 @@ func newStatusCmd(e *env) *cobra.Command {
 const statusUsage = "bot-sessions status [--search TEXT] [--label LABEL] [--blocked-by N] [--unblocked-by] [--md | --watch [--interval DURATION]] [--expand] [--chain] [--around] [--all | N...]"
 
 // statusHelp explains the numbers that status accepts.
-const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready now lists only issues with the " + gh.ReadyLabel + " label, which a person with write access adds to approve an issue for bot-sessions. Not ready lists the open issues without it that are neither building nor blocked. An issue whose author lacks write access and edited its body after the label was added shows edited by @LOGIN after labeling."
+const statusHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400. A range lists the open issues numbered from FIRST to LAST. An issue number lists that issue, and a pull request number lists each issue in this repository that the pull request closes. --issues-only limits N to issues, and --prs-only limits N to pull requests; with --prs-only, a range names the pull requests in it. A repeated number counts once. Without N, or with --all, status lists every open issue. Ready now lists only issues with the " + gh.ReadyLabel + " label. Not ready lists the open issues without it that are neither building nor blocked."
 
 type statusOptions struct {
 	md, watch bool
@@ -549,7 +549,6 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 	for _, it := range items {
 		it.failed = failed[it.Number]
 		it.queued = slices.Contains(q.Issues, it.Number)
-		it.auto, it.autoLevel, it.autoErr = e.autoCommands(filepath.FromSlash(root), it.Number)
 	}
 	return items, nil
 }
@@ -644,16 +643,6 @@ type item struct {
 	hiddenSubs int
 	// labeled is whether the issue has gh.ReadyLabel.
 	labeled bool
-	// outsideEditor is the login of an author without write access who
-	// edited the body after gh.ReadyLabel was added, or "".
-	outsideEditor string
-	// auto holds the commands that run without a prompt for the issue, from
-	// autoLevel, or autoErr when that file has an error. showAutoPath adds
-	// the file's path to the note.
-	auto         []string
-	autoLevel    autoLevel
-	autoErr      error
-	showAutoPath bool
 }
 
 // classify sorts the issues into states. planSaved returns when the issue's
@@ -677,9 +666,6 @@ func classify(repo gh.Repo, planSaved func(int) (time.Time, bool), sessions map[
 	var items []*item
 	for _, is := range repo.Issues {
 		it := &item{Issue: is, pr: prs[is.Number], session: sessions[is.Number], labeled: is.HasLabel(gh.ReadyLabel)}
-		if it.labeled {
-			it.outsideEditor = is.OutsideEditor()
-		}
 		it.blockers = blockers(repo.Name, open, &is)
 		for _, ref := range is.BlockedBy.Nodes {
 			if ref.State == "OPEN" && ref.Repository.NameWithOwner == repo.Name {
@@ -1056,66 +1042,20 @@ func arrange(rows []*item, byNum map[int]*item) []entry {
 	return entries
 }
 
-func (e entry) note() string { return e.noteWith(e.autoNote()) }
-
-// noteWith is the note with auto as its auto note, which Markdown escapes.
-func (e entry) noteWith(auto string) string {
-	var notes []string
-	if note := e.stateNote(); note != "" {
-		notes = append(notes, note)
-	}
-	if e.queued {
-		notes = append(notes, "queued")
-	}
-	if auto != "" {
-		notes = append(notes, auto)
-	}
-	return strings.Join(notes, ", ")
-}
-
-// showAutoPaths makes the notes name each auto file when f names issues.
-func showAutoPaths(items []*item, f statusFilter) {
-	for _, it := range items {
-		it.showAutoPath = len(f.numbers) > 0
-	}
-}
-
-// autoNote names the commands that run without a prompt for the issue, and
-// the level that set them. A parent heading leaves it out, as it leaves out
-// its state.
-func (e entry) autoNote() string {
-	where := e.autoLevel.name
-	if e.showAutoPath {
-		where += " " + e.autoLevel.path
-	}
+func (e entry) note() string {
+	note := e.stateNote()
 	switch {
-	case e.heading || e.autoLevel.name == "":
-		return ""
-	case e.autoErr != nil && e.showAutoPath:
-		return "auto error: " + e.autoErr.Error()
-	case e.autoErr != nil:
-		return "auto error (" + where + ")"
-	case len(e.auto) == 0:
-		return "auto: none (" + where + ")"
-	}
-	return "auto: " + strings.Join(e.auto, " ") + " (" + where + ")"
-}
-
-// stateNote is the note without the queue's mark. An outside edit shows in
-// every state and on parent headings, because sessions check status for it.
-func (e entry) stateNote() string {
-	note := e.baseNote()
-	switch {
-	case e.outsideEditor == "":
-		return note
+	case !e.queued:
 	case note == "":
-		return "edited by @" + e.outsideEditor + " after labeling"
+		note = "queued"
+	default:
+		note += ", queued"
 	}
-	return note + ", edited by @" + e.outsideEditor + " after labeling"
+	return note
 }
 
-// baseNote is the note without the queue's mark and the outside edit.
-func (e entry) baseNote() string {
+// stateNote is the note without the queue's mark.
+func (e entry) stateNote() string {
 	failed := ""
 	if e.failed {
 		failed = ", session failed"
@@ -1209,7 +1149,6 @@ const wrapNoteWidth = 20
 // because some consoles add a blank line after a row that fills the last
 // column.
 func writeStatus(w io.Writer, items []*item, width int, f statusFilter) {
-	showAutoPaths(items, f)
 	gs := groups(filtered(items, f))
 	if emptyView(gs) {
 		fmt.Fprintln(w, emptyMessage(f))
@@ -1337,7 +1276,6 @@ func escapeTitle(title string) string {
 // writeMarkdown prints each group as a heading over a list, with sub-issues
 // nested under their parent. Each row shows the title, then the labels.
 func writeMarkdown(w io.Writer, items []*item, f statusFilter) {
-	showAutoPaths(items, f)
 	gs := groups(filtered(items, f))
 	if emptyView(gs) {
 		fmt.Fprintln(w, emptyMessage(f))
@@ -1370,7 +1308,7 @@ func writeMarkdown(w io.Writer, items []*item, f statusFilter) {
 				fmt.Fprintf(w, "- #%d %s\n", e.Number, title)
 				continue
 			}
-			fmt.Fprintf(w, "%s- #%d %s (%s)\n", indent, e.Number, title, e.noteWith(markdownEscaper.Replace(e.autoNote())))
+			fmt.Fprintf(w, "%s- #%d %s (%s)\n", indent, e.Number, title, e.note())
 		}
 	}
 }
