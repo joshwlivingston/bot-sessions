@@ -17,11 +17,23 @@ var readTurn = claude.Claude{}.ReadTurn
 // its path.
 func transcript(t *testing.T, text string) string {
 	t.Helper()
+	return write(t, say(text))
+}
+
+// summarized writes a transcript whose current turn holds a summary in place
+// of the agent's text, then shows text, and returns its path.
+func summarized(t *testing.T, text string) string {
+	t.Helper()
+	summary := map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "thinking", "thinking": "I'm drafting a GitHub issue.", "signature": "s"}}}}
+	return write(t, summary, say(text))
+}
+
+// write writes a transcript whose current turn holds messages, and returns
+// its path.
+func write(t *testing.T, messages ...map[string]any) string {
+	t.Helper()
 	var lines []string
-	for _, m := range []map[string]any{
-		{"type": "user", "message": map[string]any{"role": "user", "content": "go"}},
-		say(text),
-	} {
+	for _, m := range append([]map[string]any{{"type": "user", "message": map[string]any{"role": "user", "content": "go"}}}, messages...) {
 		b, err := json.Marshal(m)
 		if err != nil {
 			t.Fatal(err)
@@ -127,6 +139,8 @@ func TestCheckDeniesUnshown(t *testing.T) {
 		{"rerun after the denial", denied(command), true, DenyUnshown + "\n\n" + missingBoth, true},
 		{"warn", transcript(t, "Filing it."), false, UnshownWarning + "\n\n" + missingBoth, false},
 		{"shown", transcript(t, "Title: Fix the approval hook\n\n```\nBody text.\n```"), true, "", false},
+		{"summary", summarized(t, "Filing it."), true, DenySummary + "\n\n" + missingBoth, true},
+		{"summary and shown", summarized(t, "Title: Fix the approval hook\n\n```\nBody text.\n```"), true, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
