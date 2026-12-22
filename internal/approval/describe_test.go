@@ -318,29 +318,31 @@ func TestDescribeRestart(t *testing.T) {
 	t.Parallel()
 	repo := branchRepo(t, "main")
 	other := t.TempDir()
-	got := describeArgs(t, other, "build", "restart", "14", "--mode", "plan", "--fresh", "--reason", "The plan misses Windows.").Prompt
-	for _, want := range []string{"Action: bot-sessions restart\n", "Folder: " + filepath.Clean(other) + "\n", "Numbers: #14\n", "Mode: plan\n", "Fresh: yes", "Reason:\nThe plan misses Windows."} {
+	got := describeArgs(t, other, "build", "restart", "14", "--mode", "plan", "--reason", "The plan misses Windows.").Prompt
+	for _, want := range []string{"Action: bot-sessions restart\n", "Folder: " + filepath.Clean(other) + "\n", "Numbers: #14\n", "Mode: plan\n", "Reason:\nThe plan misses Windows."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("prompt = %q, want it to contain %q", got, want)
 		}
 	}
 	got = describeArgs(t, repo, "build", "restart", "14", "16").Prompt
-	if want := "Numbers: #14, #16\nMode: each session's current mode"; !strings.Contains(got, want) || strings.Contains(got, "Fresh") || strings.Contains(got, "Reason") {
-		t.Errorf("prompt = %q, want it to contain %q, without Fresh or Reason", got, want)
+	if want := "Numbers: #14, #16\nMode: each session's current mode"; !strings.Contains(got, want) || strings.Contains(got, "Reason") {
+		t.Errorf("prompt = %q, want it to contain %q, without Reason", got, want)
 	}
 	for _, tc := range []struct {
 		args []string
 		want string
 	}{
 		{[]string{"restart", "14:16"}, "Numbers: issues #14 to #16\n"},
-		{[]string{"restart", "14", "--fresh"}, "Problem: --fresh needs --mode plan, so the command restarts nothing"},
 		{[]string{"restart", "14", "--mode"}, "Problem: the arguments don't parse"},
 	} {
-		if got := describeArgs(t, repo, "build", tc.args...).Prompt; !strings.Contains(got, tc.want) || strings.Contains(got, "Fresh:") {
+		if got := describeArgs(t, repo, "build", tc.args...).Prompt; !strings.Contains(got, tc.want) {
 			t.Errorf("%q: prompt = %q, want it to contain %q", tc.args, got, tc.want)
 		}
 	}
 	_ = refused(t, repo, "build", "restart", "-h")
+	if err := refused(t, repo, "build", "restart", "14", "--mode", "plan", "--fresh"); err.Error() != DenyFresh {
+		t.Errorf("restart --fresh: err = %v, want %q", err, DenyFresh)
+	}
 }
 
 func TestDescribeReviewGate(t *testing.T) {

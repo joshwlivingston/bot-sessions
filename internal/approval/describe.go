@@ -567,7 +567,7 @@ func submitPrompt(dir string, args []string, targets *Targets) (string, []chatch
 }
 
 // restartPrompt describes bot-sessions restart: the folder, each number,
-// the new mode, what --fresh discards and the reason. A restart ends a
+// the new mode and the reason. A restart ends a
 // session, so it asks even though it writes nothing to GitHub. It returns ""
 // for help, which restarts nothing.
 func restartPrompt(dir string, args []string, currentMode string, commands Commands) string {
@@ -575,7 +575,6 @@ func restartPrompt(dir string, args []string, currentMode string, commands Comma
 	flags := pflag.NewFlagSet("restart", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	mode := flags.StringP("mode", "m", "", "")
-	fresh := flags.Bool("fresh", false, "")
 	flags.BoolP("all", "a", false, "")
 	flags.Bool("issues-only", false, "")
 	flags.Bool("prs-only", false, "")
@@ -605,13 +604,6 @@ func restartPrompt(dir string, args []string, currentMode string, commands Comma
 		p.add("Mode", "each session's current mode")
 	} else {
 		p.add("Mode", *mode)
-	}
-	st, _ := session.Lookup(*mode)
-	switch {
-	case *fresh && st != nil && st.StartsOver():
-		p.add("Fresh", "yes: each worktree is recreated from the default branch, and its branch checkout, uncommitted files and plan files are discarded")
-	case *fresh:
-		p.add("Problem", "--fresh needs --mode plan, so the command restarts nothing")
 	}
 	if *reason != "" {
 		p.addText("Reason", *reason)
