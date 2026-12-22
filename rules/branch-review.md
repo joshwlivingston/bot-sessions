@@ -22,7 +22,7 @@ A review session checks the branch against #N and every issue that its PR closes
     - Evidence, such as CI runs, comes after that list.
     - After the message, run the command that closes the session, as [Draft, plan, build, review](#draft-plan-build-review) describes.
 
-A Stop hook lets the turn end only after both branch reviews of HEAD, the diff review and the PR review, are done and closed, the PR's CI run on HEAD passed, and the PR merges without conflicts. When one of the reviews failed, the maintainer's approved `bot-sessions review-gate --skip <id>` counts in place of that review. After `restart`, the turn ends without a branch review of HEAD.
+A Stop hook lets the turn end only after both branch reviews of HEAD, the diff review and the PR review, are done and closed, the PR's CI run on HEAD passed, and the PR merges without conflicts. When a review job ends with status `failed`, the maintainer's approved `bot-sessions review-gate --skip <id>` counts in place of that review. After `restart`, the turn ends without a branch review of HEAD.
 
 ### Restart after a fix
 
