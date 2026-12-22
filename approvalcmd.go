@@ -18,6 +18,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 func newApprovalCmd(e *env) *cobra.Command {
@@ -91,7 +92,7 @@ func (e *env) ruleText(dir, call string) (string, error) {
 // build stay unchecked when the command runs without a prompt. The title and
 // body of submit come from approval.Describe and stay checked.
 func (e env) approvalTargets(dir string, args []string) (approval.Targets, error) {
-	t, name, err := e.resolveTargets(dir, args)
+	t, name, flags, err := e.resolveTargets(dir, args)
 	if err != nil || slices.ContainsFunc(args, alwaysAsks) {
 		return t, err
 	}
@@ -101,7 +102,12 @@ func (e env) approvalTargets(dir string, args []string) (approval.Targets, error
 		e.dir = dir
 		if root, err := e.startRoot(); err == nil {
 			var autoErr error
-			t.Auto, autoErr = e.runsAuto(root, name, t.Issues)
+			if name == "restart" {
+				mode, _ := flags.GetString("mode")
+				t.Auto, autoErr = e.restartRunsAuto(root, t.Issues, mode)
+			} else {
+				t.Auto, autoErr = e.runsAuto(root, name, t.Issues)
+			}
 			if autoErr != nil {
 				t.AutoProblem = autoErr.Error()
 			}
@@ -125,23 +131,23 @@ func alwaysAsks(word string) bool {
 }
 
 // resolveTargets also returns the command's name, which is "" for the root
-// command. Approval cannot run a command's preflight or interactive picker.
+// command, and its parsed flags. Approval cannot run a command's preflight or interactive picker.
 // Parse its flags with Cobra and use only the read side of its selector.
-func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name string, err error) {
+func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name string, flags *pflag.FlagSet, err error) {
 	e.dir = dir
 	e.callerDirs = nil
 	e.stdinIsTerminal = func() bool { return false }
 	cmd, rest, err := newRootCmd(&e, io.Discard, io.Discard).Find(args)
 	if err != nil {
-		return t, name, err
+		return t, name, flags, err
 	}
 	cmd.InitDefaultHelpFlag()
 	if err := cmd.ParseFlags(rest); err != nil {
-		return t, name, err
+		return t, name, flags, err
 	}
-	flags := cmd.Flags()
+	flags = cmd.Flags()
 	if help, _ := flags.GetBool("help"); help {
-		return t, name, nil
+		return t, name, flags, nil
 	}
 	name = cmd.Name()
 	// bot-sessions N runs the root command, whose selector has no name.
@@ -152,24 +158,24 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 	if name == "prune" {
 		records, err := e.loadSessions()
 		if err != nil {
-			return t, name, err
+			return t, name, flags, err
 		}
 		root, err := e.startRoot()
 		if err != nil {
-			return t, name, err
+			return t, name, flags, err
 		}
 		states, err := e.issueStates(root, records)
 		if err != nil {
-			return t, name, err
+			return t, name, flags, err
 		}
 		entries, err := e.git.PrunableWorktrees(root)
 		if err != nil {
-			return t, name, err
+			return t, name, flags, err
 		}
 		_, sessionLabels := e.pruneCandidates(records, states)
 		t.Labels = pruneLabels(sessionLabels, entries)
 		t.Details = strings.Join(t.Labels, "\n")
-		return t, name, nil
+		return t, name, flags, nil
 	}
 	all, _ := flags.GetBool("all")
 	var kinds kindFlags
@@ -178,7 +184,7 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 	s, ok := selectorFor(name, kinds)
 	if !ok {
 		// The command selects no issues, so the prompt shows its arguments only.
-		return t, name, nil
+		return t, name, flags, nil
 	}
 	var sel selection
 	var details strings.Builder
@@ -187,21 +193,21 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 	} else if all {
 		cands, err := s.candidates(&e)
 		if err != nil {
-			return t, name, err
+			return t, name, flags, err
 		}
 		sel = candidateSelection(true, cands)
 	} else {
 		if flags.NArg() == 0 {
-			return t, name, errors.New("name the issues or use --all")
+			return t, name, flags, errors.New("name the issues or use --all")
 		}
 		items, err := issuerange.ParseArgs(flags.Args(), s.labels)
 		if err != nil {
-			return t, name, err
+			return t, name, flags, err
 		}
 		var ok bool
 		sel, _, ok = e.selectNumbers(s, items, &details, &details)
 		if !ok {
-			return t, name, errors.New(strings.TrimSpace(details.String()))
+			return t, name, flags, errors.New(strings.TrimSpace(details.String()))
 		}
 		if sel.lookupErr != nil {
 			fmt.Fprintln(&details, "Warning: only recorded issues are available.", sel.lookupErr)
@@ -218,32 +224,32 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 	}
 	if next {
 		if err := cmd.PreRunE(cmd, flags.Args()); err != nil {
-			return t, name, err
+			return t, name, flags, err
 		}
 		root, err := e.startRoot()
 		if err != nil {
-			return t, name, err
+			return t, name, flags, err
 		}
 		var steps []step
 		if sel.all {
 			records, err := e.loadSessions()
 			if err != nil {
-				return t, name, err
+				return t, name, flags, err
 			}
 			steps, _, err = e.nextSteps(root, records)
 			if err != nil {
-				return t, name, err
+				return t, name, flags, err
 			}
 		} else {
 			mode, _ := flags.GetString("mode")
 			var ok bool
 			steps, ok = e.issueSteps(sel.issues, sel.labels, mode, &details)
 			if !ok {
-				return t, name, errors.New(strings.TrimSpace(details.String()))
+				return t, name, flags, errors.New(strings.TrimSpace(details.String()))
 			}
 		}
 		if err := e.prepareSteps(steps); err != nil {
-			return t, name, err
+			return t, name, flags, err
 		}
 		for _, step := range steps {
 			if step.note != "" {
@@ -256,11 +262,11 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 				e.resolvedHandOffs = append(e.resolvedHandOffs, step.handOff)
 			}
 			if len(words) == 0 || words[0] != "merge" && !handOffCommand(words[0]) {
-				return t, name, errors.New("unrecognized next step")
+				return t, name, flags, errors.New("unrecognized next step")
 			}
 			targets, err := e.approvalTargets(root, words)
 			if err != nil {
-				return t, name, err
+				return t, name, flags, err
 			}
 			line := e.stepLine(step, true)
 			t.Steps = append(t.Steps, approval.Action{Dir: root, Args: words, Targets: targets, Prompt: line})
@@ -277,12 +283,12 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 	if name == "merge" {
 		root, remote, err := e.endRemote()
 		if err != nil {
-			return t, name, err
+			return t, name, flags, err
 		}
 		numbers := sel.mergeNumbers()
 		targets, err := e.fetchMergeTargets(&e, root, remote, numbers)
 		if err != nil {
-			return t, name, err
+			return t, name, flags, err
 		}
 		for _, n := range numbers {
 			target := targets[n]
@@ -304,7 +310,7 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 	if name == "approve" || name == "build" {
 		root, err := e.startRoot()
 		if err != nil {
-			return t, name, err
+			return t, name, flags, err
 		}
 		draft := chatcheck.Draft{Action: "bot-sessions " + name, Repo: e.git.RemoteRepo(root, e.upstreamRemote(root))}
 		for _, n := range t.Issues {
@@ -314,7 +320,7 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 				continue
 			}
 			if err != nil {
-				return t, name, err
+				return t, name, flags, err
 			}
 			t.Files[path] = string(data)
 			if err := checkRendered(root, n, draftFile(n), data); err != nil {
@@ -329,7 +335,7 @@ func (e env) resolveTargets(dir string, args []string) (t approval.Targets, name
 		}
 	}
 	t.Details = strings.TrimSpace(details.String())
-	return t, name, nil
+	return t, name, flags, nil
 }
 
 func (e *env) checkApproval(cmd *cobra.Command) error {

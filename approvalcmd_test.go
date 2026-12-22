@@ -524,6 +524,38 @@ func TestApprovalTargetsAuto(t *testing.T) {
 	}
 }
 
+func TestApprovalTargetsAutoRestart(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newRepo(t))
+	e.userAutoFile = func() (string, error) { return filepath.Join(t.TempDir(), "auto"), nil }
+	addRecord(t, e, session.Session{Issue: 7, Mode: "review", Worktree: worktreeOf(t, e, 7)})
+	repo := filepath.Join(e.dir, ".bot-sessions", "auto")
+	for _, tt := range []struct {
+		names []string
+		args  []string
+		want  bool
+	}{
+		{[]string{"plan"}, []string{"restart", "7", "--mode", "plan"}, true},
+		{[]string{"plan"}, []string{"restart", "7", "--mode", "build"}, false},
+		{[]string{"plan"}, []string{"restart", "7"}, false},
+		{[]string{"review"}, []string{"restart", "7"}, true},
+		{[]string{"restart"}, []string{"restart", "7", "--mode", "build"}, true},
+		{nil, []string{"restart", "7", "--mode", "plan"}, false},
+		{[]string{"plan"}, []string{"restart", "7", "--mode", "plan", "--auto", "plan"}, false},
+	} {
+		writeAuto(t, repo, tt.names...)
+		targets, err := e.approvalTargets(e.dir, tt.args)
+		if err != nil || targets.Auto != tt.want {
+			t.Errorf("%q with %q: Auto = %v, %v, want %v", tt.args, tt.names, targets.Auto, err, tt.want)
+		}
+	}
+	writeAuto(t, repo, "plan")
+	writeAuto(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(7))), "build")
+	if targets, err := e.approvalTargets(e.dir, []string{"restart", "7", "--mode", "build"}); err != nil || !targets.Auto {
+		t.Errorf("restart 7 --mode build with plans/7.auto listing build: Auto = %v, %v, want true", targets.Auto, err)
+	}
+}
+
 func TestApprovalTargetsSkipCheckAsks(t *testing.T) {
 	t.Parallel()
 	e, _ := setMerge(t, map[int]gh.MergeTarget{7: {OpenPRs: []int{9}}})
