@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/joshwlivingston/bot-sessions/internal/agent"
-	"github.com/joshwlivingston/bot-sessions/internal/hookfile"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
@@ -98,39 +97,6 @@ func TestSettings(t *testing.T) {
 	launch.Step = nil
 	if got, err := (Claude{}).Settings(launch); err != nil || len(got) != 4 || got[1] != "--settings" {
 		t.Errorf("Settings without a step = %q, %v, want only --settings added", got, err)
-	}
-}
-
-func TestMergeProjectSettings(t *testing.T) {
-	t.Parallel()
-	owned := func(command string) bool { return strings.HasSuffix(command, " approval") }
-	h := Hooks{Shell: "new approval"}
-	old := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-		{"type": "command", "command": "lint"},
-		{"type": "command", "command": "old approval"}
-	]}]}}`
-	got, changed, err := MergeProjectSettings([]byte(old), h, owned)
-	if err != nil || !changed {
-		t.Fatalf("MergeProjectSettings = changed %v, error %v, want a change", changed, err)
-	}
-	approval := `{"type": "command", "command": "new approval", "onFailure": "block", "shell": "bash"}`
-	want := `{"hooks": {
-		"PreToolUse": [
-			{"matcher": "Bash", "hooks": [{"type": "command", "command": "lint"}]},
-			{"matcher": "Bash|PowerShell|Monitor", "hooks": [` + approval + `]}
-		],
-		"PreSkillShellCommand": [{"matcher": "Bash|PowerShell", "hooks": [` + approval + `]}]
-	}}`
-	if !hookfile.SameJSON(got, []byte(want)) {
-		t.Errorf("settings =\n%s\nwant\n%s", got, want)
-	}
-	if again, changed, err := MergeProjectSettings(got, h, owned); err != nil || changed || string(again) != string(got) {
-		t.Errorf("second merge = changed %v, error %v, want the file as it was", changed, err)
-	}
-
-	_, _, err = MergeProjectSettings([]byte(`{"hooks": {"PreToolUse": {}}}`), h, owned)
-	if want := ".claude/settings.json: hooks.PreToolUse is map[string]interface {} instead of a list"; err == nil || err.Error() != want {
-		t.Errorf("error = %v, want %q", err, want)
 	}
 }
 

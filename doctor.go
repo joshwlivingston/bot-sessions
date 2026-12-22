@@ -353,16 +353,15 @@ func (e *env) optInCheck() (doctorCheck, bool) {
 	warn := func(text string) (doctorCheck, bool) {
 		return doctorCheck{mark: markWarn, name: name, text: text, fixes: []string{"bot-sessions opt-in"}}, true
 	}
-	old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(claude.SettingsFile)))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	files, err := e.claude.OptIn(root, rulesCalls(), managedCalls)
+	switch {
+	case errors.As(err, new(*fs.PathError)):
 		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v", err)}, true
-	}
-	switch _, changed, err := claude.MergeProjectSettings(old, optInHooks(), isManagedHandler); {
 	case err != nil:
 		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v; fix the file in %s", err, root)}, true
-	case !hasManagedHooks(root):
+	case !e.claude.OptedIn(root, managedCalls):
 		return warn("bot-sessions hooks not found in " + where)
-	case changed:
+	case files[0].Changed:
 		return warn(where + " has outdated or partial hooks")
 	}
 	return doctorCheck{mark: markOK, name: name, text: where + " is current"}, true

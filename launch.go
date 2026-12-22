@@ -62,7 +62,8 @@ func (o opening) firstPrompt() string {
 func (e *env) openNew(root string, sessions []opening, ask bool, before func() error, stdout io.Writer) error {
 	if ask && slices.ContainsFunc(sessions, func(s opening) bool {
 		a, err := e.agentNamed(e.selectedProvider(s.Issue))
-		return err == nil && a.OptIn()
+		// Only Claude Code's opt-in writes its hooks so far.
+		return err == nil && a.Name() == defaultAgent
 	}) {
 		if err := e.askOptIn(e, root, stdout); err != nil {
 			return err
@@ -546,7 +547,7 @@ const optInDeclined = "opt-in-declined"
 // answer records a no. When input ends before an answer, as in a script,
 // nothing is written or recorded, so the question comes back in a terminal.
 func (e *env) offerOptIn(root string, stdout io.Writer) error {
-	if hasManagedHooks(root) {
+	if e.claude.OptedIn(root, managedCalls) {
 		return nil
 	}
 	dir, err := e.sessionsDir(e)
@@ -564,10 +565,11 @@ func (e *env) offerOptIn(root string, stdout io.Writer) error {
 		return nil
 	}
 	if a := strings.ToLower(strings.TrimSpace(answer)); a == "y" || a == "yes" {
-		if _, err := writeOptIn(root); err != nil {
+		files, err := writeOptIn(root, e.claude)
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "wrote %s; review and commit it\n", claude.SettingsFile)
+		printOptIn(stdout, e.claude, files)
 		return nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {

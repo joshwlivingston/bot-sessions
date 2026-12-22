@@ -1,12 +1,13 @@
-write the hooks that load the rules and the approval hook into every Claude session in this repository
+write the hooks that load the rules and the approval hook into every session of an agent in this repository
 
-The hooks go into .claude/settings.json, and every other setting in the file stays as it is. bot-sessions leaves the file uncommitted. Review it and commit it.
+For Claude Code, the hooks go into .claude/settings.json. For Codex CLI, the approval server goes into .codex/config.toml, and the hooks go into .codex/hooks.json. Every other setting in the files stays as it is. bot-sessions leaves the files uncommitted. Review them and commit them.
 
 Usage:
   bot-sessions opt-in
 
 Flags:
-  -h, --help   help for opt-in
+      --agent string   the agent whose sessions load the hooks: claude or codex (default "claude")
+  -h, --help           help for opt-in
 
 Global Flags:
   -C DIR        run as if bot-sessions started in DIR

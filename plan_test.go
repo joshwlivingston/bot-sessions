@@ -621,7 +621,7 @@ func TestPlanSkipsOptInQuestionWhenOptedIn(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
-	if _, err := writeOptIn(dir); err != nil {
+	if _, err := writeOptIn(dir, claude.Claude{}); err != nil {
 		t.Fatal(err)
 	}
 	if stdout := planAsking(t, e, "14", ""); strings.Contains(stdout, optInQuestion) {

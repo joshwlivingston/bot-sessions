@@ -2,6 +2,9 @@ package claude
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,9 +54,58 @@ func HookProgram(self string) string {
 	return "p='" + strings.ReplaceAll(filepath.ToSlash(self), "'", `'\''`) + `'; [ -f "$p" ] || p=bot-sessions; "$p"`
 }
 
-// OptIn reports true, because Claude Code reads the hooks that opt-in
-// writes to the repository's settings.
-func (Claude) OptIn() bool { return true }
+// Contributors without bot-sessions can still work in an opted-in repository.
+const repoApprovalCommand = `if [ -f "$BOT_SESSIONS_PROGRAM" ]; then "$BOT_SESSIONS_PROGRAM" approval; elif [ -n "$BOT_SESSIONS_PROGRAM" ] || command -v bot-sessions >/dev/null 2>&1; then bot-sessions approval; fi`
+
+// repoRulesCommand runs call, such as "rules tests", when bot-sessions is on
+// the PATH.
+func repoRulesCommand(call string) string {
+	return fmt.Sprintf("if command -v bot-sessions >/dev/null 2>&1; then bot-sessions %s; fi", call)
+}
+
+// OptInHooks returns the hooks that opt-in writes into the repository's
+// settings: the approval hook on every shell command and one SessionStart
+// hook for each rule call in calls.
+func OptInHooks(calls []string) Hooks {
+	h := Hooks{Shell: repoApprovalCommand}
+	for _, call := range calls {
+		h.Start = append(h.Start, repoRulesCommand(call))
+	}
+	return h
+}
+
+// owned reports whether a handler's command makes a bot-sessions call that
+// identify lists.
+func owned(identify func(command string) []string) func(map[string]any) bool {
+	return func(handler map[string]any) bool {
+		c, _ := handler["command"].(string)
+		return len(identify(c)) > 0
+	}
+}
+
+// OptIn returns .claude/settings.json with the opt-in hooks, and keeps every
+// other setting in the file.
+func (Claude) OptIn(root string, calls []string, identify func(string) []string) ([]agent.File, error) {
+	old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(SettingsFile)))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	data, changed, err := hookfile.Merge(SettingsFile, old, OptInHooks(calls).events(), owned(identify))
+	if err != nil {
+		return nil, err
+	}
+	return []agent.File{{Path: SettingsFile, Data: data, Changed: changed}}, nil
+}
+
+// OptedIn reports whether .claude/settings.json holds any bot-sessions hook,
+// as hookfile.HasOwned reads it.
+func (Claude) OptedIn(root string, identify func(string) []string) bool {
+	return hookfile.HasOwned(filepath.Join(root, filepath.FromSlash(SettingsFile)), owned(identify))
+}
+
+// TrustSteps is empty, because Claude Code runs the project's hooks without
+// a step.
+func (Claude) TrustSteps() string { return "" }
 
 // HelperPrograms is empty, because Claude Code asks through its own hook.
 func (Claude) HelperPrograms() []string { return nil }
@@ -150,20 +202,6 @@ func ProjectSettings(h Hooks) []byte {
 	return hookfile.IndentJSON(map[string]any{"hooks": h.events()})
 }
 
-// MergeProjectSettings replaces the hooks that owned reports in old, the
-// settings file's text, with h's hooks and keeps everything else. owned gets
-// each handler's command.
-func MergeProjectSettings(old []byte, h Hooks, owned func(command string) bool) (data []byte, changed bool, err error) {
-	return hookfile.Merge(SettingsFile, old, h.events(), commandOwned(owned))
-}
-
-func commandOwned(owned func(command string) bool) func(map[string]any) bool {
-	return func(handler map[string]any) bool {
-		c, _ := handler["command"].(string)
-		return owned(c)
-	}
-}
-
 // Only synchronous startup hooks can provide rules before the first turn.
 func ProjectRules(dir string, calls func(command string) []string) map[string]bool {
 	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(SettingsFile)))
@@ -196,10 +234,4 @@ func ProjectRules(dir string, calls func(command string) []string) map[string]bo
 		}
 	}
 	return found
-}
-
-// ProjectHooksMatch reports whether dir's settings file holds a handler
-// whose command match reports, as hookfile.HasOwned does.
-func ProjectHooksMatch(dir string, match func(command string) bool) bool {
-	return hookfile.HasOwned(filepath.Join(dir, filepath.FromSlash(SettingsFile)), commandOwned(match))
 }

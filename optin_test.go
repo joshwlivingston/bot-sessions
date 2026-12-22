@@ -14,10 +14,10 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
 )
 
-func runOptInCode(t *testing.T, e *env) (int, string, string) {
+func runOptInCode(t *testing.T, e *env, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := e.run([]string{"opt-in"}, &stdout, &stderr)
+	code := e.run(append([]string{"opt-in"}, args...), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -35,6 +35,33 @@ func TestOptInWritesHooks(t *testing.T) {
 	assertGolden(t, "opt-in-settings.json", readFile(t, filepath.Join(dir, ".claude", "settings.json")))
 	if got := mustGit(t, dir, "status", "--porcelain"); got != "?? .claude/\n" {
 		t.Errorf("git status = %q, want the folder untracked", got)
+	}
+}
+
+func TestOptInAgentClaudeWritesTheDefaultFile(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	code, stdout, stderr := runOptInCode(t, e, "--agent", "claude")
+	if code != 0 || stdout != "wrote .claude/settings.json; review and commit it\n" {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	assertGolden(t, "opt-in-settings.json", readFile(t, filepath.Join(dir, ".claude", "settings.json")))
+	if _, err := os.Stat(filepath.Join(dir, ".codex")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf(".codex: %v, want it missing", err)
+	}
+}
+
+func TestOptInRefusesUnknownAgent(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	e := testEnv(t, dir)
+	code, stdout, stderr := runOptInCode(t, e, "--agent", "gemini")
+	if want := "bot-sessions opt-in: unknown agent \"gemini\"; choose claude or codex\n"; code != 2 || stdout != "" || stderr != want {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2 and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".claude")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf(".claude: %v, want it missing", err)
 	}
 }
 
@@ -139,6 +166,12 @@ func TestOptInRefusesBrokenSettings(t *testing.T) {
 	}
 }
 
+// optInHooks returns the hooks that opt-in writes into Claude Code's
+// settings.
+func optInHooks() claude.Hooks {
+	return claude.OptInHooks(rulesCalls())
+}
+
 // optInCommands lists every hook command that opt-in writes.
 func optInCommands() []string {
 	h := optInHooks()
@@ -214,7 +247,7 @@ func TestRepositoryApprovalUsesSessionProgram(t *testing.T) {
 		{program + ".moved", dir, "other approval"},
 		{program + ".moved", t.TempDir(), ""},
 	} {
-		cmd := exec.Command(bash, "-c", repoApprovalCommand)
+		cmd := exec.Command(bash, "-c", optInHooks().Shell)
 		cmd.Env = append(os.Environ(), "PATH="+tc.path, "BOT_SESSIONS_PROGRAM="+filepath.ToSlash(tc.self))
 		out, err := cmd.CombinedOutput()
 		if tc.want == "" {
