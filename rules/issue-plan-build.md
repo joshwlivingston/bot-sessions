@@ -28,7 +28,7 @@ Each session ends with the command that opens the next step. The session shows t
     - If [Choosing the next issue](#checklists) would skip #N, name the dependency. If the dependency isn't recorded as a blocker, show the blocker's draft and add it, as [Drafts and writes](#drafts-and-writes) describes. Then stop.
     - If an answer would change the plan, ask and wait.
     - Write the plan as a form in `plans/N.json` in the main worktree: the first folder that `git worktree list` prints, or in a bare repository the worktree on the default branch. A session in a linked worktree writes it there too. `bot-sessions render-plan -h` shows the form's fields.
-    - Each time you write the form, run `bot-sessions render-plan N`. It writes `plans/N.draft.md` and prints the plan. Show its output in chat as printed. Don't use the agent's plan mode.
+    - Each time you write the form, run `bot-sessions render-plan N`. It writes `plans/N.draft.md` and prints the plan. Show its output in chat as printed. `bot-sessions approval` denies `bot-sessions build N`, `bot-sessions approve N` and `bot-sessions N` until the chat in the current turn shows the text of `plans/N.draft.md`, unless the command runs automatically. Don't use the agent's plan mode.
     - When `render-plan` names a field, fix that field in `plans/N.json` and run `render-plan` again.
     - The plan refers to #N. It never rewrites #N.
     - Change nothing in the repository. Don't create a worktree, branch or commit, and don't edit code or docs. In the repository, `plans/N.json` is the only file that the session writes. Only `render-plan` writes `plans/N.draft.md`. A plan session never writes `plans/N.md`.

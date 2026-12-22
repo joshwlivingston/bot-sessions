@@ -1265,6 +1265,42 @@ func TestAsksDespiteChatApproval(t *testing.T) {
 	}
 }
 
+func TestRequiresShownPlan(t *testing.T) {
+	t.Setenv(session.ModeEnv, "plan")
+	dir := t.TempDir()
+	const plan = "# Plan for #14\n\nBranch: `feat/x`\n\n## 1. Change x\n"
+	resolve := func(_ string, args []string) (Targets, error) {
+		action := "bot-sessions " + args[0]
+		if args[0] == "14" {
+			action = "bot-sessions build"
+		}
+		return Targets{Drafts: []chatcheck.Draft{{Action: action, Repo: "o/r", Plans: []chatcheck.Plan{{Path: "/repo/plans/14.draft.md", Text: plan}}}}}, nil
+	}
+	run := func(t *testing.T, command, transcript string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		Run(claude.Claude{}, testCommands, strings.NewReader(hookInputWith("PreToolUse", "Bash", command, dir, transcript)), &stdout, &stderr, resolve)
+		return stdout.String()
+	}
+	unshownChat := chatTranscript(t, "The plan is ready.")
+	shown := chatTranscript(t, "Here is the plan.\n\n"+plan+"\nApproving it now.")
+	for _, command := range []string{"bot-sessions build 14", "bot-sessions approve 14", "bot-sessions 14"} {
+		t.Run(command, func(t *testing.T) {
+			reason := denyReason(t, run(t, command, unshownChat))
+			if command == "bot-sessions build 14" {
+				assertGolden(t, "approval-plan-unshown-deny", reason)
+			}
+			if !strings.HasPrefix(reason, chatcheck.DenyUnshownPlan+"\n\n") || !strings.HasSuffix(reason, "\nMissing: plan in /repo/plans/14.draft.md") {
+				t.Errorf("reason = %q, want the unshown plan denial", reason)
+			}
+			if again := denyReason(t, run(t, command, afterDenial(t, unshownChat, command, reason))); again != reason {
+				t.Errorf("rerun denial = %q, want %q", again, reason)
+			}
+			askReason(t, run(t, command, shown))
+		})
+	}
+}
+
 func TestRequiresShownDraft(t *testing.T) {
 	t.Setenv("GH_REPO", "")
 	dir := t.TempDir()
