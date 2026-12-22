@@ -24,14 +24,14 @@ func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) (*en
 	e.fetchMergeTargets = func(_ *env, _, _ string, numbers []int) (map[int]gh.MergeTarget, error) {
 		return targets, nil
 	}
-	// Each pull request's head is a commit named after it, with a closed
-	// branch review.
+	// Each pull request's head is a commit named after it, with both branch
+	// reviews done and closed, CI passed, and no conflicts.
 	e.fetchPRHead = func(_ *env, _, _ string, pr int) (gh.Head, error) {
-		return gh.Head{Branch: fmt.Sprintf("feat/%d", pr), SHA: fmt.Sprintf("sha%d", pr)}, nil
+		return passingHead(pr), nil
 	}
 	setBranchReviews(t, e, func(branch string) string {
 		pr := strings.TrimPrefix(branch, "feat/")
-		return `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:sha` + pr + `"}]`
+		return passingReviews("sha" + pr)
 	})
 	var merged []int
 	e.mergePR = func(_ *env, _, _ string, pr int, head string, stdout, _ io.Writer) error {
@@ -45,6 +45,24 @@ func setMerge(t *testing.T, targets map[int]gh.MergeTarget, failing ...int) (*en
 		return nil
 	}
 	return e, &merged
+}
+
+// passingHead is pull request pr's head at commit sha<pr>, with its CI
+// checks passed and its branch free of conflicts.
+func passingHead(pr int) gh.Head {
+	return gh.Head{
+		Branch:    fmt.Sprintf("feat/%d", pr),
+		SHA:       fmt.Sprintf("sha%d", pr),
+		Base:      "main",
+		Mergeable: "MERGEABLE",
+		Checks:    []gh.Check{{Name: "test", Status: "COMPLETED", Conclusion: "SUCCESS"}},
+	}
+}
+
+// passingReviews is roborev list's output with a done and closed diff review
+// and title-and-body review of head.
+func passingReviews(head string) string {
+	return `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:` + head + `"},{"id":2,"status":"done","closed":true,"git_ref":"pr-review:` + head + `"}]`
 }
 
 func runMergeCode(e *env, args ...string) (int, string, string) {
@@ -160,10 +178,16 @@ func TestMergeChecksBranchReviews(t *testing.T) {
 	for _, tc := range []struct {
 		name, jobs, stderr string
 	}{
-		{"open review of the head", `[{"id":5,"status":"done","git_ref":"branch-review:sha21"}]`, "PR #21 at sha21 has branch review job 5, which is open; run bot-sessions review 21"},
-		{"failed review of the head", `[{"id":4,"status":"done","closed":true,"git_ref":"branch-review:sha21"},{"id":5,"status":"failed","closed":true,"git_ref":"branch-review:sha21"}]`, "PR #21 at sha21 has branch review job 5 with status failed; run bot-sessions review 21"},
-		{"review of an older commit", `[{"id":5,"status":"done","closed":true,"git_ref":"branch-review:old"}]`, "PR #21 at sha21 lacks a branch review; run bot-sessions review 21"},
-		{"commit review only", `[{"id":5,"status":"done","closed":true,"git_ref":"sha21"}]`, "PR #21 at sha21 lacks a branch review; run bot-sessions review 21"},
+		{"open diff review of the head", `[{"id":5,"status":"done","git_ref":"branch-review:sha21"},{"id":3,"status":"done","closed":true,"git_ref":"pr-review:sha21"}]`, "PR #21 at sha21 has diff review job 5, which is open; run bot-sessions review 21"},
+		{"failed diff review of the head", `[{"id":4,"status":"done","closed":true,"git_ref":"branch-review:sha21"},{"id":5,"status":"failed","closed":true,"git_ref":"branch-review:sha21"},{"id":3,"status":"done","closed":true,"git_ref":"pr-review:sha21"}]`, "PR #21 at sha21 has diff review job 5 with status failed; run bot-sessions review 21"},
+		{"diff review of an older commit", `[{"id":5,"status":"done","closed":true,"git_ref":"branch-review:old"},{"id":3,"status":"done","closed":true,"git_ref":"pr-review:sha21"}]`, "PR #21 at sha21 lacks a diff review; run bot-sessions review 21"},
+		{"commit review only", `[{"id":5,"status":"done","closed":true,"git_ref":"sha21"},{"id":3,"status":"done","closed":true,"git_ref":"pr-review:sha21"}]`, "PR #21 at sha21 lacks a diff review; run bot-sessions review 21"},
+		{"missing title-and-body review", `[{"id":2,"status":"done","closed":true,"git_ref":"branch-review:sha21"}]`, "PR #21 at sha21 lacks a title-and-body review; run bot-sessions review 21"},
+		{"open title-and-body review of the head", `[{"id":2,"status":"done","closed":true,"git_ref":"branch-review:sha21"},{"id":6,"status":"done","git_ref":"pr-review:sha21"}]`, "PR #21 at sha21 has title-and-body review job 6, which is open; run bot-sessions review 21"},
+		{"failed title-and-body review of the head", `[{"id":2,"status":"done","closed":true,"git_ref":"branch-review:sha21"},{"id":3,"status":"done","closed":true,"git_ref":"pr-review:sha21"},{"id":6,"status":"failed","closed":true,"git_ref":"pr-review:sha21"}]`, "PR #21 at sha21 has title-and-body review job 6 with status failed; run bot-sessions review 21"},
+		{"running title-and-body review of the head", `[{"id":2,"status":"done","closed":true,"git_ref":"branch-review:sha21"},{"id":6,"status":"running","git_ref":"pr-review:sha21"}]`, "PR #21 at sha21 has title-and-body review job 6 with status running; run bot-sessions review 21"},
+		{"title-and-body review of an older commit", `[{"id":2,"status":"done","closed":true,"git_ref":"branch-review:sha21"},{"id":6,"status":"done","closed":true,"git_ref":"pr-review:old"}]`, "PR #21 at sha21 lacks a title-and-body review; run bot-sessions review 21"},
+		{"both reviews missing", `[]`, "PR #21 at sha21 lacks a diff review; run bot-sessions review 21\nbot-sessions merge: PR #21 at sha21 lacks a title-and-body review; run bot-sessions review 21"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, merged := setMerge(t, targets)
@@ -171,8 +195,49 @@ func TestMergeChecksBranchReviews(t *testing.T) {
 				if branch == "feat/21" {
 					return tc.jobs
 				}
-				return `[{"id":1,"status":"done","closed":true,"git_ref":"branch-review:sha20"}]`
+				return passingReviews("sha20")
 			})
+			code, _, stderr := runMergeCode(e, "20", "21")
+			want := "bot-sessions merge: " + tc.stderr + "\nbot-sessions merge: merged nothing\n"
+			if code != 1 || stderr != want {
+				t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+			}
+			if len(*merged) != 0 {
+				t.Errorf("merged = %v, want none", *merged)
+			}
+		})
+	}
+}
+
+func TestMergeChecksCIAndConflicts(t *testing.T) {
+	t.Parallel()
+	targets := map[int]gh.MergeTarget{
+		20: {IsPR: true, State: "OPEN"},
+		21: {IsPR: true, State: "OPEN"},
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(h *gh.Head)
+		stderr string
+	}{
+		{"running CI", func(h *gh.Head) {
+			h.Checks = append(h.Checks, gh.Check{Name: "check (ubuntu-latest)", Status: "IN_PROGRESS"})
+		}, "PR #21 at sha21 has CI checks that are still running: check (ubuntu-latest); run gh pr checks 21 --repo <owner>/<repo> --watch"},
+		{"failed CI", func(h *gh.Head) {
+			h.Checks = append(h.Checks, gh.Check{Name: "check (windows-latest)", Status: "COMPLETED", Conclusion: "FAILURE"})
+		}, "PR #21 at sha21 has failed CI checks: check (windows-latest)"},
+		{"conflict", func(h *gh.Head) { h.Base, h.Mergeable = "dev", "CONFLICTING" }, "PR #21 conflicts with dev"},
+		{"conflicts unknown", func(h *gh.Head) { h.Base, h.Mergeable = "dev", "UNKNOWN" }, "GitHub is still checking PR #21 for conflicts with dev; run the command again"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, merged := setMerge(t, targets)
+			e.fetchPRHead = func(_ *env, _, _ string, pr int) (gh.Head, error) {
+				h := passingHead(pr)
+				if pr == 21 {
+					tc.change(&h)
+				}
+				return h, nil
+			}
 			code, _, stderr := runMergeCode(e, "20", "21")
 			want := "bot-sessions merge: " + tc.stderr + "\nbot-sessions merge: merged nothing\n"
 			if code != 1 || stderr != want {
@@ -191,9 +256,32 @@ func TestDashCMergeChecksBranchReviews(t *testing.T) {
 	setBranchReviews(t, e, func(string) string { return "[]" })
 	dir := e.dir
 	code, _, stderr := runFrom(t, e, t.TempDir(), "-C", dir, "merge", "21")
-	want := "bot-sessions merge: PR #21 at sha21 lacks a branch review; run bot-sessions -C " + shellQuote(dir) + " review 21\n"
+	want := "bot-sessions merge: PR #21 at sha21 lacks a diff review; run bot-sessions -C " + shellQuote(dir) + " review 21\n"
 	if code != 1 || !strings.HasPrefix(stderr, want) {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
+	}
+}
+
+func TestDefaultBranchReviewPassed(t *testing.T) {
+	t.Parallel()
+	diff := `{"id":1,"status":"done","closed":true,"git_ref":"branch-review:sha21"}`
+	pr := `{"id":2,"status":"done","closed":true,"git_ref":"pr-review:sha21"}`
+	for _, tc := range []struct {
+		name, jobs string
+		want       bool
+	}{
+		{"both done and closed", "[" + diff + "," + pr + "]", true},
+		{"open title-and-body review", "[" + diff + `,{"id":2,"status":"done","git_ref":"pr-review:sha21"}]`, false},
+		{"missing title-and-body review", "[" + diff + "]", false},
+		{"failed diff review", `[{"id":1,"status":"failed","closed":true,"git_ref":"branch-review:sha21"},` + pr + "]", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _ := setMerge(t, nil)
+			setBranchReviews(t, e, func(string) string { return tc.jobs })
+			if got := defaultBranchReviewPassed(e, e.dir, "origin", 21); got != tc.want {
+				t.Errorf("defaultBranchReviewPassed = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

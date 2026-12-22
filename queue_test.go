@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/approval"
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
@@ -163,29 +165,69 @@ func TestQueueWritesNothingWithoutIssues(t *testing.T) {
 func TestQueueList(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
-	notRunning := "the poller is not running; it checks GitHub every 5m0s when it runs; its log is " + logPath(t, e) + "\n"
-	code, stdout, stderr := runQueueCode(e)
-	if want := "the queue is empty\n" + notRunning; code != 0 || stdout != want || stderr != "" {
-		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	list := func(golden string) {
+		t.Helper()
+		code, stdout, stderr := runQueueCode(e)
+		if code != 0 || stderr != "" {
+			t.Errorf("exit code = %d, stderr = %q, want 0 and none", code, stderr)
+		}
+		assertGolden(t, golden, stdout)
 	}
-	setQueue(t, e, 61, 40, 52, 60)
-	code, stdout, stderr = runQueueCode(e)
-	want := "#40 is blocked by #38\n#52 is blocked by #40 and has open sub-issues: #53\n#60 is closed\n#61 has no open blockers or sub-issues\n" + notRunning
-	if code != 0 || stdout != want || stderr != "" {
-		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
-	}
+	list("queue-list-empty")
+	setQueue(t, e, 61, 40, 52, 60, 99)
+	list("queue-list-stopped")
 	pid, _ := startHelper(t, "sleep")
 	setPoller(t, e, &pollerState{PID: pid, Started: time.Now(), Checked: time.Now()})
-	_, stdout, _ = runQueueCode(e)
-	if want := fmt.Sprintf("the poller runs as process %d and checks GitHub every 5m0s; its log is %s\n", pid, logPath(t, e)); !strings.HasSuffix(stdout, want) {
-		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
-	}
 	if code := e.saveInterval(2*time.Minute, io.Discard, io.Discard); code != 0 {
 		t.Fatalf("saveInterval: exit code = %d", code)
 	}
-	_, stdout, _ = runQueueCode(e)
-	if want := fmt.Sprintf("the poller runs as process %d and checks GitHub every 2m0s; its log is %s\n", pid, logPath(t, e)); !strings.HasSuffix(stdout, want) {
-		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
+	list("queue-list-running")
+}
+
+func TestQueueHeaderCountsOneIssue(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	if got, want := e.queueHeader(queueState{Issues: []int{40}}), "Queue · 1 issue · poller stopped"; got != want {
+		t.Errorf("queueHeader = %q, want %q", got, want)
+	}
+}
+
+func TestShortDuration(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{5 * time.Minute, "5m"},
+		{90 * time.Minute, "1h30m"},
+		{2 * time.Hour, "2h"},
+		{30 * time.Second, "30s"},
+		{90 * time.Second, "1m30s"},
+	} {
+		if got := shortDuration(tt.d); got != tt.want {
+			t.Errorf("shortDuration(%v) = %q, want %q", tt.d, got, tt.want)
+		}
+	}
+}
+
+func TestQueueLog(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	code, stdout, stderr := runQueueCode(e, "--log")
+	if want := "the poller has written no log\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
+	}
+	log := "2026-01-02T03:04:05Z took #40 off the queue\n2026-01-02T03:09:05Z the queue is empty; the poller exits\n"
+	path := logPath(t, e)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(log), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr = runQueueCode(e, "--log")
+	if code != 0 || stdout != log || stderr != "" {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, log)
 	}
 }
 
@@ -280,7 +322,7 @@ func TestQueueAll(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			e := newQueueEnv(t)
-			// #52 has a recorded session, and continue --all doesn't skip it.
+			// #52 has a recorded session, and bot-sessions --all doesn't skip it.
 			addRecord(t, e, session.Session{Issue: 52, Mode: "plan", Worktree: filepath.Join(e.dir, "wt-52")})
 			setStdin(e, tt.input)
 			code, stdout, stderr := runQueueCode(e, tt.args...)
@@ -324,6 +366,10 @@ func TestQueueRejectsArguments(t *testing.T) {
 		{[]string{"--interval", "1m", "--remove", "3"}, "--interval can't be used with --remove"},
 		{[]string{"--interval", "1m", "--poll"}, "--poll can't be used with other flags or numbers"},
 		{[]string{"--interval", "1m", "--refresh"}, "--refresh can't be used with other flags or numbers"},
+		{[]string{"--log", "3"}, "--log can't be used with other flags or numbers"},
+		{[]string{"--log", "--all"}, "--log can't be used with other flags or numbers"},
+		{[]string{"--log", "--stop"}, "--log can't be used with other flags or numbers"},
+		{[]string{"--log", "--interval", "1m"}, "--log can't be used with other flags or numbers"},
 	}
 	for _, tt := range tests {
 		e := testEnv(t, newStartRepo(t))
@@ -338,7 +384,7 @@ func TestQueueRejectsArguments(t *testing.T) {
 	if code, stdout, stderr := runQueueCode(e, "--interval", "x"); code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
 		t.Errorf("--interval x: exit code = %d, stdout = %q, stderr = %q, want 2, none and %q", code, stdout, stderr, want)
 	}
-	if code, stdout, stderr := runQueueCode(e); code != 0 || !strings.HasPrefix(stdout, "the queue is empty\n") || stderr != "" {
+	if code, stdout, stderr := runQueueCode(e); code != 0 || !strings.HasPrefix(stdout, "Queue · 0 issues · poller stopped\n") || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and an empty queue", code, stdout, stderr)
 	}
 }
@@ -679,12 +725,34 @@ func TestPollSkipsIssuesThatLeaveTheQueueDuringCheck(t *testing.T) {
 	}
 }
 
+func TestQueueRefreshAgentArgs(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	if code, _, stderr := runQueueCode(e, "14", "--agent-args", "--model test"); code != 2 || !strings.Contains(stderr, "--agent-args needs --refresh") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	setQueue(t, e, 14, 16)
+	if code, _, stderr := runQueueCode(e, "--refresh", "--agent", "codex", "--agent-args", "--add-dir 'my dir'"); code != 0 || len(*tabs) != 2 {
+		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+	}
+	for _, tab := range *tabs {
+		i := slices.Index(tab, "--add-dir")
+		if i < 1 || tab[i-1] != "codex" || i+1 >= len(tab) || tab[i+1] != "my dir" {
+			t.Errorf("tab %q", tab)
+		}
+	}
+}
+
 func TestQueueRefreshRunsUnblockedIssues(t *testing.T) {
 	t.Parallel()
 	e := newQueueEnv(t)
 	starts := fakePoller(e)
 	ran := recordCommands(t, e)
-	setQueue(t, e, 40, 60, 61)
+	if err := e.updateQueue(func(q *queueState) { q.Issues = []int{40, 60, 61} }); err != nil {
+		t.Fatal(err)
+	}
 	code, stdout, stderr := runQueueCode(e, "--refresh")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -702,6 +770,67 @@ func TestQueueRefreshRunsUnblockedIssues(t *testing.T) {
 	}
 	if *starts != 0 {
 		t.Errorf("poller starts = %d, want 0", *starts)
+	}
+}
+
+func TestQueueReviewsPassedPullRequest(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"--refresh", "--poll"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			e := newQueueEnv(t)
+			setStages(t, e, map[int]gh.MergeTarget{
+				61: openIssue,
+				62: {State: "OPEN", OpenPRs: []int{30}},
+				63: {State: "OPEN", OpenPRs: []int{31}},
+			}, []gh.Issue{issue(61), issue(62), issue(63)}, 30, 31)
+			addRecord(t, e, session.Session{Issue: 63, Mode: "review", Worktree: filepath.Join(t.TempDir(), "wt-63")})
+			ran := recordCommands(t, e)
+			setQueue(t, e, 61, 62, 63)
+			var code int
+			var stdout, stderr string
+			if mode == "--poll" {
+				code, stdout, stderr = runPoll(t, e, 1)
+			} else {
+				code, stdout, stderr = runQueueCode(e, mode)
+			}
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+			}
+			want := []string{"plan 61 without asking", "review 62 without asking", "restart --mode review 63 without asking"}
+			if !slices.Equal(*ran, want) {
+				t.Errorf("commands = %q, want %q", *ran, want)
+			}
+			for _, want := range []string{"bot-sessions review 62\n", "bot-sessions restart --mode review 63\n"} {
+				if !strings.Contains(stdout, want) {
+					t.Errorf("stdout = %q, want it to hold %q", stdout, want)
+				}
+			}
+			if strings.Contains(stdout, "merge") {
+				t.Errorf("stdout = %q, want it without a merge", stdout)
+			}
+		})
+	}
+}
+
+func TestApprovedQueueRefreshRunsReadyIssues(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	ran := recordCommands(t, e)
+	if err := e.updateQueue(func(q *queueState) { q.Issues = []int{40, 61} }); err != nil {
+		t.Fatal(err)
+	}
+	e.approved = &approval.Action{Dir: e.dir, Args: []string{"queue", "--refresh"}}
+	code, _, stderr := runQueueCode(e, "--refresh")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if want := []string{"plan 61 without asking"}; !slices.Equal(*ran, want) {
+		t.Errorf("commands = %q, want %q", *ran, want)
+	}
+	e.approved = &approval.Action{Dir: e.dir, Args: []string{"queue", "40"}}
+	if code, _, stderr := runQueueCode(e, "--refresh"); code == 0 || !strings.Contains(stderr, broker.ErrApproval.Error()) {
+		t.Errorf("unapproved refresh: exit code = %d, stderr %q, want %v", code, stderr, broker.ErrApproval)
 	}
 }
 
@@ -767,6 +896,9 @@ func TestQueueRefreshTakesOffNumbersThatArentIssues(t *testing.T) {
 	ran := recordCommands(t, e)
 	setQueue(t, e, 40, 99)
 	code, stdout, stderr := runQueueCode(e, "--refresh")
+	if _, ok := loadQueue(t, e).Agents[99]; ok {
+		t.Error("missing issue kept its agent")
+	}
 	if want := "bot-sessions queue: #99 isn't an issue in o/r; took it off the queue\n"; code != 0 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 0 and %q", code, stderr, want)
 	}
@@ -775,5 +907,77 @@ func TestQueueRefreshTakesOffNumbersThatArentIssues(t *testing.T) {
 	}
 	if got, want := queuedIssues(t, e), []int{40}; !slices.Equal(got, want) || len(*ran) != 0 {
 		t.Errorf("queue = %v, commands = %q, want %v and none", got, *ran, want)
+	}
+}
+
+func TestQueueAgentsAfterRestart(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	draft := session.New(e.dir, 1, "draft")
+	draft.Agent = "codex"
+	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{61}}))
+	e.rangeIssues = func(*env, int, int) ([]int, error) { return []int{40, 41}, nil }
+	for _, args := range [][]string{{"--all", "--yes", "--agent", "codex"}, {"40:41"}, {"41", "--agent", "claude"}, {"--remove", "52"}, {"61"}} {
+		if code, _, stderr := runQueueCode(e, args...); code != 0 {
+			t.Fatalf("%q: %s", args, stderr)
+		}
+	}
+	if q := loadQueue(t, e); len(q.Agents) != 3 || q.Agents[61] != "codex" || q.Agents[40] != "codex" || q.Agents[41] != "claude" {
+		t.Fatalf("queue = %+v", q)
+	}
+	if err := e.dropRecord(draft.Worktree); err != nil {
+		t.Fatal(err)
+	}
+	fresh := testEnv(t, e.dir)
+	tabs := fakeStart(t, fresh, "windows")
+	setStages(t, fresh, map[int]gh.MergeTarget{40: openIssue, 41: openIssue, 61: openIssue}, []gh.Issue{issue(40), issue(41), issue(61)})
+	setPoller(t, fresh, nil)
+	if code, _, stderr := runPoll(t, fresh, 1); code != 0 || len(*tabs) != 3 {
+		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+	}
+	if !slices.Contains((*tabs)[0], "codex") || !slices.Contains((*tabs)[1], "claude") || !slices.Contains((*tabs)[2], "codex") {
+		t.Errorf("tabs = %q", *tabs)
+	}
+	if q := loadQueue(t, fresh); len(q.Issues)+len(q.Agents) != 0 {
+		t.Errorf("queue = %+v", q)
+	}
+}
+
+func TestQueuedAgentsOnContinue(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeStart(t, e, "windows")
+	setStages(t, e, map[int]gh.MergeTarget{14: openIssue, 16: openIssue}, []gh.Issue{issue(14), issue(16)})
+	if err := e.updateQueue(func(q *queueState) {
+		q.Issues = []int{14, 16}
+		q.Agents = map[int]string{14: "claude", 16: "codex"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, stderr := runNextCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions plan 16 --agent codex\n" {
+		t.Fatalf("preview %q, stderr %q", out, stderr)
+	}
+	next := []string{"14", "16", "--agent", "claude", "--agent-args", "--model opus"}
+	addRecord(t, e, withState(*session.New(e.dir, 1, "draft"), recordState{ready: true, next: next, filedIssues: []int{14, 16}}))
+	if code, out, stderr := runNextCode(e, "16", "--dry-run"); code != 0 || out != "bot-sessions 14 16\n  #14 --agent claude --agent-args \"--model opus\"\n  #16 --agent codex\n" {
+		t.Fatalf("preview %q, stderr %q", out, stderr)
+	}
+	if code, _, stderr := runQueueCode(e, "--refresh"); code != 0 || len(*tabs) != 2 || !slices.Contains((*tabs)[0], "claude") || !slices.Contains((*tabs)[1], "codex") {
+		t.Fatalf("tabs %q, stderr %q", *tabs, stderr)
+	}
+	if !slices.Contains((*tabs)[0], "opus") || slices.Contains((*tabs)[1], "opus") {
+		t.Fatalf("tabs %q", *tabs)
+	}
+}
+
+func TestQueueKeepsUnsupportedAgent(t *testing.T) {
+	t.Parallel()
+	e := newQueueEnv(t)
+	setQueue(t, e, 61)
+	if err := e.updateQueue(func(q *queueState) { q.Agents[61] = "other" }); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runQueueCode(e, "--refresh"); code == 0 || !strings.Contains(stderr, "#61: unknown agent \"other\"") || !slices.Equal(queuedIssues(t, e), []int{61}) {
+		t.Fatalf("queue %v, stderr %q", queuedIssues(t, e), stderr)
 	}
 }

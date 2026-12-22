@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
 	"github.com/joshwlivingston/bot-sessions/internal/picker"
@@ -18,9 +19,13 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// selectionHelp explains the arguments that every command that selects
+// selectionArgsHelp explains the arguments that every command that selects
 // issues accepts.
-const selectionHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals."
+const selectionArgsHelp = "Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once."
+
+// selectionHelp explains the arguments of a command that shows the picker
+// without N or --all.
+const selectionHelp = selectionArgsHelp + " Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals."
 
 // prClosesHelp explains a pull request number for the commands that act on
 // issues.
@@ -52,8 +57,8 @@ const largeRange = 10
 
 // selector says how a command selects issues.
 type selector struct {
-	// name is the command's name, and usage the line that follows a usage
-	// error.
+	// name is the command's name, or "" for the root command, and usage the
+	// line that follows a usage error.
 	name, usage string
 	// labels is whether the command accepts draft labels, such as draft-1.
 	labels bool
@@ -80,6 +85,14 @@ type selector struct {
 	// filterRanges is whether the command filters its own list by each
 	// range, without a lookup, unless --prs-only limits N to pull requests.
 	filterRanges bool
+	// askLater is whether the command asks about a large range itself,
+	// after it knows what it will act on.
+	askLater bool
+}
+
+// prefix is the command line that the selector's messages start with.
+func (s selector) prefix() string {
+	return commandLine(s.name)
 }
 
 // candidate is one issue or draft session that --all and the picker cover.
@@ -113,6 +126,54 @@ type selection struct {
 	picked []candidate
 	// ranges holds the ranges that a filterRanges selector keeps.
 	ranges []issuerange.Range
+	// large is whether a range named more than largeRange numbers, for an
+	// askLater selector.
+	large bool
+}
+
+// The approval prompt and the command must agree on which records and
+// pull requests count, particularly for --all.
+func actionSelector(name string, kinds kindFlags) selector {
+	s, ok := selectorFor(name, kinds)
+	if !ok {
+		panic("unknown selection for " + name)
+	}
+	return s
+}
+
+// selectorFor returns the selector of the command name, and false for a
+// command that selects no issues.
+func selectorFor(name string, kinds kindFlags) (selector, bool) {
+	var s selector
+	switch name {
+	case "approve":
+		s = planSelector(name, approveUsage, kinds)
+	case "build":
+		s = planSelector(name, buildUsage, kinds)
+	case "merge":
+		s = selector{name: "merge", usage: mergeUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
+			return e.stepCandidates(func(s step) bool { return s.args[0] == "merge" })
+		}}
+	case "plan":
+		s = selector{name: "plan", usage: planUsage, kinds: kinds, candidates: (*env).planCandidates}
+	case "review":
+		s = selector{name: "review", usage: reviewUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
+			return recordCandidates(e, func(r session.Session) bool { return r.Mode == "build" && r.Ready() })
+		}}
+	case "restart":
+		s = selector{name: "restart", usage: restartUsage, kinds: kinds, recorded: true, candidates: func(e *env) ([]candidate, error) {
+			return recordCandidates(e, session.Session.HasIssue)
+		}}
+	case "":
+		s = selector{name: "", usage: nextUsage, labels: true, ownAll: true, candidates: (*env).nextCandidates, kinds: kinds, askLater: true}
+	case "end":
+		s = selector{name: "end", usage: endUsage, labels: true, kinds: kinds, recorded: true, candidates: (*env).endCandidates}
+	case "submit":
+		s = selector{name: "submit", usage: submitUsage, kinds: kinds, candidates: submitCandidates}
+	default:
+		return selector{}, false
+	}
+	return s, true
 }
 
 // selectIssues reads a command's --all and arguments, and checks the
@@ -121,7 +182,7 @@ type selection struct {
 // error, and 0 when nothing applies or the person declined.
 func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr io.Writer) (sel selection, code int, ok bool) {
 	usage := func(format string, a ...any) (selection, int, bool) {
-		fmt.Fprintf(stderr, "bot-sessions "+s.name+": "+format+"\n%s\n", append(a, s.usage)...)
+		fmt.Fprintf(stderr, s.prefix()+": "+format+"\n%s\n", append(a, s.usage)...)
 		return selection{}, 2, false
 	}
 	switch flag := s.kinds.name(); {
@@ -146,6 +207,18 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 	if !e.preflight(s.name, stderr) {
 		return selection{}, 1, false
 	}
+	if e.approved != nil {
+		want := e.approved.Targets
+		defer func() {
+			if ok && (!slices.Equal(sel.issues, want.Issues) || !slices.Equal(sel.labels, want.Labels)) {
+				fmt.Fprintln(stderr, broker.ErrApproval)
+				ok, code = false, 1
+			}
+		}()
+		if all && s.ownAll && s.name != "" {
+			return selection{issues: slices.Clone(want.Issues)}, 0, true
+		}
+	}
 	switch {
 	case pick:
 		return e.pickSelection(s, stdout, stderr)
@@ -156,15 +229,19 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 		}
 		cands, err := s.candidates(e)
 		if err != nil {
-			fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.name, err)
+			fmt.Fprintf(stderr, "%s: %v\n", s.prefix(), err)
 			return selection{}, 1, false
 		}
 		if len(cands) == 0 && !s.noPicker {
-			fmt.Fprintf(stdout, "found no issue for bot-sessions %s\n", s.name)
+			fmt.Fprintf(stdout, "found no issue for %s\n", s.prefix())
 			return selection{}, 0, false
 		}
 		return candidateSelection(true, cands), 0, true
 	}
+	return e.selectNumbers(s, items, stdout, stderr)
+}
+
+func (e *env) selectNumbers(s selector, items issuerange.Selection, stdout, stderr io.Writer) (sel selection, code int, ok bool) {
 	var ranges []issuerange.Range
 	if s.filterRanges && !s.kinds.prsOnly {
 		items = slices.DeleteFunc(items, func(it issuerange.Item) bool {
@@ -177,8 +254,9 @@ func (e *env) selectIssues(s selector, all bool, args []string, stdout, stderr i
 	if sel, code, ok = e.expandRanges(s, items, stdout, stderr); !ok {
 		return sel, code, ok
 	}
+	large := sel.large
 	sel, code, ok = e.resolvePRs(s, sel, stdout, stderr)
-	sel.ranges = ranges
+	sel.ranges, sel.large = ranges, large
 	return sel, code, ok
 }
 
@@ -191,7 +269,7 @@ func (e *env) resolvePRs(s selector, sel selection, stdout, stderr io.Writer) (s
 	if s.recorded && !s.kinds.prsOnly {
 		var err error
 		if records, err = e.loadSessions(); err != nil {
-			fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.name, err)
+			fmt.Fprintf(stderr, "%s: %v\n", s.prefix(), err)
 			return selection{}, 1, false
 		}
 	}
@@ -211,7 +289,7 @@ func (e *env) resolvePRs(s selector, sel selection, stdout, stderr io.Writer) (s
 			prs, err = e.fetchNumbers(e, root, remote, lookup)
 		}
 		if err != nil && !s.recorded {
-			fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.name, err)
+			fmt.Fprintf(stderr, "%s: %v\n", s.prefix(), err)
 			return selection{}, 1, false
 		}
 		lookupErr = err
@@ -224,10 +302,10 @@ func (e *env) resolvePRs(s selector, sel selection, stdout, stderr io.Writer) (s
 		switch {
 		case ranged || lookupErr != nil:
 		case s.kinds.issuesOnly && isPR:
-			fmt.Fprintf(stderr, "bot-sessions %s: #%d is a pull request, and --issues-only leaves pull requests out\n%s\n", s.name, n, s.usage)
+			fmt.Fprintf(stderr, "%s: #%d is a pull request, and --issues-only leaves pull requests out\n%s\n", s.prefix(), n, s.usage)
 			return selection{}, 2, false
 		case s.kinds.prsOnly && !isPR:
-			fmt.Fprintf(stderr, "bot-sessions %s: #%d isn't a pull request, and --prs-only leaves issues out\n%s\n", s.name, n, s.usage)
+			fmt.Fprintf(stderr, "%s: #%d isn't a pull request, and --prs-only leaves issues out\n%s\n", s.prefix(), n, s.usage)
 			return selection{}, 2, false
 		}
 	}
@@ -285,7 +363,7 @@ func candidateSelection(all bool, cands []candidate) selection {
 // selects the ones the person checks.
 func (e *env) pickSelection(s selector, stdout, stderr io.Writer) (selection, int, bool) {
 	fail := func(err error) (selection, int, bool) {
-		fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.name, err)
+		fmt.Fprintf(stderr, "%s: %v\n", s.prefix(), err)
 		return selection{}, 1, false
 	}
 	cands, err := s.candidates(e)
@@ -293,7 +371,7 @@ func (e *env) pickSelection(s selector, stdout, stderr io.Writer) (selection, in
 		return fail(err)
 	}
 	if len(cands) == 0 {
-		fmt.Fprintf(stdout, "found no issue for bot-sessions %s\n", s.name)
+		fmt.Fprintf(stdout, "found no issue for %s\n", s.prefix())
 		return selection{}, 0, false
 	}
 	choices := make([]picker.Choice, len(cands))
@@ -327,7 +405,7 @@ func (e *env) pickSelection(s selector, stdout, stderr io.Writer) (selection, in
 		}
 	}()
 	fmt.Fprint(stdout, enterAltScreen)
-	picked, err := picker.Pick(in, stdout, e.termWidth(stdout), e.termHeight(stdout), "Check the issues for bot-sessions "+s.name, choices)
+	picked, err := picker.Pick(in, stdout, e.termWidth(stdout), e.termHeight(stdout), "Check the issues for "+s.prefix(), choices)
 	// The goroutine alone decides whether an interrupt exits, before the
 	// command acts on the pick.
 	close(picking)
@@ -399,7 +477,7 @@ func (e *env) expandRanges(s selector, items issuerange.Selection, stdout, stder
 		for i, l := range lookups {
 			found, err := l(e, span.First, span.Last)
 			if err != nil {
-				fmt.Fprintf(stderr, "bot-sessions %s: %v\n", s.name, err)
+				fmt.Fprintf(stderr, "%s: %v\n", s.prefix(), err)
 				return selection{}, 1, false
 			}
 			for _, n := range found {
@@ -440,11 +518,14 @@ func (e *env) expandRanges(s selector, items issuerange.Selection, stdout, stder
 		}
 		arg := fmt.Sprintf("%d:%d", it.Range.First, it.Range.Last)
 		if len(inside) == 0 {
-			fmt.Fprintf(stderr, "bot-sessions %s: %q names no %s\n", s.name, arg, what)
+			fmt.Fprintf(stderr, "%s: %q names no %s\n", s.prefix(), arg, what)
 			return selection{}, 1, false
 		}
-		if len(inside) > largeRange {
-			fmt.Fprintf(stderr, "bot-sessions %s: %s names %d numbers, #%d to #%d\n", s.name, arg, len(inside), inside[0], inside[len(inside)-1])
+		switch {
+		case len(inside) > largeRange && s.askLater:
+			sel.large = true
+		case len(inside) > largeRange:
+			fmt.Fprintf(stderr, "%s: %s names %d numbers, #%d to #%d\n", s.prefix(), arg, len(inside), inside[0], inside[len(inside)-1])
 			if e.stdinIsTerminal() && !newConfirm(e.stdin, stdout)("Continue?") {
 				fmt.Fprintln(stdout, "ran no command")
 				return selection{}, 0, false
@@ -504,7 +585,7 @@ func (e *env) recordedRangeIssues(first, last int) ([]int, error) {
 }
 
 // planSessionCandidates lists each recorded plan session's issue, the
-// candidates of approve, build and continue.
+// candidates of approve, build and bot-sessions N.
 func planSessionCandidates(e *env) ([]candidate, error) {
 	return recordCandidates(e, func(r session.Session) bool { return r.Mode == "plan" })
 }

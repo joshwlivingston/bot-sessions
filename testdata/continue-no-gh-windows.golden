@@ -1,1 +1,0 @@
-bot-sessions continue: gh is not installed; install it with: winget install --id GitHub.cli --source winget

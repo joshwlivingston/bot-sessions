@@ -43,6 +43,64 @@ func TestRuleTopicsFitInHookOutput(t *testing.T) {
 	}
 }
 
+func TestSessionRulesInLinkedWorktree(t *testing.T) {
+	t.Parallel()
+	e, repo, _, _ := newRulesRepo(t)
+	writeRule(t, repo, "override", "tests", "main checkout")
+	mustGit(t, e.dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "init")
+	wt := filepath.Join(t.TempDir(), "linked")
+	mustGit(t, e.dir, "worktree", "add", "--detach", wt, "HEAD")
+	dir := filepath.Join(wt, ".bot-sessions", "rules")
+	writeRule(t, dir, "override", "shared-rules", "Prefer shared rules.")
+	writeRule(t, dir, "override", "tests", "")
+	large := strings.Repeat("long rule\n", 2000)
+	writeRule(t, dir, "added", "a", large+"{upstreamRepo} {baseBranch} {upstreamRemote} {pushRemote}")
+	for i := 1; i <= 10; i++ {
+		writeRule(t, dir, "added", fmt.Sprintf("b%02d", i), fmt.Sprint(i))
+	}
+	got, err := e.sessionRules(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := *e
+	linked.dir = wt
+	var expected []string
+	for _, call := range rulesCalls() {
+		_, want, stderr := runRulesCmd(t, &linked, strings.Fields(call)[1:]...)
+		if stderr != "" || got[call] != want {
+			t.Fatalf("%s differs from the linked checkout: %s", call, stderr)
+		}
+		if want != "" {
+			expected = append(expected, want)
+		}
+	}
+	var loaded []string
+	for _, call := range rulesCalls() {
+		text, err := e.ruleText(wt, call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text != "" {
+			loaded = append(loaded, text)
+		}
+	}
+	if !slices.Equal(loaded, expected) {
+		t.Fatal("the rules hook text differs from the linked checkout")
+	}
+	if _, err := e.ruleText(wt, "status"); err == nil || err.Error() != `unknown rule call "status"` {
+		t.Fatalf("unknown call: %v", err)
+	}
+	if !strings.Contains(got["rules shared-rules"], precedence) || got["rules tests"] != "" || !strings.HasPrefix(got["rules added 1"], large) || got["rules added 10"] != "9\n" {
+		t.Fatal("wrong precedence, override or added slots")
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "override", "checklists.md"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sessionRules(wt); err == nil || !strings.Contains(err.Error(), "checklists.md") {
+		t.Fatalf("unreadable rules: %v", err)
+	}
+}
+
 func TestRuleTopicsMatchFiles(t *testing.T) {
 	t.Parallel()
 	entries, err := ruleTopicFiles.ReadDir("rules")
@@ -71,7 +129,7 @@ func TestRulePartsHoldKeptSections(t *testing.T) {
 			t.Errorf("the shared rules lack %q", h)
 		}
 	}
-	for _, h := range []string{"Least weight", "Verify independently", "Comments", "Spending", "Proofreading", "This project"} {
+	for _, h := range []string{"Least weight", "Verify independently", "Comments", "Proofreading", "This project"} {
 		if headings[h] {
 			t.Errorf("the shared rules hold %q", h)
 		}
@@ -87,19 +145,14 @@ func TestRulesSubmitThePullRequest(t *testing.T) {
 	if strings.Contains(all, "gh pr create --repo") {
 		t.Errorf("the rules still tell the session to run gh pr create")
 	}
-	const heading = "## Branch review"
-	start := strings.Index(all, heading)
-	if start < 0 {
-		t.Fatal("the rules lack the Branch review section")
-	}
-	section := all[start+len(heading):]
-	if end := regexp.MustCompile(`(?m)^#+ `).FindStringIndex(section); end != nil {
-		section = section[:end[0]]
-	}
-	for _, want := range []string{"`" + prdraft.Dir + "/N.pr.md`", `bot-sessions -C C:\projects\app submit 60`} {
-		if !strings.Contains(section, want) {
-			t.Errorf("the Branch review section lacks %s", want)
+	prDraft := "`" + prdraft.Dir + "/N.pr.md`"
+	for _, want := range []string{prDraft, `bot-sessions -C C:\projects\app submit 60`} {
+		if !strings.Contains(ruleSection(t, all, "### Branch, commit, review, merge"), want) {
+			t.Errorf("the Branch, commit, review, merge section lacks %s", want)
 		}
+	}
+	if !strings.Contains(ruleSection(t, all, "## Branch review"), prDraft) {
+		t.Errorf("the Branch review section lacks %s", prDraft)
 	}
 	if strings.Contains(all, "The last step opens the PR") {
 		t.Errorf("the rules still tell the plan to open the PR")
@@ -107,6 +160,20 @@ func TestRulesSubmitThePullRequest(t *testing.T) {
 	if !regexp.MustCompile(`(?m)^\| Excludes \|.*the PR's title and body`).MatchString(all) {
 		t.Errorf("the table's Excludes row leaves out the PR's title and body")
 	}
+}
+
+// ruleSection returns the text after heading, up to the next heading.
+func ruleSection(t *testing.T, all, heading string) string {
+	t.Helper()
+	start := strings.Index(all, heading+"\n")
+	if start < 0 {
+		t.Fatalf("the rules lack the %s section", heading)
+	}
+	section := all[start+len(heading):]
+	if end := regexp.MustCompile(`(?m)^#+ `).FindStringIndex(section); end != nil {
+		section = section[:end[0]]
+	}
+	return section
 }
 
 func runRulesCmd(t *testing.T, e *env, args ...string) (int, string, string) {

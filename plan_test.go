@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -84,6 +85,36 @@ func TestPlanHandsOffInsideFiledDraftSession(t *testing.T) {
 	}
 	if got, want := prompts(*argvs), "plan 51, plan 50"; got != want {
 		t.Errorf("prompts = %q, want %q", got, want)
+	}
+}
+
+func TestPlanAutoWaitsForHandOff(t *testing.T) {
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	wt := t.TempDir()
+	addRecord(t, e, withState(session.Session{Mode: "draft", Worktree: wt}, recordState{filed: true}))
+	t.Setenv(worktreeEnv, wt)
+	if code, _, stderr := runPlanCode(e, "50", "--auto", "merge"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	path := filepath.Join(e.dir, filepath.FromSlash(autoFile(50)))
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("before the hand-off: %s: %v, want it missing", path, err)
+	}
+	os.Unsetenv(worktreeEnv)
+	if _, err := e.updateRecord(wt, func(r *session.Session) { handOffTurn(r) }); err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.takeNext(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := e.run(next, &out, &errOut); code != 0 {
+		t.Fatalf("%q: exit code = %d, stderr:\n%s", next, code, errOut.String())
+	}
+	if got, want := readFile(t, path), "merge\n"; got != want {
+		t.Errorf("after the hand-off: %s = %q, want %q", path, got, want)
 	}
 }
 
@@ -335,14 +366,14 @@ func TestPlanInFreshClone(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	root := strings.TrimSpace(mustGit(t, dir, "rev-parse", "--show-toplevel"))
-	want := "created " + filepath.Join(filepath.FromSlash(root), "plans") + "\ncreated plans/.gitignore\ncreated .claude/worktrees/.gitignore\n"
+	want := "created " + filepath.Join(filepath.FromSlash(root), "plans") + "\ncreated plans/.gitignore\ncreated .bot-sessions/worktrees/.gitignore\n"
 	if !strings.HasPrefix(stdout, want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
 	}
 	if len(*argvs) != 1 {
 		t.Errorf("commands = %q, want one", *argvs)
 	}
-	for _, name := range []string{"plans/.gitignore", ".claude/worktrees/.gitignore"} {
+	for _, name := range []string{"plans/.gitignore", ".bot-sessions/worktrees/.gitignore"} {
 		if got := readFile(t, filepath.Join(dir, filepath.FromSlash(name))); got != "*\n" {
 			t.Errorf("%s = %q, want %q", name, got, "*\n")
 		}
@@ -352,6 +383,12 @@ func TestPlanInFreshClone(t *testing.T) {
 	}
 	if got := mustGit(t, dir, "status", "--porcelain"); got != "" {
 		t.Errorf("git status = %q, want a clean tree", got)
+	}
+	mustGit(t, dir, "check-ignore", "-q", ".bot-sessions/worktrees/x")
+	rules := exec.Command("git", "check-ignore", "-q", ".bot-sessions/rules/x")
+	rules.Dir = dir
+	if err := rules.Run(); rules.ProcessState == nil || rules.ProcessState.ExitCode() != 1 {
+		t.Errorf("git check-ignore .bot-sessions/rules/x: err = %v, want exit code 1", err)
 	}
 
 	code, stdout, stderr = runPlanCode(e, "16")
@@ -380,8 +417,8 @@ func TestPlanLeavesFolderIgnoredByRootGitignore(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "plans", ".gitignore")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("plans/.gitignore: err = %v, want it missing", err)
 	}
-	if got := readFile(t, filepath.Join(dir, ".claude", "worktrees", ".gitignore")); got != "*\n" {
-		t.Errorf(".claude/worktrees/.gitignore = %q, want %q", got, "*\n")
+	if got := readFile(t, filepath.Join(dir, ".bot-sessions", "worktrees", ".gitignore")); got != "*\n" {
+		t.Errorf(".bot-sessions/worktrees/.gitignore = %q, want %q", got, "*\n")
 	}
 	if got := readFile(t, filepath.Join(dir, ".gitignore")); got != "/plans/\n" {
 		t.Errorf(".gitignore = %q, want it as it was", got)
@@ -403,7 +440,7 @@ func TestPlanBareRepositoryCreatesPlanFolder(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(other, "plans")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("plans in the other worktree: err = %v, want it missing", err)
 	}
-	want := filepath.Join(mainWT, ".claude", "worktrees", "issue-14")
+	want := filepath.Join(mainWT, ".bot-sessions", "worktrees", "issue-14")
 	if len(*argvs) != 1 {
 		t.Fatalf("commands = %q, want one", *argvs)
 	}
@@ -537,11 +574,11 @@ const optInQuestion = "Cover every Claude session in this repo? This writes .cla
 
 // planAsking runs plan for issue with the opt-in question on and input as
 // the answers.
-func planAsking(t *testing.T, e *env, issue, input string) string {
+func planAsking(t *testing.T, e *env, issue, input string, flags ...string) string {
 	t.Helper()
 	e.askOptIn = (*env).offerOptIn
 	setStdin(e, input)
-	code, stdout, stderr := runPlanCode(e, issue)
+	code, stdout, stderr := runPlanCode(e, append([]string{issue}, flags...)...)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
@@ -596,6 +633,86 @@ func TestPlanOptInNoIsRemembered(t *testing.T) {
 	}
 }
 
+const codexOptInQuestion = "Cover every Codex session in this repo? This writes .codex/config.toml and .codex/hooks.json. [y/N] "
+
+func TestPlanOptInAsksEachAgent(t *testing.T) {
+	t.Parallel()
+	codex := []string{"--agent", "codex"}
+	for _, tc := range []struct {
+		name          string
+		first, second []string
+		asks          string
+	}{
+		{"Claude Code first", nil, codex, codexOptInQuestion},
+		{"Codex first", codex, nil, optInQuestion},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newStartRepo(t)
+			e := testEnv(t, dir)
+			fakeStart(t, e, "windows")
+			stdout := planAsking(t, e, "14", "n\n", tc.first...)
+			if strings.Count(stdout, "Cover every") != 1 || strings.Contains(stdout, tc.asks) {
+				t.Errorf("first plan: stdout = %q, want one question for the other agent", stdout)
+			}
+			if stdout := planAsking(t, e, "16", "n\n", tc.second...); !strings.HasPrefix(stdout, tc.asks+"started ") {
+				t.Errorf("second plan: stdout = %q, want %q, then the session", stdout, tc.asks)
+			}
+			if stdout := planAsking(t, e, "12", "y\n", tc.second...); strings.Contains(stdout, "Cover every") {
+				t.Errorf("third plan: stdout = %q, want no question after both answers", stdout)
+			}
+			for _, f := range []string{optInDeclined, optInDeclined + "-codex"} {
+				if _, err := os.Stat(filepath.Join(dir, ".git", "bot-sessions", f)); err != nil {
+					t.Errorf("%s: %v, want the no recorded", f, err)
+				}
+			}
+			for _, f := range []string{".claude", ".codex"} {
+				if _, err := os.Stat(filepath.Join(dir, f)); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("%s: %v, want it missing", f, err)
+				}
+			}
+		})
+	}
+}
+
+func TestPlanOptInSkipsQuestionForBrokenFile(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const config = "mcp_servers = { other = { command = \"x\" } }\n"
+	writeFile(t, filepath.Join(dir, ".codex", "config.toml"), config)
+	stdout := planAsking(t, e, "14", "n\n", "--agent", "codex")
+	if want := "Skipped the question about covering every Codex session in this repo: .codex/config.toml: couldn't add the [mcp_servers.bot_sessions] table"; !strings.HasPrefix(stdout, want) || !strings.Contains(stdout, "\nstarted ") {
+		t.Errorf("stdout = %q, want %q, then the session", stdout, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "bot-sessions", optInDeclined+"-codex")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("decline marker: %v, want none", err)
+	}
+	if got := readFile(t, filepath.Join(dir, ".codex", "config.toml")); got != config {
+		t.Errorf("config.toml = %q, want it left as it was", got)
+	}
+}
+
+func TestPlanOptInCodexYesWritesFiles(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	fakeStart(t, e, "windows")
+	stdout := planAsking(t, e, "14", "y\n", "--agent", "codex")
+	if want := codexOptInQuestion + "wrote .codex/config.toml; review and commit it\nwrote .codex/hooks.json; review and commit it\n" + codexTrustSteps; !strings.HasPrefix(stdout, want) {
+		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	}
+	if strings.Contains(planAsking(t, e, "16", "y\n", "--agent", "codex"), codexOptInQuestion) {
+		t.Error("second plan asked again after a yes")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".claude")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf(".claude: %v, want it missing", err)
+	}
+}
+
 func TestPlanOptInEndOfInputRecordsNothing(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
@@ -614,7 +731,7 @@ func TestPlanSkipsOptInQuestionWhenOptedIn(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	fakeStart(t, e, "windows")
-	if _, err := writeOptIn(dir); err != nil {
+	if _, err := writeOptIn(dir, claude.Claude{}); err != nil {
 		t.Fatal(err)
 	}
 	if stdout := planAsking(t, e, "14", ""); strings.Contains(stdout, optInQuestion) {
@@ -663,11 +780,11 @@ func claudeFlags(argv []string) string {
 	return strings.Join(argv[start+1:end], " ")
 }
 
-func TestPlanClaudeArgs(t *testing.T) {
+func TestPlanAgentArgs(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
-	if code, _, stderr := runPlanCode(e, "14", "--claude-args", "--model opus"); code != 0 {
+	if code, _, stderr := runPlanCode(e, "14", "--agent", "claude", "--agent-args", "--model opus"); code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	if code, _, stderr := runPlanCode(e, "12"); code != 0 {
@@ -684,12 +801,12 @@ func TestPlanClaudeArgs(t *testing.T) {
 	}
 }
 
-func TestPlanClaudeArgsUnclosedQuote(t *testing.T) {
+func TestPlanAgentArgsUnclosedQuote(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
-	code, stdout, stderr := runPlanCode(e, "14", "--claude-args", "--model 'opus")
-	if want := "bot-sessions plan: --claude-args has an unclosed ' quote\n"; code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
+	code, stdout, stderr := runPlanCode(e, "14", "--agent-args", "--model 'opus")
+	if want := "bot-sessions plan: --agent-args has an unclosed ' quote\n"; code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, empty and %q", code, stdout, stderr, want)
 	}
 	if len(*argvs) != 0 {
@@ -700,5 +817,74 @@ func TestPlanClaudeArgsUnclosedQuote(t *testing.T) {
 	}
 	if _, err := os.Stat(worktreeOf(t, e, 14)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("worktree for 14: %v, want it missing", err)
+	}
+}
+
+func TestPlanAuto(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	argvs := fakeStart(t, e, "windows")
+	if code, _, stderr := runPlanCode(e, "14", "--auto", "submit, review,merge"); code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	path := filepath.Join(e.dir, filepath.FromSlash(autoFile(14)))
+	if got, want := readFile(t, path), "submit\nreview\nmerge\n"; got != want {
+		t.Errorf("%s = %q, want %q", path, got, want)
+	}
+	if code, _, stderr := runPlanCode(e, "12", "--auto="); code != 0 {
+		t.Fatalf("--auto=: exit code = %d, stderr:\n%s", code, stderr)
+	}
+	if got := readFile(t, filepath.Join(e.dir, filepath.FromSlash(autoFile(12)))); got != "" {
+		t.Errorf("plans/12.auto = %q, want empty", got)
+	}
+	code, stdout, stderr := runPlanCode(e, "13", "--auto", "merge,status")
+	if want := `bot-sessions plan: --auto: "status" isn't a command that approval asks about; use one of approve, build,`; code != 2 || stdout != "" || !strings.HasPrefix(stderr, want) {
+		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 2, empty and %q", code, stdout, stderr, want)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, filepath.FromSlash(autoFile(13)))); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("plans/13.auto: %v, want it missing", err)
+	}
+	if len(*argvs) != 2 {
+		t.Errorf("commands = %q, want two", *argvs)
+	}
+}
+
+func TestPlanAgents(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	launches := fakeStart(t, e, "windows")
+	for _, tc := range []struct {
+		flags []string
+		want  string
+	}{
+		{[]string{"--agent", "other"}, "choose claude or codex"},
+		{[]string{"--agent", "codex", "--agent-args", "'x"}, "--agent-args has an unclosed"},
+	} {
+		code, _, stderr := runPlanCode(e, append([]string{"12", "14"}, tc.flags...)...)
+		if code == 0 || !strings.Contains(stderr, tc.want) || len(*launches) != 0 {
+			t.Fatalf("%q: code %d, stderr %q, launches %q", tc.flags, code, stderr, *launches)
+		}
+	}
+	if code, _, stderr := runPlanCode(e, "12", "14", "--agent", "codex", "--agent-args", "--add-dir 'my dir'"); code != 0 || len(*launches) != 2 {
+		t.Fatalf("code %d, stderr %q, launches %q", code, stderr, *launches)
+	}
+	for i, prompt := range []string{"plan 12", "plan 14"} {
+		argv := (*launches)[i]
+		start := slices.Index(argv, "codex")
+		if start < 0 || !slices.Equal(argv[start:], []string{"codex", "-c", "tui.terminal_title=[]", "--add-dir", "my dir", prompt}) {
+			t.Errorf("launch = %q", argv)
+		}
+	}
+}
+
+func TestInvalidStoredAgent(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	tabs := fakeStart(t, e, "windows")
+	draft := session.New(e.dir, 1, "draft")
+	draft.Agent = "other"
+	addRecord(t, e, withState(*draft, recordState{ready: true, filedIssues: []int{14}}))
+	if code, _, stderr := runPlanCode(e, "14"); code == 0 || !strings.Contains(stderr, "unknown agent \"other\"; choose claude or codex") || len(*tabs) != 0 {
+		t.Fatalf("stderr %q, tabs %q", stderr, *tabs)
 	}
 }

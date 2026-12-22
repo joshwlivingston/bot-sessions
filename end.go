@@ -21,7 +21,7 @@ func newEndCmd(e *env) *cobra.Command {
 		Use:         strings.TrimPrefix(endSynopsis, "bot-sessions "),
 		Short:       summary,
 		Long:        summary + "\n\n" + endHelp + " " + endInsideHelp,
-		Annotations: toolsAnnotation("git"),
+		Annotations: withHandOff(toolsAnnotation("git")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runEnd(all, kinds, args, stdout, stderr)
 		}),
@@ -33,18 +33,17 @@ func newEndCmd(e *env) *cobra.Command {
 
 const endSynopsis = "bot-sessions end (--all | N...)"
 
-// endInsideHelp explains end inside one of the sessions that it closes.
-const endInsideHelp = "Run inside a session whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. Inside a named session whose step isn't done, end refuses."
+// endInsideHelp explains end inside a session.
+const endInsideHelp = "Inside a session that it names and whose step is done, end waits for a turn that ends ready, ends the session, and then runs in the session's tab. A plan, build or review session whose issue is closed counts as done. Inside a named session whose step isn't done, end refuses. Inside a session that it leaves out, end closes the named sessions at once."
 
 const endUsage = "usage: " + endSynopsis
 
-const endHelp = selectionHelp + " " + prClosesHelp + " N may also be a draft session's label, such as draft-1. --all names each recorded session whose issue is closed, each session of an open issue that has a session started later in another worktree, and each draft session whose filed issues all have a recorded session or are closed."
+const endHelp = selectionHelp + " " + prClosesHelp + " N may also be a draft session's label, such as draft-1. --all names each recorded session whose issue is closed, each session of an open issue that has a session started later in another worktree, each draft session whose filed issues all have a recorded session or are closed, and each ready draft session that filed no issue."
 
 // runEnd closes sessions on request. Claude Code records nothing when a
 // session is archived, so after an archive you run end.
 func (e *env) runEnd(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	s := selector{name: "end", usage: endUsage, labels: true, kinds: kinds, recorded: true, candidates: (*env).endCandidates}
-	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("end", kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -108,8 +107,9 @@ func (t endTarget) name() string {
 
 // endCandidates lists the sessions whose work is over: each session of a
 // closed issue, each session of an open issue that has a session started
-// later in another worktree, and each draft session whose filed issues all
-// have a recorded session or are closed.
+// later in another worktree, each draft session whose filed issues all have
+// a recorded session or are closed, and each ready draft session that filed
+// no issue.
 func (e *env) endCandidates() ([]candidate, error) {
 	records, err := e.loadSessions()
 	if err != nil {
@@ -209,17 +209,16 @@ func (e *env) end(targets []endTarget, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// Inside a ready session, the whole command runs once, from that
-	// session's tab after its turn ends.
-	if ok, err := e.handOff(stdout); ok || err != nil {
-		return err
-	}
 	// Closing the session that end runs in would end end too.
 	if wt := os.Getenv(worktreeEnv); wt != "" {
-		for _, r := range records {
-			if !named(r) || !e.samePath(r.Worktree, wt) {
-				continue
+		if i := slices.IndexFunc(records, func(r session.Session) bool { return named(r) && e.samePath(r.Worktree, wt) }); i >= 0 {
+			// Inside a ready session that the command names, the whole
+			// command runs once, from that session's tab after its turn
+			// ends.
+			if ok, err := e.handOff(stdout); ok || err != nil {
+				return err
 			}
+			r := records[i]
 			if next := r.Next(); len(next) > 0 {
 				return fmt.Errorf("the %s session for %s runs this command and already hands off to %s, so it stays open", r.Mode, r.Label(), quoteWords(append([]string{"bot-sessions"}, next...)))
 			}

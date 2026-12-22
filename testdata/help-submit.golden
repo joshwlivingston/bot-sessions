@@ -1,12 +1,12 @@
-push each issue's branch, and open or update its pull request from the review session's draft
+push each issue's branch, and open or update its pull request from the session's draft
 
-Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. A pull request number names the issues in this repository that the pull request closes. The draft is plans/N.pr.md in the main worktree, which issue N's review session writes: the pull request's title on the first line, a blank line, then its body. Running submit approves the draft. submit pushes the branch in issue N's worktree to the push remote. When the branch lacks an open pull request, submit opens one against the base branch. Otherwise it sets the pull request's title and body from the draft. --all names each issue whose recorded review session has a draft. An error with one issue leaves the other issues to submit.
+Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. A pull request number names the issues in this repository that the pull request closes. The draft is plans/N.pr.md in the main worktree, which issue N's build session writes and its review session updates: the pull request's title on the first line, a blank line, then its body. Running submit approves the draft. A new build session deletes the draft that an earlier session wrote. submit pushes the branch in issue N's worktree to the push remote. When the branch lacks an open pull request, submit opens one against the base branch. Otherwise it sets the pull request's title and body from the draft. --all names each issue whose recorded build or review session has a draft. An error with one issue leaves the other issues to submit.
 
 Usage:
   bot-sessions submit (--all | N...)
 
 Flags:
-  -a, --all           submit every issue whose recorded review session has a draft
+  -a, --all           submit every issue whose recorded build or review session has a draft
   -h, --help          help for submit
       --issues-only   leave pull requests out of the numbers and ranges
       --prs-only      leave issues out of the numbers and ranges

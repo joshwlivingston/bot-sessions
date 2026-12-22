@@ -1,12 +1,12 @@
 squash-merge each pull request, or the open pull request that closes each issue
 
-Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. An issue number names the open pull request in this repository that closes the issue. A pull request number names that pull request. --all names each open issue with exactly one open pull request, whose branch review is done and closed.
+Each N is an issue number, a pull request number, or a range FIRST:LAST, such as 395:400, which names every issue and pull request numbered from FIRST to LAST. --issues-only limits N to issues, and --prs-only limits N to pull requests. A range of more than 10 numbers asks before the command acts, when stdin is a terminal. A repeated number counts once. Without N or --all, the command shows a list of the issues that --all names, and acts on the ones you check, when stdin and stdout are terminals. An issue number names the open pull request in this repository that closes the issue. A pull request number names that pull request. --all names each open issue with exactly one open pull request, whose branch reviews are done and closed. Each pull request merges only when its branch reviews are done and closed, every CI check on its head passed, and its branch merges into the base branch without conflicts.
 
 Usage:
   bot-sessions merge (--all | N...)
 
 Flags:
-  -a, --all           merge the pull request of every open issue whose only open pull request passed its branch review
+  -a, --all           merge the pull request of every open issue whose only open pull request passed its branch reviews
   -h, --help          help for merge
       --issues-only   leave pull requests out of the numbers and ranges
       --prs-only      leave issues out of the numbers and ranges

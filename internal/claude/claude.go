@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/version"
 )
 
@@ -17,17 +18,21 @@ const Program = "claude"
 
 // Claude runs Claude Code. Its zero value runs the claude on PATH.
 type Claude struct {
-	// Command builds a Claude Code command that runs in the current
+	// NewCmd builds a Claude Code command that runs in the current
 	// folder. A test sets it to stub Claude Code. When it is nil, the
 	// command runs the claude on PATH.
-	Command func(ctx context.Context, args ...string) *exec.Cmd
+	NewCmd func(ctx context.Context, args ...string) *exec.Cmd
+	// ProjectsDir returns the folder that holds Claude Code's transcripts.
+	// A test sets it. When it is nil, the folder is the package's
+	// ProjectsDir.
+	ProjectsDir func() string
 }
 
 // Cmd builds the Claude Code command that runs args. The tool checks and
 // bot-sessions session start Claude Code through it.
 func (c Claude) Cmd(ctx context.Context, args ...string) *exec.Cmd {
-	if c.Command != nil {
-		return c.Command(ctx, args...)
+	if c.NewCmd != nil {
+		return c.NewCmd(ctx, args...)
 	}
 	return exec.CommandContext(ctx, Program, args...)
 }
@@ -38,17 +43,56 @@ func (c Claude) Version() (version.Info, error) {
 	return version.Parse(string(out)), err
 }
 
-// Args is the command line that starts a named Claude Code session with an
-// optional first prompt. extra comes right after the program, so that a
-// flag in extra whose value is optional can't take the prompt. It uses
-// --remote-control=name for the same reason.
-func Args(name, prompt string, extra ...string) []string {
+const install = `curl -fsSL https://claude.ai/install.sh | bash`
+
+// Requirement is Claude Code's prerequisite check.
+func (Claude) Requirement() agent.Requirement {
+	return agent.Requirement{
+		VersionArgs: []string{"--version"},
+		// The PreSkillShellCommand hook event came in 2.1.332.
+		MinVersion: "2.1.332",
+		Install: map[string]string{
+			"windows": `powershell -ExecutionPolicy ByPass -c "irm https://claude.ai/install.ps1 | iex"`,
+			"darwin":  install,
+			"linux":   install,
+		},
+		Update: map[string]string{"linux": "claude update"},
+	}
+}
+
+// Name is Claude Code's --agent value and executable.
+func (Claude) Name() string { return Program }
+
+// Args is the command line that starts a Claude Code session with an
+// optional first prompt. A name adds Remote Control and the session's
+// title. extra comes right after the program, so that a flag in extra whose
+// value is optional can't take the prompt. It uses --remote-control=name
+// for the same reason.
+func (Claude) Args(name, prompt string, extra []string) []string {
 	argv := append([]string{Program}, extra...)
-	argv = append(argv, "--remote-control="+name, "--name", name)
+	if name != "" {
+		argv = append(argv, "--remote-control="+name, "--name", name)
+	}
 	if prompt != "" {
 		argv = append(argv, prompt)
 	}
 	return argv
+}
+
+// Interruptible reports true, because Ctrl+C lets Claude Code end its
+// Remote Control session.
+func (Claude) Interruptible() bool { return true }
+
+// ValidateArgs accepts every flag, because Claude Code checks its own.
+func (Claude) ValidateArgs([]string) error { return nil }
+
+// Command builds the command that runs argv. Claude Code starts through
+// Cmd. Any other program, such as a test's fake Claude Code, runs as it is.
+func (c Claude) Command(argv []string) *exec.Cmd {
+	if argv[0] == Program {
+		return c.Cmd(context.Background(), argv[1:]...)
+	}
+	return exec.Command(argv[0], argv[1:]...)
 }
 
 // ProjectsDir returns the folder where Claude Code keeps one folder of

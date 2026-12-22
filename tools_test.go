@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	// main.go's version variable holds the build's own version.
@@ -32,18 +33,18 @@ func missingTool(names ...string) func(string) (string, error) {
 	}
 }
 
-func TestContinueReportsMissingGh(t *testing.T) {
+func TestNextReportsMissingGh(t *testing.T) {
 	t.Parallel()
 	for _, system := range []string{"windows", "darwin", "linux"} {
 		t.Run(system, func(t *testing.T) {
 			e := testEnv(t, newStartRepo(t))
 			argvs := fakeStart(t, e, system)
 			e.lookPath = missingTool("gh")
-			code, stdout, stderr := runContinueCode(e, "12")
+			code, stdout, stderr := runNextCode(e, "12")
 			if code != 1 {
 				t.Fatalf("exit code = %d, want 1", code)
 			}
-			assertGolden(t, "continue-no-gh-"+system, stderr)
+			assertGolden(t, "next-no-gh-"+system, stderr)
 			if stdout != "" || len(*argvs) != 0 {
 				t.Errorf("stdout = %q, commands = %q, want neither", stdout, *argvs)
 			}
@@ -51,7 +52,7 @@ func TestContinueReportsMissingGh(t *testing.T) {
 	}
 }
 
-func TestContinueReportsEveryProblem(t *testing.T) {
+func TestNextReportsEveryProblem(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "windows")
@@ -59,10 +60,10 @@ func TestContinueReportsEveryProblem(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.ghAuth = ghSignedOut
-	code, stdout, stderr := runContinueCode(e, "12")
+	code, stdout, stderr := runNextCode(e, "12")
 	stderr = withoutRepo(t, e, stderr)
-	want := "bot-sessions continue: gh is signed out; run: gh auth login\n" +
-		"bot-sessions continue: roborev does not review <repo>; run: roborev init\n"
+	want := "bot-sessions: gh is signed out; run: gh auth login\n" +
+		"bot-sessions: roborev does not review <repo>; run: roborev init\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -123,13 +124,13 @@ func fakeVersionOutput(tool, out string) func(*env, string) (vers.Info, error) {
 	}
 }
 
-func TestContinueReportsOldTool(t *testing.T) {
+func TestNextReportsOldTool(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	argvs := fakeStart(t, e, "linux")
 	e.toolVersion = fakeVersionOutput("claude", "2.1.331 (Claude Code)\n")
-	code, stdout, stderr := runContinueCode(e, "12")
-	want := "bot-sessions continue: claude 2.1.331 is older than 2.1.332, the oldest version bot-sessions works with; update it with: claude update\n"
+	code, stdout, stderr := runNextCode(e, "12")
+	want := "bot-sessions: claude 2.1.331 is older than 2.1.332, the oldest version bot-sessions works with; update it with: claude update\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -138,13 +139,13 @@ func TestContinueReportsOldTool(t *testing.T) {
 	}
 }
 
-func TestContinueSkipsSignInCheckForOldGh(t *testing.T) {
+func TestNextSkipsSignInCheckForOldGh(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "linux")
 	e.toolVersion, e.ghAuth = fakeVersionOutput("gh", "gh version 2.16.1 (2022-09-28)\n"), ghSignedOut
-	code, _, stderr := runContinueCode(e, "12")
-	want := "bot-sessions continue: gh 2.16.1 is older than 2.17.0, the oldest version bot-sessions works with; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
+	code, _, stderr := runNextCode(e, "12")
+	want := "bot-sessions: gh 2.16.1 is older than 2.17.0, the oldest version bot-sessions works with; see https://github.com/cli/cli/blob/trunk/docs/install_linux.md\n"
 	if code != 1 || stderr != want {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and %q", code, stderr, want)
 	}
@@ -159,7 +160,7 @@ func TestToolVersionUsesAdapters(t *testing.T) {
 	}
 	e := testEnv(t, t.TempDir())
 	e.git.Command, e.gh.Command, e.roborev.Command = adapter("adapter-git"), adapter("adapter-gh"), adapter("adapter-roborev")
-	e.claude.Command = func(context.Context, ...string) *exec.Cmd {
+	e.claude.NewCmd = func(context.Context, ...string) *exec.Cmd {
 		return helperCommand("stdout", "adapter-claude", "1.2.3")
 	}
 	for _, name := range []string{"git", "gh", "roborev", "claude"} {
@@ -170,5 +171,48 @@ func TestToolVersionUsesAdapters(t *testing.T) {
 	}
 	if _, err := e.toolVersion(e, "wt"); err == nil {
 		t.Error("toolVersion(wt) succeeded, want an error because wt has no version command")
+	}
+}
+
+func TestAgentRequirements(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, t.TempDir())
+	e.lookPath = missingTool("claude", "codex")
+	for _, a := range agentList(e.claude) {
+		err := e.requireAgents(a.Name())
+		fix := e.fixFor(a.Requirement().Install)
+		if err == nil || !strings.HasPrefix(err.Error(), a.Name()+" is not installed") || !strings.Contains(err.Error(), fix) {
+			t.Errorf("requireAgents(%s) = %v, want %s missing with fix %q", a.Name(), err, a.Name(), fix)
+		}
+	}
+	e.lookPath = missingTool()
+	e.toolVersion = fakeVersionOutput("codex", "codex-cli 0.176.0")
+	if err := e.requireAgents("codex"); err != nil {
+		t.Errorf("requireAgents(codex) with codex 0.176.0 = %v, want nil", err)
+	}
+}
+
+func TestAgentPrerequisites(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ agent, missing, version, want string }{
+		{"codex", "claude", "", ""},
+		{"claude", "codex", "", ""},
+		{"codex", "codex", "", "irm https://chatgpt.com/codex/install.ps1"},
+		{"codex", "claude", "codex-cli 0.175.0", "0.176.0"},
+	} {
+		e := testEnv(t, newStartRepo(t))
+		tabs := fakeStart(t, e, "windows")
+		e.lookPath = missingTool(tt.missing)
+		if tt.version != "" {
+			e.toolVersion = fakeVersionOutput("codex", tt.version)
+		}
+		code, _, stderr := runPlanCode(e, "14", "--agent", tt.agent)
+		if tt.want == "" {
+			if code != 0 || len(*tabs) != 1 || !slices.Contains((*tabs)[0], tt.agent) {
+				t.Errorf("agent %s: %v %s", tt.agent, *tabs, stderr)
+			}
+		} else if code != 1 || !strings.Contains(stderr, tt.want) || len(*tabs) != 0 {
+			t.Errorf("expected %s, got %s, %v", tt.want, stderr, *tabs)
+		}
 	}
 }

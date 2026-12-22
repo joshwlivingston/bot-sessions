@@ -11,19 +11,27 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/claude"
+	"github.com/joshwlivingston/bot-sessions/internal/codex"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/spf13/cobra"
 )
 
 func newDoctorCmd(e *env) *cobra.Command {
 	const summary = "check the tools that bot-sessions needs, and how to fix them"
-	return &cobra.Command{
+	var name string
+	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: summary,
 		Long:  summary + "\n\n" + tokenHelp,
-		RunE:  runE(e.runDoctor),
+		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
+			return e.runDoctor(name, args, stdout, stderr)
+		}),
+		Annotations: withoutApproval(nil),
 	}
+	cmd.Flags().StringVar(&name, "agent", "", "check only this agent: claude or codex (default claude, or codex when claude is missing and codex is on PATH)")
+	return cmd
 }
 
 // tokenHelp describes the recommended GitHub tokens for bot-sessions and
@@ -36,23 +44,39 @@ bot-sessions runs its own gh commands, and its git commands that reach github.co
 
 An agent that runs as the same OS user as bot-sessions can read ` + gh.TokenEnv + `. The machine's security configuration, such as a separate OS user for the agent, keeps the token from such an agent.`
 
-func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
+func (e *env) runDoctor(name string, args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		fmt.Fprintf(stderr, "bot-sessions doctor: unexpected argument %q\n", args[0])
 		return 2
+	}
+	a := e.doctorAgent()
+	if name != "" {
+		var err error
+		if a, err = agentIn(agentList(e.claude), name); err != nil {
+			fmt.Fprintf(stderr, "bot-sessions doctor: unknown agent %q; choose %s\n", name, strings.Join(agentNames(), " or "))
+			return 2
+		}
 	}
 	code := 0
 	report := func(c doctorCheck) {
 		fmt.Fprintf(stdout, "%-4s %s: %s\n", c.mark, c.name, c.text)
 		for _, fix := range c.fixes {
-			fmt.Fprintln(stdout, "     -> "+fix)
+			fmt.Fprintln(stdout, "     -> "+strings.ReplaceAll(fix, "\n", "\n        "))
 		}
 		if c.mark == markFail {
 			code = 1
 		}
 	}
 	for _, t := range tools {
-		if t.onThisSystem(e) && toolUsed(t.name) {
+		if t.name == defaultAgent {
+			c := e.toolCheck(agentTool(a))
+			report(c)
+			if a.Name() == codex.Program && c.mark == markOK {
+				if c, ok := e.codexHooksCheck(); ok {
+					report(c)
+				}
+			}
+		} else if t.onThisSystem(e) && toolUsed(t.name) {
 			report(e.toolCheck(t))
 		}
 	}
@@ -64,7 +88,7 @@ func (e *env) runDoctor(args []string, stdout, stderr io.Writer) int {
 			report(e.botTokenCheck(repos))
 		}
 	}
-	if c, ok := e.optInCheck(); ok {
+	if c, ok := e.optInCheck(a); ok {
 		report(c)
 	}
 	if c, ok := e.binariesCheck(); ok {
@@ -192,13 +216,17 @@ func sessionTokenSource(host string) string {
 }
 
 // sessionTokenCheck warns when the session's token can write to one of
-// repos. The recommended session token is read-only.
+// repos, and names each write access area, such as issues, that it has on
+// each repository. The recommended session token is read-only.
 func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 	const name = "session token"
-	// Each source keeps the repositories it can write to, or can't, in the
-	// order of repos.
+	// Each source keeps its groups, and the repositories it can't write to,
+	// in the order of repos. A group, such as "write access to issues", holds
+	// the repositories with the same write access areas, so the line names
+	// each area list once.
 	var sources []string
-	writable, readOnly := map[string][]string{}, map[string][]string{}
+	groups, readOnly := map[string][]string{}, map[string][]string{}
+	groupRepos := map[string]map[string][]string{}
 	var unread string
 	for _, r := range repos {
 		source := sessionTokenSource(r.host)
@@ -208,7 +236,18 @@ func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 		access := readAccess(e, true, r.host, r.nwo, writeAccesses)
 		switch {
 		case len(access.has) > 0:
-			writable[source] = append(writable[source], r.name())
+			var areas []string
+			for _, a := range access.has {
+				areas = append(areas, a.area)
+			}
+			group := "write access to " + joinList(areas, "and")
+			if groupRepos[source] == nil {
+				groupRepos[source] = map[string][]string{}
+			}
+			if _, ok := groupRepos[source][group]; !ok {
+				groups[source] = append(groups[source], group)
+			}
+			groupRepos[source][group] = append(groupRepos[source][group], r.name())
 		case access.unread != "":
 			if unread == "" {
 				unread = "can't read the access of " + source + ": " + access.unread
@@ -219,8 +258,12 @@ func (e *env) sessionTokenCheck(repos []githubRepo) doctorCheck {
 	}
 	var parts []string
 	for _, source := range sources {
-		if len(writable[source]) > 0 {
-			parts = append(parts, source+" can write to "+joinList(writable[source], "and"))
+		var phrases []string
+		for _, group := range groups[source] {
+			phrases = append(phrases, group+" on "+joinList(groupRepos[source][group], "and"))
+		}
+		if len(phrases) > 0 {
+			parts = append(parts, source+" has "+strings.Join(phrases, ", and "))
 		}
 	}
 	if len(parts) > 0 {
@@ -301,10 +344,73 @@ func joinList(items []string, conj string) string {
 	return strings.Join(items[:len(items)-1], ", ") + " " + conj + " " + items[len(items)-1]
 }
 
-// optInCheck warns when the repository's .claude/settings.json lacks the
-// current opt-in hooks. It reports false outside a Git repository, and
-// when git is missing, because the git line already names the fix.
-func (e *env) optInCheck() (doctorCheck, bool) {
+// doctorAgent is the agent that doctor checks without --agent: the default
+// agent, or the first other agent on PATH when the default agent is
+// missing.
+func (e *env) doctorAgent() agent.Agent {
+	list := agentList(e.claude)
+	if _, err := e.lookPath(list[0].Name()); err != nil {
+		for _, a := range list[1:] {
+			if _, err := e.lookPath(a.Name()); err == nil {
+				return a
+			}
+		}
+	}
+	return list[0]
+}
+
+// codexHooksCheck fails when Codex can't load or trust a hook that a
+// session needs, and warns when Codex skips the repository's bot-sessions
+// hooks. It reports false outside a Git repository, and when git is
+// missing, because the session's rules come from the repository.
+func (e *env) codexHooksCheck() (doctorCheck, bool) {
+	const name = "codex hooks"
+	if _, err := e.lookPath("git"); err != nil {
+		return doctorCheck{}, false
+	}
+	root, err := e.git.Root(e.dir)
+	if err != nil {
+		return doctorCheck{}, false
+	}
+	problems, untrusted, err := e.codexHooks(e, filepath.FromSlash(root))
+	switch {
+	case err != nil:
+		return doctorCheck{mark: markFail, name: name, text: "can't check the hooks: " + err.Error()}, true
+	case len(problems) > 0:
+		return doctorCheck{mark: markFail, name: name, text: "Codex can't start a bot-sessions session with its hooks", fixes: problems}, true
+	case len(untrusted) > 0:
+		return doctorCheck{mark: markWarn, name: name, text: "Codex skips the repository's bot-sessions hooks", fixes: untrusted}, true
+	}
+	return doctorCheck{mark: markOK, name: name, text: "each session hook loads and has trust"}, true
+}
+
+// defaultCodexHooks runs codex.CheckHooks with the session's rules from the
+// repository at root.
+func defaultCodexHooks(e *env, root string) (problems, untrusted []string, err error) {
+	self, err := e.selfPath()
+	if err != nil {
+		return nil, nil, err
+	}
+	rules, err := e.sessionRules(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	problems, untrusted = codex.CheckHooks(root, self, rules, rulesCalls(), managedCalls)
+	return problems, untrusted, nil
+}
+
+// hookFile is the file in a repository where a's opt-in hooks live.
+func hookFile(a agent.Agent) string {
+	if a.Name() == codex.Program {
+		return codex.HooksFile
+	}
+	return claude.SettingsFile
+}
+
+// optInCheck warns when the repository lacks a's current opt-in hooks. It
+// reports false outside a Git repository, and when git is missing, because
+// the git line already names the fix.
+func (e *env) optInCheck(a agent.Agent) (doctorCheck, bool) {
 	const name = "opt-in"
 	if _, err := e.lookPath("git"); err != nil {
 		return doctorCheck{}, false
@@ -314,21 +420,35 @@ func (e *env) optInCheck() (doctorCheck, bool) {
 		return doctorCheck{}, false
 	}
 	root = filepath.FromSlash(root)
-	where := claude.SettingsFile + " in " + root
+	where := hookFile(a) + " in " + root
+	fix := "bot-sessions opt-in"
+	if a.Name() != defaultAgent {
+		fix += " --agent " + a.Name()
+	}
 	warn := func(text string) (doctorCheck, bool) {
-		return doctorCheck{mark: markWarn, name: name, text: text, fixes: []string{"bot-sessions opt-in"}}, true
+		return doctorCheck{mark: markWarn, name: name, text: text, fixes: []string{fix}}, true
 	}
-	old, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(claude.SettingsFile)))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	files, err := a.OptIn(root, rulesCalls(), managedCalls)
+	switch {
+	case errors.As(err, new(*fs.PathError)):
 		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v", err)}, true
-	}
-	switch _, changed, err := claude.MergeProjectSettings(old, optInHooks(), isManagedHandler); {
 	case err != nil:
 		return doctorCheck{mark: markWarn, name: name, text: fmt.Sprintf("%v; fix the file in %s", err, root)}, true
-	case !hasManagedHooks(root):
+	case !a.OptedIn(root, managedCalls):
 		return warn("bot-sessions hooks not found in " + where)
-	case changed:
-		return warn(where + " has outdated or partial hooks")
+	}
+	var changed []string
+	for _, f := range files {
+		if f.Changed {
+			changed = append(changed, f.Path)
+		}
+	}
+	switch len(changed) {
+	case 0:
+	case 1:
+		return warn(changed[0] + " in " + root + " is out of date")
+	default:
+		return warn(joinList(changed, "and") + " in " + root + " are out of date")
 	}
 	return doctorCheck{mark: markOK, name: name, text: where + " is current"}, true
 }

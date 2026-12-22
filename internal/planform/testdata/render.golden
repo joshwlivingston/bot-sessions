@@ -1,0 +1,24 @@
+# Plan for #42
+
+Branch: `feat/csv-export`
+
+## 1. Add the CSV writer
+
+Do:
+
+- Add writeCSV in export.go.
+- Quote each field.
+
+Verify:
+
+- go vet ./...
+
+## 2. Add the export flag
+
+Do:
+
+- Add --csv to export.
+
+Verify:
+
+- Run export --csv on a sample.

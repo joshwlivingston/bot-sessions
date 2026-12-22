@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -55,9 +54,11 @@ func TestExpandRanges(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	eleven := []int{20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}
-	s := selector{name: "continue", usage: continueUsage, labels: true}
+	note := "bot-sessions plan: 20:30 names 11 numbers, #20 to #30\n"
 	for _, tc := range []struct {
 		name        string
+		sel         string
+		kinds       kindFlags
 		args        []string
 		issues      []int
 		answer      string
@@ -77,26 +78,31 @@ func TestExpandRanges(t *testing.T) {
 		{name: "plain numbers", args: []string{"3", "draft-1", "3"}, issues: []int{3},
 			want: selection{issues: []int{3}, labels: []string{"draft-1"}}, ok: true},
 		{name: "no issue", args: []string{"20:30"}, issues: []int{5},
-			code: 1, stderr: "bot-sessions continue: \"20:30\" names no issue or pull request\n", wantLookups: [][2]int{{20, 30}}},
-		{name: "large range without a terminal", args: []string{"20:30"}, issues: eleven,
-			want: selection{issues: eleven}, ok: true, stderr: "bot-sessions continue: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
-		{name: "large range declined", args: []string{"20:30"}, issues: eleven, answer: "n",
-			stdout: "Continue? [y/N] ran no command\n", stderr: "bot-sessions continue: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
-		{name: "large range accepted", args: []string{"20:30"}, issues: eleven, answer: "y",
-			want: selection{issues: eleven}, ok: true, stdout: "Continue? [y/N] ", stderr: "bot-sessions continue: 20:30 names 11 numbers, #20 to #30\n", wantLookups: [][2]int{{20, 30}}},
+			code: 1, stderr: "bot-sessions: \"20:30\" names no issue or pull request\n", wantLookups: [][2]int{{20, 30}}},
+		{name: "large range for bot-sessions N", args: []string{"20:30"}, issues: eleven, answer: "n",
+			want: selection{issues: eleven, large: true}, ok: true, wantLookups: [][2]int{{20, 30}}},
+		{name: "large range of issues only for bot-sessions N", kinds: kindFlags{issuesOnly: true}, args: []string{"20:30"}, issues: eleven,
+			want: selection{issues: eleven, large: true}, ok: true, wantLookups: [][2]int{{20, 30}}},
+		{name: "large range for plan without a terminal", sel: "plan", args: []string{"20:30"}, issues: eleven,
+			want: selection{issues: eleven}, ok: true, stderr: note, wantLookups: [][2]int{{20, 30}}},
+		{name: "large range for plan declined", sel: "plan", args: []string{"20:30"}, issues: eleven, answer: "n",
+			stdout: "Continue? [y/N] ran no command\n", stderr: note, wantLookups: [][2]int{{20, 30}}},
+		{name: "large range for plan accepted", sel: "plan", args: []string{"20:30"}, issues: eleven, answer: "y",
+			want: selection{issues: eleven}, ok: true, stdout: "Continue? [y/N] ", stderr: note, wantLookups: [][2]int{{20, 30}}},
 		{name: "ten issues", args: []string{"20:29"}, issues: eleven, answer: "n",
 			want: selection{issues: eleven[:10]}, ok: true, wantLookups: [][2]int{{20, 29}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lookups := setRangeIssues(t, e, tc.issues...)
 			setRangeAnswer(t, e, tc.answer)
+			s := actionSelector(tc.sel, tc.kinds)
 			items, err := issuerange.ParseArgs(tc.args, true)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var stdout, stderr bytes.Buffer
 			got, code, ok := e.expandRanges(s, items, &stdout, &stderr)
-			if !slices.Equal(got.issues, tc.want.issues) || !slices.Equal(got.labels, tc.want.labels) || code != tc.code || ok != tc.ok {
+			if !slices.Equal(got.issues, tc.want.issues) || !slices.Equal(got.labels, tc.want.labels) || got.large != tc.want.large || code != tc.code || ok != tc.ok {
 				t.Errorf("expandRanges(%q) = %v, %d, %v; want %v, %d, %v", tc.args, got, code, ok, tc.want, tc.code, tc.ok)
 			}
 			if stdout.String() != tc.stdout || stderr.String() != tc.stderr {
@@ -112,16 +118,15 @@ func TestExpandRanges(t *testing.T) {
 // selectingCommands lists each command that selects issues through
 // selectIssues, with its usage line.
 var selectingCommands = map[string]string{
-	"approve":  approveUsage,
-	"build":    buildUsage,
-	"continue": continueUsage,
-	"plan":     planUsage,
-	"restart":  restartUsage,
-	"merge":    mergeUsage,
-	"end":      endUsage,
-	"review":   reviewUsage,
-	"submit":   submitUsage,
-	"wait":     waitUsage,
+	"approve": approveUsage,
+	"build":   buildUsage,
+	"plan":    planUsage,
+	"restart": restartUsage,
+	"merge":   mergeUsage,
+	"end":     endUsage,
+	"review":  reviewUsage,
+	"submit":  submitUsage,
+	"wait":    waitUsage,
 }
 
 func TestSelectionUsageErrors(t *testing.T) {
@@ -152,14 +157,40 @@ func TestSelectionUsageErrors(t *testing.T) {
 	}
 }
 
+func TestNextSelectionUsageErrors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--dry-run"}, "name at least one issue number or range, or use --all"},
+		{[]string{"--all", "14"}, "--all can't be used with numbers"},
+		{[]string{"14", "--all"}, "--all can't be used with numbers"},
+		{[]string{"14", "abc"}, `"abc" is neither an issue number nor a range FIRST:LAST`},
+		{[]string{"14", "0"}, `"0" is neither an issue number nor a range FIRST:LAST`},
+		{[]string{"14", "400:395"}, `"400:395" is a range whose FIRST is greater than its LAST`},
+		{[]string{"--issues-only", "--prs-only", "14"}, "--issues-only can't be used with --prs-only"},
+		{[]string{"--all", "--prs-only"}, "--prs-only can't be used with --all"},
+		{[]string{"--issues-only"}, "--issues-only needs at least one number or range"},
+	} {
+		e := testEnv(t, t.TempDir())
+		var stdout, stderr bytes.Buffer
+		code := e.run(tc.args, &stdout, &stderr)
+		want := "bot-sessions: " + tc.want + "\n" + nextUsage + "\n"
+		if code != 2 || stderr.String() != want || stdout.Len() != 0 {
+			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q; want 2, none and %q", tc.args, code, stdout.String(), stderr.String(), want)
+		}
+	}
+}
+
 func TestApproveRepeatedNumberActsOnce(t *testing.T) {
 	t.Parallel()
 	dir := approveRepo(t, 14)
 	e := testEnv(t, dir)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	setRangeIssues(t, e, 14)
 	code, stdout, stderr := runApproveCode(e, "14", "14", "14:14")
-	if want := "approved #14; next: bot-sessions continue 14\n"; code != 0 || stdout != want {
+	if want := "approved #14; next: bot-sessions 14\n"; code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and %q", code, stdout, stderr, want)
 	}
 }
@@ -168,8 +199,8 @@ func TestApprovePicker(t *testing.T) {
 	t.Parallel()
 	dir := approveRepo(t, 14, 16)
 	e := testEnv(t, dir)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
-	writeFile(t, filepath.Join(dir, "plans", "16.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
+	writeRendered(t, dir, 16, draftFile(16), "Plan")
 	// Down, then Space checks #16, and Enter confirms.
 	setPicker(e, "\x1b[B \r")
 	code, stdout, stderr := runApproveCode(e)
@@ -180,7 +211,7 @@ func TestApprovePicker(t *testing.T) {
 	if !strings.Contains(stdout, want) {
 		t.Errorf("stdout = %q, want the list %q", stdout, want)
 	}
-	if want := leaveAltScreen + "approved #16; next: bot-sessions continue 16\n"; !strings.HasSuffix(stdout, want) {
+	if want := leaveAltScreen + "approved #16; next: bot-sessions 16\n"; !strings.HasSuffix(stdout, want) {
 		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
 	}
 	if got, want := planFiles(t, dir), "12.md, 14.draft.md, 16.approved, 16.draft.md"; got != want {
@@ -192,7 +223,7 @@ func TestApprovePickerCancel(t *testing.T) {
 	t.Parallel()
 	dir := approveRepo(t, 14)
 	e := testEnv(t, dir)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	setPicker(e, " q")
 	code, stdout, stderr := runApproveCode(e)
 	if code != 0 || !strings.HasSuffix(stdout, leaveAltScreen+"picked no issue\n") || stderr != "" {
@@ -217,10 +248,10 @@ func TestApproveByPullRequest(t *testing.T) {
 	t.Parallel()
 	dir := approveRepo(t, 14)
 	e := testEnv(t, dir)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	calls := setPRs(t, e, map[int][]int{20: {14}}, nil)
 	code, stdout, stderr := runApproveCode(e, "20")
-	if want := "PR #20 closes #14\napproved #14; next: bot-sessions continue 14\n"; code != 0 || stdout != want {
+	if want := "PR #20 closes #14\napproved #14; next: bot-sessions 14\n"; code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and %q", code, stdout, stderr, want)
 	}
 	if want := [][]int{{20}}; !slices.EqualFunc(*calls, want, slices.Equal) {
@@ -228,14 +259,14 @@ func TestApproveByPullRequest(t *testing.T) {
 	}
 }
 
-func TestContinueByPullRequest(t *testing.T) {
+func TestNextByPullRequest(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, newStartRepo(t))
 	fakeStart(t, e, "windows")
 	setStages(t, e, map[int]gh.MergeTarget{14: openIssue}, []gh.Issue{issue(14)})
 	setPRs(t, e, map[int][]int{20: {14}}, nil)
 	ran := recordCommands(t, e)
-	code, stdout, stderr := runContinueCode(e, "20")
+	code, stdout, stderr := runNextCode(e, "20")
 	if code != 0 || !strings.HasPrefix(stdout, "PR #20 closes #14\n") {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 0 and the pull request's issue first", code, stdout, stderr)
 	}

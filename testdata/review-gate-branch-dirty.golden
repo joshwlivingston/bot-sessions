@@ -1,2 +1,2 @@
-This review session ends its turn only after the newest branch review of HEAD is done and closed. Keep the turn going and send the maintainer nothing until then.
+This review session ends its turn only after both branch reviews of HEAD, of the diff and of the pull request, are done and closed. Keep the turn going and send the maintainer nothing until then.
 - The worktree has uncommitted changes. Commit each fix, then run `bot-sessions review-branch`.

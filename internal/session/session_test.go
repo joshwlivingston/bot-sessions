@@ -46,11 +46,27 @@ func TestRecordFromRelease(t *testing.T) {
 	}
 }
 
+func TestRecordDropsContinueFromNext(t *testing.T) {
+	t.Parallel()
+	for next, want := range map[string][]string{
+		`["continue","42"]`: {"42"},
+		`["review","42"]`:   {"review", "42"},
+	} {
+		var r Session
+		if err := json.Unmarshal([]byte(`{"next":`+next+`}`), &r); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.Next(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: Next() = %q, want %q", next, got, want)
+		}
+	}
+}
+
 func TestHandOverMethods(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	base := func() *Session {
-		return &Session{Issue: 7, Mode: "plan", WrapperPID: 1, ClaudePID: 2, Worktree: "w", Started: at}
+		return &Session{Issue: 7, Mode: "plan", WrapperPID: 1, AgentPID: 2, Worktree: "w", Started: at}
 	}
 
 	s := base()
@@ -87,7 +103,7 @@ func TestHandOverMethods(t *testing.T) {
 	if got := s.TakeNext(); !reflect.DeepEqual(got, []string{"build", "7"}) {
 		t.Errorf("TakeNext() = %q", got)
 	}
-	if s.Next() != nil || !s.HandedOff() || s.WrapperPID != 0 || s.ClaudePID != 0 || s.Issue != 7 || s.Worktree != "w" {
+	if s.Next() != nil || !s.HandedOff() || s.WrapperPID != 0 || s.AgentPID != 0 || s.Issue != 7 || s.Worktree != "w" {
 		t.Errorf("after TakeNext: %+v", *s)
 	}
 
@@ -122,10 +138,11 @@ func TestSteps(t *testing.T) {
 		filesIssues bool
 		startsOver  bool
 	}{
-		{New("/r/app", 2, "draft"), false, "app/draft-2 (draft)", "", "a draft session", nil, []string{"continue", "5"}, true, false},
-		{New("/r/app", 5, "plan"), true, "app/5 (plan)", "plan 5", "the plan session for #5", nil, []string{"continue", "5"}, false, true},
-		{New("/r/app", 5, "build"), true, "app/5 (build)", "build 5", "the build session for #5", []string{"p review-gate"}, []string{"continue", "5"}, false, false},
-		{New("/r/app", 5, "review"), true, "app/5 (review)", "review 5", "the review session for #5", []string{"p review-gate --branch"}, []string{"continue", "5"}, false, false},
+		{New("/r/app", 2, "draft"), false, "app/draft-2 (draft)", "", "a draft session", nil, []string{"5"}, true, false},
+		{New("/r/app", 5, "plan"), true, "app/5 (plan)", "plan 5", "the plan session for #5", nil, []string{"5"}, false, true},
+		{New("/r/app", 5, "build"), true, "app/5 (build)", "build 5", "the build session for #5", []string{"p review-gate"}, []string{"5"}, false, false},
+		{New("/r/app", 5, "review"), true, "app/5 (review)", "review 5", "the review session for #5", []string{"p review-gate --branch"}, []string{"5"}, false, false},
+		{New("/r/app", 0, "setup"), false, "app (setup)", "", "a setup session", nil, nil, false, false},
 	} {
 		t.Run(tc.s.Mode, func(t *testing.T) {
 			st := tc.s.Step()
@@ -154,13 +171,19 @@ func TestSteps(t *testing.T) {
 	if l := New("/r/app", 3, "plan").Label(); l != "#3" {
 		t.Errorf("plan Label() = %q", l)
 	}
-	if s := (Session{Worktree: "/r/app"}); s.HasIssue() || s.Known() || s.Label() != "app" {
-		t.Errorf("a session without a mode: HasIssue() = %v, Known() = %v, Label() = %q; want false, false, app", s.HasIssue(), s.Known(), s.Label())
+	if s := (Session{Worktree: "/r/app"}); s.HasIssue() || s.Known() || s.Label() != "app" || !s.InPlace() {
+		t.Errorf("a session without a mode: HasIssue() = %v, Known() = %v, Label() = %q, InPlace() = %v; want false, false, app, true", s.HasIssue(), s.Known(), s.Label(), s.InPlace())
+	}
+	if s := New("/r/app", 0, "setup"); s.HasIssue() || !s.Known() || s.Label() != "app" || !s.InPlace() {
+		t.Errorf("a setup session: HasIssue() = %v, Known() = %v, Label() = %q, InPlace() = %v; want false, true, app, true", s.HasIssue(), s.Known(), s.Label(), s.InPlace())
+	}
+	if New("/r/app", 3, "draft").InPlace() || New("/r/app", 3, "plan").InPlace() {
+		t.Error("InPlace: want false for draft and plan")
 	}
 	for mode, want := range map[string]*Session{
-		"draft":  {Mode: "draft", Worktree: filepath.Join("/r", ".claude", "worktrees", "draft-3")},
-		"review": {Issue: 3, Mode: "review", Worktree: filepath.Join("/r", ".claude", "worktrees", "issue-3")},
-		"start":  {Issue: 3, Mode: "start", Worktree: filepath.Join("/r", ".claude", "worktrees", "issue-3")},
+		"draft":  {Mode: "draft", Worktree: filepath.Join("/r", ".bot-sessions", "worktrees", "draft-3")},
+		"review": {Issue: 3, Mode: "review", Worktree: filepath.Join("/r", ".bot-sessions", "worktrees", "issue-3")},
+		"start":  {Issue: 3, Mode: "start", Worktree: filepath.Join("/r", ".bot-sessions", "worktrees", "issue-3")},
 	} {
 		if got := New("/r", 3, mode); !reflect.DeepEqual(got, want) {
 			t.Errorf("New(%s) = %+v, want %+v", mode, got, want)
@@ -200,6 +223,8 @@ func TestOver(t *testing.T) {
 		return s
 	}
 	ends := fakeEnds{closed: []int{7}, sessions: []int{8}}
+	readyDraft := New("/r/app", 1, "draft")
+	readyDraft.ready = true
 	for _, tc := range []struct {
 		name   string
 		s      *Session
@@ -207,11 +232,13 @@ func TestOver(t *testing.T) {
 		reason string
 		over   bool
 	}{
-		{"draft that filed nothing", New("/r/app", 1, "draft"), nil, "draft session; each filed issue has a session or is closed", false},
+		{"draft that filed nothing", New("/r/app", 1, "draft"), nil, "draft session that filed no issue", false},
+		{"ready draft that filed nothing", readyDraft, nil, "draft session that filed no issue", true},
 		{"draft whose filed issues are closed or have sessions", filed(7, 8), []int{7, 8}, "draft session; each filed issue has a session or is closed", true},
 		{"draft with an open filed issue", filed(7, 9), []int{7, 9}, "draft session; each filed issue has a session or is closed", false},
 		{"build of a closed issue", New("/r/app", 7, "build"), []int{7}, "the issue is closed", true},
 		{"plan of an open issue", New("/r/app", 9, "plan"), []int{9}, "the issue is closed", false},
+		{"setup", New("/r/app", 0, "setup"), nil, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reason, over := tc.s.Step().Over(ends)
@@ -223,11 +250,11 @@ func TestOver(t *testing.T) {
 }
 
 type fakeChecks struct {
-	changed, reviewed, branchReviewed, merged, hasBranch bool
-	branch                                               string
-	since                                                time.Time
-	saved                                                int
-	err                                                  error
+	changed, reviewed, branchReviewed, merged, hasBranch, closed bool
+	branch                                                       string
+	since                                                        time.Time
+	saved, asked                                                 int
+	err, closedErr                                               error
 }
 
 func (f *fakeChecks) PlanChanged(_ string, _ int, since time.Time) (bool, error) {
@@ -240,6 +267,10 @@ func (f *fakeChecks) BranchReviewed(string) (bool, error)  { return f.branchRevi
 func (f *fakeChecks) Merged(string, string) (bool, error)  { return f.merged, nil }
 func (f *fakeChecks) SaveApproved(n int) error             { f.saved = n; return f.err }
 func (f *fakeChecks) HasBranch(string) (bool, error)       { return f.hasBranch, nil }
+func (f *fakeChecks) IssueClosed(_ string, n int) (bool, error) {
+	f.asked = n
+	return f.closed, f.closedErr
+}
 
 func TestDone(t *testing.T) {
 	t.Parallel()
@@ -255,6 +286,10 @@ func TestDone(t *testing.T) {
 	if ok, _ := plan.Step().Done(&fakeChecks{}); ok {
 		t.Error("plan without a changed draft is done")
 	}
+	closed := &fakeChecks{closed: true}
+	if ok, err := plan.Step().Done(closed); !ok || err != nil || closed.asked != 4 {
+		t.Errorf("plan with a closed issue: Done = %v, %v, asked about #%d", ok, err, closed.asked)
+	}
 	if _, _ = plan.Step().Done(f); !f.since.Equal(prompted) {
 		t.Errorf("plan Done checked since %v, want %v", f.since, prompted)
 	}
@@ -266,7 +301,9 @@ func TestDone(t *testing.T) {
 		want bool
 	}{
 		{"detached", fakeChecks{reviewed: true}, false},
+		{"detached with a closed issue", fakeChecks{closed: true}, true},
 		{"before its reviews", fakeChecks{branch: "feat/x"}, false},
+		{"before its reviews with a closed issue", fakeChecks{branch: "feat/x", closed: true}, true},
 		{"after its reviews", fakeChecks{branch: "feat/x", reviewed: true}, true},
 	} {
 		if got, _ := build.Done(&tc.f); got != tc.want {
@@ -274,8 +311,12 @@ func TestDone(t *testing.T) {
 		}
 	}
 	failed := &fakeChecks{branch: "feat/x", err: errors.New("roborev list: boom")}
-	if ok, err := build.Done(failed); ok || err == nil {
+	if ok, err := build.Done(failed); ok || err == nil || err.Error() != "roborev list: boom" {
 		t.Errorf("build with a failing roborev: %v, %v", ok, err)
+	}
+	lookup := &fakeChecks{closedErr: errors.New("gh: boom")}
+	if ok, err := build.Done(lookup); ok || err == nil || err.Error() != "gh: boom" {
+		t.Errorf("detached build with a failing issue lookup: %v, %v", ok, err)
 	}
 
 	review := New("/r", 4, "review").Step()
@@ -286,6 +327,7 @@ func TestDone(t *testing.T) {
 	}{
 		{"before its branch review", fakeChecks{branch: "feat/x", reviewed: true, merged: true}, false},
 		{"before merge", fakeChecks{branch: "feat/x", reviewed: true, branchReviewed: true}, false},
+		{"before merge with a closed issue", fakeChecks{branch: "feat/x", reviewed: true, branchReviewed: true, closed: true}, true},
 		{"after merge", fakeChecks{branch: "feat/x", reviewed: true, branchReviewed: true, merged: true}, true},
 	} {
 		if got, _ := review.Done(&tc.f); got != tc.want {
@@ -294,12 +336,12 @@ func TestDone(t *testing.T) {
 	}
 
 	draft := New("/r", 1, "draft")
-	if ok, _ := draft.Step().Done(nil); ok {
-		t.Error("draft before filing is done")
-	}
-	Draft{draft}.MarkFiled(0, false)
 	if ok, _ := draft.Step().Done(nil); !ok {
-		t.Error("draft after filing isn't done")
+		t.Error("draft before filing isn't done")
+	}
+
+	if ok, err := New("/r", 0, "setup").Step().Done(nil); ok || err != nil {
+		t.Errorf("setup Done = %v, %v, want false", ok, err)
 	}
 }
 
@@ -327,9 +369,70 @@ func TestDenyIssueCreate(t *testing.T) {
 		t.Errorf("DenyIssueCreate(draft) = %q, want none", got)
 	}
 	want := `Only a session that bot-sessions draft opens can file an issue. Run bot-sessions draft "<the finding>", or bot-sessions draft --file <path>, and keep working.`
-	for _, mode := range []string{"plan", "build", "review", "", "unknown"} {
+	for _, mode := range []string{"plan", "build", "review", "setup", "", "unknown"} {
 		if got := DenyIssueCreate(mode); got != want {
 			t.Errorf("DenyIssueCreate(%q) = %q, want %q", mode, got, want)
 		}
+	}
+}
+
+func TestAgentRecord(t *testing.T) {
+	t.Parallel()
+	data, err := json.Marshal(Session{Agent: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s Session
+	if err := json.Unmarshal(data, &s); err != nil || s.Agent != "codex" {
+		t.Errorf("agent = %q, error %v", s.Agent, err)
+	}
+}
+
+func TestLegacyAgentFlags(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ next, want []string }{
+		{[]string{"build", "7", "--provider", "codex", "--provider-args=--model opus"}, []string{"build", "7", "--agent", "codex", "--agent-args=--model opus"}},
+		{[]string{"review", "7", "--provider=codex", "--provider-args", "--model opus"}, []string{"review", "7", "--agent=codex", "--agent-args", "--model opus"}},
+		{[]string{"build", "7", "--agent", "codex", "--agent-args", "--model opus"}, []string{"build", "7", "--agent", "codex", "--agent-args", "--model opus"}},
+	} {
+		data, err := json.Marshal(map[string]any{"issue": 7, "next": tc.next})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s Session
+		if err := json.Unmarshal(data, &s); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Next(); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("Next() = %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestRemindHandOff(t *testing.T) {
+	t.Parallel()
+	s := &Session{Issue: 7, Mode: "plan"}
+	if !s.RemindHandOff() || s.RemindHandOff() {
+		t.Fatal("RemindHandOff reminded other than once")
+	}
+	data, err := json.Marshal(s)
+	if err != nil || !strings.Contains(string(data), `"handOffReminded":true`) {
+		t.Fatalf("JSON %s: %v", data, err)
+	}
+	var back Session
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.RemindHandOff() {
+		t.Error("RemindHandOff reminded again after a JSON round trip")
+	}
+	back.Prompt(time.Now())
+	if !back.RemindHandOff() {
+		t.Error("RemindHandOff stayed off after Prompt")
+	}
+	next := &Session{}
+	next.RecordNext([]string{"end"})
+	if next.RemindHandOff() {
+		t.Error("RemindHandOff reminded a session with a next command")
 	}
 }

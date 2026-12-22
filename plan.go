@@ -20,15 +20,16 @@ func newPlanCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(planSynopsis, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + planHelp,
-		Annotations: toolsAnnotation("git", "gh", "roborev", "claude", "wt", "tmux"),
+		Long:        summary + "\n\n" + planHelp + "\n\n" + autoHelp,
+		Annotations: withHandOff(toolsAnnotation("git", "gh", "roborev", "wt", "tmux")),
 		RunE: runE(func(args []string, stdout, stderr io.Writer) int {
 			return e.runPlan(all, kinds, args, stdout, stderr)
 		}),
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "plan every issue that is ready now, lacks a recorded session, and is unplanned or has a stale plan")
 	addKindFlags(cmd.Flags(), &kinds)
-	addClaudeArgsFlag(cmd, e)
+	addAgentFlags(cmd, e)
+	addAutoFlag(cmd, e)
 	return cmd
 }
 
@@ -39,8 +40,7 @@ const planUsage = "usage: " + planSynopsis
 const planHelp = selectionHelp + " " + prClosesHelp + " --all names each issue under Ready now in bot-sessions status that lacks a recorded session and is unplanned or has a stale plan. Ready now holds only issues with the " + gh.ReadyLabel + " label. An open issue without it stops the command before it opens any session."
 
 func (e *env) runPlan(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	s := selector{name: "plan", usage: planUsage, kinds: kinds, candidates: (*env).planCandidates}
-	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("plan", kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -133,6 +133,9 @@ func (e *env) planSessions(issues []int, ask bool, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := e.resolveAgents(records, issues); err != nil {
+		return err
+	}
 	sessions := make([]opening, len(issues))
 	for i, n := range issues {
 		sessions[i] = opening{Session: session.New(root, n, "plan")}
@@ -143,6 +146,9 @@ func (e *env) planSessions(issues []int, ask bool, stdout io.Writer) error {
 	// Inside a ready session, the session's tab runs the command after the
 	// session's turn ends.
 	if ok, err := e.handOff(stdout); ok || err != nil {
+		return err
+	}
+	if err := e.writeAutoFiles(issues); err != nil {
 		return err
 	}
 	return e.openNew(root, sessions, ask, nil, stdout)

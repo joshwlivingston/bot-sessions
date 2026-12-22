@@ -10,18 +10,24 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func TestArgs(t *testing.T) {
 	t.Parallel()
-	if got, want := Args("bot-sessions #9", "execute 9"), []string{"claude", "--remote-control=bot-sessions #9", "--name", "bot-sessions #9", "execute 9"}; !slices.Equal(got, want) {
+	if got, want := (Claude{}).Args("bot-sessions #9", "execute 9", nil), []string{"claude", "--remote-control=bot-sessions #9", "--name", "bot-sessions #9", "execute 9"}; !slices.Equal(got, want) {
 		t.Errorf("Args with a prompt = %q, want %q", got, want)
 	}
-	if got, want := Args("x", ""), []string{"claude", "--remote-control=x", "--name", "x"}; !slices.Equal(got, want) {
+	if got, want := (Claude{}).Args("x", "", nil), []string{"claude", "--remote-control=x", "--name", "x"}; !slices.Equal(got, want) {
 		t.Errorf("Args without a prompt = %q, want %q", got, want)
 	}
-	if got, want := Args("x", "plan 1", "--model", "opus"), []string{"claude", "--model", "opus", "--remote-control=x", "--name", "x", "plan 1"}; !slices.Equal(got, want) {
+	if got, want := (Claude{}).Args("x", "plan 1", []string{"--model", "opus"}), []string{"claude", "--model", "opus", "--remote-control=x", "--name", "x", "plan 1"}; !slices.Equal(got, want) {
 		t.Errorf("Args with extra flags = %q, want %q", got, want)
+	}
+	if got, want := (Claude{}).Args("", "set up", []string{"--model", "opus"}), []string{"claude", "--model", "opus", "set up"}; !slices.Equal(got, want) {
+		t.Errorf("Args without a name = %q, want %q", got, want)
 	}
 }
 
@@ -57,9 +63,9 @@ func TestWithSettings(t *testing.T) {
 	t.Parallel()
 	got := WithSettings([]string{"claude", "--name", "x"}, Hooks{Shell: "g", Start: []string{"r1", "r2"}, Stop: []string{"s1", "s2"}, Prompt: []string{"p"}})
 	settings := `{"hooks":{` +
-		`"PreSkillShellCommand":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell"}],` +
-		`"PreToolUse":[{"hooks":[{"command":"g","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell|Monitor"}],` +
-		`"SessionStart":[{"hooks":[{"command":"r1","shell":"bash","type":"command"},{"command":"r2","shell":"bash","type":"command"}]}],` +
+		`"PreSkillShellCommand":[{"hooks":[{"command":"g","onFailure":"block","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell"}],` +
+		`"PreToolUse":[{"hooks":[{"command":"g","onFailure":"block","shell":"bash","type":"command"}],"matcher":"Bash|PowerShell|Monitor"}],` +
+		`"SessionStart":[{"hooks":[{"command":"r1","onFailure":"block","shell":"bash","type":"command"},{"command":"r2","onFailure":"block","shell":"bash","type":"command"}]}],` +
 		`"Stop":[{"hooks":[{"command":"s1","shell":"bash","type":"command"},{"command":"s2","shell":"bash","type":"command"}]}],` +
 		`"UserPromptSubmit":[{"hooks":[{"command":"p","shell":"bash","type":"command"}]}]}}`
 	if want := []string{"claude", "--settings", settings, "--name", "x"}; !slices.Equal(got, want) {
@@ -71,36 +77,26 @@ func TestWithSettings(t *testing.T) {
 	}
 }
 
-func TestMergeProjectSettings(t *testing.T) {
+func TestSettings(t *testing.T) {
 	t.Parallel()
-	owned := func(command string) bool { return strings.HasSuffix(command, " approval") }
-	h := Hooks{Shell: "new approval"}
-	old := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-		{"type": "command", "command": "lint"},
-		{"type": "command", "command": "old approval"}
-	]}]}}`
-	got, changed, err := MergeProjectSettings([]byte(old), h, owned)
-	if err != nil || !changed {
-		t.Fatalf("MergeProjectSettings = changed %v, error %v, want a change", changed, err)
+	launch := agent.Launch{
+		Self:      "/opt/bot-sessions",
+		Argv:      []string{"claude", "go"},
+		Step:      session.Setup{Session: &session.Session{}},
+		RuleCalls: []string{"rules writing", "rules tests"},
+		RepoRules: func() map[string]bool { return map[string]bool{"rules writing": true} },
 	}
-	approval := `{"type": "command", "command": "new approval", "shell": "bash"}`
-	want := `{"hooks": {
-		"PreToolUse": [
-			{"matcher": "Bash", "hooks": [{"type": "command", "command": "lint"}]},
-			{"matcher": "Bash|PowerShell|Monitor", "hooks": [` + approval + `]}
-		],
-		"PreSkillShellCommand": [{"matcher": "Bash|PowerShell", "hooks": [` + approval + `]}]
-	}}`
-	if !sameJSON(got, []byte(want)) {
-		t.Errorf("settings =\n%s\nwant\n%s", got, want)
+	got, err := Claude{}.Settings(launch)
+	if err != nil || len(got) != 8 || !slices.Equal(got[:6], []string{"claude", "--disallowedTools", "Edit", "Write", "NotebookEdit", "--settings"}) || got[7] != "go" {
+		t.Fatalf("Settings in a setup session = %q, %v, want the denied tools before --settings", got, err)
 	}
-	if again, changed, err := MergeProjectSettings(got, h, owned); err != nil || changed || string(again) != string(got) {
-		t.Errorf("second merge = changed %v, error %v, want the file as it was", changed, err)
+	program := HookProgram("/opt/bot-sessions")
+	if !strings.Contains(got[6], program+" rules tests") || strings.Contains(got[6], "rules writing") || !strings.Contains(got[6], program+" approval") {
+		t.Errorf("settings = %s, want the approval hook and only the rule that the repository lacks", got[6])
 	}
-
-	_, _, err = MergeProjectSettings([]byte(`{"hooks": {"PreToolUse": {}}}`), h, owned)
-	if want := ".claude/settings.json: hooks.PreToolUse is map[string]interface {} instead of a list"; err == nil || err.Error() != want {
-		t.Errorf("error = %v, want %q", err, want)
+	launch.Step = nil
+	if got, err := (Claude{}).Settings(launch); err != nil || len(got) != 4 || got[1] != "--settings" {
+		t.Errorf("Settings without a step = %q, %v, want only --settings added", got, err)
 	}
 }
 
@@ -108,43 +104,43 @@ func TestReadToolUse(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name, input string
-		want        ToolUse
+		want        agent.ToolUse
 		wantErr     bool
 	}{
 		{
 			name:  "tool input command",
 			input: `{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "gh pr list"}, "command": "other", "cwd": "/r"}`,
-			want:  ToolUse{Event: "PreToolUse", Tool: "Bash", Command: "gh pr list", HasCommand: true, Cwd: "/r", ToolInput: `{"command": "gh pr list"}`},
+			want:  agent.ToolUse{Event: "PreToolUse", Tool: "Bash", Command: "gh pr list", HasCommand: true, Cwd: "/r", ToolInput: `{"command": "gh pr list"}`},
 		},
 		{
 			name:  "transcript path",
 			input: `{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "gh pr list"}, "transcript_path": "/t/s.jsonl"}`,
-			want:  ToolUse{Event: "PreToolUse", Tool: "Bash", Command: "gh pr list", HasCommand: true, ToolInput: `{"command": "gh pr list"}`, TranscriptPath: "/t/s.jsonl"},
+			want:  agent.ToolUse{Event: "PreToolUse", Tool: "Bash", Command: "gh pr list", HasCommand: true, ToolInput: `{"command": "gh pr list"}`, TranscriptPath: "/t/s.jsonl"},
 		},
 		{
 			name:  "top-level command",
 			input: `{"hook_event_name": "PreSkillShellCommand", "command": "gh pr list"}`,
-			want:  ToolUse{Event: "PreSkillShellCommand", Command: "gh pr list", HasCommand: true},
+			want:  agent.ToolUse{Event: "PreSkillShellCommand", Command: "gh pr list", HasCommand: true, Skill: true},
 		},
 		{
 			name:  "missing command",
 			input: `{"hook_event_name": "PreToolUse", "tool_input": {"file": "x"}}`,
-			want:  ToolUse{Event: "PreToolUse", ToolInput: `{"file": "x"}`},
+			want:  agent.ToolUse{Event: "PreToolUse", ToolInput: `{"file": "x"}`},
 		},
 		{
 			name:    "bad JSON",
 			input:   `{"hook_event_name": "PreSkillShellCommand", "tool_name": 1}`,
-			want:    ToolUse{Event: "PreSkillShellCommand"},
+			want:    agent.ToolUse{Event: "PreSkillShellCommand", Skill: true},
 			wantErr: true,
 		},
 	}
 	for _, tt := range tests {
-		got, err := ReadToolUse(strings.NewReader(tt.input))
+		got, err := (Claude{}).ReadToolUse(strings.NewReader(tt.input))
 		if got != tt.want || (err != nil) != tt.wantErr {
 			t.Errorf("%s: ReadToolUse = %+v, %v, want %+v with error %v", tt.name, got, err, tt.want, tt.wantErr)
 		}
 	}
-	if u, _ := ReadToolUse(strings.NewReader(`{"hook_event_name": "PreSkillShellCommand"}`)); !u.FromSkill() {
+	if u, _ := (Claude{}).ReadToolUse(strings.NewReader(`{"hook_event_name": "PreSkillShellCommand"}`)); !u.FromSkill() {
 		t.Error("FromSkill = false for PreSkillShellCommand")
 	}
 }
@@ -152,10 +148,14 @@ func TestReadToolUse(t *testing.T) {
 func TestWriteDecision(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder
-	WriteDecision(&b, "ask", "a <write> & more")
+	code := (Claude{}).WriteDecision(&b, agent.ToolUse{Event: "PreToolUse"}, agent.Decision{Kind: agent.Ask, Text: "a <write> & more"})
 	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"a \u003cwrite\u003e \u0026 more"}}` + "\n"
-	if b.String() != want {
-		t.Errorf("WriteDecision wrote %q, want %q", b.String(), want)
+	if code != 0 || b.String() != want {
+		t.Errorf("WriteDecision = %d and wrote %q, want 0 and %q", code, b.String(), want)
+	}
+	b.Reset()
+	if code := (Claude{}).WriteDecision(&b, agent.ToolUse{Skill: true}, agent.Decision{Kind: agent.Deny, Text: "no"}); code != BlockStatus || b.String() != "" {
+		t.Errorf("WriteDecision for a skill = %d and wrote %q, want %d and nothing", code, b.String(), BlockStatus)
 	}
 }
 
@@ -177,12 +177,14 @@ func TestFirstPrompts(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(folder, "notes.txt"), []byte(transcript), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := FirstPrompts(projects, []string{dir})
-	if want := []Prompt{{Text: "build 9", Cwd: "/repo/app"}}; err != nil || !slices.Equal(got, want) {
-		t.Errorf("FirstPrompts = %+v, %v, want %+v", got, err, want)
+	c := Claude{ProjectsDir: func() string { return projects }}
+	got, ok, err := c.FirstPrompts([]string{dir})
+	if want := []agent.Prompt{{Text: "build 9", Cwd: "/repo/app"}}; err != nil || !ok || !slices.Equal(got, want) {
+		t.Errorf("FirstPrompts = %+v, %v, %v, want %+v", got, ok, err, want)
 	}
-	if got, err := FirstPrompts(filepath.Join(projects, "missing"), []string{dir}); got != nil || err != nil {
-		t.Errorf("FirstPrompts with a missing folder = %+v, %v, want none", got, err)
+	c.ProjectsDir = func() string { return filepath.Join(projects, "missing") }
+	if got, ok, err := c.FirstPrompts([]string{dir}); got != nil || !ok || err != nil {
+		t.Errorf("FirstPrompts with a missing folder = %+v, %v, %v, want none", got, ok, err)
 	}
 }
 
@@ -209,18 +211,14 @@ not json
 	if err := os.WriteFile(path, []byte(transcript), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := ReadTurn(path)
+	got, err := (Claude{}).ReadTurn(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"Title: x", "Body: y"}; !slices.Equal(got.Texts, want) {
 		t.Errorf("ReadTurn Texts = %q, want %q", got.Texts, want)
 	}
-	want := []ToolResult{{Command: "gh issue create", Text: "PreToolUse:Bash hook error: denied"}, {Command: "ls", Text: "a.txt"}}
-	if !slices.Equal(got.Results, want) {
-		t.Errorf("ReadTurn Results = %q, want %q", got.Results, want)
-	}
-	if _, err := ReadTurn(filepath.Join(t.TempDir(), "missing.jsonl")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := (Claude{}).ReadTurn(filepath.Join(t.TempDir(), "missing.jsonl")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("ReadTurn with a missing file returned error %v, want fs.ErrNotExist", err)
 	}
 }
@@ -228,11 +226,11 @@ not json
 func TestReadStop(t *testing.T) {
 	t.Parallel()
 	for input, want := range map[string]string{"": "", `{"cwd": "/r"}`: "/r"} {
-		if got, err := ReadStop(strings.NewReader(input)); got != want || err != nil {
-			t.Errorf("ReadStop(%q) = %q, %v, want %q", input, got, err, want)
+		if got, err := (Claude{}).ReadStop(strings.NewReader(input)); got != want || err != nil {
+			t.Errorf("(Claude{}).ReadStop(%q) = %q, %v, want %q", input, got, err, want)
 		}
 	}
-	if _, err := ReadStop(strings.NewReader(`{"cwd": `)); err == nil {
+	if _, err := (Claude{}).ReadStop(strings.NewReader(`{"cwd": `)); err == nil {
 		t.Error("ReadStop with broken JSON returned no error")
 	}
 }
@@ -240,11 +238,11 @@ func TestReadStop(t *testing.T) {
 func TestReadTurnEvent(t *testing.T) {
 	t.Parallel()
 	input := `{"hook_event_name":"Stop","cwd":"/w","last_assistant_message":"Done.","stop_hook_active":false}`
-	got, err := ReadTurnEvent(strings.NewReader(input))
-	if want := (TurnEvent{Event: "Stop", Cwd: "/w", LastMessage: "Done."}); got != want || err != nil {
+	got, err := (Claude{}).ReadTurnEvent(strings.NewReader(input))
+	if want := (agent.TurnEvent{Event: "Stop", Cwd: "/w", LastMessage: "Done.", Ends: true}); got != want || err != nil {
 		t.Errorf("ReadTurnEvent = %+v, %v, want %+v", got, err, want)
 	}
-	if _, err := ReadTurnEvent(strings.NewReader(`{"cwd": `)); err == nil {
+	if _, err := (Claude{}).ReadTurnEvent(strings.NewReader(`{"cwd": `)); err == nil {
 		t.Error("ReadTurnEvent with broken JSON returned no error")
 	}
 }
@@ -252,26 +250,17 @@ func TestReadTurnEvent(t *testing.T) {
 func TestTurnEventKind(t *testing.T) {
 	t.Parallel()
 	for event, want := range map[string][2]bool{"Stop": {true, false}, "UserPromptSubmit": {false, true}} {
-		ev, err := ReadTurnEvent(strings.NewReader(`{"hook_event_name":"` + event + `"}`))
+		ev, err := (Claude{}).ReadTurnEvent(strings.NewReader(`{"hook_event_name":"` + event + `"}`))
 		if got := [2]bool{ev.Stop(), ev.Prompt()}; err != nil || got != want {
 			t.Errorf("%s: [Stop(), Prompt()] = %v, err %v, want %v", event, got, err, want)
 		}
 	}
 }
 
-func TestBlockStop(t *testing.T) {
-	t.Parallel()
-	var b strings.Builder
-	BlockStop(&b, "wait")
-	if want := `{"decision":"block","reason":"wait"}` + "\n"; b.String() != want {
-		t.Errorf("BlockStop wrote %q, want %q", b.String(), want)
-	}
-}
-
 func TestVersion(t *testing.T) {
 	t.Parallel()
 	// git stands in for Claude Code, because every test machine has git.
-	c := Claude{Command: func(ctx context.Context, args ...string) *exec.Cmd {
+	c := Claude{NewCmd: func(ctx context.Context, args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "git", args...)
 	}}
 	if info, err := c.Version(); err != nil || !strings.HasPrefix(info.Line, "git version ") || info.Number == "" {

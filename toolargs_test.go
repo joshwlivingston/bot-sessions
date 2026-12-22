@@ -2,7 +2,10 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
 func TestSplitWords(t *testing.T) {
@@ -20,18 +23,35 @@ func TestSplitWords(t *testing.T) {
 		{"", nil},
 	}
 	for _, tt := range tests {
-		got, err := splitWords("--claude-args", tt.value)
+		got, err := splitWords("--agent-args", tt.value)
 		if err != nil || !slices.Equal(got, tt.want) {
 			t.Errorf("splitWords(%q) = %q, %v, want %q", tt.value, got, err, tt.want)
 		}
 	}
 	for value, want := range map[string]string{
-		"--model 'opus": "--claude-args has an unclosed ' quote",
-		`--model "opus`: `--claude-args has an unclosed " quote`,
-		`--model "op\"`: `--claude-args has an unclosed " quote`,
+		"--model 'opus": "--agent-args has an unclosed ' quote",
+		`--model "opus`: `--agent-args has an unclosed " quote`,
+		`--model "op\"`: `--agent-args has an unclosed " quote`,
 	} {
-		if got, err := splitWords("--claude-args", value); err == nil || err.Error() != want {
+		if got, err := splitWords("--agent-args", value); err == nil || err.Error() != want {
 			t.Errorf("splitWords(%q) = %q, %v, want error %q", value, got, err, want)
 		}
+	}
+}
+
+func TestMixedAgentCheck(t *testing.T) {
+	t.Parallel()
+	e := testEnv(t, newStartRepo(t))
+	fakeStart(t, e, "windows")
+	e.lookPath = missingTool("claude", "codex")
+	records := []session.Session{{Mode: "build", Issue: 14, Agent: "codex"}}
+	err := e.resolveAgents(records, []int{12, 14})
+	if err == nil || !strings.Contains(err.Error(), "claude is not installed") || !strings.Contains(err.Error(), "irm https://chatgpt.com/codex/install.ps1") {
+		t.Fatalf("mixed selection: %v", err)
+	}
+	e.agent = "codex"
+	e.lookPath = missingTool("claude")
+	if err := e.resolveAgents(records, []int{12, 14}); err != nil {
+		t.Fatal(err)
 	}
 }

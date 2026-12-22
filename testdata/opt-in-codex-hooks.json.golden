@@ -1,0 +1,220 @@
+{
+  "hooks": {
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "input": {
+              "event": "Interrupt",
+              "session": "${session_id}",
+              "turn": "${turn_id}"
+            },
+            "server": "bot_sessions",
+            "tool": "check",
+            "type": "mcp_tool"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "input": {
+              "command": "${tool_input.command}",
+              "cwd": "${cwd}",
+              "event": "PermissionRequest",
+              "session": "${session_id}",
+              "turn": "${turn_id}"
+            },
+            "server": "bot_sessions",
+            "tool": "check",
+            "type": "mcp_tool"
+          }
+        ],
+        "matcher": "\\ABash\\z"
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "input": {
+              "event": "PostToolUse",
+              "id": "${tool_use_id}",
+              "session": "${session_id}",
+              "turn": "${turn_id}"
+            },
+            "server": "bot_sessions",
+            "tool": "check",
+            "type": "mcp_tool"
+          }
+        ],
+        "matcher": "\\ABash\\z"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "input": {
+              "command": "${tool_input.command}",
+              "cwd": "${cwd}",
+              "event": "PreToolUse",
+              "id": "${tool_use_id}",
+              "session": "${session_id}",
+              "transcript": "${transcript_path}",
+              "turn": "${turn_id}"
+            },
+            "server": "bot_sessions",
+            "tool": "check",
+            "type": "mcp_tool"
+          }
+        ],
+        "matcher": "\\ABash\\z"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules shared-rules; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules shared-rules }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules writing-style; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules writing-style }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules what-a-person-reads; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules what-a-person-reads }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules issue-plan-build; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules issue-plan-build }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules who-does-what; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules who-does-what }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules issues-plans-prs-commits; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules issues-plans-prs-commits }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules branch-review; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules branch-review }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules incidental-findings; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules incidental-findings }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules checklists; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules checklists }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules tests; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules tests }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 1; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules added 1 }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 2; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules added 2 }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 3; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules added 3 }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 4; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules added 4 }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 5; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules added 5 }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 6; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules added 6 }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 7; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules added 7 }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 8; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules added 8 }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 9; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules added 9 }",
+            "type": "command"
+          },
+          {
+            "additionalContextLimit": 0,
+            "command": "if command -v bot-sessions >/dev/null 2>&1; then bot-sessions rules added 10; fi",
+            "commandWindows": "if (Get-Command bot-sessions -ErrorAction SilentlyContinue) { bot-sessions rules added 10 }",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "input": {
+              "event": "Stop",
+              "session": "${session_id}",
+              "turn": "${turn_id}"
+            },
+            "server": "bot_sessions",
+            "tool": "check",
+            "type": "mcp_tool"
+          }
+        ]
+      }
+    ]
+  }
+}

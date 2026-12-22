@@ -20,6 +20,7 @@ var adapters = map[string]string{
 	"git":      "internal/git",
 	"gh":       "internal/gh",
 	"claude":   "internal/claude",
+	"codex":    "internal/codex",
 	"roborev":  "internal/roborev",
 	"tmux":     "internal/runner",
 	"wt":       "internal/runner",
@@ -30,7 +31,8 @@ var adapters = map[string]string{
 // a program whose name a variable holds, as FILE:FUNCTION, with the reason
 // each one is safe.
 var adapterAllowlist = map[string]string{
-	"session.go:sessionCommand":          "sends claude.Program to e.claude.Cmd first",
+	"session.go:sessionCommand":          "starts its program through the agent's Command",
+	"internal/broker/broker.go:Run":      "runs the session's shell with a command that the maintainer approved",
 	"interrupt_windows.go:sendInterrupt": "runs bot-sessions itself",
 	"queue.go:defaultStartPoller":        "runs bot-sessions itself",
 	"session.go:runNext":                 "runs bot-sessions itself",
@@ -144,8 +146,8 @@ func programName(arg ast.Expr) (string, bool) {
 			return name, true
 		}
 	case *ast.SelectorExpr:
-		if pkg, ok := a.X.(*ast.Ident); ok && pkg.Name == "claude" && a.Sel.Name == "Program" {
-			return "claude", true
+		if pkg, ok := a.X.(*ast.Ident); ok && (pkg.Name == "claude" || pkg.Name == "codex") && a.Sel.Name == "Program" {
+			return pkg.Name, true
 		}
 	}
 	return "", false
@@ -178,10 +180,10 @@ func TestAdapterViolations(t *testing.T) {
 	}
 }
 
-// claudeFormats lists string literals that only Claude Code's formats use.
+// The agent adapters share hook event names and JSON fields.
 var claudeFormats = []string{"--settings", "hookSpecificOutput", "hook_event_name", "tool_input", "PreToolUse", "PreSkillShellCommand", "SessionStart", "Stop", "UserPromptSubmit", ".claude/settings.json", ".jsonl"}
 
-// TestClaudeFormats fails when code outside internal/claude holds a string
+// TestClaudeFormats fails when code outside an agent adapter holds a string
 // literal that names one of Claude Code's flags, settings, hook fields or
 // transcript files. It matches whole literals, because help text names
 // .claude/settings.json and PreToolUse for people to read.
@@ -194,7 +196,7 @@ func TestClaudeFormats(t *testing.T) {
 		}
 		slash := filepath.ToSlash(path)
 		if d.IsDir() {
-			if slash == "internal/claude" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
+			if slash == "internal/claude" || slash == "internal/codex" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && slash != "." {
 				return filepath.SkipDir
 			}
 			return nil
@@ -235,20 +237,22 @@ func TestClaudeFormats(t *testing.T) {
 // t.Setenv, as PATH:TEST with PATH relative to the module root, with the
 // reason each one runs alone.
 var serialTests = map[string]string{
-	"internal/approval/approval_test.go:TestSplitsQuotes":                  "stubs the package's PowerShell lookup",
-	"internal/approval/approval_test.go:TestBodyFileSource":                "swaps the package's goos and cygpath",
-	"internal/approval/approval_test.go:TestSessionCommandPrompt":          "swaps the package's goos and cygpath",
-	"internal/approval/approval_test.go:TestWithoutCygpath":                "swaps the package's goos and cygpath",
-	"internal/approval/approval_test.go:TestReviewGatePrompt":              "swaps the package's findJob",
-	"internal/chatcheck/chatcheck_test.go:TestCheck":                       "swaps the package's Wait",
-	"internal/chatcheck/chatcheck_test.go:TestCheckWaitsForLateText":       "swaps the package's Wait",
-	"session_test.go:TestSessionReleasesClaimWhenClaudeFailsToStart":       "runs the session wrapper in the test process, which changes its folder",
-	"session_test.go:TestSessionFreshFailureNamesTheRecovery":              "runs the session wrapper in the test process, which changes its folder",
-	"session_test.go:TestDraftSessionKeepsThePromptWhenClaudeFailsToStart": "runs the session wrapper in the test process, which changes its folder",
-	"session_test.go:TestDraftSessionOutsideARepositoryNamesThePrompt":     "runs the session wrapper in the test process, which changes its folder",
-	"wait_unix_test.go:TestWaitStopsOnInterrupt":                           "sends SIGINT, which reaches every test that waits for it",
-	"main_test.go:TestCompleteWritesNothingToStderr":                       "a completion request points os.Stderr at the null device",
-	"main_test.go:TestCompleteFlagErrorWritesNothingToStderr":              "a completion request points os.Stderr at the null device",
+	"internal/approval/approval_test.go:TestSplitsQuotes":                      "stubs the package's PowerShell lookup",
+	"internal/approval/approval_test.go:TestBodyFileSource":                    "swaps the package's goos and cygpath",
+	"internal/approval/approval_test.go:TestSessionCommandPrompt":              "swaps the package's goos and cygpath",
+	"internal/approval/approval_test.go:TestWithoutCygpath":                    "swaps the package's goos and cygpath",
+	"internal/approval/approval_test.go:TestReviewGatePrompt":                  "swaps the package's findJob",
+	"internal/chatcheck/chatcheck_test.go:TestCheck":                           "swaps the package's Wait",
+	"internal/chatcheck/chatcheck_test.go:TestCheckWaitsForLateText":           "swaps the package's Wait",
+	"internal/chatcheck/chatcheck_test.go:TestCheckDeniesFirst":                "swaps the package's Wait",
+	"session_test.go:TestSessionReleasesClaimWhenClaudeFailsToStart":           "runs the session wrapper in the test process, which changes its folder",
+	"session_test.go:TestSessionFreshFailureNamesTheRecovery":                  "runs the session wrapper in the test process, which changes its folder",
+	"session_test.go:TestDraftSessionKeepsThePromptWhenClaudeFailsToStart":     "runs the session wrapper in the test process, which changes its folder",
+	"session_test.go:TestDraftSessionOutsideARepositoryNamesThePrompt":         "runs the session wrapper in the test process, which changes its folder",
+	"session_test.go:TestSessionWithoutIssueDropsRecordWhenClaudeFailsToStart": "runs the session wrapper in the test process, which changes its folder",
+	"wait_unix_test.go:TestWaitStopsOnInterrupt":                               "sends SIGINT, which reaches every test that waits for it",
+	"main_test.go:TestCompleteWritesNothingToStderr":                           "a completion request points os.Stderr at the null device",
+	"main_test.go:TestCompleteFlagErrorWritesNothingToStderr":                  "a completion request points os.Stderr at the null device",
 }
 
 // TestTestsRunInParallel fails on each t.Chdir call in the module's test

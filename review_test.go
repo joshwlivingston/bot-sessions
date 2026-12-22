@@ -15,7 +15,7 @@ import (
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
 
-// fakeReview fakes continue's tools and GitHub. openPRs lists, by issue, the
+// fakeReview fakes bot-sessions N's tools and GitHub. openPRs lists, by issue, the
 // open pull requests that close it, and heads names each pull request's
 // head branch in the repository me/r.
 func fakeReview(t *testing.T, e *env, prs map[int][]int, openPRs map[int][]int, heads map[int]string) *[][]string {
@@ -137,7 +137,7 @@ func TestReviewHandsOverBuildSession(t *testing.T) {
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
 	wrapper := startSleeper(t)
 	claude := startSleeper(t)
-	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, ClaudePID: claude.pid, Worktree: wt, Started: claude.started})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, AgentPID: claude.pid, Worktree: wt, Started: claude.started})
 	code, stdout, stderr := runReviewCode(e, "14")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
@@ -161,7 +161,7 @@ func TestReviewHandsOffInsideBuildSession(t *testing.T) {
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
 	wrapper := startSleeper(t)
 	claude := startSleeper(t)
-	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, ClaudePID: claude.pid, Worktree: wt, Started: claude.started})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, AgentPID: claude.pid, Worktree: wt, Started: claude.started})
 	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
 	code, stdout, stderr := runReviewCode(e, "14")
@@ -199,25 +199,25 @@ func TestReviewHandsOffInsideBuildSession(t *testing.T) {
 	assertReviewSession(t, e, *argvs, wt, 14)
 }
 
-func TestReviewHandOffKeepsClaudeArgs(t *testing.T) {
+func TestReviewHandOffKeepsAgentArgs(t *testing.T) {
 	dir := newStartRepo(t)
 	e := testEnv(t, dir)
 	argvs := fakeReview(t, e, nil, nil, nil)
 	wt := branchWorktree(t, e, dir, 14, "feat/x")
 	wrapper := startSleeper(t)
 	claude := startSleeper(t)
-	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, ClaudePID: claude.pid, Worktree: wt, Started: claude.started})
+	addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, AgentPID: claude.pid, Worktree: wt, Started: claude.started})
 	readyReviews(t, e, wt)
 	t.Setenv(worktreeEnv, wt)
-	code, stdout, stderr := runReviewCode(e, "14", "--claude-args", "--model opus")
-	if want := `then bot-sessions review 14 --claude-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
+	code, stdout, stderr := runReviewCode(e, "14", "--agent-args", "--model opus")
+	if want := `then bot-sessions review 14 --agent-args "--model opus" runs in its tab` + "\n"; code != 0 || !strings.HasSuffix(stdout, want) || stderr != "" {
 		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0 and stdout ending in %q", code, stdout, stderr, want)
 	}
 	records, err := e.loadSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"review", "14", "--claude-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next(), want) {
+	if want := []string{"review", "14", "--agent-args", "--model opus"}; len(records) != 1 || !slices.Equal(records[0].Next(), want) {
 		t.Fatalf("records = %+v, want the build session with next command %q", records, want)
 	}
 
@@ -311,6 +311,39 @@ func TestReviewRestoresMissingWorktree(t *testing.T) {
 	}
 }
 
+func TestReviewReplacesDeletedWorktreeOnBranch(t *testing.T) {
+	t.Parallel()
+	dir := newStartRepo(t)
+	e := testEnv(t, dir)
+	tip := pushBranch(t, dir)
+	parent := t.TempDir()
+	gone := filepath.Join(parent, "gone")
+	live := filepath.Join(parent, "live")
+	mustGit(t, dir, "worktree", "add", "-q", "-b", "feat/x", gone, "origin/main")
+	mustGit(t, dir, "worktree", "add", "-q", "--detach", live)
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	argvs := fakeReview(t, e, nil, map[int][]int{14: {30}}, map[int]string{30: "feat/x"})
+	code, _, stderr := runReviewCode(e, "14")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
+	}
+	wt := worktreeOf(t, e, 14)
+	if got := mustGit(t, wt, "rev-parse", "HEAD"); got != tip {
+		t.Errorf("worktree HEAD = %s, want the pull request's head %s", got, tip)
+	}
+	assertReviewSession(t, e, *argvs, wt, 14)
+	paths, err := e.git.AllWorktreePaths(dir)
+	names := make([]string, len(paths))
+	for i, p := range paths {
+		names[i] = filepath.Base(p)
+	}
+	if err != nil || !slices.Contains(names, "live") || slices.Contains(names, "gone") {
+		t.Errorf("worktrees = %q, %v, want %s listed and %s dropped", paths, err, live, gone)
+	}
+}
+
 func TestReviewLeavesBranchCheckedOutElsewhere(t *testing.T) {
 	t.Parallel()
 	dir := newStartRepo(t)
@@ -364,7 +397,7 @@ func TestCheckOutsideSession(t *testing.T) {
 	t.Parallel()
 	e := testEnv(t, t.TempDir())
 	repo := t.TempDir()
-	wt := filepath.Join(repo, ".claude", "worktrees", "issue-14")
+	wt := filepath.Join(repo, ".bot-sessions", "worktrees", "issue-14")
 	if err := os.MkdirAll(wt, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +612,7 @@ func TestReviewInsideBuildSessionGoesLast(t *testing.T) {
 			}
 			wrapper := startSleeper(t)
 			claude := startSleeper(t)
-			addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, ClaudePID: claude.pid, Worktree: wt, Started: claude.started})
+			addRecord(t, e, session.Session{Issue: 14, Mode: "build", WrapperPID: wrapper.pid, AgentPID: claude.pid, Worktree: wt, Started: claude.started})
 			readyReviews(t, e, wt)
 			t.Setenv(worktreeEnv, wt)
 			code, stdout, stderr := runReviewCode(e, "14", "16")
@@ -601,6 +634,47 @@ func TestReviewInsideBuildSessionGoesLast(t *testing.T) {
 			}
 			if !wrapper.running() {
 				t.Error("the build session was ended")
+			}
+		})
+	}
+}
+
+func TestSwitchAgentForReview(t *testing.T) {
+	for _, to := range []string{"claude", "codex"} {
+		t.Run(to, func(t *testing.T) {
+			root := newStartRepo(t)
+			e := testEnv(t, root)
+			tabs := fakeReview(t, e, nil, map[int][]int{14: {27}}, map[int]string{27: "feat/x"})
+			wt := branchWorktree(t, e, root, 14, "feat/x")
+			from := "claude"
+			if to == "claude" {
+				from = "codex"
+			}
+			wrapper := startSleeper(t)
+			addRecord(t, e, session.Session{Agent: from, Issue: 14, Mode: "build", WrapperPID: wrapper.pid, Worktree: wt, Started: wrapper.started})
+			readyReviews(t, e, wt)
+			t.Setenv(worktreeEnv, wt)
+			if code, _, diag := runReviewCode(e, "14", "--agent", to); code != 0 {
+				t.Fatal(diag)
+			}
+			input := turnInput("Stop", wt, "Done.")
+			if from == "codex" {
+				codexTurn(t, e, input)
+			} else {
+				runSessionHookWith(t, e, input)
+			}
+			os.Unsetenv(worktreeEnv)
+			next, err := e.takeNext(wt)
+			if err != nil || len(next) == 0 {
+				t.Fatalf("handoff %v: %v", next, err)
+			}
+			var out, diag bytes.Buffer
+			if code := e.run(next, &out, &diag); code != 0 {
+				t.Fatal(diag.String())
+			}
+			assertReviewSession(t, e, *tabs, wt, 14)
+			if !slices.Contains((*tabs)[0], to) || strings.TrimSpace(mustGit(t, wt, "branch", "--show-current")) != "feat/x" {
+				t.Fatalf("review %q", *tabs)
 			}
 		})
 	}

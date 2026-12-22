@@ -3,29 +3,9 @@ package claude
 import (
 	"encoding/json"
 	"io"
+
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 )
-
-// ToolUse is the input of a hook that runs before a tool or a skill's shell
-// command.
-type ToolUse struct {
-	Event string
-	Tool  string
-	// Command is the shell command, and HasCommand reports whether the input
-	// holds one.
-	Command    string
-	HasCommand bool
-	Cwd        string
-	// ToolInput is the tool's input as raw JSON.
-	ToolInput string
-	// TranscriptPath is the session's transcript file.
-	TranscriptPath string
-}
-
-// FromSkill reports whether a skill's shell command started the hook. A
-// skill's shell command can only run or be blocked.
-func (u ToolUse) FromSkill() bool {
-	return u.Event == "PreSkillShellCommand"
-}
 
 // BlockStatus is the exit status that blocks a skill's shell command.
 const BlockStatus = 2
@@ -33,7 +13,7 @@ const BlockStatus = 2
 // ReadToolUse reads a tool hook's input. The command comes from the tool's
 // input, or from the top-level command of a skill's shell command. On an
 // error, the fields that decoded are kept.
-func ReadToolUse(r io.Reader) (ToolUse, error) {
+func (Claude) ReadToolUse(r io.Reader) (agent.ToolUse, error) {
 	var in struct {
 		HookEventName string          `json:"hook_event_name"`
 		ToolName      string          `json:"tool_name"`
@@ -46,7 +26,7 @@ func ReadToolUse(r io.Reader) (ToolUse, error) {
 	if err == nil {
 		err = json.Unmarshal(data, &in)
 	}
-	u := ToolUse{Event: in.HookEventName, Tool: in.ToolName, Cwd: in.Cwd, ToolInput: string(in.ToolInput), TranscriptPath: in.Transcript}
+	u := agent.ToolUse{Event: in.HookEventName, Tool: in.ToolName, Cwd: in.Cwd, ToolInput: string(in.ToolInput), TranscriptPath: in.Transcript, Skill: in.HookEventName == "PreSkillShellCommand"}
 	var ti struct {
 		Command *string `json:"command"`
 	}
@@ -59,20 +39,25 @@ func ReadToolUse(r io.Reader) (ToolUse, error) {
 }
 
 // WriteDecision writes a tool hook's decision, ask or deny, with the reason
-// that the permission prompt shows.
-func WriteDecision(w io.Writer, decision, reason string) {
+// that the permission prompt shows. A skill's shell command can't ask, so
+// it gets BlockStatus and no output instead.
+func (Claude) WriteDecision(w io.Writer, u agent.ToolUse, d agent.Decision) int {
+	if u.FromSkill() {
+		return BlockStatus
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"hookSpecificOutput": map[string]string{
 			"hookEventName":            "PreToolUse",
-			"permissionDecision":       decision,
-			"permissionDecisionReason": reason,
+			"permissionDecision":       d.Kind,
+			"permissionDecisionReason": d.Text,
 		},
 	})
+	return 0
 }
 
 // ReadStop reads the Stop hook's input and returns its working directory.
 // Empty input yields "".
-func ReadStop(r io.Reader) (cwd string, err error) {
+func (Claude) ReadStop(r io.Reader) (cwd string, err error) {
 	var input struct {
 		Cwd string `json:"cwd"`
 	}
@@ -83,27 +68,8 @@ func ReadStop(r io.Reader) (cwd string, err error) {
 	return input.Cwd, err
 }
 
-// TurnEvent is the input of a Stop or UserPromptSubmit hook.
-type TurnEvent struct {
-	Event string
-	Cwd   string
-	// LastMessage is the text of Claude Code's last message in the turn. A
-	// Stop hook gets it.
-	LastMessage string
-}
-
-// Stop reports whether a Stop hook sent the event.
-func (e TurnEvent) Stop() bool {
-	return e.Event == "Stop"
-}
-
-// Prompt reports whether a UserPromptSubmit hook sent the event.
-func (e TurnEvent) Prompt() bool {
-	return e.Event == "UserPromptSubmit"
-}
-
 // ReadTurnEvent reads a Stop or UserPromptSubmit hook's input.
-func ReadTurnEvent(r io.Reader) (TurnEvent, error) {
+func (Claude) ReadTurnEvent(r io.Reader) (agent.TurnEvent, error) {
 	var in struct {
 		HookEventName        string `json:"hook_event_name"`
 		Cwd                  string `json:"cwd"`
@@ -113,11 +79,11 @@ func ReadTurnEvent(r io.Reader) (TurnEvent, error) {
 	if err == nil {
 		err = json.Unmarshal(data, &in)
 	}
-	return TurnEvent{Event: in.HookEventName, Cwd: in.Cwd, LastMessage: in.LastAssistantMessage}, err
-}
-
-// BlockStop writes the Stop hook's output that keeps the turn going, with
-// the reason Claude Code reads.
-func BlockStop(w io.Writer, reason string) {
-	_ = json.NewEncoder(w).Encode(map[string]string{"decision": "block", "reason": reason})
+	return agent.TurnEvent{
+		Event:       in.HookEventName,
+		Cwd:         in.Cwd,
+		LastMessage: in.LastAssistantMessage,
+		Ends:        in.HookEventName == "Stop",
+		Prompted:    in.HookEventName == "UserPromptSubmit",
+	}, err
 }

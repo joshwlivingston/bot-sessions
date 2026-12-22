@@ -49,9 +49,12 @@ func planFiles(t *testing.T, dir string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Each test that writes a plan form checks it on its own.
 	var names []string
 	for _, e := range entries {
-		names = append(names, e.Name())
+		if filepath.Ext(e.Name()) != ".json" {
+			names = append(names, e.Name())
+		}
 	}
 	return strings.Join(names, ", ")
 }
@@ -62,14 +65,14 @@ func TestApprove(t *testing.T) {
 	e := testEnv(t, dir)
 	draft14 := filepath.Join(dir, "plans", "14.draft.md")
 	draft16 := filepath.Join(dir, "plans", "16.draft.md")
-	writeFile(t, draft14, "# Plan\r\n\r\n- Step one\r\n")
-	writeFile(t, draft16, "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Step one")
+	writeRendered(t, dir, 16, draftFile(16), "Plan")
 	code, stdout, stderr := runApproveCode(e, "14", "16")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
 	h14, h16 := hashObject(t, draft14), hashObject(t, draft16)
-	want := "approved #14; next: bot-sessions continue 14\napproved #16; next: bot-sessions continue 16\n"
+	want := "approved #14; next: bot-sessions 14\napproved #16; next: bot-sessions 16\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
@@ -92,12 +95,12 @@ func TestApproveAll(t *testing.T) {
 	dir := approveRepo(t, 14)
 	e := testEnv(t, dir)
 	writeFile(t, filepath.Join(dir, "plans", "12.draft.md"), "# Plan\n")
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	code, stdout, stderr := runApproveCode(e, "--all")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if want := "approved #14; next: bot-sessions continue 14\n"; stdout != want {
+	if want := "approved #14; next: bot-sessions 14\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if got, want := planFiles(t, dir), "12.draft.md, 12.md, 14.approved, 14.draft.md"; got != want {
@@ -143,7 +146,7 @@ func TestApproveSavedPlan(t *testing.T) {
 	e := testEnv(t, dir)
 	writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
 	code, stdout, stderr := runApproveCode(e, "14")
-	if want := "#14's plan is already saved in plans/14.md; next: bot-sessions continue 14\n"; code != 0 || stdout != want {
+	if want := "#14's plan is already saved in plans/14.md; next: bot-sessions 14\n"; code != 0 || stdout != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
 	}
 	if got, want := planFiles(t, dir), "12.md, 14.md"; got != want {
@@ -195,7 +198,7 @@ func TestPlanReady(t *testing.T) {
 			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan, revised\n")
 		}, false, false},
 		{"unapproved draft", func(t *testing.T, dir string) {
-			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+			writeRendered(t, dir, 14, draftFile(14), "Plan")
 		}, false, false},
 		{"saved", func(t *testing.T, dir string) {
 			writeFile(t, filepath.Join(dir, "plans", "14.md"), "# Plan\n")
@@ -235,13 +238,53 @@ func TestApproveRecordedPlanWithoutGitHub(t *testing.T) {
 	t.Parallel()
 	dir := approveRepo(t, 14)
 	e := testEnv(t, dir)
-	writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+	writeRendered(t, dir, 14, draftFile(14), "Plan")
 	calls := setPRs(t, e, nil, errors.New("gh is offline"))
 	code, stdout, stderr := runApproveCode(e, "14", "20")
-	if want := "approved #14; next: bot-sessions continue 14\n"; code != 1 || stdout != want || stderr != "bot-sessions approve: gh is offline\n" {
+	if want := "approved #14; next: bot-sessions 14\n"; code != 1 || stdout != want || stderr != "bot-sessions approve: gh is offline\n" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q; want 1, %q and the lookup error", code, stdout, stderr, want)
 	}
 	if want := [][]int{{20}}; !slices.EqualFunc(*calls, want, slices.Equal) {
 		t.Errorf("lookups = %v, want %v", *calls, want)
+	}
+}
+
+func TestApproveRefusesUnrenderedDraft(t *testing.T) {
+	t.Parallel()
+	const again = "run bot-sessions render-plan 14"
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		want  string
+	}{
+		{"hand-written draft", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan\n")
+		}, "#14 stays unapproved: plans/14.json is missing; write the plan form there and " + again + "\n"},
+		{"draft edited after rendering", func(t *testing.T, dir string) {
+			writeRendered(t, dir, 14, draftFile(14), "Plan")
+			writeFile(t, filepath.Join(dir, "plans", "14.draft.md"), "# Plan, edited\n")
+		}, "#14 stays unapproved: plans/14.draft.md differs from the rendering of plans/14.json; " + again + "\n"},
+		{"form edited after rendering", func(t *testing.T, dir string) {
+			writeRendered(t, dir, 14, draftFile(14), "Plan")
+			writeFile(t, filepath.Join(dir, "plans", "14.json"), planForm("Other"))
+		}, "#14 stays unapproved: plans/14.draft.md differs from the rendering of plans/14.json; " + again + "\n"},
+		{"invalid form", func(t *testing.T, dir string) {
+			writeRendered(t, dir, 14, draftFile(14), "Plan")
+			writeFile(t, filepath.Join(dir, "plans", "14.json"), `{"branch": "feat/x"}`)
+		}, "#14 stays unapproved: plans/14.json is invalid; fix it and " + again + ":\nsteps: add at least one step\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := approveRepo(t, 14)
+			e := testEnv(t, dir)
+			tt.setup(t, dir)
+			code, stdout, stderr := runApproveCode(e, "14")
+			if code != 0 || stdout != tt.want {
+				t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, tt.want)
+			}
+			if got, want := planFiles(t, dir), "12.md, 14.draft.md"; got != want {
+				t.Errorf("plan files = %q, want %q", got, want)
+			}
+		})
 	}
 }

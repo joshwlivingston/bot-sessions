@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/roborev"
 	"github.com/spf13/cobra"
@@ -26,7 +28,7 @@ func newMergeCmd(e *env) *cobra.Command {
 			return e.runMerge(all, kinds, args, stdout, stderr)
 		}),
 	}
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "merge the pull request of every open issue whose only open pull request passed its branch review")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "merge the pull request of every open issue whose only open pull request passed its branch reviews")
 	addKindFlags(cmd.Flags(), &kinds)
 	return cmd
 }
@@ -35,23 +37,23 @@ const mergeSynopsis = "bot-sessions merge (--all | N...)"
 
 const mergeUsage = "usage: " + mergeSynopsis
 
-const mergeHelp = selectionHelp + " An issue number names the open pull request in this repository that closes the issue. A pull request number names that pull request. --all names each open issue with exactly one open pull request, whose branch review is done and closed."
+const mergeHelp = selectionHelp + " An issue number names the open pull request in this repository that closes the issue. A pull request number names that pull request. --all names each open issue with exactly one open pull request, whose branch reviews are done and closed. Each pull request merges only when its branch reviews are done and closed, every CI check on its head passed, and its branch merges into the base branch without conflicts."
 
 func (e *env) runMerge(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	s := selector{name: "merge", usage: mergeUsage, kinds: kinds, candidates: func(e *env) ([]candidate, error) {
-		return e.stepCandidates(func(s step) bool { return s.args[0] == "merge" })
-	}}
-	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("merge", kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
 	// merge finds each issue's open pull request itself, so it takes the
 	// numbers as named, and the issues that --all or the picker named.
-	numbers := sel.named
-	if numbers == nil {
-		numbers = sel.issues
+	return e.merge(sel.mergeNumbers(), stdout, stderr)
+}
+
+func (sel selection) mergeNumbers() []int {
+	if sel.named != nil {
+		return sel.named
 	}
-	return e.merge(numbers, stdout, stderr)
+	return sel.issues
 }
 
 // merge squash-merges each pull request that the numbers name, and returns
@@ -101,10 +103,19 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 			prs = append(prs, pr)
 		}
 	}
-	var heads map[int]string
+	if e.approved != nil && !slices.Equal(prs, e.approved.Targets.PRs) {
+		fail("%v", broker.ErrApproval)
+	}
+	var heads map[int]gh.Head
 	if !failed {
 		var problems []string
 		heads, problems = e.checkBranchReviews(root, remote, prs)
+		repo := e.handoverRepo(root, remote)
+		for _, pr := range prs {
+			if head, ok := heads[pr]; ok {
+				problems = append(problems, prReadyProblems(pr, head, repo)...)
+			}
+		}
 		for _, problem := range problems {
 			fail("%s", problem)
 		}
@@ -115,7 +126,7 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 	}
 	for i, pr := range prs {
 		fmt.Fprintf(stdout, "merging PR #%d\n", pr)
-		if err := e.mergePR(e, root, remote, pr, heads[pr], stdout, stderr); err != nil {
+		if err := e.mergePR(e, root, remote, pr, heads[pr].SHA, stdout, stderr); err != nil {
 			fmt.Fprintf(stderr, "bot-sessions merge: PR #%d: %v\n", pr, err)
 			fmt.Fprintf(stderr, "bot-sessions merge: left unmerged: %s\n", refs(prs[i:]))
 			return 1
@@ -124,11 +135,11 @@ func (e *env) merge(numbers []int, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// checkBranchReviews returns each pull request's head commit, and lists each
-// pull request whose head lacks a branch review that is done and closed,
-// with the command that reviews it.
-func (e *env) checkBranchReviews(root, remote string, prs []int) (heads map[int]string, problems []string) {
-	heads = map[int]string{}
+// checkBranchReviews returns each pull request's head, and lists each
+// branch review of a pull request's head that is missing, unfinished or
+// open, with the command that reviews it.
+func (e *env) checkBranchReviews(root, remote string, prs []int) (heads map[int]gh.Head, problems []string) {
+	heads = map[int]gh.Head{}
 	for _, pr := range prs {
 		head, err := e.fetchPRHead(e, root, remote, pr)
 		if err != nil {
@@ -140,35 +151,74 @@ func (e *env) checkBranchReviews(root, remote string, prs []int) (heads map[int]
 			problems = append(problems, fmt.Sprintf("PR #%d: roborev list: %v", pr, err))
 			continue
 		}
-		var newest *roborev.Job
-		for i, j := range jobs {
-			if j.GitRef == branchReviewRef(head.SHA) && (newest == nil || j.ID > newest.ID) {
-				newest = &jobs[i]
+		heads[pr] = head
+		short := shortSHA(head.SHA)
+		for _, kind := range branchReviewKinds {
+			var newest *roborev.Job
+			for i, j := range jobs {
+				if j.GitRef == kind.prefix+head.SHA && (newest == nil || j.ID > newest.ID) {
+					newest = &jobs[i]
+				}
 			}
+			var state string
+			switch {
+			case newest == nil:
+				state = "lacks a " + kind.noun
+			case newest.Status != "done":
+				state = fmt.Sprintf("has %s job %d with status %s", kind.noun, newest.ID, newest.Status)
+			case !newest.Closed:
+				state = fmt.Sprintf("has %s job %d, which is open", kind.noun, newest.ID)
+			default:
+				continue
+			}
+			problems = append(problems, fmt.Sprintf("PR #%d at %s %s; run %s", pr, short, state, e.selfCommand("review", strconv.Itoa(pr))))
 		}
-		heads[pr] = head.SHA
-		short := head.SHA
-		if len(short) > 7 {
-			short = short[:7]
-		}
-		var state string
-		switch {
-		case newest == nil:
-			state = "lacks a branch review"
-		case newest.Status != "done":
-			state = fmt.Sprintf("has branch review job %d with status %s", newest.ID, newest.Status)
-		case !newest.Closed:
-			state = fmt.Sprintf("has branch review job %d, which is open", newest.ID)
-		default:
-			continue
-		}
-		problems = append(problems, fmt.Sprintf("PR #%d at %s %s; run %s", pr, short, state, e.selfCommand("review", strconv.Itoa(pr))))
 	}
 	return heads, problems
 }
 
-// defaultBranchReviewPassed reports whether pull request pr's head has a branch
-// review that is done and closed.
+// prReadyProblems lists what keeps pull request pr from merging besides its
+// branch reviews: CI checks on its head that are running or failed, and a
+// conflict with its base branch. repo, as OWNER/NAME, goes into the command
+// that waits for the checks.
+func prReadyProblems(pr int, head gh.Head, repo string) []string {
+	var problems []string
+	running, failed := head.CI()
+	if len(running) > 0 {
+		problems = append(problems, fmt.Sprintf("PR #%d at %s has CI checks that are still running: %s; run gh pr checks %d --repo %s --watch", pr, shortSHA(head.SHA), gh.CheckNames(running), pr, repo))
+	}
+	if len(failed) > 0 {
+		problems = append(problems, fmt.Sprintf("PR #%d at %s has failed CI checks: %s", pr, shortSHA(head.SHA), gh.CheckNames(failed)))
+	}
+	switch head.Mergeable {
+	case "MERGEABLE":
+	case "CONFLICTING":
+		problems = append(problems, fmt.Sprintf("PR #%d conflicts with %s", pr, head.Base))
+	default:
+		problems = append(problems, fmt.Sprintf("GitHub is still checking PR #%d for conflicts with %s; run the command again", pr, head.Base))
+	}
+	return problems
+}
+
+// handoverRepo is the upstream remote's repository as OWNER/NAME, for the
+// --repo flag of a command that the maintainer runs.
+func (e *env) handoverRepo(root, remote string) string {
+	if repo := e.git.RemoteRepo(root, remote); repo != "" {
+		return repo
+	}
+	return unknownRepo
+}
+
+// shortSHA is a commit's first seven characters.
+func shortSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
+}
+
+// defaultBranchReviewPassed reports whether both branch reviews of pull
+// request pr's head are done and closed.
 func defaultBranchReviewPassed(e *env, root, remote string, pr int) bool {
 	_, problems := e.checkBranchReviews(root, remote, []int{pr})
 	return len(problems) == 0

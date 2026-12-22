@@ -1,33 +1,97 @@
 # bot-sessions
 
 <div align="center">
-    <a href="https://github.com/joshwlivingston/bot-sessions/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/joshwlivingston/bot-sessions/ci.yml?branch=main&label=CI" alt="CI"></a>
+  <a href="https://github.com/joshwlivingston/bot-sessions/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/joshwlivingston/bot-sessions/ci.yml?label=CI" alt="CI"></a>
   <a href="https://github.com/joshwlivingston/bot-sessions/releases"><img src="https://img.shields.io/github/v/release/joshwlivingston/bot-sessions?include_prereleases" alt="Release"></a>
   <img src="https://img.shields.io/github/go-mod/go-version/joshwlivingston/bot-sessions" alt="Go version">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/joshwlivingston/bot-sessions" alt="License"></a>
 </div>
 
-bot-sessions is a CLI for managing agentic development cycles.
-
 ```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 50, 'rankSpacing': 50, 'subGraphTitleMargin': {'top': 10, 'bottom': 15}}}}%%
+
 flowchart TD
-    subgraph sessions[" "]
-    draft
-    plan
-    build
-    review
+
+    main(["main"])
+    maintainer{"You"}
+
+    subgraph workflow [" "]
+        subgraph Definition ["1. Scope"]
+            draft["Draft"]
+            issue(["Issue"])
+            plan["Plan"]
+        end
+
+        subgraph Execution ["2. Execution"]
+            build["Build"]
+            pr(["PR"])
+            review["Review"]
+        end
     end
 
-    issue(["Issue N"]) ==> plan
-    plan["Plan"] ==> build
-    build["Build"] ==> review
-    review["Review"] ==> main
-    main([main]) ==> draft
-    draft["Draft"] ==> issue
-   
-    review .-> build
-    review & build .-> plan
-    review & build & plan .-> draft
+    %% Happy path (must come before maintainer edges so DFS breaks review ==> main)
+    review e006@==> main
+    draft e001@==> issue
+    issue e002@==> plan
+    build e004@==> pr
+    pr e005@==> review
+    plan e003@==> build
+    
+
+    %% Restarts
+    main e110@==> draft
+    review e101@-.-> build
+    review e102@-.-> plan
+    review e104@-.-> draft
+    build e103@-.-> plan
+    build e105@-.-> draft
+    plan e106@-.-> draft
+
+    %% Self-loops
+    plan e107@-.-> plan
+    build e108@-.-> build
+    review e109@-.-> review
+
+    %% Entry points from You (ordered longest-span first to fan cleanly down the left)
+    maintainer==>|review| review
+    maintainer==>|build| build
+    maintainer==>|plan| plan
+    maintainer==>|draft| draft
+
+    %% Invisible anchor: forces You to rank 0 so initOrder places the fan left of main
+    maintainer ~~~ main
+
+    %% Styling
+    classDef sessionNode fill:#1f6feb22,stroke:#1f6feb,stroke-width:2px
+    classDef ghNode fill:#23863622,stroke:#238636,stroke-width:2px
+    class draft,plan,build,review sessionNode
+    class issue,pr,main ghNode
+
+    style workflow fill:none,stroke:none
+    style Definition fill:#8b949e11,stroke:none
+    style Execution fill:#8b949e11,stroke:none
+
+    %% Mute restart and self-loop lines (indices 6-15; invisible link is index 20)
+    linkStyle 6,7,8,9,10,11,12,13,14,15 stroke-opacity:0.35,stroke-width:1.5px
+
+    %% Animations
+    e001@{ animation: slow }
+    e002@{ animation: slow }
+    e003@{ animation: slow }
+    e004@{ animation: slow }
+    e005@{ animation: slow }
+    e006@{ animation: slow }
+    e101@{ animation: slow }
+    e102@{ animation: slow }
+    e103@{ animation: slow }
+    e104@{ animation: slow }
+    e105@{ animation: slow }
+    e106@{ animation: slow }
+    e107@{ animation: slow }
+    e108@{ animation: slow }
+    e109@{ animation: slow }
+    e110@{ animation: slow }
+
 ```
 
 ## Install
@@ -42,47 +106,21 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.ps1 | iex
 ```
 
-## Check your setup
+## Supported agents
+
+| Agent | Minimum version | Install | Get started |
+|---|---|---|---|
+| Claude Code | 2.1.332 | [Setup page](https://code.claude.com/docs/en/setup) | `bot-sessions setup` |
+| Codex CLI | 0.176.0 | [CLI page](https://developers.openai.com/codex/cli/) | `bot-sessions setup --agent codex` |
+
+## Get started
 ```sh
-bot-sessions doctor
+bot-sessions setup
 ```
 
-## Draft an issue
+## Run the next step
 ```sh
-bot-sessions draft "The README skips the install step."
+bot-sessions N
 ```
 
-## Plan the issue
-```sh
-bot-sessions plan N
-```
-
-## Build the plan
-```sh
-bot-sessions build N
-```
-
-## Review the branch
-```sh
-bot-sessions review N
-```
-
-## Submit the pull request
-```sh
-bot-sessions submit N
-```
-
-## Merge after review
-```sh
-bot-sessions merge N
-```
-
-## Go back a step
-```sh
-bot-sessions restart --mode plan N --reason "The plan misses the Windows case."
-```
-
-## Clean up
-```sh
-bot-sessions prune
-```
+This command runs whichever of plan, build, review, merge and end comes next for issue N.

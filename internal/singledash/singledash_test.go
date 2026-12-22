@@ -53,3 +53,24 @@ func TestCheckPasses(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstArg(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-m", "plan", "stat"}, "stat"},
+		{[]string{"-wm", "plan", "stat", "--md"}, "stat"},
+		{[]string{"-wmplan", "14"}, "14"},
+		{[]string{"--mode", "plan", "14"}, "14"},
+		{[]string{"--mode=plan", "14"}, "14"},
+		{[]string{"--md", "--unknown", "stat"}, "stat"},
+		{[]string{"--", "-x"}, "-x"},
+		{[]string{"-w", "--mode", "plan"}, ""},
+	} {
+		if got := FirstArg(newFlags(), tc.args); got != tc.want {
+			t.Errorf("FirstArg(%q) = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}

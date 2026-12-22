@@ -19,7 +19,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/joshwlivingston/bot-sessions/internal/claude"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
 	"github.com/joshwlivingston/bot-sessions/internal/issuerange"
 	"github.com/joshwlivingston/bot-sessions/internal/keys"
@@ -32,8 +31,8 @@ func newStatusCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(statusUsage, "bot-sessions "),
 		Short:       summary,
-		Long:        summary + "\n\n" + statusHelp,
-		Annotations: toolsAnnotation("git", "gh"),
+		Long:        summary + "\n\n" + statusHelp + "\n\n" + autoHelp,
+		Annotations: withoutApproval(toolsAnnotation("git", "gh")),
 	}
 	cmd.RunE = runE(func(args []string, stdout, stderr io.Writer) int {
 		opts.intervalSet = cmd.Flags().Changed("interval")
@@ -523,11 +522,10 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 		}
 		return info.ModTime(), true
 	}
-	sessions, err := e.buildSessions(worktrees)
+	sessions, untracked, err := e.buildSessions(worktrees)
 	if err != nil {
 		return nil, err
 	}
-	items := classify(repo, planSaved, sessions)
 	records, err := e.loadSessions()
 	if err != nil {
 		return nil, err
@@ -537,7 +535,13 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 		if r.Known() && r.HasIssue() && r.Error != "" {
 			failed[r.Issue] = true
 		}
+		if untracked[recordedAgent(r.Agent)] && r.Mode == "build" && r.Issue > 0 &&
+			r.WrapperPID > 0 && r.AgentPID > 0 && inWorktree(r.Worktree, worktrees) &&
+			!r.Closing() && e.sessionRunning(r) && e.newRunner(e).Running(r.AgentPID, r.Started) {
+			sessions[r.Issue] = true
+		}
 	}
+	items := classify(repo, planSaved, sessions)
 	q, err := e.loadQueue()
 	if err != nil {
 		return nil, err
@@ -545,6 +549,7 @@ func (e *env) status(ctx context.Context) ([]*item, error) {
 	for _, it := range items {
 		it.failed = failed[it.Number]
 		it.queued = slices.Contains(q.Issues, it.Number)
+		it.auto, it.autoLevel, it.autoErr = e.autoCommands(filepath.FromSlash(root), it.Number)
 	}
 	return items, nil
 }
@@ -559,25 +564,32 @@ func defaultLoadRepo(e *env, ctx context.Context, root, remote string) (gh.Repo,
 	return e.gh.OpenWork(ctx, host, repo)
 }
 
-// buildSessions finds the issues for which a Claude Code session started
-// in one of the worktrees with the build prompt. A transcript that fails
-// to read is skipped, because sessions only add to what GitHub shows.
-func (e *env) buildSessions(worktrees []string) (map[int]bool, error) {
+// buildSessions finds the issues for which an agent's session started in
+// one of the worktrees with the build prompt. A transcript that fails to
+// read is skipped, because sessions only add to what GitHub shows.
+// untracked names each agent that keeps no transcripts, whose running
+// build sessions the status report counts from their records instead.
+func (e *env) buildSessions(worktrees []string) (sessions map[int]bool, untracked map[string]bool, err error) {
 	promptRE := regexp.MustCompile(`^build (\d+)$`)
-	prompts, err := claude.FirstPrompts(e.claudeProjectsDir(), worktrees)
-	if err != nil {
-		return nil, err
-	}
-	sessions := map[int]bool{}
-	for _, p := range prompts {
-		m := promptRE.FindStringSubmatch(p.Text)
-		if m == nil || !inWorktree(p.Cwd, worktrees) {
-			continue
+	sessions, untracked = map[int]bool{}, map[string]bool{}
+	for _, a := range agentList(e.claude) {
+		prompts, ok, err := a.FirstPrompts(worktrees)
+		if err != nil {
+			return nil, nil, err
 		}
-		n, _ := strconv.Atoi(m[1])
-		sessions[n] = true
+		if !ok {
+			untracked[a.Name()] = true
+		}
+		for _, p := range prompts {
+			m := promptRE.FindStringSubmatch(p.Text)
+			if m == nil || !inWorktree(p.Cwd, worktrees) {
+				continue
+			}
+			n, _ := strconv.Atoi(m[1])
+			sessions[n] = true
+		}
 	}
-	return sessions, nil
+	return sessions, untracked, nil
 }
 
 func inWorktree(cwd string, worktrees []string) bool {
@@ -632,6 +644,13 @@ type item struct {
 	hiddenSubs int
 	// labeled is whether the issue has gh.ReadyLabel.
 	labeled bool
+	// auto holds the commands that run without a prompt for the issue, from
+	// autoLevel, or autoErr when that file has an error. showAutoPath adds
+	// the file's path to the note.
+	auto         []string
+	autoLevel    autoLevel
+	autoErr      error
+	showAutoPath bool
 }
 
 // classify sorts the issues into states. planSaved returns when the issue's
@@ -1031,16 +1050,49 @@ func arrange(rows []*item, byNum map[int]*item) []entry {
 	return entries
 }
 
-func (e entry) note() string {
-	note := e.stateNote()
-	switch {
-	case !e.queued:
-	case note == "":
-		note = "queued"
-	default:
-		note += ", queued"
+func (e entry) note() string { return e.noteWith(e.autoNote()) }
+
+// noteWith is the note with auto as its auto note, which Markdown escapes.
+func (e entry) noteWith(auto string) string {
+	var notes []string
+	if note := e.stateNote(); note != "" {
+		notes = append(notes, note)
 	}
-	return note
+	if e.queued {
+		notes = append(notes, "queued")
+	}
+	if auto != "" {
+		notes = append(notes, auto)
+	}
+	return strings.Join(notes, ", ")
+}
+
+// showAutoPaths makes the notes name each auto file when f names issues.
+func showAutoPaths(items []*item, f statusFilter) {
+	for _, it := range items {
+		it.showAutoPath = len(f.numbers) > 0
+	}
+}
+
+// autoNote names the commands that run without a prompt for the issue, and
+// the level that set them. A parent heading leaves it out, as it leaves out
+// its state.
+func (e entry) autoNote() string {
+	where := e.autoLevel.name
+	if e.showAutoPath {
+		where += " " + e.autoLevel.path
+	}
+	switch {
+	case e.heading || e.autoLevel.name == "":
+		return ""
+	case e.autoErr != nil && e.showAutoPath:
+		return "auto error: " + e.autoErr.Error()
+	case e.autoErr != nil:
+		return "auto error (" + where + ")"
+	case len(e.auto) == 0:
+		return "auto: none (" + where + ")"
+	}
+	return "auto: " + strings.Join(e.auto, " ") + " (" + where + ")"
 }
 
 // stateNote is the note without the queue's mark.
@@ -1138,6 +1190,7 @@ const wrapNoteWidth = 20
 // because some consoles add a blank line after a row that fills the last
 // column.
 func writeStatus(w io.Writer, items []*item, width int, f statusFilter) {
+	showAutoPaths(items, f)
 	gs := groups(filtered(items, f))
 	if emptyView(gs) {
 		fmt.Fprintln(w, emptyMessage(f))
@@ -1207,18 +1260,24 @@ func cell(lines []string, i int) string {
 // wrapTitle splits title into lines of at most width runes, breaking at
 // spaces. A word longer than width is cut at width.
 func wrapTitle(title string, width int) []string {
-	var lines []string
-	line := ""
+	var words []string
 	for _, word := range strings.Fields(title) {
 		for utf8.RuneCountInString(word) > width {
-			if line != "" {
-				lines = append(lines, line)
-				line = ""
-			}
 			r := []rune(word)
-			lines = append(lines, string(r[:width]))
+			words = append(words, string(r[:width]))
 			word = string(r[width:])
 		}
+		words = append(words, word)
+	}
+	return packWords(words, width)
+}
+
+// packWords joins words with spaces into lines at most width runes wide. A
+// word wider than width gets a line of its own.
+func packWords(words []string, width int) []string {
+	var lines []string
+	line := ""
+	for _, word := range words {
 		switch {
 		case line == "":
 			line = word
@@ -1259,6 +1318,7 @@ func escapeTitle(title string) string {
 // writeMarkdown prints each group as a heading over a list, with sub-issues
 // nested under their parent. Each row shows the title, then the labels.
 func writeMarkdown(w io.Writer, items []*item, f statusFilter) {
+	showAutoPaths(items, f)
 	gs := groups(filtered(items, f))
 	if emptyView(gs) {
 		fmt.Fprintln(w, emptyMessage(f))
@@ -1291,7 +1351,7 @@ func writeMarkdown(w io.Writer, items []*item, f statusFilter) {
 				fmt.Fprintf(w, "- #%d %s\n", e.Number, title)
 				continue
 			}
-			fmt.Fprintf(w, "%s- #%d %s (%s)\n", indent, e.Number, title, e.note())
+			fmt.Fprintf(w, "%s- #%d %s (%s)\n", indent, e.Number, title, e.noteWith(markdownEscaper.Replace(e.autoNote())))
 		}
 	}
 }

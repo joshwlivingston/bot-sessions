@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -117,7 +118,7 @@ func TestSubmitWithoutDraft(t *testing.T) {
 	t.Parallel()
 	e, f, root := submitRepo(t)
 	code, stdout, stderr := runSubmitCode(e, "12")
-	want := "bot-sessions submit: #12's review session has shown no pull request draft: plans/12.pr.md is missing\n"
+	want := "bot-sessions submit: #12 has no pull request draft: plans/12.pr.md is missing\n"
 	if code != 1 || stdout != "" || stderr != want {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 1 and %q", code, stdout, stderr, want)
 	}
@@ -129,22 +130,34 @@ func TestSubmitWithoutDraft(t *testing.T) {
 	}
 }
 
-func TestSubmitAllPicksReviewSessionsWithDraft(t *testing.T) {
+func TestSubmitAllPicksBuildAndReviewSessionsWithDraft(t *testing.T) {
 	t.Parallel()
 	e, _, root := submitRepo(t)
-	for _, n := range []int{12, 14} {
-		addRecord(t, e, session.Session{Issue: n, Mode: "review", Worktree: session.IssueDir(root, n), Started: time.Now()})
+	for n, mode := range map[int]string{12: "build", 14: "review", 16: "plan", 18: "review"} {
+		addRecord(t, e, session.Session{Issue: n, Mode: mode, Worktree: session.IssueDir(root, n), Started: time.Now()})
 	}
-	addRecord(t, e, session.Session{Issue: 16, Mode: "build", Worktree: session.IssueDir(root, 16), Started: time.Now()})
-	writePRDraft(t, root, 12, "feat: add a\n\nCloses #12.\n")
-	writePRDraft(t, root, 16, "feat: add c\n\nCloses #16.\n")
+	for _, n := range []int{12, 14, 16} {
+		writePRDraft(t, root, n, "feat: add a\n\nCloses #"+strconv.Itoa(n)+".\n")
+	}
 	cands, err := submitCandidates(e)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cands) != 1 || cands[0].issue != 12 {
-		t.Errorf("candidates = %+v, want only #12", cands)
+	var issues []int
+	for _, c := range cands {
+		issues = append(issues, c.issue)
 	}
+	slices.Sort(issues)
+	if !slices.Equal(issues, []int{12, 14}) {
+		t.Errorf("candidates = %v, want [12 14]", issues)
+	}
+}
+
+func TestSubmitAllSubmitsABuildSessionsDraft(t *testing.T) {
+	t.Parallel()
+	e, _, root := submitRepo(t)
+	addRecord(t, e, session.Session{Issue: 12, Mode: "build", Worktree: session.IssueDir(root, 12), Started: time.Now()})
+	writePRDraft(t, root, 12, "feat: add a\n\nCloses #12.\n")
 	code, stdout, stderr := runSubmitCode(e, "--all")
 	if want := "pushed feat/x to origin for #12\nopened PR #30 for #12 from feat/x\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit code = %d, stdout = %q, stderr = %q, want 0 and %q", code, stdout, stderr, want)
@@ -162,7 +175,7 @@ func TestSubmitErrorLeavesOtherIssues(t *testing.T) {
 	if want := "pushed feat/x to origin for #12\nopened PR #30 for #12 from feat/x\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
-	if want := "bot-sessions submit: #11's review session has shown no pull request draft: plans/11.pr.md is missing\n"; stderr != want {
+	if want := "bot-sessions submit: #11 has no pull request draft: plans/11.pr.md is missing\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 	if len(f.calls) != 1 {

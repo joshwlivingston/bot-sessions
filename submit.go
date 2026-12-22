@@ -20,7 +20,7 @@ import (
 func newSubmitCmd(e *env) *cobra.Command {
 	var all bool
 	var kinds kindFlags
-	const summary = "push each issue's branch, and open or update its pull request from the review session's draft"
+	const summary = "push each issue's branch, and open or update its pull request from the session's draft"
 	cmd := &cobra.Command{
 		Use:         strings.TrimPrefix(submitSynopsis, "bot-sessions "),
 		Short:       summary,
@@ -30,7 +30,7 @@ func newSubmitCmd(e *env) *cobra.Command {
 			return e.runSubmit(all, kinds, args, stdout, stderr)
 		}),
 	}
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "submit every issue whose recorded review session has a draft")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "submit every issue whose recorded build or review session has a draft")
 	addKindFlags(cmd.Flags(), &kinds)
 	return cmd
 }
@@ -40,11 +40,10 @@ const submitSynopsis = "bot-sessions submit (--all | N...)"
 const submitUsage = "usage: " + submitSynopsis
 
 // submitHelp explains the draft and what submit does with it.
-const submitHelp = "The draft is plans/N.pr.md in the main worktree, which issue N's review session writes: the pull request's title on the first line, a blank line, then its body. Running submit approves the draft. submit pushes the branch in issue N's worktree to the push remote. When the branch lacks an open pull request, submit opens one against the base branch. Otherwise it sets the pull request's title and body from the draft. --all names each issue whose recorded review session has a draft. An error with one issue leaves the other issues to submit."
+const submitHelp = "The draft is plans/N.pr.md in the main worktree, which issue N's build session writes and its review session updates: the pull request's title on the first line, a blank line, then its body. Running submit approves the draft. A new build session deletes the draft that an earlier session wrote. submit pushes the branch in issue N's worktree to the push remote. When the branch lacks an open pull request, submit opens one against the base branch. Otherwise it sets the pull request's title and body from the draft. --all names each issue whose recorded build or review session has a draft. An error with one issue leaves the other issues to submit."
 
 func (e *env) runSubmit(all bool, kinds kindFlags, args []string, stdout, stderr io.Writer) int {
-	s := selector{name: "submit", usage: submitUsage, kinds: kinds, candidates: submitCandidates}
-	sel, code, ok := e.selectIssues(s, all, args, stdout, stderr)
+	sel, code, ok := e.selectIssues(actionSelector("submit", kinds), all, args, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -68,15 +67,15 @@ func (e *env) runSubmit(all bool, kinds kindFlags, args []string, stdout, stderr
 	return code
 }
 
-// submitCandidates lists each recorded review session's issue whose
-// pull request draft exists.
+// submitCandidates lists each recorded build or review session's issue
+// whose pull request draft exists.
 func submitCandidates(e *env) ([]candidate, error) {
 	root, err := e.startRoot()
 	if err != nil {
 		return nil, err
 	}
 	return recordCandidates(e, func(r session.Session) bool {
-		if r.Mode != "review" {
+		if r.Mode != "build" && r.Mode != "review" {
 			return false
 		}
 		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(prDraftFile(r.Issue))))
@@ -84,12 +83,24 @@ func submitCandidates(e *env) ([]candidate, error) {
 	})
 }
 
-// submit pushes issue n's branch, and opens or updates its pull request
-// from the review session's draft.
-func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(prDraftFile(n))))
+// removePRDraft deletes issue n's pull request draft in root. A new build
+// session writes its own draft. A draft left by an earlier review session
+// would let submit --all push the unfinished branch with an old title and
+// body.
+func removePRDraft(root string, n int) error {
+	err := os.Remove(filepath.Join(root, filepath.FromSlash(prDraftFile(n))))
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("#%d's review session has shown no pull request draft: %s is missing", n, prDraftFile(n))
+		return nil
+	}
+	return err
+}
+
+// submit pushes issue n's branch, and opens or updates its pull request
+// from the draft that its build or review session wrote.
+func (e *env) submit(root string, n int, stdout, stderr io.Writer) error {
+	data, err := e.checkedFile(filepath.Join(root, filepath.FromSlash(prDraftFile(n))))
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("#%d has no pull request draft: %s is missing", n, prDraftFile(n))
 	}
 	if err != nil {
 		return fmt.Errorf("#%d: %v", n, err)

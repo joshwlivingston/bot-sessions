@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joshwlivingston/bot-sessions/internal/agent"
 	"github.com/joshwlivingston/bot-sessions/internal/runner"
 	"github.com/joshwlivingston/bot-sessions/internal/session"
 )
@@ -318,9 +319,9 @@ func (e *env) endIssueSessions(rec session.Session) error {
 			continue
 		}
 		ended[p.session.WrapperPID] = true
-		s := session.Session{WrapperPID: p.session.WrapperPID, Started: e.now()}
+		s := session.Session{Agent: p.session.Agent, WrapperPID: p.session.WrapperPID, Started: e.now()}
 		if p.pid != p.session.WrapperPID {
-			s.ClaudePID = p.pid
+			s.AgentPID = p.pid
 		}
 		errs = append(errs, e.endSession(s))
 	}
@@ -420,15 +421,30 @@ func (e *env) dropRecord(worktree string) error {
 	})
 }
 
-// endSession ends a session's Claude Code and its wrapper, which closes the
+// endAgent ends rec's agent and the processes it started, and leaves the
+// wrapper running.
+func (e *env) endAgent(rec session.Session) error {
+	p := agent.Process{PID: rec.AgentPID, Started: rec.Started, KillWait: e.killWait, End: e.newRunner(e).End}
+	if e.interrupt != nil {
+		p.Interrupt = func(pid int) error { return e.interrupt(e, pid) }
+	}
+	return agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent)).End(p)
+}
+
+// endSession ends a session's agent and its wrapper, which closes the
 // tab. Windows Terminal keeps a tab open when its program fails, so on
-// Windows only Claude Code's tree is ended: the wrapper then sees the claim
+// Windows only the agent's tree is ended: the wrapper then sees the claim
 // and exits with status 0. tmux closes a window however its program ends, so
 // elsewhere the wrapper's process group is ended.
 func (e *env) endSession(rec session.Session) error {
 	r := e.newRunner(e)
-	if e.goos == "windows" && rec.ClaudePID > 0 {
-		if err := r.End(rec.ClaudePID, rec.Started); err != nil {
+	if e.goos == "windows" && !agentOrDefault(agentList(e.claude), recordedAgent(rec.Agent)).Interruptible() {
+		r = runner.Terminal{KillWait: e.killWait}
+	}
+	if e.goos == "windows" && rec.AgentPID > 0 {
+		// The runner skips Ctrl+C when the agent shares this process's
+		// console, as it does when a session ends itself.
+		if err := r.End(rec.AgentPID, rec.Started); err != nil {
 			return err
 		}
 		// A wrapper that stays, for example to show an error, is ended too.
