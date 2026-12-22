@@ -421,9 +421,10 @@ func Dial(agents []agent.Agent, r Request, key string) (net.Conn, Response, erro
 }
 
 // dialDirect sends r to the direct broker of the nearest agent in chain
-// that approves through a helper. The listener must be a bot-sessions
-// program that the agent started, because any process can listen at the
-// agent's key.
+// that approves through a helper. Any process can listen at the agent's
+// key, so the listener must run this process's own file and the agent must
+// have started it. The real server listens from the agent's start, so a
+// later process can't take its key.
 func dialDirect(agents []agent.Agent, chain []runner.Process, r Request) (net.Conn, Response, bool) {
 	i := slices.IndexFunc(chain[1:], func(p runner.Process) bool {
 		return slices.ContainsFunc(agents, func(a agent.Agent) bool { return p.Program() == a.Name() && len(a.HelperPrograms()) > 0 })
@@ -438,7 +439,7 @@ func dialDirect(agents []agent.Agent, chain []runner.Process, r Request) (net.Co
 	}
 	up, _ := runner.Ancestry(peer.PID)
 	var reply Response
-	if peer.Program() == "bot-sessions" && len(up) >= 2 && up[0] == peer && up[1] == ag &&
+	if peer.SameProgram(chain[0]) && len(up) >= 2 && up[0] == peer && up[1] == ag &&
 		json.NewEncoder(c).Encode(r) == nil && json.NewDecoder(c).Decode(&reply) == nil && reply.OK {
 		return c, reply, true
 	}

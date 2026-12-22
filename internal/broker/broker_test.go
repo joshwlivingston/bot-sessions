@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -376,15 +377,18 @@ func TestDirectBroker(t *testing.T) {
 			t.Fatal(err)
 		}
 		copies := map[string]string{}
-		for _, name := range []string{"codex", "bot-sessions"} {
+		for _, name := range []string{"codex", "bot-sessions", "impostor"} {
 			copies[name] = filepath.Join(t.TempDir(), name+exe)
+			if name == "impostor" {
+				copies[name] = filepath.Join(t.TempDir(), "bot-sessions"+exe)
+			}
 			if err := os.WriteFile(copies[name], data, 0o700); err != nil {
 				t.Fatal(err)
 			}
 		}
 		codex := exec.Command(copies["codex"], "-test.run", "^TestDirectBroker$")
 		codex.Dir = t.TempDir()
-		codex.Env = append(os.Environ(), "BOT_SESSIONS_DIRECT=codex", "BOT_SESSIONS_TEST_EXE="+copies["bot-sessions"])
+		codex.Env = append(os.Environ(), "BOT_SESSIONS_DIRECT=codex", "BOT_SESSIONS_TEST_EXE="+copies["bot-sessions"], "BOT_SESSIONS_TEST_IMPOSTOR="+copies["impostor"])
 		if out, err := codex.CombinedOutput(); err != nil {
 			t.Fatalf("codex: %v, %s", err, out)
 		}
@@ -396,23 +400,30 @@ func TestDirectBroker(t *testing.T) {
 			}
 		}
 		probe("without a broker")
-		impostor := run("launch")
-		var output strings.Builder
-		impostor.Stdout, impostor.Stderr = &output, &output
-		if err := impostor.Start(); err != nil {
-			t.Fatal(err)
-		}
-		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-			if _, err := os.Stat("ready"); err == nil {
-				break
+		// One impostor runs the command's file under another parent. The
+		// other runs another file named bot-sessions that Codex started.
+		launch := run("launch")
+		other := run("impostor")
+		other.Path = os.Getenv("BOT_SESSIONS_TEST_IMPOSTOR")
+		for name, impostor := range map[string]*exec.Cmd{"another parent": launch, "another file": other} {
+			_ = os.Remove("ready")
+			var output strings.Builder
+			impostor.Stdout, impostor.Stderr = &output, &output
+			if err := impostor.Start(); err != nil {
+				t.Fatal(err)
 			}
-			if time.Now().After(deadline) {
-				t.Fatalf("the impostor didn't listen: %s", output.String())
+			for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				if _, err := os.Stat("ready"); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%s: the impostor didn't listen: %s", name, output.String())
+				}
 			}
-		}
-		probe("with an impostor")
-		if err := impostor.Wait(); err != nil {
-			t.Fatalf("impostor: %v, %s", err, output.String())
+			probe(name)
+			if err := impostor.Wait(); err != nil {
+				t.Fatalf("%s: %v, %s", name, err, output.String())
+			}
 		}
 		server := run("server")
 		in, err := server.StdinPipe()
@@ -448,10 +459,11 @@ func TestDirectBroker(t *testing.T) {
 		}
 	case "impostor":
 		chain, err := runner.Ancestry(os.Getpid())
-		if err != nil || len(chain) < 3 || chain[2].Program() != "codex" {
+		i := slices.IndexFunc(chain, func(p runner.Process) bool { return p.Program() == "codex" })
+		if err != nil || i < 0 {
 			t.Fatalf("ancestry: %v, %v", chain, err)
 		}
-		l, err := runner.Listen(DirectKey(chain[2]))
+		l, err := runner.Listen(DirectKey(chain[i]))
 		if err != nil {
 			t.Fatal(err)
 		}
