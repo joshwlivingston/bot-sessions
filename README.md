@@ -111,7 +111,7 @@ irm https://raw.githubusercontent.com/joshwlivingston/bot-sessions/main/install.
 | Agent | Minimum version | Install | Get started |
 |---|---|---|---|
 | Claude Code | 2.1.332 | [Setup page](https://code.claude.com/docs/en/setup) | `bot-sessions setup` |
-| Codex CLI | 0.176.0 | [CLI page](https://learn.chatgpt.com/docs/codex/cli) | `bot-sessions setup --agent codex` |
+| Codex CLI | 0.176.0 | [CLI page](https://developers.openai.com/codex/cli/) | `bot-sessions setup --agent codex` |
 
 ## Get started
 ```sh
