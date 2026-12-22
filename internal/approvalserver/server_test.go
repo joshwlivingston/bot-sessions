@@ -302,6 +302,12 @@ func TestCheckTool(t *testing.T) {
 		if d, reason := check(t, f, cs, submit, shownPR, false); d != "" {
 			t.Errorf("shown draft: %s %q, want no decision", d, reason)
 		}
+		show := approval.Call{Dir: root, Command: "bot-sessions show submit 3"}
+		got, failed := call(t, cs, "check", map[string]any{"input": show, "transcript": unshown})
+		var out struct{ SystemMessage string }
+		if err := json.Unmarshal([]byte(got), &out); err != nil || failed || !strings.Contains(out.SystemMessage, "Title: feat: add x\n\n```\nAdds x.\n```\n") {
+			t.Errorf("show: check = %s, want the draft as its systemMessage", got)
+		}
 	})
 	t.Run("denied command", func(t *testing.T) {
 		f := newFixture(t, "build")

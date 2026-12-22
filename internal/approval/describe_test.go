@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -288,6 +289,9 @@ func TestDescribeSubmit(t *testing.T) {
 			}
 			if len(a.Drafts) != 1 || a.Drafts[0].Titles[0].Text != "feat: add x" || !a.Drafts[0].Bodies[0].Known {
 				t.Errorf("drafts = %+v, want the known title and body", a.Drafts)
+			}
+			if want := []string{"Issue: #3", "Base: main"}; len(a.Drafts) == 1 && !slices.Equal(a.Drafts[0].Details, want) {
+				t.Errorf("details = %q, want %q", a.Drafts[0].Details, want)
 			}
 		})
 	}

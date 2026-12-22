@@ -2,6 +2,7 @@ package issueprompt
 
 import (
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -24,8 +25,8 @@ func TestDescribe(t *testing.T) {
 	if got != want {
 		t.Errorf("prompt = %q, want %q", got, want)
 	}
-	wantDraft := chatcheck.Draft{Action: "bot-sessions issue", Repo: "o/r", Titles: []chatcheck.Text{{Text: "Fix the thing", Known: true}}, Bodies: []chatcheck.Text{{Text: "Line one.\r\n", Known: true}}}
-	if draft == nil || draft.Action != wantDraft.Action || draft.Repo != wantDraft.Repo || draft.Titles[0] != wantDraft.Titles[0] || draft.Bodies[0] != wantDraft.Bodies[0] {
+	wantDraft := chatcheck.Draft{Action: "bot-sessions issue", Repo: "o/r", Details: []string{"Labels: bug, docs, bot-sessions", "Blocked by: #84, a/b#12", "Parent: #135"}, Titles: []chatcheck.Text{{Text: "Fix the thing", Known: true}}, Bodies: []chatcheck.Text{{Text: "Line one.\r\n", Known: true}}}
+	if draft == nil || !reflect.DeepEqual(*draft, wantDraft) {
 		t.Errorf("draft = %+v, want %+v", draft, wantDraft)
 	}
 }

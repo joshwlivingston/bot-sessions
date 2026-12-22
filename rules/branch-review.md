@@ -27,6 +27,6 @@ A Stop hook lets the turn end only after both branch reviews of HEAD, the diff r
 ### Restart after a fix
 
 - Wait for each fix commit's review as [Branch, commit, review, merge](#branch-commit-review-merge) describes.
-- Update `plans/N.pr.md` in the main worktree when the title or body changes. Show the draft in chat with the items that [Who does what](#who-does-what) lists, with the base branch `{baseBranch}`.
+- Update `plans/N.pr.md` in the main worktree when the title or body changes. Show the draft with `bot-sessions show submit N`, as [Drafts and writes](#drafts-and-writes) describes.
 - Show `bot-sessions -C <main worktree> submit N` and run it with the [run tool](#the-run-tool).
 - Show `bot-sessions -C <main worktree> restart N --reason "<what was fixed>"` in a fenced code block and run it with the [run tool](#the-run-tool). A new review session reviews the branch and the PR from a clean context, without a round limit.

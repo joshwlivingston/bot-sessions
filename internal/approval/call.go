@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/joshwlivingston/bot-sessions/internal/chatcheck"
 	"github.com/joshwlivingston/bot-sessions/internal/words"
@@ -38,6 +39,32 @@ func (c Call) Target() (dir string, args []string) {
 		args = args[2:]
 	}
 	return filepath.Clean(dir), args
+}
+
+// ShowLine is the command line that shows c's drafts: c's command with
+// show after its -C options, such as bot-sessions -C C:/projects/app show
+// submit 709.
+func (c Call) ShowLine() string {
+	i := 0
+	for i+1 < len(c.Args) && c.Args[i] == "-C" {
+		i += 2
+	}
+	line := append(append(append([]string{"bot-sessions"}, c.Args[:i]...), ShowCommand), c.Args[i:]...)
+	for j, w := range line {
+		line[j] = quoteWord(w)
+	}
+	return strings.Join(line, " ")
+}
+
+// quoteWord quotes w so that words.Split reads it back as one word.
+func quoteWord(w string) string {
+	switch {
+	case w != "" && !strings.ContainsAny(w, " \t'\""):
+		return w
+	case !strings.Contains(w, "'"):
+		return "'" + w + "'"
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(w) + `"`
 }
 
 // Key identifies a call by its folder and arguments.

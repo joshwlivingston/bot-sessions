@@ -43,7 +43,9 @@ func Describe(call Call) (prompt string, draft *chatcheck.Draft) {
 	repo := issueRepo(req.Repo, call.Dir)
 	p.add("Repository", repo)
 	p.add("Title", req.Title)
+	var details []string
 	if len(req.Labels) > 0 {
+		details = append(details, "Labels: "+strings.Join(req.Labels, ", "))
 		p.add("Labels", strings.Join(req.Labels, ", "))
 	}
 	text, known := call.Body(req.BodyFile)
@@ -53,12 +55,14 @@ func Describe(call Call) (prompt string, draft *chatcheck.Draft) {
 		for _, b := range req.Blockers {
 			refs = append(refs, b.String())
 		}
+		details = append(details, "Blocked by: "+strings.Join(refs, ", "))
 		p.add("Blocked by", strings.Join(refs, ", "))
 	}
 	if req.Parent != "" {
+		details = append(details, "Parent: #"+req.Parent)
 		p.add("Parent", "#"+req.Parent)
 	}
-	return p.String(), &chatcheck.Draft{Action: "bot-sessions issue", Repo: repo, Titles: []chatcheck.Text{{Text: req.Title, Known: true}}, Bodies: []chatcheck.Text{{Text: text, Known: known}}}
+	return p.String(), &chatcheck.Draft{Action: "bot-sessions issue", Repo: repo, Details: details, Titles: []chatcheck.Text{{Text: req.Title, Known: true}}, Bodies: []chatcheck.Text{{Text: text, Known: known}}}
 }
 
 // issueRepo names the repository that bot-sessions issue files in,

@@ -167,9 +167,12 @@ func (s *Server) check(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallTo
 	if err != nil {
 		return deny(err.Error()), nil
 	}
-	text, denied := chatcheck.Check(u.TranscriptPath, a.Drafts, approval.DeniesUnshown(a), s.ReadTurn)
+	text, denied := chatcheck.Check(u.TranscriptPath, a.Drafts, approval.DeniesUnshown(a), approval.ShownDraft(a.Dir), in.ShowLine(), s.ReadTurn)
 	if denied {
 		return deny(text), nil
+	}
+	if msg := approval.ShowMessage(a); msg != "" {
+		return result(map[string]any{"systemMessage": msg}), nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

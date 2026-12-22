@@ -443,6 +443,7 @@ func newRootCmd(e *env, stdout, stderr io.Writer) *cobra.Command {
 		newSessionHookCmd(e),
 		newSessionsCmd(e),
 		newSetupCmd(e),
+		newShowCmd(e),
 		newStatusCmd(e),
 		newSubmitCmd(e),
 		newTestCmd(e),

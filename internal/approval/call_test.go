@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/joshwlivingston/bot-sessions/internal/words"
 )
 
 func TestReadCall(t *testing.T) {
@@ -34,6 +36,31 @@ func TestReadCall(t *testing.T) {
 	} {
 		if _, err := read(tt.command, tt.dir); err == nil || err.Error() != tt.want {
 			t.Errorf("ReadCall(%q, %q) = %v, want error %q", tt.command, tt.dir, err, tt.want)
+		}
+	}
+}
+
+func TestShowLine(t *testing.T) {
+	t.Parallel()
+	for command, want := range map[string]string{
+		"bot-sessions submit 709":                                         "bot-sessions show submit 709",
+		"bot-sessions -C C:/projects/app submit 709":                      "bot-sessions -C C:/projects/app show submit 709",
+		`bot-sessions issue --title "Fix the prompt" --body-file body.md`: "bot-sessions show issue --title 'Fix the prompt' --body-file body.md",
+		`bot-sessions issue --title "It's \"x\" in C:\a b"`:               `bot-sessions show issue --title "It's \"x\" in C:\\a b"`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"dir": t.TempDir(), "command": command})
+		c, err := ReadCall(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := c.ShowLine()
+		if got != want {
+			t.Errorf("ShowLine(%q) = %q, want %q", command, got, want)
+		}
+		back, err := words.Split("command", got)
+		back = slices.DeleteFunc(back, func(w string) bool { return w == ShowCommand })
+		if err != nil || !slices.Equal(back, append([]string{"bot-sessions"}, c.Args...)) {
+			t.Errorf("Split(%q) without show = %q, %v, want bot-sessions and %q", got, back, err, c.Args)
 		}
 	}
 }

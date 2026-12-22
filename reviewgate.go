@@ -483,11 +483,7 @@ func joinReasons(reasons ...string) string {
 // defaultBranch is the upstream remote's default branch, or main when
 // <remote>/HEAD is unset.
 func (e *env) defaultBranch(dir string) string {
-	remote := e.upstreamRemote(dir)
-	if b, ok := e.remoteDefaultBranch(dir, remote); ok {
-		return b
-	}
-	return "main"
+	return e.git.DefaultBranch(dir)
 }
 
 // runTool names the tool that runs each protected bot-sessions command in a

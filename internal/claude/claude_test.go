@@ -139,6 +139,11 @@ func TestWriteDecision(t *testing.T) {
 	if want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}` + "\n"; b.String() != want {
 		t.Errorf("WriteDecision for deny wrote %q, want %q", b.String(), want)
 	}
+	b.Reset()
+	(Claude{}).WriteDecision(&b, agent.ToolUse{}, agent.Decision{Kind: agent.Allow, Message: "Title: T"})
+	if want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"},"systemMessage":"Title: T"}` + "\n"; b.String() != want {
+		t.Errorf("WriteDecision with a message wrote %q, want %q", b.String(), want)
+	}
 }
 
 func TestFirstPrompts(t *testing.T) {

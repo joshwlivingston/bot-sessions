@@ -2,6 +2,7 @@ package chatcheck
 
 import (
 	"encoding/json"
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,25 @@ import (
 )
 
 var readTurn = claude.Claude{}.ReadTurn
+
+var update = flag.Bool("update", false, "rewrite testdata/*.golden")
+
+func assertGolden(t *testing.T, name, got string) {
+	t.Helper()
+	path := filepath.Join("testdata", name+".golden")
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("%s mismatch\n--- got\n%s\n--- want\n%s", path, got, want)
+	}
+}
 
 // transcript writes a transcript whose current turn shows text, and returns
 // its path.
@@ -96,7 +116,7 @@ func TestCheck(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got, deny := Check(tt.path, tt.drafts, false, readTurn); got != tt.want || deny != tt.deny {
+			if got, deny := Check(tt.path, tt.drafts, false, nil, "", readTurn); got != tt.want || deny != tt.deny {
 				t.Errorf("Check = %q, %v, want %q, %v", got, deny, tt.want, tt.deny)
 			}
 		})
@@ -144,7 +164,7 @@ func TestCheckDeniesUnshown(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got, deny := Check(tt.path, drafts, tt.deny, readTurn); got != tt.want || deny != tt.denied {
+			if got, deny := Check(tt.path, drafts, tt.deny, nil, "", readTurn); got != tt.want || deny != tt.denied {
 				t.Errorf("Check = %q, %v, want %q, %v", got, deny, tt.want, tt.denied)
 			}
 		})
@@ -155,15 +175,15 @@ func TestCheckDeniesUnshownPlanAndBody(t *testing.T) {
 	setWait(t, 0)
 	both := []Draft{drafts[0], plans[0]}
 	want := DenyUnshownPlan + " " + DenyUnshown + "\n\n" + missingBoth + "\n\n" + missingPlan
-	if got, deny := Check(transcript(t, "Filing it."), both, true, readTurn); got != want || !deny {
+	if got, deny := Check(transcript(t, "Filing it."), both, true, nil, "", readTurn); got != want || !deny {
 		t.Errorf("Check = %q, %v, want %q, true", got, deny, want)
 	}
 	summary := DenyUnshownPlan + " " + DenySummary + "\n\n" + missingBoth + "\n\n" + missingPlan
-	if got, deny := Check(summarized(t, "Filing it."), both, true, readTurn); got != summary || !deny {
+	if got, deny := Check(summarized(t, "Filing it."), both, true, nil, "", readTurn); got != summary || !deny {
 		t.Errorf("Check with a summary = %q, %v, want %q, true", got, deny, summary)
 	}
 	shown := "Title: Fix the approval hook\n\n```\nBody text.\n```\n\n# Plan for #14\n\n## 1. Do it"
-	if got, deny := Check(transcript(t, shown), both, true, readTurn); got != "" || deny {
+	if got, deny := Check(transcript(t, shown), both, true, nil, "", readTurn); got != "" || deny {
 		t.Errorf("Check = %q, %v, want none", got, deny)
 	}
 }
@@ -186,7 +206,7 @@ func TestCheckWaitsForLateText(t *testing.T) {
 			}
 			done <- err
 		}()
-		got, deny := Check(path, drafts, false, readTurn)
+		got, deny := Check(path, drafts, false, nil, "", readTurn)
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
@@ -196,8 +216,61 @@ func TestCheckWaitsForLateText(t *testing.T) {
 	})
 	t.Run("never shown", func(t *testing.T) {
 		setWait(t, 300*time.Millisecond)
-		if got, _ := Check(transcript(t, "Filing it."), drafts, false, readTurn); got != UnshownWarning+"\n\n"+missingBoth {
+		if got, _ := Check(transcript(t, "Filing it."), drafts, false, nil, "", readTurn); got != UnshownWarning+"\n\n"+missingBoth {
 			t.Errorf("Check = %q, want %q", got, UnshownWarning+"\n\n"+missingBoth)
 		}
 	})
+}
+
+func TestMarkdown(t *testing.T) {
+	t.Parallel()
+	issue := Draft{
+		Action:  "bot-sessions issue",
+		Repo:    "o/r",
+		Details: []string{"Labels: feat", "Blocked by: #12", "Parent: #10"},
+		Titles:  []Text{{Text: "Fix the approval hook", Known: true}},
+		Bodies:  []Text{{Text: "Body text.\r\n", Known: true}},
+	}
+	assertGolden(t, "markdown-issue", Markdown(issue))
+	submit := Draft{
+		Action:  "bot-sessions submit",
+		Repo:    "o/r (from the origin remote)",
+		Details: []string{"Issue: #709", "Base: main"},
+		Titles:  []Text{{Text: "feat: show a draft", Known: true}},
+		Bodies:  []Text{{Text: "The draft shows in chat.\n\n```\nbot-sessions show submit 709\n```\n\nCloses #709\n", Known: true}},
+	}
+	assertGolden(t, "markdown-submit", Markdown(submit))
+}
+
+func TestCheckShown(t *testing.T) {
+	setWait(t, 0)
+	hash := DraftHash(drafts[0])
+	shownHash := func(h string) func(Draft) bool {
+		return func(d Draft) bool { return DraftHash(d) == h }
+	}
+	if got, deny := Check(transcript(t, "Filing it."), drafts, true, shownHash(hash), "", readTurn); got != "" || deny {
+		t.Errorf("Check with the draft shown = %q, %v, want none", got, deny)
+	}
+	changed := drafts[0]
+	changed.Bodies = []Text{{Text: "Other body.", Known: true}}
+	const next = "bot-sessions show issue --title T --body-file b.md"
+	want := DenyUnshown + "\n\n" + missingBoth + "\nNext: " + next
+	if got, deny := Check(transcript(t, "Filing it."), drafts, true, shownHash(DraftHash(changed)), next, readTurn); got != want || !deny {
+		t.Errorf("Check with another draft shown = %q, %v, want %q, true", got, deny, want)
+	}
+	if got, _ := Check(transcript(t, "Filing it."), drafts, false, nil, next, readTurn); got != UnshownWarning+"\n\n"+missingBoth {
+		t.Errorf("Check that warns = %q, want the warning without a Next line", got)
+	}
+	unread := Draft{Action: "a", Repo: "o/r", Titles: drafts[0].Titles, Bodies: []Text{{}}}
+	want = DenyUnknown + " " + DenyUnread + "\n\nAction: a\nRepository: o/r\nMissing: body, which bot-sessions can't read"
+	if got, deny := Check(transcript(t, "Fix the approval hook"), []Draft{unread}, true, shownHash(DraftHash(unread)), next, readTurn); got != want || !deny {
+		t.Errorf("Check with an unread body shown = %q, %v, want %q, true", got, deny, want)
+	}
+	if got, _ := Check(transcript(t, "Filing it."), []Draft{drafts[0], unread}, true, nil, next, readTurn); strings.Contains(got, "Next:") {
+		t.Errorf("Check with an unread draft = %q, want it without a Next line", got)
+	}
+	both := []Draft{drafts[0], plans[0]}
+	if got, deny := Check(transcript(t, "Filing it."), both, true, shownHash(hash), "", readTurn); got != DenyUnshownPlan+"\n\n"+missingPlan || !deny {
+		t.Errorf("Check with a plan = %q, %v, want %q, true", got, deny, DenyUnshownPlan+"\n\n"+missingPlan)
+	}
 }

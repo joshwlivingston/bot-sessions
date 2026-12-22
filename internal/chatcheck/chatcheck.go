@@ -4,6 +4,9 @@
 package chatcheck
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -22,12 +25,12 @@ const UnshownWarning = "Warning: the chat in this turn lacks this write's exact 
 // DenyUnshown starts the hook's denial on every run while the turn's chat
 // lacks a command's title or body. The agent never sees a warning in the
 // permission prompt, but it sees a denial.
-const DenyUnshown = "bot-sessions approval blocked this write, because the chat in this turn lacks its exact title or body. Show the draft in chat, with the body in a fenced code block, then call the run tool again with the same arguments."
+const DenyUnshown = "bot-sessions approval blocked this write, because the chat in this turn lacks its exact title or body. Run the command that the Next line names with the run tool, then call the run tool again with the same arguments."
 
 // DenySummary takes the place of DenyUnshown when the turn holds a summary.
 // Claude Code can save a one-sentence summary in place of the text that the
 // agent writes before a tool call, and the chat shows only that summary.
-const DenySummary = "bot-sessions approval blocked this write, because the chat in this turn lacks its exact title or body. Claude Code saved a summary in place of the message that showed the draft. Show the draft again in a message without a tool call, with the body in a fenced code block, then call the run tool again with the same arguments."
+const DenySummary = "bot-sessions approval blocked this write, because the chat in this turn lacks its exact title or body. Claude Code saved a summary in place of the message that showed the draft. Run the command that the Next line names with the run tool, then call the run tool again with the same arguments."
 
 // DenyUnshownPlan starts the hook's denial on every run while the turn's chat
 // lacks a plan that a command approves. A tool result stays hidden from the
@@ -49,15 +52,22 @@ const DenyUnread = "bot-sessions approval can't read a title or body that the sh
 //
 // When deny is set, Check denies on every run while the chat lacks a draft.
 // Otherwise it warns. Check denies on every run while the chat lacks a plan,
-// whatever deny is.
-func Check(path string, drafts []Draft, deny bool, read func(path string) (agent.Turn, error)) (text string, denied bool) {
+// whatever deny is. A title and body that shown reports count as shown,
+// whatever the chat holds. shown may be nil. next is the command that shows
+// the drafts, which a denial names on a Next line for each draft whose title
+// or body the chat lacks.
+func Check(path string, drafts []Draft, deny bool, shown func(Draft) bool, next string, read func(path string) (agent.Turn, error)) (text string, denied bool) {
+	if !deny {
+		next = ""
+	}
+	drafts = unshownDrafts(drafts, shown)
 	if len(drafts) == 0 {
 		return "", false
 	}
 	if path == "" {
 		return NoChatWarning, false
 	}
-	r, err := chatMissing(path, drafts, Wait, read)
+	r, err := chatMissing(path, drafts, next, Wait, read)
 	switch {
 	case err != nil:
 		return NoChatWarning, false
@@ -81,6 +91,32 @@ func Check(path string, drafts []Draft, deny bool, read func(path string) (agent
 	return "", false
 }
 
+// unshownDrafts returns drafts without the titles and bodies that shown
+// reports. A plan counts only in chat, so it stays. A draft with a title or
+// body that bot-sessions can't read stays too, because nobody saw that text.
+func unshownDrafts(drafts []Draft, shown func(Draft) bool) []Draft {
+	var left []Draft
+	for _, d := range drafts {
+		if shown != nil && known(d) && shown(d) {
+			d.Titles, d.Bodies = nil, nil
+		}
+		if len(d.Titles)+len(d.Bodies)+len(d.Plans) > 0 {
+			left = append(left, d)
+		}
+	}
+	return left
+}
+
+// known reports whether bot-sessions read each of d's titles and bodies.
+func known(d Draft) bool {
+	for _, t := range append(slices.Clone(d.Titles), d.Bodies...) {
+		if !t.Known {
+			return false
+		}
+	}
+	return true
+}
+
 // Wait is how long Check waits for the transcript to show a draft.
 // Claude Code can write a text block that the chat showed to the transcript
 // seconds after the next tool's hook starts.
@@ -90,14 +126,14 @@ var Wait = 5 * time.Second
 // describes each draft it lacks, as unshown does. While a draft that the hook
 // can read is missing, it reads the transcript again every 100 ms until wait
 // has passed.
-func chatMissing(path string, drafts []Draft, wait time.Duration, read func(path string) (agent.Turn, error)) (gaps, error) {
+func chatMissing(path string, drafts []Draft, next string, wait time.Duration, read func(path string) (agent.Turn, error)) (gaps, error) {
 	deadline := time.Now().Add(wait)
 	for {
 		turn, err := read(path)
 		if err != nil {
 			return gaps{}, err
 		}
-		r := unshown(drafts, turn.Texts)
+		r := unshown(drafts, turn.Texts, next)
 		r.summary = len(turn.Summaries) > 0
 		if r.missing == "" || r.unknown || !time.Now().Before(deadline) {
 			return r, nil
@@ -110,9 +146,52 @@ func chatMissing(path string, drafts []Draft, wait time.Duration, read func(path
 // plans that it approves, which the chat must show before the command runs.
 type Draft struct {
 	Action, Repo string
-	Titles       []Text
-	Bodies       []Text
-	Plans        []Plan
+	// Details are the lines that the draft shows besides its title and
+	// body, such as "Labels: feat" or "Base: main".
+	Details []string
+	Titles  []Text
+	Bodies  []Text
+	Plans   []Plan
+}
+
+// Markdown shows d for the maintainer: the action, the repository, each
+// detail and each title, one per line, then each body in a fenced code block.
+// Each fence is one backtick longer than the longest run of backticks in its
+// body, so a code block inside the body stays inside it.
+func Markdown(d Draft) string {
+	lines := []string{"Action: " + d.Action, "Repository: " + d.Repo}
+	lines = append(lines, d.Details...)
+	for _, t := range d.Titles {
+		lines = append(lines, "Title: "+t.Text)
+	}
+	for _, b := range d.Bodies {
+		body := strings.TrimRight(strings.ReplaceAll(b.Text, "\r\n", "\n"), "\n")
+		fence := strings.Repeat("`", max(3, longestBacktickRun(body)+1))
+		lines = append(lines, "", fence, body, fence)
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// longestBacktickRun is the length of the longest run of backticks in s.
+func longestBacktickRun(s string) int {
+	longest, run := 0, 0
+	for _, c := range s {
+		if c == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	return longest
+}
+
+// DraftHash identifies d's action, repository, details, titles and bodies.
+// A draft whose text changes gets another hash. Plans count only in chat,
+// so the hash leaves them out.
+func DraftHash(d Draft) string {
+	data, _ := json.Marshal([]any{d.Action, d.Repo, d.Details, d.Titles, d.Bodies})
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 // Plan is a rendered plan that a command approves.
@@ -157,7 +236,7 @@ func (r gaps) denyUnshown() string {
 // render-plan printed it. A body counts only inside one fenced code block,
 // because chat renders prose as markdown, which hides link targets and HTML
 // comments.
-func unshown(drafts []Draft, chat []string) (r gaps) {
+func unshown(drafts []Draft, chat []string, next string) (r gaps) {
 	var blocks []string
 	for i, message := range chat {
 		chat[i] = strings.ReplaceAll(message, "\r\n", "\n")
@@ -188,13 +267,18 @@ func unshown(drafts []Draft, chat []string) (r gaps) {
 		// An empty body needs no block to show it.
 		blocks = []string{""}
 	}
+	// show refuses a command with any title or body that it can't read.
+	if slices.ContainsFunc(drafts, func(d Draft) bool { return !known(d) }) {
+		next = ""
+	}
 	var parts []string
 	for _, d := range drafts {
 		var lacks []string
+		textMissing := false
 		for _, m := range []string{check("title", d.Titles, chat), check("body", d.Bodies, blocks)} {
 			if m != "" {
 				lacks = append(lacks, m)
-				r.text = true
+				r.text, textMissing = true, true
 			}
 		}
 		for _, p := range d.Plans {
@@ -204,7 +288,11 @@ func unshown(drafts []Draft, chat []string) (r gaps) {
 			}
 		}
 		if len(lacks) > 0 {
-			parts = append(parts, "Action: "+d.Action+"\nRepository: "+d.Repo+"\nMissing: "+strings.Join(lacks, "; "))
+			part := "Action: " + d.Action + "\nRepository: " + d.Repo + "\nMissing: " + strings.Join(lacks, "; ")
+			if next != "" && textMissing {
+				part += "\nNext: " + next
+			}
+			parts = append(parts, part)
 		}
 	}
 	r.missing = strings.Join(parts, "\n\n")
