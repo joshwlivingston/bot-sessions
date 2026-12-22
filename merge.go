@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/joshwlivingston/bot-sessions/internal/broker"
 	"github.com/joshwlivingston/bot-sessions/internal/gh"
@@ -40,7 +41,7 @@ const mergeSynopsis = "bot-sessions merge (--all | N...)"
 
 const mergeUsage = "usage: " + mergeSynopsis
 
-const mergeHelp = selectionHelp + " An issue number names the open pull request in this repository that closes the issue. A pull request number names that pull request. --all names each open issue with exactly one open pull request, whose branch reviews are done and closed. Each pull request merges only when its branch reviews are done and closed, every CI check on its head passed, and its branch merges into the base branch without conflicts. --skip-check NAME lets a pull request merge while its check NAME failed or was cancelled, and the command prints each check that it skipped. A check that is still running blocks the merge even when --skip-check names it."
+const mergeHelp = selectionHelp + " An issue number names the open pull request in this repository that closes the issue. A pull request number names that pull request. --all names each open issue with exactly one open pull request, whose branch reviews are done and closed. Each pull request merges only when its branch reviews are done and closed, every CI check on its head passed, and its branch merges into the base branch without conflicts. --skip-check NAME lets a pull request merge while its check NAME failed or was cancelled, and the command prints each check that it skipped. NAME covers every check with that name. A check that is still running blocks the merge even when --skip-check names it."
 
 func (e *env) runMerge(all bool, kinds kindFlags, skipChecks []string, args []string, stdout, stderr io.Writer) int {
 	sel, code, ok := e.selectIssues(actionSelector("merge", kinds), all, args, stdout, stderr)
@@ -206,13 +207,25 @@ func (e *env) prReadyProblems(pr int, head gh.Head, repo string, skipChecks []st
 		problems = append(problems, fmt.Sprintf("PR #%d at %s has CI checks that are still running: %s; run gh pr checks %d --repo %s --watch", pr, shortSHA(head.SHA), gh.CheckNames(running), pr, repo))
 	}
 	if len(unnamed) > 0 {
+		problem := fmt.Sprintf("PR #%d at %s has failed CI checks: %s; to merge without them, ", pr, shortSHA(head.SHA), gh.CheckNames(unnamed))
 		// The command names every failed check, so that it also keeps the
-		// checks that this run already skipped.
+		// checks that this run already skipped. The pull request's author
+		// chooses check names, so a name that a shell would expand inside
+		// double quotes gets no command to paste.
 		args := []string{"merge", strconv.Itoa(pr)}
 		for _, c := range failed {
+			if !pasteSafe(c.Name) {
+				args = nil
+				break
+			}
 			args = append(args, "--skip-check", shellQuote(c.Name))
 		}
-		problems = append(problems, fmt.Sprintf("PR #%d at %s has failed CI checks: %s; to merge without them, run %s", pr, shortSHA(head.SHA), gh.CheckNames(unnamed), e.selfCommand(args...)))
+		if args != nil {
+			problem += "run " + e.selfCommand(args...)
+		} else {
+			problem += "name each one with --skip-check"
+		}
+		problems = append(problems, problem)
 	}
 	switch head.Mergeable {
 	case "MERGEABLE":
@@ -222,6 +235,14 @@ func (e *env) prReadyProblems(pr int, head gh.Head, repo string, skipChecks []st
 		problems = append(problems, fmt.Sprintf("GitHub is still checking PR #%d for conflicts with %s; run the command again", pr, head.Base))
 	}
 	return problems, skipped
+}
+
+// pasteSafe reports whether name keeps its text inside double quotes in
+// PowerShell, cmd and POSIX shells.
+func pasteSafe(name string) bool {
+	return !strings.ContainsFunc(name, func(r rune) bool {
+		return strings.ContainsRune("$`%!\"\\", r) || unicode.IsControl(r)
+	})
 }
 
 // handoverRepo is the upstream remote's repository as OWNER/NAME, for the
