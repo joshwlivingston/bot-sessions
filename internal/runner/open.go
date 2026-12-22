@@ -10,7 +10,10 @@ import (
 )
 
 const (
-	AgentEnv    = "BOT_SESSIONS_AGENT_PID"
+	// AgentEnv keeps the name that earlier releases used, because a wrapper
+	// and the bot-sessions build that runs inside its session can come from
+	// different releases.
+	AgentEnv    = "BOT_SESSIONS_PROVIDER_PID"
 	ProgramEnv  = "BOT_SESSIONS_PROGRAM"
 	ModeEnv     = "BOT_SESSIONS_MODE"
 	WorktreeEnv = "BOT_SESSIONS_WORKTREE"
