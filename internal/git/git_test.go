@@ -127,6 +127,11 @@ func TestParseWorktrees(t *testing.T) {
 			out:  "worktree /r.git\r\nbare\r\n\r\nworktree /r/main\r\nHEAD abc\r\nbranch refs/heads/main\r\n",
 			want: []worktree{{path: "/r.git", bare: true}, {path: "/r/main", branch: "refs/heads/main"}},
 		},
+		{
+			name: "prunable",
+			out:  "worktree /r\nbranch refs/heads/main\n\nworktree /r/gone\nbranch refs/heads/a\nprunable gitdir file points to non-existent location\n\nworktree /r/bare\nprunable\n",
+			want: []worktree{{path: "/r", branch: "refs/heads/main"}, {path: "/r/gone", branch: "refs/heads/a", prunable: true}, {path: "/r/bare", prunable: true}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -134,6 +139,38 @@ func TestParseWorktrees(t *testing.T) {
 				t.Errorf("parseWorktrees = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPruneWorktrees(t *testing.T) {
+	t.Parallel()
+	dir := commitRepo(t)
+	parent := t.TempDir()
+	gone := filepath.Join(parent, "gone")
+	live := filepath.Join(parent, "live")
+	locked := filepath.Join(parent, "locked")
+	for _, wt := range []string{gone, live, locked} {
+		mustGit(t, dir, "worktree", "add", "-q", "--detach", wt)
+	}
+	mustGit(t, dir, "worktree", "lock", locked)
+	for _, wt := range []string{gone, locked} {
+		if err := os.RemoveAll(wt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := (Git{}).PrunableWorktrees(dir)
+	if err != nil || len(got) != 1 || !samePath(got[0], gone) {
+		t.Fatalf("PrunableWorktrees = %q, %v, want only %q", got, err, gone)
+	}
+	if err := (Git{}).PruneWorktrees(dir); err != nil {
+		t.Fatalf("PruneWorktrees = %v", err)
+	}
+	paths, err := (Git{}).AllWorktreePaths(dir)
+	if err != nil || len(paths) != 3 || !samePath(paths[1], live) || !samePath(paths[2], locked) {
+		t.Errorf("worktrees after PruneWorktrees = %q, %v, want the main, %q and %q", paths, err, live, locked)
+	}
+	if got, err := (Git{}).PrunableWorktrees(dir); err != nil || got != nil {
+		t.Errorf("PrunableWorktrees after PruneWorktrees = %q, %v, want none", got, err)
 	}
 }
 
